@@ -297,16 +297,54 @@ def test_augmentation_after_learning_is_fold_local(tmp_path, learned_before):
 
 
 @pytest.mark.parametrize("per_source", [False, True])
-def test_supervised_source_branch_routing_is_explicitly_refused(tmp_path, per_source):
+def test_supervised_source_branch_routing_fits_only_fold_training_rows(tmp_path, per_source):
+    from nirs4all.workspace.store import WorkspaceStore
+
     dataset, _, _ = _dataset(sources=2)
     selection = [SelectKBest(f_regression, k=3)]
     stages = {"source_0": selection, "source_1": selection} if per_source else selection
-    pipeline = [{"branch": {"by_source": True, "steps": stages}}, {"merge_sources": "concat"}, KFold(3), Ridge()]
+    splitter = KFold(3)
+    pipeline = [{"branch": {"by_source": True, "steps": stages}}, {"merge_sources": "concat"}, splitter, Ridge()]
     before = deepcopy(dataset)
-    with pytest.raises(RtError, match="raw branch/merge composition") as refused:
-        nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
+    x = before.x({}, layout="2d", concat_source=False)
+    y = before.y({}).ravel()
+    expected = {}
+    heldout = np.arange(24, 30)
+    for fold, (train, val) in enumerate(splitter.split(y[:24])):
+        selectors = [SelectKBest(f_regression, k=3).fit(source[train], y[train]) for source in x]
+        features = np.hstack([selector.transform(source) for selector, source in zip(selectors, x, strict=True)])
+        assert features.shape == (30, 6)
+        model = Ridge().fit(features[train], y[train])
+        expected[str(fold), "val"] = (val, model.predict(features[val]))
+        expected[str(fold), "test"] = (heldout, model.predict(features[heldout]))
+    unsafe = np.hstack([SelectKBest(f_regression, k=3).fit_transform(source, y) for source in x])
+    assert any(
+        np.max(np.abs(Ridge().fit(unsafe[train], y[train]).predict(unsafe[val]) - expected[str(fold), "val"][1])) > 1e-3
+        for fold, (train, val) in enumerate(splitter.split(y[:24]))
+    ), "the witness must distinguish leakage through a globally fitted selector"
 
-    assert (refused.value.verb, refused.value.cause) == ("run", "unsupported_shape")
+    with nirs4all.run(
+        pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, refit=False,
+        save_artifacts=False, verbose=0, save_charts=False,
+    ) as result:
+        assert result.execution_engine == "dag-ml"
+        attached = {}
+        for row in result.predictions.to_dicts():
+            scope = str(row["fold_id"]), row["partition"]
+            if scope not in expected:
+                continue
+            assert scope not in attached
+            attached[scope] = row
+            ids, values = expected[scope]
+            np.testing.assert_array_equal(row["sample_indices"], ids)
+            np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), values, rtol=1e-7, atol=1e-6)
+        assert attached.keys() == expected.keys()
+
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        for row in attached.values():
+            stored = store.get_prediction(row["id"], load_arrays=True)
+            assert stored["sample_ids"] == row["metadata"]["physical_sample_id"]
+            np.testing.assert_array_equal(np.asarray(stored["y_pred"]).ravel(), np.asarray(row["y_pred"]).ravel())
     for actual, original in zip(dataset.x({}, concat_source=False), before.x({}, concat_source=False), strict=True):
         np.testing.assert_array_equal(actual, original)
     np.testing.assert_array_equal(dataset.y({}), before.y({}))

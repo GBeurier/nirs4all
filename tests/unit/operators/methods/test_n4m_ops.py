@@ -11,9 +11,8 @@ Covers five things:
    ``StandardNormalVariate`` → ``PLSRegression`` within tolerance.
 4. **Absent-binding diagnostic** — when the binding is absent, the tests assert
    the explicit blocker instead of skipping the proof surface.
-5. **Dual-engine execution** — the operators run through the normal nirs4all
-   pipeline on BOTH the legacy engine and the dag-ml engine, proving the
-   sklearn-contract dispatch path works on each.
+5. **Native execution** — the public pipeline reproduces independent fold-wise
+   PLS predictions from the Methods wrappers and scikit-learn.
 """
 
 from __future__ import annotations
@@ -27,7 +26,6 @@ import numpy as np
 import pytest
 
 from nirs4all.operators import methods
-from tests import _legacy_oracle
 
 _REQUIRE_N4M = os.environ.get("NIRS4ALL_REQUIRE_N4M") == "1"
 
@@ -276,45 +274,67 @@ class TestSNVPLSvsSklearn:
 
 
 # ----------------------------------------------------------------------
-# 4. Dual-engine execution
+# 4. Native execution
 # ----------------------------------------------------------------------
 
 
-class TestDualEngine:
-    def _pipeline(self) -> list:
-        from sklearn.model_selection import ShuffleSplit
-
-        return [
-            MethodsSNV(),
-            ShuffleSplit(n_splits=2, random_state=0),
-            {"model": MethodsPLS(n_components=5, cv=2)},
-        ]
-
-    @pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
-    def test_runs_under_engine(self, engine: str, methods_available: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+class TestNativePipeline:
+    def test_native_snv_pls_matches_fixed_component_fold_oracles(self, tmp_path: Path, methods_available: bool) -> None:
         if not methods_available:
             _skip_unavailable_binding()
-        import nirs4all
-
-        # Single-target corpus: the native engine is PLS1 (single-output).
-        monkeypatch.setenv("N4A_ENGINE", "legacy")
-        dataset = nirs4all.generate.regression(n_samples=80, random_state=0, target_component=0, engine="dag-ml")
         from n4m import roles
+        from sklearn.cross_decomposition import PLSRegression
         from sklearn.model_selection import ShuffleSplit
 
-        # The old wrappers own an internal CV search. Keep those semantics
-        # only in the oracle and exercise generated roles on the public path.
-        pipeline = self._pipeline() if engine == "legacy" else [
-            roles.SNV(), ShuffleSplit(n_splits=2, random_state=0), {"model": roles.PLSRegression(n_components=5)},
-        ]
-        result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(
-            pipeline=pipeline,
-            dataset=dataset,
-            engine=engine,
-            verbose=0,
-        )
-        assert result is not None
-        assert hasattr(result, "best_rmse")
-        # No external test set is supplied. Inspect the validation score.
-        assert np.isfinite(result.cv_best_score)
-        assert result.cv_best_score > 0
+        import nirs4all
+        from nirs4all.workspace.store import WorkspaceStore
+
+        generated = nirs4all.generate.regression(n_samples=80, random_state=0, target_component=0, engine="dag-ml")
+        X = np.asarray(generated.x({}, layout="2d"), dtype=np.float64)
+        y = generated.y({}).ravel()
+        train_count = len(generated.x({"partition": "train"}, layout="2d"))
+        assert train_count == 64 and len(X) == 80
+        np.testing.assert_array_equal(X[:train_count], generated.x({"partition": "train"}, layout="2d"))
+        np.testing.assert_array_equal(X[train_count:], generated.x({"partition": "test"}, layout="2d"))
+        splitter = ShuffleSplit(n_splits=2, random_state=0)
+        snv = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
+        old_snv = MethodsSNV().fit_transform(X)
+        expected = {}
+        scopes = [(str(fold), "val", train, val) for fold, (train, val) in enumerate(splitter.split(X[:train_count]))]
+        scopes.append(("final", "test", np.arange(train_count), np.arange(train_count, len(X))))
+        for fold, partition, train, evaluate in scopes:
+            fixed = PLSRegression(n_components=5, scale=True).fit(snv[train], y[train])
+            predicted = fixed.predict(snv[evaluate]).ravel()
+            old_pls = MethodsPLS(n_components=5, cv=2).fit(old_snv[train], y[train])
+            np.testing.assert_allclose(old_pls.predict(old_snv[evaluate]), predicted, rtol=0, atol=1e-8)
+            expected[fold, partition] = (evaluate, predicted)
+
+        project = tmp_path / "workspace"
+        recipe = [roles.SNV(), splitter, {"model": roles.PLSRegression(n_components=5, scale_x=True)}]
+        with nirs4all.run(
+            recipe, generated, engine="dag-ml", workspace_path=project, refit=True, verbose=0,
+            save_charts=False,
+        ) as result:
+            assert result.execution_engine == "dag-ml"
+            assert np.isfinite(result.cv_best_score) and result.cv_best_score > 0
+            heldout_ids, heldout_values = expected["final", "test"]
+            assert result.best_rmse == pytest.approx(np.sqrt(np.mean((heldout_values - y[heldout_ids]) ** 2)), rel=0, abs=1e-8)
+            rows = {}
+            for row in result.predictions.to_dicts():
+                scope = str(row["fold_id"]), row["partition"]
+                if scope not in expected:
+                    continue
+                assert scope not in rows
+                rows[scope] = row
+                ids, values = expected[scope]
+                np.testing.assert_array_equal(np.sort(row["sample_indices"]), np.sort(ids))
+                expected_by_id = dict(zip(ids, values, strict=True))
+                np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(),
+                                           [expected_by_id[i] for i in row["sample_indices"]], rtol=0, atol=1e-8)
+            assert rows.keys() == expected.keys()
+
+        with WorkspaceStore.open_readonly(project) as workspace:
+            for row in rows.values():
+                stored = workspace.get_prediction(row["id"], load_arrays=True)
+                assert stored["sample_ids"] == row["metadata"]["physical_sample_id"]
+                np.testing.assert_array_equal(np.asarray(stored["y_pred"]).ravel(), np.asarray(row["y_pred"]).ravel())

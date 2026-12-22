@@ -660,6 +660,7 @@ tests/unit/controllers/test_audit_preprocessing_contract.py::test_public_sample_
 tests/unit/controllers/test_audit_preprocessing_contract.py::test_resampler_keeps_skipped_source_headers_and_features
 tests/unit/controllers/test_audit_preprocessing_contract.py::test_resampler_uses_requested_unit_on_second_source
 tests/unit/controllers/test_audit_preprocessing_contract.py::test_source_concat_applies_a_non_idempotent_prefix_once
+tests/unit/controllers/test_audit_preprocessing_contract.py::test_supervised_source_branch_routing_fits_only_fold_training_rows
 tests/unit/controllers/test_audit_target_replay.py
 tests/unit/controllers/test_branch_serialization.py
 tests/unit/controllers/test_methods_fit_inputs.py
@@ -748,7 +749,7 @@ tests/unit/operators/filters/test_metadata.py::TestMetadataFilterValuesToExclude
 tests/unit/operators/filters/test_metadata.py::TestMetadataFilterValuesToKeep
 tests/unit/operators/filters/test_spectral_quality.py
 tests/unit/operators/filters/test_y_outlier.py
-tests/unit/operators/methods/test_n4m_ops.py::TestDualEngine
+tests/unit/operators/methods/test_n4m_ops.py::TestNativePipeline
 tests/unit/operators/models/test_aom_pipeline_cv.py
 tests/unit/operators/models/test_multimodal.py::test_classification_does_not_accept_target_masks
 tests/unit/operators/models/test_multimodal.py::test_classifier_fold_local_fit_does_not_learn_held_out_class_or_statistics
