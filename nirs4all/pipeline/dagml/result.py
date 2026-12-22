@@ -719,6 +719,9 @@ def _scores_to_run_result(
     # the normal fold path above remains authoritative whenever it exists.
     if not cv_variant_ids:
         cv_variant_ids = list(dict.fromkeys(variant_id for (variant_id, partition, fold_id) in by_key if partition == "validation" and fold_id == "avg" and variant_id is not None))
+    if not cv_variant_ids and emit_all_refits:
+        # A group that no fold could score still has a final model and test predictions.
+        cv_variant_ids = list(dict.fromkeys(variant_id for (variant_id, partition, fold_id) in by_key if partition in ("final", "test") and fold_id is None))
     if selected_variant_id is not None:
         if selected_variant_id not in cv_variant_ids:
             raise ValueError("the owner-selected variant has no OOF validation evidence in the score set")

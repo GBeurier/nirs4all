@@ -418,10 +418,10 @@ def test_no_splitter_cli_by_metadata_concat_matches_independent_group_fits_and_a
 @pytest.mark.parity
 @pytest.mark.parametrize("with_cv", [False, True], ids=["full-train", "cv"])
 @pytest.mark.parametrize("heldout", ["train-only", "only-a", "unknown"])
-def test_by_metadata_concat_refuses_partial_coverage_and_preserves_every_trained_partition(
+def test_by_metadata_concat_predicts_the_rows_of_every_trained_partition(
     tmp_path, monkeypatch, with_cv, heldout,
 ) -> None:
-    """One retained model per training group, with no silent held-out routing loss."""
+    """One retained model per training group. A warning names the held-out rows that no model can predict."""
     from nirs4all_core import native_workspace, open_workspace
     from sklearn.model_selection import KFold
 
@@ -458,21 +458,9 @@ def test_by_metadata_concat_refuses_partial_coverage_and_preserves_every_trained
     ]
     workspace = tmp_path / "workspace"
     native_workspace(workspace, "create", project_id="separation-coverage")
-    initial = native_workspace(workspace, "list", read_only=True)
 
     def run():
         return nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=workspace, save_charts=False, verbose=0)
-
-    if heldout == "unknown":
-        def unexpected_fit(*args, **kwargs):
-            pytest.fail("A partition was fitted before validating held-out membership")
-
-        monkeypatch.setattr(Ridge, "fit", unexpected_fit)
-        with pytest.raises(ValueError, match=r"no training partition for prediction sample .*\.s23.*group"):
-            with run():
-                pytest.fail("A held-out row with an unseen partition was admitted")
-        assert native_workspace(workspace, "list", read_only=True) == initial
-        return
 
     x_train = dataset.x({"partition": "train"}, layout="2d")
     y_train = np.asarray(dataset.y({"partition": "train"})).ravel()
@@ -504,8 +492,13 @@ def test_by_metadata_concat_refuses_partial_coverage_and_preserves_every_trained
     replay_ids = ["r.11", "r.2", "r.01", "r.9"]
     expected_replay = points(full, replay_x, replay_groups)
 
-    with run():
-        pass
+    if heldout == "unknown":
+        with pytest.warns(UserWarning, match=r"1 of 4 test rows are in no group with training rows \('group': alien\)"), run():
+            pass
+    else:
+        with run():
+            pass
+    predictable = testing[groups[testing] != "alien"]
     with open_workspace(workspace) as project:
         run_record, = project.runs()
         assert run_record["model_retained"]
@@ -514,7 +507,7 @@ def test_by_metadata_concat_refuses_partial_coverage_and_preserves_every_trained
         holdout = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
         if testing.size:
             row, = holdout
-            compare(row, testing, points(full, dataset.x({"partition": "test"}, layout="2d"), groups[testing]))
+            compare(row, predictable, points(full, dataset.x({"partition": "test"}, layout="2d")[predictable - len(training)], groups[predictable]))
         else:
             assert not any(row["partition"] == "test" for row in rows)
             assert not holdout

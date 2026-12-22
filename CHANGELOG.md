@@ -135,6 +135,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   group that was easiest to predict: 0.155 in cross-validation and 0.141 on
   the test rows, where all rows together give 0.718 and 1.944. The scores of
   each group stay in `result.predictions` and in `result.top()`.
+- Test rows of a group without training rows have no model. The scores leave
+  them out, as in SDK 1.10.0, and a warning now gives their number and their
+  group. A second warning gives the number of training rows that no fold can
+  predict because all training rows of their group are in the validation part.
+- The final model and test predictions of a group that no fold can score are
+  in the result. SDK 1.10.0 left them out without a message.
 
 ### Loading files
 

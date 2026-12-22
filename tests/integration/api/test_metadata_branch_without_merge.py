@@ -119,3 +119,59 @@ def test_the_headline_scores_cover_the_rows_of_all_groups(tmp_path: Path, merge:
         # Each group keeps its own score. SDK 1.10.0 gave the lowest one as the score of the run.
         assert by_name == pytest.approx({name: _rmse(held_out[site[train] == name], y[train][site[train] == name]) for name in ("north", "south", "west")}, abs=2e-6)
         assert min(by_name.values()) < _rmse(held_out, y[train]) / 5
+
+
+@pytest.mark.parametrize("split", [[KFold(4)], []], ids=["cv", "no-splitter"])
+@pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
+@pytest.mark.filterwarnings("ignore:The workspace keeps the scores", "ignore:No splitter")
+def test_test_rows_of_an_unknown_group_are_named_in_a_warning(tmp_path: Path, merge: list[Any], split: list[Any]) -> None:
+    """No model can predict them. The scores cover the other rows, as in SDK 1.10.0, which said nothing."""
+    _, x, y, site = _three_sites()
+    values = site.astype(object)
+    values[[84, 89, 94]], values[80] = "mars", None
+    test = np.setdiff1d(np.arange(80, 105), [80, 84, 89, 94])
+    recipe = [*split, {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}, *merge]
+    with pytest.warns(UserWarning, match=r"4 of 25 test rows are in no group with training rows \('site': None, mars\)"):
+        result = nirs4all.run(recipe, _sites_dataset(x, y, values), workspace_path=tmp_path, save_charts=False, verbose=0)
+    with result:
+        assert result.best_score == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, np.arange(80), test), y[test]), abs=2e-6)
+
+
+@pytest.mark.parametrize("split", [[KFold(4)], []], ids=["cv", "no-splitter"])
+@pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
+@pytest.mark.filterwarnings("ignore:The workspace keeps the scores", "ignore:No splitter")
+def test_rows_without_a_value_form_their_own_group(tmp_path: Path, merge: list[Any], split: list[Any]) -> None:
+    """As in SDK 1.10.0."""
+    _, x, y, site = _three_sites()
+    values, blank = site.astype(object), [*range(4, 28, 2), 80, 81]
+    values[blank] = None
+    site = site.copy()
+    site[blank] = "blank"
+    train, test = np.arange(80), np.arange(80, 105)
+    recipe = [*split, {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}, *merge]
+    with nirs4all.run(recipe, _sites_dataset(x, y, values), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        assert result.best_score == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, train, test), y[test]), abs=2e-6)
+        if split:
+            held_out = np.concatenate([_by_group(Ridge(), x, y, site, fit, rows) for fit, rows in KFold(4).split(train)])
+            assert result.cv_best_score == pytest.approx(_rmse(held_out, y[train]), abs=2e-6)
+
+
+@pytest.mark.filterwarnings("ignore:The workspace keeps the scores")
+def test_a_group_that_no_fold_can_score_keeps_its_final_model(tmp_path: Path) -> None:
+    """All rows of one site are in one fold, so its model exists only after the final fit."""
+    _, x, y, site = _three_sites()
+    order = np.concatenate([np.argsort(site[:80] != "west", kind="stable"), np.arange(80, 105)])  # the 16 rows of west first
+    x, y, site = x[order], y[order], site[order]
+    train, test = np.arange(80), np.arange(80, 105)
+    recipe = [KFold(5), {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}]
+    with pytest.warns(UserWarning, match="16 training rows cannot be predicted in cross-validation.*west"):
+        result = nirs4all.run(recipe, _sites_dataset(x, y, site), workspace_path=tmp_path, save_charts=False, verbose=0)
+    with result:
+        tested = _by_group(Ridge(), x, y, site, train, test)
+        assert result.best_score == pytest.approx(_rmse(tested, y[test]), abs=2e-6)
+        row, = [row for row in result.predictions.filter_predictions(partition="test", fold_id="final") if row["branch_name"] == "west"]
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), tested[site[test] == "west"], rtol=0, atol=2e-6)
+        held_out = np.concatenate([_by_group(Ridge(), x, y, site, fit, rows) for fit, rows in KFold(5).split(train)])
+        scored = np.isfinite(held_out)
+        assert scored.sum() == 64
+        assert result.cv_best_score == pytest.approx(_rmse(held_out[scored], y[train][scored]), abs=2e-6)

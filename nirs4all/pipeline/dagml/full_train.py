@@ -103,7 +103,7 @@ def run_full_train(
         branch_step, _branch_body = separation
         criterion = branch_step["branch"]
         mode, key = ("by_metadata", criterion["by_metadata"]) if "by_metadata" in criterion else ("by_tag", criterion["by_tag"])
-        metadata_by_sample, sample_metadata = _branch_metadata(spectro, identity, mode, key)
+        metadata_by_sample, sample_metadata = _branch_metadata(spectro, identity, mode, key, blank="None")
     partition_train_all = spectro.index_column("sample", {"partition": "train"})
     train_all = partition_train_all
     if train_sample_ids is not None:
@@ -131,6 +131,11 @@ def run_full_train(
             for sample, origin in zip(partition_train_all, origins, strict=True) if sample != origin and origin in allowed_origins
         }
     test = spectro.index_column("sample", {"partition": "test"})
+    if metadata_by_sample is not None:
+        from .run_paths import _predictable_test_rows
+
+        ((key, group_of),) = metadata_by_sample.items()
+        test = _predictable_test_rows(spectro, key, group_of, train, [])
     envelope = build_envelope(spectro, identity, sample_ints=envelope_train, augmentation_by_sample=augmentation_by_sample, metadata_by_sample=metadata_by_sample)
     named_inputs = named_model_input_spec(steps)
     if getattr(spectro, "independent_unit_ids", None) is not None and (

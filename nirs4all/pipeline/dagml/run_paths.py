@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import copy
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -24,6 +24,7 @@ from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leaka
 from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.core.metrics import is_higher_better, prediction_classes, prediction_scores
+from nirs4all.data._predictions.result import _averages_specimens, _specimen_probabilities
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
@@ -808,6 +809,9 @@ def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> No
         aggregate, getattr(spectro, "aggregate_method", None),
         bool(getattr(spectro, "aggregate_exclude_outliers", False)),
     )
+    for row in predictions.iter_entries():
+        if _averages_specimens(repetition, predictions.aggregate_method, row["result_metadata"].get("evaluation"), row["model_classname"]):
+            row["result_metadata"]["classification_evidence"] = {}
     required = {repetition, aggregate}
     columns = [name for name in spectro.metadata_columns if name != "y"]
     if not columns:
@@ -970,7 +974,7 @@ def _aggregate_entry_payload(
     if len(np.unique(group_ids)) == len(y_pred):
         return None
 
-    y_proba_raw = entry.get("y_proba")
+    y_proba_raw = _specimen_probabilities(entry)
     y_proba = None
     if y_proba_raw is not None:
         y_proba_candidate = np.asarray(y_proba_raw)
@@ -2152,7 +2156,8 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
 
     # Per-sample criterion values: the first map seeds the envelope relations (native fan-out reads
     # partition values from it); the second is the adapter's sample_id→metadata map for branch_view.
-    metadata_by_sample, sample_metadata = _branch_metadata(spectro, identity, mode, key)
+    metadata_by_sample, sample_metadata = _branch_metadata(spectro, identity, mode, key, blank="None")
+    test_samples = _predictable_test_rows(spectro, key, metadata_by_sample[key], set(pool) - set(excluded), folds)
     group_by_sample = _split_group_grain(splitter, spectro, pool)
     if augmentation_by_sample is not None:
         samples = [int(sample) for sample in spectro.index_column("sample", {})]
@@ -2172,7 +2177,6 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     # Always by_metadata mode: the criterion (whether nirs4all by_metadata or by_tag) is emitted as a
     # metadata column on the relations, so the native fan-out discovers its values from there.
     has_concat_merge = any(isinstance(step, dict) and step.get("merge") == "concat" for step in pipeline)
-    test_samples = [int(sample) for sample in spectro.index_column("sample", {"partition": "test"})]
     merge: dict[str, Any] = {"merge": "concat", "output_as": "predictions", "id": _MERGE_NODE_ID}
     if has_concat_merge:
         attach_test_cohort(envelope, spectro, identity, test_samples, metadata_by_sample=metadata_by_sample)
@@ -2235,7 +2239,7 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
             local = _scores_to_run_result(
                 outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type,
                 producer=model_id, config_name=config_name,
-                results_by_variant=results_by_variant, identity=identity,
+                results_by_variant=results_by_variant, identity=identity, emit_all_refits=True,
             )
             for row in local.predictions.filter_predictions(load_arrays=True):
                 row["branch_id"] = branch_index
@@ -2257,6 +2261,25 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     if replay_manifest is not None:
         result.per_dataset[spectro.name]["separation_replay"] = replay_manifest
     return result
+
+
+def _predictable_test_rows(spectro: Any, key: str, group_of: dict[int, str], fitted: Iterable[int], folds: list[tuple[list[int], list[int]]]) -> list[int]:
+    """Return the test rows of the groups that have a model. Warn about the rows that no model predicts."""
+    unscored = set()
+    for train, validation in folds:
+        trained = {group_of[int(sample)] for sample in train}
+        unscored.update(row for row in validation if group_of[int(row)] not in trained)
+    if unscored:
+        names = sorted({group_of[int(row)] for row in unscored})
+        warnings.warn(f"{len(unscored)} training rows cannot be predicted in cross-validation: their fold has no training rows with {key!r} equal to {', '.join(names)}.", stacklevel=2)
+    groups = {group_of[int(sample)] for sample in fitted}
+    test = [int(sample) for sample in spectro.index_column("sample", {"partition": "test"})]
+    known = [sample for sample in test if group_of[sample] in groups]
+    if len(known) < len(test):
+        names = sorted({group_of[sample] for sample in set(test).difference(known)})
+        warnings.warn(f"{len(test) - len(known)} of {len(test)} test rows are in no group with training rows ({key!r}: {', '.join(names)}). "
+                      "No model predicts them, and no score includes them.", stacklevel=2)
+    return known
 
 
 def _join_groups(predictions: Predictions, variant_id: Any) -> Predictions:
@@ -2320,26 +2343,26 @@ def _branch_compat_step(step: Any) -> dict[str, Any]:
     return lowered
 
 
-def _branch_metadata(spectro: Any, identity: Any, mode: str, key: str) -> tuple[dict[str, dict[int, Any]], dict[str, dict[str, Any]]]:
+def _branch_metadata(spectro: Any, identity: Any, mode: str, key: str, *, blank: str | None = None) -> tuple[dict[str, dict[int, Any]], dict[str, dict[str, Any]]]:
     """Build the criterion's per-sample metadata: ``({col: {sample_int: value}}, {wire_id: {col: value}})``.
 
     The first map seeds the envelope relations (native fan-out reads partition values from it); the
     second is the adapter's ``sample_id → metadata`` map for honoring each branch's ``branch_view``.
     A ``by_tag`` criterion is represented as a metadata column (the tag value per sample), matching
-    the envelope's metadata-carried relations.
+    the envelope's metadata-carried relations. ``blank`` names the group of the rows without a value.
     """
     sample_ints = [int(value) for value in spectro.index_column("sample", {})]
     origin_ints = [int(value) for value in spectro.index_column("origin", {})]
     values = spectro.metadata_column(key, {}) if mode == "by_metadata" else spectro.get_tag(key, {})
     base_ints = [sample for sample, origin in zip(sample_ints, origin_ints, strict=True) if sample == origin]
     if len(values) == len(sample_ints):
-        by_int = {sample_int: (str(value) if value is not None else None) for sample_int, value in zip(sample_ints, values, strict=True)}
+        by_int = {sample_int: (str(value) if value is not None else blank) for sample_int, value in zip(sample_ints, values, strict=True)}
     elif len(values) == len(base_ints):
-        by_int = {sample_int: (str(value) if value is not None else None) for sample_int, value in zip(base_ints, values, strict=True)}
+        by_int = {sample_int: (str(value) if value is not None else blank) for sample_int, value in zip(base_ints, values, strict=True)}
     else:
         raise ValueError(f"branch metadata {key!r} has {len(values)} values for {len(base_ints)} base rows")
     for sample_int, origin_int in zip(sample_ints, origin_ints, strict=True):
-        if sample_int != origin_int and by_int.get(sample_int) is None:
+        if sample_int != origin_int and by_int.get(sample_int) in (None, blank):
             by_int[sample_int] = by_int[origin_int]
     metadata_by_sample = {key: dict(by_int)}
     sample_metadata = {identity.to_wire(sample_int): {key: value} for sample_int, value in by_int.items()}
