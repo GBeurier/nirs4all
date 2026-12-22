@@ -1,23 +1,28 @@
-"""Public DAG-ML parity for the PyTorch models the legacy runner accepts."""
+"""Public CPU Torch training, controls and archive replay."""
 
 from __future__ import annotations
+
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 from sklearn.model_selection import KFold
 
-from tests import _legacy_oracle
-
 pytest.importorskip("dag_ml")
 torch = pytest.importorskip("torch")
+
+# Raw Torch declarations and host Optuna use live fits and explicit archive
+# export here. The attested workspace route is exercised separately below.
 
 
 @pytest.mark.torch
 @pytest.mark.parity
-def test_legacy_torch_optimizer_mapping_is_stable_across_cv_folds(tmp_path, monkeypatch) -> None:
-    """The configured optimizer remains the same on every legacy CV fold."""
+def test_torch_optimizer_mapping_is_stable_across_cv_and_refit(tmp_path, monkeypatch) -> None:
+    """The actual SGD optimizer receives stable configuration on CV and REFIT."""
+    import nirs4all
     from nirs4all.operators.models.pytorch.nicon import customizable_decon
 
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     original_sgd = torch.optim.SGD
     optimizer_calls = []
 
@@ -37,12 +42,14 @@ def test_legacy_torch_optimizer_mapping_is_stable_across_cv_folds(tmp_path, monk
         }},
     ]
 
-    result = _legacy_oracle.run(
-        pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy-sgd",
+    result = nirs4all.run(
+        pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / "sgd",
         save_charts=False, save_artifacts=False, verbose=0,
     )
     assert np.isfinite(result.cv_best_score)
-    assert len(optimizer_calls) >= 2
+    validation_folds = {row["fold_id"] for row in result.predictions.filter_predictions(partition="val")}
+    assert {"0", "1"} <= validation_folds
+    assert len(optimizer_calls) == 3
     assert all(call == {"lr": 0.001, "momentum": 0.2} for call in optimizer_calls)
     result.close()
 
@@ -72,11 +79,7 @@ def test_builtin_customizable_decon_run_export_replay(tmp_path, monkeypatch, mec
         {"model": customizable_decon, "model_params": {"output_units": 2}, "train_params": {"epochs": 1, "batch_size": 4}},
     ]
 
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-{mechanism}", save_charts=False, save_artifacts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify captured refit identity
@@ -85,7 +88,14 @@ def test_builtin_customizable_decon_run_export_replay(tmp_path, monkeypatch, mec
     assert expected.shape == (3, 2)
 
     archive = result.export(tmp_path / "decon.n4a")
-    np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).y_pred), expected, rtol=1e-6, atol=1e-6)
+    from nirs4all.pipeline.dagml.torch_estimator import DagMLTorchEstimator
+
+    sample_ids = ["scan.Z", "scan-012", "scan.A"]
+    with patch.object(DagMLTorchEstimator, "fit", side_effect=AssertionError("archive replay attempted training")):
+        prediction = nirs4all.predict(archive, {"X": x[:3], "sample_ids": sample_ids})
+    assert list(prediction.sample_ids) == sample_ids
+    assert all(parameter.device.type == "cpu" for parameter in fitted.model_.parameters())
+    np.testing.assert_allclose(np.asarray(prediction.y_pred), expected, rtol=1e-6, atol=1e-6)
     result.close()
 
 
@@ -118,11 +128,7 @@ def test_builtin_customizable_decon_multiclass_logits_replay(tmp_path, monkeypat
         },
     ]
 
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-class-{mechanism}", save_charts=False, save_artifacts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - captured refit model
@@ -132,7 +138,14 @@ def test_builtin_customizable_decon_multiclass_logits_replay(tmp_path, monkeypat
     assert set(expected).issubset({0, 1, 2})
 
     archive = result.export(tmp_path / "torch_multiclass.n4a")
-    np.testing.assert_array_equal(np.asarray(nirs4all.predict(archive, x[:3]).y_pred).reshape(-1), expected)
+    from nirs4all.pipeline.dagml.torch_estimator import DagMLTorchEstimator
+
+    sample_ids = ["scan.Z", "scan-012", "scan.A"]
+    with patch.object(DagMLTorchEstimator, "fit", side_effect=AssertionError("archive replay attempted training")):
+        prediction = nirs4all.predict(archive, {"X": x[:3], "sample_ids": sample_ids})
+    assert list(prediction.sample_ids) == sample_ids
+    assert all(parameter.device.type == "cpu" for parameter in fitted.model_.parameters())
+    np.testing.assert_array_equal(np.asarray(prediction.y_pred).reshape(-1), expected)
     result.close()
 
 
@@ -148,7 +161,7 @@ def test_raw_torch_module_keeps_flat_input_and_multiple_regression_outputs(tmp_p
     model = torch.nn.Linear(16, 2)
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=1), {"model": model, "train_params": {"epochs": 1, "batch_size": 4}}]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
     assert result.execution_engine == "dag-ml"
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify captured refit identity
     assert fitted.input_layout_ == "flat"
@@ -177,7 +190,7 @@ def test_raw_torch_conv_module_receives_channel_axis() -> None:
     )
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=1), {"model": model, "train_params": {"epochs": 1, "batch_size": 4}}]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify captured refit identity
     assert fitted.input_layout_ == "channels_first"
     assert fitted.model_._nirs4all_input_shape == (1, 24)
@@ -209,7 +222,7 @@ def test_builtin_factory_deterministic_finetune_replay(tmp_path) -> None:
         },
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
     assert result.num_predictions >= 4  # both candidate architectures emit fold scores
@@ -250,7 +263,7 @@ def test_builtin_factory_host_optuna_finetune_replay(tmp_path, approach) -> None
         },
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - selected refit candidate
     assert fitted.factory_params["filters1"] in {4, 8}
@@ -287,7 +300,7 @@ def test_host_optuna_sampled_training_control_is_trial_scoped() -> None:
         },
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - selected refit candidate
     assert fitted.factory_params["filters1"] == 4
@@ -295,3 +308,58 @@ def test_host_optuna_sampled_training_control_is_trial_scoped() -> None:
     assert fitted._nirs4all_host_hpo["trials"][0]["effective_model_params"]["batch_size"] == 2  # noqa: SLF001
     assert fitted._nirs4all_host_hpo["effective_selected_model_params"]["batch_size"] == 4  # noqa: SLF001
     result.close()
+
+
+@pytest.mark.torch
+@pytest.mark.parity
+def test_measured_torch_factory_preserves_identity_on_trusted_workspace_replay(tmp_path, monkeypatch) -> None:
+    from nirs4all_core import native_workspace
+
+    import nirs4all
+    from nirs4all.pipeline.dagml.torch_estimator import DagMLTorchEstimator
+    from nirs4all.workspace.store import WorkspaceStore
+
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    rng = np.random.default_rng(42)
+    x = rng.uniform(0, 1, (12, 64)).astype(np.float32)
+    y = (x[:, 0] + x[:, 1]) / 2
+    project = tmp_path / "workspace"
+    fixed = DagMLTorchEstimator(
+        factory_path="nirs4all.operators.models.pytorch.nicon.customizable_decon",
+        factory_params={"filters1": 4}, epochs=1, batch_size=4, device="cpu",
+    )
+    order = [11, 0, 6]
+    with nirs4all.run(
+        [KFold(2), fixed], (x, y), engine="dag-ml", workspace_path=project, save_charts=False, verbose=0,
+    ) as trained:
+        (run,) = trained.per_dataset.values()
+        (artifact,) = trained._dagml_refit_artifacts
+        fitted = artifact["estimator"]
+        assert fitted.model_._nirs4all_input_shape == (1, 64)
+        assert all(parameter.device.type == "cpu" for parameter in fitted.model_.parameters())
+        expected = np.asarray(fitted.predict(x[order]))
+
+    catalog = native_workspace(project, "list", read_only=True)
+    (entry,) = catalog["result"]["runs"]
+    assert entry["model_retained"]
+    assert entry["run_id"] == run["run_id"]
+    assert catalog["workspace_id"] == run["workspace_id"]
+    assert catalog["revision"] == run["workspace_revision"]
+    assert not (project / "store.sqlite").exists()
+
+    sample_ids = ["test.Z", "test.01", "test.2"]
+    request = {
+        "chain_id": run["run_id"], "workspace_path": project, "engine": "dag-ml",
+        "data": {"X": x[order], "sample_ids": sample_ids},
+    }
+    with patch.object(DagMLTorchEstimator, "fit", side_effect=AssertionError("workspace replay attempted training")):
+        with patch("joblib.load", side_effect=AssertionError("untrusted replay hydrated the model")):
+            with WorkspaceStore.open_readonly(project) as workspace:
+                workspace.check_identity(run["workspace_id"], run["workspace_revision"])
+                assert workspace.get_chain(run["run_id"]) is not None
+            with pytest.raises(ValueError, match="trust_host_state"):
+                nirs4all.predict(**request)
+        restored = nirs4all.predict(**request, trust_host_state=True)
+    assert list(restored.sample_ids) == sample_ids
+    np.testing.assert_array_equal(np.asarray(restored.y_pred).reshape(expected.shape), expected)
+    assert native_workspace(project, "list", read_only=True) == catalog
