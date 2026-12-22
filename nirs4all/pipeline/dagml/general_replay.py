@@ -52,7 +52,13 @@ def predict_captured_artifact(
     import dag_ml
 
     estimator, y_transform = artifact["estimator"], artifact.get("y_transform")
-    from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeBySourceFusionModel, _DagmlNativeFusionModel, _DagmlNativeStackingModel
+    from nirs4all.api.result import (
+        _DagmlExportedModel,
+        _DagmlNativeBySourceFusionModel,
+        _DagmlNativeFusionModel,
+        _DagmlNativeMetadataConcatModel,
+        _DagmlNativeStackingModel,
+    )
 
     # General ``.n4a`` archives store the public wrapper as their sole joblib
     # member. Unwrap it before entering the numeric-only DAG callback; public
@@ -163,6 +169,9 @@ def predict_captured_artifact(
             raise ValueError(f"captured predictor requires metadata column {metadata_key!r}") from exc
         if len(metadata_values) != len(storage_ids):
             raise ValueError(f"captured predictor requires metadata column {metadata_key!r} for every input row")
+        if isinstance(estimator, _DagmlNativeMetadataConcatModel):
+            # Reject unknown fitted partitions before DAG wraps callback errors.
+            estimator._checked_partition_labels(metadata_values, len(storage_ids))
         metadata_by_id = dict(zip(storage_ids, metadata_values, strict=True))
     source_metadata = None
     if late_contract is not None:

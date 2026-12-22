@@ -1096,19 +1096,23 @@ class _DagmlNativeMetadataConcatModel:
             "use predict_with_metadata(X, metadata) or pass a dataset with that column"
         )
 
+    def _checked_partition_labels(self, values: Any, row_count: int) -> np.ndarray:
+        groups = np.asarray(values, dtype=object).reshape(-1)
+        if len(groups) != row_count:
+            raise ValueError(f"metadata column {self.metadata_key!r} has {len(groups)} rows, expected {row_count}")
+        labels = np.asarray([str(value) for value in groups], dtype=object)
+        unknown = sorted(set(labels) - set(self.members))
+        if unknown:
+            raise ValueError(f"unknown {self.metadata_key!r} partition values: {unknown!r}")
+        return labels
+
     def predict_with_metadata(self, X: Any, metadata: Mapping[str, Any]) -> np.ndarray:
         if self.metadata_key not in metadata:
             raise ValueError(f"metadata column {self.metadata_key!r} is required for by_metadata bundle prediction")
         features = np.asarray(X)
         if features.ndim != 2:
             raise ValueError("metadata concat bundle expects a 2D feature matrix")
-        groups = np.asarray(metadata[self.metadata_key], dtype=object).reshape(-1)
-        if len(groups) != len(features):
-            raise ValueError(f"metadata column {self.metadata_key!r} has {len(groups)} rows, expected {len(features)}")
-        labels = np.asarray([str(value) for value in groups], dtype=object)
-        unknown = sorted(set(labels) - set(self.members))
-        if unknown:
-            raise ValueError(f"unknown {self.metadata_key!r} partition values: {unknown!r}")
+        labels = self._checked_partition_labels(metadata[self.metadata_key], len(features))
         output: np.ndarray | None = None
         for value, member in self.members.items():
             positions = np.flatnonzero(labels == value)
