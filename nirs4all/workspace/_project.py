@@ -2,10 +2,25 @@
 
 from __future__ import annotations
 
+import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, inspect_workspace_format
+
+
+def run_timestamp(run_id: str, created_at: str | None) -> datetime | None:
+    """Read the recorded UTC time or the publication time of an early native run."""
+    if created_at is not None:
+        parsed = datetime.fromisoformat(created_at)
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    # Older native predictions used local wall time. Only an SDK-issued
+    # run ID carries an unambiguous UTC timestamp for that profile.
+    generated = re.fullmatch(r"(\d{8}T\d{12})Z-[0-9a-f]{8}", run_id)
+    if generated is None:
+        return None
+    return datetime.strptime(generated[1], "%Y%m%dT%H%M%S%f").replace(tzinfo=UTC)
 
 
 def project_pin(workspace_id: str | None, revision: int | None) -> dict[str, Any]:

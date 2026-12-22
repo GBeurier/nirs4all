@@ -17,6 +17,15 @@ from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 pytestmark = pytest.mark.parity
 
 
+def test_early_native_run_ids_preserve_utc_publication_time():
+    from nirs4all.workspace._project import run_timestamp
+
+    identifier = "20261222T042215961223Z-a4c66e98"
+    assert run_timestamp(identifier, None) == datetime(2026, 12, 22, 4, 22, 15, 961223, tzinfo=UTC)
+    assert run_timestamp(identifier, "2026-12-22T05:20:00+01:00") == datetime(2026, 12, 22, 4, 20, tzinfo=UTC)
+    assert run_timestamp("other-host", None) is None
+
+
 def test_exact_job_provenance_and_old_record_recovery_never_fit(tmp_path, monkeypatch):
     rng = np.random.default_rng(11)
     x = rng.normal(size=(24, 6))

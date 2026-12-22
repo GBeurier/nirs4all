@@ -157,6 +157,7 @@ def _recover(runs: _Runs, *, pipeline: list[Any], datasets: list[dict[str, Any]]
     from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
     from nirs4all.pipeline.dagml.sequential_models import sequential_model_pipelines
+    from nirs4all.workspace._project import run_timestamp
 
     def timestamp(value: str) -> datetime:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -201,17 +202,8 @@ def _recover(runs: _Runs, *, pipeline: list[Any], datasets: list[dict[str, Any]]
 
     candidates_in_time = []
     for run_id, (_, run) in runs.items():
-        created_at = run.get("created_at")
-        if created_at is not None:
-            recorded_time = timestamp(created_at)
-        else:
-            # Early native records have local row timestamps. The SDK-generated
-            # run ID contains the exact UTC publication time in its defined format.
-            generated = re.fullmatch(r"(\d{8}T\d{12})Z-[0-9a-f]{8}", run_id)
-            if generated is None:
-                continue
-            recorded_time = datetime.strptime(generated[1], "%Y%m%dT%H%M%S%f").replace(tzinfo=UTC)
-        if start <= recorded_time.replace(microsecond=0) <= end:
+        recorded_time = run_timestamp(run_id, run.get("created_at"))
+        if recorded_time is not None and start <= recorded_time.replace(microsecond=0) <= end:
             candidates_in_time.append((run_id, run))
     if len(candidates_in_time) > 2048:
         raise ValueError("Lineage recovery candidate set exceeds its bound")

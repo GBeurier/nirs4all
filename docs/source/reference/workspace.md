@@ -303,6 +303,21 @@ snapshot and returns a detached in-memory result. Pass
 load blocks while projecting the metadata. To keep several queries
 on the same revision, use a read-only workspace handle.
 
+Successive model checkpoints keep the one-based `step_idx` of the
+original recipe, even if they reuse one set of folds. Use the run,
+pipeline and prediction IDs to distinguish variants at the same step.
+Run creation and completion times are UTC datetimes. If the run contains
+no recorded completion time, the reader leaves that value empty.
+
+For repeated observations, the live Python result can group a chart by
+another complete, repeated scalar metadata column such as a lot or site.
+The workspace retains the declared `repetition` and `aggregate` columns.
+For example, set `repetition="sample_id"` and `aggregate="lot_id"` to
+keep each sample in one fold and report by lot after reopening. Reporting
+by lot does not constrain the split by lot. The option `aggregate=True`
+groups the report by observed target value. These views do not change the
+selection metric or the independent units declared to DAG-ML.
+
 ```python
 from nirs4all.workspace.store import WorkspaceStore
 

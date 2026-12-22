@@ -16,7 +16,7 @@ import polars as pl
 
 from nirs4all.core.task_type import matches_task_type
 
-from ._project import ensure_project, require_project
+from ._project import ensure_project, require_project, run_timestamp
 
 if TYPE_CHECKING:
     from nirs4all.data.predictions import Predictions
@@ -48,7 +48,7 @@ def _frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
 def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> pl.DataFrame:
     if offset < 0 or (limit is not None and limit < 0):
         raise ValueError("Page offset and limit must be non-negative")
-    rows.sort(key=lambda r: r["created_at"], reverse=True)
+    rows.sort(key=lambda r: (r["created_at"] is not None, r["created_at"]), reverse=True)
     return _frame(rows[offset:None if limit is None else offset + limit])
 
 
@@ -198,7 +198,7 @@ class WorkspaceStore:
             "parent_run_id": run.get("parent_run_id"), "status": "completed", "error": None,
             "config": {**run["config"], "has_refit": any(row["fold_id"] == "final" for row in rows)},
             "datasets": [run["dataset"]], "summary": summary,
-            "created_at": datetime.fromisoformat(run["created_at"]),
+            "created_at": run_timestamp(entry["run_id"], run.get("created_at")),
             # A prediction timestamp cannot establish when its run completed.
             "completed_at": datetime.fromisoformat(run["completed_at"]) if run.get("completed_at") else None,
         }
