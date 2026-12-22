@@ -17,11 +17,6 @@ recipe:
     - {class: n4m.SNV}
     - {model: {class: n4m.PLS, params: {n_components: 4}}}
 # No validation row is removed: the twelve predictions stay.
-hosts:
-  r:
-    pending:
-      refused: "unsupported portable class: n4m:filters.y_outlier"
-      gap: "The R SDK validates portable recipes with its own operator list (R/portable.R), which has no sample filter; Core accepts the recipe"
 expect:
   outcome: run
   anchor: anchors/portable.registry.exclude_y.json

@@ -19,7 +19,7 @@ for scenario in "$pack"/scenarios/${SCENARIOS:-*}.yaml; do
     id="$(basename "$scenario" .yaml)"
     ids+=("$id")
     mkdir -p "$out/$id"
-    rm -f "$out/$id/$host".*
+    rm -rf "${out:?}/$id/$host".*
     "$verify" plan "$scenario" > "$out/$id/plan.json"
 done
 
