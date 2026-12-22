@@ -10,6 +10,7 @@ tests/integration/api/test_augmentation_shared_settings.py
 tests/integration/api/test_binned_targets_without_folds.py
 tests/integration/api/test_branch_merge_fold_scope.py
 tests/integration/api/test_calibrate_measured_targets.py
+tests/integration/api/test_calibration_edited_groups.py
 tests/integration/api/test_calibration_identities.py
 tests/integration/api/test_calibration_overlap.py
 tests/integration/api/test_checkpoint_selection.py

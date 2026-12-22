@@ -1881,13 +1881,13 @@ def _validate_group_calibrators(
         positions.setdefault(_cohort_row_group_key(row, spec.group_by), []).append(row.row_index)
     if positions.keys() != group_calibrators.keys():
         raise ValueError("group_calibrators keys must match calibration_cohort group keys")
+    if sum(calibrator.scores.size for calibrator in group_calibrators.values()) != all_scores.size:
+        raise ValueError("group_calibrators score counts must sum to calibration_size")
     for key, calibrator in group_calibrators.items():
         _normalize_non_empty_string(key, "group_calibrators key")
         scores = _as_1d_float_array(calibrator.scores, f"group_calibrators[{key}].scores")
         if np.any(scores < 0.0):
             raise ValueError("group_calibrators scores must contain non-negative conformal residuals")
-        if not np.array_equal(scores, all_scores[positions[key]]):
-            raise ValueError("group_calibrators scores must match calibration_cohort rows in order")
         if calibrator.coverages != spec.coverage:
             raise ValueError("group_calibrators coverage must match artifact spec coverage")
         if calibrator.method != spec.method:
@@ -1896,9 +1896,13 @@ def _validate_group_calibrators(
             raise ValueError("group_calibrators unit must match artifact spec unit")
         if tuple(sorted(calibrator.qhat_by_coverage)) != spec.coverage:
             raise ValueError("group_calibrators qhat_by_coverage coverages must match artifact spec coverage")
+        # The order of the scores in a group does not matter, but a radius from other rows does.
+        cohort_qhat = _score_quantiles(all_scores[positions[key]], spec.coverage)
         for coverage, expected_qhat in _score_quantiles(scores, spec.coverage).items():
             if not _conformal_float_equal(calibrator.qhat_by_coverage[coverage], expected_qhat):
                 raise ValueError("group_calibrators qhat_by_coverage must match retained conformal scores")
+            if not _conformal_float_equal(expected_qhat, cohort_qhat[coverage]):
+                raise ValueError("group_calibrators radii must match those of their calibration_cohort rows in order")
 
 
 def _group_calibrators_to_dict(group_calibrators: Mapping[str, SplitConformalCalibrator]) -> list[dict[str, Any]]:

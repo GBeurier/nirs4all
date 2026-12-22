@@ -385,10 +385,11 @@ SDK 1.10.0 refused these recipes before the first fit.
   - *What stays.* Scores, and the value of each sample. `nirs4all.predict`
     always kept the given order.
 - **Recheck grouped intervals** if a stored calibration artifact was
-  assembled or edited outside the SDK. Previous versions checked the
-  total score count across groups. They could accept a group's scores
-  under another group's key and produce a different radius. Reload now
-  checks each group's scores against the ordered calibration cohort.
+  assembled or edited outside the SDK. Previous versions accepted a
+  group's scores under another group's key and gave the interval of the
+  wrong group. In one example the half widths 7 and 2 were exchanged.
+  Loading now refuses an artifact in which the radius of a group is not
+  that of its own samples. Files written by the SDK load as before.
   Recalibrate from the original observations if this check fails.
 - DAG-ML now computes split conformal scores, ranks, intervals and
   diagnostics for aligned regression arrays. Half-infinite intervals and
