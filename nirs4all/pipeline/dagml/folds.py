@@ -292,7 +292,12 @@ def _fold_file_folds(splitter: FoldFileDagMlSplitStep, spectro: Any, pool: list[
     """
     from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
 
-    folds = FoldFileParser().parse(splitter.fold_file)
+    from .steps import AttachedFoldsDagMlSplitStep
+
+    if isinstance(splitter, AttachedFoldsDagMlSplitStep):
+        folds = [(list(train), list(val)) for train, val in splitter.folds]
+    else:
+        folds = FoldFileParser().parse(splitter.fold_file)
     if not folds:
         raise ValueError(f"No folds found in file: {splitter.fold_file}")
     # Samples held out for a missing target are known dataset IDs outside the
@@ -305,9 +310,43 @@ def _fold_file_folds(splitter: FoldFileDagMlSplitStep, spectro: Any, pool: list[
     missing_ids = all_fold_ids - pool_set
     if missing_ids:
         if len(missing_ids) > len(all_fold_ids) * 0.1:
-            raise ValueError(f"Fold file contains {len(missing_ids)} sample IDs not in dataset: {sorted(missing_ids)[:10]}")
+            origin = "set_folds" if isinstance(splitter, AttachedFoldsDagMlSplitStep) else "Fold file"
+            raise ValueError(f"{origin} contains {len(missing_ids)} sample IDs not in dataset: {sorted(missing_ids)[:10]}")
         folds = [([sample for sample in train if sample in pool_set], [sample for sample in val if sample in pool_set]) for train, val in folds]
     return [([int(sample) for sample in train if sample not in excluded], [int(sample) for sample in val]) for train, val in folds]
+
+
+def _contains_split_step(value: Any) -> bool:
+    """Whether a recipe has a splitter at any level, for example inside a branch."""
+    from .steps import _is_split_step
+
+    if _is_split_step(value):
+        return True
+    if isinstance(value, dict):
+        return any(_contains_split_step(item) for item in value.values())
+    return isinstance(value, (list, tuple)) and any(_contains_split_step(item) for item in value)
+
+
+def use_attached_folds(pipeline: Any, spectro: Any) -> Any:
+    """Cross-validate on the folds of ``SpectroDataset.set_folds`` when the recipe has no splitter.
+
+    A splitter or a declared validation partition in the same run wins, and a
+    warning says that the attached folds are not used.
+    """
+    from .steps import AttachedFoldsDagMlSplitStep
+
+    folds = tuple((tuple(int(sample) for sample in train), tuple(int(sample) for sample in val)) for train, val in getattr(spectro, "folds", None) or ())
+    if not isinstance(pipeline, list) or not any(val for _, val in folds):
+        return pipeline
+    winner = (
+        "the splitter of the pipeline" if _contains_split_step(pipeline)
+        else "the declared validation partition" if spectro.index_column("sample", {"partition": "val"})
+        else None
+    )
+    if winner is not None:
+        warnings.warn(f"The {len(folds)} folds attached to the dataset with set_folds are not used: {winner} decides.", UserWarning, stacklevel=2)
+        return pipeline
+    return [AttachedFoldsDagMlSplitStep(splitter="set_folds", folds=folds), *pipeline]
 
 
 def lower_fold_file_holdout(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list[int] | None]:

@@ -118,6 +118,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Folds, groups and tuning
 
+- **Run again if you attached folds with `dataset.set_folds` and gave no
+  splitter.** SDK 1.10.0 ignored these folds without a message, although its
+  documentation recommends them. It fitted the model once and gave no
+  cross-validation error.
+  - *Who is affected.* Recipes without a splitter on a dataset with attached
+    folds. This includes folds declared in a configuration that is loaded with
+    `DatasetConfigs.from_io`.
+  - *What changes.* The attached folds are the cross-validation, exactly like
+    `{"split": "folds.csv"}` with the same samples. A choice or a parameter
+    range is now selected on their error. One attached fold is a holdout: the
+    model is fitted on its training samples and scored on the others.
+  - *What stays.* A splitter in the recipe, or a declared validation
+    partition, still decides. A warning now says that the attached folds are
+    not used.
 - **Recheck comparisons made with an unseeded shuffling splitter.** Each
   model of an `_or_`, or each value of a `_range_`, got its own folds. The
   scores then also compared the folds. One run now draws the folds once for

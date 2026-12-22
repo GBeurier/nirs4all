@@ -311,7 +311,7 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         indices = dataset_indices
         unsplit_sweep = isinstance(runtime_steps, list) and PipelineConfigs._has_gen_keys(runtime_steps) and not any(_is_split_step(step) for step in runtime_steps)
         if unsplit_sweep and not has_residual_choices:
-            # A declared validation set turns an otherwise unsplit sweep into
+            # A declared validation set, or folds attached to the dataset, turn an otherwise unsplit sweep into
             # one owner selection. Decide per dataset before drawing variants.
             if declared_holdouts is None:
                 from nirs4all.data.dataset import SpectroDataset
@@ -322,7 +322,7 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
                 for position, supplied in enumerate(datasets):
                     materialized = supplied if isinstance(supplied, SpectroDataset) else _materialize_dataset(supplied)
                     datasets[position] = materialized
-                    if materialized.index_column("sample", {"partition": "val"}):
+                    if materialized.index_column("sample", {"partition": "val"}) or any(val for _, val in materialized.folds):
                         declared_holdouts.append(position)
             if declared_holdouts:
                 pipeline_entries.append((single_pipeline, pipeline_name, None, model_step, declared_holdouts))

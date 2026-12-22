@@ -76,7 +76,7 @@ from .finetune_lowering import (
     lower_deterministic_finetune_params_to_generators,
     reject_native_training_param_overrides,
 )
-from .folds import FoldDraws, _build_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, validate_repetition_holdout, warn_about_split_options
+from .folds import FoldDraws, _build_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, use_attached_folds, validate_repetition_holdout, warn_about_split_options
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
 from .methods_operands import USED_METHODS_STEP, bind_reference_source
 from .native_results import native_results_enabled, write_native_results
@@ -480,6 +480,7 @@ def run_via_dagml(
 
     materialized = _materialize_dataset(dataset)
     spectro = with_measured_targets(materialized, pipeline)
+    pipeline = use_attached_folds(pipeline, spectro)
     declared_validation = spectro.index_column("sample", {"partition": "val"})
     if declared_validation:
         from nirs4all.operators.models.meta import MetaModel

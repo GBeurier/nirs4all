@@ -56,6 +56,13 @@ class FoldFileDagMlSplitStep(DagMlSplitStep):
     fold_file: str = ""
 
 
+@dataclass(frozen=True)
+class AttachedFoldsDagMlSplitStep(FoldFileDagMlSplitStep):
+    """The sample IDs that ``SpectroDataset.set_folds`` attached to the dataset, read like those of a fold file."""
+
+    folds: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...] = ()
+
+
 def _needs_wavelength_injection(operator: Any) -> bool:
     """Bind the host axis for strict physical transforms and native axis roles."""
     if getattr(operator, "_requires_wavelengths", False) is True:
