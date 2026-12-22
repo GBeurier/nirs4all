@@ -9,11 +9,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 from n4m import roles
+from PIL import Image
 from sklearn.linear_model import Ridge
 
 import nirs4all
-from nirs4all.controllers.charts.folds import FoldChartController
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -39,30 +38,20 @@ def test_fold_charts_on_both_sides_of_file_holdout_keep_legacy_partitions(
     fold_file.write_text(json.dumps([{"train": list(range(10, 20)), "val": list(range(10))}]), encoding="utf-8")
     pipeline = ["chart_2d", "fold_chart", {"split": str(fold_file)}, "chart_2d", "fold_chart", {"model": Ridge()}]
 
-    observed: list[tuple[int, int]] = []
-    original_execute = FoldChartController.execute
-
-    def observe(self, step_info, dataset, context, runtime_context, **kwargs):
-        observed.append((len(dataset.index_column("sample", {"partition": "train"})),
-                         len(dataset.index_column("sample", {"partition": "test"}))))
-        return original_execute(self, step_info, dataset, context, runtime_context, **kwargs)
-
-    monkeypatch.setattr(FoldChartController, "execute", observe)
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert observed == [(20, 0), (10, 10)]
-    observed.clear()
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
-    assert observed == [(20, 0), (10, 10)]
     reports = [Path(path) for item in native.per_dataset.values() for path in item["chart_reports"]]
     assert len(reports) == 4
-    for report, expected in zip(reports, ({"train": 20}, {"train": 20}, {"train": 10, "test": 10}, {"train": 10, "test": 10}), strict=True):
+    before = dict.fromkeys(range(20), "train")
+    after = {sample: "test" if sample < 10 else "train" for sample in before}
+    for report, expected in zip(reports, (before, before, after, after), strict=True):
+        with Image.open(report.with_suffix(".png")) as image:
+            assert image.format == "PNG"
+            image.verify()
         with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
             rows = list(csv.DictReader(stream))
         partitions = {int(row["sample_index"]): row["partition"] for row in rows}
-        assert {partition: list(partitions.values()).count(partition) for partition in set(partitions.values())} == expected
-    legacy.close()
+        assert partitions == expected
     native.close()
 
 
@@ -88,28 +77,19 @@ def test_augmented_chart_discloses_early_holdout_training_scope(
         "transformers": [roles.GaussianNoise(sigma=0.0)], "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, "fold_chart", {"split": str(fold_file)}, {"model": Ridge()}]
-    observed: list[int] = []
-    original_execute = FoldChartController.execute
-
-    def observe(self, step_info, dataset, context, runtime_context, **kwargs):
-        observed.append(len(dataset.index_column("sample", {"partition": "train"})))
-        return original_execute(self, step_info, dataset, context, runtime_context, **kwargs)
-
-    monkeypatch.setattr(FoldChartController, "execute", observe)
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert observed == [40]
-    observed.clear()
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
-    assert observed == [20]
     report = Path(next(path for item in native.per_dataset.values() for path in item["chart_reports"]))
     with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     assert len({int(row["sample_index"]) for row in rows}) == 20
     assert len({int(row["sample_index"]) for row in rows if row["synthetic"] == "True"}) == 10
+    assert {row["partition"] for row in rows} == {"train"}
+    assert {int(row["origin_sample_index"]) for row in rows} == set(range(10, 20))
+    with Image.open(report.with_suffix(".png")) as image:
+        assert image.format == "PNG"
+        image.verify()
     assert "single-file test holdout was applied before augmentation" in report.read_text(encoding="utf-8")
-    legacy.close()
     native.close()
 
 
@@ -139,28 +119,17 @@ def test_augmentation_and_two_file_folds_keep_ordered_chart_stages(
         "transformers": [roles.GaussianNoise(sigma=0.0)], "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, "fold_chart", {"split": str(fold_file)}, "fold_chart", {"model": Ridge()}]
-    observed: list[tuple[int, int]] = []
-    original_execute = FoldChartController.execute
-
-    def observe(self, step_info, dataset, context, runtime_context, **kwargs):
-        observed.append((len(dataset.index_column("sample", {"partition": "train"})), len(dataset.folds or [])))
-        return original_execute(self, step_info, dataset, context, runtime_context, **kwargs)
-
-    monkeypatch.setattr(FoldChartController, "execute", observe)
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert observed == [(40, 0), (40, 2)]
-    observed.clear()
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
-    assert observed == [(40, 0), (40, 2)]
     reports = [Path(path) for item in native.per_dataset.values() for path in item["chart_reports"]]
     assert len(reports) == 2
     for report, expected_folds in zip(reports, (0, 2), strict=True):
+        with Image.open(report.with_suffix(".png")) as image:
+            assert image.format == "PNG"
+            image.verify()
         with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
             rows = list(csv.DictReader(stream))
         assert len({int(row["sample_index"]) for row in rows}) == 40
         assert len({int(row["sample_index"]) for row in rows if row["synthetic"] == "True"}) == 20
         assert len(json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))["folds"]) == expected_folds
-    legacy.close()
     native.close()

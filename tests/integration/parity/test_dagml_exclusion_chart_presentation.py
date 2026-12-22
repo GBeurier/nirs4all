@@ -5,15 +5,15 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from n4m import roles
+from PIL import Image
 from sklearn.linear_model import Ridge
 
 import nirs4all
-import nirs4all.controllers.charts.exclusion as exclusion_module
 from nirs4all.data.dataset import SpectroDataset
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -52,28 +52,24 @@ def test_custom_exclusion_title_legend_and_all_partition_match_legacy(
         }},
         {"model": Ridge()},
     ]
-    presentation: list[tuple[str, bool, str]] = []
-    original_keep = exclusion_module.keep_or_close_figures
-
-    def observe(figure, **kwargs):
-        axis = figure.axes[0]
-        presentation.append((axis.get_title(), axis.get_legend() is None, axis.name))
-        return original_keep(figure, **kwargs)
-
-    monkeypatch.setattr(exclusion_module, "keep_or_close_figures", observe)
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy",
-                          save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("exclusion_chart_None_reason.png"))
-    assert presentation == [("All observed exclusions", True, "3d")]
-    presentation.clear()
+    existing_figures = set(plt.get_fignums())
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", allow_fallback=False,
-                          workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
-    assert presentation == [("All observed exclusions", True, "3d")]
+                          workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True,
+                          save_artifacts=False, verbose=0)
+    (number,) = set(plt.get_fignums()) - existing_figures
+    figure = plt.figure(number)
+    try:
+        (axis,) = figure.axes
+        assert (axis.get_title(), axis.get_legend() is None, axis.name) == ("All observed exclusions", True, "3d")
+    finally:
+        plt.close(figure)
     report = Path(next(path for item in native.per_dataset.values() for path in item["chart_reports"]))
+    with Image.open(report.with_suffix(".png")) as image:
+        assert image.format == "PNG"
+        image.verify()
     with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     assert {int(row["sample_index"]) for row in rows} == set(range(30))
     assert {int(row["sample_index"]) for row in rows if row["excluded"] == "True"} >= {0}
     assert "All observed exclusions" in report.read_text(encoding="utf-8")
-    legacy.close()
     native.close()

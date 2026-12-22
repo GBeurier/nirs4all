@@ -6,18 +6,18 @@ import csv
 import json
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import pytest
 from n4m import roles
+from PIL import Image
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.controllers.charts.spectral_distribution import SpectralDistributionController
 from nirs4all.data.dataset import SpectroDataset
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -33,7 +33,27 @@ def _mechanism(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
 
 
 def _reports(result: object) -> list[Path]:
-    return [Path(path) for item in result.per_dataset.values() for path in item["chart_reports"]]
+    reports = [Path(path) for item in result.per_dataset.values() for path in item["chart_reports"]]
+    for report in reports:
+        with Image.open(report.with_suffix(".png")) as image:
+            assert image.format == "PNG"
+            image.verify()
+    return reports
+
+
+def _assert_rendered_options(previous_figures: set[int], *, layout: str | None = None, alphas: tuple[float, ...] = ()) -> None:
+    figures = [plt.figure(number) for number in set(plt.get_fignums()) - previous_figures]
+    try:
+        if layout is not None:
+            labels = [text.get_text() for figure in figures for text in figure.texts]
+            labels.extend(axis.get_title() for figure in figures for axis in figure.axes)
+            assert any(f"[{layout}]" in label for label in labels)
+        if alphas:
+            rendered = {line.get_alpha() for figure in figures for axis in figure.axes for line in axis.lines}
+            assert set(alphas) <= rendered
+    finally:
+        for figure in figures:
+            plt.close(figure)
 
 
 @pytest.mark.parity
@@ -53,8 +73,6 @@ def test_fold_metadata_color_is_in_numeric_alternative(tmp_path: Path, monkeypat
         return samples
 
     pipeline = [KFold(3), "fold_specimen", {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("fold_visualization_*_specimen.png"))
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     reports = _reports(native)
     assert len(reports) == 1
@@ -65,7 +83,6 @@ def test_fold_metadata_color_is_in_numeric_alternative(tmp_path: Path, monkeypat
     report_html = reports[0].read_text(encoding="utf-8")
     assert "Color coding uses metadata column &#x27;specimen&#x27;" in report_html
     assert "Download exact numeric inputs" in report_html
-    legacy.close()
     native.close()
 
 
@@ -94,9 +111,9 @@ def test_spectra_and_y_charts_preserve_excluded_rows_when_requested(
         {"chart_y": {"include_excluded": True, "highlight_excluded": True, "layout": "staggered"}},
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("Y_distribution_*_with_excluded_staggered.png"))
-    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
+    previous_figures = set(plt.get_fignums())
+    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0)
+    _assert_rendered_options(previous_figures, layout="staggered")
     reports = _reports(native)
     assert len(reports) == 2
     for report in reports:
@@ -106,7 +123,6 @@ def test_spectra_and_y_charts_preserve_excluded_rows_when_requested(
         assert len(membership) == 30
         assert membership[0]
         assert sum(membership.values()) >= 1
-    legacy.close()
     native.close()
 
 
@@ -129,10 +145,9 @@ def test_augmentation_details_and_y_layout_preserve_legacy_chart_options(
         {"chart_y": {"layout": "stacked"}},
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("Augmentation_Details_Chart.png"))
-    assert list((tmp_path / "legacy").rglob("Y_distribution_*_stacked.png"))
-    native = nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
+    previous_figures = set(plt.get_fignums())
+    native = nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0)
+    _assert_rendered_options(previous_figures, layout="stacked", alphas=(0.7, 0.3))
     reports = _reports(native)
     assert len(reports) == 2
     for report in reports:
@@ -150,7 +165,6 @@ def test_augmentation_details_and_y_layout_preserve_legacy_chart_options(
     assert {row["plotted_in"] for row in rows} == set(groups)
     assert "16 spectra actually plotted" in details.read_text(encoding="utf-8")
     assert "synthetic augmentation features" in details.read_text(encoding="utf-8")
-    legacy.close()
     native.close()
 
 
@@ -171,11 +185,10 @@ def test_augmentation_overlay_alternative_matches_legacy_sample_limit(
         {"augment_chart": {"alpha_original": 0.6, "alpha_augmented": 0.2, "max_samples": 5}},
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy",
-                          save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("Augmentation_Chart.png"))
+    previous_figures = set(plt.get_fignums())
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False,
-                          workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
+                          workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0)
+    _assert_rendered_options(previous_figures, alphas=(0.6, 0.2))
     report, = _reports(native)
     with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
@@ -187,7 +200,6 @@ def test_augmentation_overlay_alternative_matches_legacy_sample_limit(
     assert len(rows) == 10 * x.shape[1]
     assert {row["plotted_in"] for row in rows} == {"Original", "Augmented"}
     assert "10 spectra actually plotted" in report.read_text(encoding="utf-8")
-    legacy.close()
     native.close()
 
 
@@ -208,9 +220,6 @@ def test_augmentation_details_exports_each_plotted_transformer_group(
         {"augmentation_details_chart": {"max_samples": 5}},
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("Augmentation_Details_Chart.png"))
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     report, = _reports(native)
@@ -223,7 +232,6 @@ def test_augmentation_details_exports_each_plotted_transformer_group(
     assert {int(row["sample_index"]) for row in rows} == {sample for ids in groups.values() for sample in ids}
     assert {row["plotted_in"] for row in rows} == set(groups)
     assert len({int(row["sample_index"]) for row in rows if row["synthetic"] == "True"}) == 10
-    legacy.close()
     native.close()
 
 
@@ -245,8 +253,6 @@ def test_source_specific_spectra_and_envelope_reports_export_only_plotted_source
         return samples
 
     pipeline = [{"chart_2d": {"include_excluded": True, "highlight_excluded": True}}, "spectra_envelope", KFold(2), {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert len(list((tmp_path / "legacy").rglob("*.png"))) >= 4
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     reports = _reports(native)
     assert len(reports) == 4
@@ -256,7 +262,6 @@ def test_source_specific_spectra_and_envelope_reports_export_only_plotted_source
         assert {int(row["source"]) for row in rows} == {index % 2}
         values = np.asarray([float(row["value"]) for row in rows]).reshape(20, 6)
         np.testing.assert_allclose(values, left if index % 2 == 0 else right, rtol=0, atol=1e-5)
-    legacy.close()
     native.close()
 
 
@@ -276,28 +281,25 @@ def test_envelope_after_augmentation_exports_only_observed_spectra(
         }},
         "spectra_envelope", {"model": Ridge()},
     ]
-    plotted_rows: list[int] = []
-    original_plot = SpectralDistributionController._plot_spectral_distribution
-
-    def observe(self, axis, train, test, *args, **kwargs):
-        plotted_rows.append(len(train))
-        return original_plot(self, axis, train, test, *args, **kwargs)
-
-    monkeypatch.setattr(SpectralDistributionController, "_plot_spectral_distribution", observe)
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert plotted_rows == [20]
-    plotted_rows.clear()
+    existing_figures = set(plt.get_fignums())
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
-                          workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
-    assert plotted_rows == [20]
+                          workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True,
+                          save_artifacts=False, verbose=0)
+    (number,) = set(plt.get_fignums()) - existing_figures
+    figure = plt.figure(number)
+    try:
+        (axis,) = figure.axes
+        # The renderer consumes the observed spectra, independently of the CSV alternative.
+        (mean,) = axis.lines
+        np.testing.assert_allclose(mean.get_ydata(), x.astype(np.float32).mean(axis=0), rtol=0, atol=1e-7)
+    finally:
+        plt.close(figure)
     report, = _reports(native)
     with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     assert {int(row["sample_index"]) for row in rows} == set(range(20))
     assert {row["synthetic"] for row in rows} == {"False"}
     assert "only observed samples are included" in report.read_text(encoding="utf-8")
-    legacy.close()
     native.close()
 
 
@@ -311,9 +313,6 @@ def test_fold_envelope_exports_only_first_plotted_processing(
     x = rng.normal(size=(24, 6))
     y = x[:, 0] - x[:, 1]
     pipeline = [StandardScaler(), KFold(3), "spectral_distribution", {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=True,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("spectral_distribution_3folds.png"))
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     report, = _reports(native)
@@ -322,7 +321,6 @@ def test_fold_envelope_exports_only_first_plotted_processing(
     assert {int(row["sample_index"]) for row in rows} == set(range(24))
     assert {int(row["processing"]) for row in rows} == {0}
     assert "Processing indices shown: [0]" in report.read_text(encoding="utf-8")
-    legacy.close()
     native.close()
 
 
@@ -347,9 +345,6 @@ def test_categorical_fold_colors_and_spectra_dist_alias_with_test_partition(
         return samples
 
     pipeline = [KFold(3), "fold_specimen", "spectra_dist", {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert len(list((tmp_path / "legacy").rglob("*.png"))) == 2
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     fold_report, envelope_report = _reports(native)
@@ -364,7 +359,6 @@ def test_categorical_fold_colors_and_spectra_dist_alias_with_test_partition(
     }
     assert {int(row["processing"]) for row in envelope_rows} == {0}
     assert "3 scored cross-validation folds" in envelope_report.read_text(encoding="utf-8")
-    legacy.close()
     native.close()
 
 
@@ -393,9 +387,6 @@ def test_two_source_3d_spectra_include_and_highlight_excluded_samples(
         {"chart_3d": {"include_excluded": True, "highlight_excluded": True}},
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy",
-                          save_charts=True, save_artifacts=False, verbose=0)
-    assert len(list((tmp_path / "legacy").rglob("3D_Chart_src*.png"))) == 2
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     reports = _reports(native)
@@ -408,7 +399,6 @@ def test_two_source_3d_spectra_include_and_highlight_excluded_samples(
         assert {int(row["sample_index"]) for row in rows if row["excluded"] == "True"} >= {0}
         values = np.asarray([float(row["value"]) for row in rows]).reshape(25, 6)
         np.testing.assert_allclose(values, left if source == 0 else right, rtol=0, atol=1e-5)
-    legacy.close()
     native.close()
 
 
@@ -428,9 +418,6 @@ def test_legacy_chart_aliases_preserve_order_after_augmentation(
         }},
         "augmentation_chart", "2d_chart", "3d_chart", KFold(2), "chart_fold", {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert len(list((tmp_path / "legacy").rglob("*.png"))) == 4
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     reports = _reports(native)
@@ -442,7 +429,6 @@ def test_legacy_chart_aliases_preserve_order_after_augmentation(
             rows = list(csv.DictReader(stream))
         assert {int(row["sample_index"]) for row in rows} == set(range(36))
     assert len(json.loads(reports[-1].with_suffix(".json").read_text(encoding="utf-8"))["folds"]) == 2
-    legacy.close()
     native.close()
 
 
@@ -466,9 +452,6 @@ def test_multisource_fold_grid_envelopes_keep_source_and_test_membership(
         return samples
 
     pipeline = [KFold(3), "spectra_envelope", {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert len(list((tmp_path / "legacy").rglob("spectral_distribution_3folds_src*.png"))) == 2
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
     reports = _reports(native)
@@ -481,7 +464,6 @@ def test_multisource_fold_grid_envelopes_keep_source_and_test_membership(
             sample: "train" if sample < 20 else "test" for sample in range(25)
         }
         assert len(json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))["folds"]) == 3
-    legacy.close()
     native.close()
 
 
@@ -503,14 +485,13 @@ def test_y_chart_preserves_classification_targets_and_fold_membership(
         return samples
 
     pipeline = [StratifiedKFold(2), {"chart_y": {"layout": "stacked"}}, {"model": LogisticRegression(max_iter=200)}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
-    assert list((tmp_path / "legacy").rglob("Y_distribution_*_stacked.png"))
-    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, save_artifacts=False, verbose=0)
+    previous_figures = set(plt.get_fignums())
+    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0)
+    _assert_rendered_options(previous_figures, layout="stacked")
     reports = _reports(native)
     assert len(reports) == 1
     with reports[0].with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     assert {int(row["sample_index"]): int(float(row["target_0"])) for row in rows} == dict(enumerate(y))
     assert set(native.predictions.get_folds()) >= {"0", "1"}
-    legacy.close()
     native.close()

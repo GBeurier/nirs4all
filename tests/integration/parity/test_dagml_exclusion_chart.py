@@ -8,11 +8,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 from n4m import roles
+from PIL import Image
 from sklearn.linear_model import Ridge
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -51,12 +51,6 @@ def test_exclusion_chart_after_filter_matches_legacy_membership(
     def pipeline() -> list[object]:
         return [{"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}, chart_step, {"model": Ridge()}]
 
-    legacy = _legacy_oracle.run(
-        pipeline(), dataset(), engine="legacy", save_charts=True, save_artifacts=False,
-        workspace_path=tmp_path / f"legacy-{mechanism}", verbose=0,
-    )
-    assert list((tmp_path / f"legacy-{mechanism}").rglob(f"exclusion_chart_train_{color_by}.png"))
-    legacy.close()
 
     native = nirs4all.run(
         pipeline(), dataset(), engine="dag-ml", save_charts=True, save_artifacts=False,
@@ -67,6 +61,9 @@ def test_exclusion_chart_after_filter_matches_legacy_membership(
     report = Path(reports[0])
     assert report.is_file()
     assert report.with_suffix(".png").is_file()
+    with Image.open(report.with_suffix(".png")) as image:
+        assert image.format == "PNG"
+        image.verify()
     with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     memberships = {int(row["sample_index"]): row["excluded"] == "True" for row in rows}
@@ -150,19 +147,18 @@ def test_exclusion_chart_all_partition_exports_exact_observed_samples(
         {"exclusion_chart": {"partition": None, "color_by": "reason", "title": "All observed spectra"}},
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", save_charts=True, save_artifacts=False,
-                          workspace_path=tmp_path / "legacy", verbose=0)
-    assert list((tmp_path / "legacy").rglob("exclusion_chart_*_reason.png"))
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", save_charts=True, save_artifacts=False,
                           workspace_path=tmp_path / mechanism, verbose=0)
     reports = native.per_dataset[next(iter(native.per_dataset))]["chart_reports"]
     assert len(reports) == 1
     report = Path(reports[0])
+    with Image.open(report.with_suffix(".png")) as image:
+        assert image.format == "PNG"
+        image.verify()
     with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     assert {int(row["sample_index"]) for row in rows} == set(range(30))
     assert not any(row["synthetic"] == "True" for row in rows)
     excluded = {int(row["sample_index"]) for row in rows if row["excluded"] == "True"}
     assert f"{30 - len(excluded)} included and {len(excluded)} excluded samples in all partition" in report.read_text(encoding="utf-8")
-    legacy.close()
     native.close()
