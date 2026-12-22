@@ -1490,6 +1490,13 @@ def _dispatch_run(
                 f"and name existing models in `source_models` (here: {', '.join(names[:-1])})"
             )
     detected_proba_stacking = _detect_proba_mean_stacking_branch(list(pipeline), is_classification=is_classification)
+    if detected_proba_stacking is not None and any(
+        selector.get("aggregate") == "weighted_mean" and "metadata" in selector for selector in detected_proba_stacking[2]
+    ):
+        warnings.warn(
+            "A merge with `aggregate: 'weighted_mean'` and `proba: True` counts the models equally, because class probabilities have no validation score.",
+            UserWarning, stacklevel=2,
+        )
     detected_named_metamodel_stack = _detect_named_metamodel_feature_stack(list(pipeline))
     detected_by_source = _detect_by_source_branch(list(pipeline), spectro.features_sources())
     detected_by_source_auto = _detect_by_source_auto_models(list(pipeline), spectro.features_sources())

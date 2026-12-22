@@ -90,3 +90,16 @@ def test_the_choice_is_the_same_when_the_stack_reads_probabilities(aggregate: st
     row = _final_row(x, y, {"select": "best", "aggregate": aggregate, "proba": True}, {"proba": True}, LogisticRegression(), tmp_path)
     expected = reference.predict_proba(x[TRAIN:])
     np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(expected.shape), expected, atol=1e-4)
+
+
+def test_a_weighted_mean_of_probabilities_counts_the_models_equally(tmp_path: Path) -> None:
+    """Class probabilities have no validation score. SDK 1.10.0 gave this result without a message."""
+    x, y = _cohort(29, [0, 1, 2], [0.2, 0.6, 0.2])
+    models = [*_bases(), GaussianNB()]
+    folds = [cross_val_predict(model, x[:TRAIN], y[:TRAIN], cv=_splitter(), method="predict_proba") for model in models]
+    final = [model.fit(x[:TRAIN], y[:TRAIN]).predict_proba(x[TRAIN:]) for model in models]
+    train, test = (np.hstack([np.mean(values[:3], axis=0), values[3]]) for values in (folds, final))
+    expected = LogisticRegression().fit(train, y[:TRAIN]).predict_proba(test)
+    with pytest.warns(UserWarning, match="counts the models equally"):
+        row = _final_row(x, y, {"aggregate": "weighted_mean", "proba": True}, {"proba": True}, LogisticRegression(), tmp_path)
+    np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(expected.shape), expected, atol=1e-4)

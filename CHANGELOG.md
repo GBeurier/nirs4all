@@ -447,6 +447,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   classification. In one example the balanced accuracy on 60 test samples was
   0.500 and is now 0.689. `"metric": "rmse"` gives the old choice.
   `"metric": "balanced_accuracy"` was refused and is now accepted.
+- A merge with `aggregate: "weighted_mean"` and `proba: True` says in a warning
+  that the models count equally, because class probabilities have no validation
+  score. The result is the one of SDK 1.10.0.
 - A scikit-learn estimator with its own `cv`, such as `StackingRegressor`,
   `GridSearchCV` or `RidgeCV`, gives a warning on a dataset with declared
   repetitions. Its inner folds are drawn by rows and can separate the scans of
