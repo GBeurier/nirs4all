@@ -4,7 +4,7 @@
 This page has been superseded by the consolidated **Predictions** documentation. Please refer to the new guides:
 
 - **[Making Predictions](/user_guide/predictions/making_predictions.md)** -- How to predict on new data from a RunResult, exported bundle, or chain ID
-- **[Exporting Models](/user_guide/predictions/exporting_models.md)** -- Export formats (.n4a, .n4a.py, .json), bundle anatomy, sharing models
+- **[Exporting Models](/user_guide/predictions/exporting_models.md)** -- Export formats (.n4a, .json), bundle anatomy, sharing models
 - **[Advanced Predictions](/user_guide/predictions/advanced_predictions.md)** -- Transfer learning, retraining, SHAP explanations
 - **[Predictions Overview](/user_guide/predictions/index.md)** -- Full navigation to all prediction documentation
 ```
@@ -30,7 +30,7 @@ print(preds.values)
 ### Predict from a Chain ID
 
 ```python
-preds = nirs4all.predict(chain_id="abc123", data=X_new, workspace_path="workspace")
+preds = nirs4all.predict(chain_id="abc123", data=X_new, workspace_path="workspace", trust_host_state=True)
 ```
 
 ### Transfer Learning

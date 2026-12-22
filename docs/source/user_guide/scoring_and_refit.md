@@ -72,7 +72,8 @@ Arithmetic mean of per-fold validation RMSEs:
 MF_Val = (1/K) * sum_k RMSE_k^val
 ```
 
-Available as an alternative refit selection criterion (`ranking: "mean_val"`).
+It is reported with the results. It does not select the refit: variants are
+ranked by RMSECV only.
 
 ### Ens_Test -- Ensemble Test Score
 
@@ -116,12 +117,12 @@ refit entry.
 | **W_Ens_Test** | Weighted average of K fold models on test | After CV |
 | **RMSEP** | Single refit model on test | After refit |
 
-### Summary: Two Selection Scores (CV Phase)
+### Summary: Two Validation Scores (CV Phase)
 
 | Score | Definition | Use |
 |-------|-----------|-----|
-| **RMSECV** | Pooled OOF RMSE | Default refit selection |
-| **MF_Val** | Mean of per-fold validation RMSEs | Alternative selection |
+| **RMSECV** | Pooled OOF RMSE | Refit selection |
+| **MF_Val** | Mean of per-fold validation RMSEs | Reported for comparison |
 
 ---
 
@@ -209,53 +210,44 @@ which typically improves generalization. The comparison between RMSECV (CV
 performance) and RMSEP (refit test performance) tells you whether the model
 benefits from more data.
 
-### Refit Strategies
+### What Is Refitted
 
-nirs4all automatically selects the appropriate refit strategy based on pipeline
-topology:
-
-| Pipeline type | Strategy | Description |
-|--------------|----------|-------------|
-| Simple pipeline | `simple_refit` | Retrain the single best variant on full training data |
-| Stacking / merge predictions | `stacking_refit` | Retrain base models, regenerate OOF-style predictions, retrain meta-model |
-| Competing branches | `competing_branches_refit` | Retrain winning branch model on full data |
-| Separation branches | `separation_refit` | Retrain per-group models on full per-group data |
+| Pipeline | Final models |
+|--------------|-------------|
+| One recipe, or a sweep | The best variant, fitted on all training rows |
+| Several models, or branches without a merge | Every model, each with its own `fold_id="final"` rows |
+| Stacking / merge of predictions | The base models on all training rows, and the meta-model on their out-of-fold predictions |
+| Separation branches | One model per group, on the rows of that group |
 
 ### Controlling Refit
 
 The `refit` parameter in `nirs4all.run()` controls refit behavior:
 
 ```python
-# Default: refit top 1 by RMSECV
+# Default: refit the best variant by RMSECV
 result = nirs4all.run(pipeline=pipeline, dataset=dataset)
 
 # Disable refit
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, refit=False)
 
-# Refit top 3 by RMSECV
+# Refit the best 3 variants by RMSECV
 result = nirs4all.run(
-    pipeline=pipeline,
+    pipeline=[KFold(5), {"_grid_": {"n_components": [5, 10, 15, 20]}, "model": PLSRegression()}],
     dataset=dataset,
-    refit={"top_k": 3, "ranking": "rmsecv"},
-)
-
-# Refit top 3 by mean fold validation score
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    refit={"top_k": 3, "ranking": "mean_val"},
-)
-
-# Multi-criteria refit: top 3 by RMSECV + top 1 by mean_val
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    refit=[
-        {"top_k": 3, "ranking": "rmsecv"},
-        {"top_k": 1, "ranking": "mean_val"},
-    ],
+    refit={"top_k": 3},
 )
 ```
+
+`{"top_k": n}` ranks the variants by RMSECV. You can write the criterion:
+`{"top_k": 3, "ranking": "rmsecv"}`. Every selected variant gets its own rows
+with `fold_id="final"`.
+
+A `top_k` above 1 works for a `_grid_` of model parameters and for an `_or_` of
+preprocessing steps. A `_range_` or `_or_` sweep of one model parameter, an
+`_or_` of models, separate models, branches and stacking refuse it before
+training. In these cases, use the default `refit=True`.
+
+Other criteria, such as `mean_val`, and lists of several criteria are refused.
 
 ### Refit Parameters
 
@@ -271,10 +263,9 @@ pipeline = [
 `refit_params` merges on top of `train_params`: unspecified keys inherit from
 `train_params`, specified keys override.
 
-`warm_start` is not currently supported for CV-to-refit weight transfer.
-The legacy `run` path accepts it but cold-fits the final model because its
-refit context has no CV artifact provider. The DAG-ML path explicitly refuses
-the request rather than reporting a warm start that did not occur.
+A `warm_start` from the weights of a cross-validation fold works for
+`SGDRegressor` only. See {doc}`/user_guide/models/cv_weight_warm_start`.
+Other models refuse it.
 
 ---
 
@@ -319,7 +310,7 @@ Shows the best cross-validation pipeline variants (`fold_id="avg"`):
 | `"0"`, `"1"`, ... | Individual CV fold results |
 | `"avg"` | OOF-aggregated entry. `val_score` = RMSECV, `test_score` = Ens_Test |
 | `"w_avg"` | Weighted ensemble. `test_score` = W_Ens_Test |
-| `"final"` | Refit entry. `val_score=None`, `test_score` = RMSEP |
+| `"final"` | Refit entry. `val_score` = RMSECV of the selected variant, `test_score` = RMSEP |
 
 ### Accessing Scores Programmatically
 
@@ -327,12 +318,13 @@ Shows the best cross-validation pipeline variants (`fold_id="avg"`):
 result = nirs4all.run(pipeline=pipeline, dataset=dataset)
 
 # Best CV score (RMSECV)
+result.cv_best_score
+
+# Test score of the best entry (RMSEP after a refit)
 result.best_score
+result.best_rmse
 
-# Best refit test score (RMSEP)
-result.best_rmse  # alias for best test score
-
-# Top N results (default: final/refit scope)
+# Top N results (default: refit and CV entries together)
 result.top(5)
 
 # Top N results (CV-only scope)
@@ -350,10 +342,10 @@ The `score_scope` parameter controls which entries are considered:
 
 | Scope | Behavior |
 |-------|----------|
-| `"cv"` | Only cross-validation entries |
-| `"final"` / `"refit"` | Only refit entries (`fold_id="final"`) (default) |
-| `"mix"` | Finals first, then CV |
-| `"flat"` | All entries treated equally |
+| `"folds"` / `"cv"` | Only cross-validation entries |
+| `"refit"` / `"final"` | Only refit entries (`fold_id="final"`) |
+| `"all"` / `"mix"` | Refit and CV entries ranked together (default) |
+| `"flat"` | All entries, without special treatment of refit entries |
 
 ---
 
@@ -378,13 +370,8 @@ The `score_scope` parameter controls which entries are considered:
 - **Ens_Test ≈ RMSEP**: Good sign. The refit model performs comparably to the
   ensemble, confirming stable model behavior.
 
-### Multi-Criteria Refit
+### When You Prefer Another Criterion
 
-When using multiple selection criteria, each criterion independently selects
-its top-K pipelines. Duplicates are skipped (if a pipeline is selected by
-RMSECV, it won't be selected again by mean_val). The final scores table marks
-the best model per criterion with a star (`*`).
-
-This is useful when different ranking criteria identify genuinely different
-model strengths (e.g., RMSECV favors models with consistent fold performance,
-while mean_val may favor models with lower average error).
+The refit always follows RMSECV. To choose by another score, run once with
+`refit=False`, compare the scores, then run the recipe you selected without its
+other variants.

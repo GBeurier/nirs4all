@@ -61,31 +61,15 @@ preds = nirs4all.predict(
     chain_id="abc123-def456",
     data=X_new,
     workspace_path="workspace",
+    trust_host_state=True,
 )
 ```
 
-This path replays the chain directly from the store, loading artifacts from the `artifacts/` directory. It avoids the overhead of exporting to a bundle first.
+This loads the final model saved in the workspace, without an export. `trust_host_state=True` confirms that you trust the workspace, because loading Python models can run code.
 
 ```{note}
 The `model` and `chain_id` parameters are mutually exclusive. Provide one or the other, not both.
 ```
-
-## From a Standalone Python Script (.n4a.py)
-
-You can export a model as a self-contained Python script that embeds all artifacts. This script runs without nirs4all installed:
-
-```python
-# Export as standalone script
-result.export("model.n4a.py", format="n4a.py")
-```
-
-Then run it from the command line:
-
-```bash
-python model.n4a.py input_spectra.csv
-```
-
-The script reads the input CSV, applies all preprocessing steps, runs the model, and prints predictions to stdout.
 
 ## Data Format Requirements
 

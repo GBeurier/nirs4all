@@ -273,7 +273,7 @@ sequenceDiagram
     participant W as Workspace
 
     O->>CV: run all candidates on folds
-    CV->>W: store fold metrics + OOF + fold artifacts
+    CV->>W: store fold metrics + OOF predictions
     CV-->>S: candidate score table
     S-->>R: winner config id
     R->>R: train winner on full training partition
@@ -283,10 +283,10 @@ sequenceDiagram
 
 **Lifecycle steps:**
 
-1. **Phase A**: Run candidate pipelines with fold-based evaluation. Persist fold metrics, artifacts, and OOF outputs.
-2. **Phase B**: Rank candidates using a predefined metric. Select the winner with deterministic tie-break rules.
+1. **Phase A**: Run candidate pipelines with fold-based evaluation. Persist fold metrics and OOF predictions. Fold models are not saved.
+2. **Phase B**: Rank candidates by the pooled out-of-fold score. Select the winner with deterministic tie-break rules.
 3. **Phase C**: Refit only the winning configuration on the full training partition (excluding holdout/test).
-4. **Phase D**: Persist refit artifacts as the deployment-default chain. Keep CV artifacts for audit.
+4. **Phase D**: Save the refitted model as the chain to export and replay, next to the CV scores and predictions.
 
 **Why this matters:**
 

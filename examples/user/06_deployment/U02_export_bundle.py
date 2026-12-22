@@ -114,8 +114,7 @@ Owner: nirs4all.python-host; required feature: nirs4all-python-host@1.
 Storage is uncompressed zip-stored.v1; there is no compress option.
 Core verifies storage; SDK semantic checks and verified private extraction
 precede trusted joblib loading. Checksums do not make pickle safe.
-Python-host payloads require the SDK. Standalone .n4a.py script export is
-unavailable for DAG results.
+Python-host payloads require the SDK.
 """)
 
 # Create exports directory

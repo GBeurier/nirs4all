@@ -11,11 +11,11 @@ The bundle export feature allows you to package a trained pipeline into a self-c
 - **Archived** for reproducibility years later
 - **Run** on edge devices or in containers
 
-## Bundle Formats
+## Bundle Format
 
-nirs4all supports two bundle formats:
+Models are exported as `.n4a` archives.
 
-### `.n4a` Format (Full Bundle)
+### `.n4a` Format
 
 The nirs4all Python library stores Python-host bundles inside a Core V1 container with schema
 `nirs4all.n4a.container.v1`, with required feature `nirs4all-python-host@1`
@@ -38,40 +38,11 @@ The host transport described here is an unpublished local source cohort, not a r
 
 **Best for**: Deployment with nirs4all, archival, full reproducibility
 
-### `.n4a.py` Format (Portable Script)
-
-A single Python file with:
-- Embedded artifacts (base64 encoded)
-- Standalone `predict()` function
-- No nirs4all dependency (only numpy, scipy, scikit-learn, joblib required)
-
-**Best for**: Lightweight deployment, edge devices, sharing with non-nirs4all users
-
-:::{warning}
-**Model Compatibility**: The `.n4a.py` portable script only supports **sklearn-compatible models** (PLSRegression, RandomForest, SVM, XGBoost, etc.). Deep learning models (PyTorch, JAX, TensorFlow) require the full `.n4a` bundle format and the corresponding framework installed.
-:::
-
 ## Model Compatibility
 
-Not all models work with all export formats:
-
-| Model Type | `.n4a` Bundle | `.n4a.py` Script |
-|------------|---------------|------------------|
-| **sklearn** (PLS, SVM, RF, etc.) | ✅ Full support | ✅ Full support |
-| **sklearn transformers** (MinMaxScaler, SNV, etc.) | ✅ Full support | ✅ Full support |
-| **XGBoost / LightGBM / CatBoost** | ✅ Full support | ⚠️ Requires library |
-| **PyTorch models** | ✅ Full support | ❌ Not supported |
-| **JAX models** | ✅ Full support | ❌ Not supported |
-| **TensorFlow / Keras** | ✅ Full support | ❌ Not supported |
-
-### Why Deep Learning Models Don't Work with `.n4a.py`
-
-1. **State dict vs full model**: PyTorch/JAX save state dicts, not executable models
-2. **Model class required**: You need the Python class definition to reconstruct the model
-3. **Framework dependency**: These models require their full framework at runtime
-4. **Device management**: GPU/CPU placement logic is framework-specific
-
-For deep learning models, always use the `.n4a` bundle format and ensure the target environment has nirs4all plus the required framework (torch, jax, tensorflow) installed.
+The archive stores the fitted Python objects. The target environment needs
+nirs4all and the library of the model: scikit-learn, XGBoost, LightGBM,
+CatBoost, PyTorch, JAX or TensorFlow.
 
 ## Pipeline Feature Support
 
@@ -90,11 +61,7 @@ checkpoint to have been saved.
 For supported linear ensembles, a final refit takes precedence over individual
 folds. Regression folds are averaged. Fitted classifiers exposing `classes_`
 and predicting labels vote on each target independently. The smallest label
-wins a tie. Regenerate standalone scripts exported before 1.9 for classifier
-ensembles, since those scripts may average class IDs.
-
-Use a supported host bundle for branches or stacking. A standalone script
-cannot replay these topologies.
+wins a tie.
 
 ## Basic Export
 
@@ -112,15 +79,8 @@ result = nirs4all.run(
 # Export best model to .n4a bundle
 result.export("exports/wheat_model.n4a")
 
-# Export a specific prediction's model
-result.export("exports/specific_model.n4a", prediction_id="abc123")
-```
-
-### Export to Portable Script
-
-```python
-# Export to portable Python script
-result.export("exports/wheat_predictor.n4a.py", format="n4a.py")
+# Export the final model of a specific chain
+result.export("exports/specific_model.n4a", chain_id=result.final["chain_id"])
 ```
 
 ## Export Options
@@ -129,16 +89,16 @@ The `result.export()` method accepts the following parameters:
 
 ```python
 result.export(
-    path="exports/model.n4a",          # Output path
-    prediction_id=None,                 # Specific prediction (default: best)
-    format="n4a",                       # Format: "n4a" or "n4a.py"
+    "exports/model.n4a",   # Output path
+    chain_id=None,          # Specific chain (default: the final model)
+    source=None,            # Final row of one output of a by_source run
 )
 ```
 
 **Parameters:**
-- `path`: Path for the output bundle file
-- `prediction_id`: Export a specific prediction's chain (default: best model)
-- `format`: Bundle format, either `"n4a"` (default) or `"n4a.py"`
+- `output_path`: Path for the output bundle file
+- `chain_id`: Chain with a final model saved in the workspace
+- `source`: Final prediction row, for a run with independent `by_source` outputs
 
 ### Store-Level Export
 
@@ -166,22 +126,6 @@ with WorkspaceStore.open_readonly(workspace_path) as store:
     store.query_predictions(dataset_name="wheat").write_parquet("results.parquet")
 ```
 
-## Lightweight Artifact Access
-
-For cases where you need direct access to individual artifacts from a chain:
-
-```python
-from nirs4all.pipeline.storage import WorkspaceStore
-
-store = WorkspaceStore(workspace_path)
-
-# Load a specific artifact by ID
-artifact = store.load_artifact(artifact_id)
-
-# Get the filesystem path of an artifact
-path = store.get_artifact_path(artifact_id)
-```
-
 ## Using Exported Bundles
 
 ### Predict from .n4a Bundle
@@ -193,27 +137,25 @@ import nirs4all
 preds = nirs4all.predict("exports/wheat_model.n4a", new_data)
 ```
 
-### Use Portable Script
+### Predict from the Command Line
 
-The `.n4a.py` script can be run standalone:
-
-```bash
-# Command line usage
-python wheat_predictor.n4a.py input_spectra.csv output_predictions.csv
-```
-
-Or imported in Python:
+This script reads a CSV of spectra, one row per sample, and prints one prediction per row:
 
 ```python
-# Import the script
-import wheat_predictor
+# predict.py
+import sys
 
 import numpy as np
-X_new = np.load("new_spectra.npy")
 
-# Make predictions
-y_pred = wheat_predictor.predict(X_new)
-print(f"Predictions: {y_pred}")
+import nirs4all
+
+X_new = np.loadtxt(sys.argv[2], delimiter=",", ndmin=2)
+for value in nirs4all.predict(sys.argv[1], X_new).y_pred.ravel():
+    print(value)
+```
+
+```bash
+python predict.py exports/wheat_model.n4a input_spectra.csv
 ```
 
 ### Direct BundleLoader Usage
@@ -281,18 +223,15 @@ with open_n4a_source(Path("exports/model.n4a")) as source:
 
 ## Batch Export
 
-Export multiple models from a training run:
+Export the final model of every model step of a run:
 
 ```python
-# Get top 3 predictions
-top_preds = result.top(3)
-
-# Export each
-for i, row in enumerate(top_preds.iter_rows(named=True), 1):
-    pred_id = row["prediction_id"]
-    model = row["model_class"].split(".")[-1]
-    result.export(f"exports/rank_{i}_{model}.n4a", prediction_id=pred_id)
+for row in result.top(10, score_scope="refit"):
+    result.export(f"exports/{row['model_name']}.n4a", chain_id=row["chain_id"])
 ```
+
+The variants kept by `refit={"top_k": n}` share one archive. Export them together
+with `result.export("exports/variants.n4a")`.
 
 ## Deployment Patterns
 
@@ -301,29 +240,28 @@ for i, row in enumerate(top_preds.iter_rows(named=True), 1):
 ```dockerfile
 FROM python:3.11-slim
 
-# Install minimal dependencies
-RUN pip install numpy joblib scikit-learn scipy
+RUN pip install nirs4all
 
-# Copy portable script
-COPY wheat_predictor.n4a.py /app/predict.py
+# The archive and the script of "Predict from the Command Line"
+COPY wheat_model.n4a predict.py /app/
 
 WORKDIR /app
-ENTRYPOINT ["python", "predict.py"]
+ENTRYPOINT ["python", "predict.py", "wheat_model.n4a"]
 ```
 
 ### AWS Lambda
 
 ```python
 import json
+import nirs4all
 import numpy as np
-import wheat_predictor  # The .n4a.py script
 
 def lambda_handler(event, context):
     # Parse input spectra
     X = np.array(event['spectra'])
 
     # Make prediction
-    y_pred = wheat_predictor.predict(X)
+    y_pred = nirs4all.predict("wheat_model.n4a", X).y_pred
 
     return {
         'statusCode': 200,
@@ -335,15 +273,15 @@ def lambda_handler(event, context):
 
 ```python
 from fastapi import FastAPI
+import nirs4all
 import numpy as np
-import wheat_predictor
 
 app = FastAPI()
 
 @app.post("/predict")
 async def predict(spectra: list[list[float]]):
     X = np.array(spectra)
-    y_pred = wheat_predictor.predict(X)
+    y_pred = nirs4all.predict("wheat_model.n4a", X).y_pred
     return {"predictions": y_pred.tolist()}
 ```
 
@@ -377,20 +315,12 @@ result = nirs4all.retrain("exports/wheat_model.n4a", new_data, mode="transfer")
 
 - Host storage uses uncompressed `zip-stored.v1`; export has no `compress` option
 - Use `export_model()` for lightweight model-only export
-- Consider `.n4a.py` for simpler models
 
 The V1 host transport has no intrinsic `.n4a` content-size cap. Models and JSON
 still materialize within the host allocator's capacity. Optional host-authorized
 `memory_budget_bytes` on low-level Core/host storage APIs bounds Core's working
 allocations only; this is neither a high-level `predict`/Session option nor a total
 process-RAM guarantee. Structural, schema and integrity checks still apply.
-
-### Portable Script Errors
-
-- Ensure numpy, scipy, scikit-learn, and joblib are installed
-- Check Python version compatibility (3.11+)
-- Verify input data shape matches expected features
-- **For deep learning models**: Use `.n4a` format instead
 
 ### Prediction Mismatch
 
@@ -411,6 +341,6 @@ process-RAM guarantee. Structural, schema and integrity checks still apply.
 
 ```{seealso}
 **Related Examples:**
-- [U02: Export Bundle](../../../examples/user/06_deployment/U02_export_bundle.py) - Export to .n4a and .n4a.py bundles
+- [U02: Export Bundle](../../../examples/user/06_deployment/U02_export_bundle.py) - Export to .n4a bundles
 - [U01: Save, Load, Predict](../../../examples/user/06_deployment/U01_save_load_predict.py) - Basic prediction workflow
 ```

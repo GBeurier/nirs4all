@@ -148,15 +148,16 @@ result = nirs4all.run(pipeline=pipeline, dataset=dataset)
 # Disable refit (faster exploration)
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, refit=False)
 
-# Refit top 3 variants
+# Refit the best 3 variants of a parameter grid
 result = nirs4all.run(
-    pipeline=pipeline, dataset=dataset,
-    refit={"top_k": 3, "ranking": "rmsecv"},
+    pipeline=[KFold(5), {"_grid_": {"n_components": [5, 10, 15, 20]}, "model": PLSRegression()}],
+    dataset=dataset,
+    refit={"top_k": 3},
 )
 ```
 
-See {doc}`/user_guide/scoring_and_refit` for multi-criteria refit, refit
-strategies for stacking pipelines, and detailed score interpretation.
+See {doc}`/user_guide/scoring_and_refit` for the pipelines that accept `top_k`,
+the refit of stacking pipelines, and detailed score interpretation.
 
 ---
 

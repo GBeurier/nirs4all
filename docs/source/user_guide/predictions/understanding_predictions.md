@@ -92,7 +92,8 @@ The full lifecycle of a prediction, from training to deployment:
        |
        v
 3. QUERY
-   result.best_rmse          # Best validation RMSE
+   result.cv_best_score      # Best validation score
+   result.best_rmse          # Test RMSE of the best entry
    result.top(10)            # Top 10 by val_score
    result.filter(model_name="PLSRegression")
        |

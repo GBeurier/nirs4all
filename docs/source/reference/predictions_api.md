@@ -60,7 +60,7 @@ nirs4all.run(
     save_charts=True,
     plots_visible=False,
     random_state=None,
-    refit=True,           # Refit winning variant(s) on full train set (bool/dict/list/None)
+    refit=True,           # Refit the best variant; {"top_k": n} refits the best n; False: no refit
     cache=None,           # Optional CacheConfig for step-level caching
     project=None,         # Optional project name to tag the run with
     report_naming="nirs", # Metric naming in reports: "nirs", "ml", or "auto"

@@ -1,6 +1,6 @@
 # Exporting Models
 
-After training a pipeline, you can export trained models for deployment, sharing, or archival. nirs4all supports several export formats, from self-contained bundles to standalone Python scripts.
+After training a pipeline, you can export trained models for deployment, sharing, or archival. The `.n4a` archive holds the fitted model. JSON files hold the recipe and the run metadata.
 
 ## Export Best Model
 
@@ -20,7 +20,7 @@ result = nirs4all.run(
 result.export("best_model.n4a")
 ```
 
-This finds the best prediction (ranked by validation score), locates its chain in the workspace store, and packages the chain and all its artifacts into a `.n4a` ZIP file.
+This writes the final model of the run, with its preprocessing, to a `.n4a` file. The run must include a final refit, which is the default.
 
 ## Export a Specific Model
 
@@ -31,20 +31,18 @@ If you want to export a model other than the best, pass a `chain_id`:
 result.export("specific_model.n4a", chain_id="abc123-def456")
 ```
 
-Or use a prediction entry from `result.top()`:
+If the run fits several models, take the chain from the final rows:
 
 ```python
-# Get top 5, export the 3rd best
-top5 = result.top(5)
-result.export("third_best.n4a", source=top5[2])
+for row in result.top(5, score_scope="refit"):
+    result.export(f"{row['model_name']}.n4a", chain_id=row["chain_id"])
 ```
 
 ## Export Formats
 
 | Format | Extension | Use Case | Contains |
 |--------|-----------|----------|----------|
-| Bundle | `.n4a` | Standard deployment and sharing | Chain definition + all fitted artifacts in a ZIP |
-| Python script | `.n4a.py` | Standalone prediction without nirs4all | Embedded base64 artifacts, runs independently |
+| Bundle | `.n4a` | Standard deployment and sharing | Recipe and fitted model in a ZIP container |
 | Pipeline config | `.json` | Re-run the same pipeline configuration | Expanded pipeline definition (no fitted artifacts) |
 | Run metadata | `.json` | Archival and provenance tracking | Full run description with all pipelines and metrics |
 
@@ -55,20 +53,6 @@ The default and most common format. A `.n4a` file is a ZIP archive containing ev
 ```python
 result.export("model.n4a")                       # Default format
 result.export("model.n4a", format="n4a")          # Explicit
-```
-
-### Python Script (.n4a.py)
-
-A portable Python script with embedded artifacts. Runs without nirs4all installed:
-
-```python
-result.export("model.n4a.py", format="n4a.py")
-```
-
-Usage:
-
-```bash
-python model.n4a.py input_spectra.csv
 ```
 
 ### Pipeline Config (.json)
@@ -100,53 +84,19 @@ Path("run_archive.json").write_text(json.dumps(detail, default=str))
 
 ## Bundle Anatomy
 
-A `.n4a` bundle is a ZIP file with the following structure:
+A `.n4a` file is a ZIP container that Core writes and verifies:
 
 ```
-model.n4a (ZIP)
-    manifest.json           # Bundle metadata
-    chain.json              # Chain definition (steps, fold artifacts, shared artifacts)
+model.n4a
+    manifest.json                # Core inventory: every member with its size and checksum
+    host/bundle_manifest.json    # Run identifier, nirs4all version, date, evaluation protocol
+    pipeline.json                # The step that holds the fitted model
+    train_pipeline.json          # The complete recipe, used by nirs4all.retrain
     artifacts/
-        abc123def456.joblib # Fitted model (fold 0)
-        bcd234efg567.joblib # Fitted model (fold 1)
-        cde345fgh678.joblib # Fitted scaler (shared)
+        step_1_foldfinal_PLSRegression.joblib   # Final model with its fitted preprocessing
 ```
 
-### manifest.json
-
-Contains the chain ID, model class, preprocessing summary, fold strategy, and export timestamp:
-
-```json
-{
-    "chain_id": "abc123-def456-...",
-    "model_class": "sklearn.cross_decomposition.PLSRegression",
-    "model_step_idx": 2,
-    "preprocessings": "MinMaxScaler",
-    "fold_strategy": "per_fold",
-    "exported_at": "2025-01-15T10:30:00+00:00"
-}
-```
-
-### chain.json
-
-Defines the ordered steps and maps fold/step indices to artifact filenames:
-
-```json
-{
-    "steps": [
-        {"step_idx": 0, "operator_class": "MinMaxScaler", "params": {}, "stateless": false},
-        {"step_idx": 1, "operator_class": "PLSRegression", "params": {"n_components": 10}, "stateless": false}
-    ],
-    "model_step_idx": 1,
-    "fold_artifacts": {
-        "fold_0": "art_abc123",
-        "fold_1": "art_bcd234"
-    },
-    "shared_artifacts": {
-        "0": "art_cde345"
-    }
-}
-```
+See {doc}`/user_guide/deployment/export_bundles` to list the contents from Python.
 
 ## Sharing Models
 
@@ -193,13 +143,7 @@ y_pred = model.predict(X_new)
 y_proba = model.predict_proba(X_new)
 ```
 
-### Selecting a Fold
-
-By default, `from_bundle` loads the first fold's model. To use a specific fold:
-
-```python
-model = NIRSPipeline.from_bundle("model.n4a", fold=2)
-```
+The archive holds the final model. Models of single cross-validation folds are not exported.
 
 ## Export from the Store
 
