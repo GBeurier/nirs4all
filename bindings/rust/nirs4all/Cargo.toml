@@ -38,6 +38,7 @@ include = [
     "tests/fixtures/n4a_native_actions_v1/**",
     "tests/parity/fixtures/n4a_v1/**",
     "tests/parity/fixtures/n4a_host_opaque_v1/**",
+    "tests/parity/fixtures/workspace_snapshot_v1/**",
     "src/archive_v1_fixtures/**",
     "src/archive_v3_fixtures/**",
     "tests/parity/fixtures/portable_kennard_stone_snv_pls.json",

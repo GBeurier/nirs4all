@@ -415,4 +415,84 @@ mod tests {
         assert_eq!(fs::read_dir(temp.path())?.count(), 4);
         Ok(())
     }
+
+    fn set(index: &mut Value, pointer: &str, value: Option<&Value>) {
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        let key = key.replace("~1", "/").replace("~0", "~");
+        let parent = index.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+        match value {
+            Some(value) => drop(parent.insert(key, value.clone())),
+            None => assert!(parent.remove(&key).is_some(), "{pointer}"),
+        }
+    }
+
+    /// Apply one change of the shared cases, as the JavaScript test does.
+    fn apply(members: &mut Members, change: &Value) {
+        let position = |members: &Members, name: &str| {
+            members.iter().position(|(path, _)| path == name).unwrap()
+        };
+        let (_, index) = members.remove(position(members, INDEX));
+        let mut index = String::from_utf8(index).unwrap();
+        if let Some(rewrite) = change["rewrite"].as_array() {
+            let [path, from, to] = [0, 1, 2].map(|i| rewrite[i].as_str().unwrap());
+            let at = position(members, path);
+            let member = &mut members[at];
+            let text = String::from_utf8(member.1.clone()).unwrap();
+            assert!(text.contains(from), "{path}");
+            member.1 = text.replace(from, to).into_bytes();
+            let hash = digest(&member.1);
+            member.0 = format!("objects/{hash}");
+            index = index.replace(path.strip_prefix("objects/").unwrap(), &hash);
+        }
+        let mut index: Value = serde_json::from_str(&index).unwrap();
+        for (pointer, value) in change["set"].as_object().into_iter().flatten() {
+            set(&mut index, pointer, Some(value));
+        }
+        for pointer in change["unset"].as_array().into_iter().flatten() {
+            set(&mut index, pointer.as_str().unwrap(), None);
+        }
+        if let Some(pointer) = change["repeat"].as_str() {
+            let entries = index.pointer_mut(pointer).unwrap().as_array_mut().unwrap();
+            entries.push(entries[0].clone());
+        }
+        if let Some(name) = change["append"].as_str() {
+            let at = position(members, name);
+            members[at].1.push(b' ');
+        }
+        for name in change["remove"].as_array().into_iter().flatten() {
+            members.remove(position(members, name.as_str().unwrap()));
+        }
+        for (name, text) in change["add"].as_object().into_iter().flatten() {
+            members.push((name.clone(), text.as_str().unwrap().into()));
+        }
+        for (from, to) in change["rename"].as_object().into_iter().flatten() {
+            let at = position(members, from);
+            members[at].0 = to.as_str().unwrap().into();
+        }
+        members.push((INDEX.into(), index.to_string().into_bytes()));
+        if change["reverse"] == true {
+            members.reverse();
+        }
+    }
+
+    /// `bindings/wasm/tests/workspace-snapshots.test.js` runs the same cases.
+    #[test]
+    fn shared_cases_are_accepted_or_refused() -> Result<()> {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/parity/fixtures/workspace_snapshot_v1");
+        let shared: Value = serde_json::from_slice(&fs::read(fixtures.join("cases.json"))?)?;
+        let original = read(&fixtures.join(shared["archive"].as_str().unwrap()))?;
+        let temp = tempfile::tempdir()?;
+        for (position, case) in shared["cases"].as_array().unwrap().iter().enumerate() {
+            let changed = temp.path().join(format!("{position}.n4w"));
+            let restored = temp.path().join(position.to_string());
+            let mut members = original.clone();
+            apply(&mut members, &case["change"]);
+            write(&changed, &members)?;
+            let result = unpack(&changed, &restored);
+            assert_eq!(result.is_ok(), case["accept"] == true, "{}", case["name"]);
+            assert_eq!(restored.exists(), result.is_ok(), "{}", case["name"]);
+        }
+        Ok(())
+    }
 }
