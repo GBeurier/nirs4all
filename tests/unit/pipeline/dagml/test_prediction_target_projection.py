@@ -20,7 +20,7 @@ def _prediction(transformer, count):
                                              {"estimator": LogisticRegression(), "y_transform": transformer})
 
 
-def test_scoring_targets_preserve_missing_masks_original_values_and_sdk_input_precision(monkeypatch):
+def test_scoring_targets_preserve_missing_masks_and_original_values(monkeypatch):
     cut = float(np.float32(.1))
     transformer = CategoricalTargetTransform(roles.RangeDiscretizer(edges=[cut]).fit([[-1.], [1.]]))
     result = _prediction(transformer, 5)
@@ -31,9 +31,14 @@ def test_scoring_targets_preserve_missing_masks_original_values_and_sdk_input_pr
     projected = result.scoring_targets(raw)
     assert projected["task_type"] == "binary_classification"
     assert projected["target_space"] == "categorical_class_ids"
-    np.testing.assert_array_equal(projected["validity_mask"], [True, False, False, False, True])
-    np.testing.assert_array_equal(projected["values"][[0, 4]], [1., 0.])
-    assert np.isnan(projected["values"][[1, 2, 3]]).all()
+    # Training fits 64-bit targets without rounding, so 0.1 stays below the
+    # 32-bit cut and 1e100 is an ordinary value of the upper class.
+    finite = np.isfinite(raw)
+    np.testing.assert_array_equal(projected["validity_mask"], finite)
+    np.testing.assert_array_equal(projected["values"][finite], (raw[finite] >= cut).astype(float))
+    assert np.isnan(projected["values"][~finite]).all()
+    single = _prediction(transformer, 1).scoring_targets(np.array([.1], dtype=np.float32))
+    np.testing.assert_array_equal(single["values"], [1.])
     np.testing.assert_array_equal(raw, original)
     assert projected["fitted_on_prediction_cohort"] is False
     assert "_categorical_scoring_transform" not in asdict(result)

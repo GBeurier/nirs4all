@@ -33,6 +33,21 @@ def data():
     return x, y, {"x_train": x[:36], "y_train": y[:36], "x_test": x[36:], "y_test": y[36:]}
 
 
+def test_scoring_targets_on_a_bin_edge_keep_the_training_class(tmp_path: Path):
+    """The median of the training targets is a bin edge that 32-bit rounding would cross."""
+    x = np.random.default_rng(5).normal(size=(37, 4))
+    y = 0.7 + 0.05 * np.argsort(np.argsort(x[:, 0])) - 0.05 * 18
+    y[np.argsort(x[:, 0])[18]] = 0.7
+    assert np.median(y) == 0.7 and float(np.float32(0.7)) < 0.7
+    pipeline = [{"y_processing": roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=2, strategy="quantile", encode="ordinal")},
+                LogisticRegression()]
+    with nirs4all.run(pipeline, {"x_train": x, "y_train": y, "x_test": x[:9], "y_test": y[:9]},
+                      engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "bins.n4a")
+    scoring = nirs4all.predict(archive, x, verbose=0).scoring_targets(y)
+    np.testing.assert_array_equal(np.ravel(scoring["values"]), (y >= 0.7).astype(float))
+
+
 @pytest.mark.parametrize("mode", ["fixed", "fixed_multiclass", "uniform", "quantile"])
 def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, monkeypatch, tmp_path: Path):
     x, y, dataset = data

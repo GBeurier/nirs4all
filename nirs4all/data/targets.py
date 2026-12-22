@@ -251,7 +251,11 @@ class Targets:
             # Undo automatic categorical encoding before any derived processing
             # is created; changing just the task label leaves scientifically
             # different targets in the numeric training view.
-            numeric, transformer = self._converter.convert(self._data["raw"], task_type=task_type)
+            raw = self._data["raw"]
+            numeric, transformer = self._converter.convert(
+                raw, task_type=task_type,
+                numeric_dtype=np.float32 if np.can_cast(raw.dtype, np.float32) else np.float64,
+            )
             if not np.array_equal(numeric, self._data["numeric"], equal_nan=True) or not isinstance(self._processing_chain.get_transformer("numeric"), FunctionTransformer):
                 if self.num_processings > 2:
                     raise ValueError("Set regression task_type before target preprocessing: derived processings already use encoded class targets")

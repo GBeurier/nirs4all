@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Data partitions
 
+- Regression targets keep their 64-bit values when you declare
+  `task_type="regression"`. They were rounded to 32 bits, unlike the targets
+  of an inferred regression.
+- `PredictResult.scoring_targets` no longer rounds the observed targets to
+  32 bits. A value on a bin edge could get another class than in training.
 - With a declared test set, native Methods and mixed Python pipelines
   retain predictions from each fitted fold even when `refit=False`.
   Inspect them with `result.predictions.filter_predictions(partition="test",

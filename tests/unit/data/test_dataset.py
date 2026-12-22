@@ -148,6 +148,18 @@ class TestTargetOperations:
         assert dataset.is_regression
         assert not dataset.is_classification
 
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_set_task_type_regression_keeps_the_target_values(self, dtype):
+        """Declaring regression must not round the measurements that a model fits."""
+        targets = np.linspace(0.1, 3.3, 10).astype(dtype)
+        dataset = SpectroDataset("test")
+        dataset.add_samples(np.random.default_rng(0).normal(size=(10, 5)))
+        dataset.add_targets(targets)
+        dataset.set_task_type("regression", forced=True)
+
+        assert dataset.y({}).dtype == dtype
+        np.testing.assert_array_equal(dataset.y({}).ravel(), targets)
+
     def test_set_task_type_classification_resolves_multiclass(self):
         """Generic 'classification' must resolve to the detected subtype, not silently fall back to regression."""
         dataset = SpectroDataset("test")
