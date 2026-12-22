@@ -218,7 +218,6 @@ def test_each_branch_is_fitted_scored_and_replayed_independently(name, cohort, t
     _check_branches(steps, splitter, expected, cohort, tmp_path, monkeypatch)
 
 
-@pytest.mark.xfail(raises=ValueError, strict=True, reason="only the selected branch keeps a replayable REFIT, although every branch is refitted")
 @pytest.mark.parametrize("name", ["listed", "named", "three", "multi-step"])
 def test_every_refitted_branch_can_predict_unseen_samples(name, cohort, tmp_path) -> None:
     x, y, unseen = cohort

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .detect import _detect_branch_only_model_comparison, _is_augmentation_step, _is_exclude_step
+from .detect import _detect_branch_only_model_comparison, _detect_checkpoint_before_duplication_branch, _is_augmentation_step, _is_exclude_step
 from .public_normalization import normalize_model_steps
 from .sequential_models import sequential_model_pipelines, share_model_folds
 from .steps import FrozenDagMlSplitStep, _is_split_step
@@ -59,6 +59,13 @@ def independent_outputs(pipeline: Any) -> list[Output]:
         return []
     steps = normalize_model_steps(pipeline)
     comparison = _detect_branch_only_model_comparison(steps)
+    shared = _detect_checkpoint_before_duplication_branch(steps)
+    if comparison is None and shared is not None and shared[1] is None:
+        # The model after the branches is one model per branch. Separate runs keep every fitted model.
+        from .run_paths import _duplication_branch_names
+
+        bodies, _, last = shared
+        comparison = steps[:-2], [[*body, last] for body in bodies], _duplication_branch_names(steps, len(bodies))
     if comparison is not None:
         prefix, branches, names = comparison
         outputs: list[Output] = []
