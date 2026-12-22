@@ -52,6 +52,16 @@ def test_archives_of_1_10_predict_the_same_values(name: str) -> None:
     _assert_same(nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", rows, verbose=0).y_pred, _expected("1.10.0", f"{name}/y_pred"))
 
 
+def test_a_transferred_model_of_1_10_predicts_and_retrains(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The recipe in the archive holds frozen transforms. A full retrain must learn them again."""
+    monkeypatch.chdir(tmp_path)
+    archive, rows = ROOT / "1.10.0" / "transferred.n4a", make.new_rows({})
+    _assert_same(nirs4all.predict(archive, rows, verbose=0).y_pred, _expected("1.10.0", "transferred/y_pred"))
+    with nirs4all.retrain(archive, make.RETRAIN_DATA, verbose=0, save_charts=False) as result:
+        again = result.export(tmp_path / "again.n4a")
+    _assert_same(nirs4all.predict(again, rows, verbose=0).y_pred, _expected("1.10.0", "transferred/retrained"))
+
+
 def test_a_multimodal_archive_of_1_10_predicts_the_same_values() -> None:
     rows = _load(EXAMPLES / "02_data_handling" / "U07_multimodal.py").make_cohort(29, prediction=True)
     result = nirs4all.predict(ROOT / "1.10.0" / "multimodal_early_fusion.n4a", rows, verbose=0)

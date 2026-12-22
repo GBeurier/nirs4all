@@ -61,10 +61,12 @@ def captured_training_spec(
             lineage = manifest.get("retrain_lineage")
             transfer_source = isinstance(lineage, dict) and lineage.get("training_contract") == "captured_preprocessing.transfer.v1"
             if mode == "full":
-                if "train_pipeline.json" in opened.require_host().namelist():
+                host = opened.require_host()
+                recorded = "train_pipeline.json" in host.namelist()
+                # 1.10.0 recorded the frozen transforms of a transfer in this recipe.
+                # They cannot be fitted again: start from the captured estimator, as it did.
+                if recorded and not (transfer_source and b"FrozenTransferTransform" in host.read("train_pipeline.json")):
                     return None
-                if transfer_source:
-                    raise _unsupported("full retrain of a transfer archive requires a declarative training specification")
             loaded = load_general_archive(path, source=opened)
         estimator, target_transform = _training_components(loaded, mode)
         identity = {

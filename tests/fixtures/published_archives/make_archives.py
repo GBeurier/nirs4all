@@ -3,6 +3,7 @@
     python make_archives.py <folder>            1.7 or later: one archive per recipe of DAG
     python make_archives.py <folder> former     1.6.1 only: the former engine, last model step
     python make_archives.py <folder> removed    1.6.1 only: an operator that later versions do not have
+    python make_archives.py <folder> retrain    a model retrained with mode="transfer"
     python make_archives.py <folder> examples   the multimodal examples U07 and U24 (Torch); run it in the
                                                 folder of the examples of that version
 
@@ -21,7 +22,7 @@ from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import KBinsDiscretizer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -61,6 +62,7 @@ def meta(**options):  # noqa: ANN003, ANN201
 
 
 FOLDS, CLASS_FOLDS = KFold(3), StratifiedKFold(3)
+RETRAIN_DATA = (spectra(3, ROWS) - 1, spectra(3, ROWS)[:, 5])
 TWO = {"branch": {"a": [StandardNormalVariate(), PLSRegression(2)], "b": [StandardScaler(), Ridge()]}}
 SOURCES = {"branch": {"by_source": True, "steps": [StandardNormalVariate(), PLSRegression(2)]}}
 SITES = {"branch": {"by_metadata": "site", "steps": [StandardScaler(), Ridge()]}}
@@ -76,6 +78,7 @@ DAG = {
     "features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, Ridge()], {}),
     "stacked_probabilities_two_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "binary"}),
     "stacked_probabilities_three_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "three"}),
+    "learned_target_bins": ([{"y_processing": KBinsDiscretizer(3, encode="ordinal", strategy="uniform")}, FOLDS, LogisticRegression(C=1000)], {}),
     "model_per_site": ([FOLDS, SITES, {"merge": "concat"}], {"sites": True}),
 }
 FORMER = {
@@ -125,6 +128,18 @@ def example_exports(folder: Path, expected: dict) -> None:
             expected[f"{name}/y_pred"] = np.asarray(nirs4all.predict(archive, rows, verbose=0).y_pred)
 
 
+def retrain_exports(folder: Path, expected: dict) -> None:
+    """A model transferred to a second dataset, and what 1.10.0 predicts after a full retrain on a third one."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+        rows, x = new_rows({}), spectra(0, ROWS)
+        first = nirs4all.run([StandardScaler(), FOLDS, Ridge()], (x, x[:, 0]), workspace_path=root, verbose=0, save_charts=False)
+        source = first.export(Path(root) / "first.n4a")
+        nirs4all.retrain(source, (x + 4, x[:, 1]), mode="transfer", verbose=0, save_charts=False).export(folder / "transferred.n4a")
+        again = nirs4all.retrain(folder / "transferred.n4a", RETRAIN_DATA, verbose=0, save_charts=False).export(Path(root) / "again.n4a")
+        expected["transferred/y_pred"] = np.asarray(nirs4all.predict(folder / "transferred.n4a", rows, verbose=0).y_pred)
+        expected["transferred/retrained"] = np.asarray(nirs4all.predict(again, rows, verbose=0).y_pred)
+
+
 def new_rows(options: dict) -> dict | np.ndarray:
     """Unseen rows. No target."""
     blocks = [spectra(50 + seed, NEW) for seed in range(options.get("sources", 1))]
@@ -154,7 +169,9 @@ def main(folder: Path, mode: str) -> None:
     former = mode == "former"
     if mode == "examples":
         example_exports(folder, expected)
-    for name, (steps, options) in {"dag": DAG, "former": FORMER, "removed": removed() if mode == "removed" else {}, "examples": {}}[mode].items():
+    if mode == "retrain":
+        retrain_exports(folder, expected)
+    for name, (steps, options) in {"dag": DAG, "former": FORMER, "removed": removed() if mode == "removed" else {}, "examples": {}, "retrain": {}}[mode].items():
         archive, rows = folder / f"{name}.n4a", new_rows(options)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workspace:
             if former:

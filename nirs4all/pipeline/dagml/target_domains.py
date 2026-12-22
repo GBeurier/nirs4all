@@ -72,8 +72,11 @@ def learned_bin_transform(pipeline: list[Any]) -> Any | None:
     return operator
 
 
-def bin_domain_recipe(transformer: Any) -> dict[str, Any]:
-    """Describe one supported mono-target bin recipe without fitting it."""
+def bin_domain_recipe(transformer: Any, versions: dict[str, str] | None = None) -> dict[str, Any]:
+    """Describe one supported mono-target bin recipe without fitting it.
+
+    ``versions`` holds the package versions of an earlier fit. The default is the installed ones.
+    """
     from n4m import roles
 
     transformer = _unwrapped(transformer)
@@ -91,8 +94,7 @@ def bin_domain_recipe(transformer: Any) -> dict[str, Any]:
     recipe = {
         "schema_version": 1,
         "operator": serialize_component(transformer),
-        "sklearn_version": sklearn.__version__,
-        "owner_version": __version__,
+        **(versions or {"sklearn_version": sklearn.__version__, "owner_version": __version__}),
         "class_labels": [float(label) for label in range(count)],
     }
     # Validate recipe determinism and strict JSON before native execution.
@@ -100,9 +102,9 @@ def bin_domain_recipe(transformer: Any) -> dict[str, Any]:
     return recipe
 
 
-def bin_domain_policy(transformer: Any, node_id: str) -> dict[str, Any]:
+def bin_domain_policy(transformer: Any, node_id: str, versions: dict[str, str] | None = None) -> dict[str, Any]:
     """Build a native graph policy; constructing it does not enable execution."""
-    recipe = bin_domain_recipe(transformer)
+    recipe = bin_domain_recipe(transformer, versions)
     return {
         "schema_version": 1,
         "mode": "fold_local_macro",
@@ -112,13 +114,15 @@ def bin_domain_policy(transformer: Any, node_id: str) -> dict[str, Any]:
     }
 
 
-def fitted_bin_domain(transformer: Any, fit_sample_ids: list[str], policy: dict[str, Any]) -> dict[str, Any]:
+def fitted_bin_domain(
+    transformer: Any, fit_sample_ids: list[str], policy: dict[str, Any], versions: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Capture exact fitted boundaries and the training cohort for native lineage."""
     from n4m import roles
 
     transformer = _unwrapped(transformer)
-    recipe = bin_domain_recipe(transformer)
-    expected = bin_domain_policy(transformer, policy["node_id"])
+    recipe = bin_domain_recipe(transformer, versions)
+    expected = bin_domain_policy(transformer, policy["node_id"], versions)
     if policy != expected:
         raise ValueError("fitted target recipe disagrees with the native target-domain policy")
     if not fit_sample_ids or len(set(fit_sample_ids)) != len(fit_sample_ids) or not all(isinstance(key, str) and key for key in fit_sample_ids):
@@ -161,7 +165,10 @@ def validate_captured_bin_domain(transformer: Any) -> tuple[dict[str, Any], dict
         return None
     if not isinstance(policy, dict) or not isinstance(domain, dict):
         raise ValueError("captured target domain lost its native REFIT provenance")
-    actual = fitted_bin_domain(transformer, domain.get("fit_sample_ids", []), policy)
+    # The recipe names the versions of the fit. An archive of an earlier version stays valid.
+    recorded = json.loads(domain["state_json"])["recipe"]
+    versions = {key: str(recorded[key]) for key in ("sklearn_version", "owner_version")}
+    actual = fitted_bin_domain(transformer, domain.get("fit_sample_ids", []), policy, versions)
     if domain != actual:
         raise ValueError("captured target domain disagrees with its fitted REFIT state")
     return policy, domain
