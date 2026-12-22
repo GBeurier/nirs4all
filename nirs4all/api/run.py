@@ -1008,7 +1008,7 @@ def _score_data_for_run(tuning: Any, pipeline: Any) -> tuple[Any, Any, Any, Any,
             raise ValueError("run(tuning=...).score_data tuple/list supports at most (X_score, y_score, sample_ids, groups, metadata)")
         return (
             value[0],
-            value[1],
+            _numbers_for_regressor(value[1], pipeline),
             None,
             value[2] if len(value) > 2 else None,
             value[3] if len(value) > 3 else None,
@@ -1050,6 +1050,7 @@ def _score_data_for_run(tuning: Any, pipeline: Any) -> tuple[Any, Any, Any, Any,
     y_score = _optional_mapping_single_alias(value, "run(tuning=...).score_data target", "y", "y_score")
     if X_score is None or y_score is None:
         raise ValueError("run(tuning=...).score_data requires X/y or X_score/y_score")
+    y_score = _numbers_for_regressor(y_score, pipeline)
     score_metric = _optional_mapping_single_alias(value, "run(tuning=...).score_data metric", "metric", "score_metric")
     score_sample_ids = _optional_mapping_single_alias(
         value,
@@ -1334,6 +1335,22 @@ def _calibration_payload_for_run(
     return result
 
 
+def _numbers_for_regressor(y: Any, pipeline: Any) -> Any:
+    """Read target values written as text as numbers when the tuned model is a regressor."""
+    values = np.asarray(y)
+    if values.dtype.kind not in "OUS":
+        return y
+    from nirs4all.pipeline.dagml.pipeline_objective_compiler import final_model_steps
+    from nirs4all.pipeline.dagml.target_capture import pipeline_task_type
+
+    if pipeline_task_type(final_model_steps(pipeline), "classification") != "regression":
+        return y
+    try:
+        return values.astype(np.float64)
+    except (TypeError, ValueError):
+        return y  # The trials report the cell that is no number.
+
+
 def _raw_array_tuning_dataset(dataset: Any, pipeline: Any) -> tuple[Any, Any, Any, Any, Any]:
     if isinstance(dataset, SpectroDataset):
         raise ValueError("run(tuning=...) SpectroDataset input must use an explicit mapping {'dataset': spectro_dataset, 'selector': {...}}")
@@ -1349,7 +1366,7 @@ def _raw_array_tuning_dataset(dataset: Any, pipeline: Any) -> tuple[Any, Any, An
         _validate_tuning_dataset_identity(sample_ids, y=y, name="dataset sample_ids")
         _validate_tuning_dataset_identity(groups, y=y, name="dataset groups")
         _validate_tuning_dataset_identity(metadata, y=y, name="dataset metadata")
-        return X, y, sample_ids, groups, metadata
+        return X, _numbers_for_regressor(y, pipeline), sample_ids, groups, metadata
     if isinstance(dataset, Mapping):
         if "dataset" in dataset or "spectro_dataset" in dataset:
             return _spectro_dataset_tuning_dataset(dataset, pipeline)
@@ -1365,7 +1382,7 @@ def _raw_array_tuning_dataset(dataset: Any, pipeline: Any) -> tuple[Any, Any, An
         _validate_tuning_dataset_identity(metadata, y=y, name="dataset metadata")
         return (
             X,
-            y,
+            _numbers_for_regressor(y, pipeline),
             sample_ids,
             groups,
             metadata,
