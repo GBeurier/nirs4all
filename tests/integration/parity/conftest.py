@@ -14,6 +14,9 @@ be overridden here.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 # Side-effect imports: each module registers its cases at module top level.
@@ -43,3 +46,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=False,
         help="capture the legacy gold baseline for each parity case instead of enforcing it",
     )
+
+
+@pytest.fixture(scope="module")
+def cv_training_reference():
+    """Measurements from the isolated SDK 1.10.0 CV training runs."""
+    path = Path(__file__).parent / "fixtures" / "cv_training_reference.json"
+    return json.loads(path.read_text(encoding="utf-8"))

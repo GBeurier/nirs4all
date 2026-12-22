@@ -9,7 +9,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
@@ -17,7 +16,7 @@ from ._datasets import dataset_path
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
-def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanism, monkeypatch):
+def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanism, monkeypatch, cv_training_reference):
     """Train is the fitted augmented cohort; validation and train_pool remain base-grain."""
     if mechanism == "cli":
         cli = dagml_cli_path()
@@ -36,13 +35,12 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
         {"model": PLSRegression(n_components=3)},
     ]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    reference = cv_training_reference["augmentation"]
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.execution_engine == "dag-ml"
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-8)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-8)
+    assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-8)
+    assert native.best_rmse == pytest.approx(reference["best_rmse"], abs=1e-8)
 
-    legacy_rows = legacy.predictions.filter_predictions()
     native_rows = native.predictions.filter_predictions()
     base_pool_count = sum(len(next(row for row in native_rows if row["partition"] == "val"
                                    and str(row["fold_id"]) == str(fold_id))["y_pred"])
@@ -56,18 +54,17 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
     for fold_id, (train, validation) in enumerate(KFold(3, shuffle=True, random_state=42).split(X)):
         native_train = next(row for row in native_rows if row["partition"] == "train"
                             and str(row["fold_id"]) == str(fold_id))
-        legacy_train = next(row for row in legacy_rows if row["partition"] == "train"
-                            and str(row["fold_id"]) == str(fold_id))
+        reference_train = reference["train"][str(fold_id)]
         native_val = next(row for row in native_rows if row["partition"] == "val"
                           and str(row["fold_id"]) == str(fold_id))
-        assert len(native_train["y_pred"]) == len(legacy_train["y_pred"])
+        assert len(native_train["y_pred"]) == len(reference_train["y_pred"])
         assert len(native_val["y_pred"]) == len(validation)
         filt = roles.YOutlierFilter(method="iqr", threshold=1.0).fit(X[train], y[train])
         assert len(native_train["y_pred"]) == 2 * np.count_nonzero(filt.get_mask(X[train], y[train]))
         np.testing.assert_allclose(np.asarray(native_train["y_true"]).ravel(),
-                                   np.asarray(legacy_train["y_true"]).ravel())
+                                   np.asarray(reference_train["y_true"], dtype=np.float32).ravel())
         np.testing.assert_allclose(np.asarray(native_train["y_pred"]).ravel(),
-                                   np.asarray(legacy_train["y_pred"]).ravel(), atol=1e-8)
+                                   np.asarray(reference_train["y_pred"]).ravel(), atol=1e-8)
         pool = next((row for row in native_rows if row["partition"] == "train_pool"
                      and str(row["fold_id"]) == str(fold_id)), None)
         if pool is not None:
