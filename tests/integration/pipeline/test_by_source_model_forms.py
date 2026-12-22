@@ -112,8 +112,16 @@ def test_every_source_keeps_the_choice_with_its_own_lowest_validation_error(step
         np.testing.assert_allclose(np.ravel(outputs[f"output:source_{index}"]), expected, rtol=2e-6, atol=2e-6)
 
 
-def test_ranked_refits_follow_the_own_order_of_every_source(blocks, tmp_path) -> None:
+@pytest.mark.parametrize("in_process", [True, False], ids=["in-process", "subprocess"])
+def test_ranked_refits_follow_the_own_order_of_every_source(in_process, blocks, tmp_path, monkeypatch) -> None:
     """With top_k, the second model of a source is its own second choice."""
+    if not in_process:
+        from tests.integration.parity._dagml_cli import dagml_cli_path
+
+        if not dagml_cli_path().exists():
+            pytest.skip("the dag-ml-cli program is not built")
+        monkeypatch.setenv("N4A_DAGML_CLI", str(dagml_cli_path()))
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     sources, y = blocks
     steps = {"source_0": NORMALIZER_FIRST, "source_1": [StandardScaler(), _components(1, 2, 5)]}
     counts = [make_pipeline(StandardScaler(), PLSRegression(count)) for count in (1, 2, 5)]

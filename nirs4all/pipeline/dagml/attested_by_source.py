@@ -410,7 +410,7 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
                 raise ValueError("native CLI training requires an explicit worker Python and isolated workspace")
             outcome, package, local_frames, local_artifacts = _cli_training(request=request, envelopes=envelopes, relations=signed["coordinator_relations"],
                 influence=influence, graph=graph, dataset_path=dataset_path, dataset_pickle=dataset_pickle,
-                workdir=workdir / f"native-training-rank-{rank}", cli=cli, python=python, suffix=suffix)
+                workdir=workdir / f"native-training-rank-{rank}-{native_rank}", cli=cli, python=python, suffix=suffix)
         return variants, outcome, package, local_frames, local_artifacts, training, package_object
 
     first = train(1, 1)
