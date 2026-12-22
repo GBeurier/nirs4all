@@ -692,11 +692,11 @@ class TestAnalyzerCustomAggregationCharts:
                 lots = physical_lots[idx]
                 keys = np.unique(lots)
                 truth, points = (np.ravel(row[field]) for field in ("y_true", "y_pred"))
-                probabilities = np.asarray(row["y_proba"])
-                classes = row["result_metadata"]["dagml_projection"]["classification_axis"]["class_labels"]
-                assert np.all(truth == 2) and len(classes) == probabilities.shape[1] == 2
+                assert np.all(truth == 2)
                 grouped_truth = np.asarray([truth[lots == key][0] for key in keys])
-                grouped_points = np.asarray([classes[probabilities[lots == key].mean(axis=0).argmax()] for key in keys])
+                # No aggregate method is declared, so the scans of a lot vote. Their mean probability would give 0, 1, 1.
+                grouped_points = np.asarray([np.bincount(points[lots == key].astype(int)).argmax() for key in keys])
+                np.testing.assert_array_equal(grouped_points, [0, 0, 0])
                 expected.append((confusion_matrix(truth, points), confusion_matrix(grouped_truth, grouped_points)))
             for figure, aggregated in ((raw_figure, False), (confusion, True)):
                 matrices = [np.asarray(image.get_array()) for ax in figure.axes if ax.get_ylabel() == "True label" for image in ax.images]
