@@ -93,10 +93,10 @@ def test_native_workspace_verifies_booster_installation_before_replay(provider, 
     wrong = native_workspace(backup, "runtime_inventory", installation=installation, read_only=True)["result"]
     assert wrong["lock_sha256"] != inventory["lock_sha256"]
     assert wrong["lock"]["components"][native_label] == _component_digest(changed)
+    # Maintainer decision of 2026-12-22: another build of a package gives a warning, not a refusal.
     with (
         patch.object(host_workspace, "installation", return_value=installation),
-        patch("joblib.load", side_effect=AssertionError("unapproved booster state hydration")) as deserialize,
-        pytest.raises(RuntimeError, match="runtime_inventory_mismatch"),
+        pytest.warns(UserWarning, match=rf"{provider} .* \(other files\)"),
     ):
-        nirs4all.predict(model=reopened, workspace_path=backup, data=request, trust_host_state=True)
-    deserialize.assert_not_called()
+        updated = nirs4all.predict(model=reopened, workspace_path=backup, data=request, trust_host_state=True)
+    np.testing.assert_array_equal(updated.y_pred, prediction.y_pred)

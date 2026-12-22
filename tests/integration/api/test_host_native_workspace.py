@@ -208,8 +208,10 @@ def test_project_reopens_a_host_fit_with_explicit_trust(tmp_path: Path, monkeypa
         wrong = tmp_path / "different"
         wrong.write_text("changed")
         installation["components"][0]["path"] = str(wrong)
-        with patch.object(host_workspace, "installation", return_value=installation), pytest.raises(RuntimeError, match="runtime_inventory_mismatch"):
-            nirs4all.predict(chain_id=run_id, workspace_path=backup, data=x[24:], trust_host_state=True)
+    # Maintainer decision of 2026-12-22: other files of a package give a warning, not a refusal.
+    with patch.object(host_workspace, "installation", return_value=installation), pytest.warns(UserWarning, match=r"nirs4all .* \(other files\)"):
+        updated = nirs4all.predict(chain_id=run_id, workspace_path=backup, data=x[24:], trust_host_state=True)
+    np.testing.assert_allclose(np.ravel(updated.y_pred), expected, atol=1e-6)
 
     np.save(tmp_path / "x.npy", x[24:][::-1])
     script = """
