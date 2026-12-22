@@ -51,9 +51,11 @@
   of the `pipeline` of a loaded definition. They ran the original document.
 - Python `validation_diagnostics` aligns fold probabilities by class label
   when folds saw different classes. It paired them by position before.
-- Replaying a classifier on new rows now returns its class probabilities, with
-  the class labels and sample IDs, in `classification_probabilities`. The
-  replayed result held only the predicted label.
+- Replaying a classifier on new rows without labels now returns its class
+  probabilities, with the class labels and sample IDs, in
+  `classification_probabilities`. The replayed result held only the predicted
+  label. In a Rust host that replays labelled rows, `regression_targets` holds
+  the labels and there are no probabilities, as in 0.10.0.
 - `produceN4aNative` and `retrainN4aNative` return `warnings` that count the
   `test` and `predict` rows left out of the training results.
 - A native recipe can name a paired reference source with

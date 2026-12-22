@@ -2069,7 +2069,16 @@ impl MethodsEstimatorController {
             .then(|| task.fold_id.clone())
             .flatten();
         let producer_port = Some(prediction_port.to_string());
-        if self.role == N4mRole::Classifier && method.info.capabilities.contains("predict_proba") {
+        let targets = rows
+            .y
+            .as_ref()
+            .filter(|_| self.shared.prediction_names.is_none());
+        // A replay of labelled rows returns their labels. DAG-ML takes class
+        // probabilities from a replay only without labels.
+        if self.role == N4mRole::Classifier
+            && method.info.capabilities.contains("predict_proba")
+            && !(task.phase == Phase::Predict && targets.is_some())
+        {
             let probabilities = operator_clock(|| estimator.predict_proba(context, x))
                 .map_err(|error| native_error("predict_proba", error))?;
             let classes = estimator
@@ -2092,30 +2101,28 @@ impl MethodsEstimatorController {
                         .collect(),
                 });
         }
-        if self.shared.prediction_names.is_none() && task.phase != Phase::Predict {
-            if let Some(targets) = &rows.y {
-                scores.regression_targets.push(RegressionTargetBlock {
-                    validity_masks: rows.y_validity_masks.clone(),
-                    level: PredictionLevel::Sample,
-                    unit_ids: rows
-                        .sample_ids
-                        .iter()
-                        .cloned()
-                        .map(PredictionUnitId::Sample)
-                        .collect(),
-                    values: targets
-                        .values
-                        .chunks(targets.cols)
-                        .map(<[f64]>::to_vec)
-                        .collect(),
-                    target_names: rows.target_names.clone(),
-                });
-            } else {
-                return Err(DagMlError::RuntimeValidation(format!(
-                    "native Methods model `{node_id}` {} requires targets for its {partition:?} rows",
-                    task.phase.as_str()
-                )));
-            }
+        if let Some(targets) = targets {
+            scores.regression_targets.push(RegressionTargetBlock {
+                validity_masks: rows.y_validity_masks.clone(),
+                level: PredictionLevel::Sample,
+                unit_ids: rows
+                    .sample_ids
+                    .iter()
+                    .cloned()
+                    .map(PredictionUnitId::Sample)
+                    .collect(),
+                values: targets
+                    .values
+                    .chunks(targets.cols)
+                    .map(<[f64]>::to_vec)
+                    .collect(),
+                target_names: rows.target_names.clone(),
+            });
+        } else if self.shared.prediction_names.is_none() && task.phase != Phase::Predict {
+            return Err(DagMlError::RuntimeValidation(format!(
+                "native Methods model `{node_id}` {} requires targets for its {partition:?} rows",
+                task.phase.as_str()
+            )));
         }
         scores.predictions.push(PredictionBlock {
             prediction_id: Some(format!(
@@ -2715,6 +2722,8 @@ mod tests {
     struct Provider {
         train: BTreeMap<SampleId, (Vec<f64>, f64)>,
         predict: Vec<(SampleId, Vec<f64>)>,
+        /// Labels of the rows to predict, when their record has them.
+        predict_y: Option<Vec<f64>>,
         next: AtomicU64,
         refit_envelope: Option<ExternalDataPlanEnvelope>,
         /// Serve fit rows in reverse view order (a misbehaving provider).
@@ -2737,6 +2746,7 @@ mod tests {
                     .enumerate()
                     .map(|(index, row)| (sample("p", index), row.clone()))
                     .collect(),
+                predict_y: None,
                 next: AtomicU64::new(0),
                 refit_envelope: None,
                 reverse_fit: std::sync::atomic::AtomicBool::new(false),
@@ -2844,7 +2854,11 @@ mod tests {
                             rows: self.predict.len(),
                             cols: self.predict[0].1.len(),
                         },
-                        y: None,
+                        y: self.predict_y.as_ref().map(|y| NumericMatrix {
+                            values: y.clone(),
+                            rows: y.len(),
+                            cols: 1,
+                        }),
                         target_names: vec!["y".to_string()],
                     },
                     prediction: None,
@@ -4503,6 +4517,18 @@ mod tests {
         payloads: BTreeMap<ArtifactId, Vec<u8>>,
         provider: &Provider,
     ) -> Vec<PredictionBlock> {
+        replay_results(plan, records, payloads, provider)
+            .into_iter()
+            .flat_map(|result| result.predictions)
+            .collect()
+    }
+
+    fn replay_results(
+        plan: &ExecutionPlan,
+        records: Vec<dag_ml_core::bundle::RefitArtifactRecord>,
+        payloads: BTreeMap<ArtifactId, Vec<u8>>,
+        provider: &Provider,
+    ) -> Vec<NodeResult> {
         let mut bundle = build_execution_bundle(
             BundleId::new("bundle:n4m.roles").unwrap(),
             plan,
@@ -4523,7 +4549,7 @@ mod tests {
         );
         let controllers = controllers();
         let mut ctx = RunContext::new(RunId::new("run:n4m.roles.predict").unwrap(), Some(7));
-        SequentialScheduler
+        let results = SequentialScheduler
             .execute_bundle_replay(
                 BundleReplayExecution {
                     plan,
@@ -4545,7 +4571,8 @@ mod tests {
                 &mut ctx,
             )
             .unwrap();
-        ctx.prediction_store.blocks().to_vec()
+        assert!(!results.is_empty());
+        results
     }
 
     /// Direct `n4m::roles` reference of the graph: outlier filter on the
@@ -5498,6 +5525,90 @@ mod tests {
             None,
         );
         assert_eq!(predicted.values.concat(), direct.labels(&x_predict));
+    }
+
+    /// Published 0.10.0 returned the labels of the rows that it replayed. Rows
+    /// without labels give class probabilities instead.
+    #[test]
+    fn replay_returns_the_labels_of_labelled_rows() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let fixture = fixture();
+        let x = rows(&fixture["x_train"]);
+        let x_predict = rows(&fixture["x_test"]);
+        for (method, target) in [
+            ("models.pls.cppls", "y_train"),
+            ("models.classification.pls_logistic", "labels_train"),
+        ] {
+            let y = rows(&fixture[target]).concat();
+            let mut provider = Provider::new(&x, &y, &x_predict);
+            let plan = plan(
+                vec![node(
+                    "model:replay",
+                    "model",
+                    method,
+                    json!({"n_components": 2}),
+                    json!({"name": "oof", "kind": "prediction", "representation": null, "cardinality": "one", "description": ""}),
+                )],
+                Vec::new(),
+                3,
+                x.len(),
+            );
+            let controllers = controllers();
+            let mut store = InMemoryArtifactStore::new();
+            let mut ctx = RunContext::new(RunId::new("run:n4m.labelled").unwrap(), Some(7));
+            ctx.variant_id = Some(plan.variants[0].variant_id.clone());
+            SequentialScheduler
+                .execute_campaign_phase_with_data_provider_and_artifact_store(
+                    &plan,
+                    &controllers,
+                    &provider,
+                    &mut store,
+                    &mut ctx,
+                    Phase::Refit,
+                )
+                .unwrap();
+            let records = store.refit_artifacts();
+            let payloads = records
+                .iter()
+                .map(|record| {
+                    let payload = controllers
+                        .get(&record.controller_id)
+                        .unwrap()
+                        .export_artifact_payload(&record.artifact.id)
+                        .unwrap()
+                        .unwrap();
+                    (record.artifact.id.clone(), payload)
+                })
+                .collect::<BTreeMap<_, _>>();
+
+            let bare = replay_results(&plan, records.clone(), payloads.clone(), &provider);
+            assert_eq!(bare.len(), 1);
+            assert!(bare[0].regression_targets.is_empty());
+            assert_eq!(
+                bare[0].classification_probabilities.len(),
+                usize::from(target == "labels_train")
+            );
+
+            // The labels have no influence on the predictions.
+            let labels = y[..x_predict.len()].to_vec();
+            provider.predict_y = Some(labels.clone());
+            let labelled = replay_results(&plan, records, payloads, &provider);
+            assert_eq!(labelled[0].predictions, bare[0].predictions);
+            assert!(labelled[0].classification_probabilities.is_empty());
+            let [block] = labelled[0].regression_targets.as_slice() else {
+                panic!("a labelled replay returns one target block");
+            };
+            assert_eq!(block.values.concat(), labels);
+            assert_eq!(block.target_names, vec!["y".to_string()]);
+            assert_eq!(
+                block.unit_ids,
+                (0..x_predict.len())
+                    .map(|index| PredictionUnitId::Sample(sample("p", index)))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     /// A seeded method runs natively with its seed unset (ABI 2.14 publishes
