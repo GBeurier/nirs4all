@@ -479,6 +479,10 @@ SDK 1.10.0 refused these recipes before the first fit.
   the same model. Text labels are refused with the same explanation. Wrap the
   classifier in scikit-learn's `CalibratedClassifierCV` to explain
   probabilities.
+- **Draw the spectral SHAP figure again if the last bin did not end on the last
+  channel.** SDK 1.10.0 left out the remaining channels: with 125 channels and
+  the default bins, the last 5. A shorter last bin now shows them. The SHAP
+  values and the complete bins stay the same.
 - Classifiers that return `float32` probabilities, such as `GaussianNB` on
   `float32` spectra, run on any number of rows. SDK 1.10.0 refused the run as
   soon as one row missed a sum of one by more than 0.000001. The limit for

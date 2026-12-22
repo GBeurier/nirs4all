@@ -444,7 +444,10 @@ class ShapAnalyzer:
         mean_spectrum = self.data.mean(axis=0)[sort_idx]
 
         # Create bins using configured parameters
-        bin_starts = range(0, n_features - self.bin_size + 1, self.bin_stride)
+        bin_starts = list(range(0, max(n_features - self.bin_size, 0) + 1, self.bin_stride))
+        following = bin_starts[-1] + self.bin_stride
+        if bin_starts[-1] + self.bin_size < n_features and following < n_features:
+            bin_starts.append(following)  # A shorter last bin holds the remaining channels.
 
         bin_centers = []
         bin_shap_sums = []

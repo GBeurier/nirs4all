@@ -61,6 +61,22 @@ def test_figure_bins_sum_exact_attributions(explained: Any, monkeypatch: pytest.
     assert all(Path(result.visualizations[kind]).stat().st_size > 0 for kind in ("spectral", "waterfall"))
 
 
+@pytest.mark.parametrize("size, stride, starts", [(8, 8, range(0, 60, 8)), (20, 15, (0, 15, 30, 45)), (80, 10, (0,))],
+                         ids=["disjoint", "overlapping", "wider-than-the-spectrum"])
+def test_spectral_figure_shows_the_last_channels(size: int, stride: int, starts: Any, explained: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import matplotlib.axes
+
+    archive, x, attributions, _ = explained
+    bars: list[np.ndarray] = []
+    draw_bars = matplotlib.axes.Axes.bar
+    monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(np.asarray(height)), draw_bars(self, x, height, *a, **k))[1])
+    nirs4all.explain(archive, x, engine="dag-ml", explainer_type="linear", n_samples=len(x), plots_visible=False, verbose=0,
+                     visualizations=["spectral"], bin_size=size, bin_stride=stride)
+    importance = np.abs(attributions).mean(axis=0)
+    heights, = bars
+    np.testing.assert_allclose(heights, [importance[start:start + size].sum() for start in starts], atol=1e-6)
+
+
 @pytest.mark.parametrize("options, reason", [
     ({"visualizations": ["waterfall"], "bin_size": {"waterfall": 20}, "bin_stride": {"waterfall": 10}}, "disjoint"),
     ({"visualizations": [], "explainer_type": "invalid_explainer_type"}, "explainer"),
