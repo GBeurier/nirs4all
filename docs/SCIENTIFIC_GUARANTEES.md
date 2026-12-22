@@ -53,11 +53,14 @@ A few details:
   side of each fold. Folds that you give yourself are refused if they separate
   them. Without this declaration, the scans of one leaf can be in training and in
   validation, and the score is too good. The library cannot guess it.
-  With the Core functions (R, MATLAB/Octave, JavaScript, `nirs4all_core`), do not
-  declare `groups` and specimens together. In that case only the groups are kept on one
-  side, so a specimen that belongs to two groups can be in training and in validation.
-  Python `nirs4all.run` keeps both together.
-  <!-- probe of nirs4all_core.run_pipeline, 16 rows, groups unique per row + independent_unit_ids or origin_ids shared by pairs: 8 shared units per fold; units or origins alone are refused without explicit folds. nirs4all.run with repetition + group_by crossing: the union is one group -->
+  With the Core functions (R, MATLAB/Octave, JavaScript, `nirs4all_core`), you can
+  declare groups, specimens and origins together. Rows that share any of them stay on
+  the same side of every fold, also in the inner folds of a stack. If a group holds
+  samples A and B, and B and C come from one specimen, then A, B and C stay together.
+  The default folds are refused for such data. Give `fold_ids`, or a splitter that
+  keeps the rows together. `run` and `tune` accept no folds, so they refuse data in
+  which rows share a specimen or an origin: use a pipeline.
+  <!-- nirs4all-core 19b74ee: bindings/python/tests/test_route_validity.py test_declared_folds_follow_every_relation, test_stack_meta_model_sees_only_nested_oof; bindings/rust/nirs4all/tests/methods_native_linear_pipeline.rs declared_groups_do_not_hide_a_unit -->
   <!-- tests/parity/workflows/fit_scope.py case grouped, refusals cross_fold and cross_test; probe of nirs4all.run with KFold(3) on 12 leaves x 4 scans: 0 shared leaves per fold with repetition, 12 without -->
 - **Augmented rows.** They are made from training rows only and never validate or
   give OOF predictions. An augmented copy cannot be on the other side of the fold
