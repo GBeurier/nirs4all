@@ -17,10 +17,11 @@ divergence (several stored rows share one ``sample_id``) and reuse this machiner
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
-from numbers import Integral
+from numbers import Integral, Real
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -108,14 +109,17 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
         base = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin]
         for key in roles:
             for sample, value in zip(base, dataset.identity_values(key, base), strict=True):
+                if key != role:
+                    if not ((isinstance(value, str) and value.strip()) or (isinstance(value, Real) and math.isfinite(value))):
+                        raise ValueError(f"Missing declared identity in {key} at storage row {sample}")
+                    continue
                 if isinstance(value, Integral) and not isinstance(value, bool):
                     value = str(value)
                 if not isinstance(value, str) or not _ID_RE.fullmatch(value):
                     raise ValueError(f"Invalid declared identity in {key} at storage row {sample}")
-                if key == role:
-                    declared[sample] = value
+                declared[sample] = value
         if len(set(declared.values())) != len(declared):
-            raise ValueError(f"Declared {role} identity must be unique for each observation")
+            raise ValueError(f"Declared {role} identity must be unique for each observation. Supply a distinct observation_id for repeated samples.")
     if sample_ids is not None:
         if explicit_ids is not None or declared:
             raise ValueError("sample_ids cannot override identities already carried by a dataset")

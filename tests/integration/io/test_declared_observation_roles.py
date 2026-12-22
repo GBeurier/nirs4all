@@ -156,6 +156,15 @@ def test_group_across_specimens_cannot_cross_the_test_boundary(tmp_path, monkeyp
         _run(config, tmp_path / "project")
 
 
+def test_group_and_scan_labels_do_not_need_to_be_wire_ids(tmp_path):
+    rows = [(part, f"lot: {sid}", obs, f"scan {scan}", f"équipe {group}", x, y) for part, sid, obs, scan, group, x, y in _ROWS]
+    with _run(_config(_spec(tmp_path / "labels.parquet", rows)), tmp_path / "project") as result:
+        held = [row for row in result.predictions.to_dicts(load_arrays=True) if row["partition"] == "test" and row["fold_id"] == "final"]
+        assert len(held) == 1
+        assert list(held[0]["metadata"]["physical_sample_id"]) == ["0101", "0102"]
+        assert list(held[0]["metadata"]["sid"]) == ["lot: 1", "lot: 1"]
+
+
 @pytest.mark.parametrize("operation", ["reshape_reps_to_preprocessings", "reshape_reps_to_sources"])
 def test_fusion_uses_the_specimen_id_instead_of_the_first_scan(tmp_path, operation):
     from nirs4all.operators.data.repetition import RepetitionConfig
