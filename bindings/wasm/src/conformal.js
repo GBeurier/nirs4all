@@ -1,6 +1,7 @@
 // Core transports; DAG-ML owns calibration, interval calculations and lineage.
-import { Workflow, workflowDependencies, workflowReplay, workflowHashes, workflowEnvelope } from './workflow.js';
+import { Workflow, workflowDependencies, workflowReplay, workflowHashes, workflowEnvelope, bindReplayRows } from './workflow.js';
 import { loadArchiveV2Native, readPortableArchiveV2, replayMethodsArchiveV2, calibrateNativePackage } from './archive-v2.js';
+import { ownerAsync } from './host-options.js';
 import { independentPhysicalDataset } from './uncertainty-cohort.js';
 
 const json = JSON.stringify;
@@ -30,7 +31,7 @@ export async function calibrate(model, value, options = {}) {
   const packageJson = text(inventory.package);
   const pkg = JSON.parse(packageJson);
   const details = Object.values(pkg.effective_plan.node_plans).some(node => node.controller_id === 'controller:methods.pls')
-    ? await nativeMethodsCalibrationReplay(source, record, pkg, packageJson, inventory, deps)
+    ? await ownerAsync(() => nativeMethodsCalibrationReplay(source, record, pkg, packageJson, inventory, deps))
     : await workflowReplay(source, record, options, true);
   const original = details.archive;
   const native = await loadArchiveV2Native();
@@ -155,13 +156,7 @@ async function nativeMethodsCalibrationReplay(bytes, record, pkg, packageJson, a
     const inputs = Object.entries(task.artifact_inputs);
     if (inputs.length !== 1 || !handles.has(task.input_handles[inputs[0][0]]?.handle)
         || inputs[0][1].artifact.content_fingerprint !== artifact.artifact.content_fingerprint) throw new TypeError('Frozen calibration handle/artifact differs');
-    // V1 PREDICT may leave row selection to the provider. Materialize that
-    // selector from this invocation's executed cohort before the JS helper,
-    // whose contract requires explicit IDs. Preserve every explicit selection.
-    const featureTask = { ...task, data_views: Object.fromEntries(Object.entries(task.data_views).map(([key, view]) =>
-      [key, view.partition === 'predict' && view.sample_ids === null
-        ? { ...view, sample_ids: [...native.sampleIds] } : view])) };
-    const features = adapter._features(featureTask, 'predict');
+    const features = adapter._features(bindReplayRows(task, native.sampleIds), 'predict');
     const model = { predict(matrix) {
       const indices = features.sampleIds.map(sample => positions.get(sample));
       const expectedX = indices.flatMap(index => source.array.values[index]);

@@ -194,99 +194,50 @@ export async function openExperiment(indexBytes, members) {
   });
 }
 
-/** Query the exact evidence retained by a native, already-validated workflow.
- * Native run/archive loading owns outcome validation. This adapter projects
- * report and prediction fields and never computes a metric or selects a model.
+/** Query a training outcome that native execution or loading has validated.
+ * `outcomeJson` is the owner's exact text: Core projects its predictions, and
+ * reports are read as they are. No metric is computed and no model selected here.
  */
-export function trainingResultView(outcome, inputSampleIds) {
-  const native = structuredClone(object(outcome, 'native training outcome'));
-  identifier(native.run_id, 'run_id');
-  identifier(native.selected_variant_id, 'selected_variant_id');
-  const reports = native.score_set?.reports;
-  if (!Array.isArray(reports)) throw new TypeError('Native training outcome lacks score reports');
-  const sampleIds = native.effective_plan?.fold_set?.sample_ids;
-  if (!Array.isArray(sampleIds) || new Set(sampleIds).size !== sampleIds.length) {
-    throw new TypeError('Native training outcome lacks a unique sample cohort');
-  }
-  const orderedIds = native.effective_plan?.campaign?.metadata?.input_sample_ids;
-  if (!Array.isArray(orderedIds) || orderedIds.length !== sampleIds.length
-      || new Set(orderedIds).size !== orderedIds.length || orderedIds.some(id => !sampleIds.includes(id))) {
-    throw new TypeError('Signed input sample identities differ from the native fold cohort');
-  }
-  if (inputSampleIds !== undefined && (!Array.isArray(inputSampleIds)
-      || inputSampleIds.length !== orderedIds.length
-      || inputSampleIds.some((id, index) => id !== orderedIds[index]))) {
-    throw new TypeError('Input sample order differs from the signed input sample order');
-  }
-  const positions = new Map(orderedIds.map((id, index) => [id, index]));
-  const rows = [];
-  function add(variant, block, truth, context) {
-    object(block, 'native prediction block');
-    const ids = block.sample_ids ?? block.unit_ids?.map((unit) => {
-      if (unit.level !== 'sample') throw new TypeError('Dense result projection requires native sample-level blocks');
-      return unit.id;
-    });
-    if (!Array.isArray(ids) || !Array.isArray(block.values) || ids.length !== block.values.length) {
-      throw new TypeError('Native prediction values and identities disagree');
-    }
-    const width = block.values[0]?.length;
-    if (!Number.isInteger(width) || width < 1 || block.values.some((row) => row.length !== width)) {
-      throw new TypeError('Native prediction target shape is invalid');
-    }
-    const indices = ids.map((id) => {
-      if (!positions.has(id)) throw new TypeError(`Native prediction sample is absent from fold cohort: ${id}`);
-      return positions.get(id);
-    });
-    if (truth?.validity_masks?.some(row => row.some(observed => !observed))) {
-      throw new TypeError('Dense result projection cannot represent masked targets');
-    }
-    const values = truth?.values ?? [];
-    rows.push({
-      dataset: native.effective_plan.id, config_name: variant, variant_id: variant,
-      model_name: block.producer_node, partition: block.partition, fold_id: block.fold_id ?? '',
-      refit_context: context, sample_indices: indices, sample_ids: [...ids],
-      y_true: values.flat(), y_pred: block.values.flat(), y_proba: [],
-      y_true_shape: values.length ? [values.length, width] : [],
-      y_pred_shape: [ids.length, width], y_proba_shape: [], weights: [], arrays_present: true,
-      val_score: null, test_score: null, train_score: null, scores: {},
-      metric: native.score_set.selection_metric ?? '', task_type: 'regression',
-      target_width: width, target_names: [...block.target_names],
-    });
-  }
-  for (const average of native.oof_averages ?? []) add(native.selected_variant_id, average.predictions, average.y_true, 'cv_oof_average');
-  for (const variant of native.variant_oof_averages ?? []) {
-    for (const average of variant.oof_averages) add(variant.variant_id, average.predictions, average.y_true, 'cv_oof_average');
-  }
-  for (const average of native.ensemble_averages ?? []) add(native.selected_variant_id, average.predictions, average.y_true, 'cv_ensemble');
-  for (const output of native.outputs ?? []) {
-    for (const prediction of output.predictions) add(native.selected_variant_id, prediction, null, 'selected_output');
-  }
-  const variants = new Set([...reports.map((report) => report.variant_id), ...rows.map((row) => row.variant_id)].filter(Boolean));
-  if (!variants.has(native.selected_variant_id)) throw new TypeError('Native winner is absent from results');
-  function checkVariant(id) {
-    if (id !== undefined && !variants.has(id)) throw new RangeError(`Unknown variant: ${id}`);
-  }
+export function trainingResultView(outcomeJson, native) {
+  const outcome = object(JSON.parse(outcomeJson), 'native training outcome');
+  const winner = outcome.selected_variant_id, { reports, selection_metric: metric } = outcome.score_set;
+  const variantIds = [...new Set([winner, ...reports.map((report) => report.variant_id),
+    ...(outcome.variant_oof_averages ?? []).map((variant) => variant.variant_id)].filter(Boolean))].sort();
+  const blocks = [outcome.oof_averages, outcome.ensemble_averages, ...(outcome.variant_oof_averages ?? []).map((variant) => variant.oof_averages),
+    ...(outcome.outputs ?? []).map((output) => output.predictions)];
+  const checkVariant = (id) => {
+    if (id !== undefined && !variantIds.includes(id)) throw new RangeError(`Unknown variant: ${id}`);
+  };
+  // Projected on demand: reports stay readable when a dense row cannot carry the predictions.
+  let projected;
+  const rows = () => {
+    const regression = outcome.outputs.every((output) => output.binding.prediction_kind === 'regression_point');
+    projected ??= native.project_training_predictions_json(outcomeJson, outcome.effective_plan.id,
+      regression ? 'regression' : 'classification');
+    return JSON.parse(projected);
+  };
   return Object.freeze({
-    runId: native.run_id, winnerVariantId: native.selected_variant_id,
+    runId: outcome.run_id, winnerVariantId: winner,
     validationLevel: 'training_outcome_projection',
     unattestedDisplayFields: Object.freeze(['dataset', 'task_type']),
-    variantIds: Object.freeze([...variants].sort()), selectionMetric: native.score_set.selection_metric ?? null,
+    variantIds: Object.freeze(variantIds), selectionMetric: metric ?? null,
     summary() {
-      return { runId: native.run_id, winnerVariantId: native.selected_variant_id, variantIds: [...variants].sort(),
-        selectionMetric: native.score_set.selection_metric ?? null, scoreReportCount: reports.length,
-        predictionRowCount: rows.length, validationLevel: 'training_outcome_projection' };
+      return { runId: outcome.run_id, winnerVariantId: winner, variantIds: [...variantIds],
+        selectionMetric: metric ?? null, scoreReportCount: reports.length,
+        predictionRowCount: blocks.reduce((sum, items) => sum + (items?.length ?? 0), 0),
+        validationLevel: 'training_outcome_projection' };
     },
     compare({ variantId, partition } = {}) {
       checkVariant(variantId);
       return reports.filter((report) => (variantId === undefined || report.variant_id === variantId)
         && (partition === undefined || report.partition === partition))
-        .map((report) => ({ ...structuredClone(report), isWinner: report.variant_id === native.selected_variant_id }));
+        .map((report) => ({ ...structuredClone(report), isWinner: report.variant_id === winner }));
     },
     predictions({ variantId, partition, foldId } = {}) {
       checkVariant(variantId);
-      return structuredClone(rows.filter((row) => (variantId === undefined || row.variant_id === variantId)
+      return rows().filter((row) => (variantId === undefined || row.variant_id === variantId)
         && (partition === undefined || row.partition === partition)
-        && (foldId === undefined || row.fold_id === foldId)));
+        && (foldId === undefined || row.fold_id === foldId));
     },
   });
 }

@@ -103,7 +103,9 @@ export declare class BrowserNativePipeline {
   export(): string;
   predict(value: BrowserNativeDatasetRecord, options?: BrowserRuntimeOptions): Promise<Record<string, unknown>>;
   retrain(value: BrowserNativeDatasetRecord, options?: BrowserRuntimeOptions): Promise<BrowserNativePipeline>;
-  compare(query?: Record<string, unknown>): unknown;
+  compare(query?: { variantId?: string; partition?: string }): import('./result-view.d.ts').NativeResultReport[];
+  /** Dense rows. Masked targets are refused: a dense row has no mask. */
+  predictions(query?: { variantId?: string; partition?: string; foldId?: string }): import('./result-view.d.ts').NativePredictionRow[];
 }
 export declare function runBrowserPipeline(
   value: BrowserNativeDatasetRecord,

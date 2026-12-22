@@ -1,5 +1,6 @@
-import { loadArchiveV2Native } from './archive-v2.js';
-import { trainingResultView } from './result-view.js';
+import { archivedResultView, loadArchiveV2Native } from './archive-v2.js';
+import { knownOptions } from './host-options.js';
+import { exactJson } from './methods/browser-operations.mjs';
 
 /** Native WASM constrained variants, including JSON array-valued shapes. */
 export async function generate(choices, { strategy = 'cartesian', constraints = {}, count, seed = 0, maxVariants = 10000 } = {}) {
@@ -28,16 +29,22 @@ async function nativeCall(cli, operation, record, flags) {
   try {
     const input = join(directory, 'input.json'), output = join(directory, 'output.json');
     const args = [operation, '--output', output];
-    if (record !== null) { await writeFile(input, JSON.stringify(record)); args.push('--input', input); }
+    if (record !== null) { await writeFile(input, exactJson(record)); args.push('--input', input); }
     for (const [name, value] of Object.entries(flags)) if (value !== undefined && value !== null) args.push(`--${name.replaceAll('_', '-')}`, String(value));
     await new Promise((resolve, reject) => execFile(cli, args, { maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => error ? reject(new Error(stderr || stdout || error.message)) : resolve()));
     return JSON.parse(await readFile(output, 'utf8'));
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
+async function resultView(archivePath) {
+  const { readFile } = await import('node:fs/promises');
+  return archivedResultView(new Uint8Array(await readFile(archivePath)));
+}
+
 /** Native OOF HPO with a durable N4MOPT checkpoint inside the winner archive. */
 export async function tune(data, { trials = 8, seed = 91, sampler = 'random', metric = 'rmse', sourceId = 'spectra',
-  checkpoint, methodsLibrary, archive, runId = `run:tuning:${Date.now()}`, cli = globalThis.process?.env?.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive' } = {}) {
+  checkpoint, methodsLibrary, archive, runId = `run:tuning:${Date.now()}`, cli = globalThis.process?.env?.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive', ...unknown } = {}) {
+  knownOptions('tune', unknown, []);
   if (!Number.isInteger(trials) || trials < 1 || trials > 256) throw new RangeError('trials must be a total budget between 1 and 256');
   if (!Number.isSafeInteger(seed) || seed < 0) throw new RangeError('seed must be a nonnegative safe integer');
   if (!methodsLibrary || !archive) throw new TypeError('Native tuning requires methodsLibrary and archive destination');
@@ -45,12 +52,15 @@ export async function tune(data, { trials = 8, seed = 91, sampler = 'random', me
     trials, seed, sampler, metric, source_id: sourceId, checkpoint_archive: checkpoint?.archivePath ?? checkpoint,
     methods_library: methodsLibrary, archive, run_id: runId,
   });
-  return new NativeTuningResult(archive, outcome, { trials, seed, sampler, metric, source_id: sourceId }, { methodsLibrary, cli });
+  return new NativeTuningResult(archive, outcome, { trials, seed, sampler, metric, source_id: sourceId }, { methodsLibrary, cli },
+    await resultView(archive));
 }
 
 /** Native Archive V2 model and optimizer state; each prediction runs in a fresh process. */
 export class NativeTuningResult {
-  constructor(archivePath, outcome, config, runtime = {}) {
+  #view;
+  constructor(archivePath, outcome, config, runtime = {}, view = undefined) {
+    this.#view = view;
     if (!Number.isSafeInteger(config.seed) || config.seed < 0) {
       throw new RangeError('Native tuning seed exceeds the supported exact integer range 0..2^53-1');
     }
@@ -63,14 +73,8 @@ export class NativeTuningResult {
       metric: c.metric, sourceId: c.source_id, ...options, checkpoint: this.archivePath });
   }
   trials() { return structuredClone(this.outcome.training_outcome.native_hpo_resume_state.terminal_trials); }
-  compare(query = {}) {
-    const outcome = this.outcome.training_outcome;
-    return trainingResultView(outcome, outcome.effective_plan.campaign.metadata.input_sample_ids).compare(query);
-  }
-  predictions(query = {}) {
-    const outcome = this.outcome.training_outcome;
-    return trainingResultView(outcome, outcome.effective_plan.campaign.metadata.input_sample_ids).predictions(query);
-  }
+  compare(query = {}) { return this.#view.compare(query); }
+  predictions(query = {}) { return this.#view.predictions(query); }
   async predict(x, { sampleIds = x.map((_, index) => `predict:${index}`), methodsLibrary = this.runtime.methodsLibrary,
     cli = this.runtime.cli ?? globalThis.process?.env?.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive' } = {}) {
     if (!methodsLibrary) throw new TypeError('methodsLibrary is required');
@@ -122,5 +126,5 @@ export async function loadTuning(directory, { cli = globalThis.process?.env?.NIR
     || saved.training_outcome_fingerprint !== native.training_outcome.outcome_fingerprint || !same(saved.config, native.config)) {
     throw new Error('Tuning metadata differs from native archive');
   }
-  return new NativeTuningResult(archive, native, native.config, { cli, methodsLibrary });
+  return new NativeTuningResult(archive, native, native.config, { cli, methodsLibrary }, await resultView(archive));
 }

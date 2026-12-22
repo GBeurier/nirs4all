@@ -1,13 +1,27 @@
 import type { Workflow } from './workflow.js';
+/** Rows follow the prediction query, in the point block and in every interval bound. */
+export interface CalibratedPrediction {
+  schema: 'nirs4all.calibrated-prediction.v1';
+  package_fingerprint: string;
+  binding_id: string;
+  dimensions: { sample_count: number; target_count: number };
+  target_names: string[];
+  sample_ids: string[];
+  point_prediction: { sample_ids: string[]; values: number[][]; [field: string]: unknown };
+  interval_block: Record<string, unknown>;
+  guarantee: Record<string, unknown>;
+  calibration_fingerprint: string;
+  [field: string]: unknown;
+}
 export class CalibratedWorkflow {
   archive: Uint8Array;
   calibration: Record<string, unknown>;
   constructor(archive: Uint8Array, calibration: Record<string, unknown>);
-  predict(value: unknown, options?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  predict(value: unknown, options?: Record<string, unknown>): Promise<CalibratedPrediction>;
   export(): Uint8Array;
 }
 export function calibrate(model: Workflow | Uint8Array, value: unknown, options?: Record<string, unknown>): Promise<CalibratedWorkflow>;
-export function predictCalibrated(model: CalibratedWorkflow | Uint8Array, value: unknown, options?: Record<string, unknown>): Promise<Record<string, unknown>>;
-export function conformalMetrics(model: CalibratedWorkflow, prediction: Record<string, unknown>, truth: { sample_ids: string[]; values: number[][] }): Promise<Record<string, unknown>>;
+export function predictCalibrated(model: CalibratedWorkflow | Uint8Array, value: unknown, options?: Record<string, unknown>): Promise<CalibratedPrediction>;
+export function conformalMetrics(model: CalibratedWorkflow, prediction: CalibratedPrediction, truth: { sample_ids: string[]; values: number[][] }): Promise<Record<string, unknown>>;
 export function loadCalibrated(archive: Uint8Array, options?: Record<string, unknown>): Promise<CalibratedWorkflow>;
 export function exportCalibrated(model: CalibratedWorkflow): Uint8Array;

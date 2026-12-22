@@ -139,10 +139,22 @@ pub fn calibrated_prediction_json(
     let [interval] = replay.conformal_intervals.as_slice() else {
         return Err("one calibrated interval block required".into());
     };
-    serde_json::to_string(&json!({"schema": "nirs4all.calibrated-prediction.v1",
-        "presentation": presentation, "interval_block": interval,
-        "sample_ids": presentation.sample_ids, "point_predictions": presentation.point_predictions}))
-        .map_err(|e| e.to_string())
+    let calibration = package
+        .conformal_calibration
+        .as_ref()
+        .ok_or("native package has no calibration")?;
+    // The presentation admitted exactly one point block for this binding.
+    let point = replay
+        .outputs
+        .iter()
+        .find(|output| output.binding.binding_id == calibration.binding_id)
+        .and_then(|output| output.predictions.first())
+        .ok_or("one calibrated point block required")?;
+    let mut result =
+        crate::methods_robustness::calibrated_points(&package, calibration, point, interval);
+    result["replay_outcome_fingerprint"] = json!(replay.outcome_fingerprint);
+    result["presentation"] = json!(presentation);
+    serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
 /// Diagnostics require keyed truth matching the exact native interval rows.

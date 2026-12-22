@@ -131,5 +131,5 @@ export interface TrainingResultView {
   predictions(query?: { variantId?: string; partition?: string; foldId?: string }): NativePredictionRow[];
 }
 
-/** Project an outcome already validated by native workflow execution/loading. */
-export function trainingResultView(outcome: Record<string, unknown>, inputSampleIds?: readonly string[]): TrainingResultView;
+/** Query the exact outcome text of a native run or archive through the loaded Core module. */
+export function trainingResultView(outcomeJson: string, native: { project_training_predictions_json(outcome: string, dataset: string, taskType: string): string }): TrainingResultView;

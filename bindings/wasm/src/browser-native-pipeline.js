@@ -5,6 +5,7 @@ import { loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native } from './archive-v2.js';
 import { trainingResultView } from './result-view.js';
 import { workflowHashes } from './workflow.js';
+import { knownOptions } from './host-options.js';
 import { exactJson, parseExact } from './methods/browser-operations.mjs';
 
 const models = new WeakMap();
@@ -27,7 +28,11 @@ export async function executeBrowserMethods(operation, request, options) {
   );
 }
 
+const RUN_OPTIONS = ['pipeline', 'stack', 'operands', 'predictionNames', 'sourceId', 'seed', 'folds', 'runId',
+  'onTrainingAugmentation', 'dagMl', 'methods', 'methodsWasmSha256', 'estimatorAdapter', 'io'];
+
 export async function runBrowserPipeline(value, options = {}) {
+  knownOptions('runBrowserPipeline', options, RUN_OPTIONS);
   const { pipeline, stack, operands, predictionNames, sourceId = 'spectra', seed = 91, folds = 2 } = options;
   if (!Number.isSafeInteger(seed) || seed < 0 || !Number.isSafeInteger(folds) || folds < 2)
     throw new TypeError('Safe nonnegative seed and at least two folds required');
@@ -36,6 +41,9 @@ export async function runBrowserPipeline(value, options = {}) {
     throw new TypeError('Training augmentation observer must be a function');
   const io = await ioPeer(options);
   const dataset = value.toJSON?.() ?? value;
+  const declared = new Set(dataset.fold_ids?.filter((id) => id != null));
+  if (declared.size > 0 && options.folds !== undefined && options.folds !== declared.size)
+    throw new TypeError(`The dataset declares ${declared.size} folds; folds is ${options.folds}`);
   const schema = io.publicSourceSchema(dataset, sourceId);
   if (
     dataset.dataset.task_type === 'classification' &&
@@ -52,9 +60,9 @@ export async function runBrowserPipeline(value, options = {}) {
 }
 
 export class BrowserNativePipeline {
-  constructor(token, text, fragments) {
+  constructor(token, text, fragments, view) {
     if (token !== models) throw new TypeError('Use runBrowserPipeline/loadBrowserPipeline');
-    models.set(this, { text, fragments });
+    models.set(this, { text, fragments, view });
   }
   get config() {
     return parseExact(models.get(this).fragments.config_json);
@@ -73,12 +81,15 @@ export class BrowserNativePipeline {
     const { campaign, fold_set } = this.outcome.effective_plan;
     // Only the automatic KFold count transfers. IO assigns the new rows.
     const defaults = { seed: campaign.root_seed ?? undefined };
-    if (fold_set?.id === 'native:folds') defaults.folds = fold_set.folds.length;
+    const declaresFolds = (value.toJSON?.() ?? value).fold_ids?.some((id) => id != null);
+    if (fold_set?.id === 'native:folds' && !declaresFolds) defaults.folds = fold_set.folds.length;
     return runBrowserPipeline(value, { ...defaults, ...options, sourceId: source_id, pipeline, stack });
   }
   compare(query = {}) {
-    const outcome = this.outcome;
-    return trainingResultView(outcome, outcome.effective_plan.fold_set.sample_ids).compare(query);
+    return models.get(this).view.compare(query);
+  }
+  predictions(query = {}) {
+    return models.get(this).view.predictions(query);
   }
 }
 
@@ -86,7 +97,8 @@ export async function loadBrowserPipeline(text) {
   if (typeof text !== 'string')
     throw new TypeError('Native pipeline loading requires exact JSON text to preserve uint64 values');
   const native = await loadArchiveV2Native();
-  return new BrowserNativePipeline(models, text, JSON.parse(native.native_pipeline_fragments_json(text)));
+  const fragments = JSON.parse(native.native_pipeline_fragments_json(text));
+  return new BrowserNativePipeline(models, text, fragments, trainingResultView(fragments.training_outcome_json, native));
 }
 
 export async function predictBrowserPipeline(model, value, options = {}) {

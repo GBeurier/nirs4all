@@ -1,10 +1,14 @@
 //! Frozen-predictor robustness semantics; Methods owns perturbation kernels.
+use dag_ml_core::conformal_runtime::{
+    ConformalPresentationDimensionsV2, ConformalPresentationGuaranteeV2,
+};
 use dag_ml_core::public_robustness::validate_independent_uncertainty_ids;
 use dag_ml_core::public_robustness::FrozenRobustnessScenario;
 use dag_ml_core::{
-    score_regression_prediction_block, ConformalCalibrationTruth, DagMlError,
-    PortablePredictorPackage, PredictionBlock, PredictionLevel, PredictionUnitId,
-    RegressionMetricKind, RegressionTargetBlock, Result, SampleId, TrainingReplayOutcome,
+    score_regression_prediction_block, ConformalCalibration, ConformalCalibrationTruth,
+    ConformalIntervalBlock, DagMlError, PortablePredictorPackage, PredictionBlock, PredictionLevel,
+    PredictionUnitId, RegressionMetricKind, RegressionTargetBlock, Result, SampleId,
+    TrainingReplayOutcome,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -205,14 +209,37 @@ pub fn frozen_methods_points(
         );
     };
     let intervals = calibration.apply(&point)?;
-    Ok(
-        json!({"schema":"nirs4all.calibrated-prediction.v1", "archive_sha256":archive_sha256,
-        "package_fingerprint":package.package_fingerprint, "binding_id":binding.binding_id,
-        "native_predictor_descriptor":inspected_descriptor,
-        "sample_ids":point.sample_ids,"point_prediction":point,
-        "interval_block":intervals,"calibration_fingerprint":calibration.calibration_fingerprint,
-        "execution":"callback_free_methods_n4mm","audit_only":false}),
-    )
+    let mut result = calibrated_points(package, calibration, &point, &intervals);
+    result["archive_sha256"] = json!(archive_sha256);
+    result["native_predictor_descriptor"] = json!(inspected_descriptor);
+    result["execution"] = json!("callback_free_methods_n4mm");
+    result["audit_only"] = json!(false);
+    Ok(result)
+}
+
+/// Fields shared by every calibrated prediction, with the names and types of
+/// DAG-ML's conformal presentation V2. Rows keep the order of the point block.
+pub(crate) fn calibrated_points(
+    package: &PortablePredictorPackage,
+    calibration: &ConformalCalibration,
+    point: &PredictionBlock,
+    intervals: &ConformalIntervalBlock,
+) -> Value {
+    json!({"schema": "nirs4all.calibrated-prediction.v1",
+        "package_fingerprint": package.package_fingerprint, "binding_id": calibration.binding_id,
+        "dimensions": ConformalPresentationDimensionsV2 {
+            sample_count: point.sample_ids.len() as u64,
+            target_count: calibration.target_names.len() as u32,
+        },
+        "target_names": calibration.target_names, "sample_ids": point.sample_ids,
+        "point_prediction": point, "interval_block": intervals,
+        "guarantee": ConformalPresentationGuaranteeV2 {
+            calibration_sample_count: calibration.sample_ids.len() as u64,
+            multi_target_policy: calibration.multi_target_policy,
+            small_sample_policy: calibration.small_sample_policy,
+            quantiles: calibration.quantiles.clone(),
+        },
+        "calibration_fingerprint": calibration.calibration_fingerprint})
 }
 
 /// Audit actual frozen Methods point blocks without inventing scheduler replay lineage.

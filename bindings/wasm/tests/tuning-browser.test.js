@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
@@ -130,4 +131,34 @@ test('browser publishes exact Methods state package for cold CPU interoperabilit
   if (process.env.NIRS4ALL_BROWSER_TUNING_OUTPUT) fs.writeFileSync(process.env.NIRS4ALL_BROWSER_TUNING_OUTPUT,
     JSON.stringify({ record, predictionData, result }));
   assert.equal(record.packageKind, 'dagml.initial-full-refit.v1');
+});
+
+test('a study saved before the smoothing mode was declared replays the model it fitted', {
+  skip: !(methodsPath && ioPath),
+}, async () => {
+  const methods = await import(pathToFileURL(methodsPath)), io = await import(pathToFileURL(ioPath));
+  dag.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
+  await methods.loadModule();
+  // The rows below trained the study in the fixture, written by the previous JavaScript sources.
+  const X = Array.from({ length: 12 }, (_, i) => Array.from({ length: 7 }, (_, j) =>
+    Math.sin((i + 1) * .7 + j * .4) + i * .1 + j * .2));
+  const y = X.map((row) => 1.5 * row[1] - .7 * row[4] + .2 * Math.cos(row[6] * 3));
+  const saved = JSON.parse(gunzipSync(fs.readFileSync(new URL('fixtures/browser-tuning-mirror-0.11.0.json.gz', import.meta.url))));
+  const study = await loadBrowserTuning(saved, { dagMl: dag, methods, io });
+  const query = X.slice(0, 3).map((row) => row.map((value, j) => value + .01 * j));
+  const replay = await study.predict(io.Dataset.fromSources({ spectra: query }, { sampleIds: ['q:2', 'q:10', 'q:1'],
+    targetNames: ['y'], partitions: ['predict', 'predict', 'predict'] }).toJSON(), { dagMl: dag, methods, io });
+
+  const matrix = (rows) => ({ data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length });
+  const { n_components, scale } = study.summary().selectedParams;
+  const pipeline = methods.RolePipeline.fromSteps(['n4m:preprocessing.scatter.snv',
+    { class: 'n4m:preprocessing.derivatives.savitzky_golay', params: { window_length: 5, polyorder: 2, mode: 'interp' } },
+    { class: 'n4m:models.pls.pls_regression', params: { n_components, scale_x: scale, scale_y: scale } }]);
+  try {
+    pipeline.fit(matrix(X), Float64Array.from(y));
+    const direct = pipeline.predict(matrix(query)).data, ids = ['q:2', 'q:10', 'q:1'];
+    const block = replay.replay_outcome.outputs[0].prediction;
+    assert.equal(block.sample_ids.length, 3);
+    block.sample_ids.forEach((id, i) => assert.ok(Math.abs(block.values[i][0] - direct[ids.indexOf(id)]) < 1e-10));
+  } finally { pipeline.dispose(); }
 });

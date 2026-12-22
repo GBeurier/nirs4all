@@ -2,12 +2,18 @@
 import { loadDagMl, loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native, readPortableArchiveV2, writeNativePredictorPackage, replayMethodsArchiveV2 } from './archive-v2.js';
 import { trainingResultView } from './result-view.js';
+import { knownOptions, ownerAsync } from './host-options.js';
 
 const json = JSON.stringify;
 const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
 let runtimePromise;
 const nativeProfiles = new WeakMap();
+const resultViews = new WeakMap();
+function resultView(workflow) {
+  if (!resultViews.has(workflow)) throw new TypeError('Load this workflow before reading its results');
+  return resultViews.get(workflow);
+}
 async function runtime(options) {
   if (options.dagMl) return options.dagMl;
   runtimePromise ??= (async () => {
@@ -119,8 +125,22 @@ function envelope(dag, hash, sourceId, dense, raw) {
     target_content_fingerprint: dense.y ? hash(dense.y) : null, metadata: {} };
 }
 
+/** Name the provider's rows where a V1 PREDICT view leaves them open. The JS
+ * controllers require explicit IDs. Explicit selections stay unchanged. */
+export function bindReplayRows(task, sampleIds) {
+  if (task.operation || task.phase !== 'PREDICT') return task;
+  return { ...task, data_views: Object.fromEntries(Object.entries(task.data_views).map(([key, view]) =>
+    [key, view.partition === 'predict' && view.sample_ids === null ? { ...view, sample_ids: [...sampleIds] } : view])) };
+}
+
+const RUN_OPTIONS = ['sourceId', 'components', 'preprocessing', 'seed', 'folds', 'runId', 'inputSampleIds',
+  'dagMl', 'methods', 'io'];
 /** Native CV -> OOF selection -> full-data refit, with no caller-authored manifests. */
 export async function run(value, options = {}) {
+  knownOptions('run', options, RUN_OPTIONS);
+  return ownerAsync(() => runWorkflow(value, options));
+}
+async function runWorkflow(value, options) {
   const deps = await workflowDependencies(options), { dag, io } = deps, hash = hashes(deps.digest);
   const ds = io.dataset(value), record = ds.toJSON(), raw = record.dataset;
   const sourceId = options.sourceId ?? 'spectra', components = options.components ?? [1, 2];
@@ -169,27 +189,32 @@ export async function run(value, options = {}) {
       json(env.coordinator_relations), `package:${runId}`, `outcome:${runId}`, runId, `bundle:${runId}`, nativeController.callback));
     const encoder = new TextEncoder();
     const archive = await writeNativePredictorPackage(`archive:${runId}`, encoder.encode(capture.training_outcome_json), encoder.encode(capture.portable_predictor_package_json));
-    return new Workflow(archive, JSON.parse(capture.training_outcome_json), { sourceId, components: [...components], preprocessing, seed, folds, inputSampleIds: [...dense.sample_ids] });
+    return new Workflow(archive, JSON.parse(capture.training_outcome_json), { sourceId, components: [...components], preprocessing, seed, folds, inputSampleIds: [...dense.sample_ids] },
+      'wasm_role_pipeline', trainingResultView(capture.training_outcome_json, await loadArchiveV2Native()));
   } finally { nativeController.close(); }
 }
 
 export class Workflow {
-  constructor(archive, outcome, config, nativeProfile = 'wasm_role_pipeline') {
+  constructor(archive, outcome, config, nativeProfile = 'wasm_role_pipeline', view = undefined) {
     this.archive = new Uint8Array(archive); this.outcome = structuredClone(outcome); this.config = structuredClone(config);
     nativeProfiles.set(this, nativeProfile);
+    if (view) resultViews.set(this, view);
   }
   predict(value, options = {}) { return predict(this, value, options); }
   retrain(value, options = {}) { return retrain(this, value, options); }
   export() { return exportWorkflow(this); }
-  compare(query = {}) { return trainingResultView(this.outcome, this.config.inputSampleIds).compare(query); }
-  predictions(query = {}) { return trainingResultView(this.outcome, this.config.inputSampleIds).predictions(query); }
-  summary() { return trainingResultView(this.outcome, this.config.inputSampleIds).summary(); }
+  compare(query = {}) { return resultView(this).compare(query); }
+  predictions(query = {}) { return resultView(this).predictions(query); }
+  summary() { return resultView(this).summary(); }
 }
 /** Rehydrate native Methods state from the shared Archive V2; no fit occurs. */
 export async function predict(model, value, options = {}) {
   return workflowReplay(model, value, options, false);
 }
 export async function workflowReplay(model, value, options = {}, calibration = false, details = false) {
+  return ownerAsync(() => replayWorkflow(model, value, options, calibration, details));
+}
+async function replayWorkflow(model, value, options, calibration, details) {
   if (options.preprocessing !== undefined && !['raw', 'snv_savgol'].includes(options.preprocessing)) throw new TypeError('preprocessing must be raw or snv_savgol');
   const deps = await workflowDependencies(options), { dag, io } = deps, hash = hashes(deps.digest);
   const archive = await readPortableArchiveV2(model instanceof Workflow ? model.archive : model);
@@ -224,24 +249,20 @@ export async function workflowReplay(model, value, options = {}, calibration = f
   const operators = Object.fromEntries(nodes.filter(node => pkg.predictor_node_ids.includes(node.id)).map(node => [node.id, node.operator]));
   const nativeController = controller(deps, operators, targetNames, sourceId, dense);
   try {
-    const trainingIds = pkg.effective_plan.fold_set.sample_ids;
     const identity = pkg.data_identities[0];
-    // Reconstruct only the archived structural envelope from native-signed
-    // identities and the native training fold cohort. No training values enter.
+    // Same V1 envelope as the native hosts: it describes the current rows and
+    // leaves their order to the provider, so results follow the query.
     const cohort = envelope(dag, hash, sourceId, dense, raw);
-    const trainEnvelope = { ...cohort, schema_fingerprint: identity.schema_fingerprint, plan_fingerprint: identity.plan_fingerprint,
-      relation_fingerprint: identity.relation_fingerprint, data_content_fingerprint: identity.data_content_fingerprint,
-      target_content_fingerprint: identity.target_content_fingerprint, coordinator_relations: { records: trainingIds.map(id => ({
-        observation_id: `obs:${id}`, sample_id: id, target_id: `target:${id}`, source_id: sourceId, group_id: null,
-        origin_sample_id: null, is_augmented: false,
-      })) } };
-    const predictEnvelope = JSON.parse(dag.attach_predict_cohort_to_envelope_json(json(trainEnvelope), json({ role: calibration ? 'external_test' : 'inference', target_names: targetNames,
-      data_content_fingerprint: cohort.data_content_fingerprint, target_content_fingerprint: calibration ? cohort.target_content_fingerprint : null, relations: cohort.coordinator_relations })));
+    const predictEnvelope = { ...cohort, schema_fingerprint: identity.schema_fingerprint, plan_fingerprint: identity.plan_fingerprint, predict_cohort: null };
     const replayRequest = dag.sign_training_replay_request_json(json({ schema_version: 1, request_id: 'replay:workflow',
       source_outcome_fingerprint: pkg.training_outcome.outcome_fingerprint, phase: 'PREDICT', data_envelope_keys: ['model:pls.x'],
       output_binding_ids: [output.binding_id], request_fingerprint: '0'.repeat(64) }));
     const replayJson = dag.replay_training_package_json(packageJson, replayRequest, json({ 'model:pls.x': predictEnvelope }),
-      json([nativeController.manifest(dag)]), 'outcome:workflow:predict', 'run:workflow:predict', nativeController.callback);
+      json([nativeController.manifest(dag)]), 'outcome:workflow:predict', 'run:workflow:predict',
+      (id, text) => {
+        const task = JSON.parse(text), bound = bindReplayRows(task, dense.sample_ids);
+        return nativeController.callback(id, bound === task ? text : json(bound));
+      });
     const replay = JSON.parse(replayJson);
     return calibration || details ? { replay, replayJson, request: replayRequest, packageJson, relations: cohort.coordinator_relations,
       truth: calibration ? { sample_ids: [...dense.sample_ids], values: dense.y.map(y => [y]),
@@ -272,7 +293,7 @@ export async function load(value, options = {}) {
   const packageJson = decoder.decode(loaded.package);
   const pkg = JSON.parse(packageJson);
   const profile = boundedProfile(pkg);
-  const actualOutcome = JSON.parse(decoder.decode(loaded.trainingOutcome));
+  const outcomeJson = decoder.decode(loaded.trainingOutcome), actualOutcome = JSON.parse(outcomeJson);
   const binding = Object.values(pkg.template.campaign.data_bindings).flat()[0];
   const actualConfig = { sourceId: binding.source_ids[0], components: pkg.template.campaign.generation.dimensions[0].choices.map(choice => choice.value),
     preprocessing: pkg.template.graph.nodes[0].operator === 'pls'
@@ -283,8 +304,9 @@ export async function load(value, options = {}) {
   if (!rawArchive && (json(ordered(record.outcome)) !== json(ordered(actualOutcome)) || json(ordered(record.config)) !== json(ordered(actualConfig)))) {
     throw new TypeError('Workflow outcome or configuration differs from its native archive');
   }
-  return new Workflow(archive, actualOutcome, actualConfig, profile);
+  return new Workflow(archive, actualOutcome, actualConfig, profile, trainingResultView(outcomeJson, await loadArchiveV2Native()));
 }
 
 export { sourceSchema as workflowSourceSchema, controller as workflowController,
-  envelope as workflowEnvelope, hashes as workflowHashes, recipe as workflowRecipe };
+  envelope as workflowEnvelope, hashes as workflowHashes, recipe as workflowRecipe,
+  mirrorRecipe as workflowMirrorRecipe };

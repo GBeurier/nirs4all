@@ -161,3 +161,38 @@ test('A group crossing declared folds cannot reach Methods', {skip:!qualified}, 
   try {await assert.rejects(runBrowserPipeline(input,{...deps,pipeline}),/group|leak/);}
   finally {deps.methods.NativeEstimator.prototype.fit=fit;}
 });
+
+test('training refuses unknown options and a fold count that contradicts the dataset', {skip:!qualified}, async()=>{
+  const options={...await dependencies(),pipeline};
+  const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:X.map((_,i)=>`id-${i}`),y:X.map(row=>row[0]),targetNames:['a'],foldIds:X.map((_,i)=>`fold-${i%3}`)}).toJSON();
+  await assert.rejects(runBrowserPipeline(input,{...options,fold:3}),/no option fold/);
+  await assert.rejects(runBrowserPipeline(input,{...options,folds:5}),/declares 3 folds; folds is 5/);
+  const model=await runBrowserPipeline(input,{...options,folds:3});
+  assert.equal(model.outcome.effective_plan.fold_set.folds.length,3);
+});
+
+test('results stay comparable with masked targets, scored on the observed cells only', {skip:!qualified}, async()=>{
+  const steps=structuredClone(pipeline.steps);steps[1].params.native_target_index=1;
+  const options={...await dependencies(),pipeline:{steps,candidates:pipeline.candidates}};
+  const ids=X.map((_,i)=>`id-${i}`), y=X.map(row=>[row[0]*2-row[2]+.7,row[1]*-.5+row[4]*.3]);
+  const mask=y.map((_,i)=>[true,i%4!==1]);
+  const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:ids,y,targetNames:['a','b']}).toJSON();
+  input.dataset.target_mask={dtype:'bool',shape:[X.length,2],values:mask};
+  const model=await runBrowserPipeline(input,options), {predictions:oof}=model.outcome.oof_averages[0];
+  const errors=oof.unit_ids.map((unit,i)=>[ids.indexOf(unit.id),oof.values[i][0]]).filter(([row])=>mask[row][1]).map(([row,value])=>(value-y[row][1])**2);
+  assert.equal(errors.length,X.length-3);
+  const report=model.compare({partition:'validation'}).find(value=>value.isWinner&&value.fold_id==='avg');
+  assert.ok(Math.abs(report.metrics.rmse-Math.sqrt(errors.reduce((sum,value)=>sum+value,0)/errors.length))<1e-9,JSON.stringify(report));
+  assert.throws(()=>model.predictions(),/cannot represent masked targets/);
+});
+test('a classification result is labelled as classification', {skip:!qualified}, async()=>{
+  const labels=X.map((_,i)=>Math.floor(i/2)%2), ids=X.map((_,i)=>`id-${i}`);
+  const options={...await dependencies(),pipeline:{steps:[{method_id:'models.classification.pls_lda',role:'classifier',params:{n_components:1}}],candidates:[{}]}};
+  const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:ids,y:labels,taskType:'classification',targetNames:['class']});
+  const rows=(await runBrowserPipeline(input.toJSON(),options)).predictions();
+  assert.ok(rows.length>0&&rows.every(row=>row.task_type==='classification'));
+  const [row]=rows.filter(value=>value.y_true.length>0);
+  assert.deepEqual(row.y_true,row.sample_ids.map(id=>labels[ids.indexOf(id)]));
+  assert.ok((await runBrowserPipeline(options.io.Dataset.fromSources({spectra:X},{sampleIds:ids,y:X.map(value=>value[0]),targetNames:['a']}).toJSON(),
+    {...options,pipeline})).predictions().every(value=>value.task_type==='regression'));
+});

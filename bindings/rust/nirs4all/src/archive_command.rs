@@ -1426,10 +1426,17 @@ fn training_result_view(values: &BTreeMap<String, OsString>) -> Result<()> {
     if outcome.outcome_fingerprint != package.training_outcome.outcome_fingerprint {
         return Err("native result outcome differs from the archived predictor".into());
     }
+    let regression = outcome.outputs.iter().all(|output| {
+        output.binding.prediction_kind == dag_ml_core::PredictionKind::RegressionPoint
+    });
     let predictions = crate::result_projection::project_training_predictions(
         &outcome,
         outcome.effective_plan.id.as_str(),
-        "regression",
+        if regression {
+            "regression"
+        } else {
+            "classification"
+        },
     )?;
     emit_json(
         values,

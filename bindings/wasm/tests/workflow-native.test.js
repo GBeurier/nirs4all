@@ -61,6 +61,11 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
   let workflow;
   try { workflow = await run(record(X, y, ids), options); }
   finally { methods.RolePipeline.prototype.fit = originalFit; }
+  // Row positions refer to the caller's rows, although s10 sorts before s2.
+  for (const row of workflow.predictions()) {
+    assert.deepEqual(row.sample_indices, row.sample_ids.map((id) => ids.indexOf(id)));
+    if (row.y_true.length > 0) assert.deepEqual(row.y_true, row.sample_ids.map((id) => y[ids.indexOf(id)]));
+  }
   assert.equal(workflow.outcome.variant_oof_averages.length, 1);
   assert.equal(workflow.outcome.effective_plan.variants.length, 2);
   assert.equal(workflow.outcome.oof_averages[0].predictions.unit_ids.length, 12);

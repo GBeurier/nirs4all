@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
-import { load, run, workflowReplay } from '../src/workflow.js';
+import { load, predict, run, workflowReplay } from '../src/workflow.js';
 import { calibrate, predictCalibrated, conformalMetrics, exportCalibrated, loadCalibrated } from '../src/conformal.js';
 import { robustness } from '../src/robustness.js';
 import { loadArchiveV2Native, readPortableArchiveV2 } from '../src/archive-v2.js';
@@ -238,7 +238,38 @@ test('public calibration joins nonlexical IDs and independently permuted truth n
   methods.RolePipeline.prototype.fit = () => { throw Error('Calibration must never FIT'); };
   try {
     const calibrated = await calibrate(workflow, calibration, { ...options, coverages: [0.8, 0.9] });
-    assert.deepEqual(calibrated.calibration.sample_ids, [...ids].sort());
+    // Rows keep the query order, as on the native hosts.
+    assert.deepEqual(calibrated.calibration.sample_ids, ids);
+    const query = cohort('test.', false), queryIds = query.dataset.sample_ids.map((_, i) => `test.s${i}`);
+    query.origin_ids = queryIds; query.dataset.sample_ids = queryIds; query.dataset.sources[0].sample_ids = queryIds;
+    const prediction = await predictCalibrated(calibrated, query, options);
+    const point = await predict(workflow, query, options);
+    assert.deepEqual(prediction.sample_ids, queryIds);
+    assert.deepEqual(prediction.point_prediction.sample_ids, queryIds);
+    assert.deepEqual(prediction.interval_block.sample_ids, queryIds);
+    assert.deepEqual(point.outputs[0].predictions[0].sample_ids, queryIds);
+    assert.deepEqual(point.outputs[0].predictions[0].values, prediction.point_prediction.values);
+    assert.deepEqual(prediction.dimensions, { sample_count: 12, target_count: 1 });
+    assert.deepEqual(prediction.target_names, calibrated.calibration.target_names);
+    assert.equal(prediction.guarantee.calibration_sample_count, 12);
+    // Split conformal, computed here: the k-th smallest absolute residual with
+    // k = ceil((n + 1) * coverage), then symmetric bounds around each point.
+    const fitted = (await predict(workflow, { ...calibration, dataset: { ...calibration.dataset, y: null,
+      partitions: query.dataset.partitions } }, options)).outputs[0].predictions[0];
+    assert.deepEqual(fitted.sample_ids, ids);
+    const residuals = fitted.values.map(([value], i) => Math.abs(value - calibration.dataset.y.values[i])).sort((a, b) => a - b);
+    const truthValues = cohort('test.').dataset.y.values;
+    const metrics = await conformalMetrics(calibrated, prediction, { sample_ids: queryIds, values: truthValues.map(y => [y]) });
+    [0.8, 0.9].forEach((coverage, k) => {
+      const width = residuals[Math.ceil(13 * coverage) - 1], interval = prediction.interval_block.intervals[k];
+      prediction.point_prediction.values.forEach(([value], row) => {
+        const [cell] = interval.cells[row];
+        assert.ok(Math.abs(cell.lower - (value - width)) < 1e-12);
+        assert.ok(Math.abs(cell.upper - (value + width)) < 1e-12);
+      });
+      const inside = truthValues.filter((y, row) => Math.abs(y - prediction.point_prediction.values[row][0]) <= width).length / 12;
+      assert.ok(Math.abs(metrics.coverages[k].metrics[0].empirical_coverage - inside) < 1e-12);
+    });
     const details = await workflowReplay(workflow, calibration, options, true);
     const native = await loadArchiveV2Native();
     const archive = await readPortableArchiveV2(workflow.archive);

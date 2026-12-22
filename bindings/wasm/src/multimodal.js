@@ -1,7 +1,8 @@
 // Thin Methods facade: raw dataset assembly is delegated to IO.
+import {loadMethodsWasm} from './index.js';
 async function dependencies(options) {
   const io=options.io??await import('@nirs4all/io-wasm/public-dataset');
-  const methods=options.methods??await import('@nirs4all/methods');
+  const methods=options.methods??await loadMethodsWasm();
   return {io,methods};
 }
 export async function dataset(value,options={}) {

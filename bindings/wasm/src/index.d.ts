@@ -342,14 +342,18 @@ export const dagMlData: UpstreamProxy;
 export interface BrowserPortableVariant {
   n_components: number;
   predictions: number[];
-  rmse: number;
+  /** Regression score. */
+  rmse?: number;
+  /** Classification score. */
+  accuracy?: number;
   params: Record<string, unknown>;
   ordinal: string;
   variant_id: string;
 }
 
 export interface BrowserPortableEvaluation {
-  profile: 'portable_linear_regression.v1';
+  profile: 'portable_linear_regression.v1' | 'portable_feature_regression.v1'
+    | 'portable_linear_classification.v1' | 'portable_feature_classification.v1';
   owner_profile: 'pipeline_steps.v1';
   name: string;
   rows: number;
@@ -364,10 +368,12 @@ export interface BrowserPortableEvaluation {
   targets: number[];
   variants: BrowserPortableVariant[];
   selected: BrowserPortableVariant;
+  /** Classification only: evaluated classes absent from the training rows. */
+  unseen_validation_classes?: unknown;
   owner: { profile: string; decision: { selected_candidate_id: string; selected_score: number }; evidence: unknown };
 }
 
-/** Run the Core portable regression evaluator with Methods WASM and return the full decision. */
+/** Run the Core portable evaluator (regression or classification, linear or branched) with Methods WASM and return the full decision. */
 export declare function runBrowserPortablePipeline(
   source: string | Record<string, unknown>,
   dataset: { X: number[][] | number[]; y: number[]; rows?: number; cols?: number }

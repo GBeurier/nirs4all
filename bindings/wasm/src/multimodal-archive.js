@@ -1,4 +1,5 @@
 import {readPortableArchiveV2,loadArchiveV2Native} from './archive-v2.js';
+import {ownerAsync} from './host-options.js';
 import {loadDagMlWasm,loadMethodsWasm} from './index.js';
 
 /** Replay an unchanged .n4a archive on a target-free IO Dataset. */
@@ -13,5 +14,5 @@ export async function predictMultimodalArchive(archiveBytes,value,options={}) {
   const packageValue=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(archive.package));
   const saved=packageValue.effective_plan.graph_plan.graph.nodes[0].operator.source_schemas;
   current.source_schemas=io.compatibleSchemas(current.source_schemas,saved);
-  return replay({archiveBytes,readPortableArchiveV2:async()=>archive,dagMl,methods,current,digest});
+  return ownerAsync(()=>replay({archiveBytes,readPortableArchiveV2:async()=>archive,dagMl,methods,current,digest}));
 }
