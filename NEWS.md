@@ -35,6 +35,11 @@
 - `nirs4all_ranger()`, `nirs4all_ranger_classifier()` and their recipes refuse
   `seed = 0`, which ranger treats as no seed: two fits gave different models.
   Unnamed extra arguments are refused too.
+- `nirs4all_dataset()`, `nirs4all_core_archive()`, the multimodal functions and
+  the DAG campaigns use the executable named by `NIRS4ALL_CORE_CLI` or
+  `NIRS4ALL_DAGML_CLI` before the one on `PATH`, like all other functions. With
+  an older Core on `PATH`, a pipeline on a `nirs4all_dataset()` used that older
+  version without a message.
 - The native CLI now targets Core 0.11. Use `append_prediction` and
   `read_prediction` for standalone regression predictions, including
   host-declared split-conformal intervals. Native workflow and archive

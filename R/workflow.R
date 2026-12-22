@@ -17,7 +17,7 @@
 #' @return A `nirs4all_workflow` with native outcome and selected variant.
 nirs4all_run <- function(X, y, components = c(1L, 2L, 3L),
                          preprocessing = "snv", folds = 5L,
-                         sample_ids = NULL, cli = Sys.which("dag-ml-cli"),
+                         sample_ids = NULL, cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"),
                          workdir = tempfile("nirs4all-workflow-"),
                          root_seed = 1L) {
   X <- nirs4all_matrix(X)
@@ -69,7 +69,7 @@ nirs4all_workflow_predict <- function(object, X) {
 
 #' Run a fresh native campaign on replacement data
 nirs4all_workflow_retrain <- function(object, X, y, sample_ids = NULL,
-                                     cli = Sys.which("dag-ml-cli"),
+                                     cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"),
                                      workdir = tempfile("nirs4all-workflow-")) {
   if (!inherits(object, "nirs4all_workflow"))
     stop("object must be a nirs4all_workflow", call. = FALSE)

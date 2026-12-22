@@ -5,11 +5,11 @@
 \alias{nirs4all_core_multimodal_adapter}
 \title{Replay a native Core N4a package through native DAG and Methods processes}
 \usage{
-nirs4all_core_archive(path, core_cli = Sys.which("nirs4all-core-archive"),
+nirs4all_core_archive(path, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
   entrypoint = NULL)
 
 nirs4all_core_archive_predict(archive, request, data_envelopes, adapter,
-  trusted_controllers, dag_cli = Sys.which("dag-ml-cli"),
+  trusted_controllers, dag_cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"),
   workdir = tempfile("nirs4all-core-replay-"),
   outcome_id = "outcome:nirs4all-r.core.replay",
   run_id = "run:nirs4all-r.core.replay", process_timeout_ms = 0)

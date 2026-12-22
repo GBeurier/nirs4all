@@ -7,11 +7,11 @@
 \title{Run and persist a local native DAG regression campaign}
 \usage{
 nirs4all_run(X, y, components = c(1L, 2L, 3L), preprocessing = "snv", folds = 5L, sample_ids = NULL,
-    cli = Sys.which("dag-ml-cli"), workdir = tempfile("nirs4all-workflow-"), root_seed = 1L)
+    cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"), workdir = tempfile("nirs4all-workflow-"), root_seed = 1L)
 
 nirs4all_workflow_predict(object, X)
 
-nirs4all_workflow_retrain(object, X, y, sample_ids = NULL, cli = Sys.which("dag-ml-cli"), workdir = tempfile("nirs4all-workflow-"))
+nirs4all_workflow_retrain(object, X, y, sample_ids = NULL, cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"), workdir = tempfile("nirs4all-workflow-"))
 
 nirs4all_workflow_export(object, directory)
 

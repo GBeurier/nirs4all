@@ -97,13 +97,14 @@
 #' (container ID) and the full-file `archive_sha256`; prediction revalidates the
 #' file against that identity.
 #' @param path Path to a Core `.n4a` container.
-#' @param core_cli Installed `nirs4all-core-archive` executable.
+#' @param core_cli Installed `nirs4all-core-archive` executable. Defaults to
+#'   `NIRS4ALL_CORE_CLI`, then `PATH`.
 #' @param entrypoint Optional declared entrypoint ID forwarded to Core. When
 #'   `NULL`, Core resolves the unique matching entrypoint or refuses.
 #' @return An immutable-by-contract archive reference with Core's native view
 #'   (`archive`) and neutral V1 `manifest`.
 #' @export
-nirs4all_core_archive <- function(path, core_cli = Sys.which("nirs4all-core-archive"),
+nirs4all_core_archive <- function(path, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
                                   entrypoint = NULL) {
   core_cli <- .nirs4all_native_cli(core_cli)
   path <- .nirs4all_core_path(path, "archive")
@@ -155,7 +156,7 @@ nirs4all_core_archive <- function(path, core_cli = Sys.which("nirs4all-core-arch
 #' @return Native replay outcome, with an additional `workdir` path.
 #' @export
 nirs4all_core_archive_predict <- function(archive, request, data_envelopes,
-    adapter, trusted_controllers, dag_cli = Sys.which("dag-ml-cli"),
+    adapter, trusted_controllers, dag_cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"),
     workdir = tempfile("nirs4all-core-replay-"),
     outcome_id = "outcome:nirs4all-r.core.replay", run_id = "run:nirs4all-r.core.replay",
     process_timeout_ms = 0) {

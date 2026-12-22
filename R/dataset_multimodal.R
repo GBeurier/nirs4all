@@ -16,7 +16,7 @@
 
 #' Construct a public raw dataset through native IO
 #' @export
-nirs4all_dataset <- function(value, core_cli = Sys.which("nirs4all-core-archive")) {
+nirs4all_dataset <- function(value, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
   if (missing(core_cli) && inherits(value, "nirs4all_dataset")) core_cli <- value$core_cli
   core_cli <- .nirs4all_native_cli(core_cli)
   record <- .nirs4all_dataset_native(value, "dataset-normalize", core_cli)
@@ -51,7 +51,7 @@ nirs4all_dataset <- function(value, core_cli = Sys.which("nirs4all-core-archive"
 
 #' Fit one complete native raw multimodal predictor
 #' @export
-nirs4all_multimodal_fit <- function(recipe, dataset, core_cli = Sys.which("nirs4all-core-archive")) {
+nirs4all_multimodal_fit <- function(recipe, dataset, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
   if (missing(core_cli) && inherits(dataset, "nirs4all_dataset")) core_cli <- dataset$core_cli
   ds <- nirs4all_dataset(dataset, core_cli); record <- ds$record$dataset
   core_cli <- ds$core_cli
@@ -92,7 +92,7 @@ nirs4all_multimodal_export <- function(object, path = NULL) {
 
 #' Load complete native state without fitting or reading a training workspace
 #' @export
-nirs4all_multimodal_load <- function(value, core_cli = Sys.which("nirs4all-core-archive")) {
+nirs4all_multimodal_load <- function(value, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
   core_cli <- .nirs4all_native_cli(core_cli)
   wire <- is.character(value) && length(value) == 1L
   if (wire) {

@@ -5,7 +5,7 @@
 #' predicts through installed Methods. No training workspace or Python is used.
 #' @export
 nirs4all_multimodal_archive_predict <- function(path, dataset,
-    core_cli = Sys.which("nirs4all-core-archive"), dag_cli = Sys.which("dag-ml-cli"),
+    core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"), dag_cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"),
     workdir = tempfile("nirs4all-raw-archive-"),
     adapter_script = system.file("adapters", "nirs4all_core_multimodal_adapter.R", package = "nirs4all"),
     entrypoint = NULL) {

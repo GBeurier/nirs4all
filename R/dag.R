@@ -51,7 +51,7 @@ nirs4all_dag_step_spec <- function(step) {
 #' @export
 nirs4all_dag_cv_refit_predict <- function(
     pipeline, X, y = NULL, folds = 5L, sample_ids = NULL, root_seed = 1L,
-    cli = Sys.which("dag-ml-cli"), workdir = tempfile("nirs4all-dag-"),
+    cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"), workdir = tempfile("nirs4all-dag-"),
     process_workers = 1L, group_ids = NULL, split_steps = FALSE,
     splitter = NULL) {
   if (!requireNamespace("dagml", quietly = TRUE) ||
@@ -190,6 +190,9 @@ nirs4all_dag_cv_refit_predict <- function(
       ((splitter$kind %in% .nirs4all_native_group_kinds) !=
        !is.null(group_ids)))
     stop("native CV group IDs must match the splitter kind", call. = FALSE)
+  if (is.character(cli) && length(cli) == 1L && !is.na(cli) && nzchar(cli) &&
+      !file.exists(cli))
+    cli <- unname(Sys.which(cli))
   if (!is.character(cli) || length(cli) != 1L || is.na(cli) || !nzchar(cli))
     stop("dag-ml-cli is required for native DAG execution", call. = FALSE)
   if (!is.character(workdir) || length(workdir) != 1L || is.na(workdir) ||

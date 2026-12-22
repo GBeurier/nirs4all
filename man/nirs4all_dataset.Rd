@@ -6,15 +6,15 @@
 \alias{nirs4all_multimodal_archive_predict}
 \title{Construct aligned datasets and replay complete multimodal state}
 \usage{
-nirs4all_dataset(value, core_cli = Sys.which("nirs4all-core-archive"))
+nirs4all_dataset(value, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 
-nirs4all_multimodal_fit(recipe, dataset, core_cli = Sys.which("nirs4all-core-archive"))
+nirs4all_multimodal_fit(recipe, dataset, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 
 nirs4all_multimodal_export(object, path = NULL)
 
-nirs4all_multimodal_load(value, core_cli = Sys.which("nirs4all-core-archive"))
+nirs4all_multimodal_load(value, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 
-nirs4all_multimodal_archive_predict(path, dataset, core_cli = Sys.which("nirs4all-core-archive"), dag_cli = Sys.which("dag-ml-cli"),
+nirs4all_multimodal_archive_predict(path, dataset, core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"), dag_cli = Sys.getenv("NIRS4ALL_DAGML_CLI", "dag-ml-cli"),
     workdir = tempfile("nirs4all-raw-archive-"), adapter_script = system.file("adapters", "nirs4all_core_multimodal_adapter.R",
         package = "nirs4all"), entrypoint = NULL)
 }
