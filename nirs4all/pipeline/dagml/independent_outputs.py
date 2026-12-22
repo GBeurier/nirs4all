@@ -119,7 +119,7 @@ def _same_validation(left: dict[str, Any], right: dict[str, Any]) -> bool:
     )
 
 
-def _select_endpoints(batch: DagMLBatchResult, endpoints: list[int], recipes: list[list[Any]]) -> None:
+def _select_endpoints(batch: DagMLBatchResult, endpoints: list[int], recipes: list[list[Any]]) -> int | None:
     """Hand comparable, finite validation evidence to DAG-ML SELECT."""
     import dag_ml
 
@@ -127,31 +127,33 @@ def _select_endpoints(batch: DagMLBatchResult, endpoints: list[int], recipes: li
 
     if len(endpoints) == 1:
         batch._dagml_selected_run = batch.runs[endpoints[0]]
-        return
+        return None
     splits = [next((s for s in recipes[i] if isinstance(s, FrozenDagMlSplitStep)), None) for i in endpoints]
     batch.unranked = True
     if splits[0] is None or any(split is not splits[0] for split in splits):
-        return
+        return None
     scopes = [_validation_rows(batch.runs[i]) for i in endpoints]
     first = scopes[0]
     if not first or any(scope.keys() != first.keys() or not all(_same_validation(first[k], scope[k]) for k in first) for scope in scopes[1:]):
-        return
+        return None
     winners = [batch.runs[i].cv_best for i in endpoints]
     bases = {winner.get("fold_id") for winner in winners}
     if len(bases) != 1 or not (bases <= {"macro", "avg"} or (len(first) == 1 and str(next(iter(bases))) in first)):
-        return
+        return None
     metric = winners[0]["metric"]
     scores = [batch.runs[i].cv_best_score for i in endpoints]
     if not all(math.isfinite(score) for score in scores):
-        return
+        return None
     decision = dag_ml.select_candidate(
         {"id": "select:branch_export", "metric": {"name": metric, "objective": _metric_objective(metric)},
          "evaluation_scope": "oof", "require_finite": True},
         [{"candidate_id": str(i), "metrics": {metric: score}} for i, score in zip(endpoints, scores, strict=True)],
     )
     batch._dagml_selection_decision = decision
-    batch._dagml_selected_run = batch.runs[int(decision["selected_candidate_id"])]
+    selected = int(decision["selected_candidate_id"])
+    batch._dagml_selected_run = batch.runs[selected]
     batch.unranked = False
+    return selected
 
 
 def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) -> DagMLBatchResult:
@@ -192,7 +194,14 @@ def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) ->
             for name, info in children[-1].per_dataset.items():
                 batch.per_dataset[name]["evaluation"] = info["evaluation"]
         else:
-            _select_endpoints(batch, [i for i, output in enumerate(outputs) if output.endpoint], recipes)
+            selected = _select_endpoints(batch, [i for i, output in enumerate(outputs) if output.endpoint], recipes)
+            if selected is not None:
+                selected_output = outputs[selected]
+                for name in batch._dagml_selected_run.per_dataset:
+                    batch.per_dataset[name].update(
+                        selected_branch_id=selected_output.branch_id,
+                        selected_branch=selected_output.branch_name,
+                    )
         if options.get("session") is not None:
             options["session"]._last_result = batch
         return batch
