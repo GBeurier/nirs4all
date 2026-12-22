@@ -1251,7 +1251,8 @@ def _dispatch_run(
                 providers.add("sdk-ranked-refits")
             # The terminal source merge declares separate named outputs. Each
             # branch model and preprocessing still needs runtime measurement.
-            known, missing = host_providers(resolved_steps[:-1] if independent else resolved_steps, n_sources=spectro.features_sources(), checked=providers)
+            joined = independent and "merge" in resolved_steps[-1]
+            known, missing = host_providers(resolved_steps[:-1] if joined else resolved_steps, n_sources=spectro.features_sources(), checked=providers)
             providers.update(known)
             unmeasured.update(missing)
         native_workspace[1]["python_unmeasured_modules"] = sorted(unmeasured)

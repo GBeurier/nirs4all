@@ -1055,20 +1055,21 @@ def _detect_by_source_branch(pipeline: list[Any], n_sources: int) -> tuple[list[
     return body, aggregate
 
 
-def _detect_by_source_auto_models(pipeline: list[Any], n_sources: int) -> tuple[dict[str, list[Any]], list[Any]] | None:
-    """Recognize per-source model branches followed by legacy's auto source concat."""
+def _detect_by_source_auto_models(pipeline: list[Any], n_sources: int) -> tuple[dict[str, list[Any]] | list[Any], list[Any]] | None:
+    """Recognize per-source model branches, alone or followed by legacy's auto source concat.
+
+    The steps are one list for each source name, or a single list that every source uses.
+    """
     branch_steps = [step for step in pipeline if _is_by_source_branch_step(step)]
     if len(branch_steps) != 1 or n_sources < 2:
         return None
     branch_step = branch_steps[0]
     branch_index = next(index for index, step in enumerate(pipeline) if step is branch_step)
-    if branch_index + 2 != len(pipeline):
+    if branch_index + 2 < len(pipeline):
         return None
     merge_step = pipeline[-1]
-    if not isinstance(merge_step, dict) or "merge" not in merge_step:
-        return None
-    merge_spec = merge_step["merge"]
-    if not (
+    merge_spec = merge_step.get("merge") if isinstance(merge_step, dict) else None
+    if merge_step is not branch_step and not (
         merge_spec is True or merge_spec == "auto" or merge_spec == {"sources": "concat"}
         or isinstance(merge_spec, dict) and "branch" in merge_spec
         and not any(key in merge_spec for key in ("features", "predictions", "sources", "concat"))
@@ -1078,9 +1079,9 @@ def _detect_by_source_auto_models(pipeline: list[Any], n_sources: int) -> tuple[
     if set(criterion) - _HANDLED_BY_SOURCE_KEYS:
         return None
     bodies = criterion.get("steps")
-    if not isinstance(bodies, dict) or len(bodies) != n_sources:
+    if not isinstance(bodies, list) and (not isinstance(bodies, dict) or len(bodies) != n_sources):
         return None
-    for body in bodies.values():
+    for body in [bodies] if isinstance(bodies, list) else bodies.values():
         if not isinstance(body, list) or not body:
             return None
         if not (isinstance(body[-1], dict) and "model" in body[-1] or hasattr(body[-1], "predict")):

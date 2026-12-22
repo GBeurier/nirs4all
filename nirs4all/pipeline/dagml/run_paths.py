@@ -38,7 +38,7 @@ from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, record_execution_lane, run_cv_refit_lane
 from .resolver import ordered_fold_children
 from .result import _frames_by_variant, _native_variant_config_map, _project_operator_sweep, _scores_to_run_result
-from .steps import _apply_model_params, _apply_plain_model_params, _assert_supported_operators, _is_split_step, _model_name, _split_pipeline, _supported_body_steps
+from .steps import _apply_model_params, _apply_plain_model_params, _assert_supported_operators, _expand_operator_generators, _is_split_step, _model_name, _split_pipeline, _supported_body_steps
 
 if TYPE_CHECKING:
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -2573,19 +2573,30 @@ def _branch_fusion_model_step(branches: list[list[Any]], aggregate: str, task_ty
     return {"model": DuplicationFusionEstimator(lowered.branches)}
 
 
-def _canonical_source_branch(branch_body: list[Any], source_index: int, *, force_generator: bool = False) -> dict[str, Any]:
+def _canonical_source_branch(
+    branch_body: list[Any], source_index: int, *, force_generator: bool = False, alternatives: list[list[Any]] | None = None,
+) -> dict[str, Any]:
     """Lower the shared by_source body to a canonical branch BOUND to one source (S4).
 
     Same lowering as :func:`_canonical_branch` (the shared model sub-pipeline, unique node ids per
     source), but every MODEL node carries ``metadata.source_index`` so the node runner materializes
     ONLY that source's feature block — late fusion by source. The branch index IS the source index
     (one branch per source), so a fold view stays full-sample (all branches see all samples) while
-    each branch's model sees a different source's columns.
+    each branch's model sees a different source's columns. ``alternatives`` lists the concrete step
+    lists of a body whose choices are not one bare ``_or_``; the native SELECT keeps one of them.
     """
-    steps = _supported_body_steps([step for step in branch_body if not _is_split_step(step)])
     branch: dict[str, Any]
+    steps = [] if alternatives else _supported_body_steps([step for step in branch_body if not _is_split_step(step)])
     generator_indices = [index for index, step in enumerate(steps) if isinstance(step, dict) and "_or_" in step]
-    if generator_indices:
+    if alternatives:
+        branch = {"id": f"branch_{source_index}", "steps": [{
+            "kind": "generator", "id": f"generator:source_{source_index}", "mode": "or", "branches": [
+                {"id": f"choice_{choice}", "steps": [
+                    _canonical_branch_step(step, f"source:{source_index}.choice:{choice}.node:{index}")
+                    for index, step in enumerate(_supported_body_steps(body))]}
+                for choice, body in enumerate(alternatives)],
+        }]}
+    elif generator_indices:
         if len(generator_indices) != 1:
             raise DagMlUnsupported("by_source supports one _or_ operator generator per source branch")
         generator_index = generator_indices[0]
@@ -3184,7 +3195,7 @@ def _run_rep_to_sources_by_source(
 
 
 def _run_by_source_auto_models(
-    pipeline: list[Any], source_bodies: dict[str, list[Any]], y_steps: list[Any],
+    pipeline: list[Any], source_bodies: dict[str, list[Any]] | list[Any], y_steps: list[Any],
     n_sources: int, spectro: Any, dataset_arg: str, cli: str, venv_python: str,
     run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None,
     config_name: str = "", random_state: int | None = None,
@@ -3197,6 +3208,9 @@ def _run_by_source_auto_models(
     from nirs4all.pipeline.dagml.cli_runner import data_bindings_for_nodes, split_invocation_for
 
     names = _source_names(spectro, n_sources)
+    published = isinstance(source_bodies, dict) and isinstance(pipeline[-1], dict) and "merge" in pipeline[-1]
+    if isinstance(source_bodies, list):
+        source_bodies = dict.fromkeys(names, source_bodies)
     if set(source_bodies) != set(names):
         raise DagMlUnsupported(f"by_source model names {list(source_bodies)!r} must match source names {names!r}")
     _, splitter = _split_pipeline(pipeline)
@@ -3206,12 +3220,25 @@ def _run_by_source_auto_models(
     pool = spectro.index_column("sample", {"partition": "train"})
     folds, groups = plan_folds(splitter, spectro, pool)
     envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
-    has_operator_generator = any(
-        isinstance(step, dict) and "_or_" in step
-        for body in source_bodies.values() for step in body
-    )
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    def alternatives(body: list[Any]) -> list[list[Any]] | None:
+        """The concrete step lists of a source with other choices than one bare operator choice."""
+        choices = [step for step in body if PipelineConfigs._has_gen_keys(step)]
+        if not choices or len(choices) == 1 and isinstance(choices[0], dict) and set(choices[0]) == {"_or_"}:
+            return None
+        return _expand_operator_generators(body, random_state=random_state)
+
+    has_operator_generator = any(PipelineConfigs._has_gen_keys(body) for body in source_bodies.values())
+    unscored = [name for name in names[1:] if PipelineConfigs._has_gen_keys(source_bodies[name])]
+    if unscored and not (published and all(alternatives(body) is None for body in source_bodies.values())):
+        # Published 1.10.0 runs the bare _or_ forms with a merge; no other form may start to publish an unscored choice.
+        raise DagMlUnsupported(
+            f"the choices of source(s) {unscored!r} would not be compared by their own error: a by_source run selects on the "
+            f"score of the first source, {names[0]!r}. Run one pipeline per source to tune the others")
     branches = [
-        _canonical_source_branch([*y_steps, *source_bodies[name]], index, force_generator=has_operator_generator)
+        _canonical_source_branch([*y_steps, *source_bodies[name]], index, force_generator=has_operator_generator,
+                                 alternatives=[[*y_steps, *steps] for steps in alternatives(source_bodies[name]) or []])
         for index, name in enumerate(names)
     ]
     canonical_dsl: dict[str, Any] = {

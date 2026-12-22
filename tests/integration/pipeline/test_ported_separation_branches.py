@@ -141,13 +141,13 @@ def test_each_source_fits_every_generated_alternative_on_its_own_block(name, sou
     _check_sources(SUPPORTED[name], sources, tmp_path)
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="by_source form refused by published 1.10.0 and by the current engine")
-@pytest.mark.parametrize("name", REFUSED)
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.xfail(raises=RtError, strict=True, reason="a by_source run selects on the first source, so the choice of the second would not be scored"))
+    if name == "shared-or" else name for name in REFUSED])
 def test_refused_by_source_forms_match_independent_fits(name, sources, tmp_path) -> None:
     _check_sources(REFUSED[name], sources, tmp_path)
 
 
-@pytest.mark.xfail(raises=DagMlRuntimeError, strict=True, reason="the model parameter generator reaches scikit-learn unexpanded and crashes during the first fit")
 def test_by_source_model_parameter_generator(sources, tmp_path) -> None:
     _check_sources(PARAMETERS, sources, tmp_path)
 

@@ -399,7 +399,7 @@ def _run_full_train_separation(
 
 
 def run_by_source_auto_full_train(
-    source_bodies: dict[str, list[Any]], y_steps: list[Any], spectro: Any, *,
+    source_bodies: dict[str, list[Any]] | list[Any], y_steps: list[Any], spectro: Any, *,
     metric: str = "rmse", task_type: str = "regression", config_name: str = "",
     cli: str | None = None, venv_python: str | None = None,
     dataset_path: str | None = None, dataset_pickle: str | None = None,
@@ -421,6 +421,8 @@ def run_by_source_auto_full_train(
 
     n_sources = spectro.features_sources()
     names = _source_names(spectro, n_sources)
+    if isinstance(source_bodies, list):
+        source_bodies = dict.fromkeys(names, source_bodies)
     if set(source_bodies) != set(names):
         raise DagMlUnsupported(f"by_source model names {list(source_bodies)!r} must match source names {names!r}")
     branches = [_canonical_source_branch([*y_steps, *source_bodies[name]], index) for index, name in enumerate(names)]

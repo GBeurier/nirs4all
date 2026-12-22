@@ -187,6 +187,10 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Preprocessing or `y_processing` before the branches of a feature merge, and
   preprocessing between the merge and the model.
 - `y_processing` before branches that share a later model.
+- `by_source` with one model per source: no merge, one list of steps for every
+  source, and `_cartesian_`, `_chain_` or model parameters in the first source.
+  A new form with a choice in another source is refused, because the run
+  selects on the score of the first source.
 - A model after branches, without a merge, is trained once per branch. Each of
   these models can be exported: `result.export(path, source=row)`.
 - Several models after a merge. Each one is trained and scored on the same
