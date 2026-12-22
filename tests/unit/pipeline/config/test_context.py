@@ -8,6 +8,7 @@ This module provides comprehensive tests for:
 - ExecutionContext: Composite context with extensibility
 """
 
+import pickle
 from copy import deepcopy
 
 import pytest
@@ -220,6 +221,23 @@ class TestStepMetadata:
         assert metadata.target_samples == [1, 2]
         assert metadata_copy.keyword == "modified"
         assert metadata_copy.target_samples == [1, 2, 3]
+    def test_reads_a_context_pickled_before_fit_samples_existed(self):
+        """An archive of nirs4all 1.10.0 keeps its flags, and its augmenters learn from all current rows."""
+        saved = (
+            b"\x80\x04\x95\xc7\x00\x00\x00\x00\x00\x00\x00\x8c nirs4all.pipeline.config.context\x94\x8c\x0cStepMetadata\x94\x93\x94)\x81"
+            b"\x94}\x94(\x8c\x07keyword\x94\x8c\ttransform\x94\x8c\x07step_id\x94\x8c\x03002\x94\x8c\x0eaugment_sample\x94\x88\x8c\x0badd_feature"
+            b"\x94\x89\x8c\x12replace_processing\x94\x89\x8c\x0etarget_samples\x94]\x94(K\x04K\x07e\x8c\x0ftarget_features\x94]\x94ub."
+        )
+        metadata = pickle.loads(saved)
+        copied = metadata.copy()
+
+        assert copied == StepMetadata(keyword="transform", step_id="002", augment_sample=True, target_samples=[4, 7])
+        assert copied.fit_samples == []
+        copied.reset_ephemeral_flags()
+        assert copied.target_samples == []
+        assert metadata.target_samples == [4, 7]
+        assert pickle.loads(pickle.dumps(StepMetadata(fit_samples=[1, 2]))).fit_samples == [1, 2]
+
 
 class TestExecutionContext:
     """Tests for ExecutionContext class."""

@@ -367,6 +367,11 @@ class StepMetadata:
     fit_samples: list[int] = field(default_factory=list)
     target_features: list[int] = field(default_factory=list)
 
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Read a context saved before ``fit_samples`` existed: its augmenters learnt from all current rows."""
+        self.fit_samples = []
+        self.__dict__.update(state)
+
     def copy(self) -> "StepMetadata":
         """
         Create a deep copy of this metadata.
