@@ -7,7 +7,8 @@ function text = nativeJSON(value, nanAsNull)
 %   Use cells for explicit arrays (including one-element arrays) and structs
 %   for JSON objects, or a containers.Map when a key such as a sample ID is not
 %   a field name. A vector becomes a flat array; nirs4all.matrixJSON keeps
-%   the rows of a one-row or one-column matrix.
+%   the rows of a one-row or one-column matrix. An array with more than two
+%   dimensions has one nested array per dimension.
 %
 %   NaN and Inf are refused. nirs4all.nativeJSON(VALUE, true) writes NaN as
 %   null, for documents decoded from JSON, where null became NaN.
@@ -31,11 +32,13 @@ elseif iscell(value) || isstruct(value)
     parts = cellfun(encode, value(:).', 'UniformOutput', false);
     text = ['[' strjoin(parts, ',') ']'];
 elseif isnumeric(value) && ~isempty(value)
-    if ~isreal(value) || ~ismatrix(value) || any(isinf(value(:))) || ...
+    if ~isreal(value) || any(isinf(value(:))) || ...
             (~nanAsNull && any(isnan(value(:))))
         error('nirs4all:NativeJSON', 'Expected finite real numbers');
     end
-    if isscalar(value)
+    if ~ismatrix(value)
+        text = tensorJSON(value, size(value), encode);
+    elseif isscalar(value)
         text = nirs4all.matrixJSON(value);
         text = text(3:end-2);
     elseif isvector(value)
@@ -47,4 +50,15 @@ elseif isnumeric(value) && ~isempty(value)
 else
     text = jsonencode(value);
 end
+end
+
+function text = tensorJSON(value, shape, encode)
+% One nested array per dimension, also for dimensions of size one.
+if numel(shape) == 1
+    parts = arrayfun(encode, value(:).', 'UniformOutput', false);
+else
+    value = reshape(value, shape(1), []);
+    parts = arrayfun(@(i) tensorJSON(value(i, :), shape(2:end), encode), 1:shape(1), 'UniformOutput', false);
+end
+text = ['[' strjoin(parts, ',') ']'];
 end

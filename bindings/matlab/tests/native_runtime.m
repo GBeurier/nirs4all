@@ -34,13 +34,12 @@ assert(strcmp(fresh.cli,cli));
 defaultDataset = nirs4all.dataset(fullfile(root,'tests','fixtures','workflow_dense.json'),cli);
 datasetWorkflow = nirs4all.run(defaultDataset,'archive',fullfile(directory,'dataset-cli.n4a'));
 assert(strcmp(datasetWorkflow.cli,cli));
-[calibrationText,calibrationX,truth] = calibration_fixture();
-calibrationData = nirs4all.dataset(calibrationText,cli);
+calibrationData = nirs4all.dataset(fullfile(getenv('NIRS4ALL_BLOCK5_FIXTURE'),'dataset-calibration.json'),cli);
 calibrated = nirs4all.calibrate(model,calibrationData,'coverages',0.8, ...
     'archive',fullfile(directory,'calibrated.n4a'));
-queryIds = arrayfun(@(i) sprintf('independent.%d',i),1:numel(truth),'UniformOutput',false);
-intervals = nirs4all.predictCalibrated(calibrated,calibrationX,queryIds);
-nirs4all.conformalMetrics(calibrated,intervals,truth,queryIds);
-nirs4all.robustness(calibrated,calibrationX,truth,queryIds);
+independent = jsondecode(fileread(fullfile(getenv('NIRS4ALL_BLOCK5_FIXTURE'),'independent.json')));
+intervals = nirs4all.predictCalibrated(calibrated,independent.x,independent.sample_ids);
+nirs4all.conformalMetrics(calibrated,intervals,independent.y,independent.sample_ids);
+nirs4all.robustness(calibrated,independent.x,independent.y,independent.sample_ids);
 fprintf('OCTAVE_NATIVE_RUNTIME_PASS stored_cli resume export relocated_predict dataset_cli\n');
 clear restore cleanup;

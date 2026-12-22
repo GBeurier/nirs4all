@@ -137,8 +137,8 @@ end
 end
 
 function data = parsePortableYaml(text)
-% Block mappings and sequences with scalar or flat list values. Other YAML is
-% refused here; runPortablePipeline submits the original text to the owner.
+% Block and one-line mappings and sequences. This is a display: tags, anchors and
+% aliases stay text, and runPortablePipeline submits the original text to the owner.
 raw = regexp(text, '\r\n|\n|\r', 'split');
 lines = struct('indent', {}, 'text', {});
 for i = 1:numel(raw)
@@ -174,7 +174,7 @@ if isYamlItem(lines(1).text)
             lines(1) = [];
             if isempty(lines) || lines(1).indent <= indent, item = [];
             else, [item, lines] = parseYamlNode(lines); end
-        elseif isYamlItem(rest) || ~isempty(splitYamlKey(rest))
+        elseif isYamlItem(rest) || ~isempty(splitYamlKey(rest)) || (numel(lines) > 1 && lines(2).indent > indent)
             lines(1).indent = indent + find(lines(1).text(2:end) ~= ' ', 1);
             lines(1).text = rest;
             [item, lines] = parseYamlNode(lines);
@@ -188,8 +188,11 @@ end
 value = struct();
 while ~isempty(lines) && lines(1).indent == indent && ~isYamlItem(lines(1).text)
     [key, rest] = splitYamlKey(lines(1).text);
-    if isempty(key), error('nirs4all:InvalidYaml', 'Invalid YAML line: %s', lines(1).text); end
-    if isfield(value, key), error('nirs4all:InvalidYaml', 'Duplicate YAML key: %s', key); end
+    if isempty(key)   % "key:value" without a space
+        parts = regexp(lines(1).text, '^([^:]+):(.*)$', 'tokens', 'once');
+        if isempty(parts), error('nirs4all:InvalidYaml', 'Invalid YAML line: %s', lines(1).text); end
+        key = strtrim(parts{1}); rest = strtrim(parts{2});
+    end
     lines(1) = [];
     if strcmp(rest, '>-')
         parts = {};
@@ -222,23 +225,23 @@ if numel(parts) > 1, rest = strtrim(parts{2}); end
 end
 
 function value = parseYamlScalar(raw)
-if any(raw(1) == '''"')
-    if numel(raw) < 2 || raw(end) ~= raw(1) || any(raw(2:end - 1) == raw(1)) || (raw(1) == '"' && any(raw == '\'))
-        error('nirs4all:InvalidYaml', 'Quoted YAML value requires JSON: %s', raw);
-    end
-    value = raw(2:end - 1);
-elseif raw(1) == '['
-    if raw(end) ~= ']' || any(ismember('[]{}', raw(2:end - 1)))
-        error('nirs4all:InvalidYaml', 'Nested YAML lists require block style or JSON: %s', raw);
-    end
-    inner = strtrim(raw(2:end - 1));
-    if isempty(inner), value = []; return; end
-    value = cellfun(@(item) parseYamlScalar(item), regexp(inner, '\s*,\s*', 'split'), 'UniformOutput', false);
+if raw(1) == '[' && raw(end) == ']'
+    parts = splitYamlFlow(raw(2:end - 1));
+    if isempty(parts), value = []; return; end
+    value = cellfun(@(item) parseYamlScalar(item), parts, 'UniformOutput', false);
     if all(cellfun(@isnumeric, value)) && all(cellfun(@isscalar, value)), value = [value{:}]; end
-elseif strcmp(raw, '{}')
-    value = struct();
-elseif any(raw(1) == '{&*!|>%@`')
-    error('nirs4all:InvalidYaml', 'This YAML value requires JSON or a struct: %s', raw);
+elseif raw(1) == '{' && raw(end) == '}'
+    parts = splitYamlFlow(raw(2:end - 1)); value = struct();
+    for i = 1:numel(parts)
+        [key, rest] = splitYamlKey(parts{i});
+        if isempty(key), value = raw; return; end
+        if isempty(rest), value.(key) = []; else, value.(key) = parseYamlScalar(rest); end
+    end
+elseif numel(raw) > 1 && raw(1) == '''' && raw(end) == ''''
+    value = strrep(raw(2:end - 1), '''''', '''');
+elseif numel(raw) > 1 && raw(1) == '"' && raw(end) == '"'
+    value = raw(2:end - 1);
+    if any(value == '\'), try, value = jsondecode(raw); catch, end, end
 elseif any(strcmp(raw, {'null', 'Null', 'NULL', '~'}))
     value = [];
 elseif strcmpi(raw, 'true') || strcmpi(raw, 'false')
@@ -248,4 +251,21 @@ elseif ~isempty(regexp(raw, '^[-+]?(\.\d+|\d+(\.\d*)?)([eE][-+]?\d+)?$', 'once')
 else
     value = raw;
 end
+end
+
+function parts = splitYamlFlow(text)
+% Items between the commas that are outside quotes and nested brackets.
+quote = ''; depth = 0; cuts = 0;
+for i = 1:numel(text)
+    if ~isempty(quote)
+        if text(i) == quote, quote = ''; end
+    elseif any(text(i) == '''"'), quote = text(i);
+    elseif any(text(i) == '[{'), depth = depth + 1;
+    elseif any(text(i) == ']}'), depth = depth - 1;
+    elseif text(i) == ',' && depth == 0, cuts(end + 1) = i; %#ok<AGROW>
+    end
+end
+cuts(end + 1) = numel(text) + 1;
+parts = arrayfun(@(k) strtrim(text(cuts(k) + 1:cuts(k + 1) - 1)), 1:numel(cuts) - 1, 'UniformOutput', false);
+parts = parts(~cellfun(@isempty, parts));
 end

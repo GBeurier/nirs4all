@@ -36,8 +36,9 @@ and `predict`; every other operation, including `inspect`, `read`, `write` and
 | `export` | `write_native_predictor_package`, `write_native_refit_package` | `writeNativePredictorPackage`, `writeNativeRefitPackage` | `write_native_package_file` |
 | `predict` | `predict_methods_archive_v2_matrix` | `replayMethodsArchiveV2` | `predict_methods_archive_v2_matrix` |
 
-MATLAB/Octave declares no entrypoint in this profile. It can inspect such an
-archive with the generic `n4aInspect`, and has no Package V2/V3 read or replay.
+MATLAB/Octave declares no entrypoint in this profile: its only Package-specific
+route is `predictMultimodalArchive` (a specific Package V2 route) plus the
+generic `n4aInspect`, with no general Package V2/V3 read or replay admission.
 Package V3 execution is not claimed on JavaScript/WASM (readable and storable,
 execution refused). `native-n4a-canonical` stays closed and refuses this feature
 explicitly. Pre-V1 physical Archive V2/V3 ZIP files are refused with a

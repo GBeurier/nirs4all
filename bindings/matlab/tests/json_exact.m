@@ -71,10 +71,20 @@ assert(strcmp(definition.name, 'a: # b'));
 indented = regexprep(yaml, '\n(- |  )', '\n    $1');
 definition = nirs4all.loadPipelineDefinition(indented);
 assert(isequal(definition.pipeline, expected.pipeline));
-for bad = {'pipeline: {a: 1}', ['name: x' newlineText 'name: y'], 'name: &anchor x', ...
-        ['pipeline:' newlineText '  - a: 1' newlineText '   b: 2']}
-    refuses(@() nirs4all.loadPipelineDefinition([bad{1} newlineText]), 'nirs4all:InvalidYaml');
-end
+% One-line collections and quotes. PyYAML 6 reads the same values.
+flow = strjoin({'pipeline:', '  - class: a.B', '    grid: [[1, 2], [3, 4]]', '    q: "a\tb"', ...
+    '    s: {a: [1, 2], b: {c: ''x, y''}, d: null}', '    t: [''a, b'', c]', '    f: ''it''''s'' # note', '    h: {}', ''}, newlineText);
+definition = nirs4all.loadPipelineDefinition(flow); step = definition.pipeline{1};
+assert(isequal(step.grid, {[1 2], [3 4]}) && strcmp(step.q, sprintf('a\tb')) && isequal(step.t, {'a, b', 'c'}));
+assert(isequal(step.s, struct('a', [1 2], 'b', struct('c', 'x, y'), 'd', [])));
+assert(strcmp(step.f, 'it''s') && isequal(step.h, struct()));
+% Loaded since 0.10.0: tags and aliases stay text, the last of two equal keys is kept.
+definition = nirs4all.loadPipelineDefinition(strjoin({'pipeline:', '  - class:a.B', '    k:3', '    k: 4', ...
+    '    tag: !!str x', '    ref: *y', ''}, newlineText));
+assert(isequal(definition.pipeline, {struct('class', 'a.B', 'k', 4, 'tag', '!!str x', 'ref', '*y')}));
+refuses(@() nirs4all.loadPipelineDefinition(['pipeline:' newlineText '  - a: 1' newlineText '   b: 2' newlineText]), 'nirs4all:InvalidYaml');
+% A tensor keeps every dimension, also those of size one.
+assert(strcmp(nirs4all.nativeJSON(reshape(1:4, [2 1 2])), '[[[1,3]],[[2,4]]]'));
 disp('json_exact: exact numbers, integers, shapes and definitions; no fits.');
 end
 

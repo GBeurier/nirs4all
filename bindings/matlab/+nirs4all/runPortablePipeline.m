@@ -1,10 +1,11 @@
 function [result, nativeJson] = runPortablePipeline(source, dataset)
 %RUNPORTABLEPIPELINE Delegate portable evaluation to the native Core owner.
 %   RESULT = nirs4all.runPortablePipeline(SOURCE, DATASET) submits a recipe
-%   (file, JSON or YAML text, struct, or loadPipelineDefinition value, with its
-%   edits) to the owner, which admits the document without fitting, then
-%   executes training or one KS or SPXY holdout. Results retain owner order and
-%   score scope.
+%   (file, JSON or YAML text, struct, or loadPipelineDefinition value) to the
+%   owner, which admits the document without fitting, then executes training or
+%   one KS or SPXY holdout. Results retain owner order and score scope. A
+%   loadPipelineDefinition value runs its original document; edits of the
+%   displayed fields are not used and give a warning.
 %
 %   DATASET is a dense struct (X with one row per sample, y, and optionally
 %   sample_ids, axis, metadata and provenance), an IO nirs4all.dataset.v1 record
@@ -17,7 +18,7 @@ function [result, nativeJson] = runPortablePipeline(source, dataset)
 
 if isstruct(source) && isscalar(source) && isfield(source, 'source') && ...
         isfield(source, 'original_root') && isfield(source, 'pipeline')
-    original = definitionDocument(source);
+    original = source.source; warnEdited(source);
     extension = '';
 else
     [original, extension] = nirs4all.pipelineSource(source);
@@ -67,25 +68,15 @@ if isstruct(result.preprocessing), result.preprocessing = num2cell(result.prepro
 if isempty(result.preprocessing), result.preprocessing = {}; end
 end
 
-function original = definitionDocument(definition)
-% The untouched document, or the document with the edited visible fields.
+function warnEdited(definition)
 baseline = nirs4all.loadPipelineDefinition(definition.source);
-original = definition.source;
-fields = {'name', 'description', 'random_state', 'pipeline'};
-edited = fields(cellfun(@(name) isfield(definition, name) ~= isfield(baseline, name) || ...
-    (isfield(definition, name) && ~isequaln(definition.(name), baseline.(name))), fields));
-if isempty(edited), return; end
-original = definition.original_root;
-if ~isstruct(original) || ~isscalar(original) || ~any(isfield(original, {'pipeline', 'steps'}))
-    original = struct();
+for name = {'name', 'description', 'random_state', 'pipeline'}
+    if isfield(definition, name{1}) ~= isfield(baseline, name{1}) || (isfield(definition, name{1}) && ...
+            ~isequaln(definition.(name{1}), baseline.(name{1})))
+        warning('nirs4all:DefinitionEdited', ['The edited field %s is not used: the original document runs. ' ...
+            'Edit the document, or pass struct(''pipeline'', {definition.pipeline}).'], name{1});
+    end
 end
-for i = 1:numel(edited)
-    name = edited{i}; key = name;
-    if strcmp(name, 'pipeline') && ~isfield(original, 'pipeline') && isfield(original, 'steps'), key = 'steps'; end
-    if isfield(definition, name), original.(key) = definition.(name);
-    elseif isfield(original, key), original = rmfield(original, key); end
-end
-if ~any(isfield(original, {'pipeline', 'steps'})), original.pipeline = definition.pipeline; end
 end
 
 function text = datasetText(dataset)

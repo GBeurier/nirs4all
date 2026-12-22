@@ -61,6 +61,8 @@ For portable Kennard-Stone splits use `test_size`. Core rejects an explicit
 `n_train` in JSON or YAML, including an empty array. Pass the original text
 or file to preserve its meaning. Execution uses the native Core decoder.
 The local display returned by `loadPipelineDefinition` covers a YAML subset.
+`runPortablePipeline` runs the original document of a loaded definition. An edit of
+the display is not used and gives a warning.
 
 A struct supplied directly, including one created by `jsondecode`, is a
 local input. In its Kennard-Stone parameters an empty numeric array or an
@@ -70,6 +72,22 @@ false remain explicit values and are refused.
 Savitzky-Golay defaults to `mode = 'interp'` for full nirs4all parity and
 preserves explicit methods-backed modes (`mirror`, `constant`, `nearest`,
 `wrap`, `interp`) plus `cval`.
+
+### Reading results
+
+- Functions that call the Core CLI return a decoded struct, and usually the exact
+  JSON text as a second output (`nativeJson`). The struct follows the rules of
+  `jsondecode`: `null` in a numeric array is `NaN`, an array of one element
+  is a scalar, and integers above `2^53` are rounded. Read the text when this
+  matters.
+- Decode JSON with `nirs4all.fromNativeJSON(text)`. The `jsondecode` of Octave
+  returns many doubles one or two units in the last place off. In the same way,
+  `nirs4all.nativeJSON(value)` writes doubles exactly and `jsonencode` does not.
+- Pass an IO record as JSON text or as `nirs4all.dataset(text)`. A record that
+  was decoded to a struct has lost its `null` and one-element arrays.
+- `split.trainIndices`, `split.testIndices` and `sample_indices` count from
+  zero. Join results to your rows by sample ID.
+- `y_true` is 0 where `y_true_mask` is false. That zero is not a measurement.
 
 ## Canonical `.n4a` V1 container
 
@@ -89,7 +107,8 @@ fallback or converter here.
   `'not_evaluated'`.
 - `nirs4all.n4aProduce(recordPath, recipe, archive, ...)` trains once through the
   Core owner and writes the sealed owner bytes. `recipe` is a file, JSON text or a
-  struct with `steps` and `candidates`.
+  struct with `steps` and `candidates`. Everything the fit reads is in the
+  record or in the recipe; see [Fit inputs](#fit-inputs).
 - `nirs4all.n4aPredict(model, 'record', path, 'partition', 'predict', ...)`
   predicts without refit. `values` follow the physical row order of the record,
   aligned once by the owner-provided sample IDs; a missing, repeated or extra ID
@@ -191,6 +210,22 @@ addpath('/path/to/nirs4all-core/bindings/matlab')
 
 ## Checks
 
+All tests that need only the CLI and the Methods library. They write their own
+inputs, and `NIRS4ALL_METHODS_MATLAB` (the folder that holds a compiled `+n4m`)
+adds the four-source predictor:
+
+```bash
+NIRS4ALL_CORE_CLI=... N4M_LIBRARY_PATH=... N4M_EXPECTED_LIBRARY_SHA256=... \
+octave --quiet --eval "run('bindings/matlab/tests/native_suite.m')"
+```
+
+Every Methods node, called directly, in a pipeline and from a saved model
+(needs a compiled `+n4m`; about 300 cases):
+
+```bash
+octave --quiet --eval "addpath('bindings/matlab', 'bindings/matlab/tests', getenv('NIRS4ALL_METHODS_MATLAB')); node_battery()"
+```
+
 Parser smoke:
 
 ```bash
@@ -241,6 +276,31 @@ Use `model.retrain(dataset, 'operands', freshOperands)` for a new campaign.
 `model.exportAffine()` returns N4MM bytes for eligible scalar stacks.
 A terminal operation returns a struct with result blocks.
 
+### Fit inputs
+
+A step names the extra inputs of its fit in `fit_inputs`:
+
+| Input | In the recipe |
+| --- | --- |
+| Wavelengths of the record | `axis: {source: true, unit: 'nm'}` |
+| Groups of the record | `groups: {relations: true}` |
+| Sample weights | `sample_weight: {values: {<sample ID>: <weight>}}` |
+| Groups of columns | `feature_groups: {features: {<feature name>: <number>}}` |
+| Sizes of consecutive blocks | `blocks: [3, 4]` |
+| Paired reference spectra | `target_source: 1` |
+
+`target_source` is the position, 0 or 1, of the second source of the record: the
+same samples measured on the reference instrument. Rows are joined by sample ID.
+Only the fit reads this source: predict with a record that holds the feature
+source alone, and retrain with a record that holds both. These forms work with
+`runPipeline` and with `n4aProduce`. `runPipeline` also accepts `'operands'`, for
+values that stay outside the recipe, such as `sample_weight: {metadata: 'weight'}`
+with `operands.metadata.weight`. Use a `containers.Map` when a sample ID is not
+a valid field name.
+
+`nirs4all.roleOperation('fit', request)` fits one training view. The request may
+be a struct with matrices in `x`, `y` and `target_domain.values`.
+
 Set `NIRS4ALL_CORE_CLI` to read a closed experiment from a live native
 workspace. The reader needs no Methods library or fitted state.
 
@@ -268,7 +328,7 @@ Each entry supplies `variant_id`, `producer_node`, `producer_port` (nullable),
 `final_scores`. The binding returns the decoded Core values directly.
 Experiments without linked score reports are refused by Core. See
 [`tests/workspace_score_summaries.m`](tests/workspace_score_summaries.m)
-for the linked fixture qualification.
+for an example with linked reports.
 
 `workspace.record(profile, recordId)` reads one Core-verified host record and
 returns `[]` when the key is absent. `workspace.records(profile, offset, limit)`

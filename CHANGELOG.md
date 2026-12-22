@@ -50,11 +50,6 @@
   replayed result held only the predicted label.
 - `produceN4aNative` and `retrainN4aNative` return `warnings` that count the
   `test` and `predict` rows left out of the training results.
-- MATLAB/Octave no longer has `nirs4all.predictMultimodalArchive`. It could not
-  run since DAG-ML 0.10.0, which stopped shipping the adapter that it needs. Use
-  `predict_multimodal_archive` in Python or `predictMultimodalArchive` in
-  JavaScript for these archives. To share a model with MATLAB/Octave, export
-  a `MultimodalPredictor` file, which Python, JavaScript and Octave load.
 - A native recipe can name a paired reference source with
   `fit_inputs: {"target_source": 1}`, the position of the second source of the
   dataset. Instrument-transfer steps then read their reference spectra from the

@@ -36,11 +36,14 @@ close(fitted(recipe(1), struct('X', X(:, 3), 'y', y(:).')), line, 1e-10);
 flat = struct('X', reshape(X.', [], 1), 'y', y, 'rows', size(X, 1), 'cols', size(X, 2));
 close(fitted(recipe(2), flat), reference, 1e-10);
 
-% Edits of a loaded definition reach the owner; other root members remain.
+% A loaded definition runs its original document, also after an edit of the display.
 definition = nirs4all.loadPipelineDefinition(nirs4all.nativeJSON(recipe(1)));
 close(fitted(definition, dense), pls1(X, y, 1), 1e-10);
 definition.pipeline{1}.model.params.n_components = 2;
-close(fitted(definition, dense), reference, 1e-10);
+state = warning('off', 'nirs4all:DefinitionEdited');
+close(fitted(definition, dense), pls1(X, y, 1), 1e-10);
+warning(state);
+close(fitted(struct('pipeline', {definition.pipeline}), dense), reference, 1e-10);
 
 % The IO record is accepted as text and as a dataset, with its identities.
 recordText = strrep(recordText, '"groups":null', '"groups":null,"target_names":["y"],"task_type":"regression"');
@@ -99,7 +102,8 @@ workflow = nirs4all.run(recordText, 'preprocessing', 'raw', 'components', [1 2],
     'archive', fullfile(directory, 'workflow.n4a'));
 assert(isequaln(nirs4all.fromNativeJSON(workflow.native_json), workflow.outcome));
 loaded = nirs4all.load(nirs4all.export(workflow, [fullfile(directory, 'exported') '/']));
-assert(isequal(loaded.config, workflow.config));
+assert(isequal(loaded.config.components(:), workflow.config.components(:)));   % a column after a load
+assert(isequal(rmfield(loaded.config, 'components'), rmfield(workflow.config, 'components')));
 
 [calibration, X, truth] = calibration_fixture();
 model = nirs4all.calibrate(workflow, calibration, 'coverages', [0.5 0.8], ...
