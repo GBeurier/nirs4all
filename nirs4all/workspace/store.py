@@ -25,6 +25,25 @@ _Filter = str | list[str] | None
 _Key = tuple[str, str, str | None]
 _GROUP = "nirs4all.python.run-group.v1"
 _END = "nirs4all.python.run-end.v1"
+_RETIRED = "nirs4all.python.run-retired.v1"
+
+
+def _record(profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> dict[str, Any]:
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return {
+        "profile": profile, "record_id": key, "payload_json": text, "references": references,
+        "fingerprint": hashlib.sha256(text.encode()).hexdigest(),
+    }
+
+
+def _parents(catalog: dict[str, Any]) -> dict[str, str]:
+    from nirs4all.pipeline.dagml.workspace_record import PROFILE
+
+    return {
+        row["record_id"]: ref["record_id"]
+        for row in catalog["records"] if row["profile"] == PROFILE
+        for ref in row.get("references", []) if ref["kind"] == "record" and ref["profile"] == _GROUP
+    }
 
 
 def _output(value: dict[str, Any]) -> _Key:
@@ -59,12 +78,13 @@ class IncomparableValidationError(ValueError):
 class WorkspaceStore:
     """Inspect linked SDK runs without opening fitted objects or executing controllers."""
 
-    def __init__(self, workspace_path: str | Path, *, read_only: bool = False) -> None:
+    def __init__(self, workspace_path: str | Path, *, read_only: bool = False, create: bool = True) -> None:
+        """Open a pinned handle. Read-only and create=False require an existing project."""
         from nirs4all_core import open_workspace
 
         self.workspace_path = Path(workspace_path)
         self._read_only = read_only
-        identity = (require_project if read_only else ensure_project)(self.workspace_path)
+        identity = (require_project if read_only or not create else ensure_project)(self.workspace_path)
         self._workspace_id = identity["workspace_id"]
         self._project = open_workspace(self.workspace_path)
         if self._project.workspace_id != self._workspace_id:
@@ -96,15 +116,13 @@ class WorkspaceStore:
         self._history = None
         self._summaries.clear()
 
-    def _append(self, profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> None:
+    def _publish(self, operation: str, **fields: Any) -> None:
         from nirs4all_core import native_workspace, open_workspace
 
         if self._project.closed or self._read_only:
             raise RuntimeError("This workspace handle is closed or read-only")
-        text = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         native_workspace(
-            self.workspace_path, "append_record", profile=profile, record_id=key, payload_json=text, references=references,
-            fingerprint=hashlib.sha256(text.encode()).hexdigest(),
+            self.workspace_path, operation, **fields,
             expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
         )
         self.close()
@@ -116,10 +134,10 @@ class WorkspaceStore:
     def begin_run(self, name: str, config: dict[str, Any], datasets: list[dict[str, Any]]) -> str:
         """Create a group whose completion is controlled by its caller, independently of child fits."""
         key = str(uuid4())
-        self._append(_GROUP, key, {
+        self._publish("append_record", **_record(_GROUP, key, {
             "run_id": key, "name": name, "config": config, "datasets": datasets, "status": "running",
             "created_at": datetime.now(UTC).isoformat(), "completed_at": None, "summary": None, "error": None,
-        }, [])
+        }, []))
         return key
 
     def running_group(self, run_id: str, *, expected: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -134,9 +152,9 @@ class WorkspaceStore:
 
     def _finish(self, run_id: str, status: str, summary: dict[str, Any] | None, error: str | None) -> None:
         parent = self.running_group(run_id)
-        self._append(_END, run_id, {
+        self._publish("append_record", **_record(_END, run_id, {
             "status": status, "completed_at": datetime.now(UTC).isoformat(), "summary": summary, "error": error,
-        }, [parent])
+        }, [parent]))
 
     def complete_run(self, run_id: str, summary: dict[str, Any]) -> None:
         """Finish a group once, without rewriting the scientific records."""
@@ -146,6 +164,38 @@ class WorkspaceStore:
         """Record external group failure. Previously published child evidence remains inspectable."""
         self._finish(run_id, "failed", None, error)
 
+    def delete_run(self, run_id: str) -> int:
+        """Retire a standalone run or all active members of a closed group in one revision.
+
+        Return the number of physical runs retired. Historical records and
+        digests remain readable. Individual group members cannot be detached.
+        """
+        if self._read_only:
+            raise PermissionError("Removing a run requires a writable workspace")
+        catalog = self._project.index
+        parents = _parents(catalog)
+        runs = self._runs()
+        if run_id in runs:
+            if run_id in parents or runs[run_id][1].get("parent_run_id"):
+                raise ValueError("Remove the parent run group instead of an individual member")
+            self._publish("remove_run", workspace_id=self._workspace_id, run_id=run_id)
+            return 1
+        if run_id not in self._groups():
+            raise KeyError(run_id)
+        headers = {
+            entry["profile"]: entry["sha256"] for entry in catalog["records"]
+            if entry["record_id"] == run_id and entry["profile"] in (_GROUP, _END)
+        }
+        if _END not in headers:
+            raise ValueError("Cannot remove a running group")
+        refs = [{"kind": "record", "profile": profile, "record_id": run_id, "sha256": headers[profile]} for profile in (_GROUP, _END)]
+        members = {child for child, (_, run) in runs.items() if run.get("parent_run_id") == run_id}
+        if members != {child for child, parent in parents.items() if parent == run_id and child in runs}:
+            raise ValueError("Run group membership disagrees with the published parent references")
+        refs.extend({"kind": "run", "run_id": child, "sha256": runs[child][0]["sha256"]} for child in sorted(members))
+        self._publish("retire_referenced_runs", **_record(_RETIRED, run_id, {"run_id": run_id}, refs))
+        return len(members)
+
     def _groups(self) -> dict[str, dict[str, Any]]:
         catalog = self._project.index
         if not any(row["profile"] == _GROUP for row in catalog.get("records", [])):
@@ -153,6 +203,15 @@ class WorkspaceStore:
         groups = {r["record_id"]: json.loads(r["payload_json"]) for r in self._project.records(_GROUP)}
         for end in self._project.records(_END):
             groups[end["record_id"]].update(json.loads(end["payload_json"]))
+        if any(row["profile"] == _RETIRED for row in catalog["records"]):
+            for marker in self._project.records(_RETIRED):
+                del groups[marker["record_id"]]
+        if catalog.get("removed_runs"):
+            parents = _parents(catalog)
+            for receipt in catalog["removed_runs"]:
+                parent = parents.get(receipt["run_id"])
+                if parent in groups:
+                    groups[parent].update(status="incomplete", summary=None, error="A published group member was removed")
         for group in groups.values():
             group["project_id"] = group["config"].get("project_id")
             group["created_at"] = datetime.fromisoformat(group["created_at"])
