@@ -28,7 +28,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 
 from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl
 from .detect import _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
-from .envelope import attach_test_cohort, build_envelope, build_fold_set
+from .envelope import attach_test_cohort, build_envelope, build_fold_set, expand_data_branches
 from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
 from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_grain, _split_base_samples, _split_group_grain, fold_population
@@ -2310,7 +2310,7 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     # NATIVE fan-out (no Python suffix replication): dag-ml reads the partition values from the
     # envelope relations and expands one branch per sorted value, owning the node-id suffixing.
     compat_dsl["root_seed"] = random_state if random_state is not None else 0
-    fanned_dsl = dag_ml.fan_out_data_aware_branches(compat_dsl, envelope).to_dict()
+    fanned_dsl = expand_data_branches(compat_dsl, envelope)
     manifests = controller_manifests()
     fanned_dsl["root_seed"] = random_state if random_state is not None else 0
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(fanned_dsl, manifests).graph.to_dict()
@@ -3009,7 +3009,7 @@ def _run_separation_preproc_concat(
         ],
     }
     if shared:
-        dsl = dag_ml.fan_out_data_aware_branches(dsl, envelope).to_dict()
+        dsl = expand_data_branches(dsl, envelope)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
     incoming = {edge["target"]["node_id"] for edge in graph["edges"] if edge["contract"]["kind"] == "data"}
     roots = [node["id"] for node in graph["nodes"] if node["kind"] == "transform" and node["id"] not in incoming]

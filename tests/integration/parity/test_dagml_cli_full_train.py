@@ -473,11 +473,13 @@ def test_by_metadata_concat_refuses_partial_coverage_and_preserves_every_trained
         return nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=workspace, save_charts=False, verbose=0)
 
     if heldout == "unknown":
-        with pytest.raises((RtError, ValueError), match="(?i)partition") as rejected:
+        def unexpected_fit(*args, **kwargs):
+            pytest.fail("A partition was fitted before validating held-out membership")
+
+        monkeypatch.setattr(Ridge, "fit", unexpected_fit)
+        with pytest.raises(ValueError, match=r"no training partition for prediction sample .*\.s23.*group"):
             with run():
                 pytest.fail("A held-out row with an unseen partition was admitted")
-        if isinstance(rejected.value, RtError):
-            assert rejected.value.cause == "unsupported_capability"
         assert native_workspace(workspace, "list", read_only=True) == initial
         return
 

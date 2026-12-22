@@ -21,7 +21,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
 
 from .cli_runner import data_bindings_for, data_bindings_for_fitted_x_chain
-from .envelope import attach_test_cohort, build_envelope, target_names
+from .envelope import attach_test_cohort, build_envelope, expand_data_branches, target_names
 from .errors import DagMlUnavailable, DagMlUnsupported, _reject_multi_model
 from .identity import IdentityMap, mint_identity
 from .in_process_runner import _capture_refit_artifacts, in_process_enabled
@@ -335,7 +335,7 @@ def _run_full_train_separation(
              "metadata": {"refit_prediction_partition": "final_and_test"}},
         ],
     }
-    dsl = dag_ml.fan_out_data_aware_branches(compat_dsl, envelope).to_dict()
+    dsl = expand_data_branches(compat_dsl, envelope)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
     model_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
     if not model_ids:

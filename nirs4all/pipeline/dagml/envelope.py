@@ -519,6 +519,16 @@ def build_prediction_envelope(
     return build_envelope(dataset, identity, metadata_by_sample=metadata_by_sample, group_by_sample=group_by_sample)
 
 
+def expand_data_branches(dsl: dict[str, Any], envelope: dict[str, Any]) -> dict[str, Any]:
+    """Expose DAG-ML's input validation before any partition is fitted."""
+    import dag_ml
+
+    try:
+        return dict(dag_ml.fan_out_data_aware_branches(dsl, envelope).to_dict())
+    except dag_ml.DagMlValidationError as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def attach_test_cohort(
     envelope: dict[str, Any], dataset: SpectroDataset, identity: IdentityMap, test: list[int],
     *, metadata_by_sample: dict[str, dict[int, Any]] | None = None,
