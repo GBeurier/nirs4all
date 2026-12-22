@@ -434,11 +434,16 @@ MATLAB/Octave and WebAssembly. At a fixed `seed`, the trial sequence is
         "metric": "rmse",               # direction auto-inferred
         "seed": 42,
         "model_params": {
-            "n_components": ("int", 1, 30),
+            "n_components": ("int", 1, 20),
         },
     },
 }
 ```
+
+Keep the upper bound of `n_components` below the number of rows of the smallest
+training fold. The folds of `grouped` tuning lie inside each training fold: with
+48 rows and three folds at both levels, the smallest has 21 rows. scikit-learn
+refuses a larger value, and the run stops with its error on both engines.
 
 Everything else is unchanged: the **search-space DSL** (tuple ranges, choice
 lists, dict specs, `__`-nested groups), the **approaches** (`single` / `grouped`

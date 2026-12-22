@@ -86,6 +86,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *One model.* Its test score stays in `best_score`, `result.top()` and
     `result.models`. `result.models[...].cv_score` is `None`, where SDK 1.10.0
     repeated the test score.
+  - *Rows of one model.* `result.best`, `result.final` and `result.top()` give
+    the test row, as after a cross-validation. SDK 1.10.0 gave the training row
+    first, with the same score. Code that reads `result.best["y_pred"]` now
+    gets the test predictions; `result.top(rank_partition="train")` gives the
+    training row. For a classifier, `best_rmse` and `best_r2` are `nan`, as
+    after a cross-validation.
   - *One model on several datasets.* There is no common winner either. SDK
     1.10.0 took the dataset with the lowest test error. Use
     `result.top(dataset_name=...)`, and `source=row` to export.
@@ -101,7 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   metric, such as `result.top(rank_metric="r2")`.
   `result.best` and `result.top(score_scope="refit")` do not change.
 - `run(..., random_state=...)` now fixes the draws of `_sample_` and `_or_`
-  with `count`. In SDK 1.10.0 they changed at every run.
+  with `count`. In SDK 1.10.0 they changed at every run. A random model without
+  a seed in a named branch continues the random numbers of the branch before
+  it, as in SDK 1.10.0.
 - **Recheck runs on data that you augmented with
   `dataset.augment_samples(data, ["raw"], ...)`.** The dataset ignored
   `data` and stored a copy of each original spectrum. It now stores the

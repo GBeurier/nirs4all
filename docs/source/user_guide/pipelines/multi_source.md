@@ -81,8 +81,9 @@ Rules:
 `average`, `dict`, `weights` and lists of selected sources. To leave a source
 out, load the dataset without it.
 
-Without a source branch, a step such as `SNV()` is fitted on each source, and
-the model receives the sources side by side.
+Without a source branch, the sources are placed side by side before the first
+step. A step that reads a whole spectrum, such as `SNV()`, then uses the joined
+row. To treat each source on its own, use the source branch above.
 
 ## One Model per Source
 

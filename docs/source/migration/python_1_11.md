@@ -533,15 +533,17 @@ refused. Restore that version of the code, or train again.
 
 ### A fold model as the source of a prediction
 
-**What you see.** `predict` refuses a prediction row of one fold or of a fold average:
+**What you see.** `predict`, `explain` and `retrain` accept a prediction row of one fold
+or of a fold average, as before. `predict` and `explain` now warn that the final model of
+the same configuration answers.
+
+**Why.** Fold models are not stored. Version 1.10.0 gave the same answer without saying
+so. In one example these predictions were 10 to 21 away from those of the fold model.
+
+**What to write now.** Nothing, if you want the final model. Give its row, with `fold_id`
+`"final"`, or the exported file, and the warning goes away. A configuration that was not
+chosen has no final model. Its rows are refused:
 `Selected prediction has no retained workspace REFIT`.
-
-**Why.** Version 1.10.0 accepted the row and answered with the final model, without
-saying so. In one example these predictions were 10 to 21 away from those of the fold
-model.
-
-**What to write now.** Give the row of the final model, with `fold_id` `"final"`, or
-use the exported file.
 
 ### Code that used the old store
 
