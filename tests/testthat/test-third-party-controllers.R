@@ -148,7 +148,23 @@ test_that("ranger seed 0 runs and warns that it is not a seed", {
   fitted <- nirs4all_fit(nirs4all_pipeline(learner = controller), X, iris$Sepal.Length)
   expect_true(all(is.finite(predict(fitted, X))))
   expect_error(nirs4all_ranger(seed = -1L), "non-negative integer")
-  expect_error(nirs4all_ranger(10L, 1L, 3), "must be named")
+})
+
+test_that("unnamed ranger arguments reach ranger by position", {
+  skip_if_not_installed("ranger")
+  X <- as.matrix(iris[, 2:4])
+  forest <- function(controller, y) nirs4all_fit(nirs4all_pipeline(learner = controller), X, y)
+  frame <- stats::setNames(as.data.frame(X), c("x1", "x2", "x3"))
+  # The first free argument of ranger is mtry; its default here is 1.
+  direct <- function(y, ...) stats::predict(ranger::ranger(y ~ ., data = cbind(frame, y = y),
+    num.trees = 20L, seed = 1L, mtry = 3, ...), data = frame)$predictions
+  observed <- predict(forest(nirs4all_ranger(20L, 1L, 3), iris$Sepal.Length), X)
+  expect_equal(as.numeric(observed), direct(iris$Sepal.Length), tolerance = 1e-14)
+  expect_false(isTRUE(all.equal(observed,
+    predict(forest(nirs4all_ranger(20L, 1L), iris$Sepal.Length), X))))
+  labels <- forest(nirs4all_ranger_classifier(20L, 1L, 3), iris$Species)
+  expect_equal(unname(nirs4all_predict_proba(labels, X)),
+               unname(direct(iris$Species, probability = TRUE)), tolerance = 1e-14)
 })
 
 test_that("n4m scatter and derivative steps agree with prospectr", {

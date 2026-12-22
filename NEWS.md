@@ -34,7 +34,7 @@
   same way.
 - `nirs4all_ranger()`, `nirs4all_ranger_classifier()` and their recipes warn
   when `seed = 0`: ranger reads it as "no seed", so each fit gives another
-  model. Unnamed extra arguments are refused.
+  model.
 - `nirs4all_dataset()`, `nirs4all_core_archive()`, the multimodal functions and
   the DAG campaigns use the executable named by `NIRS4ALL_CORE_CLI` or
   `NIRS4ALL_DAGML_CLI` before the one on `PATH`, like all other functions. With

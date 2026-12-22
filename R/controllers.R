@@ -108,7 +108,8 @@ nirs4all_lm <- function() {
 #' @param seed Explicit random seed (the global R RNG state is not used). ranger
 #'   reads 0 as "no seed", so results then change between fits; a warning says so.
 #' @param ... Additional `ranger::ranger()` parameters. Avoid parameters that
-#'   override `formula`, `data`, `num.trees`, or `seed`.
+#'   override `formula`, `data`, `num.trees`, or `seed`. Unnamed values fill the
+#'   other arguments of ranger in order, `mtry` first; names are clearer.
 #' @export
 nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
   if (!requireNamespace("ranger", quietly = TRUE))
@@ -122,10 +123,8 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
     stop("seed must be a non-negative integer", call. = FALSE)
   if (seed == 0) .nirs4all_ranger_unseeded()
   extra <- .nirs4all_numbers(list(...), "ranger parameter")
-  if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) ||
-      any(names(extra) %in% c("formula", "data", "num.trees", "seed", "dependent.variable.name"))))
-    stop("ranger extra parameters must be named and cannot override reserved fields",
-         call. = FALSE)
+  if (any(names(extra) %in% c("formula", "data", "num.trees", "seed", "dependent.variable.name")))
+    stop("reserved ranger parameters cannot be overridden", call. = FALSE)
   controller <- nirs4all_controller(
     fit = function(X, y) {
       frame <- as.data.frame(X)
@@ -167,9 +166,9 @@ nirs4all_ranger_classifier <- function(num.trees = 500L, seed = 1L, ...) {
     stop("seed must be a non-negative integer", call. = FALSE)
   if (seed == 0) .nirs4all_ranger_unseeded()
   extra <- .nirs4all_numbers(list(...), "ranger parameter")
-  if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) ||
+  if (anyNA(names(extra)) || any(!nzchar(names(extra))) ||
       any(names(extra) %in% c("formula", "data", "num.trees", "seed",
-                              "dependent.variable.name", "probability"))))
+                              "dependent.variable.name", "probability")))
     stop("ranger extra parameters must be named and cannot override reserved fields",
          call. = FALSE)
   probabilities <- function(state, X) {

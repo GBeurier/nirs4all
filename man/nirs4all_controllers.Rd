@@ -43,7 +43,7 @@ controllers that set them.}
 \item{center_x,scale_x,center_y,scale_y}{Native n4m centering and scaling flags.}
 \item{num.trees}{Positive forest size.}
 \item{seed}{Non-negative ranger seed. ranger reads 0 as "no seed", so results then change between fits; a warning says so.}
-\item{...}{Additional ranger arguments, excluding reserved fit arguments.}
+\item{...}{Additional ranger arguments, excluding reserved fit arguments. Unnamed values fill the other arguments of ranger in order, \code{mtry} first; names are clearer.}
 \item{lambda}{Positive glmnet regularization strength.}
 \item{alpha}{Elastic-net mixing value from zero (ridge) to one (lasso).}
 \item{standardize}{Whether glmnet standardizes features internally.}
