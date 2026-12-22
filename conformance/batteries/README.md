@@ -48,8 +48,11 @@ A case:
 | `direct.outcome` | `run`, or `refused` with the Methods `status` and `detail` |
 
 Variants: `multitarget` (three targets), `binary` and `multiclass` labels,
-`weights`, `repetitions`, and `active`. The defaults of a few nodes return
-their input unchanged; `active` sets values for which the node does something.
+`weights`, `repetitions`, `active` and `options`. The defaults of a few nodes
+return their input unchanged; `active` sets values for which the node does
+something. `options` gives a node one set of values other than its defaults, and
+its direct result differs from the default case: a parameter that an SDK drops
+or replaces by the default makes the case fail.
 
 Two fields need a rule: `feature_groups` is the block number of each column
 (`blocks` `[4, 4, 4]` gives 0,0,0,0,1,1,1,1,2,2,2,2); `target_domain` is

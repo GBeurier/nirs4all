@@ -81,6 +81,56 @@ ACTIVE_VALUES = {
     "selection.sipls": {"interval_width": 3},
     "selection.st": {"n_components": 2, "shrink": [0.9]},
 }
+# Values other than the defaults, one set for each node: a parameter that an SDK
+# drops, renames or replaces by the default changes the result. The case is
+# ``options``. The sets come from the scripts of nirs4all-r that they are to cover.
+OPTION_VALUES = {
+    "augmentation.noise.gaussian_noise": {"sigma": 0.03, "seed": 42},
+    "augmentation.noise.multiplicative_noise": {"sigma_gain": 0.03, "seed": 42},
+    "models.ensembles.bagging_pls": {"n_estimators": 7, "seed": 13},
+    "models.ensembles.boosting_pls": {"n_estimators": 7, "learning_rate": 0.3},
+    "models.ensembles.random_subspace_pls": {"n_estimators": 7, "features_per_subspace": 5, "seed": 13},
+    "models.regularized.ridge": {"alpha": 0.5},
+    "models.sparse.fused_sparse_pls": {"l1_lambda": 0.05, "fusion_lambda": 0.5},
+    "models.sparse.group_sparse_pls": {"keep_groups": [1]},
+    "models.transfer.di_pls": {"di_lambda": 0.7},
+    "preprocessing.baselines.detrend": {"polyorder": 2},
+    "preprocessing.derivatives.savitzky_golay": {"window_length": 7, "polyorder": 2, "deriv": 1, "mode": "interp"},
+    "preprocessing.scatter.area_normalization": {"method": "trapz"},
+    "preprocessing.scatter.local_snv": {"window": 5, "pad_mode": "constant", "constant_value": 0.25},
+    "preprocessing.scatter.robust_snv": {"with_center": False, "k": 1.7},
+    "preprocessing.scatter.snv": {"ddof": 1},
+    "selection.bipls": {"n_intervals": 3},
+    "selection.bve": {"n_components": 2, "seed": 7},
+    "selection.cars": {"n_runs": 8, "seed": 7},
+    "selection.emcuve": {"noise_features": 12, "noise_seed": 7, "n_ensembles": 3},
+    "selection.enpls_fs": {"top_k": 3, "n_runs": 12},
+    "selection.ga": {"preset": "plsvarsel", "generations": 3, "binary_population_size": 8},
+    "selection.interval_select": {"interval_width": 3},
+    "selection.ipw": {"n_components": 2, "n_iterations": 3},
+    "selection.irf": {"n_components": 2, "n_iterations": 8, "initial_intervals": 3},
+    "selection.pso": {"n_swarm": 8, "n_iterations": 5},
+    "selection.random_frog": {"n_components": 2, "n_iterations": 12, "initial_size": 3, "seed": 7},
+    "selection.randomization": {"n_permutations": 20, "alpha": 0.5},
+    "selection.rep": {"n_components": 2},
+    "selection.scars": {"n_loops": 5, "n_monte_carlo": 8},
+    "selection.spa": {"preset": "auswahl_0_9", "top_k": 5},
+    "selection.stability": {"n_runs": 12, "seed": 7},
+    "selection.swpa_pls": {"n_runs": 44, "window_size": 3, "alpha": 0.1},
+    "selection.t2": {"n_components": 2, "alpha_thresholds": [0.1, 0.3, 0.5]},
+    "selection.uve": {"noise_features": 12, "noise_seed": 7},
+    "selection.vip_spa": {"vip_threshold": 0.3},
+    "selection.vissa": {"n_components": 2, "n_submodels": 12, "ratio": 0.5},
+    "selection.wvc": {"top_k": 3, "normalize": False},
+    "splitters.binned_strat_group_kfold": {"n_splits": 3, "n_bins": 2, "seed": 42},
+    "splitters.kbins_stratified": {"n_bins": 2, "seed": 42},
+    "splitters.kennard_stone": {"test_size": 0.3},
+    "splitters.kmeans": {"seed": 42},
+    "splitters.split_splitter": {"seed": 42},
+    "splitters.spxy_fold": {"n_splits": 3},
+    "splitters.spxy_g_fold": {"n_splits": 3},
+    "splitters.systematic_circular": {"seed": 42},
+}
 # The manifest declares ``y`` but not its meaning for these two.
 TARGET_FIXTURE = {
     "models.heads.pls_cox": "survival",
@@ -214,6 +264,9 @@ def cases(method: dict) -> list[dict]:
                 add("multi_source", "", "regression_sources", ("blocks",))
     if active:
         add(result[0]["role"], "active", fixture, values=active)
+    options = OPTION_VALUES.get(method["method_id"])
+    if options:
+        add(result[0]["role"], "options", result[0]["fixture"], values=options)
     return result
 
 

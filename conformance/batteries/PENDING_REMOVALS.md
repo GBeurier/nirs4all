@@ -23,7 +23,9 @@ and copy `nodes.v0.json` to `nirs4all/tests/batteries/pack/`. I compared the
 result with the current file. It changes the ABI number and library hash, adds
 the capability `batch_dependent` to `mixup`, `local_mixup` and
 `spline_y_perturbations`, and adds two optional parameters, `scale_x` and
-`scale_y`, to `sparse_simpls`. Cases and fixtures are identical.
+`scale_y`, to `sparse_simpls`. The 297 cases and the fixtures are identical.
+It also writes the 45 `options` cases of the table `OPTION_VALUES`, which no host
+has run yet. A host that refuses one needs its entry in `hosts/<host>.json`.
 
 ## Entries that stay
 
