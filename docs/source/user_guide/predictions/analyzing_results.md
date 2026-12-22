@@ -221,7 +221,7 @@ The tables below show the **store** field names. When using `result.top()` or `r
 | `train_score` | float | Training score |
 | `metric` | str | Metric name (e.g., `"rmse"`, `"r2"`) |
 | `scores` | dict | Nested dict of all metrics per partition |
-| `best_params` | dict | Hyperparameters selected by `finetune_params`, on the fold rows and the final rows of a run with `refit=True`. Empty on the averaged rows (`avg`, `w_avg`) |
+| `best_params` | dict | Hyperparameters selected by `finetune_params` for the final model, on its `final` rows. Empty on the rows of the folds and on the averaged rows |
 
 ### Data Context
 

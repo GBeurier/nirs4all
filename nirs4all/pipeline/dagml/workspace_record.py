@@ -333,7 +333,6 @@ def run_companion(
                if branch_view is not None else {}),
             "native_partition": role, "created_at": row["created_at"], "step_idx": row["step_idx"],
             "n_features": row["n_features"],
-            **({"best_params": row["best_params"]} if row["best_params"] and str(row["fold_id"]) != "final" else {}),
             "projection": {key: source[key] for key in ("schema", "producer_node", "role", "unavailable_partitions",
                                                        "target_domains", "target_domain_context") if key in source},
             "aggregations": {role: link["aggregation"] for role, link in source["score_provenance"].items() if "aggregation" in link},

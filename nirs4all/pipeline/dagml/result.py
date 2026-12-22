@@ -543,12 +543,12 @@ def _scores_to_run_result(
                 if producer is None or block_producer == producer
             }
 
-    tuned_params: dict[tuple[Any, str], dict[str, Any]] = {}
+    # Values selected on all the training rows, by producer node.
+    tuned_params: dict[Any, dict[str, Any]] = {}
     for artifact in refit_artifacts or []:
         for search in getattr(artifact.get("estimator"), "_nirs4all_host_hpo_history", []):
-            scope = search["scope"]
-            fold = "final" if scope["phase"] == "REFIT" else _legacy_fold_id(scope["fold_id"])
-            tuned_params[(scope["node_id"], fold)] = search["selected_params"]
+            if search["scope"]["phase"] == "REFIT":
+                tuned_params[search["scope"]["node_id"]] = search["selected_params"]
 
     def add(
         fold_id: str,
@@ -594,11 +594,9 @@ def _scores_to_run_result(
             if y_proba is not None:
                 kwargs["y_proba"] = y_proba
         primary = score_provenance.get(partition)
-        if primary and variant_id == final_variant_id:
-            # Each fold tunes on its own training rows, so its parameters can differ from the final ones.
-            fold = "final" if refit_context == "standalone" else fold_id
-            if (best_params := tuned_params.get((primary.get("producer_node"), fold))) is not None:
-                kwargs["best_params"] = deepcopy(best_params)
+        # Each fold tunes on its own training rows, so these values do not describe the fold rows.
+        if primary and variant_id == final_variant_id and (fold_id == "final" or refit_context == "standalone") and primary.get("producer_node") in tuned_params:
+            kwargs["best_params"] = deepcopy(tuned_params[primary["producer_node"]])
         if primary and "producer_node" in primary:
             widths = fit_widths.get((variant_id, primary["producer_node"]), {})
             if fold_id in ("avg", "w_avg"):

@@ -788,8 +788,8 @@ class WorkspaceStore:
                     "validation_level": entry["validation_level"],
                     "n_samples": len(block["sample_ids"]), "branch_path": _json(chain.get("branch_path")),
                     "scores": _json(scores), "val_score": val,
-                    # Each fold tunes on its own training rows, so its values can differ from those of the REFIT.
-                    "best_params": _json(chain.get("best_params") if block["fold_id"] == "final" else item.get("best_params", {})),
+                    # The selected REFIT may have tuned different values than any CV fold.
+                    "best_params": _json(chain.get("best_params") if block["fold_id"] == "final" else {}),
                     **{k: chain.get(k) for k in ("model_class", "preprocessings", "branch_id", "branch_name")},
                     **{k: item[k] for k in ("branch_id", "branch_name") if k in item},
                     **{k: block.get(k) for k in ("model_name", "config_name", "variant_id", "task_type", "metric", "test_score",

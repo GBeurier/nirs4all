@@ -113,9 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one result per branch. Its scores do not change.
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
-- After `finetune_params`, `best_params` gives the selected values, for the
-  final model and for each fold. It was empty. The averaged rows, the models
-  that were not selected and runs with `refit=False` have no value.
+- After `finetune_params`, `best_params` gives the selected values on the
+  rows of the final model. It was empty. The other rows stay empty.
 - An `n4m.roles` model is refused before the run when a stack reads its
   predictions. The message names the model. SDK 1.10.0 failed during the first
   fit. Models in branches without a merge, or after `{"merge": "features"}`,

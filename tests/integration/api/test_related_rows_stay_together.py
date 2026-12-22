@@ -242,21 +242,16 @@ def test_a_native_model_in_a_branch_is_refused_before_the_run() -> None:
         _run(pipeline, _dataset(24, {"sample": list(range(30))}))
 
 
-def test_tuned_parameters_are_reported_for_each_fold_and_for_the_final_model() -> None:
-    """The reported alpha reproduces the predictions of the row that reports it."""
+def test_tuned_parameters_are_reported_for_the_final_model_only() -> None:
+    """The reported alpha reproduces the final predictions."""
     X = RNG.normal(size=(78, 20))
     y = X[:, 0] + 0.8 * RNG.normal(size=78)
     choices = [0.01, 1.0, 30.0, 300.0]
-    split = KFold(3)
     result = _run(
-        [split, {"model": Ridge(), "finetune_params": {"n_trials": 4, "sampler": "grid", "model_params": {"alpha": choices}}}],
+        [KFold(3), {"model": Ridge(), "finetune_params": {"n_trials": 4, "sampler": "grid", "model_params": {"alpha": choices}}}],
         _dataset(60, {"sample": list(range(78))}, X=X, y=y),
     )
     final, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
     assert set(final["best_params"]) == {"alpha"}
     np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(**final["best_params"]).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)
-    for fold, (train, validation) in enumerate(split.split(X[:60])):
-        row, = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
-        model = Ridge(**row["best_params"]).fit(X[train], y[train])
-        expected = dict(zip(validation, model.predict(X[validation]), strict=True))
-        np.testing.assert_allclose(np.ravel(row["y_pred"]), [expected[int(i)] for i in row["sample_indices"]], atol=1e-5)
+    assert {str(row["fold_id"]) for row in result.predictions.to_dicts() if row["best_params"]} == {"final"}
