@@ -36,73 +36,73 @@ def _wire(pipeline: Any) -> Any:
     return json.loads(json.dumps(serialize_component(pipeline)))
 
 
-def _assert_body(body: Any) -> None:
-    assert isinstance(body, list) and len(body) == 2, body
-    assert isinstance(body[0], StandardScaler), body
-    assert isinstance(body[1], Ridge) and body[1].alpha == 0.4, body
+def _assert_body(name: str, body: Any) -> None:
+    assert isinstance(body, list) and len(body) == 2, (name, body)
+    assert isinstance(body[0], StandardScaler), (name, body)
+    assert isinstance(body[1], Ridge) and body[1].alpha == 0.4, (name, body)
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_by_source_steps_restore_components_for_any_source_name(name: str) -> None:
-    pipeline = [{"branch": {"by_source": True, "steps": {name: [StandardScaler(), Ridge(alpha=0.4)], "other": [StandardScaler()]}}}]
+def test_by_source_steps_restore_components_for_any_source_name() -> None:
+    for name in NAMES:
+        pipeline = [{"branch": {"by_source": True, "steps": {name: [StandardScaler(), Ridge(alpha=0.4)], "other": [StandardScaler()]}}}]
 
-    restored = deserialize_component(_wire(pipeline))
+        restored = deserialize_component(_wire(pipeline))
 
-    steps = restored[0]["branch"]["steps"]
-    assert list(steps) == [name, "other"]
-    _assert_body(steps[name])
-    assert restored[0]["branch"]["by_source"] is True
-
-
-@pytest.mark.parametrize("criterion", [{"by_metadata": "site"}, {"by_tag": "YOutlierFilter"}, {"by_filter": roles.YOutlierFilter(threshold=2.5)}], ids=["by_metadata", "by_tag", "by_filter"])
-@pytest.mark.parametrize("name", DESCRIPTIVE)
-def test_separation_steps_restore_components_for_any_partition_name(criterion: dict[str, Any], name: str) -> None:
-    pipeline = [{"branch": {**criterion, "steps": {name: [StandardScaler(), Ridge(alpha=0.4)]}}}]
-
-    restored = deserialize_component(_wire(pipeline))
-
-    _assert_body(restored[0]["branch"]["steps"][name])
+        steps = restored[0]["branch"]["steps"]
+        assert list(steps) == [name, "other"]
+        _assert_body(name, steps[name])
+        assert restored[0]["branch"]["by_source"] is True
 
 
-@pytest.mark.parametrize("name", BRANCH_NAMES)
-def test_named_branch_bodies_restore_components_for_any_branch_name(name: str) -> None:
-    pipeline = [{"branch": {name: [StandardScaler(), Ridge(alpha=0.4)], "other": [StandardScaler()]}}]
+def test_separation_steps_restore_components_for_any_partition_name() -> None:
+    for criterion in [{"by_metadata": "site"}, {"by_tag": "YOutlierFilter"}, {"by_filter": roles.YOutlierFilter(threshold=2.5)}]:
+        for name in DESCRIPTIVE:
+            pipeline = [{"branch": {**criterion, "steps": {name: [StandardScaler(), Ridge(alpha=0.4)]}}}]
 
-    restored = deserialize_component(_wire(pipeline))
+            restored = deserialize_component(_wire(pipeline))
 
-    assert list(restored[0]["branch"]) == [name, "other"]
-    _assert_body(restored[0]["branch"][name])
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_by_tag_value_conditions_restore_callables_for_any_group_name(name: str) -> None:
-    pipeline = [{"branch": {"by_tag": "score", "values": {name: np.isscalar, "rest": False}, "steps": [StandardScaler()]}}]
-
-    restored = deserialize_component(_wire(pipeline))
-
-    assert restored[0]["branch"]["values"] == {name: np.isscalar, "rest": False}
+            _assert_body(name, restored[0]["branch"]["steps"][name])
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_named_tag_filters_restore_for_any_tag_name(name: str) -> None:
-    pipeline = [{"tag": {name: roles.YOutlierFilter(threshold=2.5)}}]
+def test_named_branch_bodies_restore_components_for_any_branch_name() -> None:
+    for name in BRANCH_NAMES:
+        pipeline = [{"branch": {name: [StandardScaler(), Ridge(alpha=0.4)], "other": [StandardScaler()]}}]
 
-    restored = deserialize_component(_wire(pipeline))
+        restored = deserialize_component(_wire(pipeline))
 
-    tagger = restored[0]["tag"][name]
-    assert isinstance(tagger, roles.YOutlierFilter) and tagger.threshold == 2.5
+        assert list(restored[0]["branch"]) == [name, "other"]
+        _assert_body(name, restored[0]["branch"][name])
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_serializer_canonicalizes_references_under_any_name(name: str) -> None:
+def test_by_tag_value_conditions_restore_callables_for_any_group_name() -> None:
+    for name in NAMES:
+        pipeline = [{"branch": {"by_tag": "score", "values": {name: np.isscalar, "rest": False}, "steps": [StandardScaler()]}}]
+
+        restored = deserialize_component(_wire(pipeline))
+
+        assert restored[0]["branch"]["values"] == {name: np.isscalar, "rest": False}
+
+
+def test_named_tag_filters_restore_for_any_tag_name() -> None:
+    for name in NAMES:
+        pipeline = [{"tag": {name: roles.YOutlierFilter(threshold=2.5)}}]
+
+        restored = deserialize_component(_wire(pipeline))
+
+        tagger = restored[0]["tag"][name]
+        assert isinstance(tagger, roles.YOutlierFilter) and tagger.threshold == 2.5, name
+
+
+def test_serializer_canonicalizes_references_under_any_name() -> None:
     """Pipeline identity must not depend on how a source, branch or tag is named."""
-    by_source = serialize_component([{"branch": {"by_source": True, "steps": {name: [SCALER]}}}])
-    tagged = serialize_component([{"tag": {name: SCALER}}])
+    for name in NAMES:
+        by_source = serialize_component([{"branch": {"by_source": True, "steps": {name: [SCALER]}}}])
+        tagged = serialize_component([{"tag": {name: SCALER}}])
 
-    assert by_source[0]["branch"]["steps"][name] == [CANONICAL_SCALER]
-    assert tagged[0]["tag"][name] == CANONICAL_SCALER
-    if name in BRANCH_NAMES:
-        assert serialize_component([{"branch": {name: [SCALER]}}])[0]["branch"][name] == [CANONICAL_SCALER]
+        assert by_source[0]["branch"]["steps"][name] == [CANONICAL_SCALER]
+        assert tagged[0]["tag"][name] == CANONICAL_SCALER
+        if name in BRANCH_NAMES:
+            assert serialize_component([{"branch": {name: [SCALER]}}])[0]["branch"][name] == [CANONICAL_SCALER]
 
 
 ENVELOPES: dict[str, tuple[Callable[[Any], Any], Callable[[Any], Any]]] = {

@@ -518,22 +518,39 @@ class TestDescriptiveSerialization(unittest.TestCase):
     """One fresh guarded process per semantic counterexample/control."""
 
 
-def make_test(case):
+def run_case(test, case):
+    command = [sys.executable, "-I", "-S", "-B", str(Path(__file__).resolve()), "--worker", case]
+    child_env = os.environ.copy()
+    child_env.update(CHILD_THREAD_ENV)
+    result = subprocess.run(command, env=child_env, capture_output=True, text=True, timeout=15, check=False)
+    print(result.stdout, end="", flush=True)
+    test.assertEqual(result.returncode, 0, f"{case}: {result.stderr}")
+    record = json.loads(result.stdout.splitlines()[-1])
+    test.assertTrue(record["guard"]["main"] == record["guard"]["worker_thread"])
+    test.assertEqual(record["thread_environment"], CHILD_THREAD_ENV)
+
+
+def make_test(cases):
     def test(self):
-        command = [sys.executable, "-I", "-S", "-B", str(Path(__file__).resolve()), "--worker", case]
-        child_env = os.environ.copy()
-        child_env.update(CHILD_THREAD_ENV)
-        result = subprocess.run(command, env=child_env, capture_output=True, text=True, timeout=15, check=False)
-        print(result.stdout, end="", flush=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        record = json.loads(result.stdout.splitlines()[-1])
-        self.assertTrue(record["guard"]["main"] == record["guard"]["worker_thread"])
-        self.assertEqual(record["thread_environment"], CHILD_THREAD_ENV)
+        for case in cases:
+            run_case(self, case)
     return test
 
 
-for index, case in enumerate(CASES):
-    setattr(TestDescriptiveSerialization, f"test_{index:03d}_{case.replace(':', '_')}", make_test(case))
+def group_of(case):
+    """Literal cases group by operation and field, the others by operation or kind."""
+    kind, *rest = case.split(":")
+    if kind == "literal":
+        operation, _shape, key, reference = rest
+        return f"literal_{operation}_{key.strip('_')}" if reference == "callback" else f"reference_{operation}"
+    return f"{kind}_{rest[0]}" if kind == "argument" else kind
+
+
+GROUPS = {}
+for case in CASES:
+    GROUPS.setdefault(group_of(case), []).append(case)
+for group, cases in GROUPS.items():
+    setattr(TestDescriptiveSerialization, f"test_{group}", make_test(cases))
 
 
 if __name__ == "__main__":
