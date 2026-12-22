@@ -1,6 +1,6 @@
 """Contract snapshot: the stable public Python API surface.
 
-This file locks the part of the 0.9.x stable contract that downstream code
+This file locks the part of the versioned Python contract that downstream code
 (notably nirs4all-studio) binds to directly: the module-level entry points,
 their exact call signatures, the package ``__all__`` exports, and the public
 shape of the result objects.
@@ -27,10 +27,11 @@ The October 2026 update explicitly includes the documented native training,
 Archive V2 and multimodal contracts, plus Core-backed experiment/tuning helpers.
 It preserves all previously frozen entry points (QA-01).
 
-Snapshots were originally captured from nirs4all 0.9.1 and deliberately
-advanced as the native tuning/conformal public surface became part of the
-contract. Updating them requires a deliberate decision because these are stable
-downstream-facing contracts.
+Snapshots were originally captured from nirs4all 0.9.1. The 1.11 update
+locks the named ONNX export axes, grouped conformal reapplication, and
+Core workspace prediction and report-pinning arguments. Updating them
+requires a deliberate decision because these are downstream-facing
+contracts.
 """
 
 from __future__ import annotations
@@ -161,7 +162,8 @@ EXPECTED_SIGNATURES: dict[str, str] = {
     ),
     "predict_calibrated": (
         "(calibrated: 'CalibratedRunResult | str | Path', *, y_pred: 'Any', "
-        "prediction_sample_ids: 'Any', result_metadata: 'Mapping[str, Any] | None' = None, "
+        "prediction_sample_ids: 'Any', prediction_groups: 'Any | None' = None, "
+        "prediction_metadata: 'Any | None' = None, result_metadata: 'Mapping[str, Any] | None' = None, "
         "as_predict_result: 'bool' = True) -> 'CalibratedRunResult | PredictResult'"
     ),
     "conformal_metrics": ("(calibrated: 'CalibratedRunResult | PredictResult | str | Path', *, y_true: 'Any', sample_ids: 'Any | None' = None) -> 'dict[float, ConformalMetricSet]'"),
@@ -199,6 +201,10 @@ EXPECTED_SIGNATURES: dict[str, str] = {
     "tuning_space_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
     "tuning_summary_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
     "load_calibrated_result": ("(path: 'str | Path', *, source: 'N4aSource | None' = None) -> 'CalibratedRunResult'"),
+    "export_onnx_linear": (
+        "(estimator: 'Ridge | LinearRegression | Pipeline', *, feature_names: 'Sequence[str]', target_names: 'Sequence[str]', "
+        "input_representation: 'str', output_representation: 'str') -> 'bytes'"
+    ),
     "export_calibrated_result": ("(result: 'CalibratedRunResult', path: 'str | Path', *, overwrite: 'bool' = False) -> 'Path'"),
     "attach_calibrated_result_to_bundle": ("(model_bundle_path: 'str | Path', calibrated: 'CalibratedRunResult | str | Path', output_path: 'str | Path | None' = None, *, overwrite: 'bool' = False) -> 'Path'"),
     "save_workspace_calibrated_result": (
@@ -212,12 +218,15 @@ EXPECTED_SIGNATURES: dict[str, str] = {
     "load_workspace_predict_result": ("(workspace_path: 'str | Path', prediction_id: 'str') -> 'PredictResult'"),
     "load_workspace_predict_results": ("(workspace_path: 'str | Path', *, dataset_name: 'str | None' = None) -> 'list[PredictResult]'"),
     "save_workspace_predict_result": (
-        "(workspace_path: 'str | Path', result: 'PredictResult', *, dataset_name: 'str' = 'prediction_dataset', "
+        "(workspace_path: 'str | Path', result: 'PredictResult', *, dataset_name: 'str | None' = None, "
         "metadata: 'Mapping[str, Any] | None' = None, result_metadata: 'Mapping[str, Any] | None' = None, "
-        "X: 'Any | None' = None, spectra: 'Any | None' = None, sample_indices: 'Any | None' = None, "
-        "model_name: 'str | None' = None, model_classname: 'str' = '', pipeline_id: 'str | None' = None, "
-        "chain_id: 'str | None' = None, partition: 'str' = 'prediction', metric: 'str' = '', "
-        "task_type: 'str' = 'regression', n_features: 'int | None' = None, "
+        "X: 'Any | None' = None, spectra: 'Any | None' = None, input_dataset: 'Dataset | None' = None, "
+        "sample_indices: 'Any | None' = None, model_name: 'str | None' = None, "
+        "model_classname: 'str | None' = None, pipeline_id: 'str | None' = None, "
+        "chain_id: 'str | None' = None, partition: 'str' = 'prediction', metric: 'str | None' = None, "
+        "task_type: 'str' = 'regression', class_vocabulary: 'Mapping[str, Any] | None' = None, "
+        "observed_class_ids: 'Sequence[int] | None' = None, probabilities: 'Mapping[str, Any] | None' = None, "
+        "n_features: 'int | None' = None, "
         "preprocessings: 'str | Sequence[str] | None' = None) -> 'str'"
     ),
     "save_workspace_robustness_report": (
@@ -225,9 +234,13 @@ EXPECTED_SIGNATURES: dict[str, str] = {
         "robustness_id: 'str | None' = None, metadata: 'Mapping[str, Any] | None' = None, "
         "run_id: 'str | None' = None, pipeline_id: 'str | None' = None, "
         "chain_id: 'str | None' = None, conformal_id: 'str | None' = None, "
-        "prediction_id: 'str | None' = None) -> 'str'"
+        "prediction_id: 'str | None' = None, expected_workspace_id: 'str | None' = None, "
+        "expected_revision: 'int | None' = None) -> 'str'"
     ),
-    "load_workspace_robustness_report": ("(workspace_path: 'str | Path', robustness_id: 'str') -> 'RobustnessReport'"),
+    "load_workspace_robustness_report": (
+        "(workspace_path: 'str | Path', robustness_id: 'str', *, expected_workspace_id: 'str | None' = None, "
+        "expected_revision: 'int | None' = None) -> 'RobustnessReport'"
+    ),
     "save_workspace_tuning_result": (
         "(workspace_path: 'str | Path', result: 'TuningResult', *, name: 'str' = '', "
         "tuning_id: 'str | None' = None, metadata: 'Mapping[str, Any] | None' = None, "
@@ -386,6 +399,7 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "execute_training",
     "explain",
     "export_calibrated_result",
+    "export_onnx_linear",
     "fetch_archive",
     "fit_native_pipeline",
     "framework",
@@ -533,6 +547,7 @@ EXPECTED_API_ALL: list[str] = [
     "execute_training",
     "explain",
     "export_calibrated_result",
+    "export_onnx_linear",
     "fit_native_pipeline",
     "generate",
     "generate_variants",
@@ -1075,10 +1090,12 @@ def test_conformal_and_robustness_signatures_frozen() -> None:
         "load_workspace_predict_result",
         "load_workspace_predict_results",
         "save_workspace_predict_result",
+        "save_workspace_robustness_report",
+        "load_workspace_robustness_report",
         "save_workspace_tuning_result",
         "load_workspace_tuning_result",
     ):
-        assert _sig(getattr(nirs4all, name)) == EXPECTED_SIGNATURES[name]
+        assert _sig(getattr(nirs4all, name)) == EXPECTED_SIGNATURES[name], name
 
 
 def test_conformal_and_robustness_artifact_method_signatures_frozen() -> None:
@@ -1544,6 +1561,11 @@ def test_robustness_report_serialization_contract() -> None:
 # ---------------------------------------------------------------------------
 # ``__all__`` contracts.
 # ---------------------------------------------------------------------------
+
+
+def test_export_onnx_linear_public_contract() -> None:
+    assert nirs4all.export_onnx_linear is nirs4all_api.export_onnx_linear
+    assert _sig(nirs4all.export_onnx_linear) == EXPECTED_SIGNATURES["export_onnx_linear"]
 
 
 def test_native_multimodal_exports_use_core() -> None:

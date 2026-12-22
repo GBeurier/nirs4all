@@ -986,6 +986,15 @@ prediction_id = nirs4all.save_workspace_predict_result(
 )
 ```
 
+The direct publisher writes a standalone `partition="prediction"` record.
+It refuses evaluation partitions and caller-supplied `pipeline_id` or
+`chain_id` before creating a project. To retain a link to a trained run,
+call `nirs4all.predict(..., save_to_workspace=True)` with its selected
+model or chain in the same workspace. Core records the run ID and digest.
+Use `load_workspace_predict_result` or `load_workspace_predict_results`
+to include standalone predictions. The bulk reader returns linked outputs
+once and omits score-only rows without points.
+
 For the common stored-prediction audit path, call
 `nirs4all.robustness_from_workspace_prediction("workspace/", "pred-001", ...)`.
 It performs the same array-preserving load/convert step, delegates to
@@ -1004,7 +1013,10 @@ metadata, `calibration_replay_source` and `tuning_calibration_source`. If
 records were loaded without arrays, conversion fails explicitly instead of
 creating a partial result with unverifiable replay status.
 
-Workspace persistence keeps the same separation:
+When saving or loading a robustness report, pass both
+`expected_workspace_id` and `expected_revision` to require the project
+and revision used to select the prediction. A concurrent change invalidates
+that pair. Reopen the project before repeating the selection.
 
 ```python
 robustness_id = nirs4all.save_workspace_robustness_report(
