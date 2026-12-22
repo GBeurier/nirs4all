@@ -273,16 +273,16 @@ frozen matrix parity tests against Python `n4m` and are exercised in local
 and native DAG pipelines. MSC and EMSC learn a reference on each training fold,
 store only that vector in the fitted R bundle, and reuse it for validation or
 future samples. EMSC also records its polynomial degree in the step definition.
-SPA selects wavelengths from each training fold's predictors and targets via
-`n4m::spa_select()`; validation and prediction reuse its saved indices. The R
+SPA selects wavelengths from each training fold's predictors and targets;
+validation and prediction reuse its saved indices. Name the profile:
+`nirs4all_spa(profile = "auswahl_0_9", top_k = 5L, n_components = 2L)`, or
+`profile = "authors"` for the authors' procedure. The R
 fit keeps the native selection rank but projects columns in input order, as
 Python's selector does. The JSON/YAML reader and writer recognize `n4m.SPA`
-with `top_k` and
-`n_components`. R/Python selector and DAG fold parity are checked locally;
+with the same parameters, and refuse a step without a profile. R/Python selector and DAG fold parity are checked locally;
 Core/WASM recipe qualification remains open.
 Other train-fitted preprocessing such as baseline centering still needs an
 explicitly serialized fit state.
-This development branch requires `n4m >= 1.0.21.9003` for SPA.
 
 Install the optional `nirs4allformats` (0.5.0 or later in the 0.5 series)
 and `nirs4allio` (0.8.0 or later in the 0.8 series) packages to use
@@ -569,7 +569,7 @@ not yet supported:
 
 ```r
 pipeline <- nirs4all_pipeline(
-  list(nirs4all_spa(top_k = 6),
+  list(nirs4all_spa(profile = "auswahl_0_9", top_k = 6L, n_components = 2L),
        nirs4all_concat(list(
          scatter = list(nirs4all_msc(), nirs4all_detrend(1)),
          normalized = list(nirs4all_snv())
