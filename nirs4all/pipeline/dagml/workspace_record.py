@@ -111,6 +111,7 @@ def _output_chain(
     entry: dict[str, Any], run_id: str, fitted: dict[str, Any],
 ) -> dict[str, Any]:
     """A chain names one exact DAG output. CV and REFIT share its identity."""
+    from .methods_lane import _Float64FeatureEdge
     from .node_runner import _artifact_id
 
     variant = source["variant_id"]
@@ -128,7 +129,10 @@ def _output_chain(
         operator = type(steps[-1][1] if steps else estimator)
         model_class = f"{operator.__module__}.{operator.__qualname__}"
         if steps:
-            preprocessing = ">".join(type(step.operator if isinstance(step, SpectralTransform) else step).__name__ for _, step in steps[:-1])
+            preprocessing = ">".join(
+                type(step.operator if isinstance(step, SpectralTransform) else step).__name__
+                for _, step in steps[:-1] if not isinstance(step, _Float64FeatureEdge)
+            )
     return {
         "chain_id": run_id if retained else str(uuid4()), "pipeline_id": str(uuid4()),
         **({"output_binding_id": binding} if binding is not None else {}),

@@ -271,6 +271,8 @@ class Predictions:
                 metadata=metadata,
                 result_metadata=result_metadata,
             )
+            if row.get("prediction_id") is not None:
+                self._buffer[-1].update(id=row["prediction_id"], prediction_id=row["prediction_id"])
 
     def close(self) -> None:
         """A detached table has no open handles. Its rows remain available."""
@@ -334,14 +336,10 @@ class Predictions:
     def from_parquet(cls, parquet_path: str | Path) -> Predictions:
         """Load predictions from a standalone Parquet file.
 
-        The Parquet file must contain the portable columns written by
-        :class:`~nirs4all.pipeline.storage.array_store.ArrayStore`
-        (prediction_id, dataset_name, model_name, fold_id, partition,
-        metric, val_score, task_type, y_true, y_pred, etc.).
-
-        The returned instance operates in portable mode (no store).
-        Maintenance methods that require a store will raise
-        ``RuntimeError``.
+        Preserve exported prediction IDs and the class order of probability
+        columns. For native classifiers, class IDs index the original names in
+        ``result_metadata["dagml_projection"]["classification_axis"]``. Names
+        for unseen held-out labels extend the truth vocabulary only.
 
         Args:
             parquet_path: Path to the ``.parquet`` file.

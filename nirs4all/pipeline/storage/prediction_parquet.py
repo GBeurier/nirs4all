@@ -134,8 +134,21 @@ def prediction_records_to_table(records: list[dict[str, Any]], *, preserve_axes:
         sample_indices = rec.get("sample_indices")
         weights = rec.get("weights")
 
+        classification = classification_task(rec.get("task_type"))
+        projection = (rec.get("result_metadata") or {}).get("dagml_projection") or {}
+        axis = projection.get("classification_axis") if classification else None
         for field, values in (("y_true", y_true), ("y_pred", y_pred)):
-            encoded = encode_target_labels(values, preserve_axes=preserve_axes) if classification_task(rec.get("task_type")) else None
+            if axis is not None and values is not None and np.asarray(values).dtype.kind == "f":
+                # The DAG transports dense class IDs as doubles. Keep their signed
+                # vocabulary and probability order in result_metadata. Continuous
+                # OOF averages and missing values must never be rounded to IDs.
+                count = len(axis["class_labels"])
+                if field == "y_true":
+                    count += len(axis.get("held_out_label_names", []))
+                ids = np.asarray(values)
+                if np.all((ids >= 0) & (ids < count) & (ids == np.floor(ids))):
+                    values = ids.astype(np.int64)
+            encoded = encode_target_labels(values, preserve_axes=preserve_axes) if classification else None
             # Retain historical flat single-target reads; multi-output
             # targets require explicit axes to keep samples distinguishable.
             shape = list(np.shape(values)) if values is not None else None
