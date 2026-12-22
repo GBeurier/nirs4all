@@ -9,7 +9,10 @@ import pytest
 from nirs4all_core import native_workspace
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
+from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import KFold, cross_val_predict
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.api.inspector_views import read_inspector_view
@@ -182,17 +185,14 @@ def test_rankings_and_summaries_follow_stored_validation_scores(project):
     for aggregate, value in (("best", best), ("worst", worst), ("mean", (best + worst) / 2)):
         (cell,) = _view(project, "heatmap", {"aggregate": aggregate}, **pin)["cells"]
         assert cell["value"] == pytest.approx(value, abs=1e-6) and set(cell["chain_ids"]) == set(order)
-    for operation, request in (
-        ("heatmap", {"score_column": "final_test_score"}),
-        ("branch-comparison", {"score_column": "final_test_score"}),
-        ("branch-comparison", {"score_column": "cv_test_score"}),
-        ("preprocessing-impact", {"score_column": "final_test_score"}),
-    ):
-        with pytest.raises(ValueError, match="requires a validation score"):
-            _view(project, operation, request, **pin)
-    # Test scores remain visible as descriptions, never as a choice.
-    (cell,) = _view(project, "heatmap", {"score_column": "final_test_score", "aggregate": "mean"}, **pin)["cells"]
-    assert cell["value"] == pytest.approx(np.mean([stored[chain_id]["final_test_score"] for chain_id in order]), abs=1e-6)
+    # A user can ask for the test score in each view.
+    tests = [stored[chain_id]["final_test_score"] for chain_id in order]
+    for aggregate, value in (("best", min(tests)), ("worst", max(tests)), ("mean", np.mean(tests))):
+        (cell,) = _view(project, "heatmap", {"score_column": "final_test_score", "aggregate": aggregate}, **pin)["cells"]
+        assert cell["value"] == pytest.approx(value, abs=1e-6)
+    (branch,) = _view(project, "branch-comparison", {"score_column": "final_test_score"}, **pin)["branches"]
+    assert (branch["mean"], branch["std"]) == (pytest.approx(np.mean(tests), abs=1e-6), pytest.approx(np.std(tests, ddof=1), abs=1e-6))
+    assert _view(project, "preprocessing-impact", {"score_column": "final_test_score"}, **pin)["total_chains"] == 2
 
     assert _view(project, "histogram", {"score_column": "final_test_score"}, **pin)["total_chains"] == 2
 
@@ -242,7 +242,7 @@ def test_views_never_hydrate_a_retained_refit(project, monkeypatch):
     assert hydrated
 
 
-def test_same_named_datasets_with_different_content_are_listed_but_never_pooled(project):
+def test_datasets_with_one_name_and_different_content_are_listed_with_a_warning(project):
     x, y = _data()
     pipeline = [KFold(3), Ridge()]
     first, first_run = _publish(project, pipeline, _cohort("cohort", x, y))
@@ -254,13 +254,15 @@ def test_same_named_datasets_with_different_content_are_listed_but_never_pooled(
     assert {row["dataset_name"] for row in stored.values()} == {"cohort"}
     assert stored[first_id]["dataset_hash"] == stored[repeat_id]["dataset_hash"] != stored[other_id]["dataset_hash"]
 
-    for operation, request in (
-        ("branch-comparison", {}),
-        ("preprocessing-impact", {}),
-        ("bias-variance", {"chain_ids": [first_id, other_id]}),
-    ):
-        with pytest.raises(ValueError, match="requires one dataset"):
-            _view(project, operation, request, **pin)
+    with pytest.warns(UserWarning, match="several datasets"):
+        (branch,) = _view(project, "branch-comparison", {}, **pin)["branches"]
+    assert branch["count"] == 3
+    assert branch["mean"] == pytest.approx(np.mean([row["cv_val_score"] for row in stored.values()]), abs=1e-6)
+    with pytest.warns(UserWarning, match="several datasets"):
+        assert _view(project, "preprocessing-impact", {}, **pin)["total_chains"] == 3
+    # The two datasets have the same sample numbers. Their samples are not repeated predictions of one another.
+    with pytest.warns(UserWarning, match="several datasets"):
+        assert _view(project, "bias-variance", {"chain_ids": [first_id, other_id]}, **pin)["entries"] == []
     # A ranking lists every dataset, in the order of the raw scores, and says what they are worth.
     ordered = sorted(stored.values(), key=lambda row: (row["cv_val_score"], row["chain_id"]))
     with pytest.warns(UserWarning, match="several datasets"):
@@ -270,12 +272,13 @@ def test_same_named_datasets_with_different_content_are_listed_but_never_pooled(
         with pytest.warns(UserWarning, match="several datasets"):
             (cell,) = _view(project, "heatmap", {"aggregate": aggregate}, **pin)["cells"]
         assert cell["value"] == pytest.approx(row["cv_val_score"], abs=1e-6)
-    # One run per cell compares nothing across datasets, and a distribution ranks nothing.
-    cells = _view(project, "heatmap", {"x_variable": "run_id"}, **pin)["cells"]
+    with pytest.warns(UserWarning, match="several datasets"):
+        cells = _view(project, "heatmap", {"x_variable": "run_id"}, **pin)["cells"]
     assert {cell["x_label"]: cell["value"] for cell in cells} == {
         row["run_id"]: pytest.approx(row["cv_val_score"], abs=1e-6) for row in stored.values()
     }
-    assert _view(project, "histogram", {}, **pin)["total_chains"] == 3
+    with pytest.warns(UserWarning, match="several datasets"):
+        assert _view(project, "histogram", {}, **pin)["total_chains"] == 3
 
     # A repeated model on the same dataset stays comparable, with its own identities.
     assert first_id != repeat_id
@@ -289,16 +292,36 @@ def test_same_named_datasets_with_different_content_are_listed_but_never_pooled(
     assert _view(project, "rankings", {"run_id": [other_run["run_id"]]}, **pin)["total"] == 1
 
 
-def test_confusion_refuses_to_pool_labels_of_different_datasets(project):
+def test_preprocessing_impact_compares_the_means_with_and_without_a_step(project):
+    x, y = _data()
+    for name, scale in (("wheat", 1), ("corn", 10)):
+        for steps in ([StandardScaler()], []):
+            _publish(project, [KFold(3), *steps, Ridge(5.0)], _cohort(name, x * [1, 5, 1, 1], scale * y))
+    with pytest.warns(UserWarning, match="several datasets"):
+        (entry,) = _view(project, "preprocessing-impact", {"score_column": "final_test_score"})["entries"]
+    means = []
+    for model in (make_pipeline(StandardScaler(), Ridge(5.0)), Ridge(5.0)):
+        fitted = [model.fit((x * [1, 5, 1, 1])[:TRAIN], scale * y[:TRAIN]).predict((x * [1, 5, 1, 1])[TRAIN:]) for scale in (1, 10)]
+        means.append(np.mean([_rmse(scale * y[TRAIN:], points) for scale, points in zip((1, 10), fitted, strict=True)]))
+    assert entry["step_name"] == "StandardScaler"
+    assert (entry["mean_with"], entry["mean_without"]) == (pytest.approx(means[0], abs=1e-4), pytest.approx(means[1], abs=1e-4))
+    # A lower error is an improvement.
+    assert entry["impact"] == pytest.approx(means[1] - means[0], abs=2e-4)
+
+
+def test_confusion_adds_the_counts_of_different_datasets(project):
     x, _ = _data()
     labels = (x[:, 0] + x[:, 1] > 0).astype(int)
     pipeline = [KFold(3, shuffle=True, random_state=5), LogisticRegression()]
     chain_ids = [_chain_id(_publish(project, pipeline, (x + shift, labels, {"train": TRAIN}))[0]) for shift in (0, 1)]
-    with pytest.raises(ValueError, match="requires one dataset"):
-        _view(project, "confusion", {"chain_ids": chain_ids})
+    with pytest.warns(UserWarning, match="several datasets"):
+        matrix = _view(project, "confusion", {"chain_ids": chain_ids})
+    folds = KFold(3, shuffle=True, random_state=5)
+    counts = sum(confusion_matrix(labels[:TRAIN], cross_val_predict(LogisticRegression(), (x + shift)[:TRAIN], labels[:TRAIN], cv=folds)) for shift in (0, 1))
+    assert [cell["count"] for cell in matrix["cells"]] == counts.ravel().tolist()
 
 
-def test_checkpoints_and_test_scores_never_set_an_order(project):
+def test_checkpoints_are_no_candidates_and_the_largest_error_comes_first(project):
     x, _ = _data()
     # The checkpoint fits this target exactly, so it would win any ranking that admitted it.
     y = 3 * x[:, 0] + 1
@@ -319,15 +342,15 @@ def test_checkpoints_and_test_scores_never_set_an_order(project):
         assert cell["value"] == pytest.approx(value, abs=1e-6)
         assert set(cell["chain_ids"]) == {stored[name]["chain_id"] for name in names} and cell["count"] == len(names)
 
-    # Branch "b" has the larger errors. Only validation scores may move it ahead of its label.
-    for score_column, order in (("cv_val_score", ["b", "a"]), ("final_test_score", ["a", "b"])):
+    # Branch "b" has the larger errors.
+    for score_column in ("cv_val_score", "final_test_score"):
         categories = _view(project, "candlestick", {"category_variable": "branch_name", "score_column": score_column})["categories"]
-        assert [category["label"] for category in categories] == order
-        assert categories[order.index("a")]["median"] < categories[order.index("b")]["median"]
+        assert [category["label"] for category in categories] == ["b", "a"]
+        assert categories[0]["median"] > categories[1]["median"]
     chain_ids = [stored[name]["chain_id"] for name in ("DummyRegressor", "Ridge")]
     entries = _view(project, "bias-variance", {"chain_ids": chain_ids, "group_by": "branch_name", "score_column": "cv_test_score"})["entries"]
-    assert [entry["group_label"] for entry in entries] == ["a", "b"]
-    assert entries[0]["total_error"] < entries[1]["total_error"]
+    assert [entry["group_label"] for entry in entries] == ["b", "a"]
+    assert entries[0]["total_error"] > entries[1]["total_error"]
 
 
 def test_every_view_refuses_a_different_workspace_or_revision(project):
@@ -380,7 +403,7 @@ def test_mixed_tasks_are_refused_and_confusion_counts_each_sample_once(project):
     for operation in ("histogram", "candlestick", "heatmap", "branch-comparison", "preprocessing-impact"):
         with pytest.raises(ValueError, match="one metric and task type"):
             _view(project, operation, {}, **pin)
-    with pytest.raises(ValueError, match="one comparable validation metric"):
+    with pytest.raises(ValueError, match="Give one: query_top_chains\\(metric='"):
         _view(project, "rankings", {}, **pin)
     with pytest.raises(ValueError, match="one metric and task type"):
         _view(project, "fold-stability", {"chain_ids": [chain_id, regression_id]}, **pin)

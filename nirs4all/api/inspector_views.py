@@ -9,6 +9,7 @@ from __future__ import annotations
 import inspect
 import math
 import re
+import warnings
 from collections.abc import Hashable
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -338,7 +339,7 @@ def _require_comparable(records: list[dict[str, Any]], score_ref: ScoreRef | Non
     if score_ref is not None and score_ref.metric and any(metric.lower() != score_ref.metric.lower() for metric in metrics):
         raise InspectorViewError(status_code=422, detail=f"Stored scores use {', '.join(sorted(metrics))}, not {score_ref.metric}")
     if len(metrics) > 1 or len({record["task_type"] for record in records}) > 1:
-        raise InspectorViewError(status_code=422, detail=f"Scores require one metric and task type, found {', '.join(sorted(metrics))}. Filter by run or dataset.")
+        raise InspectorViewError(status_code=422, detail=f"Scores require one metric and task type, found {', '.join(sorted(metrics))}. Filter by run or dataset, so that one call has one metric.")
     validate_comparison({
         record["chain_id"]: {"target_domain_context": record["target_domain_context"]}
         if record["target_domain_context"] is not None or record["cv_basis"] == "macro" else None
@@ -350,7 +351,9 @@ def _scored_records(store: Any, score_column: str, run_id: list[str] | None, dat
     """Read the filtered chains after checking that their displayed scores are comparable."""
     _score_scope(score_column)
     records = _chain_records(store, run_id=run_id or None, dataset_name=dataset_name or None)
-    _require_comparable([record for record in records if record[score_column] is not None])
+    scored = [record for record in records if record[score_column] is not None]
+    _require_comparable(scored)
+    _warn_datasets(scored)
     return records
 
 
@@ -359,26 +362,13 @@ def _datasets(records: list[dict[str, Any]]) -> set[tuple[str, str]]:
     return {(record["dataset_name"], record["dataset_hash"]) for record in records}
 
 
-def _require_one_dataset(records: list[dict[str, Any]]) -> None:
-    """Refuse to compare or pool results measured on different datasets."""
+def _warn_datasets(records: list[dict[str, Any]]) -> None:
+    """Say when a view places results of different datasets side by side."""
     datasets = _datasets(records)
     if len(datasets) > 1:
         found = ", ".join(f"{name} ({digest[:8]})" for name, digest in sorted(datasets))
-        raise InspectorViewError(status_code=422, detail=f"This view requires one dataset, found {found}. Filter by run or dataset.")
-
-
-def _require_validation_score(score_column: str) -> None:
-    """Refuse to order results from better to worse on training or held-out test scores."""
-    if score_column != "cv_val_score":
-        raise InspectorViewError(status_code=422, detail="This comparison requires a validation score (cv_val_score)")
-
-
-def _directional_records(store: Any, score_column: str, run_id: list[str] | None, dataset_name: list[str] | None) -> list[dict[str, Any]]:
-    """Read chains whose validation scores on one dataset support a better or worse statement."""
-    _require_validation_score(score_column)
-    records = _scored_records(store, score_column, run_id, dataset_name)
-    _require_one_dataset([record for record in records if record[score_column] is not None])
-    return records
+        warnings.warn(f"This view has results of several datasets: {found}. Their raw errors are not comparable. Filter by run or dataset.",
+                      UserWarning, stacklevel=3)
 
 
 def _partition_block(store: Any, record: dict[str, Any], partition: str) -> dict[str, Any] | None:
@@ -606,15 +596,13 @@ def get_heatmap_data(request: HeatmapRequest):
 
     Groups chains by (x_variable, y_variable) and aggregates score_column
     using the requested aggregation method (best/mean/median/worst). Best and
-    worst follow the native validation ranking of each cell, which refuses test
-    scores. Their cells leave out checkpoints, which are measured but are never
-    candidates.
+    worst leave out checkpoints, which are measured but are never candidates.
     """
     import numpy as np
 
+    from nirs4all.core.metrics import ranking_ascending
+
     ranking = request.aggregate in ("best", "worst")
-    if ranking:
-        _require_validation_score(request.score_column)
     store = _get_store()
     try:
         records = _scored_records(store, request.score_column, request.run_id, request.dataset_name)
@@ -637,8 +625,8 @@ def get_heatmap_data(request: HeatmapRequest):
             chain_ids = [c["chain_id"] for c in chains_in_cell]
             if scores:
                 if ranking:
-                    ranked = store.query_top_chains(n=len(scored), chain_id=[c["chain_id"] for c in scored])
-                    value = float(ranked["cv_val_score"][0 if request.aggregate == "best" else -1])
+                    lowest = ranking_ascending(scored[0]["metric"]) == (request.aggregate == "best")
+                    value = min(scores) if lowest else max(scores)
                 elif request.aggregate == "median":
                     value = float(np.median(scores))
                 else:
@@ -666,8 +654,6 @@ def get_candlestick_data(request: CandlestickRequest):
 
     Groups chains by category_variable and computes min, Q25, median,
     Q75, max, mean, and IQR-based outliers for the chosen score column.
-    Categories follow the median only for validation scores of one dataset.
-    Any other selection is descriptive and stays in label order.
     """
     import numpy as np
 
@@ -705,10 +691,7 @@ def get_candlestick_data(request: CandlestickRequest):
                     chain_ids=chain_ids,
                 ).model_dump()
             )
-        if request.score_column == "cv_val_score" and len(_datasets(records)) <= 1:
-            categories.sort(key=lambda c: c.get("median", 0), reverse=True)
-        else:
-            categories.sort(key=lambda c: c["label"])
+        categories.sort(key=lambda c: c.get("median", 0), reverse=True)
         return CandlestickResponse(categories=categories, category_variable=request.category_variable, score_column=request.score_column)
     finally:
         store.close()
@@ -814,7 +797,7 @@ def get_branch_comparison(request: BranchComparisonRequest):
 
     Groups chains by branch_path and computes descriptive statistics
     including 95% confidence intervals for each branch. The best branch comes
-    first, so only validation scores of one dataset are accepted.
+    first.
     """
     import numpy as np
 
@@ -822,7 +805,7 @@ def get_branch_comparison(request: BranchComparisonRequest):
 
     store = _get_store()
     try:
-        records = _directional_records(store, request.score_column, request.run_id, request.dataset_name)
+        records = _scored_records(store, request.score_column, request.run_id, request.dataset_name)
         buckets: dict[str, list[dict]] = {}
         for r in records:
             key = _stringify_branch_path(r.get("branch_path"))
@@ -1012,11 +995,10 @@ def get_confusion_matrix(request: ConfusionMatrixRequest):
         eligible = [record for record in records if _is_classification_task(record["task_type"])]
         if not eligible:
             return ConfusionMatrixResponse(cells=[], labels=[], total_samples=0, partition=request.partition, normalize=request.normalize, reason="Confusion matrix is only available for classification chains.")
-        # Equal labels of different datasets do not name the same class.
-        _require_one_dataset(eligible)
+        _warn_datasets(eligible)
         y_true_labels: list[str] = []
         y_pred_labels: list[str] = []
-        comparison: tuple[str, str | None] | None = None
+        identities: dict[tuple[str, str], tuple[str, str | None]] = {}
         missing: list[str] = []
         for record in eligible:
             block = _partition_block(store, record, request.partition)
@@ -1028,9 +1010,8 @@ def get_confusion_matrix(request: ConfusionMatrixRequest):
                 continue
             label_type, observed, predicted = _confusion_labels(block, y_true, y_pred)
             identity = _target_names(block)[request.target_index], label_type
-            if comparison is not None and comparison != identity:
+            if identities.setdefault((record["dataset_name"], record["dataset_hash"]), identity) != identity:
                 raise InspectorViewError(status_code=422, detail="Confusion matrix requires one target and compatible class label identities")
-            comparison = identity
             y_true_labels.extend(observed)
             y_pred_labels.extend(predicted)
         if not y_true_labels:
@@ -1164,8 +1145,7 @@ def get_preprocessing_impact(request: PreprocessingImpactRequest):
     the mean score of chains with vs without that step, and the impact
     (difference). Sign is flipped for lower-is-better metrics. A chain
     recorded without a fitted estimator has no known preprocessing and is
-    left out of both groups. An improvement is a directional statement, so
-    only validation scores of one dataset are accepted.
+    left out of both groups.
     """
     import numpy as np
 
@@ -1173,7 +1153,7 @@ def get_preprocessing_impact(request: PreprocessingImpactRequest):
 
     store = _get_store()
     try:
-        records = [r for r in _directional_records(store, request.score_column, request.run_id, request.dataset_name) if r["model_class"]]
+        records = [r for r in _scored_records(store, request.score_column, request.run_id, request.dataset_name) if r["model_class"]]
         if not records:
             return PreprocessingImpactResponse(entries=[], score_column=request.score_column, total_chains=0)
         step_chains: dict[str, list[int]] = {}
@@ -1256,8 +1236,7 @@ def get_bias_variance(request: BiasVarianceRequest):
       biasÂ² = (mean_pred - y_true)Â²
       variance = Var(y_pred across folds)
     Aggregated per group: mean_biasÂ², mean_variance, total_error.
-    A group must come from one dataset. Groups follow the total error only for
-    validation scores of one dataset, and label order otherwise.
+    The group with the largest total error comes first.
     """
     from nirs4all.pipeline.analysis.model_diagnostics import bias_variance_decomposition
 
@@ -1273,9 +1252,9 @@ def get_bias_variance(request: BiasVarianceRequest):
         groups: dict[str, list[dict[str, Any]]] = {}
         for record in records:
             groups.setdefault(str(record.get(request.group_by) or "Unknown"), []).append(record)
+        _warn_datasets(records)
         entries: list[dict] = []
         for label, group in groups.items():
-            _require_one_dataset(group)
             chain_ids = [record["chain_id"] for record in group]
             sample_preds: dict[Hashable, list[tuple[float, float]]] = {}
             total_folds = 0
@@ -1294,7 +1273,7 @@ def get_bias_variance(request: BiasVarianceRequest):
                     sample_ids = block["sample_metadata"]["physical_sample_id"]
                     for position, yt, yp in zip(positions, y_true.tolist(), y_pred.tolist(), strict=True):
                         # The dataset hash covers features only, so the truth is part of the identity.
-                        sample_preds.setdefault((sample_ids[position], yt), []).append((yt, yp))
+                        sample_preds.setdefault((record["dataset_name"], record["dataset_hash"], sample_ids[position], yt), []).append((yt, yp))
             decomposition = bias_variance_decomposition(sample_preds)
             if decomposition is not None:
                 entries.append(
@@ -1309,10 +1288,7 @@ def get_bias_variance(request: BiasVarianceRequest):
                         chain_ids=chain_ids,
                     ).model_dump()
                 )
-        if effective_score_column == "cv_val_score" and len(_datasets(records)) <= 1:
-            entries.sort(key=lambda e: e.get("total_error") or 0, reverse=True)
-        else:
-            entries.sort(key=lambda e: e["group_label"])
+        entries.sort(key=lambda e: e.get("total_error") or 0, reverse=True)
         return BiasVarianceResponse(
             entries=entries,
             score_column=effective_score_column,

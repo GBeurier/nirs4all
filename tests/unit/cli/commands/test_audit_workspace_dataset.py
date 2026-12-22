@@ -117,7 +117,7 @@ def test_query_best_direction_partition_and_mixed_metric_selection(workspace, mo
         assert messages.index(order[0]) < messages.index(order[1])
     for options, message in (
         (("--partition", "test"), "Multiple evaluation metrics found; select one with --evaluation-metric"),
-        ((), "Chain ranking requires one comparable validation metric"),
+        ((), "A ranking has one metric, found balanced_accuracy, rmse. Give one: query_top_chains(metric='balanced_accuracy'), or --evaluation-metric"),
     ):
         log.reset_mock()
         args = _args(project, "query-best", *options)
