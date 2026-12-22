@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from numbers import Integral, Real
@@ -126,7 +127,8 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
         if isinstance(sample_ids, (str, bytes, Mapping, Set)):
             raise ValueError("sample_ids must be an ordered sequence of row IDs")
         try:
-            explicit_ids = tuple(validate_data_id(sample_id) for sample_id in sample_ids)
+            names = [str(name) if isinstance(name, Integral) and not isinstance(name, bool) else name for name in sample_ids]
+            explicit_ids = tuple(validate_data_id(name) for name in names)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"sample_ids must contain valid string row IDs: {exc}") from exc
         if len(explicit_ids) != len(samples):
@@ -155,3 +157,19 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
         _to_wire={identity.sample_int: identity.observation_id for identity in identities},
         target_missing=tuple(getattr(dataset, "_dagml_target_missing", ())),
     )
+
+
+def mint_replay_identity(dataset: SpectroDataset, sample_ids: Sequence[str] | None) -> IdentityMap:
+    """Mint the identity of rows to predict, with the names given by the caller.
+
+    Names that cannot identify each row, such as one specimen name for two scans,
+    give a warning. The rows then keep generated IDs, as they do without names.
+    """
+    if sample_ids is None:
+        return mint_identity(dataset)
+    try:
+        return mint_identity(dataset, sample_ids=sample_ids)
+    except ValueError as exc:
+        identity = mint_identity(dataset)
+        warnings.warn(f"The predicted rows keep generated IDs. {exc}", UserWarning, stacklevel=2)
+        return identity

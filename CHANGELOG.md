@@ -540,7 +540,10 @@ SDK 1.10.0 refused these recipes before the first fit.
   says so, and `conformal_guarantee_status` has a `training_overlap` entry.
   The intervals do not change.
 - General archive, session and workspace predictions expose the ordered
-  sample IDs on `PredictResult.sample_ids`.
+  sample IDs on `PredictResult.sample_ids`. `data={"X": X, "sample_ids": ids}`
+  names the rows. When the names do not identify each row, for example one name
+  for two scans, a warning says so and the rows keep generated IDs. SDK 1.10.0
+  ignored the names.
 - `nirs4all.predict` returns the class probabilities of a classifier on new
   rows: `PredictResult.y_proba`, with the class of each column in
   `class_names`. This includes stacks and joined sources. Both are `None` for

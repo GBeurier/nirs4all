@@ -136,8 +136,10 @@ def predict(
             - SpectroDataset instance
 
             Dense Python host archives and trusted workspace replay accept one
-            unique string ID per row in input order. Supply ``sample_ids=ids``
-            with the matrix or use ``{"X": X, "sample_ids": ids}``.
+            unique ID per row in input order. Supply ``sample_ids=ids`` with the
+            matrix or use ``{"X": X, "sample_ids": ids}``. Names that do not
+            identify each row, such as one name for two scans, give a warning,
+            and the rows keep generated IDs.
 
         chain_id: Chain identifier in the workspace store or a native project host run ID.
             Mutually exclusive with ``model``.

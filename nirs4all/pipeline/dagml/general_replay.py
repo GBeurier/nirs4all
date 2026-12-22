@@ -19,7 +19,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_inp
 from .cli_runner import data_bindings_for
 from .envelope import build_prediction_envelope
 from .errors import DagMlUnavailable, DagMlUnsupported
-from .identity import mint_identity
+from .identity import mint_replay_identity
 from .node_runner import (
     _build_result,
     _MultiBlockEstimator,
@@ -158,7 +158,7 @@ def predict_captured_artifact(
         graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, manifests).graph.to_dict()
     if named_origin is not None and (model_node != named_origin["graph_node"] or names != named_origin["target_names"]):
         raise ValueError("named Torch replay graph or targets disagree with its completed REFIT owner")
-    identity = mint_identity(spectro, sample_ids=sample_ids)
+    identity = mint_replay_identity(spectro, sample_ids)
     storage_ids = identity.observation_ids()
     if not storage_ids:
         raise ValueError("prediction input must contain at least one row")

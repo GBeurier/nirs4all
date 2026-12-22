@@ -50,6 +50,16 @@ def test_dense_host_replay_uses_explicit_ids_in_native_dag(tmp_path: Path, monke
 
             with pytest.raises(ValueError, match="sample_ids"):
                 nirs4all.predict(data={"X": held_out, "sample_ids": ids}, sample_ids=ids, engine="dag-ml", **route)
-            for rejected in (ids[:-1], [ids[0]] * len(ids), [10, *ids[1:]], ["a:b", *ids[1:]], set(ids), None):
-                with pytest.raises(ValueError, match="sample_ids"):
-                    nirs4all.predict(data={"X": held_out, "sample_ids": rejected}, engine="dag-ml", **route)
+            # SDK 1.10.0 predicted with every dictionary below.
+            groups = ["a", "a", "b", "b", "c", "c"]
+            for names, extra in ((ids, {"groups": groups}), ([10, *ids[1:]], {}), (ids, {"metadata": {"site": groups}})):
+                result = nirs4all.predict(data={"X": held_out, "sample_ids": names, **extra}, engine="dag-ml", **route)
+                assert result.sample_ids == [str(name) for name in names]
+                np.testing.assert_allclose(np.ravel(result.y_pred), expected, rtol=2e-6, atol=2e-6)
+            for unusable in (ids[:-1], [ids[0]] * len(ids), ["a:b", *ids[1:]], set(ids)):
+                with pytest.warns(UserWarning, match="keep generated IDs"):
+                    result = nirs4all.predict(data={"X": held_out, "sample_ids": unusable}, engine="dag-ml", **route)
+                assert len(set(result.sample_ids)) == len(ids)
+                np.testing.assert_allclose(np.ravel(result.y_pred), expected, rtol=2e-6, atol=2e-6)
+            unnamed = nirs4all.predict(data={"X": held_out, "sample_ids": None}, engine="dag-ml", **route)
+            np.testing.assert_allclose(np.ravel(unnamed.y_pred), expected, rtol=2e-6, atol=2e-6)

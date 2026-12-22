@@ -56,11 +56,11 @@ def test_publish_live_and_reopened_chain_predictions(tmp_path: Path, request: py
         selected = training.best
         assert selected["fold_id"] == "final"
         chain_id = selected["chain_id"]
-        before = _catalog(project)
-        with pytest.raises(ValueError, match="valid string row IDs"):
-            nirs4all.predict(model=selected, data={"X": holdout, "sample_ids": ["scan.Z", "Thé vert n° 12", "scan.A"]},
-                             save_to_workspace=True, workspace_path=project, verbose=0)
-        assert _catalog(project) == before
+        with pytest.warns(UserWarning, match="keep generated IDs"):
+            unnamed = nirs4all.predict(model=selected, data={"X": holdout, "sample_ids": ["scan.Z", "Thé vert n° 12", "scan.A"]},
+                                       save_to_workspace=True, workspace_path=project, verbose=0)
+        assert len(set(unnamed.sample_ids)) == len(ids)
+        np.testing.assert_array_equal(unnamed.y_pred.ravel(), expected)
         with patch.object(type(estimator), "fit", side_effect=AssertionError("live prediction attempted to fit")):
             live = nirs4all.predict(
                 model=selected,
