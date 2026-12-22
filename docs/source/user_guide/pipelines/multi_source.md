@@ -72,7 +72,7 @@ Rules:
   empty list for a source that needs no preparation.
 - To apply the same steps to every source, pass a list:
   `{"branch": {"by_source": True, "steps": [SNV()]}}`.
-- Always write the merge. `{"merge": "concat"}` and `{"merge_sources": "concat"}`
+- Write the merge when one model learns from all the sources. `{"merge": "concat"}` and `{"merge_sources": "concat"}`
   mean the same as `{"merge": {"sources": "concat"}}`.
 - Steps can follow the merge, for example a scaler for all the joined features.
 - One model follows the merge. Give one pipeline per model to compare models.

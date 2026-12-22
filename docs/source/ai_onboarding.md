@@ -76,7 +76,6 @@ result = nirs4all.run(
     refit=True,
     save_artifacts=True,
     workspace_path="workspace",
-    max_generation_count=10000,
 )
 ```
 
@@ -92,7 +91,6 @@ result = nirs4all.run(
 | `refit` | Refit best models on full train set after CV |
 | `save_artifacts` | Persist artifacts in the workspace |
 | `workspace_path` | Workspace root |
-| `max_generation_count` | Guardrail for large generator expansions |
 
 ### Accepted `dataset` forms
 
@@ -290,7 +288,7 @@ This creates all combinations of those stages.
 - Use `_log_range_` for regularization-like parameters.
 - Use `_zip_` when parameter pairs should stay aligned.
 - Use `_grid_` only when the full cartesian product is genuinely wanted.
-- Use `max_generation_count` to prevent accidental blowups.
+- Count the variants of a large search before the run with `count_combinations`.
 
 ---
 
@@ -548,7 +546,7 @@ Branch outputs:
 
 ```python
 summary = analyzer.branch_summary(metrics=["rmse", "r2"])
-print(summary.to_markdown())
+print(summary.to_string())
 
 analyzer.plot_branch_comparison(display_metric="rmse")
 analyzer.plot_branch_boxplot(display_metric="rmse")

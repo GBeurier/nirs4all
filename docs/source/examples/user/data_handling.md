@@ -322,7 +322,7 @@ roles.Resampler(target_wavelengths=target_wl)
 ```python
 from n4m import roles
 # Reduce to 50 evenly-spaced points
-target_wl = np.linspace(start_wl, end_wl, 50)
+target_wl = np.linspace(1000, 2500, 50)
 roles.Resampler(target_wavelengths=target_wl)
 ```
 
@@ -459,18 +459,17 @@ For maximum control over synthetic data generation:
 from nirs4all.synthesis import SyntheticDatasetBuilder
 
 # Full control over generation
-builder = SyntheticDatasetBuilder(
-    n_samples=500,
+builder = SyntheticDatasetBuilder(n_samples=500, random_state=42)
+builder.with_features(
     wavelength_range=(1000, 2500),
-    n_wavelengths=256,
     components=["water", "protein", "lipid"],
 )
 
 # Add batch effects
-builder.add_batch_effect(n_batches=3, intensity=0.1)
+builder.with_batch_effects(n_batches=3)
 
 # Add metadata
-builder.add_group_metadata(n_groups=5)
+builder.with_metadata(n_groups=5)
 
 # Generate dataset
 dataset = builder.build()
@@ -480,9 +479,11 @@ dataset = builder.build()
 
 ```python
 # Create multi-source datasets
-builder = SyntheticDatasetBuilder(n_samples=300)
-builder.add_source("NIR", wavelength_range=(1000, 2500), n_wavelengths=256)
-builder.add_source("markers", n_features=10, feature_type="numerical")
+builder = SyntheticDatasetBuilder(n_samples=300, random_state=42)
+builder.with_sources([
+    {"name": "NIR", "type": "nir", "wavelength_range": (1000, 2500)},
+    {"name": "markers", "type": "aux", "n_features": 10},
+])
 
 dataset = builder.build()
 ```
@@ -491,8 +492,8 @@ dataset = builder.build()
 
 ```python
 # Export for loader testing
-dataset.to_csv("synthetic_data/")
-# Creates: Xtrain.csv, Ytrain.csv, Xtest.csv, Ytest.csv
+SyntheticDatasetBuilder(n_samples=300, random_state=42).export("synthetic_data/")
+# Creates: Xcal.csv, Ycal.csv, Xval.csv, Yval.csv
 ```
 
 ---

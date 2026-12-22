@@ -30,7 +30,7 @@ shap_values = explainer(X_test)
 
 - Prediction (`predict()`, `score()`)
 - SHAP integration (via `predict()` callable)
-- sklearn tools that only need prediction (e.g., `cross_val_predict`, `permutation_importance`)
+- sklearn tools that only need prediction (e.g., `permutation_importance`)
 
 ```python
 # ✅ Correct workflow
@@ -39,7 +39,6 @@ pipe = NIRSPipeline.from_result(result)   # Wrap for sklearn
 pipe.predict(X_new)                        # Prediction works
 
 # ❌ NIRSPipeline does NOT train
-pipe = NIRSPipeline(steps=[...])
 pipe.fit(X, y)  # Raises NotImplementedError
 ```
 
@@ -272,10 +271,8 @@ pipe = NIRSPipeline.from_result(result)
 # 3. Use sklearn interface
 from nirs4all.data import DatasetConfigs
 dataset = DatasetConfigs("sample_data/regression")
-for config, name in dataset.configs:
-    ds = dataset.get_dataset(config, name)
-    X_test, y_test = ds.x({})[:50], ds.y[:50]
-    break
+ds = dataset.get_dataset_at(0)
+X_test, y_test = ds.x({"partition": "test"}), ds.y({"partition": "test"})
 
 y_pred = pipe.predict(X_test)
 r2 = pipe.score(X_test, y_test)
@@ -311,10 +308,7 @@ import matplotlib.pyplot as plt
 result = nirs4all.run(pipeline, dataset)
 pipe = NIRSPipeline.from_result(result)
 
-# Get data
-X = ...  # Your spectral data
-
-# SHAP analysis
+# SHAP analysis on your spectra X, one row per sample
 background = X[:100]
 explainer = shap.Explainer(pipe.predict, background)
 shap_values = explainer(X[100:150])
@@ -326,24 +320,18 @@ plt.tight_layout()
 plt.savefig("shap_summary.png")
 ```
 
-### Cross-Validation Compatibility
+### Permutation Importance
 
 ```python
 from nirs4all.sklearn import NIRSPipeline
-from sklearn.model_selection import cross_val_predict
+from sklearn.inspection import permutation_importance
 
-# Note: NIRSPipeline is for prediction only
-# For CV during training, use nirs4all.run() with ShuffleSplit
-
-# But you can use cross_val_predict for prediction validation
-# (using pre-trained model)
 pipe = NIRSPipeline.from_bundle("model.n4a")
-
-# This works because it only needs predict()
-# Note: cv=1 means no CV, just train-test split
-from sklearn.model_selection import permutation_importance
-perm_importance = permutation_importance(pipe, X_test, y_test, n_repeats=10)
+importance = permutation_importance(pipe, X_test, y_test, n_repeats=10)
 ```
+
+Tools that train the model, such as `cross_val_predict`, cannot use the wrapper.
+Cross-validate with a splitter in `nirs4all.run()`.
 
 ## Best Practices
 
@@ -379,14 +367,12 @@ import shap
 explainer = shap.KernelExplainer(pipe.predict, background)
 
 # For tree-based models (fast)
+# pipe.model_ is the last step only: give it preprocessed spectra
 explainer = shap.TreeExplainer(pipe.model_)
-
-# For linear models (fast)
-explainer = shap.LinearExplainer(pipe.model_, background)
-
-# For neural networks (gradient-based)
-explainer = shap.DeepExplainer(pipe.model_, background)
 ```
+
+`nirs4all.explain` chooses the explainer for the whole pipeline and gives values
+for the original wavelengths: see {doc}`/user_guide/visualization/shap`.
 
 ### 4. Handle High-Dimensional NIRS Data
 
@@ -397,21 +383,19 @@ explainer = shap.DeepExplainer(pipe.model_, background)
 # Sample fewer background points
 background = shap.kmeans(X_train, 50)  # Not all samples
 
-# Explain fewer test samples
-shap_values = explainer(X_test[:20], nsamples=200)
+explainer = shap.KernelExplainer(pipe.predict, background)
 
-# Or use feature groups
-from nirs4all.operators.transforms import wavelength_bins
-groups = wavelength_bins(n_features=X.shape[1], bin_size=50)
+# Explain fewer test samples
+shap_values = explainer.shap_values(X_test[:20], nsamples=200)
 ```
 
 ## Limitations
 
 1. **No Training**: `NIRSPipeline.fit()` raises `NotImplementedError`. Use `nirs4all.run()` for training.
 
-2. **Single Fold**: Default uses fold 0. For ensemble prediction across folds, use `nirs4all.predict()` with `all_predictions=True`.
+2. **One Model**: `predict` uses the final model, trained on all training rows, not an average of the fold models.
 
-3. **Preprocessing in Wrapper**: The wrapper applies preprocessing internally. SHAP values are for preprocessed features, not raw wavelengths.
+3. **Preprocessing in Wrapper**: `predict` takes raw spectra and applies the fitted preprocessing. SHAP values computed from `pipe.predict` are for the raw wavelengths. Values computed from `pipe.model_` are for preprocessed features.
 
 4. **sklearn Tools Requiring fit()**: Tools like `GridSearchCV` won't work because they call `fit()`. Use nirs4all's generator syntax for hyperparameter search instead.
 

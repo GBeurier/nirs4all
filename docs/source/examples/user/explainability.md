@@ -76,8 +76,8 @@ shap_params = {
 shap_results = nirs4all.explain(
     best,
     dataset_config,
-    shap_params=shap_params,
     plots_visible=True,
+    **shap_params,
 )
 ```
 
@@ -163,10 +163,14 @@ shap_params = {
 | Type | Models | Speed |
 |------|--------|-------|
 | `'auto'` | Auto-detect best explainer | Varies |
-| `'tree'` | Tree-based (RF, GBR) | Fast |
-| `'linear'` | Linear models (PLS, Ridge) | Fast |
+| `'linear'` | Linear models (PLS, Ridge) with linear preprocessing | Fast |
+| `'tree'` | One tree model without preprocessing | Fast |
+| `'permutation'` | Universal (any model) | Medium |
 | `'kernel'` | Universal (any model) | Slow |
 | `'deep'` | Neural networks | Medium |
+
+`explain` stops with an error when the chosen type cannot explain the whole
+pipeline, preprocessing included. `'auto'` picks one that fits.
 
 ---
 
@@ -186,10 +190,10 @@ shap_params = {
 
 ```python
 import shap
-from nirs4all.sklearn import SklearnWrapper
+from nirs4all.sklearn import NIRSPipeline
 
 # Wrap trained model
-wrapper = SklearnWrapper(prediction_entry=best)
+wrapper = NIRSPipeline.from_result(result)
 
 # Create SHAP explainer
 explainer = shap.Explainer(wrapper.predict, X_train)
@@ -292,7 +296,7 @@ for region, importance in sorted_regions:
 ### 1. Use Sufficient Samples
 
 ```python
-# More samples = more reliable SHAP values
+# More background samples = more reliable SHAP values
 shap_params = {
     'n_samples': 200,  # At least 100-200 samples
 }
@@ -312,9 +316,8 @@ Check if SHAP values make chemical sense:
 
 ```python
 # Compare SHAP patterns across different models
-for model_name in ['PLS', 'RF', 'Ridge']:
-    model_pred = result.predictions.filter(model_name=model_name).top(1)[0]
-    shap_results = nirs4all.explain(model_pred, dataset_config, shap_params)
+for final_row in result.top(3, score_scope='refit'):
+    shap_results = nirs4all.explain(final_row, dataset_config, **shap_params)
     # Compare spectral patterns
 ```
 
@@ -337,9 +340,10 @@ metadata = {
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `n_samples` | Samples to explain | 100 |
-| `explainer_type` | `'auto'`, `'tree'`, `'kernel'`, `'linear'`, `'deep'` | `'auto'` |
-| `visualizations` | List of plots: `['spectral', 'waterfall', 'beeswarm']` | All |
+| `n_samples` | Background samples, the reference of the SHAP values | 100 |
+| `sample_indices` | Rows of the data to explain | All |
+| `explainer_type` | `'auto'`, `'linear'`, `'tree'`, `'permutation'`, `'kernel'`, `'deep'` | `'auto'` |
+| `visualizations` | List of plots: `'spectral'`, `'summary'`, `'waterfall'`, `'force'`, `'beeswarm'` | `['spectral', 'summary']` |
 | `bin_size` | Features per bin (int or dict per viz) | 10 |
 | `bin_stride` | Step between bins | Same as bin_size |
 | `bin_aggregation` | `'mean'`, `'sum'`, `'mean_abs'`, `'sum_abs'` | `'mean'` |

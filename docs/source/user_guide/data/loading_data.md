@@ -37,18 +37,22 @@ data/
 
 ### From a Single File
 
-For a single file with features and targets combined:
+`DatasetConfigs` reads every column of a spectra file as a feature. Separate the
+target first when one file holds both:
 
 ```python
-# CSV with last column as target
-dataset = DatasetConfigs("data.csv")
+import pandas as pd
 
-# Explicit target column
-dataset = DatasetConfigs({
-    "train_x": "data.csv",
-    "global_params": {"target_column": "protein"}
-})
+table = pd.read_csv("data.csv")
+target = table.pop("protein")
+
+result = nirs4all.run(pipeline, (table.to_numpy(), target.to_numpy()))
 ```
+
+:::{warning}
+`DatasetConfigs("data.csv")` does not find the target in the last column. It
+loads that column as one more feature, and the dataset has no target.
+:::
 
 ### From Explicit Files
 

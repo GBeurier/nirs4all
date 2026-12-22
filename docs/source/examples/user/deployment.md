@@ -76,7 +76,7 @@ result.export("my_model.n4a")
 
 ```python
 # Predict using the exported bundle
-new_predictions = nirs4all.predict("my_model.n4a", "path/to/new_data.csv")
+new_predictions = nirs4all.predict("my_model.n4a", "path/to/new_data")
 print(f"Predictions shape: {new_predictions.shape}")
 ```
 
@@ -85,8 +85,8 @@ print(f"Predictions shape: {new_predictions.shape}")
 ```python
 import numpy as np
 
-# Create synthetic new data
-X_new = np.random.randn(10, 2151)  # Must match training feature count
+# One row per sample, with the wavelengths of the training data in the same order
+X_new = np.random.randn(10, result.best["n_features"])
 
 # Predict directly from array
 predictions = nirs4all.predict("my_model.n4a", X_new)
@@ -94,15 +94,8 @@ predictions = nirs4all.predict("my_model.n4a", X_new)
 
 ### Model Storage Location
 
-Models are saved in the workspace:
-
-```
-workspace/runs/<run_id>/
-├── model.pkl          # Trained model
-├── preprocessor.pkl   # Preprocessing pipeline
-├── metadata.json      # Configuration info
-└── ...
-```
+`run` stores the results and the fitted models in the workspace. Read them with
+`WorkspaceStore`: see {doc}`/reference/workspace`.
 
 ---
 
@@ -135,15 +128,9 @@ result.export("my_model.n4a")
 
 ### Bundle Contents
 
-A `.n4a` bundle is a compressed archive containing:
-
-| File | Description |
-|------|-------------|
-| `model.pkl` | Trained model |
-| `pipeline.pkl` | Full preprocessing pipeline |
-| `metadata.json` | Training info, metrics |
-| `requirements.txt` | Python dependencies |
-| `manifest.json` | Bundle structure info |
+A `.n4a` file holds the final model, its fitted preprocessing, the recipe and the
+versions of the packages. {doc}`/user_guide/predictions/exporting_models` lists
+the entries.
 
 ### Loading a Bundle for Prediction
 
@@ -173,70 +160,22 @@ Bundles are designed to be portable:
 
 ### What You'll Learn
 
-- Workspace structure
-- Artifact cleanup
-- Library management
-- Configuration
+- Opening the workspace of a run
+- Listing runs, pipelines and scores
+- Exporting a stored model
 
-### Workspace Structure
-
-```
-workspace/
-├── runs/              # Individual training runs
-│   ├── run_20241231_123456/
-│   │   ├── model.pkl
-│   │   ├── predictions.json
-│   │   └── charts/
-│   └── ...
-├── library/           # Curated model library
-├── exports/           # Exported bundles
-├── logs/              # Training logs
-└── examples_output/   # Example outputs
-```
-
-### Workspace Configuration
+### Reading a Workspace
 
 ```python
-from nirs4all.workspace import WorkspaceConfig
+from nirs4all.pipeline.storage import WorkspaceStore
 
-# Configure workspace location
-config = WorkspaceConfig(
-    root="./my_workspace",
-    max_runs=100,           # Keep last 100 runs
-    auto_cleanup=True       # Remove old runs
-)
+with WorkspaceStore.open_readonly("workspace") as store:
+    runs = store.list_runs(status="completed")
+    best = store.query_top_chains(n=5)
 ```
 
-### Artifact Cleanup
-
-```python
-from nirs4all.workspace import cleanup_workspace
-
-# Remove runs older than 30 days
-cleanup_workspace(
-    max_age_days=30,
-    keep_best_n=10  # Always keep top 10 models
-)
-```
-
-### Model Library
-
-Curate your best models:
-
-```python
-from nirs4all.workspace import add_to_library, list_library
-
-# Add model to library
-add_to_library(
-    model_id=best['id'],
-    name="Production_PLS_v1",
-    tags=["production", "sugar_content"]
-)
-
-# List library
-for model in list_library():
-    print(f"{model['name']}: {model['metrics']}")
-```
+{doc}`/user_guide/predictions/analyzing_results` shows the queries, and
+{doc}`/user_guide/predictions/exporting_models` the export of a stored model.
 
 ---
 
@@ -248,10 +187,9 @@ for model in list_library():
 
 ### What You'll Learn
 
-- SklearnWrapper for pipeline compatibility
-- Using with sklearn utilities
-- Cross-validation with sklearn
-- Integration with sklearn pipelines
+- `NIRSPipeline`, the prediction wrapper
+- Using it with scikit-learn metrics and inspection tools
+- Using it with SHAP
 
 ### NIRSPipeline
 
@@ -285,23 +223,16 @@ explainer = shap.Explainer(model.predict, X_train)
 shap_values = explainer(X_test)
 ```
 
-### sklearn Pipeline Integration
+### Tools of scikit-learn
+
+`NIRSPipeline` predicts and scores. It does not train: `fit` raises
+`NotImplementedError`, and it cannot be a step of a scikit-learn `Pipeline`. Put
+the preprocessing in the nirs4all pipeline. Tools that only predict accept it:
 
 ```python
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from nirs4all.sklearn import NIRSPipeline
+from sklearn.inspection import permutation_importance
 
-# Create sklearn pipeline with nirs4all model
-model = NIRSPipeline.from_bundle("my_model.n4a")
-sklearn_pipeline = Pipeline([
-    ('scaler', StandardScaler()),
-    ('model', model)
-])
-
-# Fit and predict
-sklearn_pipeline.fit(X_train, y_train)
-predictions = sklearn_pipeline.predict(X_test)
+importance = permutation_importance(model, X_test, y_test, n_repeats=10)
 ```
 
 ---
@@ -316,8 +247,8 @@ import nirs4all
 # Load and predict with the exported bundle
 preds = nirs4all.predict("my_model.n4a", test_dataset)
 
-# Verify against training results
-assert np.allclose(preds[:5], reference_preds[:5])
+# Verify against predictions that you saved after training
+assert np.allclose(preds.values[:5], reference_preds[:5])
 ```
 
 ### 2. Document Model Requirements
@@ -347,7 +278,7 @@ result.export("sugar_model_v2.1.0.n4a")
 import logging
 
 logger = logging.getLogger("nirs4all.predictions")
-logger.info(f"Prediction batch: n={len(X_new)}, mean={preds.mean():.2f}")
+logger.info(f"Prediction batch: n={len(X_new)}, mean={preds.values.mean():.2f}")
 ```
 
 ---
