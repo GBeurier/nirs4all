@@ -174,6 +174,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{"chain_id": ..., "workspace_path": ...}` for a retained model.
 - A cross-validation fold row is refused as a prediction source. SDK 1.10.0
   silently answered with the final model. Select the `final` row instead.
+- The `n4a.py` script export format is removed. `export` refuses other formats
+  with a message that names `.n4a`.
+- Runs without a splitter now report `n_features`.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
   removed store methods and their replacements.
 
