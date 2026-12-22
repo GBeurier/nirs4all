@@ -77,7 +77,7 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
       cat("PASS Core workspace record retains its imported run reference\n")
     }
 
-    append("fourth", profile)
+    newest <- append("fourth", profile)
     stale_record <- try(nirs4all_workspace_record(workspace, profile, record_id), silent = TRUE)
     stale_page <- try(nirs4all_workspace_records(workspace, profile), silent = TRUE)
     stopifnot(inherits(stale_record, "try-error"), grepl("revision_conflict", stale_record),
@@ -87,6 +87,9 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
     closed_page <- try(nirs4all_workspace_records(workspace, profile), silent = TRUE)
     stopifnot(inherits(closed_record, "try-error"), grepl("closed or invalid", closed_record),
               inherits(closed_page, "try-error"), grepl("closed or invalid", closed_page))
+    writeBin(charToRaw("damaged"), file.path(root, "objects", newest$result$sha256))
+    corrupt <- try(nirs4all_open_workspace(root), silent = TRUE)
+    stopifnot(inherits(corrupt, "try-error"), grepl("object_integrity", corrupt))
     cat("PASS Core workspace verified record lookup and pagination\n")
   })
 }

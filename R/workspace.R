@@ -22,7 +22,8 @@
 nirs4all_open_workspace <- function(directory,
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
   directory <- normalizePath(directory, winslash = "/", mustWork = TRUE)
-  catalog <- nirs4all_native_workspace(directory, "list", read_only = TRUE, cli = cli)
+  catalog <- nirs4all_native_workspace(directory, "list", list(verify_objects = TRUE),
+                                       read_only = TRUE, cli = cli)
   object <- new.env(parent = emptyenv())
   object$path <- directory
   object$cli <- cli
@@ -31,7 +32,6 @@ nirs4all_open_workspace <- function(directory,
   object$closed <- FALSE
   object$sessions <- list()
   class(object) <- "nirs4all_workspace"
-  .nirs4all_workspace_read(object, "verify_objects")
   object
 }
 
