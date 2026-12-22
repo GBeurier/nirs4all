@@ -24,40 +24,46 @@ def test_affine_explanation_does_not_certify_arbitrary_wrappers_or_clipping():
     assert not _is_affine_predictor(Pipeline([("scale", MinMaxScaler(clip=True)), ("model", Ridge())]))
 
 
-def test_explicit_linear_shap_preserves_scaled_pls_target_units(monkeypatch):
-    from sklearn.cross_decomposition import PLSRegression
+def _capture_archive(tmp_path, steps, X, y):
+    from nirs4all import run
 
-    from nirs4all.api import general_explain
-    from nirs4all.api.result import _DagmlExportedModel
+    with run(steps, (X, y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        return result.export(tmp_path / "captured.n4a")
+
+
+def _forbid_explain_fit(monkeypatch, estimator_type):
+    def forbidden(*args, **kwargs):
+        pytest.fail("predictor retrained")
+
+    monkeypatch.setattr(Pipeline, "fit", forbidden)
+    monkeypatch.setattr(estimator_type, "fit", forbidden)
+    forbid_pipeline_runner(monkeypatch)
+
+
+def test_explicit_linear_shap_preserves_scaled_pls_target_units(tmp_path, monkeypatch):
+    from sklearn.cross_decomposition import PLSRegression
 
     X = np.random.default_rng(12).normal(size=(24, 64)) + 50
     y = 100 + X[:, 0] - X[:, 3]
-    target = StandardScaler().fit(y[:, None])
-    pipeline = Pipeline([("scale", StandardScaler()), ("model", PLSRegression(n_components=3))]).fit(X, target.transform(y[:, None]))
-    predictor = _DagmlExportedModel(pipeline, target)
-    monkeypatch.setattr(general_explain, "_load_captured_source", lambda *args: {
-        "artifact": {"estimator": predictor}, "model_name": "PLS", "manifest": {},
-    })
-    explanation = explain("captured.n4a", X, sample_indices=[1, 8], explainer_type="linear", visualizations=[], plots_visible=False, verbose=0)
+    archive = _capture_archive(tmp_path, [StandardScaler(), {"y_processing": StandardScaler()}, PLSRegression(n_components=3)], X, y)
+    predictor = load_general_archive(archive)["artifact"]["estimator"]
+    assert predictor.y_transform is not None
+    _forbid_explain_fit(monkeypatch, PLSRegression)
+    explanation = explain(archive, X, sample_indices=[1, 8], explainer_type="linear", visualizations=[], plots_visible=False, verbose=0)
     assert explanation.explainer_type == "LinearExplainer"
     np.testing.assert_allclose(explanation.values.sum(axis=1) + explanation.base_value, predictor.predict(X[[1, 8]]).reshape(-1), atol=1e-7)
 
 
-def test_explicit_tree_shap_reuses_unchanged_forest_predictor(monkeypatch):
+def test_explicit_tree_shap_reuses_unchanged_forest_predictor(tmp_path, monkeypatch):
     import shap
     from sklearn.ensemble import RandomForestRegressor
 
-    from nirs4all.api import general_explain
-    from nirs4all.api.result import _DagmlExportedModel
-
     X = np.random.default_rng(63).normal(size=(20, 8))
-    pipeline = Pipeline([("model", RandomForestRegressor(n_estimators=3, max_depth=3, random_state=42))]).fit(X, X[:, 0] ** 2 - X[:, 2])
-    predictor = _DagmlExportedModel(pipeline, None)
-    monkeypatch.setattr(general_explain, "_load_captured_source", lambda *args: {
-        "artifact": {"estimator": predictor}, "model_name": "Forest", "manifest": {},
-    })
+    archive = _capture_archive(tmp_path, [RandomForestRegressor(n_estimators=3, max_depth=3, random_state=42)], X, X[:, 0] ** 2 - X[:, 2])
+    predictor = load_general_archive(archive)["artifact"]["estimator"]
+    _forbid_explain_fit(monkeypatch, RandomForestRegressor)
     monkeypatch.setattr(shap, "KernelExplainer", lambda *args, **kwargs: pytest.fail("tree must not become kernel"))
-    explanation = explain("captured.n4a", X[:3], explainer_type="tree", visualizations=[], plots_visible=False, verbose=0)
+    explanation = explain(archive, X[:3], explainer_type="tree", visualizations=[], plots_visible=False, verbose=0)
     assert explanation.explainer_type == "TreeExplainer"
     assert explanation.explanation["settings"]["baseline"] == "tree_path_dependent"
     assert "n_background" not in explanation.explanation["settings"]
@@ -65,21 +71,16 @@ def test_explicit_tree_shap_reuses_unchanged_forest_predictor(monkeypatch):
 
 
 @pytest.mark.parametrize("nonlinear", [False, True])
-def test_auto_shap_on_spectral_axis_avoids_kernel_regression_and_keeps_additivity(monkeypatch, nonlinear):
+def test_auto_shap_on_spectral_axis_avoids_kernel_regression_and_keeps_additivity(tmp_path, monkeypatch, nonlinear):
     import shap
-
-    from nirs4all.api import general_explain
-
-    X = np.random.default_rng(32).normal(size=(12, 128))
     from sklearn.preprocessing import Normalizer
 
-    predictor = Pipeline([("scale", Normalizer() if nonlinear else StandardScaler()), ("model", Ridge())]).fit(X, X[:, 0] - 2 * X[:, 7])
-    monkeypatch.setattr(general_explain, "_load_captured_source", lambda *args: {
-        "artifact": {"estimator": predictor}, "model_name": "Ridge", "manifest": {},
-    })
+    X = np.random.default_rng(32).normal(size=(12, 128))
+    archive = _capture_archive(tmp_path, [Normalizer() if nonlinear else StandardScaler(), Ridge()], X, X[:, 0] - 2 * X[:, 7])
+    predictor = load_general_archive(archive)["artifact"]["estimator"]
+    _forbid_explain_fit(monkeypatch, Ridge)
     monkeypatch.setattr(shap, "KernelExplainer", lambda *args, **kwargs: pytest.fail("unbounded kernel regression"))
-    monkeypatch.setattr(Pipeline, "fit", lambda *args, **kwargs: pytest.fail("predictor retrained"))
-    explained = explain("captured.n4a", X, n_samples=4, sample_indices=[2, 8], visualizations=[], verbose=0, plots_visible=False)
+    explained = explain(archive, X, n_samples=4, sample_indices=[2, 8], visualizations=[], verbose=0, plots_visible=False)
     assert explained.explainer_type == ("PermutationExplainer" if nonlinear else "LinearExplainer")
     np.testing.assert_allclose(explained.values.sum(axis=1) + explained.base_value, predictor.predict(X[[2, 8]]), atol=1e-5)
 
@@ -122,7 +123,10 @@ def test_captured_shap_additivity_and_no_predictor_fit(kind, tmp_path, monkeypat
 
 
 def test_general_explain_best_dict_reopens_workspace_without_training(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
     import nirs4all
+    from nirs4all.pipeline.dagml import general_archive
 
     X = np.random.default_rng(28).normal(size=(24, 3)).astype(np.float32)
     result = nirs4all.run(
@@ -132,14 +136,23 @@ def test_general_explain_best_dict_reopens_workspace_without_training(tmp_path, 
     selected = result.best
     expected = nirs4all.predict(selected, X[:3]).y_pred
     result.close()
-    monkeypatch.setattr(Pipeline, "fit", lambda *args, **kwargs: pytest.fail("predictor retrained"))
+    _forbid_explain_fit(monkeypatch, Ridge)
     output = tmp_path / "explanation"
-    explanation = explain(selected, X[:3], verbose=0, plots_visible=False, n_samples=3, visualizations=[], output_dir=output)
+    with patch.object(general_archive, "load_host_joblib", wraps=general_archive.load_host_joblib) as hydrate:
+        with pytest.raises(ValueError, match="Reopening a Python workspace REFIT requires trust_host_state=True"):
+            explain(selected, X[:3], verbose=0, plots_visible=False, n_samples=3, visualizations=[], output_dir=output)
+        hydrate.assert_not_called()
+        explanation = explain(selected, X[:3], trust_host_state=True, verbose=0, plots_visible=False,
+                              n_samples=3, visualizations=[], output_dir=output)
+        hydrate.assert_called_once()
     np.testing.assert_allclose(explanation.values.sum(axis=1) + explanation.base_value, expected, rtol=1e-5, atol=1e-5)
     provenance = json.loads((output / "provenance.json").read_text())
     assert provenance["source_type"] == "workspace"
     assert provenance["artifact_scope"] == "full_training_refit"
     assert "archive_fingerprint" not in provenance
+    assert provenance["chain_id"] == selected["chain_id"]
+    assert provenance["artifact_integrity_verified"] is True
+    assert provenance["training_performed"] is False
 
 
 def test_general_explain_preflight_selects_callable_builtin(monkeypatch):
