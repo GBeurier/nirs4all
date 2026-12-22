@@ -380,8 +380,8 @@ def test_by_source_operator_generator_matches_per_source_oracle(generate_second_
     assert all(set(branches) == {"source_0", "source_1"} for branches in averages.values())
     assert sorted(branches["source_0"] for branches in averages.values()) == pytest.approx(sorted(expected_source_0 * len(expected_source_1)), abs=1e-9)
     assert sorted(branches["source_1"] for branches in averages.values()) == pytest.approx(sorted(expected_source_1 * 2), abs=1e-9)
-    # Independent outputs retain their own metrics. SELECT is explicitly bound
-    # to the first source; it does not introduce a two-output fusion score.
+    # The native decision ranks on the first source. The refitted variant combines
+    # the best choice of each source, whatever its rank among the ties.
     outcome = native._dagml_training_outcome
     assert outcome["selection_output_id"] == "output:source_0"
     decision = next(iter(outcome["execution_bundle"]["selections"].values()))
@@ -403,8 +403,9 @@ def test_by_source_operator_generator_matches_per_source_oracle(generate_second_
         if row["fold_id"] == "final"
     }
     assert len(final_variants) == 1
-    assert final_variants.pop() == decision["selected_candidate_id"] == ranked[0]
-    assert averages[ranked[0]]["source_0"] == decision["selected_score"]
+    kept = averages[decision["selected_candidate_id"]]
+    assert final_variants.pop() == decision["selected_candidate_id"]
+    assert kept == pytest.approx({"source_0": min(expected_source_0), "source_1": min(expected_source_1)}, abs=1e-9)
     assert native.cv_best_score == pytest.approx(min(min(branches.values()) for branches in averages.values()), abs=1e-9)
 
 

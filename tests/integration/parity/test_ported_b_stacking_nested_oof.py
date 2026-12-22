@@ -283,10 +283,9 @@ def _nested_folds(fitted_rows: set[frozenset[int]], fit: np.ndarray, y: np.ndarr
 @pytest.mark.parametrize("n_classes", [2, 3])
 @pytest.mark.parametrize("use_proba", [False, True], ids=["labels", "probabilities"])
 def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, monkeypatch, observed_fits, n_classes: int, use_proba: bool) -> None:
-    """Labels or one selected probability column per source feed two nested levels.
+    """Labels or probabilities of every source feed two nested levels.
 
-    ``use_proba`` forwards the class-1 column of a binary source and the first class of a
-    multiclass source, as the published 1.10.0 package does for three classes.
+    ``use_proba`` forwards the class-1 column of a binary source and every class of a multiclass source.
     """
     _transport("in_process", monkeypatch)
     x, y = _classes(n_classes)
@@ -309,13 +308,16 @@ def test_named_classifier_chain_matches_nested_oof_oracle(tmp_path, monkeypatch,
     def column(name: str, fit: np.ndarray, query: np.ndarray, refit_folds: Folds | None) -> np.ndarray:
         model, features = fitted(name, fit, refit_folds)
         values = features(query)
-        return np.asarray(model.predict_proba(values)[:, 1 if n_classes == 2 else 0] if use_proba else model.predict(values))
+        if not use_proba:
+            return np.asarray(model.predict(values)).reshape(len(query), 1)
+        probabilities = np.asarray(model.predict_proba(values))
+        return probabilities[:, 1:] if n_classes == 2 else probabilities
 
     def fitted(name: str, fit: np.ndarray, refit_folds: Folds | None) -> tuple[Any, Callable[[np.ndarray], np.ndarray]]:
         model, sources = nodes[name]
         if sources is None:
             return _fit(model, x[fit], y[fit]), lambda query: x[query]
-        oof = np.full((len(y), len(sources)), np.nan)
+        oof = np.full((len(y), len(sources) * (n_classes if use_proba and n_classes > 2 else 1)), np.nan)
         for train, held_out in refit_folds or _nested_folds(fitted_rows, fit, y):
             oof[held_out] = np.column_stack([column(source, train, held_out, None) for source in sources])
         return _fit(model, oof[fit], y[fit]), lambda query: np.column_stack([column(source, fit, query, refit_folds) for source in sources])

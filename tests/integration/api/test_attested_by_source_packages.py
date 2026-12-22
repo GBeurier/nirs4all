@@ -122,8 +122,14 @@ def test_real_by_source_training_retains_native_packages_and_ranked_replay(tmp_p
             if mode != "static":
                 _assert_generator_package_influence(item)
             decision = next(iter(item["outcome"]["execution_bundle"]["selections"].values()))
-            assert decision.get("requested_rank", 1) == rank
-            assert decision["selected_candidate_id"] == decision["ranked_candidates"][rank - 1]["candidate_id"]
+            assert decision["selected_candidate_id"] == decision["ranked_candidates"][decision.get("requested_rank", 1) - 1]["candidate_id"]
+            # Each source keeps the choice with this rank in the scores of its own model.
+            for source in ("sensor0", "sensor1"):
+                scores = {row["result_metadata"]["dagml_projection"]["variant_id"]: row["val_score"]
+                          for row in result.predictions.filter_predictions(partition="val", fold_id="avg", load_arrays=False)
+                          if row["branch_name"] == source}
+                own = sorted(set(scores.values()), reverse=kind != "regression")
+                assert scores[decision["selected_candidate_id"]] == own[min(rank, len(own)) - 1]
             assert {output["binding_id"] for output in item["package"]["output_bindings"]} == expected_outputs
             assert all(output["prediction_kind"] == ("regression_point" if kind == "regression" else "class_label")
                        for output in item["package"]["output_bindings"])

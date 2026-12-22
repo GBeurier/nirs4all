@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import balanced_accuracy_score
+from sklearn.metrics import accuracy_score, balanced_accuracy_score
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 
 from nirs4all.data.config import DatasetConfigs
@@ -303,14 +303,14 @@ def test_named_classifier_meta_probability_chain_replays_selected_class(tmp_path
         ]
         groups = first_stage["reduction_groups"]
         assert all(group["proba"] and len(group["members"]) == 1 for group in groups)
-        class_column = 1 if n_classes == 2 else 0
+        class_columns = slice(1, 2) if n_classes == 2 else slice(None)
         first_features = np.column_stack([
-            base_probabilities[group["members"][0]][:, class_column:class_column + 1]
+            base_probabilities[group["members"][0]][:, class_columns]
             for group in groups
         ])
-        first_probability = np.asarray(by_id[first_stage["meta_artifact_id"]]["estimator"].predict_proba(first_features))[:, class_column:class_column + 1]
+        first_probability = np.asarray(by_id[first_stage["meta_artifact_id"]]["estimator"].predict_proba(first_features))[:, class_columns]
         second_estimator = by_id[second_stage["meta_artifact_id"]]["estimator"]
-        assert second_estimator.n_features_in_ == 1
+        assert second_estimator.n_features_in_ == (1 if n_classes == 2 else n_classes)
         expected = np.asarray(second_estimator.predict(first_probability)).reshape(-1)
         archive = native.export(tmp_path / "probability_chain.n4a")
         replay = np.asarray(nirs4all.predict(archive, features[:7]).y_pred).reshape(-1)
@@ -489,10 +489,6 @@ def test_multiclass_named_probability_fold_aggregation_scores_and_replays(tmp_pa
         score_set = persisted["score_set"]["reports"]
         first_oof = next(report for report in score_set if report["producer_node"] == "merge:stack"
                          and report["partition"] == "validation" and report["fold_id"] == "avg")
-        # The meta learner consumes the legacy-selected class probability from
-        # each base model. Native scoring still evaluates its class labels.
-        assert first_oof["metrics"]["accuracy"] == pytest.approx(29 / 72)
-        assert first_oof["metrics"]["balanced_accuracy"] == pytest.approx(29 / 72)
         if mechanism == "pyo3":
             distributions = [
                 block for result in native._dagml_node_results
@@ -511,12 +507,20 @@ def test_multiclass_named_probability_fold_aggregation_scores_and_replays(tmp_pa
         bases = [by_id[producer["artifact_id"]] for producer in first_stage["base_producers"]]
         first_meta = by_id[first_stage["meta_artifact_id"]]
         second_meta = by_id[second_stage["meta_artifact_id"]]
+        # The score of the first stack: each row predicted by the models of the fold that left it out.
+        held_out = np.full(len(y_train), -1)
+        for fold, (_, rows) in enumerate(pipeline[0].split(x_train, y_train)):
+            probabilities = [base["fold_estimators"][f"fold{fold}"].predict_proba(x_train[rows]) for base in bases]
+            features = np.column_stack([probabilities[group["members"][0]] for group in first_stage["reduction_groups"]])
+            held_out[rows] = first_meta["fold_estimators"][f"fold{fold}"].predict(features)
+        assert first_oof["metrics"]["accuracy"] == pytest.approx(accuracy_score(y_train, held_out))
+        assert first_oof["metrics"]["balanced_accuracy"] == pytest.approx(balanced_accuracy_score(y_train, held_out))
         fold_probabilities = {}
         for fold, meta in first_meta["fold_estimators"].items():
             base_probabilities = [np.asarray(base["fold_estimators"][fold].predict_proba(x_test)) for base in bases]
-            features = np.column_stack([base_probabilities[group["members"][0]][:, :1]
+            features = np.column_stack([base_probabilities[group["members"][0]]
                                         for group in first_stage["reduction_groups"]])
-            fold_probabilities[fold] = np.asarray(meta.predict_proba(features))[:, :1]
+            fold_probabilities[fold] = np.asarray(meta.predict_proba(features))
         selection = first_meta["fold_selection"]
         if test_aggregation == FoldAggregation.BEST_FOLD:
             first_test = fold_probabilities[selection["selected_fold"]]
