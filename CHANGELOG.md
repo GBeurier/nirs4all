@@ -279,6 +279,12 @@ SDK 1.10.0 refused these recipes before the first fit.
 
 ### Calibration and prediction
 
+- **Recheck conformal intervals calibrated on a dataset with integer or text
+  targets.** `nirs4all.calibrate` measured the errors against label numbers
+  0, 1, 2... In a test, the half width was 24.7 instead of 1.13. It now reads
+  the measured values. Calibration data given as arrays were right. An archive
+  that SDK 1.10.0 trained on such targets predicts label numbers: train it
+  again before you calibrate it.
 - **Test rows come back in the order of your test data.** SDK 1.10.0 sorted
   them by the text of their number, so row 100 came before row 99. If you
   compared `y_pred` with your own `y`, the accuracy or error you computed was

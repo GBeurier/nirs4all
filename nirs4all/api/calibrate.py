@@ -33,6 +33,7 @@ from nirs4all.pipeline.dagml.conformal_store import (
     load_conformal_result_store,
     save_conformal_result_store,
 )
+from nirs4all.pipeline.dagml.target_capture import with_measured_targets
 from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mapping
 
 if TYPE_CHECKING:
@@ -659,7 +660,8 @@ def _extract_dataset_backed_calibration_data(
     if not isinstance(include_augmented, bool):
         raise ValueError("Dataset-backed calibration_data.include_augmented must be a boolean")
 
-    y_true = spectro.y(selector_dict, include_augmented=include_augmented)
+    # The intervals are residuals of a regression: read integers and text as measured, not as label numbers.
+    y_true = with_measured_targets(spectro).y(selector_dict, include_augmented=include_augmented)
     y_array = np.asarray(y_true)
     if y_array.ndim == 2 and y_array.shape[1] == 1:
         y_true = y_array[:, 0]

@@ -307,13 +307,14 @@ def validate_classification_target_domains(pipeline: list[Any], *, refit: bool =
         )
 
 
-def with_measured_targets(spectro: Any, pipeline: Any) -> Any:
+def with_measured_targets(spectro: Any, pipeline: Any = None) -> Any:
     """Give the measured values to a regressor or a target binning, never label codes.
 
     A dataset reads integer targets and text as class labels and numbers them
     0, 1, 2... The recipe decides: a regression on moisture 28, 29, 31 learns
     these values, and so does a regression on "28.5", "29.1". A text cell that
     is no number is a missing target. Text without any number stays a label.
+    Without a ``pipeline``, the caller declares a regression.
     Returns another dataset when the targets change, and ``spectro`` otherwise.
     """
     from nirs4all.core.task_detection import detect_task_type
@@ -321,7 +322,7 @@ def with_measured_targets(spectro: Any, pipeline: Any) -> Any:
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    if not isinstance(spectro, SpectroDataset) or not isinstance(pipeline, list) or spectro._targets.num_samples == 0:
+    if not isinstance(spectro, SpectroDataset) or not isinstance(pipeline, list | None) or spectro._targets.num_samples == 0:
         return spectro
     raw, numeric = (spectro._targets._data[name] for name in ("raw", "numeric"))
     fallback = "classification"
@@ -336,8 +337,8 @@ def with_measured_targets(spectro: Any, pipeline: Any) -> Any:
         return spectro
     if np.array_equal(values.astype(numeric.dtype), numeric, equal_nan=True):
         return spectro
-    binned = any(_contains_target_binning(step["y_processing"]) for step in _executable_steps(pipeline) if "y_processing" in step)
-    if not binned and (spectro._targets.task_type_forced or pipeline_task_type(pipeline, fallback) != "regression"):
+    binned = any(_contains_target_binning(step["y_processing"]) for step in _executable_steps(pipeline or []) if "y_processing" in step)
+    if not binned and (spectro._targets.task_type_forced or pipeline is not None and pipeline_task_type(pipeline, fallback) != "regression"):
         return spectro
     measured = copy.deepcopy(spectro)
     if isinstance(measured, MultimodalSpectroDataset):
