@@ -75,6 +75,7 @@ tests/integration/api/test_incomplete_source_stacking_execution.py::test_real_gr
 tests/integration/api/test_incomplete_source_stacking_execution.py::test_whole_stack_hpo_and_hidden_values_preserve_real_evidence
 tests/integration/api/test_incomplete_source_stacking_upstream.py
 tests/integration/api/test_integer_regression.py
+tests/integration/api/test_legacy_artifact_identity.py::test_existing_artifact_identity_refuses_changed_content
 tests/integration/api/test_managed_process.py
 tests/integration/api/test_methods_classifier_native_workspace.py
 tests/integration/api/test_methods_mixed_metadata.py
