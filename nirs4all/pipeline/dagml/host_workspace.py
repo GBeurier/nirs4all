@@ -16,6 +16,7 @@ from weakref import WeakValueDictionary
 
 from nirs4all.api.result import PredictResult, RunResult
 
+from .workspace_inputs import attach_inputs
 from .workspace_record import PROFILE, run_companion
 
 _CODEC = "nirs4all-sdk-host-n4a.v1"
@@ -934,7 +935,7 @@ def _entry_identity(experiment: Path, refit: dict[str, Any] | None = None) -> di
     return {"sha256": hashlib.sha256(raw).hexdigest(), "winner_variant_id": json.loads(raw)["winner_variant_id"], "host_refit": refit}
 
 
-def publish_report(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any]) -> None:
+def publish_report(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any], *, inputs: bytes | None = None) -> None:
     """Keep the original score and prediction evidence without serializing Python state."""
     from nirs4all_core import native_workspace
 
@@ -951,6 +952,8 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
                                                 class_vocabulary=header.get("class_vocabulary"))
             entry = _entry_identity(experiment)
             fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
+            if inputs is not None:
+                attach_inputs(fields, Path(directory), inputs)
             check_cancellation()
             receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
                                        **({"expected_revision": measured["revision"]} if "parent_reference" in measured else {}),
@@ -962,7 +965,7 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
     _attach_receipt(result, path, run_id, receipt, entry, chains)
 
 
-def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any]) -> None:
+def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any], *, inputs: bytes | None = None) -> None:
     """Commit a complete result only if the project and runtime still match."""
     from nirs4all_core import native_workspace
 
@@ -1009,6 +1012,8 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             if providers:
                 header["provenance"]["python_providers"] = providers
             fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
+            if inputs is not None:
+                attach_inputs(fields, root, inputs)
             if not named and not ranked:
                 _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
             archive.rename(experiment / "host_state")

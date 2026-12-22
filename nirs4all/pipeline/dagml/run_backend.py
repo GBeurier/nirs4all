@@ -384,6 +384,9 @@ def run_via_dagml(
     if report_naming not in {"nirs", "ml", "auto"}:
         raise ValueError("report_naming must be 'nirs', 'ml', or 'auto'")
     effective_runner_kwargs = dict(runner_kwargs or {})
+    retain_inputs = effective_runner_kwargs.pop("retain_inputs", False)
+    if not isinstance(retain_inputs, bool):
+        raise TypeError("retain_inputs must be a bool")
     from .resources import (
         bind_execution_resources,
         normalize_execution_resources,
@@ -452,6 +455,8 @@ def run_via_dagml(
     from .methods_multimodal import methods_model_in_pipeline
 
     methods_model = methods_model_in_pipeline(pipeline)
+    if retain_inputs and methods_model is not None:
+        raise ValueError("retain_inputs requires a Python host workspace run")
     if (methods_model is not None
             and (results_path is not None or session is not None or venv_python is not None)):
         raise ValueError("Methods multimodal uses public result.export('.n4a') in the current native Python runtime; results_path, session and venv_python are unsupported")
@@ -464,7 +469,7 @@ def run_via_dagml(
     # caller disables post-CV refitting.
     cv_only = quota == 0 and isinstance(pipeline, list) and any(_is_split_step(step) for step in pipeline)
     retain_state = bool(save_artifacts) and not (methods_model is None and cv_only)
-    if save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
+    if retain_inputs or save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
         from nirs4all.workspace import get_active_workspace
 
         from .native_workspace_projection import prepare_native_workspace
@@ -492,6 +497,16 @@ def run_via_dagml(
             and generated_view_store is None):
         raise ValueError("generated data provider lost its live view store before training")
     spectro = _materialize_dataset(dataset)
+    inputs = None
+    if retain_inputs:
+        from .workspace_inputs import capture_inputs
+
+        if generated_view_store is not None or any(
+            _is_augmentation_step(step) or isinstance(step, dict) and {"rep_to_sources", "rep_to_pp"} & set(step)
+            for step in pipeline
+        ):
+            raise ValueError("retain_inputs does not support generated, augmented or reshaped rows")
+        inputs = capture_inputs(spectro)
     if native_inventory is not None and methods_model is None and generated_view_store is not None:
         raise ValueError("Generated views require a workspace generation manifest and controller")
     from nirs4all.pipeline.dagml_bridge import named_model_input_spec
@@ -566,7 +581,10 @@ def run_via_dagml(
         if transport_prepared:
             # A path reload would lose the held-out partitions: serialize them.
             with isolate_target_missing(spectro, target_missing):
-                dataset_arg, host_pickle = _dataset_inputs(dataset if target_missing is None else None, spectro, base_dir / "host")
+                # Retention binds the materialized input. A mutable path
+                # must not be re-read independently in a worker process.
+                source = dataset if target_missing is None and not retain_inputs else None
+                dataset_arg, host_pickle = _dataset_inputs(source, spectro, base_dir / "host")
         else:
             dataset_arg, host_pickle = _reloadable_path(dataset) or str(base_dir / "host" / "host_dataset.pkl"), None
     finally:
@@ -703,7 +721,7 @@ def run_via_dagml(
                 header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                       parent_run_id=parent_run_id, random_state=random_state, started_at=started_at,
                                       tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
-                publisher(workspace_path, native_inventory, result, header)
+                publisher(workspace_path, native_inventory, result, header, inputs=inputs)
                 if parent_run_id is not None:
                     for metadata in result.per_dataset.values():
                         metadata.update(native_run_id=metadata["run_id"], run_id=parent_run_id)

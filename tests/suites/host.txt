@@ -115,6 +115,7 @@ tests/integration/api/test_workspace_chain_publish.py
 tests/integration/api/test_workspace_chain_recipe_snapshot.py
 tests/integration/api/test_workspace_chain_replay.py
 tests/integration/api/test_workspace_chain_retrain.py
+tests/integration/api/test_workspace_input_retention.py
 tests/integration/api/test_workspace_inspector_views.py
 tests/integration/api/test_workspace_live_refit.py
 tests/integration/api/test_workspace_measured_autogluon.py
