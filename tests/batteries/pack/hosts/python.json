@@ -1,0 +1,161 @@
+{
+  "schema": "nirs4all.node-battery-host.v0",
+  "host": "python",
+  "augmentation_scope": "once, before the folds",
+  "refusals": {
+    "augmentation.mixup.local_mixup#augmenter": {
+      "stage": "pipeline",
+      "message": "Controller mixup is unsupported: joint X/y mixing and multiple-parent sample identities are required",
+      "kind": "scope",
+      "reason": "The SDK states that it does not mix targets and parent identities."
+    },
+    "augmentation.mixup.mixup#augmenter": {
+      "stage": "pipeline",
+      "message": "Controller mixup is unsupported: joint X/y mixing and multiple-parent sample identities are required",
+      "kind": "scope",
+      "reason": "The SDK states that it does not mix targets and parent identities."
+    },
+    "models.heads.pls_cox#regressor": {
+      "stage": "pipeline",
+      "message": "predicted 1 targets for 2 target names",
+      "kind": "defect",
+      "reason": "A survival response has two columns (time, event) and one risk output; the pipeline requires one output per target column."
+    },
+    "models.local.lw_pls#regressor": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.local.lw_pls#regressor.multitarget": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.pls.kernel#regressor": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.pls.kernel#regressor.multitarget": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.pls.kernel_rosipal_trejo#regressor": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.pls.kernel_rosipal_trejo#regressor.multitarget": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.pls.kopls#regressor": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.pls.kopls#regressor.multitarget": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.specialized.gpr_pls#regressor": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "defect",
+      "reason": "The state keeps training rows. The refusal asks for a flag that no SDK argument can set, so the node cannot run at all."
+    },
+    "models.specialized.gpr_pls#regressor.multitarget": {
+      "stage": "pipeline",
+      "message": "retains training rows in its fitted state; set `unsafe_flags: [\"allow_training_rows_in_artifact\"]` to allow it",
+      "kind": "scope",
+      "reason": "The retained-rows refusal comes before the Methods single-target refusal."
+    },
+    "models.transfer.di_pls#regressor": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "models.transfer.ds#transform": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "models.transfer.pds#transform": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "preprocessing.baselines.saps#transform": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "preprocessing.scatter.local_centering#transform": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "preprocessing.transfer.direct_standardization#transform": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "preprocessing.transfer.piecewise_direct_standardization#transform": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "preprocessing.transfer.robust_direct_standardization#transform": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller",
+      "kind": "defect",
+      "reason": "The documented `fit_inputs: {target_source: 1}` with two aligned sources is not lowered by the DAG-ML engine."
+    },
+    "models.multiblock.on_pls#multi_source.transform@sources": {
+      "stage": "pipeline",
+      "message": "output representation `feature_block_set` is not accepted by controller `controller:n4m.transformer`",
+      "kind": "defect",
+      "reason": "A block transformer does not accept dataset sources. One table with declared `blocks` works."
+    },
+    "models.neural.multibranch_regressor#multi_source@sources": {
+      "stage": "pipeline",
+      "message": "n4m.roles.MultibranchRegressor requires a Core Methods controller",
+      "kind": "defect",
+      "reason": "Only nodes with required `blocks` accept dataset sources. One table with declared `blocks` works."
+    },
+    "models.ensembles.componentwise_boosting#regressor.multitarget": {
+      "stage": "pipeline",
+      "message": "libn4m ShapeMismatch (3)",
+      "kind": "scope",
+      "reason": "Methods refuses three targets without a detail text."
+    }
+  },
+  "defects": {
+    "augmentation.splines.spline_y_perturbations#augmenter": "The amplitude uses the range of all given rows, and the SDK augments before the folds: validation rows change the fold fit."
+  },
+  "tolerances": {
+    "role:augmenter": {
+      "rtol": 0,
+      "atol": 1e-12,
+      "reason": "The row order of an augmented fit is not a public contract, and the sums of the downstream ridge depend on it in the last bits (observed: 2e-14)."
+    }
+  }
+}

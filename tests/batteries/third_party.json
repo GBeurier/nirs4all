@@ -1,0 +1,576 @@
+{
+ "scikit-learn": {
+  "transformer": {
+   "nodes": {
+    "CCA": {
+     "parameters": {
+      "n_components": 1
+     }
+    },
+    "PLSCanonical": {
+     "parameters": {
+      "n_components": 1
+     }
+    },
+    "PLSSVD": {
+     "parameters": {
+      "n_components": 1
+     }
+    },
+    "ColumnTransformer": {
+     "parameters": {
+      "transformers": [
+       [
+        "first",
+        {
+         "class": "sklearn.preprocessing.StandardScaler"
+        },
+        [
+         0,
+         1,
+         2,
+         3
+        ]
+       ],
+       [
+        "last",
+        {
+         "class": "sklearn.preprocessing.MinMaxScaler"
+        },
+        [
+         8,
+         9,
+         10,
+         11
+        ]
+       ]
+      ]
+     }
+    },
+    "FeatureUnion": {
+     "parameters": {
+      "transformer_list": [
+       [
+        "standard",
+        {
+         "class": "sklearn.preprocessing.StandardScaler"
+        }
+       ],
+       [
+        "range",
+        {
+         "class": "sklearn.preprocessing.MinMaxScaler"
+        }
+       ]
+      ]
+     }
+    },
+    "GaussianRandomProjection": {
+     "parameters": {
+      "n_components": 4
+     }
+    },
+    "SparseRandomProjection": {
+     "parameters": {
+      "n_components": 4
+     }
+    },
+    "GenericUnivariateSelect": {
+     "parameters": {
+      "score_func": {
+       "function": "sklearn.feature_selection.f_regression"
+      },
+      "mode": "k_best",
+      "param": 5
+     }
+    },
+    "SelectFdr": {
+     "parameters": {
+      "score_func": {
+       "function": "sklearn.feature_selection.f_regression"
+      }
+     }
+    },
+    "SelectFpr": {
+     "parameters": {
+      "score_func": {
+       "function": "sklearn.feature_selection.f_regression"
+      }
+     }
+    },
+    "SelectFwe": {
+     "parameters": {
+      "score_func": {
+       "function": "sklearn.feature_selection.f_regression"
+      }
+     }
+    },
+    "SelectKBest": {
+     "parameters": {
+      "score_func": {
+       "function": "sklearn.feature_selection.f_regression"
+      },
+      "k": 5
+     }
+    },
+    "SelectPercentile": {
+     "parameters": {
+      "score_func": {
+       "function": "sklearn.feature_selection.f_regression"
+      },
+      "percentile": 40
+     }
+    },
+    "LinearDiscriminantAnalysis": {
+     "fixture": "classification_multiclass"
+    },
+    "NeighborhoodComponentsAnalysis": {
+     "fixture": "classification_multiclass"
+    },
+    "OneHotEncoder": {
+     "parameters": {
+      "handle_unknown": "ignore",
+      "sparse_output": false
+     }
+    },
+    "OrdinalEncoder": {
+     "parameters": {
+      "handle_unknown": "use_encoded_value",
+      "unknown_value": -1
+     }
+    },
+    "RFE": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.Ridge"
+      },
+      "n_features_to_select": 5
+     }
+    },
+    "RFECV": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.Ridge"
+      }
+     }
+    },
+    "SelectFromModel": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.Ridge"
+      }
+     }
+    },
+    "SequentialFeatureSelector": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.Ridge"
+      },
+      "n_features_to_select": 3
+     }
+    },
+    "VarianceThreshold": {
+     "parameters": {
+      "threshold": 0.0005
+     }
+    },
+    "FeatureAgglomeration": {
+     "refusal": {
+      "kind": "scope",
+      "message": "cannot route FeatureAgglomeration",
+      "reason": "Its default pooling_func is a Python function, which a recipe cannot store."
+     }
+    },
+    "NMF": {
+     "tolerance": {
+      "rtol": 0,
+      "atol": 0.001,
+      "reason": "Two direct fits with the same random state already differ by 2e-5 in float32."
+     }
+    }
+   },
+   "not_applicable": {
+    "DictVectorizer": "input is a list of mappings",
+    "FeatureHasher": "input is a list of mappings",
+    "HashingVectorizer": "input is text",
+    "PatchExtractor": "input is images",
+    "IsotonicRegression": "input has one column",
+    "KernelCenterer": "input is a square kernel matrix",
+    "MissingIndicator": "the fixture has no missing value, so there is no output column",
+    "LabelBinarizer": "transforms targets, not spectra",
+    "LabelEncoder": "transforms targets, not spectra",
+    "MultiLabelBinarizer": "transforms targets, not spectra",
+    "SparseCoder": "needs a dictionary fitted elsewhere",
+    "TSNE": "has no transform for new rows",
+    "StackingClassifier": "run as a classifier",
+    "StackingRegressor": "run as a regressor",
+    "VotingClassifier": "run as a classifier",
+    "VotingRegressor": "run as a regressor"
+   }
+  },
+  "regressor": {
+   "nodes": {
+    "CCA": {
+     "parameters": {
+      "n_components": 1
+     }
+    },
+    "PLSCanonical": {
+     "parameters": {
+      "n_components": 1
+     }
+    },
+    "MultiOutputRegressor": {
+     "fixture": "regression_multitarget",
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.Ridge"
+      }
+     }
+    },
+    "RegressorChain": {
+     "fixture": "regression_multitarget",
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.Ridge"
+      }
+     }
+    },
+    "MultiTaskElasticNet": {
+     "fixture": "regression_multitarget"
+    },
+    "MultiTaskElasticNetCV": {
+     "fixture": "regression_multitarget"
+    },
+    "MultiTaskLasso": {
+     "fixture": "regression_multitarget"
+    },
+    "MultiTaskLassoCV": {
+     "fixture": "regression_multitarget"
+    },
+    "StackingRegressor": {
+     "parameters": {
+      "estimators": [
+       [
+        "ridge",
+        {
+         "class": "sklearn.linear_model.Ridge"
+        }
+       ],
+       [
+        "tree",
+        {
+         "class": "sklearn.tree.DecisionTreeRegressor",
+         "params": {
+          "random_state": 0
+         }
+        }
+       ]
+      ]
+     }
+    },
+    "VotingRegressor": {
+     "parameters": {
+      "estimators": [
+       [
+        "ridge",
+        {
+         "class": "sklearn.linear_model.Ridge"
+        }
+       ],
+       [
+        "tree",
+        {
+         "class": "sklearn.tree.DecisionTreeRegressor",
+         "params": {
+          "random_state": 0
+         }
+        }
+       ]
+      ]
+     }
+    }
+   },
+   "not_applicable": {
+    "IsotonicRegression": "input has one column"
+   }
+  },
+  "classifier": {
+   "nodes": {
+    "QuadraticDiscriminantAnalysis": {
+     "parameters": {
+      "reg_param": 0.1
+     },
+     "labels": [
+      "classification_binary"
+     ]
+    },
+    "StackingClassifier": {
+     "parameters": {
+      "estimators": [
+       [
+        "logistic",
+        {
+         "class": "sklearn.linear_model.LogisticRegression"
+        }
+       ],
+       [
+        "tree",
+        {
+         "class": "sklearn.tree.DecisionTreeClassifier",
+         "params": {
+          "random_state": 0
+         }
+        }
+       ]
+      ]
+     }
+    },
+    "VotingClassifier": {
+     "parameters": {
+      "estimators": [
+       [
+        "logistic",
+        {
+         "class": "sklearn.linear_model.LogisticRegression"
+        }
+       ],
+       [
+        "tree",
+        {
+         "class": "sklearn.tree.DecisionTreeClassifier",
+         "params": {
+          "random_state": 0
+         }
+        }
+       ]
+      ],
+      "voting": "soft"
+     }
+    },
+    "OneVsOneClassifier": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.LogisticRegression"
+      }
+     }
+    },
+    "OneVsRestClassifier": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.LogisticRegression"
+      }
+     }
+    },
+    "OutputCodeClassifier": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.LogisticRegression"
+      }
+     }
+    },
+    "SelfTrainingClassifier": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.LogisticRegression"
+      }
+     },
+     "labels": [
+      "classification_multiclass"
+     ]
+    },
+    "FixedThresholdClassifier": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.LogisticRegression"
+      }
+     },
+     "labels": [
+      "classification_binary"
+     ]
+    },
+    "TunedThresholdClassifierCV": {
+     "parameters": {
+      "estimator": {
+       "class": "sklearn.linear_model.LogisticRegression"
+      }
+     },
+     "labels": [
+      "classification_binary"
+     ]
+    },
+    "GaussianNB": {
+     "refusal": {
+      "kind": "defect",
+      "message": "classification probabilities must be finite, non-negative and sum to one",
+      "reason": "The SDK gives float32 spectra, so the probabilities are float32 and their sum is off by about 1e-6. DAG-ML allows 1e-6."
+     }
+    }
+   },
+   "not_applicable": {
+    "ClassifierChain": "targets are several label columns",
+    "MultiOutputClassifier": "targets are several label columns"
+   }
+  },
+  "splitter": {
+   "nodes": {
+    "KFold": {
+     "parameters": {
+      "n_splits": 4,
+      "shuffle": true
+     }
+    },
+    "RepeatedKFold": {
+     "parameters": {
+      "n_splits": 4,
+      "n_repeats": 2
+     }
+    },
+    "LeavePOut": {
+     "parameters": {
+      "p": 1
+     }
+    },
+    "StratifiedKFold": {
+     "parameters": {
+      "n_splits": 4,
+      "shuffle": true
+     },
+     "fixture": "classification_binary"
+    },
+    "RepeatedStratifiedKFold": {
+     "parameters": {
+      "n_splits": 4,
+      "n_repeats": 2
+     },
+     "fixture": "classification_binary"
+    },
+    "StratifiedShuffleSplit": {
+     "parameters": {
+      "n_splits": 3
+     },
+     "fixture": "classification_binary"
+    },
+    "GroupKFold": {
+     "parameters": {
+      "n_splits": 4
+     },
+     "group": true
+    },
+    "GroupShuffleSplit": {
+     "parameters": {
+      "n_splits": 3
+     },
+     "group": true
+    },
+    "LeaveOneGroupOut": {
+     "group": true
+    },
+    "LeavePGroupsOut": {
+     "parameters": {
+      "n_groups": 1
+     },
+     "group": true
+    },
+    "StratifiedGroupKFold": {
+     "parameters": {
+      "n_splits": 4,
+      "shuffle": true
+     },
+     "fixture": "classification_binary",
+     "group": true
+    },
+    "ShuffleSplit": {
+     "parameters": {
+      "n_splits": 3
+     }
+    }
+   },
+   "not_applicable": {
+    "PredefinedSplit": "every other case of the battery uses it"
+   }
+  }
+ },
+ "boosters": {
+  "lightgbm-regressor": {
+   "module": "lightgbm",
+   "class": "LGBMRegressor",
+   "role": "regressor",
+   "fixture": "regression",
+   "parameters": {
+    "n_estimators": 10,
+    "min_child_samples": 3,
+    "random_state": 0,
+    "n_jobs": 1,
+    "verbose": -1
+   }
+  },
+  "lightgbm-classifier": {
+   "module": "lightgbm",
+   "class": "LGBMClassifier",
+   "role": "classifier",
+   "fixture": "classification_multiclass",
+   "parameters": {
+    "n_estimators": 10,
+    "min_child_samples": 3,
+    "random_state": 0,
+    "n_jobs": 1,
+    "verbose": -1
+   }
+  },
+  "xgboost-regressor": {
+   "module": "xgboost",
+   "class": "XGBRegressor",
+   "role": "regressor",
+   "fixture": "regression",
+   "parameters": {
+    "n_estimators": 10,
+    "max_depth": 3,
+    "random_state": 0,
+    "n_jobs": 1,
+    "device": "cpu"
+   }
+  },
+  "xgboost-classifier": {
+   "module": "xgboost",
+   "class": "XGBClassifier",
+   "role": "classifier",
+   "fixture": "classification_multiclass",
+   "parameters": {
+    "n_estimators": 10,
+    "max_depth": 3,
+    "random_state": 0,
+    "n_jobs": 1,
+    "device": "cpu"
+   }
+  },
+  "catboost-regressor": {
+   "module": "catboost",
+   "class": "CatBoostRegressor",
+   "role": "regressor",
+   "fixture": "regression",
+   "parameters": {
+    "iterations": 10,
+    "depth": 3,
+    "random_seed": 0,
+    "thread_count": 1,
+    "verbose": false,
+    "allow_writing_files": false
+   }
+  },
+  "catboost-classifier": {
+   "module": "catboost",
+   "class": "CatBoostClassifier",
+   "role": "classifier",
+   "fixture": "classification_multiclass",
+   "parameters": {
+    "iterations": 10,
+    "depth": 3,
+    "random_seed": 0,
+    "thread_count": 1,
+    "verbose": false,
+    "allow_writing_files": false
+   }
+  }
+ }
+}
