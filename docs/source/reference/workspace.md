@@ -472,8 +472,9 @@ deserializing the estimator, installing packages or running prediction.
 
 The declaration covers selected dependencies. It cannot authenticate the
 producer, identify a wheel build or establish replay compatibility on its
-own. For example, a model saved with IO 0.5.0 requires that exact version
-even after the main environment moves to IO 0.6.0. Restore the original
+own. A prediction accepts packages that are newer than at export, and refuses
+an older or missing package or another Python minor version. For a refused
+archive, restore the original
 approved environment separately and run `nirs4all.predict` there on a
 trusted archive. Use the same feature and source schema and check the
 returned sample order. Never install packages solely on the authority

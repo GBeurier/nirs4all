@@ -16,8 +16,6 @@ that release.
 2. In that environment, export the models you still need with
    `result.export("model.n4a")`, or with `WorkspaceStore.export_chain` for a
    model that is already stored.
-3. Keep the original data of every stacking model. Its archive must be
-   trained again (see [Stacking archives](#stacking-archives)).
 
 What to check first:
 
@@ -314,7 +312,7 @@ with nirs4all.run([KFold(3), StandardScaler(), Ridge()], data, workspace_path="p
 
 To consult old results or export an old model, open the old directory with the
 1.10.0 environment. An archive exported there can be used in 1.11 to predict and
-to retrain, except for the [stacking archives](#stacking-archives).
+to retrain.
 
 ### Reopened models need your trust
 
@@ -368,18 +366,6 @@ saying so.
 
 **What to write now.** Give the row of the final model, with `fold_id` `"final"`, or
 use the exported file.
-
-### Stacking archives
-
-**What you see.** `predict` on a stacking archive written by 1.10.0 fails with
-`'_DagmlNativeStackingModel' object has no attribute 'projection_columns'`.
-
-**Why.** Version 1.11 stores which columns, members and weights each stacking
-stage used. Archives written before do not have this information.
-
-**What to write now.** Train the recipe again on the original data, with
-`nirs4all.run(...)` or `nirs4all.retrain("old-stack.n4a", (X, y))`, and export the
-new model.
 
 ### Code that used the old store
 

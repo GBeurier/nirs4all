@@ -927,8 +927,10 @@ axis, coordinate or unit changes. It performs the DAG PREDICT phase without fit
 and does not require the training workspace.
 
 These are Python host archives containing trusted joblib objects, not portable
-Core/ONNX/WASM model archives. Replay requires the declared package versions and
-Python major/minor version. Dense inputs have fixed trailing dimensions, and
+Core/ONNX/WASM model archives. Replay requires the same
+Python major/minor version, and the declared packages in the version of the export or a
+newer one. A newer third-party package gives one warning. An older or missing package is
+refused. Dense inputs have fixed trailing dimensions, and
 temporal sources may use the typed ragged-series contract with variable-length
 observations. Both forms support the source and target masks described above.
 Cross-language ragged replay is not qualified. Classification encodings and inferred task types depend

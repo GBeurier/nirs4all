@@ -98,9 +98,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck `ResidualModel` on data with repetitions.** Its inner folds
   separated the replicates of one sample. They now keep them together. With
   `group_by`, SDK 1.10.0 refused the run. It now works.
-- **Recheck runs whose grouping column has empty cells.** All the rows with a
-  blank label counted as one group. Each of them is now a group of its own.
-  Null and NaN labels, which stopped the run, follow the same rule.
+- **Recheck runs whose grouping column has empty cells.** Rows without a label
+  form one group, but a fold can still separate them from labelled rows of
+  the same sample. This happens if only the first scan of a sample has a
+  label. `run` now gives a warning with the number of these rows. NaN labels
+  in a numeric column now follow the same rule: `KFold` separated these rows.
 - **Recheck `ResidualModel` after `{"merge": "all"}`.** Its base and its
   learner were trained on branch predictions of rows that the branch models
   had already learned. They are now trained on out-of-fold predictions, from
@@ -211,8 +213,22 @@ SDK 1.10.0 refused these recipes before the first fit.
   count still gives a fully unbounded interval. The standalone quantile
   function continues to accept signed scores.
 - Stacking archives store the fitted input columns, members and weights of
-  each estimator and fold. **SDK 1.11 cannot predict from a stacking archive
-  written by SDK 1.10.0.** Train it again with `nirs4all.retrain`.
+  each estimator and fold.
+- `.n4a` files exported by SDK 1.10.0 predict in SDK 1.11 the values that they
+  predicted in 1.10.0. This includes stacks, means of branches and multimodal
+  models.
+- `NIRSPipelineClassifier.classes_` returns the labels, for example `low` and
+  `high`. SDK 1.10.0 returned the class numbers `0.0` and `1.0`. The order of the
+  probability columns does not change.
+- For a classifier without probabilities (`LinearSVC`, `RidgeClassifier`,
+  `SGDClassifier`, `SVC()`), `predict_proba` returns 1 for the predicted class
+  and 0 for the others. SDK 1.10.0 returned 0 everywhere.
+- A multimodal `.n4a` file no longer requires the exact package versions of
+  the export. A newer version is accepted, with one warning for third-party
+  packages. An older or missing package is refused, and so is another Python
+  minor version.
+- A `.n4a` file that this version cannot read is refused with a message that
+  names the version that exported it.
 - **Recheck intervals calibrated on samples that trained the model.** They
   cover fewer new samples than requested: 36 % instead of 90 % in one example.
   `nirs4all.calibrate` still accepts these samples. For a run result, a
