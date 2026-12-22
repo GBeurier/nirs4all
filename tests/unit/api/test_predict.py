@@ -13,6 +13,19 @@ from tests import _legacy_oracle
 from tests._legacy_store.workspace_store import WorkspaceStore
 
 
+@pytest.mark.parametrize("options", [{}, {"coverage": 0.9}])
+def test_predict_names_a_model_file_that_does_not_exist(tmp_path, options):
+    missing = tmp_path / "missing.n4a"
+    for model in (missing, str(missing)):
+        with pytest.raises(FileNotFoundError, match=r"model file does not exist: .*missing\.n4a"):
+            nirs4all.predict(model, np.zeros((2, 3)), **options)
+
+
+def test_explain_names_a_model_file_that_does_not_exist(tmp_path):
+    with pytest.raises(FileNotFoundError, match=r"model file does not exist: .*missing\.n4a"):
+        nirs4all.explain(tmp_path / "missing.n4a", np.zeros((2, 3)), plots_visible=False)
+
+
 def test_public_predict_can_publish_workspace_prediction_evidence(monkeypatch, tmp_path) -> None:
     """``predict(..., save_to_workspace=True)`` writes reloadable replay evidence."""
 

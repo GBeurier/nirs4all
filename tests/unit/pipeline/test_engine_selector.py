@@ -152,7 +152,7 @@ def test_explicit_native_refuses_unsupported_shape_without_pipeline_runner(
 
 
 def test_predict_defaults_to_core_v2_and_legacy_archive_refuses_without_runner(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     predict_module = importlib.import_module("nirs4all.api.predict")
     replay_module = importlib.import_module("nirs4all.pipeline.dagml.core_archive_replay")
@@ -169,10 +169,10 @@ def test_predict_defaults_to_core_v2_and_legacy_archive_refuses_without_runner(
     np.testing.assert_array_equal(result.y_pred, np.asarray([1.5]))
 
     monkeypatch.setattr(predict_module, "open_n4a_source", lambda path: N4aSource(Path(path), "none", None))
-    with pytest.raises(RtError) as caught:
-        predict_module.predict(model=Path("legacy.n4a"), data=np.asarray([[1.0]]))
-    assert caught.value.cause == "unsupported_capability"
-    assert caught.value.unsupported_capability == "legacy_archive_conversion_required"
+    legacy = tmp_path / "legacy.n4a"
+    legacy.write_bytes(b"not a Core archive")
+    with pytest.raises(ValueError, match="re-export old SDK ZIP bundles with current nirs4all"):
+        predict_module.predict(model=legacy, data=np.asarray([[1.0]]))
 
 
 def test_predict_explicit_legacy_is_retired() -> None:

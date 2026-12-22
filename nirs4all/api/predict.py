@@ -506,6 +506,8 @@ def predict(
                 workspace_result_metadata=workspace_result_metadata,
             )
 
+        if isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a" and not Path(model).exists():
+            raise FileNotFoundError(f"The model file does not exist: {model}")
         if coverage is not None and _is_conformal_attached_bundle_request(model, source=source):
             raise RtError(
                 "predict",

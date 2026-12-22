@@ -1987,13 +1987,11 @@ class WorkspaceStore:
         * ``"n4a"`` -- Core ``.n4a`` V1 host container holding
           ``host/bundle_manifest.json``, ``pipeline.json``, ``chain.json`` and
           all referenced artifact files (streamed from the store, never loaded).
-        * ``"n4a.py"`` -- Portable Python script with embedded
-          (base64-encoded) artifacts.
 
         Args:
             chain_id: Chain to export.
             output_path: Destination file path.
-            format: Export format (``"n4a"`` or ``"n4a.py"``).
+            format: Export format (``"n4a"``).
             relation_replay_manifest: Optional N9 relational replay manifest.
                 When provided, it is written as ``relation_replay_manifest.json``
                 and referenced from ``manifest.json``. Existing bundles are
@@ -2029,10 +2027,6 @@ class WorkspaceStore:
                 preprocessing_chain=chain.get("preprocessings", ""), train_steps=predictor.training_steps or train_steps,
                 provenance={"execution_profile": predictor.profile, "origin_chain_id": chain_id},
             )
-        if format == "n4a.py":
-            if relation_replay_manifest is not None:
-                raise ValueError("Relational replay manifests require the n4a archive format")
-            return BundleGenerator(self.workspace_path, store=self).export_from_chain(chain_id, output_path, fmt=format)
         if format != "n4a":
             raise ValueError(f"Unsupported bundle format: {format}")
 

@@ -109,6 +109,8 @@ def _read_general_archive(
         if opened.path.resolve() != archive_path.resolve():
             raise ValueError("general archive source does not match its path")
         if opened.kind != "host":
+            if not archive_path.exists():
+                raise FileNotFoundError(f"The model file does not exist: {path}")
             raise ValueError("general archive requires a current host container; re-export it with the current nirs4all")
         container = opened.require_host()
         archive_fingerprint = container.sha256
