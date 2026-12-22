@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from html import escape as html_escape
 from pathlib import Path
@@ -1513,6 +1514,15 @@ class RobustnessReport:
         )
 
 
+def _validate_audit_options(mode: RobustnessMode, seed: int | None) -> None:
+    if mode not in ROBUSTNESS_MODES:
+        raise ValueError("robustness.mode must be one of 'clean_frozen', 'matched_recalibration' or 'structural_refit'")
+    if mode not in ROBUSTNESS_EXECUTABLE_MODES:
+        raise NotImplementedError("nirs4all.robustness() currently supports only mode='clean_frozen' audit-only reports")
+    if seed is not None and (not isinstance(seed, int) or isinstance(seed, bool) or seed < 0):
+        raise ValueError("robustness.seed must be a non-negative integer")
+
+
 def robustness(
     result: PredictResult | CalibratedRunResult,
     *,
@@ -1539,12 +1549,7 @@ def robustness(
     and replay the frozen predictor without refit or recalibration.
     """
 
-    if mode not in ROBUSTNESS_MODES:
-        raise ValueError("robustness.mode must be one of 'clean_frozen', 'matched_recalibration' or 'structural_refit'")
-    if mode not in ROBUSTNESS_EXECUTABLE_MODES:
-        raise NotImplementedError("nirs4all.robustness() currently supports only mode='clean_frozen' audit-only reports")
-    if seed is not None and (not isinstance(seed, int) or isinstance(seed, bool) or seed < 0):
-        raise ValueError("robustness.seed must be a non-negative integer")
+    _validate_audit_options(mode, seed)
     if predictor is not None and predictor_bundle is not None:
         raise ValueError("robustness() accepts either predictor or predictor_bundle, not both")
     if X is None:
@@ -1598,6 +1603,8 @@ def robustness(
     )
     if spectral_replay is not None:
         report_metadata["spectral_replay"] = spectral_replay
+        if isinstance(predictor, _WorkspaceRefit):
+            report_metadata["workspace_refit"] = predictor.provenance
     report = RobustnessReport(
         mode=mode,
         scenarios=scenario_results,
@@ -1615,14 +1622,74 @@ def robustness(
     return report
 
 
+@dataclass(frozen=True)
+class _WorkspaceRefit:
+    """Keep one verified model open across the baseline and all perturbations."""
+
+    loaded: dict[str, Any]
+    sample_ids: tuple[str, ...]
+    provenance: dict[str, Any]
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        from nirs4all.pipeline.dagml.general_archive import predict_general_archive
+
+        result = predict_general_archive(
+            self.loaded["source_path"], {"X": X, "sample_ids": self.sample_ids},
+            output=self.loaded["workspace_source"].output_binding_id,
+            expected_archive_fingerprint=self.loaded["archive_fingerprint"], loaded_archive=self.loaded,
+        )
+        if _prediction_row_ids(result) != self.sample_ids:
+            raise ValueError("Workspace spectral replay changed the observation identities or their order")
+        return _as_1d_float_array(result.y_pred, "workspace replay")
+
+
+def _workspace_predictor(
+    stack: ExitStack, workspace_path: Path, prediction_id: str, prediction: PredictResult,
+    identity: Mapping[str, Any], y_true: Any,
+) -> _WorkspaceRefit:
+    from nirs4all.pipeline.dagml.host_workspace import open_host_refit
+    from nirs4all.pipeline.dagml.workspace_record import PROFILE
+
+    native = prediction.metadata.get("native_prediction", {})
+    evidence = prediction.robustness_evidence or {}
+    refit = evidence.get("predictor_refit")
+    if (native.get("profile") != PROFILE or native.get("fold_id") != "final" or not refit
+            or native.get("chain_id") != refit["chain_id"] or native.get("partition") not in {"train", "test"}):
+        raise ValueError("Spectral replay requires a measured final prediction with retained inputs and its own REFIT")
+    if native.get("task_type") != "regression":
+        raise ValueError("Workspace spectral replay requires a scalar regression prediction")
+    expected, _, _, ids = _prediction_payload(prediction)
+    if not ids or not np.array_equal(_as_1d_float_array(y_true, "y_true"), _as_1d_float_array(prediction.metadata.get("y_true"), "stored y_true")):
+        raise ValueError("y_true must match the measured workspace targets in prediction order")
+    inputs = _as_2d_float_array(prediction.metadata["X"], "retained X")
+    selection = {
+        "chain_id": refit["chain_id"], "fold_id": "final",
+        "result_metadata": prediction.metadata["result_metadata"],
+    }
+    loaded = stack.enter_context(open_host_refit(
+        workspace_path, refit["chain_id"], selection=selection, trust_host_state=True, for_prediction=True,
+        expected_workspace_id=identity["workspace_id"], expected_revision=identity["revision"],
+    ))
+    if loaded["archive_fingerprint"] != "sha256:" + refit["sha256"]:
+        raise ValueError("Spectral replay REFIT differs from the retained prediction")
+    predictor = _WorkspaceRefit(loaded, ids, {
+        "prediction_id": prediction_id, "input_dataset": evidence["input_dataset"], "predictor_refit": refit,
+        "workspace_run": selection["result_metadata"]["workspace_run"],
+    })
+    if not np.array_equal(predictor.predict(inputs), expected):
+        raise ValueError("Workspace REFIT does not reproduce the stored baseline predictions")
+    return predictor
+
+
 def robustness_from_workspace_prediction(
     workspace_path: str | Path,
     prediction_id: str,
     *,
-    y_true: Any,
+    y_true: Any = None,
     X: Any | None = None,
     predictor: Any | None = None,
     predictor_bundle: str | Path | None = None,
+    trust_host_state: bool = False,
     mode: RobustnessMode = "clean_frozen",
     scenarios: Sequence[RobustnessScenarioSpec | Mapping[str, Any]] | None = None,
     slice_by: Sequence[str] | None = None,
@@ -1634,6 +1701,12 @@ def robustness_from_workspace_prediction(
     workspace_metadata: Mapping[str, Any] | None = None,
 ) -> RobustnessReport:
     """Compute a robustness report from one persisted workspace prediction.
+
+    Omit ``y_true`` to use the measured targets. For a trusted Python
+    workspace created with ``retain_inputs=True``, ``trust_host_state=True``
+    authorizes loading the selected final REFIT and executing Python code.
+    Replay checks the exact baseline and physical IDs before perturbation.
+    Validation folds never reuse the final model.
 
     The prediction row is loaded with arrays through
     :func:`nirs4all.load_workspace_predict_result`, converted to
@@ -1648,21 +1721,30 @@ def robustness_from_workspace_prediction(
 
     from nirs4all.workspace._project import require_project
 
-    identity = require_project(workspace_path) if save_to_workspace else None
+    _validate_audit_options(mode, seed)
+    if not isinstance(trust_host_state, bool):
+        raise TypeError("trust_host_state must be a bool")
+    if trust_host_state and any(value is not None for value in (X, predictor, predictor_bundle)):
+        raise ValueError("Trusted workspace replay cannot override the retained inputs or predictor")
+    identity = require_project(workspace_path) if save_to_workspace or trust_host_state else None
     prediction = load_workspace_predict_result(workspace_path, prediction_id)
-    report = robustness(
-        prediction,
-        y_true=y_true,
-        X=X,
-        predictor=predictor,
-        predictor_bundle=predictor_bundle,
-        mode=mode,
-        scenarios=scenarios,
-        slice_by=slice_by,
-        metadata=metadata,
-        seed=seed,
-    )
-    if identity is not None:
+    if y_true is None:
+        y_true = prediction.metadata.get("y_true")
+        if y_true is None:
+            raise ValueError("Provide y_true for a prediction without measured targets")
+    with ExitStack() as stack:
+        if predictor is None and predictor_bundle is None and any(_scenario_requires_spectral_replay(s) for s in _normalize_scenarios(scenarios)):
+            if trust_host_state:
+                assert identity is not None
+                predictor = _workspace_predictor(stack, Path(workspace_path), prediction_id, prediction, identity, y_true)
+            elif (prediction.robustness_evidence or {}).get("predictor_refit"):
+                raise ValueError("Replaying a stored Python REFIT requires trust_host_state=True")
+        report = robustness(
+            prediction, y_true=y_true, X=X, predictor=predictor, predictor_bundle=predictor_bundle,
+            mode=mode, scenarios=scenarios, slice_by=slice_by, metadata=metadata, seed=seed,
+        )
+    if save_to_workspace:
+        assert identity is not None
         save_workspace_robustness_report(
             workspace_path,
             report,
@@ -1764,6 +1846,8 @@ def _spectral_replay_metadata(
 ) -> dict[str, Any] | None:
     if not any(str(scenario.get("kind", "")) in _SPECTRAL_REPLAY_SCENARIO_KINDS for scenario in scenarios):
         return None
+    if isinstance(predictor, _WorkspaceRefit):
+        return {"route": "nirs4all.workspace.host_refit", "sample_ids_forwarded": True, "source": "predictor"}
     if predictor_bundle is not None:
         return {
             "all_predictions": False,

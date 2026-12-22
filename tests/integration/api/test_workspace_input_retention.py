@@ -146,3 +146,76 @@ def test_missing_observation_refuses_retained_inputs_without_losing_results(tmp_
             store.get_prediction(final["prediction_id"], load_arrays=True, include_inputs=True)
     with pytest.raises(ValueError, match="missing a prediction observation ID"):
         nirs4all.load_workspace_predict_result(root, final["prediction_id"])
+
+
+def test_trusted_workspace_replay_checks_the_baseline_before_perturbing(tmp_path, spectra, monkeypatch):
+    from nirs4all.pipeline.dagml import general_archive
+
+    X, dataset = spectra
+    root = tmp_path / "source"
+    nirs4all.run([KFold(3), StandardScaler(), Ridge(alpha=2.5)], dataset=dataset, workspace_path=root, retain_inputs=True, verbose=0)
+    with WorkspaceStore.open_readonly(root) as store:
+        rows = list(store.iter_prediction_records(include_inputs=True))
+    final, = (r for r in rows if r["partition"] == "test" and r["fold_id"] == "final")
+    cv, = (r for r in rows if r["partition"] == "test" and r["fold_id"] == "0")
+    archive = tmp_path / "run.n4w"
+    native_workspace(root, "pack", destination=str(archive), read_only=True)
+    project = tmp_path / "closed"
+    native_workspace(project, "unpack", archive=str(archive))
+    scaler = StandardScaler().fit(X[:36])
+    model = Ridge(alpha=2.5).fit(scaler.transform(X[:36]), dataset["train_y"])
+    scenarios = [{"kind": "spectral_offset", "severity": 0.125}, {"kind": "spectral_offset", "severity": 0.5}]
+    expected = [model.predict(scaler.transform(X[36:] + s["severity"])) for s in scenarios]
+    monkeypatch.setattr(Ridge, "fit", lambda *a, **k: pytest.fail("replay refitted the estimator"))
+    monkeypatch.setattr(StandardScaler, "fit", lambda *a, **k: pytest.fail("replay refitted preprocessing"))
+    read = general_archive._read_general_archive
+    loads = []
+
+    def counted(*args, **kwargs):
+        loads.append(kwargs["expected_archive_fingerprint"])
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(general_archive, "_read_general_archive", counted)
+
+    def audit(row, **kwargs):
+        return nirs4all.robustness_from_workspace_prediction(project, row["prediction_id"], scenarios=scenarios, **kwargs)
+
+    with pytest.raises(ValueError, match="trust_host_state=True"):
+        audit(final)
+    with pytest.raises(ValueError, match="measured final prediction"):
+        audit(cv, trust_host_state=True)
+    with pytest.raises(ValueError, match="measured workspace targets"):
+        audit(final, trust_host_state=True, y_true=dataset["test_y"][::-1])
+    with pytest.raises(ValueError, match="cannot override"):
+        audit(final, trust_host_state=True, X=X[36:][::-1])
+    assert loads == []
+    report = audit(final, trust_host_state=True, save_to_workspace=True, workspace_robustness_id="offset")
+    evidence = final["result_metadata"]["robustness_evidence"]
+    assert loads == ["sha256:" + evidence["predictor_refit"]["sha256"]]
+    for shifted, scenario in zip(expected, report.scenarios, strict=True):
+        rmse = np.sqrt(np.mean(np.square(shifted.astype(float) - dataset["test_y"])))
+        assert scenario.to_dict()["metrics"]["rmse"] == pytest.approx(rmse, abs=1e-6)
+    assert report.metadata["sample_ids"] == list(final["sample_ids"])
+    assert report.metadata["spectral_replay"] == {
+        "route": "nirs4all.workspace.host_refit", "sample_ids_forwarded": True, "source": "predictor",
+    }
+    assert report.metadata["workspace_refit"] == {
+        "workspace_run": final["result_metadata"]["workspace_run"], "input_dataset": evidence["input_dataset"],
+        "predictor_refit": evidence["predictor_refit"], "prediction_id": final["prediction_id"],
+    }
+    assert nirs4all.load_workspace_robustness_report(project, "offset").to_dict() == report.to_dict()
+    before = native_workspace(project, "list", read_only=True)
+    predict = general_archive.predict_general_archive
+    calls = []
+
+    def drift(*args, **kwargs):
+        result = predict(*args, **kwargs)
+        calls.append(result)
+        result.y_pred = np.nextafter(np.asarray(result.y_pred, dtype=float), np.inf)
+        return result
+
+    monkeypatch.setattr(general_archive, "predict_general_archive", drift)
+    with pytest.raises(ValueError, match="stored baseline predictions"):
+        audit(final, trust_host_state=True, save_to_workspace=True)
+    assert len(calls) == 1
+    assert native_workspace(project, "list", read_only=True) == before
