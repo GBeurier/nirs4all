@@ -56,6 +56,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows only. A tuple that declares `val` needs an explicit `test` selector to
   retain any additional rows for testing.
 
+### Folds, groups and tuning
+
+- **Recheck comparisons made with an unseeded shuffling splitter.** Each
+  model of an `_or_`, or each value of a `_range_`, got its own folds. The
+  scores then also compared the folds. One run now draws the folds once for
+  all candidates. Seeded splitters keep their results.
+- **Recheck tuned models on data with repetitions or `group_by`.**
+  `finetune_params` could validate a parameter on replicates of its own
+  training samples. In SDK 1.10.0 this happened with `approach="single"` and
+  `"individual"`, and with `"grouped"`, the default, on datasets with a
+  repetition column. It favoured models that copy the nearest sample. The
+  inner folds now keep the groups together.
+- **Recheck `ResidualModel` on data with repetitions.** Its inner folds
+  separated the replicates of one sample. They now keep them together. With
+  `group_by`, SDK 1.10.0 refused the run. It now works.
+- **Recheck runs whose grouping column has empty cells.** All the rows with a
+  blank label counted as one group. Each of them is now a group of its own.
+  Null and NaN labels, which stopped the run, follow the same rule.
+- **Recheck `ResidualModel` after `{"merge": "all"}`.** Its base and its
+  learner were trained on branch predictions of rows that the branch models
+  had already learned. They are now trained on out-of-fold predictions, from
+  two inner folds, as after `{"merge": "predictions"}`. The scores were
+  measured on unseen rows, but the model changes, and its scores can rise or
+  fall. No step can stand between the merge and the `ResidualModel`.
+- **Recheck runs without a splitter that use `{"merge": "all"}`.** The model
+  after the merge had the same defect. The run is now refused with a message
+  that asks for a splitter, as for `{"merge": "predictions"}`. Runs with a
+  splitter were already correct.
+- A multimodal cohort with independent units runs with an ordinary splitter,
+  such as `KFold`. The rows of a unit stay in one fold. SDK 1.10.0 refused
+  the run when a fold cut a unit.
+- When a dataset has a repetition column and the splitter has `group_by`, or a
+  multimodal cohort declares units and groups, a fold keeps together the rows
+  that share any of them, on every route.
+- A run warns when groups of `group_by` are in both training and test, and
+  gives their number. The test score then measures new samples of known
+  groups. A repetition that is in both is still refused.
+- **Recheck runs with `fit_on_all: True` on a step that learns from
+  targets**, such as a supervised selector. The final model received the test
+  targets. Such a step now fits on the training rows only. A step that learns
+  from the spectra alone still fits on all rows, and no longer receives `y`.
+- **Recheck multi-target runs that combine a supervised transform with sample
+  augmentation or `fit_on_all`.** The transform received the first target
+  only. It now receives all of them, as on the other routes. A selector that
+  accepts one target only now raises its own error.
+- **Recheck the `_agg` rows of multi-target runs.** In SDK 1.10.0 they had no
+  predictions and repeated the scores of the measurements. Each target is now
+  aggregated per sample, then scored.
+- A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
+  rows. SDK 1.10.0 ignored the setting, also with one target.
+- **Recheck recipes that place a model between a branch and
+  `{"merge": "features"}`.** The model after the merge was fitted on each
+  branch alone, and the fold rows of one branch were lost. It is now fitted
+  once, on the merged features. The model before the merge is an extra output, with
+  one result per branch. Its scores do not change.
+- `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
+  now reports the class probabilities.
+- After `finetune_params`, `best_params` gives the selected values, for the
+  final model and for each fold. It was empty. The averaged rows, the models
+  that were not selected and runs with `refit=False` have no value.
+- An `n4m.roles` model is refused before the run when a stack reads its
+  predictions. The message names the model. SDK 1.10.0 failed during the first
+  fit. Models in branches without a merge, or after `{"merge": "features"}`,
+  still run.
+- The splitter option `ignore_repetition` is deprecated and will be removed in
+  a later version. It never changed a fold: replicates of one sample stay
+  together. A run that sets it now says so.
+- The documentation of `TestAggregation.MEAN` was wrong. The final
+  meta-model reads base models refitted on all training rows, not the simple
+  average of the fold models. Results do not change.
+- The documentation of `MetaModel(use_proba=True)` was wrong for three classes
+  or more. Each base model passes the probability of the first class only, not
+  of every class. Results do not change.
+- **Recheck runs that place a supervised step before an `n4m` multi-block
+  model**, if the step accepts a fit without targets. It received no target. It
+  now receives the training targets, as before other models.
+
 ### Calibration and prediction
 
 - **Recheck grouped intervals** if a stored calibration artifact was
