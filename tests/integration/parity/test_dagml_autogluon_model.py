@@ -1,9 +1,4 @@
-"""Public AutoGluon controller parity with a directory-backed protocol double.
-
-The optional AutoGluon distribution is not required for this contract test.
-The double exercises the same DataFrame fit/predict and saved-directory API;
-native AutoGluon training remains a separate optional-dependency check.
-"""
+"""AutoGluon report-only and archive adapter contracts using a protocol double."""
 
 from __future__ import annotations
 
@@ -11,8 +6,12 @@ import importlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -27,16 +26,13 @@ from nirs4all.pipeline.dagml.host_container import (
     open_n4a_source,
     write_host_container,
 )
-from tests import _legacy_oracle
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
 pytest.importorskip("dag_ml")
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-@pytest.mark.parametrize("syntax", ["model", "framework"])
-@pytest.mark.parity
-def test_autogluon_config_trains_refits_and_replays_archive(tmp_path, monkeypatch, mechanism: str, syntax: str) -> None:
+@pytest.fixture
+def regression_double(tmp_path, monkeypatch):
     package = tmp_path / "autogluon"
     package.mkdir()
     (package / "__init__.py").write_text("", encoding="utf-8")
@@ -90,14 +86,6 @@ class TabularPredictor:
     )
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setenv("PYTHONPATH", str(tmp_path) + os.pathsep + os.environ.get("PYTHONPATH", ""))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     sys.modules.pop("autogluon.tabular", None)
     sys.modules.pop("autogluon", None)
     importlib.invalidate_caches()
@@ -108,6 +96,27 @@ class TabularPredictor:
     clear_availability_cache()
     autogluon_model._ag_modules.clear()  # noqa: SLF001 - isolate optional fake package between mechanisms
     monkeypatch.setattr(autogluon_model, "AUTOGLUON_AVAILABLE", True)
+    from autogluon.tabular import TabularPredictor
+
+    yield TabularPredictor
+    autogluon_model._ag_modules.clear()
+    sys.modules.pop("autogluon.tabular", None)
+    sys.modules.pop("autogluon", None)
+    clear_availability_cache()
+
+
+@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("syntax", ["model", "framework"])
+@pytest.mark.parity
+def test_autogluon_config_trains_refits_and_replays_archive(tmp_path, monkeypatch, mechanism: str, syntax: str, regression_double) -> None:
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
+    if mechanism == "subprocess":
+        from ._dagml_cli import dagml_cli_path
+
+        cli = dagml_cli_path()
+        if not cli.exists():
+            pytest.skip(f"dag-ml-cli binary not built at {cli}")
+        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     import nirs4all
 
     rng = np.random.default_rng(13)
@@ -120,14 +129,10 @@ class TabularPredictor:
     else:
         model_step["framework"] = "autogluon"
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=4), model_step]
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, save_artifacts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    from autogluon.tabular import TabularPredictor
-
-    assert any(held_out == 6 for _, held_out in TabularPredictor.fit_calls)
-    legacy.close()
-
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    result = nirs4all.run(
+        pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / "report-only",
+        save_artifacts=False, save_charts=False,
+    )
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify native refit identity
@@ -147,16 +152,6 @@ class TabularPredictor:
         assert bundle.size(model_member) < 8192
         assert bundle.size(next(entry["uri"] for entry in sidecar if entry["uri"].endswith("large_model.bin"))) == 65536
 
-    restored = load_general_archive(archive)["artifact"]["estimator"]
-    np.testing.assert_allclose(np.asarray(restored.predict(x[:3])).reshape(-1), expected, rtol=1e-6, atol=1e-6)
-    from nirs4all.pipeline.bundle import BundleLoader
-
-    np.testing.assert_allclose(np.asarray(BundleLoader(archive).predict(x[:3])).reshape(-1), expected, rtol=1e-6, atol=1e-6)
-    import dag_ml._dag_ml as dag_ml_ext
-
-    if callable(getattr(dag_ml_ext, "execute_phase_in_process", None)):
-        actual = np.asarray(nirs4all.predict(archive, x[:3]).y_pred).reshape(-1)
-        np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
     if mechanism == "in_process":
         # Replay the inlined predictor-directory payload in a current host envelope.
         import joblib
@@ -172,6 +167,21 @@ class TabularPredictor:
             }).encode(), "provenance", BUNDLE_CONTENT_TYPE),
             HostMember(inline_member, payload.getvalue(), "model", JOBLIB_CONTENT_TYPE),
         ])
+    source = Path(fitted.predictor_.path)
+    shutil.rmtree(source)
+    assert not source.exists()
+    monkeypatch.setattr(regression_double, "fit", lambda *args, **kwargs: pytest.fail("cold replay refitted the provider"))
+    restored = load_general_archive(archive)["artifact"]["estimator"]
+    np.testing.assert_allclose(np.asarray(restored.predict(x[:3])).reshape(-1), expected, rtol=1e-6, atol=1e-6)
+    from nirs4all.pipeline.bundle import BundleLoader
+
+    np.testing.assert_allclose(np.asarray(BundleLoader(archive).predict(x[:3])).reshape(-1), expected, rtol=1e-6, atol=1e-6)
+    import dag_ml._dag_ml as dag_ml_ext
+
+    if callable(getattr(dag_ml_ext, "execute_phase_in_process", None)):
+        actual = np.asarray(nirs4all.predict(archive, x[:3]).y_pred).reshape(-1)
+        np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+    if mechanism == "in_process":
         inline_model = load_general_archive(inline_archive)["artifact"]["estimator"]
         np.testing.assert_allclose(np.asarray(inline_model.predict(x[:3])).reshape(-1), expected)
 
@@ -193,6 +203,27 @@ class TabularPredictor:
         with pytest.raises(ValueError, match="sidecar integrity mismatch"):
             read_native_results(run_dir)
     result.close()
+    data_path = tmp_path / "request.npy"
+    np.save(data_path, x[:3])
+    program = """import json, sys
+import numpy as np
+from autogluon.tabular import TabularPredictor
+import nirs4all
+
+def forbid_fit(*args, **kwargs):
+    raise AssertionError("cold replay called fit")
+
+TabularPredictor.fit = forbid_fit
+prediction = nirs4all.predict(sys.argv[1], np.load(sys.argv[2]))
+print(json.dumps(np.asarray(prediction.y_pred).ravel().tolist()))
+"""
+    replay = subprocess.run(
+        [sys.executable, "-P", "-c", program, str(archive), str(data_path)],
+        capture_output=True, text=True, check=False,
+    )
+    assert replay.returncode == 0, replay.stdout + replay.stderr
+    np.testing.assert_allclose(json.loads(replay.stdout.splitlines()[-1]), expected, rtol=1e-6, atol=1e-6)
+
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -281,14 +312,6 @@ class TabularPredictor:
         StratifiedKFold(n_splits=2, shuffle=True, random_state=4),
         {"model": {"framework": "autogluon"}},
     ]
-    legacy = _legacy_oracle.run(
-        pipeline, (x, y), engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_charts=False, save_artifacts=False, verbose=0,
-    )
-    try:
-        assert np.isfinite(legacy.cv_best_score)
-    finally:
-        legacy.close()
     native = nirs4all.run(
         pipeline, (x, y), engine="dag-ml", allow_fallback=False,
         workspace_path=tmp_path / mechanism, save_charts=False, save_artifacts=False, verbose=0,
@@ -306,3 +329,52 @@ class TabularPredictor:
         np.testing.assert_array_equal(replay, np.asarray(fitted.predict(x[:5])).ravel())
     finally:
         native.close()
+
+
+
+def test_autogluon_controller_supplies_exact_holdout_to_tuning_data(tmp_path, regression_double):
+    """Observe the callback separately from the retired Runner and current DAG."""
+    from nirs4all.controllers.models.autogluon_model import AutoGluonModelController
+
+    rng = np.random.default_rng(13)
+    x = rng.normal(size=(12, 4)).astype(np.float32)
+    y = (2 * x[:, 0] - x[:, 1] + 0.5).astype(np.float32)
+    controller = AutoGluonModelController()
+    splits = list(KFold(2, shuffle=True, random_state=4).split(x))
+    for fold, (train, val) in enumerate([*splits, (np.arange(len(x)), None)]):
+        options = {
+            "predictor_params": {"path": str(tmp_path / f"fold-{fold}"), "problem_type": "regression"},
+            "fit_params": {"time_limit": 3, "presets": "medium_quality"},
+            "random_state": 9,
+        }
+        holdout = (None, None) if val is None else (x[val], y[val])
+        fitted = controller._train_model(options, x[train], y[train], *holdout)
+        if val is None:
+            assert "tuning_data" not in fitted.fit_options
+        else:
+            held_out = fitted.fit_options["tuning_data"]
+            np.testing.assert_array_equal(held_out.drop(columns=["__target__"]).to_numpy(), x[val])
+            np.testing.assert_array_equal(held_out["__target__"].to_numpy(), y[val])
+        assert fitted.fit_options["time_limit"] == 3
+        assert fitted.fit_options["ag_args_fit"]["random_seed"] == 9
+    assert regression_double.fit_calls == [(6, 6), (6, 6), (12, None)]
+
+
+def test_measured_autogluon_refuses_the_report_only_double(tmp_path, regression_double):
+    for package in ("autogluon-tabular", "autogluon-common", "lightgbm"):
+        try:
+            version(package)
+        except PackageNotFoundError:
+            pytest.skip(f"{package} is required to exercise the measured installation check")
+    import nirs4all
+    from nirs4all.pipeline.dagml.host_workspace import check_host_pipeline
+
+    pipeline = [KFold(2), {"framework": "autogluon", "train_params": {
+        "hyperparameters": {"GBM": {"num_boost_round": 3}},
+        "presets": "medium_quality", "num_cpus": 1, "num_gpus": 0, "time_limit": 30,
+    }}]
+    assert check_host_pipeline(pipeline) == {"autogluon"}
+    x = np.arange(48, dtype=np.float32).reshape(12, 4)
+    with pytest.raises(ValueError, match="Unmeasured installed module: 'autogluon.common"):
+        nirs4all.run(pipeline, (x, x[:, 0]), engine="dag-ml", workspace_path=tmp_path / "measured", save_charts=False)
+    assert regression_double.fit_calls == []

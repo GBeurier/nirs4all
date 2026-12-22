@@ -17,8 +17,6 @@ import numpy as np
 import pytest
 from sklearn.model_selection import KFold, StratifiedKFold
 
-from tests import _legacy_oracle
-
 
 @pytest.mark.parity
 @pytest.mark.slow
@@ -31,7 +29,7 @@ def test_real_autogluon_cv_refit_and_portable_archive(tmp_path: Path, monkeypatc
     sys.modules.pop("autogluon.tabular", None)
     sys.modules.pop("autogluon", None)
     importlib.invalidate_caches()
-    pytest.importorskip("autogluon.tabular")
+    tabular = pytest.importorskip("autogluon.tabular")
     from nirs4all.controllers.models import autogluon_model
     from nirs4all.utils.backend import clear_availability_cache
 
@@ -58,23 +56,13 @@ def test_real_autogluon_cv_refit_and_portable_archive(tmp_path: Path, monkeypatc
         splitter = KFold(n_splits=2, shuffle=True, random_state=4)
     model_step: dict[str, Any] = {"train_params": {
         "hyperparameters": {"GBM": {"num_boost_round": 10}},
-        "presets": "medium_quality", "time_limit": 30,
+        "presets": "medium_quality", "time_limit": 30, "num_cpus": 1, "num_gpus": 0,
     }}
     if syntax == "model":
         model_step["model"] = {"framework": "autogluon"}
     else:
         model_step["framework"] = "autogluon"
     pipeline = [splitter, model_step]
-    if mechanism == "in_process" and syntax == "model":
-        legacy = _legacy_oracle.run(
-            pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy",
-            save_charts=False, verbose=0,
-        )
-        try:
-            assert np.isfinite(legacy.cv_best_score)
-        finally:
-            legacy.close()
-
     with nirs4all.run(
         pipeline, (x, y), engine="dag-ml", allow_fallback=False,
         workspace_path=tmp_path / mechanism, save_charts=False, verbose=0,
@@ -82,7 +70,7 @@ def test_real_autogluon_cv_refit_and_portable_archive(tmp_path: Path, monkeypatc
         assert result.execution_engine == "dag-ml"
         assert np.isfinite(result.cv_best_score)
         fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - inspect actual refit
-        assert fitted.predictor_.model_names()
+        assert any("LightGBM" in name for name in fitted.predictor_.model_names())
         source = Path(fitted.predictor_.path)
         direct = np.asarray(fitted.predict(x[:5])).reshape(-1)
         if task == "classification":
@@ -99,6 +87,7 @@ def test_real_autogluon_cv_refit_and_portable_archive(tmp_path: Path, monkeypatc
 
     shutil.rmtree(source)
     assert not source.exists()
+    monkeypatch.setattr(tabular.TabularPredictor, "fit", lambda *args, **kwargs: pytest.fail("cold replay refitted the provider"))
     replay = np.asarray(nirs4all.predict(archive, x[:5]).y_pred).reshape(-1)
     if task == "classification":
         # The fitted controller consumes class IDs. Public prediction decodes
