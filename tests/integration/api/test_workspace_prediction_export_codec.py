@@ -74,12 +74,15 @@ def test_native_typed_truth_decisions_and_probability_columns(tmp_path, labels):
     ) as trained:
         final = trained.best_final
         assert final is not None
+        for field in ("y_true", "y_pred"):
+            np.testing.assert_array_equal(Predictions.classification_labels(final, field), labels)
     exported = export_prediction_arrays(str(project), {"format": "parquet", "partition": "test"})
     member = tmp_path / exported["filename"]
     member.write_bytes(base64.b64decode(exported["content_base64"]))
     for predictions in (Predictions.from_workspace(project), Predictions.from_parquet(member)):
         (row,) = predictions.filter_predictions(partition="test", fold_id="final")
         assert row["id"] == final["id"]
+        assert row["result_metadata"]["dagml_projection"]["classification_axis"] == final["result_metadata"]["dagml_projection"]["classification_axis"]
         np.testing.assert_array_equal(row["sample_indices"], [12, 13])
         for field in ("y_true", "y_pred"):
             np.testing.assert_array_equal(Predictions.classification_labels(row, field), labels)

@@ -737,7 +737,7 @@ def _captured_refit_lineage(result: RunResult, producer: str, variant: str) -> d
 
 def _classification_axes(
     rows: list[dict[str, Any]], vocabulary: dict[str, Any], held_out_label_names: list[str] | None = None,
-) -> list[dict[str, Any]]:
+) -> dict[tuple[str, str | None, str], dict[str, Any]]:
     """Bind the training vocabulary once per measured producer, port and variant."""
     data = vocabulary["label_names"]
     axes: dict[tuple[str, str | None, str], dict[str, Any]] = {}
@@ -759,7 +759,7 @@ def _classification_axes(
             }
         if held_out_label_names and report["partition"] == "test":
             axes[key].update(schema_version=2, held_out_label_names=held_out_label_names)
-    return list(axes.values())
+    return axes
 
 
 def write_workspace_experiment(
@@ -875,8 +875,10 @@ def write_workspace_experiment(
     }
     if independent_units is not None:
         header.update(score_links="dag-ml.score-links.v3", independent_units=independent_units)
+    axes = {}
     if class_vocabulary is not None:
-        header["classification_axes"] = _classification_axes(rows, class_vocabulary, held_out_label_names)
+        axes = _classification_axes(rows, class_vocabulary, held_out_label_names)
+        header["classification_axes"] = list(axes.values())
     elif any(row["y_proba"] for row in rows):
         raise ValueError("Workspace probabilities require their training vocabulary")
     if host_refit is not None:
@@ -889,6 +891,17 @@ def write_workspace_experiment(
     with tempfile.TemporaryDirectory() as staging:
         dag_ml.write_native_results_v2(staging, header, scores, rows)
         nirs4all_core.save_experiment(staging, destination, run_id=run_id, winner_variant_id=variant)
+    if axes:
+        # Expose the same validated vocabulary on the live rows and on reopen.
+        # A display name can cover several output ports or model variants.
+        for prediction in result.predictions.iter_entries():
+            if prediction["task_type"] != "classification" or prediction["partition"] == "prediction":
+                continue
+            projection = prediction["result_metadata"]["dagml_projection"]
+            link = projection["score_provenance"][prediction["partition"]]
+            axis = axes[(link["producer_node"], link["producer_port"], projection["variant_id"])]
+            projection["classification_axis"] = axis
+            projection["class_labels"] = prediction["result_metadata"]["class_labels"] = axis["class_labels"]
     return run_id
 
 
