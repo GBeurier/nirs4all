@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { NativePipeline, runPipeline } from 'nirs4all';
+import { NativeMultimodal, NativePipeline, runPipeline } from 'nirs4all';
 
 test('native pipeline refuses a contradictory stack request before dispatch', async () => {
   await assert.rejects(runPipeline(null, { stack: {}, steps: [], candidates: [] }), /exactly one/);
+});
+
+test('results with a seed above 2^53 are plain JSON and the exact text stays available', () => {
+  const outcome = '{"seed":42776748374124289,"alpha":0.5}', config = '{"seed":42776748374124289}';
+  const pipeline = new NativePipeline(`{"config":${config},"training_outcome":${outcome}}`);
+  const multimodal = new NativeMultimodal(`{"config":${config},"target_models":[{"model":{"training_outcome":${outcome}}}]}`);
+  assert.equal(JSON.stringify(pipeline.outcome), JSON.stringify(JSON.parse(outcome)));
+  assert.equal(JSON.stringify(multimodal.outcomes), JSON.stringify([JSON.parse(outcome)]));
+  for (const model of [pipeline, multimodal]) {
+    assert.equal(JSON.stringify(model.config), JSON.stringify(JSON.parse(config)));
+    assert.match(model.toNativeJSON(), /42776748374124289/);
+  }
 });
 
 test('native prediction reads typed-array rows and refuses values JSON cannot carry', {

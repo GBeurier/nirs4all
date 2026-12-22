@@ -18,4 +18,5 @@ export class NativePipeline {
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;
 }
+  /** Presentation views: JSON.stringify works, and an integer above 2^53 is rounded. `toNativeJSON()` has the exact text. */
 export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;

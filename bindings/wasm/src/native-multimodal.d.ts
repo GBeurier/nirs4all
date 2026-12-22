@@ -6,6 +6,7 @@ export interface NativeSourcePolicy {
 }
 /** Native CPU profile: ordered IO sources, Methods encoders and per-target DAG models. */
 export class NativeMultimodal {
+  /** Presentation views: JSON.stringify works, and an integer above 2^53 is rounded. `toNativeJSON()` has the exact text. */
   readonly config: Record<string, unknown>;
   readonly outcomes: Record<string, unknown>[];
   toNativeJSON(): string;

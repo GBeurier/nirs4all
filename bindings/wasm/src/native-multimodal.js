@@ -1,11 +1,10 @@
 import { invoke, library } from './native-cli.js';
-import { parseExact } from './methods/browser-operations.mjs';
 
 export class NativeMultimodal {
   #nativeJson; #options;
   constructor(nativeJson, options = {}) { this.#nativeJson = nativeJson; this.#options = { cli: options.cli, methodsLibrary: options.methodsLibrary }; }
-  get config() { return parseExact(this.#nativeJson).config; }
-  get outcomes() { return parseExact(this.#nativeJson).target_models.map(entry => entry.model.training_outcome); }
+  get config() { return JSON.parse(this.#nativeJson).config; }
+  get outcomes() { return JSON.parse(this.#nativeJson).target_models.map(entry => entry.model.training_outcome); }
   toNativeJSON() { return this.#nativeJson; }
   async predict(value, options = {}) {
     const merged = { ...this.#options, ...options };
