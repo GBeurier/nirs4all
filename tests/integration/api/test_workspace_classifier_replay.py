@@ -21,8 +21,11 @@ def test_classifier_workspace_replay_keeps_full_nonzero_label_vocabulary(tmp_pat
     x_train = centers[class_rows] + rng.normal(0.0, 0.25, size=(len(class_rows), 2)).astype(np.float32)
     y_train = classes[class_rows]
     x = centers[[2, 0, 2]] + np.array([[0.1, 0.0], [0.0, 0.1], [-0.1, 0.1]], dtype=np.float32)
-    expected = LogisticRegression().fit(x_train, y_train).predict(x)
+    reference = LogisticRegression().fit(x_train, y_train)
+    expected = reference.predict(x)
+    expected_proba = reference.predict_proba(x)
     assert expected.tolist() == [42, 2, 42]
+    assert reference.classes_.tolist() == classes.tolist()
     train = {"X": x_train, "y": y_train, "sample_ids": [f"fit.{i}" for i in range(len(x_train))]}
     with nirs4all.run(
         [StratifiedKFold(3, shuffle=True, random_state=8), LogisticRegression()],
@@ -51,12 +54,27 @@ def test_classifier_workspace_replay_keeps_full_nonzero_label_vocabulary(tmp_pat
         "schema_version": 1, "class_labels": [0, 1, 2], "label_names": classes.tolist(),
     }
     assert owner["prediction"]["predicted_class_ids"] == [2, 0, 2]
+    probabilities = owner["prediction"]["probabilities"]
+    assert set(probabilities) == {"class_ids", "values"}
+    # Columns follow the fitted estimator.classes_, named by their vocabulary IDs.
+    names = owner["prediction"]["vocabulary"]["label_names"]
+    assert [names[class_id] for class_id in probabilities["class_ids"]] == reference.classes_.tolist()
+    proba = np.asarray(probabilities["values"], dtype=float)
+    assert proba.shape == (len(ids), len(classes))
+    # Rows keep the caller's physical order, matching an independent sklearn fit.
+    np.testing.assert_allclose(proba, expected_proba, rtol=1e-6, atol=1e-9)
+    # Signed column-order check: the real predict() class column strictly dominates.
+    for row, class_id in enumerate(owner["prediction"]["predicted_class_ids"]):
+        column = probabilities["class_ids"].index(class_id)
+        assert np.all(proba[row, column] - np.delete(proba[row], column) > 0.0)
+    assert not np.allclose(proba[:, ::-1], expected_proba, rtol=1e-6, atol=1e-9)
     restored = nirs4all.load_workspace_predict_result(workspace, prediction_id)
     np.testing.assert_array_equal(restored.y_pred, expected)
     assert restored.y_pred.dtype == np.int64
     assert restored.sample_ids == ids
     np.testing.assert_array_equal(restored.metadata["X"], x)
     assert restored.conformal_guarantee_status is None
+    assert restored.metadata["native_prediction"]["classification"]["probabilities"] == probabilities
 
 
 def test_integer_valued_ridge_replay_publishes_regression(tmp_path: Path):

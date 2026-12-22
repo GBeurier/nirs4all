@@ -542,7 +542,7 @@ def _maybe_publish_predict_result(
     if not save_to_workspace:
         return result
 
-    from nirs4all.pipeline.dagml.prediction_targets import prediction_vocabulary
+    from nirs4all.pipeline.dagml.prediction_targets import prediction_probabilities, prediction_vocabulary
 
     from ._native_prediction import save_native_prediction
 
@@ -572,6 +572,7 @@ def _maybe_publish_predict_result(
         model_name=result.model_name,
         task_type=task_type,
         class_vocabulary=vocabulary,
+        probabilities=prediction_probabilities(result),
         source=source,
         preprocessings=result.preprocessing_steps,
     )

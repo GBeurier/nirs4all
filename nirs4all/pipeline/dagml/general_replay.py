@@ -182,6 +182,14 @@ def predict_captured_artifact(
         from .fixed_cohort_views import FixedCohortViewStore
 
         fixed_views = FixedCohortViewStore(resolver, named_input, envelope)
+    # Only a plain single-target classifier replayed in its fitted label space
+    # has one authentic fixed class axis for predict_proba columns.
+    probability_classes = None
+    if (named_input is None and late_contract is None and runtime_target_transform is None and metadata_by_id is None
+            and len(names) == 1 and not isinstance(estimator, (
+                _MultiBlockEstimator, _SourceConcatEstimator, _DagmlNativeStackingModel,
+                _DagmlNativeFusionModel, _DagmlNativeBySourceFusionModel))):
+        probability_classes = _probability_classes(estimator)
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
         if task["phase"] != "PREDICT":
@@ -248,7 +256,17 @@ def predict_captured_artifact(
             "partition": "final", "fold_id": None, "sample_ids": ids,
             "values": values.tolist(), "target_names": names,
         }
-        result = _build_result(task, [block], [], {})
+        probabilities: list[dict[str, Any]] = []
+        if probability_classes is not None:
+            distribution = np.asarray(estimator.predict_proba(x, **options), dtype=float)
+            if distribution.shape != (len(ids), len(probability_classes)):
+                raise ValueError("captured predict_proba width disagrees with the fitted estimator classes")
+            # Same task fields as node_runner; points stay the real predict().
+            probabilities.append({
+                "producer_node": model_id, "partition": "final", "fold_id": None, "sample_ids": ids,
+                "class_labels": probability_classes, "values": distribution.tolist(), "point_is_class_label": True,
+            })
+        result = _build_result(task, [block], [], {}, classification_probabilities=probabilities)
         if captured_domain is not None:
             validated = validate_captured_bin_domain(y_transform)
             if validated != captured_domain:
@@ -272,7 +290,23 @@ def predict_captured_artifact(
     if len(ids) != len(set(ids)) or set(ids) != set(storage_ids) or block["target_names"] != names:
         raise ValueError("native replay output identities or targets disagree with its input cohort")
     position = {sample_id: index for index, sample_id in enumerate(ids)}
-    values = np.asarray(block["values"], dtype=float)[[position[sample_id] for sample_id in storage_ids]]
+    order = [position[sample_id] for sample_id in storage_ids]
+    values = np.asarray(block["values"], dtype=float)[order]
+    distributions = [item for result in outcome["node_results"] for item in result.get("classification_probabilities") or ()
+                     if item["producer_node"] == model_id]
+    if len(distributions) != (1 if probability_classes is not None else 0):
+        raise ValueError("native PREDICT did not return exactly the emitted classification probabilities")
+    probabilities: dict[str, Any] | None = None
+    if probability_classes is not None:
+        (distribution,) = distributions
+        if (distribution.get("producer_port") != block.get("producer_port") or distribution.get("partition") != block.get("partition")
+                or distribution.get("fold_id") != block.get("fold_id") or distribution["sample_ids"] != ids
+                or distribution["class_labels"] != probability_classes or distribution.get("point_is_class_label") is not True):
+            raise ValueError("native classification probabilities disagree with their PREDICT block or fitted classes")
+        matrix = np.asarray(distribution["values"], dtype=float)
+        if matrix.shape != (len(ids), len(probability_classes)):
+            raise ValueError("native classification probabilities do not cover every PREDICT row and class")
+        probabilities = {"class_labels": probability_classes, "values": matrix[order]}
     evidence = {
         "engine": "dag-ml", "execution_profile": "captured_artifact_replay", "phase": outcome["phase"],
         "effective_plan": outcome["effective_plan"], "node_results": outcome["node_results"], "scores": outcome["scores"],
@@ -282,6 +316,11 @@ def predict_captured_artifact(
     }
     if public_target_transform is not None:
         values = np.asarray(public_target_transform.decode(values))
+    if probabilities is not None:
+        from .prediction_targets import CAPTURED_PROBABILITIES_KEY
+
+        # Private hand-off: attach_categorical_scoring_context removes it.
+        evidence[CAPTURED_PROBABILITIES_KEY] = probabilities
     if named_origin is not None:
         evidence["named_refit_origin"] = json.loads(json.dumps(named_origin))
         evidence["named_refit_fingerprint"] = artifact["named_refit_fingerprint"]
@@ -290,7 +329,20 @@ def predict_captured_artifact(
         evidence["late_partial_refit_fingerprint"] = artifact.get("late_partial_refit_fingerprint")
     if captured_domain is not None:
         evidence["target_domain"] = json.loads(json.dumps(captured_domain[1]))
+        evidence["native_prediction_id"] = block["prediction_id"]
     return (values.ravel() if len(names) == 1 else values), evidence
+
+
+def _probability_classes(estimator: Any) -> list[float] | None:
+    """Return the fitted class axis of a classifier exposing real predict_proba."""
+    from .target_capture import _predicts_encoded_classes
+
+    if not _predicts_encoded_classes(estimator) or not callable(getattr(estimator, "predict_proba", None)):
+        return None
+    classes = np.asarray(getattr(estimator, "classes_", None), dtype=float)
+    if classes.ndim != 1 or len(classes) < 2 or not np.isfinite(classes).all() or len(np.unique(classes)) != len(classes):
+        raise ValueError("captured classifier probabilities require one fixed fitted class axis")
+    return [float(label) for label in classes]
 
 
 def _prediction_content_fingerprint(spectro: Any) -> str:

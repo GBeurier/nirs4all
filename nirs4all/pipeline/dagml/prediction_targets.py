@@ -16,6 +16,9 @@ from .target_domains import validate_captured_bin_domain
 if TYPE_CHECKING:
     from nirs4all.api.result import PredictResult
 
+# Replay evidence key carrying checked native PREDICT class probabilities.
+CAPTURED_PROBABILITIES_KEY = "_captured_classification_probabilities"
+
 
 def _bin_count(transformer: CategoricalTargetTransform) -> int:
     from n4m import roles
@@ -45,6 +48,7 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
     """Attach a private fitted context; public metadata remains plain JSON."""
     from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeStackingModel
 
+    probabilities = result.metadata.pop(CAPTURED_PROBABILITIES_KEY, None)
     transformer = artifact.get("y_transform")
     estimator = artifact["estimator"]
     if transformer is None and isinstance(estimator, _DagmlExportedModel):
@@ -60,7 +64,13 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
             owner = transformer if isinstance(transformer, CapturedTargetTransform) else estimator
             labels = getattr(owner, "classes_", None)
             result.__dict__["_prediction_class_axis"] = None if labels is None else np.asarray(labels).tolist()
+        if probabilities is not None:
+            result.__dict__["_prediction_probabilities"] = _probability_columns(
+                probabilities, result.__dict__.get("_prediction_class_axis"), transformer,
+            )
         return result
+    if probabilities is not None:
+        raise ValueError("learned or fixed target bins have no captured classifier probability axis")
     validate_captured_bin_domain(transformer)
     result.__dict__["_prediction_class_axis"] = list(range(_bin_count(transformer)))
     result.__dict__["_categorical_scoring_transform"] = deepcopy(transformer)
@@ -69,6 +79,30 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
         "fitted_on_prediction_cohort": False,
     }
     return result
+
+
+def _probability_columns(probabilities: dict[str, Any], axis: list[Any] | None, transformer: Any) -> dict[str, Any]:
+    """Name predict_proba columns, in fitted estimator.classes_ order, by captured axis IDs."""
+    if axis is None:
+        raise ValueError("captured class probabilities require the fitted classifier class axis")
+    classes = np.asarray(probabilities["class_labels"], dtype=float)
+    labels = transformer.decode(classes.reshape(-1, 1)) if isinstance(transformer, CapturedTargetTransform) else classes
+    position = {label: index for index, label in enumerate(axis)}
+    try:
+        class_ids = [position[label] for label in np.asarray(labels).reshape(-1).tolist()]
+    except KeyError as exc:
+        raise ValueError("captured probability classes lie outside the fitted class axis") from exc
+    if sorted(class_ids) != list(range(len(axis))):
+        raise ValueError("captured probability classes must cover the complete fixed class axis once")
+    return {"class_ids": class_ids, "values": probabilities["values"]}
+
+
+def prediction_probabilities(result: PredictResult) -> dict[str, Any] | None:
+    """Expose authentic captured class probabilities for explicit standalone publication."""
+    captured = result.__dict__.get("_prediction_probabilities")
+    if captured is None:
+        return None
+    return {"class_ids": list(captured["class_ids"]), "values": captured["values"].tolist()}
 
 
 def prediction_vocabulary(result: PredictResult) -> dict[str, Any] | None:
