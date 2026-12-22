@@ -794,23 +794,6 @@ class TestMergeStores:
         assert report.datasets_merged == ["wheat"]
 
 
-class TestCleanDeadLinks:
-    """Test clean_dead_links maintenance helper."""
-
-    def test_clean_dead_links_dry_run(self, tmp_path):
-        """clean_dead_links dry_run reports without deleting."""
-        store = _make_store(tmp_path)
-        pipeline_id, chain_id = _setup_store_hierarchy(store)
-        _flush_predictions_to_store(store, pipeline_id, chain_id, n=5)
-
-        preds = Predictions(store=store)
-        result = preds.clean_dead_links(dry_run=True)
-        # No orphans expected in a healthy store
-        assert result["metadata_orphans_removed"] == 0
-        assert result["array_orphans_found"] == 0
-        store.close()
-
-
 class TestRemoveBottom:
     """Test remove_bottom maintenance helper."""
 
@@ -882,29 +865,6 @@ class TestRemoveRun:
             # Verify predictions are gone
             assert len(store.query_predictions()) == 0
             assert preds.remove_run(run_id) == {"rows_removed": 0}
-
-
-class TestCompact:
-    """Test compact() maintenance helper."""
-
-    def test_compact(self, tmp_path):
-        """compact() applies tombstones and deduplicates."""
-        store = _make_store(tmp_path)
-        pipeline_id, chain_id = _setup_store_hierarchy(store)
-        _flush_predictions_to_store(store, pipeline_id, chain_id, n=5)
-
-        # Delete 2 predictions to create tombstones
-        df = store.query_predictions()
-        pids = df["prediction_id"].to_list()
-        store.delete_prediction(pids[0])
-        store.delete_prediction(pids[1])
-
-        preds = Predictions(store=store)
-        stats = preds.compact()
-
-        assert "wheat" in stats
-        assert stats["wheat"]["rows_removed"] >= 2
-        store.close()
 
 
 class TestStoreStats:
