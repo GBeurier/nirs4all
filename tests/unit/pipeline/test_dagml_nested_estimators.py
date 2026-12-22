@@ -166,16 +166,17 @@ def test_public_stacking_executes_real_dag_and_captures_fitted_model(classificat
 
 
 @pytest.mark.parametrize("model, message", [
-    (StackingRegressor([("base", Ridge())], final_estimator=Ridge(), cv="prefit"), "default or integer CV"),
-    (StackingRegressor([("base", LogisticRegression())], final_estimator=Ridge(), cv=3), "requires matching scikit-learn"),
-])
-def test_retained_stacking_refuses_unmeasured_scope(model, message, tmp_path, monkeypatch):
+    (StackingRegressor([("base", Ridge())], final_estimator=Ridge(), cv="prefit"), "This Ridge instance is not fitted yet"),
+    (StackingRegressor([("base", LogisticRegression())], final_estimator=Ridge(), cv=3), "The estimator LogisticRegression should be a regressor"),
+], ids=["prefit without fitted models", "classifier in a regressor"])
+def test_an_invalid_stacking_estimator_gives_the_error_of_scikit_learn(model, message, tmp_path):
+    """As in 1.10.0, the fit starts and scikit-learn itself refuses the estimator."""
+    from dag_ml import DagMlRuntimeError
+
     import nirs4all
 
-    def forbid_fit(*args, **kwargs):
-        pytest.fail("Refused stacking scope reached fit")
-
-    monkeypatch.setattr(StackingRegressor, "fit", forbid_fit)
     X = np.random.default_rng(42).normal(size=(24, 4))
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(Exception, match=message):
+        clone(model).fit(X, X[:, 0])
+    with pytest.raises(DagMlRuntimeError, match=message):
         nirs4all.run([KFold(3), model], (X, X[:, 0]), workspace_path=tmp_path, verbose=0)

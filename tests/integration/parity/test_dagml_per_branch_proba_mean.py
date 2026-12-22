@@ -197,11 +197,13 @@ def test_legacy_merge_selection_metrics_complete_native_stacking(tmp_path, monke
         base_reports = [report for report in reports if str(report["producer_node"]).startswith("branch:")
                         and report["partition"] == "validation"]
         assert base_reports
-        if metric == "f1":
-            assert all(np.isfinite(report["metrics"]["f1"]) for report in base_reports)
-        else:
-            # Legacy has no ranked validation evidence for these two names in
-            # this pipeline; both engines retain first-model fallback.
-            assert all(metric not in report["metrics"] for report in base_reports)
+        # 1.10.0 had no validation score for auc and log_loss, and kept the first model.
+        # DAG-ML now computes both on the folds that rank the models. It calls
+        # auc roc_auc, and the averages over the folds have labels only.
+        if metric != "f1":
+            base_reports = [report for report in base_reports if report["fold_id"] not in ("avg", "w_avg")]
+        assert len(base_reports) >= 4 * 3
+        reported = {"auc": "roc_auc"}.get(metric, metric)
+        assert all(np.isfinite(report["metrics"][reported]) for report in base_reports)
     finally:
         native.close()

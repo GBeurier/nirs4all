@@ -388,33 +388,21 @@ _SELECTION_SCORES: dict[str, Callable[[np.ndarray, np.ndarray], float]] = {
     "auc": lambda truth, probability: roc_auc_score(truth, probability[:, 1]),
     "log_loss": lambda truth, probability: -log_loss(truth, probability),
 }
-_UNRANKED = pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "Defect, also in the published 1.10.0 package: no validation report carries this metric, so merge selection silently keeps the first declared model."
-))
 
 
 @pytest.mark.parametrize(("metric", "best_declared_first"), [
     ("f1", True), ("f1", False), ("accuracy", True), ("accuracy", False),
-    # The first position hides the defect when it is also the best rank.
-    ("auc", True), pytest.param("auc", False, marks=_UNRANKED),
-    ("log_loss", True), pytest.param("log_loss", False, marks=_UNRANKED),
+    # 1.10.0 did not compute these two metrics and kept the first declared model.
+    ("auc", True), ("auc", False), ("log_loss", True), ("log_loss", False),
 ])
 def test_branch_selection_ranks_candidates_by_the_requested_metric(tmp_path, monkeypatch, observed_fits, metric: str, best_declared_first: bool) -> None:
-    """The kept branch model has the best nested validation score, whatever the declaration order.
-
-    A metric that cannot be ranked must be refused. It must not select by position.
-    """
+    """The kept branch model has the best nested validation score, whatever the declaration order."""
     _transport("in_process", monkeypatch)
     x, y = _classes(2)
     weak, strong = _FIRST_BRANCH
     branch = [strong, weak] if best_declared_first else [weak, strong]
     folds = list(_CLASS_CV.split(x[:_CLASS_TRAIN], y[:_CLASS_TRAIN]))
-    try:
-        result = _run(_branch_pipeline(branch, select="best", metric=metric), x, y, _CLASS_TRAIN, tmp_path)
-    except RtError:
-        assert metric in ("auc", "log_loss")
-        return
-    with result:
+    with _run(_branch_pipeline(branch, select="best", metric=metric), x, y, _CLASS_TRAIN, tmp_path) as result:
         observations = _terminal_rows(result, folds)
     fitted_rows = observed_fits(x)
     for fit, samples, row, refit in observations:
