@@ -1,0 +1,1 @@
+{"steps":[{"method_id":"preprocessing.scaling.standard_scale","role":"transformer","params":{}},{"method_id":"models.regularized.ridge","role":"regressor","params":{"scale_x":false}}],"candidates":[{"alpha":0.1},{"alpha":1.0}]}

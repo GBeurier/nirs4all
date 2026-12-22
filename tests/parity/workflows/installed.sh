@@ -86,6 +86,8 @@ measure fixture "$py" -I "$fixtures/make_multimodal_fixture.py" --sdk-source "$N
 measure oracle "$py" -I "$fixtures/check_multimodal_oracle.py" --sdk-source "$NIRS4ALL_SDK_SOURCE" --directory "$NIRS4ALL_MULTIMODAL_FIXTURE"
 measure host-experiment env -u PYTHONPATH "$py" -s tests/parity/workflows/host_experiment.py > "$out/host-experiment.log"
 measure native-snapshot env -u PYTHONPATH "$py" -I tests/parity/workflows/native_snapshot.py "$out/native-snapshot.json" > "$out/native-snapshot.log" 2>&1
+measure canonical-n4a "$py" -I tests/parity/workflows/canonical_n4a.py "$out/canonical-n4a" \
+    "${NIRS4ALL_R_SOURCE:-clients/r}/tests/n4a-python-regression.R" > "$out/canonical-n4a.log" 2>&1
 export WORKFLOW_EVIDENCE="$out/workflows.json"
 target=test-workflow-parity
 export PYTEST_ADDOPTS="--junitxml=$out/$target.xml"

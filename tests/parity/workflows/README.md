@@ -73,6 +73,14 @@ model archive and calibration identities against the Core oracle.
 A missing client fails the gate. Evidence is written to
 `native-snapshot.json` and `native-snapshot.log`.
 
+The [canonical .n4a exchange](canonical_n4a.py) uses the installed Python SDK
+to export a two-target native regression and the installed R SDK to inspect
+and replay it on two physical row orders. It checks the archive pin, ordered
+sample IDs and target names, and all values against Python's public replay.
+The runner fails if either client is missing or the R assertions do not run.
+Set `NIRS4ALL_R_SOURCE` to the corresponding R test checkout when running
+locally. Evidence is written to `canonical-n4a/` and `canonical-n4a.log`.
+
 After publication, run [Installed Linux workflow parity](../../../.github/workflows/installed-parity.yml)
 from the Core revision that contains the tests to qualify. Supply the five
 exact release versions without tag prefixes. The expanded tests require
