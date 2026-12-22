@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Data partitions
 
+- With a declared test set, native Methods and mixed Python pipelines
+  retain predictions from each fitted fold even when `refit=False`.
+  Inspect them with `result.predictions.filter_predictions(partition="test",
+  load_arrays=True)`. The fold models still use only their training rows.
+- Spectral callbacks receive the measured wavelengths on transformation
+  even when a custom `fit` implementation does not store them. A feature
+  index cannot stand in for a physical wavelength.
+
 - Explicit `val_x`/`val_y` and named `validation_x`/`validation_y` inputs now
   provide a real model-selection holdout. Use `test_x`/`test_y` for data that
   should only measure the final model. Refit still uses the declared training

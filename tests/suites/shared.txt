@@ -249,6 +249,7 @@ tests/integration/api/test_workspace_fold_class_vocabulary.py
 tests/integration/api/test_workspace_independent_outputs.py
 tests/integration/api/test_workspace_interleaved_checkpoints.py
 tests/integration/api/test_workspace_masked_metrics.py
+tests/integration/api/test_workspace_mixed_native_holdout.py
 tests/integration/api/test_workspace_multimodal_retained_inputs.py
 tests/integration/api/test_workspace_prediction_exact_axes.py::test_invalid_sample_indices_are_refused
 tests/integration/api/test_workspace_prediction_exact_axes.py::test_missing_arrays_and_indices_stay_missing

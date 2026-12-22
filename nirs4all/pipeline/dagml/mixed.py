@@ -33,15 +33,14 @@ class HostOperators:
         self.store: dict[Any, Any] = {}
         self.calls = 0
 
-    def __call__(self, task: dict[str, Any], fit: Any, prediction: Any, columns: list[str] | None) -> Any:
+    def __call__(self, task: dict[str, Any], fit: Any, validation: Any, test: Any, columns: list[str] | None) -> Any:
         from .in_process_runner import _capture_refit_artifacts, run_node
         from .node_runner import _FittedXChain
 
         self.calls += 1
-        # Core already resolved the incoming handles to the supplied matrices.
-        # Test scoring is a separate, refit-only operation in this profile.
-        views = {k: dict(v) for k, v in task["data_views"].items() if not (task["phase"] == "FIT_CV" and k.endswith(":test"))}
-        task = {**task, "input_handles": {}, "data_views": views}
+        # Core resolved these handles. run_node selects fitting rows from
+        # the training view and predicts each companion by its scheduled IDs.
+        task = {**task, "input_handles": {}}
         node_id = task["node_plan"]["node_id"]
         variant = task.get("variant_id") or "base"
         for view in task["data_views"].values():
@@ -54,7 +53,7 @@ class HostOperators:
                 elif len(axes) == 1:
                     key = next(iter(axes))
                     view["extra"]["feature_axes"] = {key: [axes[key][int(c[1:])] for c in columns]}
-        resolver = _EdgeResolver(self.resolver, [fit, prediction] if prediction else [fit])
+        resolver = _EdgeResolver(self.resolver, [rows for rows in (fit, validation, test) if rows is not None])
         target = self.nodes[node_id].get("metadata", {}).get("nirs4all_target_transform")
         result = run_node(task, resolver, self.nodes.__getitem__, self.store, [], target)
         if task["phase"] == "REFIT":
@@ -71,10 +70,12 @@ class HostOperators:
             self.transforms[(node_id, variant)] = transformer
 
         def project(view: Any) -> Any:
+            if view is None:
+                return None
             _, values, width = view
             x = np.asarray(transformer.transform(np.asarray(values).reshape(-1, width)), dtype=float)
             return x.ravel().tolist(), *x.shape
 
         names = getattr(transformer, "get_feature_names_out", None)
         aligned = columns is not None and callable(names) and list(names(columns)) == columns
-        return result, (project(fit), project(prediction) if prediction else None, aligned)
+        return result, (project(fit), project(validation), project(test), aligned)
