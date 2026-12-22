@@ -1,55 +1,22 @@
-# Methods 1.7 applies the fusion pass simultaneously to interior coefficients.
-# Measure both penalties through the Python Methods C ABI to check that the
-# nonzero l1 penalty changes the predictive coefficients.
+# Both penalties of fused sparse PLS, compared with the same formulas in base R.
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 train <- outer(seq_len(21L), seq_len(12L), function(s, b)
   sin(s * b / 9) + cos(s + b / 7) + s * b / 100)
 colnames(train) <- paste0("wl", seq_len(ncol(train)))
 y <- 1.3 + 0.7 * train[, 2L] - 0.4 * train[, 6L]
 held <- train[c(2L, 8L, 17L), , drop = FALSE] + 0.031
-golden <- list(
-  `0` = c(1.340662043539766, 2.011174826924582, 0.6897250337628458),
-  `0.05` = c(1.3369905146534615, 1.937675399275657,
-             0.7538427622119366))
 
-fits <- lapply(names(golden), function(lambda) {
-  pipeline <- nirs4all_pipeline(learner = nirs4all_n4m_method(
-    "fused_sparse_pls", 2L,
-    list(l1_lambda = as.numeric(lambda), fusion_lambda = 0.05)))
-  nirs4all_fit(pipeline, train, y)
-})
-names(fits) <- names(golden)
-for (lambda in names(golden))
-  stopifnot(max(abs(predict(fits[[lambda]], held) - golden[[lambda]])) < 1e-10)
-stopifnot(max(abs(golden[["0"]] - golden[["0.05"]])) > 1e-3,
-  max(abs(fits[["0"]]$state$coefficients -
-    fits[["0.05"]]$state$coefficients)) > 1e-5)
-
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/fused_sparse_peer.py"))
-    "helpers/fused_sparse_peer.py" else "tests/helpers/fused_sparse_peer.py"
-  rows <- function(X) lapply(seq_len(nrow(X)), function(i)
-    unname(as.numeric(X[i, ])))
-  request <- tempfile(fileext = ".json")
-  response <- tempfile(fileext = ".json")
-  for (lambda in names(golden)) {
-    writeLines(as.character(jsonlite::toJSON(list(
-      train = rows(train), held = rows(held), y = unname(as.numeric(y)),
-      n_components = 2L, l1_lambda = as.numeric(lambda),
-      fusion_lambda = 0.05), auto_unbox = TRUE, digits = 17L)), request)
-    output <- suppressWarnings(system2(python,
-      c(shQuote(helper), shQuote(request), shQuote(response)),
-      stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (!is.null(status) && status != 0L)
-      stop("Python FusedSparsePLS n4m peer failed: ",
-        paste(output, collapse = "\n"))
-    peer <- jsonlite::fromJSON(response)
-    stopifnot(max(abs(peer$predictions - golden[[lambda]])) < 1e-10,
-      max(abs(peer$coefficients -
-        as.numeric(fits[[lambda]]$state$coefficients))) < 1e-10)
-  }
-  unlink(c(request, response))
+previous <- NULL
+for (penalty in list(c(0, 0), c(0, 0.05), c(0.05, 0.05), c(0.05, 0.5))) {
+  pipeline <- nirs4all_pipeline(learner = nirs4all_n4m_method("fused_sparse_pls", 2L,
+    list(l1_lambda = penalty[[1L]], fusion_lambda = penalty[[2L]])))
+  predictions <- predict(nirs4all_fit(pipeline, train, y), held)
+  stopifnot(max(abs(predictions - ref_fused_pls_predict(train, y, held, 2L,
+    penalty[[1L]], penalty[[2L]]))) < 1e-10)
+  # Each change of a penalty changes the predictions.
+  if (!is.null(previous)) stopifnot(max(abs(predictions - previous)) > 1e-3)
+  previous <- predictions
 }

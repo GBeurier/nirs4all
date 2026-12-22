@@ -2,6 +2,8 @@
 # coefficients are a predictor on fresh source/target-domain spectra, while
 # the target-domain spectra themselves are part of the fit recipe.
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 source <- outer(seq_len(28L), seq_len(8L), function(i, j)
   sin(i * j / 10) + cos(i / 3 + j / 8) + i * j / 110)
@@ -127,30 +129,12 @@ if (nzchar(cli) && requireNamespace("dagml", quietly = TRUE)) {
   }
 }
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/dipls_peer.py"))
-    "helpers/dipls_peer.py" else "tests/helpers/dipls_peer.py"
-  rows <- function(matrix) lapply(seq_len(nrow(matrix)), function(i)
-    unname(as.numeric(matrix[i, ])))
-  request <- tempfile(fileext = ".json")
-  response <- tempfile(fileext = ".json")
-  writeLines(as.character(jsonlite::toJSON(list(
-    source = rows(source), target = rows(target), held = rows(held),
-    y = unname(as.numeric(y)), n_components = 2L, di_lambda = 0.7),
-    auto_unbox = TRUE, digits = 17L)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python DI-PLS n4m peer failed: ", paste(output, collapse = "\n"))
-  peer <- jsonlite::fromJSON(response)
-  stopifnot(max(abs(peer$predictions - expected)) < 1e-10,
-    max(abs(peer$coefficients - as.numeric(native$coefficients))) < 1e-10,
-    max(abs(peer$x_mean - as.numeric(native$x_mean))) < 1e-10,
-    max(abs(peer$y_mean - as.numeric(native$y_mean))) < 1e-10)
-  unlink(c(request, response))
+# The published algorithm in base R, with and without the domain penalty.
+for (lambda in c(0, 0.7, 50)) {
+  model <- nirs4all_fit(nirs4all_pipeline(learner = nirs4all_n4m_method(
+    "di_pls", 2L, list(X_target = target, di_lambda = lambda))), source, y)
+  stopifnot(max(abs(predict(model, held) - ref_domain_invariant_pls_predict(
+    source, y, target, held, 2L, lambda))) < 1e-10)
 }
 
 for (invalid in list(list(), list(X_target = as.data.frame(target)),

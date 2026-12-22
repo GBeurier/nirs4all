@@ -8,6 +8,8 @@ if (!available && strict)
 
 if (available) {
   library(nirs4all)
+  source(if (file.exists("helpers/reference_models.R"))
+    "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
   X <- outer(seq_len(18L), seq_len(9L), function(i, j)
     1 + sin(i * j / 11) + cos((i + 2 * j) / 7) + i * j / 120)
   colnames(X) <- sprintf("wavelength_%03d", seq_len(ncol(X)))
@@ -63,62 +65,25 @@ if (available) {
   stopifnot(inherits(try(nirs4all_dag_predict(graph, wrong_columns),
                          silent = TRUE), "try-error"))
 
-  python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-  python_repo <- Sys.getenv("NIRS4ALL_PYTHON_NIRS4ALL_REPO", "")
-  if (nzchar(python) && nzchar(python_repo)) {
-    helper <- if (file.exists("helpers/python_topology_peer.py"))
-      "helpers/python_topology_peer.py" else
-      "tests/helpers/python_topology_peer.py"
-    request <- tempfile(fileext = ".json")
-    result <- tempfile(fileext = ".json")
-    on.exit(unlink(c(request, result)), add = TRUE)
-    writeLines(nirs4all_export_pipeline(pipeline), request)
-    output <- suppressWarnings(system2(python, c(shQuote(helper),
-      shQuote(request), shQuote(result), shQuote(python_repo)),
-      stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (is.null(status)) status <- 0L
-    if (status != 0L)
-      stop("Python nirs4all composed topology oracle failed: ",
-           paste(output, collapse = "\n"))
-    topology <- jsonlite::fromJSON(result)
-    stopifnot(isTRUE(topology$feature_merge),
-              !isTRUE(topology$stacking),
-              !isTRUE(topology$branches_without_merge),
-              identical(as.integer(topology$models), 1L))
-    numerical_helper <- if (file.exists("helpers/python_composed_branch_peer.py"))
-      "helpers/python_composed_branch_peer.py" else
-      "tests/helpers/python_composed_branch_peer.py"
-    rows <- function(matrix) lapply(seq_len(nrow(matrix)), function(index)
-      unname(as.numeric(matrix[index, ])))
-    python_predict <- function(train_X, train_y, validation_X) {
-      jsonlite::write_json(list(
-        python_root = python_repo,
-        recipe = jsonlite::fromJSON(nirs4all_export_pipeline(pipeline),
-                                    simplifyVector = FALSE),
-        train = rows(train_X), y = unname(as.numeric(train_y)),
-        validation = rows(validation_X)), request,
-        auto_unbox = TRUE, digits = 17)
-      output <- suppressWarnings(system2(python, c(shQuote(numerical_helper),
-        shQuote(request), shQuote(result)), stdout = TRUE, stderr = TRUE))
-      status <- attr(output, "status")
-      if (is.null(status)) status <- 0L
-      if (status != 0L)
-        stop("Python nirs4all composed numerical oracle failed: ",
-             paste(output, collapse = "\n"))
-      jsonlite::fromJSON(result)$predictions
-    }
-    python_full <- python_predict(X, y, external)
-    stopifnot(length(python_full) == nrow(external),
-              max(abs(python_full - predict(refit, external))) < 1e-8)
-    fold <- dsl$split_invocation$fold_set$folds[[1L]]
+  # The same recipe in base R, for the refit and for every fold. Only the
+  # selected columns come from the fitted step.
+  composed <- function(fitted, training, newdata) {
+    columns <- sort(fitted$step_states[[1L]])
+    training_spectra <- X[training, columns, drop = FALSE]
+    reference <- colMeans(training_spectra)
+    branches <- function(spectra) ref_snv(cbind(
+      ref_detrend(ref_scatter_correction(spectra, reference), 1L), ref_snv(spectra)))
+    ref_pls_predict(branches(training_spectra), y[training],
+                    branches(newdata[, columns, drop = FALSE]), 2L)
+  }
+  stopifnot(max(abs(predict(refit, external) -
+                      composed(refit, ids, external))) < 1e-8)
+  for (fold in dsl$split_invocation$fold_set$folds) {
     training <- as.character(unlist(fold$train_sample_ids, use.names = FALSE))
-    validation <- as.character(unlist(fold$validation_sample_ids,
-                                      use.names = FALSE))
-    python_fold <- python_predict(X[training, , drop = FALSE], y[training],
-                                  X[validation, , drop = FALSE])
-    stopifnot(length(python_fold) == length(validation),
-              max(abs(python_fold - expected_oof[validation])) < 1e-8)
+    validation <- as.character(unlist(fold$validation_sample_ids, use.names = FALSE))
+    fitted <- nirs4all_fit(pipeline, X[training, , drop = FALSE], y[training])
+    stopifnot(max(abs(expected_oof[validation] -
+      composed(fitted, training, X[validation, , drop = FALSE]))) < 1e-8)
   }
   child_record <- records[[match(
     "transform:nirs4all-r:002:scatter:001", record_ids)]]

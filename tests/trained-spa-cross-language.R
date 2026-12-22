@@ -15,10 +15,6 @@ recipes <- list(
   branch = nirs4all_pipeline(list(nirs4all_concat(list(
     selected = list(nirs4all_spa(profile = "auswahl_0_9", top_k = 5L, n_components = 2L)),
     baseline = list(nirs4all_snv())))), nirs4all_pls(2L)))
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
-matrix_rows <- function(value) lapply(seq_len(nrow(value)), function(index)
-  unname(as.list(as.numeric(value[index, ]))))
 
 if (core_available) {
   for (name in names(recipes)) {
@@ -63,38 +59,6 @@ if (core_available) {
       stopifnot(inherits(try(nirs4all_import_trained_pipeline(
         as.character(jsonlite::toJSON(altered, auto_unbox = TRUE))),
         silent = TRUE), "try-error"))
-    }
-
-    if (nzchar(python) && nzchar(python_root)) {
-      helper <- if (file.exists("helpers/trained_n4m_peer.py"))
-        "helpers/trained_n4m_peer.py" else "tests/helpers/trained_n4m_peer.py"
-      request <- tempfile(fileext = ".json")
-      response <- tempfile(fileext = ".json")
-      bundle <- tempfile(fileext = ".json")
-      python_bundle <- tempfile(fileext = ".json")
-      writeLines(text, bundle, useBytes = TRUE)
-      writeLines(as.character(jsonlite::toJSON(list(
-        python_root = python_root, bundle = bundle,
-        python_bundle = python_bundle,
-        train = matrix_rows(train), validation = matrix_rows(validation),
-        y = unname(as.list(y[1:28]))), auto_unbox = TRUE,
-        digits = 17L)), request)
-      output <- suppressWarnings(system2(python,
-        c(shQuote(helper), shQuote(request), shQuote(response)),
-        stdout = TRUE, stderr = TRUE))
-      status <- attr(output, "status")
-      if (is.null(status)) status <- 0L
-      if (status != 0L)
-        stop("Python trained SPA peer failed: ", paste(output, collapse = "\n"))
-      result <- jsonlite::fromJSON(response)
-      stopifnot(max(abs(result$predictions - expected)) < 1e-10,
-        max(abs(result$retrained_predictions - expected)) < 1e-8,
-        max(abs(result$python_predictions - expected)) < 1e-8)
-      python_fitted <- nirs4all_import_trained_pipeline(python_bundle)
-      stopifnot(max(abs(predict(python_fitted, validation) - expected)) < 1e-8,
-        max(abs(predict(nirs4all_retrain(python_fitted, train, y[1:28]),
-                        validation) - expected)) < 1e-8)
-      unlink(c(request, response, bundle, python_bundle))
     }
   }
 }

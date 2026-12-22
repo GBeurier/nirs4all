@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 X <- outer(seq_len(12L), seq_len(8L),
            function(i, j) sin(i * j / 7) + i * j / 50)
@@ -12,11 +14,9 @@ pipeline <- nirs4all_pipeline(list(step), nirs4all_pls(2L))
 fitted <- nirs4all_fit(pipeline, X[train, , drop = FALSE], y[train])
 
 manual_branch <- function(rows) {
-  derivative <- n4m::savgol_transform(n4m::snv_transform(
-    X[rows, , drop = FALSE]), 5L, 2L, 0L, 1, "interp", 0)
-  reference <- n4m::msc_fit(X[train, , drop = FALSE])
-  scatter <- n4m::detrend_transform(n4m::msc_transform(
-    X[rows, , drop = FALSE], reference), 1L)
+  derivative <- ref_savgol(ref_snv(X[rows, , drop = FALSE]), 5L, 2L)
+  scatter <- ref_detrend(ref_scatter_correction(
+    X[rows, , drop = FALSE], colMeans(X[train, , drop = FALSE])), 1L)
   colnames(derivative) <- paste0("derivative::feature:",
                                 sprintf("%08d", seq_len(ncol(derivative))))
   colnames(scatter) <- paste0("scatter::feature:",
@@ -33,37 +33,9 @@ stopifnot(identical(dim(transformed_train), c(8L, 16L)),
           max(abs(transformed_train - manual_branch(train))) < 1e-10,
           max(abs(transformed_validation - manual_branch(validation))) < 1e-10)
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/native_preprocessing_peer.py"))
-    "helpers/native_preprocessing_peer.py" else
-    "tests/helpers/native_preprocessing_peer.py"
-  rows <- function(values) lapply(seq_len(nrow(values)), function(index)
-    unname(as.numeric(values[index, ])))
-  request <- tempfile(fileext = ".json")
-  response <- tempfile(fileext = ".json")
-  branches <- list(
-    derivative = list(list(class = "n4m.SNV"),
-                      list(class = "n4m.SavitzkyGolay",
-                           params = list(window_length = 5L, mode = "interp"))),
-    scatter = list(list(class = "n4m.MSC"),
-                   list(class = "n4m.Detrend", params = list(polyorder = 1L))))
-  writeLines(as.character(jsonlite::toJSON(list(
-    train = rows(X[train, , drop = FALSE]),
-    validation = rows(X[validation, , drop = FALSE]),
-    branches = branches), auto_unbox = TRUE, digits = 17)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (is.null(status)) status <- 0L
-  if (status != 0L)
-    stop("Python n4m concat oracle failed: ", paste(output, collapse = "\n"))
-  oracle <- jsonlite::fromJSON(response)
-  stopifnot(max(abs(transformed_train - oracle$train)) < 1e-10,
-            max(abs(transformed_validation - oracle$validation)) < 1e-10)
-  unlink(c(request, response))
-}
+stopifnot(max(abs(predict(fitted, X[validation, , drop = FALSE]) -
+  ref_pls_predict(manual_branch(train), y[train],
+                  manual_branch(validation), 2L))) < 1e-10)
 
 path <- tempfile(fileext = ".rds")
 nirs4all_save(fitted, path)

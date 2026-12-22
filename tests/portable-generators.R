@@ -11,7 +11,7 @@ if (!nzchar(core_cli_path) || !file.exists(core_cli_path)) {
   quit(save = "no", status = 0L)
 }
 
-# Python expand_spec() yields the four preprocessing sequences in this order:
+# The product runs over the first list, then the second:
 # [SNV, SNV], [SNV, SG], [SG, SNV], [SG, SG]. The final PLS range then
 # varies the component count inside each sequence.
 recipe <- list(name = "cartesian_n4m", pipeline = list(
@@ -46,51 +46,12 @@ for (source in list(recipe,
       if (expected_kinds[[sequence]][[stage]] == "snv") nirs4all_snv()
       else nirs4all_savgol(if (stage == 1L) 5L else 7L, polyorder = 2L)
     })
+    stopifnot(identical(unname(pipeline$steps), expected_steps))
     manual <- nirs4all_pipeline(expected_steps, nirs4all_pls(components))
     actual <- predict(nirs4all_fit(pipeline, X, y), X)
     expected <- predict(nirs4all_fit(manual, X, y), X)
     stopifnot(max(abs(actual - expected)) < 1e-12)
   }
-}
-python_repo <- Sys.getenv("NIRS4ALL_PYTHON_NIRS4ALL_REPO")
-require_python <- identical(Sys.getenv("NIRS4ALL_REQUIRE_GENERATOR_PYTHON_PARITY"),
-                            "1")
-if (require_python && !nzchar(python_repo))
-  stop("strict generator parity requires NIRS4ALL_PYTHON_NIRS4ALL_REPO")
-if (nzchar(python_repo)) {
-  python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-  if (!nzchar(python)) python <- Sys.which("python3")
-  helper <- if (file.exists("helpers/portable_generator_oracle.py"))
-    "helpers/portable_generator_oracle.py" else
-    "tests/helpers/portable_generator_oracle.py"
-  stopifnot(file.exists(helper), file.exists(python), dir.exists(python_repo))
-  request <- tempfile(fileext = ".json")
-  response <- tempfile(fileext = ".json")
-  writeLines(as.character(jsonlite::toJSON(recipe, auto_unbox = TRUE)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response),
-      shQuote(python_repo)), stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (is.null(status)) status <- 0L
-  if (status != 0L)
-    stop("Python generator oracle failed: ", paste(output, collapse = "\n"))
-  oracle <- jsonlite::fromJSON(response, simplifyVector = FALSE)
-  variants <- nirs4all_expand_portable_pipelines(recipe)
-  stopifnot(length(oracle) == length(variants))
-  for (index in seq_along(oracle)) {
-    steps <- variants[[index]]$steps
-    actual_classes <- vapply(steps, function(step)
-      if (identical(step$kind, "snv")) "n4m.SNV" else "n4m.SavitzkyGolay",
-      character(1))
-    actual_windows <- lapply(steps, function(step)
-      if (identical(step$kind, "savgol")) step$window_length else NULL)
-    stopifnot(identical(actual_classes,
-                        as.character(unlist(oracle[[index]]$classes))),
-              identical(actual_windows, oracle[[index]]$windows),
-              identical(variants[[index]]$learner$spec$n_components,
-                        as.integer(oracle[[index]]$n_components)))
-  }
-  unlink(c(request, response))
 }
 bad <- recipe
 bad$pipeline[[1L]]$count <- 2L

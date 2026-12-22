@@ -17,14 +17,6 @@ params <- list(
   random_subspace_pls = list(n_estimators = 7L,
     features_per_subspace = 5L, seed = 13L),
   n_pls = list(mode_j = 3L, mode_k = 4L))
-rows <- function(value) lapply(seq_len(nrow(value)), function(index)
-  unname(as.list(as.numeric(value[index, ]))))
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
-helper <- if (file.exists("helpers/trained_n4m_peer.py"))
-  "helpers/trained_n4m_peer.py" else "tests/helpers/trained_n4m_peer.py"
-if (nzchar(python) && nzchar(python_root))
-  stopifnot(file.exists(helper), file.exists(python), dir.exists(python_root))
 
 check <- function(pipeline) {
   fitted <- nirs4all_fit(pipeline, X, y)
@@ -32,7 +24,6 @@ check <- function(pipeline) {
   document <- jsonlite::fromJSON(bundle_text, simplifyVector = FALSE)
   manifest <- jsonlite::fromJSON(document$manifest_json,
     simplifyVector = FALSE)
-  method <- pipeline$learner$spec$method
   expected_class <- tail(nirs4all_portable_class_names(
     nirs4all_load_pipeline(nirs4all_export_pipeline(pipeline))), 1L)
   stopifnot(identical(document$schema,
@@ -53,36 +44,6 @@ check <- function(pipeline) {
   nirs4all_save(imported, path)
   stopifnot(max(abs(predict(nirs4all_load(path), held) - expected)) < 1e-12)
   unlink(path)
-  if (nzchar(python) && nzchar(python_root)) {
-    request <- tempfile(fileext = ".json")
-    response <- tempfile(fileext = ".json")
-    bundle <- tempfile(fileext = ".json")
-    python_bundle <- tempfile(fileext = ".json")
-    writeLines(bundle_text, bundle, useBytes = TRUE)
-    writeLines(as.character(jsonlite::toJSON(list(
-      python_root = python_root, bundle = bundle,
-      python_bundle = python_bundle, train = rows(X),
-      validation = rows(held), y = unname(as.list(y)),
-      feature_names = unname(as.list(colnames(X)))),
-      auto_unbox = TRUE, digits = 17L)), request)
-    output <- suppressWarnings(system2(python,
-      c(shQuote(helper), shQuote(request), shQuote(response)),
-      stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (!is.null(status) && status != 0L)
-      stop("Python trained affine peer failed for ", method, ": ",
-           paste(output, collapse = "\n"))
-    result <- jsonlite::fromJSON(response)
-    stopifnot(max(abs(result$predictions - expected)) < 1e-10,
-      max(abs(result$retrained_predictions - expected)) < 1e-8,
-      max(abs(result$python_predictions - expected)) < 1e-8,
-      isTRUE(result$rejected_reordered), isTRUE(result$rejected_unnamed))
-    python_fitted <- nirs4all_import_trained_pipeline(python_bundle)
-    stopifnot(max(abs(predict(python_fitted, held) - expected)) < 1e-8,
-      max(abs(predict(nirs4all_retrain(python_fitted, X, y), held) - expected)) <
-        1e-8)
-    unlink(c(request, response, bundle, python_bundle))
-  }
   list(document = document, manifest = manifest, fitted = fitted)
 }
 

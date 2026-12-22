@@ -17,8 +17,6 @@ recipes <- list(
     msc = list(nirs4all_msc()),
     emsc = list(nirs4all_emsc(2L))))), nirs4all_pls(2L)))
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
 for (name in names(recipes)) {
   fitted <- nirs4all_fit(recipes[[name]], train, y[1:17])
   text <- nirs4all_export_trained_pipeline(fitted)
@@ -35,39 +33,6 @@ for (name in names(recipes)) {
   nirs4all_export_trained_pipeline(fitted, bundle)
   stopifnot(max(abs(predict(nirs4all_import_trained_pipeline(bundle),
                             validation) - expected)) < 1e-12)
-  if (nzchar(python) && nzchar(python_root)) {
-    helper <- if (file.exists("helpers/trained_n4m_peer.py"))
-      "helpers/trained_n4m_peer.py" else
-      "tests/helpers/trained_n4m_peer.py"
-    request <- tempfile(fileext = ".json")
-    response <- tempfile(fileext = ".json")
-    python_bundle <- tempfile(fileext = ".json")
-    writeLines(as.character(jsonlite::toJSON(list(
-      python_root = python_root, bundle = bundle,
-      python_bundle = python_bundle,
-      train = unname(split(train, row(train))),
-      validation = unname(split(validation, row(validation))),
-      y = unname(as.list(y[1:17]))), auto_unbox = TRUE,
-      digits = 17L)), request)
-    output <- suppressWarnings(system2(python,
-      c(shQuote(helper), shQuote(request), shQuote(response)),
-      stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (is.null(status)) status <- 0L
-    if (status != 0L)
-      stop(sprintf("Python trained %s replay failed: %s",
-        name, paste(output, collapse = "\n")))
-    result <- jsonlite::fromJSON(response)
-    stopifnot(max(abs(result$predictions - expected)) < 1e-10,
-      max(abs(result$retrained_predictions - expected)) < 1e-8,
-      max(abs(result$python_predictions - expected)) < 1e-8)
-    python_fitted <- nirs4all_import_trained_pipeline(python_bundle)
-    stopifnot(max(abs(predict(python_fitted, validation) - expected)) < 1e-8)
-    r_retrained <- nirs4all_retrain(python_fitted, train, y[1:17])
-    stopifnot(max(abs(predict(r_retrained, validation) - expected)) < 1e-8,
-      !identical(r_retrained$state, python_fitted$state))
-    unlink(c(request, response, python_bundle))
-  }
   unlink(bundle)
 }
 
@@ -123,4 +88,4 @@ portable_again <- nirs4all_import_trained_pipeline(
   nirs4all_export_trained_pipeline(raw_imported))
 stopifnot(max(abs(predict(portable_again, validation) -
                   predict(raw_fit, validation))) < 1e-12)
-message("trained native R/Python portable replay and retraining passed")
+message("trained native pipeline replay passed")

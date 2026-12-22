@@ -7,6 +7,8 @@ if (!available && strict) stop("strict grouped DAG test requires dagml and dag-m
 
 if (available) {
   library(nirs4all)
+  source(if (file.exists("helpers/reference_models.R"))
+    "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
   X <- outer(seq_len(12L), seq_len(8L),
              function(i, j) sin(i * j / 7) + i * j / 50)
   sample_ids <- sprintf("sample:%04d", seq_len(nrow(X)))
@@ -26,10 +28,6 @@ if (available) {
   stopifnot(identical(dsl$leakage_policy$split_unit, "group"),
             isTRUE(dsl$leakage_policy$require_group_ids),
             identical(as.integer(outcome$fit_cv_result_count), 3L))
-  python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-  helper <- if (file.exists("helpers/native_n4mm_peer.py"))
-    "helpers/native_n4mm_peer.py" else "tests/helpers/native_n4mm_peer.py"
-  if (nzchar(python)) stopifnot(file.exists(python), file.exists(helper))
   expected_oof <- stats::setNames(numeric(nrow(X)), sample_ids)
   for (fold in dsl$split_invocation$fold_set$folds) {
     train_ids <- as.character(unlist(fold$train_sample_ids, use.names = FALSE))
@@ -37,34 +35,9 @@ if (available) {
                                           use.names = FALSE))
     stopifnot(!length(intersect(unique(groups[train_ids]),
                                 unique(groups[validation_ids]))))
-    trained <- nirs4all_fit(pipeline, X[train_ids, , drop = FALSE], y[train_ids])
-    expected_oof[validation_ids] <- predict(trained,
-                                            X[validation_ids, , drop = FALSE])
-    if (nzchar(python)) {
-      request_path <- tempfile(fileext = ".json")
-      model_path <- tempfile(fileext = ".n4mm")
-      result_path <- tempfile(fileext = ".json")
-      rows <- function(matrix) lapply(seq_len(nrow(matrix)), function(index)
-        unname(as.numeric(matrix[index, ])))
-      writeLines(as.character(jsonlite::toJSON(list(
-        X = rows(X[train_ids, , drop = FALSE]),
-        y = unname(as.numeric(y[train_ids])),
-        predict_X = rows(X[validation_ids, , drop = FALSE])),
-        auto_unbox = TRUE, digits = NA)), request_path)
-      output <- suppressWarnings(system2(python, c(
-        shQuote(helper), "fit_plain", shQuote(model_path),
-        shQuote(request_path), shQuote(result_path)),
-        stdout = TRUE, stderr = TRUE))
-      status <- attr(output, "status")
-      if (is.null(status)) status <- 0L
-      if (status != 0L) stop("Python grouped fold fit failed: ",
-                             paste(output, collapse = "\n"))
-      python_predictions <- jsonlite::fromJSON(result_path)$predictions
-      stopifnot(length(python_predictions) == length(validation_ids),
-                max(abs(python_predictions -
-                          expected_oof[validation_ids])) < 1e-10)
-      unlink(c(request_path, model_path, result_path))
-    }
+    expected_oof[validation_ids] <- ref_pls_predict(
+      X[train_ids, , drop = FALSE], y[train_ids],
+      X[validation_ids, , drop = FALSE], 2L)
   }
   oof <- outcome$oof_average_results[[1L]]$aggregated_predictions[[1L]]
   oof_ids <- vapply(oof$unit_ids, `[[`, "", "id")

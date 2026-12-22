@@ -7,12 +7,13 @@ if (!available && strict) stop("strict native DAG parity requires dagml and dag-
 
 if (available) {
   library(nirs4all)
+  source(if (file.exists("helpers/reference_models.R"))
+    "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
   X <- outer(seq_len(18L), seq_len(9L),
              function(i, j) sin(i * j / 11) + cos(i / 3 + j) + i * j / 170)
   colnames(X) <- paste0("wl", seq_len(ncol(X)))
   y <- 2 + 0.7 * X[, 2L] - 0.4 * X[, 7L]
   X_test <- X[c(1L, 7L, 15L), , drop = FALSE] + 0.017
-  python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
   profiles <- list(
     plain_pls = list(pipeline = nirs4all_pipeline(learner = nirs4all_pls(2L)),
                      mode = "predict_plain", algorithm = 0L, format = 1L),
@@ -28,6 +29,11 @@ if (available) {
     profiles$plain_pls$format <- 3L
     profiles$embedded_pls$format <- 3L
   }
+  references <- list(
+    plain_pls = ref_pls_predict(X, y, X_test, 2L),
+    embedded_pls = ref_pls_predict(ref_savgol(ref_snv(X), 5L, 2L), y,
+                                   ref_savgol(ref_snv(X_test), 5L, 2L), 2L),
+    ridge = ref_ridge_predict(X, y, X_test, 0.5))
   for (name in names(profiles)) {
     profile <- profiles[[name]]
     outcome <- nirs4all_dag_cv_refit_predict(profile$pipeline, X, y,
@@ -45,6 +51,7 @@ if (available) {
               identical(artifact$content_fingerprint,
                 digest::digest(bytes, algo = "sha256", serialize = FALSE)))
     expected <- predict(nirs4all_fit(profile$pipeline, X, y), X_test)
+    stopifnot(max(abs(expected - references[[name]])) < 1e-10)
     stopifnot(max(abs(nirs4all_dag_predict(outcome, X_test) - expected)) < 1e-10)
     detached <- outcome
     detached$workdir <- tempfile("nirs4all-absent-workdir-")
@@ -146,31 +153,6 @@ if (available) {
                            silent = TRUE), "try-error"))
     stopifnot(inherits(try(nirs4all_dag_predict(
       outcome, X_test[, rev(seq_len(ncol(X_test)))]), silent = TRUE), "try-error"))
-    if (nzchar(python)) {
-      helper <- if (file.exists("helpers/native_n4mm_peer.py"))
-        "helpers/native_n4mm_peer.py" else "tests/helpers/native_n4mm_peer.py"
-      model_file <- tempfile(fileext = ".n4mm")
-      request_file <- tempfile(fileext = ".json")
-      result_file <- tempfile(fileext = ".json")
-      writeBin(bytes, model_file)
-      request <- list(
-        X = lapply(seq_len(nrow(X)), function(i) unname(as.numeric(X[i, ]))),
-        predict_X = lapply(seq_len(nrow(X_test)), function(i)
-          unname(as.numeric(X_test[i, ]))),
-        y = unname(as.numeric(y)))
-      writeLines(as.character(jsonlite::toJSON(request, auto_unbox = FALSE,
-                                                digits = NA)), request_file)
-      output <- suppressWarnings(system2(python,
-        c(shQuote(helper), profile$mode, shQuote(model_file),
-          shQuote(request_file), shQuote(result_file)),
-        stdout = TRUE, stderr = TRUE))
-      status <- attr(output, "status")
-      if (!is.null(status) && status != 0L)
-        stop("Python N4MM DAG replay failed: ", paste(output, collapse = "\n"))
-      actual <- jsonlite::fromJSON(result_file)$predictions
-      stopifnot(max(abs(actual - expected)) < 1e-10)
-      unlink(c(model_file, request_file, result_file))
-    }
   }
   mixed <- nirs4all_dag_cv_refit_predict(nirs4all_pipeline(
     list(nirs4all_snv()), nirs4all_n4m_method("ridge")),

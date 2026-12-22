@@ -49,20 +49,14 @@ stopifnot(identical(X, original_X), identical(y, original_y),
 
 gaussian <- nirs4all_native_augmentation("gaussian_noise", .03, seed = 42)
 augmented <- nirs4all:::nirs4all_augment_training(X, list(gaussian))
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/native_augmentation_peer.py"))
-    "helpers/native_augmentation_peer.py" else
-    "tests/helpers/native_augmentation_peer.py"
-  output <- suppressWarnings(system2(python, shQuote(helper),
-                                      stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python augmentation peer failed: ", paste(output, collapse = "\n"))
-  peer <- jsonlite::fromJSON(paste(output, collapse = "\n"))
-  stopifnot(identical(dim(peer), dim(augmented)),
-            max(abs(peer - augmented)) < 1e-12)
-}
+stopifnot(identical(unname(augmented), unname(n4m::n4m_augmentation_apply(
+  "gaussian_noise", unname(X), .03, seed = 42))))
+# The noise is normal, with a deviation of 3 % of the spread of each spectrum.
+row_spread <- apply(X, 1L, function(x) sqrt(mean((x - mean(x))^2)))
+standard <- as.numeric((augmented - X) / (.03 * row_spread))
+stopifnot(abs(mean(standard)) < 4 / sqrt(length(standard)),
+          abs(stats::sd(standard) - 1) < 4 / sqrt(2 * length(standard)),
+          stats::ks.test(standard, "pnorm")$p.value > 0.01)
 
 pipeline <- nirs4all_pipeline(learner = nirs4all_pls(2L),
                              augmentations = list(gaussian))

@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 # Only the portable owner route needs Core; direct Methods checks stay active.
 core_cli <- Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")
@@ -133,58 +135,29 @@ stopifnot(inherits(try(nirs4all_sparse_pls_da(0L), silent = TRUE), "try-error"),
             learner = nirs4all_sparse_pls_da(5L)), X, y),
             silent = TRUE), "try-error"))
 
-# Compare unseen-sample decisions and scores to the independent Python n4m
-# binding. DAG tests below additionally establish fold-local model isolation.
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/native_classifier_peer.py"))
-    "helpers/native_classifier_peer.py" else
-    "tests/helpers/native_classifier_peer.py"
-  stopifnot(file.exists(python), file.exists(helper))
+# On these data the penalty of 0.05 removes no variable, so the scores are those
+# of SIMPLS on scaled spectra and class indicators, computed here by package pls.
+if (requireNamespace("pls", quietly = TRUE)) {
+  discriminant <- function(X, y, newdata) {
+    spread <- apply(X, 2L, stats::sd)
+    indicators <- vapply(levels(y), function(level) as.numeric(y == level),
+                         numeric(length(y)))
+    scaled <- function(values)
+      sweep(sweep(values, 2L, colMeans(X)), 2L, spread, "/")
+    fit <- pls::simpls.fit(scaled(X), sweep(indicators, 2L, colMeans(indicators)), 2L)
+    sweep(scaled(newdata) %*% fit$coefficients[, , 2L], 2L, colMeans(indicators), "+")
+  }
   plain <- nirs4all_fit(nirs4all_pipeline(
     learner = nirs4all_sparse_pls_da(2L, 0.05)), X, y)
-  work <- tempfile("nirs4all-classifier-peer-")
-  dir.create(work)
-  request <- file.path(work, "request.json")
-  response <- file.path(work, "response.json")
-  matrix_rows <- function(value) lapply(seq_len(nrow(value)), function(i)
-    unname(as.numeric(value[i, ])))
-  writeLines(as.character(jsonlite::toJSON(list(
-    train = matrix_rows(X), target = as.integer(y) - 1L,
-    test = matrix_rows(new_X), n_components = 2L,
-    sparsity_lambda = 0.05), auto_unbox = TRUE, digits = NA)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (is.null(status)) status <- 0L
-  if (status != 0L)
-    stop("Python n4m sparse PLS-DA oracle failed: ", paste(output, collapse = "\n"))
-  oracle <- jsonlite::fromJSON(response)
-  scores <- sweep(new_X, 2L, plain$state$x_mean, "-") %*%
-    plain$state$coefficients
-  scores <- sweep(scores, 2L, plain$state$y_mean, "+")
-  stopifnot(identical(oracle$classes, 0:2),
-            max(abs(scores - oracle$scores)) < 1e-10,
-            identical(as.integer(predict(plain, new_X)) - 1L,
-                      as.integer(oracle$predictions)))
-  writeLines(as.character(jsonlite::toJSON(list(
-    train = matrix_rows(X), target = numeric_classes, test = matrix_rows(X),
-    n_components = 2L, sparsity_lambda = 0.05,
-    preprocessing = list("n4m.SNV")), auto_unbox = TRUE, digits = NA)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (is.null(status)) status <- 0L
-  if (status != 0L)
-    stop("Python n4m SNV sparse PLS-DA recipe oracle failed: ",
-         paste(output, collapse = "\n"))
-  oracle <- jsonlite::fromJSON(response)
+  reference <- discriminant(X, y, new_X)
+  stopifnot(max(abs(n4m::n4m_predict(plain$state$native_model, new_X) -
+                      reference)) < 1e-10,
+            identical(as.integer(predict(plain, new_X)), max.col(unname(reference))),
+            max(abs(native_scores -
+                      discriminant(ref_snv(X), y, ref_snv(new_X)))) < 1e-10)
   if (core_available)
     stopifnot(identical(numeric_result$variants[[2L]]$predictions,
-                      as.integer(oracle$predictions)))
-  unlink(work, recursive = TRUE)
+      max.col(unname(discriminant(ref_snv(X), y, ref_snv(X)))) - 1L))
 }
 
 strict <- identical(Sys.getenv("NIRS4ALL_REQUIRE_DAG_PARITY"), "1")

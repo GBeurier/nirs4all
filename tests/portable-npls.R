@@ -55,46 +55,6 @@ stopifnot(inherits(try(nirs4all_fit(nirs4all_pipeline(
   learner = nirs4all_n4m_method("n_pls", params = list(
     mode_j = 2L, mode_k = 5L))), X, y), silent = TRUE), "try-error"))
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
-if (nzchar(python) && nzchar(python_root)) {
-  helper <- if (file.exists("helpers/portable_n4m_pipeline_peer.py"))
-    "helpers/portable_n4m_pipeline_peer.py" else
-    "tests/helpers/portable_n4m_pipeline_peer.py"
-  stopifnot(file.exists(helper), file.exists(python), dir.exists(python_root))
-  rows <- function(values) lapply(seq_len(nrow(values)), function(index)
-    unname(as.numeric(values[index, ])))
-  prior_path <- Sys.getenv("PYTHONPATH", unset = "")
-  Sys.setenv(PYTHONPATH = paste(c(python_root, prior_path),
-    collapse = .Platform$path.sep))
-  tryCatch({
-    for (format in c("json", "yaml")) {
-      exported <- nirs4all_export_pipeline(pipeline, format)
-      recipe <- if (identical(format, "json"))
-        jsonlite::fromJSON(exported, simplifyVector = FALSE) else
-        yaml::yaml.load(exported)
-      request <- tempfile(fileext = ".json")
-      response <- tempfile(fileext = ".json")
-      writeLines(as.character(jsonlite::toJSON(list(
-        recipe = recipe, train = rows(X), validation = rows(held),
-        y = unname(as.numeric(y))), auto_unbox = TRUE, digits = 17)), request)
-      output <- suppressWarnings(system2(python,
-        c(shQuote(helper), shQuote(request), shQuote(response)),
-        stdout = TRUE, stderr = TRUE))
-      status <- attr(output, "status")
-      if (!is.null(status) && status != 0L)
-        stop("Python NPLS recipe peer failed: ", paste(output,
-          collapse = "\n"))
-      stopifnot(max(abs(as.numeric(jsonlite::fromJSON(response)$predictions) -
-        expected)) < 1e-10)
-      unlink(c(request, response))
-    }
-  }, finally = {
-    if (nzchar(prior_path)) Sys.setenv(PYTHONPATH = prior_path)
-    else Sys.unsetenv("PYTHONPATH")
-  })
-}
-
 cli <- Sys.getenv("NIRS4ALL_DAGML_CLI")
 if (nzchar(cli) && file.exists(cli) && requireNamespace("dagml", quietly = TRUE)) {
   outcome <- nirs4all_dag_cv_refit_predict(pipeline, X, y,

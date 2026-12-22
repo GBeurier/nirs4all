@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 # Only the portable owner route needs Core; direct Methods checks stay active.
 core_cli <- Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")
@@ -93,30 +95,16 @@ for (format in c("json", "yaml")) {
             predict(nirs4all_fit(manual, X, y), X))) < 1e-12)
 }
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-python_repo <- Sys.getenv("NIRS4ALL_PYTHON_NIRS4ALL_REPO")
-if (nzchar(python) && nzchar(python_repo)) {
-  helper <- if (file.exists("helpers/python_topology_peer.py"))
-    "helpers/python_topology_peer.py" else
-    "tests/helpers/python_topology_peer.py"
-  recipe_path <- tempfile(fileext = ".json")
-  response_path <- tempfile(fileext = ".json")
-  writeLines(nirs4all_export_pipeline(exportable), recipe_path)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(recipe_path), shQuote(response_path),
-      shQuote(python_repo)), stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (is.null(status)) status <- 0L
-  if (status != 0L)
-    stop("Python nirs4all topology oracle failed: ",
-         paste(output, collapse = "\n"))
-  topology <- jsonlite::fromJSON(response_path)
-  stopifnot(isTRUE(topology$feature_merge),
-            !isTRUE(topology$stacking),
-            !isTRUE(topology$branches_without_merge),
-            identical(as.integer(topology$models), 1L))
-  unlink(c(recipe_path, response_path))
-}
+# The two merged branches in base R.
+branch_matrix <- function(spectra, reference) cbind(
+  ref_savgol(ref_snv(spectra), 5L, 2L),
+  ref_detrend(ref_scatter_correction(spectra, reference), 1L))
+mean_spectrum <- colMeans(X[1:8, ])
+stopifnot(max(abs(
+  predict(nirs4all_fit(nirs4all_pipeline_from_portable(recipe), X[1:8, ], y[1:8]),
+          X[9:12, ]) -
+    ref_pls_predict(branch_matrix(X[1:8, ], mean_spectrum), y[1:8],
+                    branch_matrix(X[9:12, ], mean_spectrum), 2L))) < 1e-10)
 
 invalid <- list(
   list(pipeline = recipe$pipeline[-2L]),
@@ -145,4 +133,4 @@ if (nzchar(cli) && file.exists(cli) && requireNamespace("dagml", quietly = TRUE)
   stopifnot(max(abs(values - expected[match(ids,
     sprintf("sample:%08d", seq_len(nrow(X))))])) < 1e-10)
 }
-message("portable Python feature branch/merge recipe parity passed")
+message("portable feature branch/merge recipe passed")

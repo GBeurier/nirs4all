@@ -1,13 +1,11 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
-# Held-out predictions from the independent Python n4m/Methods oracle for
-# deterministic methods. Seeded BaggingPLS and RandomSubspacePLS use C++
-# uniform_int_distribution / shuffle, whose mapping of engine values is not
-# guaranteed identical between libc++ and libstdc++. For those two methods,
-# compare seeded repeat fits and all serialization/recipe paths to the local
-# native result, including the Python peer when available.
-# FusedSparsePLS follows the Methods 1.7 simultaneous fusion pass. See
-# n4m-fused-sparse-penalty.R for the separate l1 penalty witness.
+# Boosting and fused sparse PLS are compared with base R. The seeded resampling of
+# BaggingPLS and RandomSubspacePLS uses C++ standard library functions whose draws
+# may differ between platforms, so those two are compared with a repeated fit and,
+# without any random choice, with ordinary PLS.
 X <- outer(seq_len(21L), seq_len(12L), function(s, b)
   sin(s * b / 9) + cos(s + b / 7) + s * b / 100)
 colnames(X) <- paste0("wl", seq_len(ncol(X)))
@@ -15,13 +13,12 @@ y <- 1.3 + 0.7 * X[, 2L] - 0.4 * X[, 6L]
 held <- X[c(2L, 8L, 17L), , drop = FALSE] + 0.031
 cases <- list(
   fused_sparse_pls = list(params = list(), class = "n4m.FusedSparsePLS",
-    expected = c(1.3369905146534615, 1.937675399275657,
-                 0.7538427622119366)),
+    expected = ref_fused_pls_predict(X, y, held, 2L, 0.05, 0.05)),
   bagging_pls = list(params = list(n_estimators = 7L, seed = 13L),
     class = "n4m.BaggingPLS"),
   boosting_pls = list(params = list(n_estimators = 7L, learning_rate = 0.3),
     class = "n4m.BoostingPLS",
-    expected = c(1.190830194241934, 2.206788158315018, 0.9303362422665358)),
+    expected = ref_boosted_pls_predict(X, y, held, 2L, 7L, 0.3)),
   random_subspace_pls = list(params = list(n_estimators = 7L,
     features_per_subspace = 5L, seed = 13L),
     class = "n4m.RandomSubspacePLS"))
@@ -105,78 +102,11 @@ stopifnot(inherits(try(nirs4all_fit(nirs4all_pipeline(
     learner = nirs4all_n4m_method("random_subspace_pls", params = list(
       features_per_subspace = 13L))), X, y), silent = TRUE), "try-error"))
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
-if (nzchar(python) && nzchar(python_root)) {
-  recipe_helper <- if (file.exists("helpers/portable_n4m_pipeline_peer.py"))
-    "helpers/portable_n4m_pipeline_peer.py" else
-    "tests/helpers/portable_n4m_pipeline_peer.py"
-  native_helper <- if (file.exists("helpers/native_n4mm_peer.py"))
-    "helpers/native_n4mm_peer.py" else "tests/helpers/native_n4mm_peer.py"
-  stopifnot(file.exists(recipe_helper), file.exists(native_helper),
-    file.exists(python), dir.exists(python_root))
-  rows <- function(values) lapply(seq_len(nrow(values)), function(index)
-    unname(as.numeric(values[index, ])))
-  work <- tempfile("nirs4all-ensemble-peer-")
-  dir.create(work)
-  request <- file.path(work, "request.json")
-  response <- file.path(work, "response.json")
-  model_file <- file.path(work, "model.n4mm")
-  prior_path <- Sys.getenv("PYTHONPATH", unset = "")
-  Sys.setenv(PYTHONPATH = paste(c(python_root, prior_path),
-    collapse = .Platform$path.sep))
-  run_peer <- function(helper, arguments) {
-    output <- suppressWarnings(system2(python,
-      c(shQuote(helper), arguments), stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (!is.null(status) && status != 0L)
-      stop("Python affine ensemble peer failed: ",
-           paste(output, collapse = "\n"))
-  }
-  tryCatch({
-    for (method in names(cases)) {
-      case <- cases[[method]]
-      pipeline <- nirs4all_pipeline(learner = nirs4all_n4m_method(
-        method, 2L, case$params))
-      fitted <- nirs4all_fit(pipeline, X, y)
-      for (format in c("json", "yaml")) {
-        exported <- nirs4all_export_pipeline(pipeline, format)
-        recipe <- if (identical(format, "json"))
-          jsonlite::fromJSON(exported, simplifyVector = FALSE) else
-          yaml::yaml.load(exported)
-        writeLines(as.character(jsonlite::toJSON(list(
-          recipe = recipe, train = rows(X), validation = rows(held),
-          y = unname(as.numeric(y))), auto_unbox = TRUE, digits = 17)),
-          request)
-        run_peer(recipe_helper, c(shQuote(request), shQuote(response)))
-        actual <- as.numeric(jsonlite::fromJSON(response)$predictions)
-        stopifnot(length(actual) == length(case$reference),
-          max(abs(actual - case$reference)) < 1e-10)
-      }
-      writeLines(as.character(jsonlite::toJSON(list(
-        X = rows(X), predict_X = rows(held),
-        coefficients = lapply(seq_len(ncol(X)), function(index)
-          as.numeric(fitted$state$coefficients[index, 1L])),
-        intercept = unname(as.numeric(fitted$state$y_mean -
-          drop(fitted$state$x_mean %*% fitted$state$coefficients)))),
-        auto_unbox = FALSE, digits = NA)), request)
-      writeBin(nirs4all_export_native_model(fitted), model_file)
-      run_peer(native_helper, c("predict_affine", shQuote(model_file),
-        shQuote(request), shQuote(response)))
-      stopifnot(max(abs(as.numeric(jsonlite::fromJSON(response)$predictions) -
-        case$reference)) < 1e-10)
-      run_peer(native_helper, c("fit_affine", shQuote(model_file),
-        shQuote(request), shQuote(response)))
-      bytes <- readBin(model_file, "raw", n = file.info(model_file)$size)
-      imported <- nirs4all_import_native_model(bytes, pipeline, colnames(X))
-      stopifnot(max(abs(predict(imported, held) - case$reference)) < 1e-10)
-    }
-  }, finally = {
-    if (nzchar(prior_path)) Sys.setenv(PYTHONPATH = prior_path)
-    else Sys.unsetenv("PYTHONPATH")
-    unlink(work, recursive = TRUE)
-  })
-}
+# One estimator that sees every variable is unscaled PLS.
+stopifnot(max(abs(predict(nirs4all_fit(nirs4all_pipeline(
+  learner = nirs4all_n4m_method("random_subspace_pls", 2L, list(n_estimators = 1L,
+    features_per_subspace = ncol(X), seed = 13L))), X, y), held) -
+    ref_pls_predict(X, y, held, 2L, scale = FALSE))) < 1e-10)
 
 cli <- Sys.getenv("NIRS4ALL_DAGML_CLI")
 if (nzchar(cli) && file.exists(cli) && requireNamespace("dagml", quietly = TRUE)) {

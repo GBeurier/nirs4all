@@ -34,6 +34,16 @@ a closed history and [mixed R roles](docs/README.md#prepare-a-mixed-r-role)
 to prepare a worker. For regression DAG adapters, REFIT returns
 full-training truth and a distinct test block when an external view is present.
 
+## Learn more
+
+- [What a run guarantees](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md):
+  which rows each step is fitted on, how out-of-fold predictions are assembled,
+  and how the winner is chosen.
+- [The same function in each language](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_API_PARITY.md):
+  Python, R, MATLAB/Octave and JavaScript side by side, with what is not available.
+- [How the SDKs are tested](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_TESTING.md):
+  where to add a test, and how to run the shared scenarios from R.
+
 ## Version constraints
 
 Versions are `X.Y.Z`. A patch (`Z`) carries fixes and purely additive,
@@ -628,11 +638,9 @@ survive the current R session. Native-only N4MM bytes are inside the bundle.
 The adapter reads a trusted RDS data sidecar; do not run it on untrusted files.
 Set `NIRS4ALL_REQUIRE_DAG_PARITY=1` and `NIRS4ALL_DAGML_CLI=/absolute/path`
 when running the package tests to require native CV/OOF/refit/replay checks.
-For the exported-recipe and trained-envelope R↔Python regression tests, set
-`NIRS4ALL_METHODS_PYTHON` to a Python executable and
-`NIRS4ALL_PYTHON_FULL_ROOT` to a checkout of full Python `nirs4all` containing
-the shared n4m alias resolver; the Methods Python binding must also be on
-`PYTHONPATH` with a matching `N4M_LIB_PATH`.
+The R tests never start Python. Numerical results are compared with formulas
+written in base R (`tests/helpers/reference_models.R`) and with R packages.
+Pipelines trained in Python are read from `tests/fixtures/trained_pipelines.json`.
 
 `nirs4all_n4m_method()` exposes fifteen cross-language-qualified native
 linear MethodResult regressors:

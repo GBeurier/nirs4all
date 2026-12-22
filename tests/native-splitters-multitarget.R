@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 # Multi-column targets for the n4m SPXY family through nirs4all_native_split().
 # The R SDK only aligns rows and passes the samples-by-targets matrix to n4m;
@@ -52,26 +54,14 @@ for (kind in names(specs)) for (fold in seq_len(folds[[kind]])) {
 # The second target column reaches n4m: at least one split changes with it.
 stopifnot(differs_from_first_target > 0L)
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/native_splitter_multitarget_peer.py"))
-    "helpers/native_splitter_multitarget_peer.py" else
-    "tests/helpers/native_splitter_multitarget_peer.py"
-  output <- suppressWarnings(system2(python, shQuote(helper),
-                                      stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python multi-target splitter peer failed: ",
-         paste(output, collapse = "\n"))
-  oracle <- jsonlite::fromJSON(paste(output, collapse = "\n"),
-                               simplifyVector = FALSE)
-  stopifnot(setequal(names(oracle), names(results)))
-  for (key in names(results))
-    stopifnot(identical(as.integer(unlist(oracle[[key]]$train)) + 1L,
-                        results[[key]]$train),
-              identical(as.integer(unlist(oracle[[key]]$test)) + 1L,
-                        results[[key]]$test))
+# SPXY in base R: distances over both target columns, each space divided by its
+# largest distance.
+spread <- function(values) {
+  distances <- as.matrix(stats::dist(values))
+  distances / max(distances)
 }
+stopifnot(identical(results[["spxy:1"]]$train,
+                    ref_max_min_rows(spread(X) + spread(Y), 22L)))
 
 refused <- function(expr, pattern) {
   value <- try(expr, silent = TRUE)

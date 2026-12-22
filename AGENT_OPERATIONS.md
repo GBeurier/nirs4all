@@ -16,25 +16,26 @@ weight should fail. Check the user-facing recipe before changing any adapter.
 
 Install the owner versions in [DESCRIPTION](DESCRIPTION) and configure the
 Core CLI and shared library. Set `NIRS4ALL_WORKFLOW_DATASET` to the path of
-Core's `bindings/matlab/tests/fixtures/workflow_dense.json`. For peer tests,
-set `NIRS4ALL_METHODS_PYTHON` to the compatible Python interpreter and
-`NIRS4ALL_PYTHON_FULL_ROOT` to the SDK checkout. Run from the package root.
+Core's `bindings/matlab/tests/fixtures/workflow_dense.json`. The R tests never
+start Python: compare results with base R (`tests/helpers/reference_models.R`),
+an R package, or a stored value with its origin. Run from the package root.
 
 ```sh
 R CMD INSTALL .
 Rscript tests/catalog-native.R
 Rscript tests/native-cross-language.R
+Rscript tests/testthat.R
 Rscript tests/trained-spa-cross-language.R
 Rscript tests/trained-n4m-selectors.R
 Rscript tests/trained-affine-v5.R
 R CMD build .
-_R_CHECK_FORCE_SUGGESTS_=false R CMD check --no-manual nirs4all_0.11.0.tar.gz
+_R_CHECK_FORCE_SUGGESTS_=false R CMD check --no-manual nirs4all_0.12.0.tar.gz
 ```
 
 Check training IDs, factor order, singleton arrays, exact integer transport
 and held-out predictions. Test cold load and fresh retraining separately.
 Keep fixture licenses and provenance. Record optional packages and skipped
-peer tests. For catalog changes run the [Core comparison](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/catalog/README.md).
+tests. For catalog changes run the [Core comparison](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/catalog/README.md).
 
 ## Prepare and open the PR
 

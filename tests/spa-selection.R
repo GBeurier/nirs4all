@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 source(if (file.exists("helpers/core_roles.R"))
   "helpers/core_roles.R" else "tests/helpers/core_roles.R", local = TRUE)
 
@@ -108,36 +110,9 @@ stopifnot(inherits(try(nirs4all_spa(0L), silent = TRUE), "try-error"),
             silent = TRUE), "try-error"))
 
 if (core_available) {
-  python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-  if (nzchar(python)) {
-    helper <- if (file.exists("helpers/spa_selection_peer.py"))
-      "helpers/spa_selection_peer.py" else "tests/helpers/spa_selection_peer.py"
-    request <- tempfile(fileext = ".json")
-    response <- tempfile(fileext = ".json")
-    rows <- lapply(train, function(index) unname(as.numeric(X[index, ])))
-    validation_rows <- lapply(validation, function(index)
-      unname(as.numeric(X[index, ])))
-    writeLines(as.character(jsonlite::toJSON(list(
-      X = rows, validation = validation_rows,
-      y = unname(as.numeric(y[train])), top_k = 5L,
-      n_components = 2L), auto_unbox = TRUE, digits = 17)), request)
-    output <- suppressWarnings(system2(python,
-      c(shQuote(helper), shQuote(request), shQuote(response)),
-      stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (is.null(status)) status <- 0L
-    if (status != 0L)
-      stop("Python n4m SPA oracle failed: ", paste(output, collapse = "\n"))
-    oracle <- jsonlite::fromJSON(response)
-    stopifnot(identical(selected, as.integer(oracle$selected_indices) + 1L),
-              max(abs(X[train, sort(selected), drop = FALSE] -
-                        oracle$train_selected)) < 1e-12,
-              max(abs(X[validation, sort(selected), drop = FALSE] -
-                        oracle$validation_selected)) < 1e-12,
-              max(abs(predict(fitted, X[validation, , drop = FALSE]) -
-                        oracle$predictions)) < 1e-8)
-    unlink(c(request, response))
-  }
+  columns <- sort(selected)
+  stopifnot(max(abs(predict(fitted, X[validation, , drop = FALSE]) -
+    ref_pls_predict(X[train, columns], y[train], X[validation, columns], 2L))) < 1e-8)
 
   cli <- Sys.getenv("NIRS4ALL_DAGML_CLI")
   if (nzchar(cli) && file.exists(cli) &&

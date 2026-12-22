@@ -32,10 +32,6 @@ if (core_available) {
                       held) - expected)) < 1e-8)
   }
 
-  python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-  python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
-  matrix_rows <- function(value) lapply(seq_len(nrow(value)), function(index)
-    unname(as.list(as.numeric(value[index, ]))))
   profiles <- list(
     direct = nirs4all_pipeline(list(nirs4all_n4m_selector(
       "selection.wvc", 2L, list(top_k = 5L, normalize = FALSE))),
@@ -53,37 +49,6 @@ if (core_available) {
     imported <- nirs4all_import_trained_pipeline(bundle_text)
     expected <- predict(fitted, held)
     stopifnot(max(abs(predict(imported, held) - expected)) < 1e-12)
-    if (nzchar(python) && nzchar(python_root)) {
-      helper <- if (file.exists("helpers/trained_n4m_peer.py"))
-        "helpers/trained_n4m_peer.py" else "tests/helpers/trained_n4m_peer.py"
-      request <- tempfile(fileext = ".json")
-      response <- tempfile(fileext = ".json")
-      bundle <- tempfile(fileext = ".json")
-      python_bundle <- tempfile(fileext = ".json")
-      writeLines(bundle_text, bundle, useBytes = TRUE)
-      writeLines(as.character(jsonlite::toJSON(list(
-        python_root = python_root, bundle = bundle,
-        python_bundle = python_bundle, train = matrix_rows(train),
-        validation = matrix_rows(held), y = unname(as.list(y[1:28]))),
-        auto_unbox = TRUE, digits = 17L)), request)
-      output <- suppressWarnings(system2(python,
-        c(shQuote(helper), shQuote(request), shQuote(response)),
-        stdout = TRUE, stderr = TRUE))
-      status <- attr(output, "status")
-      if (is.null(status)) status <- 0L
-      if (status != 0L)
-        stop("Python generic trained peer failed: ",
-             paste(output, collapse = "\n"))
-      result <- jsonlite::fromJSON(response)
-      stopifnot(max(abs(result$predictions - expected)) < 1e-10,
-        max(abs(result$retrained_predictions - expected)) < 1e-8,
-        max(abs(result$python_predictions - expected)) < 1e-8)
-      python_fitted <- nirs4all_import_trained_pipeline(python_bundle)
-      stopifnot(max(abs(predict(python_fitted, held) - expected)) < 1e-8,
-        max(abs(predict(nirs4all_retrain(python_fitted, train, y[1:28]),
-          held) - expected)) < 1e-8)
-      unlink(c(request, response, bundle, python_bundle))
-    }
   }
 
   fitted <- nirs4all_fit(profiles$direct, train, y[1:28])

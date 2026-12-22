@@ -24,10 +24,23 @@ for (method in qualified) {
   bytes <- nirs4all_export_native_model(fitted)
   reference <- n4m::n4m_affine_fit(method, X, y, 2L, params)
   restored <- nirs4all_import_native_model(bytes, pipeline, colnames(X))
+  descriptor <- n4m::n4m_model_descriptor(bytes)
   stopifnot(length(predicted) == nrow(held),
     all(is.finite(predicted)), is.raw(bytes), length(bytes) > 0L,
     identical(unname(predicted), unname(predict(reference, held))),
     identical(bytes, n4m::n4m_affine_model_export(reference)),
-    max(abs(predicted - predict(restored, held))) < 1e-10)
+    identical(descriptor$algorithm, 11L), identical(descriptor$n_targets, 1L),
+    identical(descriptor$n_features, ncol(X)),
+    max(abs(predicted - predict(restored, held))) < 1e-10,
+    identical(nirs4all_export_native_model(restored), bytes))
+  path <- tempfile(fileext = ".rds")
+  nirs4all_save(fitted, path)
+  stopifnot(max(abs(predict(nirs4all_load(path), held) - predicted)) < 1e-10)
+  unlink(path)
+  # Truncated bytes and reordered columns are refused.
+  stopifnot(inherits(try(nirs4all_import_native_model(bytes[-length(bytes)], pipeline),
+                         silent = TRUE), "try-error"),
+            inherits(try(predict(restored, held[, rev(seq_len(ncol(held)))]),
+                         silent = TRUE), "try-error"))
 }
 message("all 16 qualified n4m controllers predict via portable native N4MM")

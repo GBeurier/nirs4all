@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 source(if (file.exists("helpers/core_roles.R"))
   "helpers/core_roles.R" else "tests/helpers/core_roles.R", local = TRUE)
 
@@ -20,6 +22,9 @@ if (core_available) {
     source_fit <- nirs4all_fit(pipeline, X[train, , drop = FALSE], y[train])
     fits[[method]] <- source_fit
     expected <- predict(source_fit, X[held, , drop = FALSE])
+    columns <- sort(source_fit$step_states[[1L]])
+    stopifnot(max(abs(expected - ref_pls_predict(X[train, columns, drop = FALSE],
+      y[train], X[held, columns, drop = FALSE], 1L))) < 1e-8)
     for (format in c("json", "yaml")) {
       recipe <- nirs4all_export_pipeline(pipeline, format)
       if (identical(format, "json"))
@@ -41,44 +46,6 @@ if (core_available) {
           !is.null(names(definition$pipeline[[1L]]$params$method_params)))
       }
     }
-  }
-
-  python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-  python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
-  if (nzchar(python) && nzchar(python_root)) {
-    helper <- if (file.exists("helpers/portable_selector_peer.py"))
-      "helpers/portable_selector_peer.py" else
-      "tests/helpers/portable_selector_peer.py"
-    request <- tempfile(fileext = ".json")
-    response <- tempfile(fileext = ".json")
-    matrix_rows <- function(value) lapply(seq_len(nrow(value)), function(index)
-      unname(as.list(as.numeric(value[index, ]))))
-    writeLines(as.character(jsonlite::toJSON(list(
-      python_root = python_root, recipes = recipes,
-      train = matrix_rows(X[train, , drop = FALSE]),
-      held = matrix_rows(X[held, , drop = FALSE]),
-      y = unname(as.list(y[train]))), auto_unbox = TRUE,
-      digits = 17L)), request)
-    output <- suppressWarnings(system2(python,
-      c(shQuote(helper), shQuote(request), shQuote(response)),
-      stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (is.null(status)) status <- 0L
-    if (status != 0L)
-      stop("Python selector recipe peer failed: ", paste(output, collapse = "\n"))
-    peer <- jsonlite::fromJSON(response, simplifyVector = FALSE)
-    for (method in names(cases)) {
-      selected <- fits[[method]]$step_states[[1L]]
-      projected <- X[held, sort(selected), drop = FALSE]
-      result <- peer[[method]]
-      held_selected <- do.call(rbind, lapply(result$held_selected, unlist))
-      stopifnot(identical(as.integer(unlist(result$selected_indices)), selected - 1L),
-        identical(dim(held_selected), dim(projected)),
-        max(abs(held_selected - projected)) < 1e-12,
-        max(abs(as.numeric(unlist(result$predictions)) -
-          predict(fits[[method]], X[held, , drop = FALSE]))) < 1e-8)
-    }
-    unlink(c(request, response))
   }
 
   branch <- nirs4all_pipeline(list(nirs4all_concat(list(

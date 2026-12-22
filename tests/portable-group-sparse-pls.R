@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 # Only the portable owner route needs Core; direct Methods checks stay active.
 core_cli <- Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")
@@ -18,15 +20,6 @@ colnames(X) <- paste0("wl", seq_len(ncol(X)))
 y <- 1.2 + 0.65 * X[, 2L] - 0.3 * X[, 6L]
 held <- X[c(3L, 11L, 23L), , drop = FALSE] + 0.047
 groups <- stats::setNames(rep(c(2L, 9L), each = 4L), colnames(X))
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/portable_groupsparse_peer.py"))
-    "helpers/portable_groupsparse_peer.py" else
-    "tests/helpers/portable_groupsparse_peer.py"
-  stopifnot(file.exists(helper), file.exists(python))
-}
-rows <- function(matrix) lapply(seq_len(nrow(matrix)), function(i)
-  unname(as.numeric(matrix[i, ])))
 
 for (steps in list(list(), list(nirs4all_snv()))) {
   # SNV drops column names; the portable assignment is explicitly positional.
@@ -34,6 +27,9 @@ for (steps in list(list(), list(nirs4all_snv()))) {
   pipeline <- nirs4all_pipeline(steps,
     nirs4all_group_sparse_pls(2L, assignment, keep_groups = 1L))
   expected <- predict(nirs4all_fit(pipeline, X, y), held)
+  prepare <- if (length(steps)) ref_snv else identity
+  stopifnot(max(abs(expected - ref_group_pls_predict(prepare(X), y, prepare(held),
+    2L, groups, keep = 1L))) < 1e-10)
   for (format in c("json", "yaml")) {
     exported <- nirs4all_export_pipeline(pipeline, format)
     recipe <- if (identical(format, "json"))
@@ -60,25 +56,6 @@ for (steps in list(list(), list(nirs4all_snv()))) {
     stopifnot(inherits(try(predict(restored_fit,
       held[, rev(seq_len(ncol(held))), drop = FALSE]),
       silent = TRUE), "try-error"))
-    if (nzchar(python)) {
-      request <- tempfile(fileext = ".json")
-      response <- tempfile(fileext = ".json")
-      writeLines(as.character(jsonlite::toJSON(list(
-        recipe = recipe, train = rows(X), held = rows(held),
-        y = unname(as.numeric(y))), auto_unbox = TRUE, digits = 17L)),
-        request)
-      output <- suppressWarnings(system2(python,
-        c(shQuote(helper), shQuote(request), shQuote(response)),
-        stdout = TRUE, stderr = TRUE))
-      status <- attr(output, "status")
-      if (!is.null(status) && status != 0L)
-        stop("Python GroupSparsePLS recipe peer failed: ",
-          paste(output, collapse = "\n"))
-      actual <- as.numeric(jsonlite::fromJSON(response)$predictions)
-      stopifnot(length(actual) == length(expected),
-        max(abs(actual - expected)) < 1e-10)
-      unlink(c(request, response))
-    }
   }
 }
 
@@ -107,4 +84,4 @@ stopifnot(inherits(try(nirs4all_fit(
     list(class = "n4m.SPA", params = list(profile = "auswahl_0_9", top_k = 4L)),
     valid$pipeline[[1L]]))), X, y), silent = TRUE), "try-error"))
 
-message("portable GroupSparsePLS JSON/YAML R roundtrip and Python held-out oracle passed")
+message("portable GroupSparsePLS JSON/YAML round trip passed")

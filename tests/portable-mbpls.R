@@ -1,7 +1,6 @@
-# Independent Python pls4all.mb_pls_fit held-out oracle, Methods 1.7 / ABI 2.29.
-# Python config: PLS_REGRESSION, NIPALS, REGRESSION deflation, center X/Y,
-# scale_x=scale_y=FALSE, with the native square-root block-width weighting.
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 # Only the portable owner route needs Core; direct Methods checks stay active.
 core_cli <- Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")
@@ -20,9 +19,11 @@ X <- outer(seq_len(21L), seq_len(12L), function(s, b)
 colnames(X) <- paste0("wl", seq_len(ncol(X)))
 y <- 1.3 + 0.7 * X[, 2L] - 0.4 * X[, 6L]
 held <- X[c(2L, 8L, 17L), , drop = FALSE] + 0.031
-expected <- c(1.31809000686625, 2.032086015882266,
-              0.7167127107358868)
-blocks <- c(4L, 4L, 4L)
+blocks <- c(3L, 4L, 5L)
+# Multiblock PLS is unscaled PLS after dividing each block by the square root of
+# its number of variables.
+weigh <- function(spectra) sweep(spectra, 2L, rep(1 / sqrt(blocks), blocks), "*")
+expected <- ref_pls_predict(weigh(X), y, weigh(held), 2L, scale = FALSE)
 pipeline <- nirs4all_pipeline(learner = nirs4all_n4m_method(
   "mb_pls", 2L, list(block_sizes = blocks)))
 fitted <- nirs4all_fit(pipeline, X, y)
@@ -38,30 +39,6 @@ stopifnot(is.null(fitted$state$x_mean), is.null(fitted$state$y_mean),
     fitted$state$native_model, held)) - direct)) < 1e-10,
   max(abs(as.numeric(X %*% native$coefficients) +
     as.numeric(native$intercept) - as.numeric(native$predictions))) < 1e-10)
-
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/mbpls_peer.py"))
-    "helpers/mbpls_peer.py" else "tests/helpers/mbpls_peer.py"
-  request <- tempfile(fileext = ".json")
-  response <- tempfile(fileext = ".json")
-  rows <- function(value) lapply(seq_len(nrow(value)), function(index)
-    unname(as.numeric(value[index, ])))
-  writeLines(as.character(jsonlite::toJSON(list(
-    train = rows(X), validation = rows(held), y = unname(as.numeric(y)),
-    block_sizes = unname(as.integer(blocks)), n_components = 2L),
-    auto_unbox = TRUE, digits = 17L)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python MB-PLS C-ABI peer failed: ", paste(output, collapse = "\n"))
-  peer <- jsonlite::fromJSON(response)
-  stopifnot(max(abs(peer$predictions - expected)) < 1e-10,
-    abs(peer$intercept - fitted$state$intercept) < 1e-10)
-  unlink(c(request, response))
-}
 
 for (format in c("json", "yaml")) {
   recipe <- nirs4all_export_pipeline(pipeline, format)
@@ -83,7 +60,7 @@ manifest <- jsonlite::fromJSON(document$manifest_json, simplifyVector = FALSE)
 stopifnot(identical(manifest$fit_recipe_assertion$block_sizes,
   unname(as.list(blocks))))
 altered <- manifest
-altered$fit_recipe_assertion$block_sizes <- as.list(c(3L, 5L, 4L))
+altered$fit_recipe_assertion$block_sizes <- as.list(c(4L, 4L, 4L))
 document$manifest_json <- as.character(jsonlite::toJSON(altered,
   auto_unbox = TRUE, null = "null", digits = 17L))
 document$manifest_sha256 <- digest::digest(document$manifest_json,
@@ -97,38 +74,6 @@ bytes <- nirs4all_export_native_model(fitted)
 stopifnot(identical(n4m::n4m_model_descriptor(bytes)$algorithm, 11L),
   max(abs(predict(nirs4all_import_native_model(bytes, pipeline,
     colnames(X)), held) - expected)) < 1e-10)
-
-python_root <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
-if (nzchar(python) && nzchar(python_root)) {
-  helper <- if (file.exists("helpers/trained_n4m_peer.py"))
-    "helpers/trained_n4m_peer.py" else "tests/helpers/trained_n4m_peer.py"
-  request <- tempfile(fileext = ".json")
-  response <- tempfile(fileext = ".json")
-  r_bundle <- tempfile(fileext = ".json")
-  python_bundle <- tempfile(fileext = ".json")
-  writeLines(bundle, r_bundle)
-  writeLines(as.character(jsonlite::toJSON(list(
-    python_root = python_root, bundle = r_bundle,
-    python_bundle = python_bundle, train = rows(X),
-    validation = rows(held), y = unname(as.numeric(y)),
-    feature_names = unname(as.list(colnames(X)))),
-    auto_unbox = TRUE, digits = 17L)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python MB-PLS trained peer failed: ", paste(output, collapse = "\n"))
-  peer <- jsonlite::fromJSON(response)
-  stopifnot(max(abs(peer$predictions - expected)) < 1e-10,
-    max(abs(peer$retrained_predictions - expected)) < 1e-8,
-    max(abs(peer$python_predictions - expected)) < 1e-8,
-    isTRUE(peer$rejected_reordered), isTRUE(peer$rejected_unnamed))
-  imported <- nirs4all_import_trained_pipeline(python_bundle)
-  stopifnot(max(abs(predict(imported, held) - expected)) < 1e-8,
-    max(abs(predict(nirs4all_retrain(imported, X, y), held) - expected)) < 1e-8)
-  unlink(c(request, response, r_bundle, python_bundle))
-}
 
 workspace <- tempfile("nirs4all-mbpls-")
 dir.create(workspace)

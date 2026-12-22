@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 # Only the portable owner route needs Core; direct Methods checks stay active.
 core_cli <- Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")
@@ -36,8 +38,14 @@ constructors <- list(local_snv = nirs4all_local_snv,
                      detrend = nirs4all_detrend,
                      msc = nirs4all_msc,
                      emsc = nirs4all_emsc)
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-full_python <- Sys.getenv("NIRS4ALL_PYTHON_FULL_ROOT")
+mean_spectrum <- colMeans(X[train, , drop = FALSE])
+references <- list(
+  local_snv = function(X) ref_local_snv(X, 5L, 0.25),
+  robust_snv = function(X) ref_robust_snv(X, 1.7, centred = FALSE),
+  area = ref_trapezoid_area,
+  detrend = function(X) ref_detrend(X, 2L),
+  msc = function(X) ref_scatter_correction(X, mean_spectrum),
+  emsc = function(X) ref_scatter_correction(X, mean_spectrum, 2L))
 for (name in names(cases)) {
   operation <- cases[[name]]
   recipe <- list(pipeline = list(operation,
@@ -74,71 +82,17 @@ for (name in names(cases)) {
     X[split$test + 1L, , drop = FALSE])
   if (core_available)
     stopifnot(max(abs(evaluated$selected$predictions - held_out_expected)) < 1e-10)
-  if (nzchar(python)) {
-    helper <- if (file.exists("helpers/native_preprocessing_peer.py"))
-      "helpers/native_preprocessing_peer.py" else
-      "tests/helpers/native_preprocessing_peer.py"
-    stopifnot(file.exists(helper), file.exists(python))
-    request <- tempfile(fileext = ".json")
-    response <- tempfile(fileext = ".json")
-    rows <- function(values) lapply(seq_len(nrow(values)), function(index)
-      unname(as.numeric(values[index, ])))
-    writeLines(as.character(jsonlite::toJSON(list(
-      train = rows(X[train, , drop = FALSE]),
-      validation = rows(X[validation, , drop = FALSE]),
-      steps = list(exported$pipeline[[1L]])),
-      auto_unbox = TRUE, digits = 17)), request)
-    output <- suppressWarnings(system2(python,
-      c(shQuote(helper), shQuote(request), shQuote(response)),
-      stdout = TRUE, stderr = TRUE))
-    status <- attr(output, "status")
-    if (is.null(status)) status <- 0L
-    if (status != 0L)
-      stop("Python n4m preprocessing oracle failed: ",
-           paste(output, collapse = "\n"))
-    oracle <- jsonlite::fromJSON(response)
-    fit_transform <- getFromNamespace("nirs4all_fit_transform", "nirs4all")
-    transform <- getFromNamespace("nirs4all_transform", "nirs4all")
-    fitted <- fit_transform(X[train, , drop = FALSE], list(step))
-    predicted <- transform(X[validation, , drop = FALSE], list(step),
-                           fitted$states)
-    stopifnot(max(abs(fitted$X - oracle$train)) < 1e-10,
-              max(abs(predicted - oracle$validation)) < 1e-10)
-    unlink(c(request, response))
-  }
-  if (nzchar(python) && nzchar(full_python)) {
-    helper <- if (file.exists("helpers/portable_n4m_pipeline_peer.py"))
-      "helpers/portable_n4m_pipeline_peer.py" else
-      "tests/helpers/portable_n4m_pipeline_peer.py"
-    request <- tempfile(fileext = ".json")
-    response <- tempfile(fileext = ".json")
-    rows <- function(values) lapply(seq_len(nrow(values)), function(index)
-      unname(as.numeric(values[index, ])))
-    writeLines(as.character(jsonlite::toJSON(list(
-      recipe = list(pipeline = exported$pipeline),
-      train = rows(X[train, , drop = FALSE]),
-      validation = rows(X[validation, , drop = FALSE]),
-      y = unname(as.numeric(y[train]))), auto_unbox = TRUE, digits = 17)), request)
-    prior_path <- Sys.getenv("PYTHONPATH", unset = "")
-    Sys.setenv(PYTHONPATH = paste(c(full_python, prior_path), collapse =
-      .Platform$path.sep))
-    output <- tryCatch(suppressWarnings(system2(python,
-      c(shQuote(helper), shQuote(request), shQuote(response)),
-      stdout = TRUE, stderr = TRUE)), finally = {
-        if (nzchar(prior_path)) Sys.setenv(PYTHONPATH = prior_path)
-        else Sys.unsetenv("PYTHONPATH")
-      })
-    status <- attr(output, "status")
-    if (!is.null(status) && status != 0L)
-      stop("Python full nirs4all recipe execution failed: ",
-           paste(output, collapse = "\n"))
-    actual <- as.numeric(jsonlite::fromJSON(response)$predictions)
-    expected <- predict(nirs4all_fit(manual, X[train, , drop = FALSE], y[train]),
-                        X[validation, , drop = FALSE])
-    stopifnot(length(actual) == length(expected),
-              max(abs(actual - expected)) < 1e-8)
-    unlink(c(request, response))
-  }
+  expected_train <- references[[name]](X[train, , drop = FALSE])
+  expected_validation <- references[[name]](X[validation, , drop = FALSE])
+  fitted <- nirs4all_fit(manual, X[train, , drop = FALSE], y[train])
+  stopifnot(
+    max(abs(nirs4all_preprocess(fitted, X[train, , drop = FALSE]) -
+              expected_train)) < 1e-10,
+    max(abs(nirs4all_preprocess(fitted, X[validation, , drop = FALSE]) -
+              expected_validation)) < 1e-10,
+    max(abs(predict(fitted, X[validation, , drop = FALSE]) -
+              ref_pls_predict(expected_train, y[train], expected_validation, 2L))) <
+      1e-8)
 }
 
 for (invalid in list(

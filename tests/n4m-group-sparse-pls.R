@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 train <- outer(seq_len(28L), seq_len(8L), function(i, j)
   sin(i * j / 10) + cos(i / 3 + j / 8) + i * j / 110)
@@ -95,30 +97,8 @@ if (nzchar(cli) && requireNamespace("dagml", quietly = TRUE)) {
   }
 }
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/groupsparse_peer.py"))
-    "helpers/groupsparse_peer.py" else "tests/helpers/groupsparse_peer.py"
-  rows <- function(X) lapply(seq_len(nrow(X)), function(i)
-    unname(as.numeric(X[i, ])))
-  request <- tempfile(fileext = ".json")
-  response <- tempfile(fileext = ".json")
-  writeLines(as.character(jsonlite::toJSON(list(
-    train = rows(train), held = rows(held), y = unname(as.numeric(y)),
-    group_assignment = unname(as.integer(groups)),
-    n_components = 2L, keep_groups = 1L, mode = "regression"),
-    auto_unbox = TRUE, digits = 17L)), request)
-  output <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(request), shQuote(response)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python GroupSparsePLS n4m peer failed: ",
-      paste(output, collapse = "\n"))
-  peer <- jsonlite::fromJSON(response)
-  stopifnot(max(abs(peer$predictions - expected)) < 1e-10,
-    max(abs(peer$coefficients - as.numeric(native$coefficients))) < 1e-10,
-    max(abs(peer$x_mean - as.numeric(native$x_mean))) < 1e-10,
-    max(abs(peer$y_mean - as.numeric(native$y_mean))) < 1e-10)
-  unlink(c(request, response))
-}
+# The published algorithm in base R, for one and for all groups.
+for (keep in 1:2)
+  stopifnot(max(abs(predict(nirs4all_fit(nirs4all_pipeline(learner =
+    nirs4all_group_sparse_pls(2L, groups, keep_groups = keep)), train, y), held) -
+      ref_group_pls_predict(train, y, held, 2L, groups, keep))) < 1e-10)

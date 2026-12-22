@@ -1,4 +1,6 @@
 library(nirs4all)
+source(if (file.exists("helpers/reference_models.R"))
+  "helpers/reference_models.R" else "tests/helpers/reference_models.R", local = TRUE)
 
 samples <- seq_len(30L)
 X <- cbind(as.double(samples), as.double((samples * 7L) %% 13L))
@@ -50,24 +52,39 @@ results <- lapply(names(specs), function(kind) {
 })
 names(results) <- names(specs)
 
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON", "")
-if (nzchar(python)) {
-  helper <- if (file.exists("helpers/native_splitter_peer.py"))
-    "helpers/native_splitter_peer.py" else "tests/helpers/native_splitter_peer.py"
-  output <- suppressWarnings(system2(python, shQuote(helper),
-                                      stdout = TRUE, stderr = TRUE))
-  status <- attr(output, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python splitter peer failed: ", paste(output, collapse = "\n"))
-  oracle <- jsonlite::fromJSON(paste(output, collapse = "\n"),
-                               simplifyVector = FALSE)
-  for (kind in names(specs)) {
-    stopifnot(identical(as.integer(unlist(oracle[[kind]]$train, use.names = FALSE)) + 1L,
-                        results[[kind]]$train),
-              identical(as.integer(unlist(oracle[[kind]]$test, use.names = FALSE)) + 1L,
-                        results[[kind]]$test))
-  }
+# n4m called directly gives the same rows, so the SDK passes every option and
+# keeps the order of the samples.
+for (kind in names(specs)) {
+  reference <- do.call(n4m::n4m_splitter_run, c(list(kind = kind,
+    X = if (kind %in% c("kbins_stratified", "binned_strat_group_fold",
+                        "systematic_circular")) NULL else unname(X),
+    Y = if (kind %in% target_kinds) matrix(unname(y)) else NULL,
+    groups = if (kind %in% group_kinds) match(groups, unique(groups)) else NULL),
+    specs[[kind]]$params))
+  stopifnot(identical(results[[kind]]$train, reference$train),
+            identical(results[[kind]]$test, reference$test))
 }
+# Kennard-Stone and SPXY in base R select the same rows in the same order.
+distances <- function(values) as.matrix(stats::dist(values))
+features <- distances(unname(X))
+targets <- distances(unname(y))
+stopifnot(
+  identical(results$kennard_stone$train, ref_max_min_rows(features, 22L)),
+  identical(results$spxy$train,
+            ref_max_min_rows(features / max(features) + targets / max(targets), 22L)))
+# Definitions of the other methods. Every fold method tests each sample once.
+for (kind in c("spxy_fold", "spxy_group_fold", "binned_strat_group_fold")) {
+  tested <- unlist(lapply(1:3, function(fold) nirs4all_native_split(specs[[kind]],
+    X, y, sample_ids, if (kind %in% group_kinds) groups else NULL, fold = fold)$test))
+  stopifnot(identical(sort(tested), samples))
+}
+# Systematic circular sampling takes regularly spaced ranks of the target.
+ranks <- sort(match(results$systematic_circular$test, order(y, samples)))
+stopifnot(length(ranks) == 8L, all(diff(ranks) %in% 3:4))
+# Two bins of equal width: each gives a quarter of its samples to the test part.
+bin <- y > mean(range(y))
+stopifnot(all(abs(tapply(samples %in% results$kbins_stratified$test, bin, sum) -
+                    table(bin) / 4) < 1))
 
 wrong_groups <- groups
 names(wrong_groups) <- rev(sample_ids)
@@ -84,4 +101,4 @@ stopifnot(inherits(try(nirs4all_native_split(specs$spxy_group_fold, X, y,
           inherits(try(nirs4all_native_split(specs$spxy, X, y[-1L]),
                        silent = TRUE), "try-error"))
 
-message("nine native splitter partitions, identities and Python peer passed")
+message("nine native splitter partitions, identities and references passed")

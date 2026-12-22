@@ -189,28 +189,3 @@ for (step in list(nirs4all_emsc(), nirs4all_local_snv(),
   reject(nirs4all_fit(nirs4all_pipeline(list(step),
     nirs4all_pls(n_components = 2L)), X, y,
     preprocessing = "native_n4mp"))
-
-python <- Sys.getenv("NIRS4ALL_METHODS_PYTHON")
-helper <- if (file.exists("helpers/trained_n4mp_v6_peer.py"))
-  "helpers/trained_n4mp_v6_peer.py" else
-  "tests/helpers/trained_n4mp_v6_peer.py"
-if (nzchar(python) && nzchar(Sys.getenv("N4M_LIB_PATH"))) {
-  stopifnot(file.exists(python), file.exists(helper))
-  envelope <- tempfile(fileext = ".json")
-  oracle <- tempfile(fileext = ".json")
-  nirs4all_export_trained_pipeline(fitted, envelope)
-  rows <- function(value) lapply(seq_len(nrow(value)), function(i)
-    unname(as.list(as.numeric(value[i, ]))))
-  writeLines(emit(list(train = rows(X), heldout = rows(held),
-    feature_names = unname(as.list(colnames(X))),
-    y = unname(as.list(y)),
-    predictions = unname(as.list(as.numeric(predict(fitted, held)))))),
-    oracle, useBytes = TRUE)
-  result <- suppressWarnings(system2(python,
-    c(shQuote(helper), shQuote(envelope), shQuote(oracle)),
-    stdout = TRUE, stderr = TRUE))
-  status <- attr(result, "status")
-  if (!is.null(status) && status != 0L)
-    stop("Python N4MP/N4MM peer failed: ", paste(result, collapse = "\n"))
-  unlink(c(envelope, oracle))
-}
