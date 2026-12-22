@@ -243,6 +243,28 @@ def test_a_choice_between_a_regressor_and_a_classifier_of_two_classes(names: lis
     np.testing.assert_array_equal(predicted, np.array(names)[classes])
 
 
+@pytest.mark.parametrize("names", [[0, 1], ["no", "yes"]])
+@pytest.mark.parametrize("scaler", [MinMaxScaler, StandardScaler])
+def test_a_classifier_of_two_classes_behind_a_scaled_target(scaler: type, names: list[Any], tmp_path: Path) -> None:
+    """The scaler turns 0 and 1 into two other numbers. The probabilities still belong to the two classes."""
+    level = X[:, 0] + np.sin(4 * X[:, 1])
+    codes = (level > np.median(level[TRAIN])).astype(int)  # As many of each class in every training fold, for whole scaled numbers.
+    splitter, model = StratifiedKFold(3, shuffle=True, random_state=1), LogisticRegression()
+    folds = [model.fit(X[fit], codes[fit]).predict_proba(X[TEST]) for fit, _ in splitter.split(X[TRAIN], codes[TRAIN])]
+    final = model.fit(X[TRAIN], codes[TRAIN]).predict_proba(X[TEST])
+    project = tmp_path / "workspace"
+    with nirs4all.run([splitter, {"y_processing": scaler()}, model], _dataset(y=np.array(names)[codes]), workspace_path=project,
+                      save_charts=False, verbose=0) as result:
+        rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="test", load_arrays=True)}
+        archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.reshape(rows["final"]["y_proba"], (-1, 2)), final, atol=1e-5)
+    assert rows["avg"]["test_score"] == pytest.approx(balanced_accuracy_score(codes[TEST], np.mean(folds, axis=0).argmax(axis=1)))
+    labels = np.array(names)[final.argmax(axis=1)]
+    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), labels)
+    reopened = nirs4all.predict(chain_id=rows["final"]["chain_id"], data=X[TEST], workspace_path=project, trust_host_state=True)
+    np.testing.assert_array_equal(np.ravel(reopened.y_pred), labels)
+
+
 def test_a_choice_between_a_regressor_and_a_classifier_of_more_classes_is_refused(tmp_path: Path) -> None:
     with pytest.raises(nirs4all.pipeline.dagml.rt.RtError, match="cannot mix classification and regression.*AOMPLSClassifier"):
         _rows([KFold(3), {"model": {"_or_": [Ridge(), LogisticRegression()]}}], _dataset(), tmp_path / "workspace")

@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The same choice on **three classes or more** is refused. SDK 1.10.0 fitted the
   regressor on the class numbers as a quantity (balanced accuracy 0.557, against
   0.760 for PLS-DA). Use a classifier, such as `AOMPLSClassifier`.
+- A classifier of two classes behind `{"y_processing": StandardScaler()}` now
+  has the right test score for the mean of the folds. SDK 1.10.0 read the scaled
+  numbers -1 and 1 as classes (balanced accuracy 0.300 instead of 0.689 on 90
+  samples). The cross-validation score and the final model stay.
 
 ### Data partitions
 

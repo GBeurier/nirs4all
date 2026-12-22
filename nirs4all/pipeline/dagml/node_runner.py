@@ -1893,10 +1893,16 @@ def _votes_over_folds(task: dict[str, Any], metadata: dict[str, Any]) -> bool:
 
 def _probability_block(
     point: dict[str, Any], estimator: Any, values: list[list[float]], *, hard: bool = True,
-    training_classes: tuple[float, ...] | None = None,
+    training_classes: tuple[float, ...] | None = None, y_transform: Any = None,
 ) -> dict[str, Any]:
-    """Bind predict_proba columns by fitted class ID on the declared training axis."""
+    """Bind predict_proba columns by fitted class ID on the declared training axis.
+
+    A classifier behind a scaled target, such as ``{"y_processing": StandardScaler()}``, learned -1 and 1:
+    ``y_transform`` gives their class numbers.
+    """
     labels = np.asarray(estimator.classes_, dtype=float).tolist()
+    if y_transform is not None:
+        labels = np.rint(np.ravel(y_transform.inverse_transform(np.reshape(labels, (-1, 1))))).tolist()
     if training_classes is not None and tuple(labels) != training_classes:
         # A sklearn fit may omit a class from its fold. Such a model assigns
         # that class zero mass. Do not shift the remaining columns or rescale.
@@ -2570,7 +2576,7 @@ def run_model_node(
             return [[float(value) for value in row] for row in scaled]
         with _gpu_device_scope(task, estimator):
             if proba_output or full_probabilities:
-                if ((y_transform is not None and not isinstance(y_transform, CategoricalTargetTransform))
+                if ((y_transform is not None and not isinstance(y_transform, CategoricalTargetTransform) and (proba_output or dual_probability_output))
                         or not hasattr(estimator, "predict_proba")):
                     raise ValueError(f"classifier model {node_id!r} cannot provide probabilities for proba_mean")
                 if generated_views is not None:
@@ -2723,13 +2729,16 @@ def run_model_node(
                 })
             if capture:
                 classes = None
-                if isinstance(y_transform, CategoricalTargetTransform):
+                binned = isinstance(y_transform, CategoricalTargetTransform)
+                if binned:
                     # A bin without any training sample keeps its column, with zero mass.
                     classes = tuple(map(float, range(_bin_count(y_transform))))
                 elif resolver._dataset.is_classification and (phase == "FIT_CV" or _branch_selector(task) is not None):
                     # A fold or a group may lack a class. Its column stays, with zero mass.
                     classes = resolver.training_class_ids
-                classification_probabilities.append(_probability_block(point, estimator, distribution, training_classes=classes))
+                classification_probabilities.append(_probability_block(
+                    point, estimator, distribution, training_classes=classes, y_transform=None if binned else y_transform,
+                ))
         if phase != "PREDICT" and not residual_mode and not proba_output:
             target_block = resolver.resolve_targets(resolver.target_sample_ids(spec_ids))
             true_values = np.asarray(target_block["values"], dtype=float).reshape(len(spec_ids), -1)

@@ -80,7 +80,7 @@ class TwoClassRegressor(ClassifierMixin, BaseEstimator):
 
     def predict(self, X: Any) -> np.ndarray:
         values = np.asarray(self.regressor_.predict(X), dtype=float).ravel()
-        return np.where(values >= self.classes_.mean(), self.classes_[-1], self.classes_[0])
+        return np.asarray(np.where(values >= self.classes_.mean(), self.classes_[-1], self.classes_[0]))
 
 
 def _predicts_encoded_classes(estimator: Any) -> bool:
