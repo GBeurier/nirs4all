@@ -91,3 +91,58 @@ def test_retention_preserves_original_coordinates_and_units(tmp_path, spectra, u
     assert source.axis_units["wavelength"] == unit
     np.testing.assert_array_equal(source.axis_coordinates["wavelength"], axis)
     np.testing.assert_array_equal(source.values, X)
+
+
+def test_inputs_are_gathered_by_physical_id_after_relocation(tmp_path, spectra, monkeypatch):
+    from nirs4all.pipeline.dagml import workspace_inputs
+
+    capture = workspace_inputs.capture_inputs
+
+    def reversed_io_order(dataset):
+        stored = Dataset.from_dict(json.loads(capture(dataset)))
+        data = Dataset.from_sources({"X": stored.multimodal.sources["X"].values[::-1]}, sample_ids=stored.sample_ids[::-1])
+        return json.dumps(data.to_dict(), allow_nan=False).encode()
+
+    monkeypatch.setattr(workspace_inputs, "capture_inputs", reversed_io_order)
+    X, dataset = spectra
+    root = tmp_path / "source"
+    nirs4all.run([KFold(3), StandardScaler(), Ridge()], dataset=dataset, workspace_path=root, retain_inputs=True, verbose=0)
+    project = root.rename(tmp_path / "cold")
+    with WorkspaceStore.open_readonly(project) as store:
+        assert all("X" not in row for row in store.iter_prediction_records())
+        with pytest.raises(ValueError, match="requires load_arrays"):
+            list(store.iter_prediction_records(include_inputs=True, load_arrays=False))
+        rows = list(store.iter_prediction_records(include_inputs=True))
+    assert len(rows) == 17
+    for row in rows:
+        np.testing.assert_array_equal(row["X"], X[row["sample_indices"]])
+        evidence = row["result_metadata"]["robustness_evidence"]
+        assert ("predictor_refit" in evidence) is (row["fold_id"] == "final")
+    final, = (r for r in rows if r["partition"] == "test" and r["fold_id"] == "final")
+    result = nirs4all.load_workspace_predict_result(project, final["prediction_id"])
+    assert list(result.sample_ids) == list(final["sample_ids"])
+    np.testing.assert_array_equal(result.metadata["X"], X[36:])
+    assert result.robustness_evidence == final["result_metadata"]["robustness_evidence"]
+    assert result.spectral_replay_evidence_status["has_executable_X_or_spectra"]
+
+
+def test_missing_observation_refuses_retained_inputs_without_losing_results(tmp_path, spectra, monkeypatch):
+    from nirs4all.pipeline.dagml import workspace_inputs
+
+    capture = workspace_inputs.capture_inputs
+
+    def other_observation(dataset):
+        stored = Dataset.from_dict(json.loads(capture(dataset)))
+        data = Dataset.from_sources({"X": stored.multimodal.sources["X"].values}, sample_ids=[*stored.sample_ids[:-1], "another-id"])
+        return json.dumps(data.to_dict(), allow_nan=False).encode()
+
+    monkeypatch.setattr(workspace_inputs, "capture_inputs", other_observation)
+    _, dataset = spectra
+    root = tmp_path / "project"
+    nirs4all.run([KFold(3), Ridge()], dataset=dataset, workspace_path=root, retain_inputs=True, verbose=0)
+    with WorkspaceStore.open_readonly(root) as store:
+        final, = (r for r in store.iter_prediction_records() if r["partition"] == "test" and r["fold_id"] == "final")
+        with pytest.raises(ValueError, match="missing a prediction observation ID"):
+            store.get_prediction(final["prediction_id"], load_arrays=True, include_inputs=True)
+    with pytest.raises(ValueError, match="missing a prediction observation ID"):
+        nirs4all.load_workspace_predict_result(root, final["prediction_id"])

@@ -34,6 +34,7 @@ from nirs4all.pipeline.dagml.conformal_contracts import (
     ConformalIntervalBlock,
 )
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
+from nirs4all.pipeline.dagml.workspace_inputs import INPUT_SOURCES, input_arrays
 from nirs4all.workspace._project import ensure_project, require_project
 
 if TYPE_CHECKING:
@@ -43,7 +44,6 @@ if TYPE_CHECKING:
 
 _CLASSIFICATION_PROFILE = "dag-ml.standalone-classification-prediction.v1"
 _CLASSIFICATION_TASKS = frozenset({"classification", "binary_classification", "multiclass_classification"})
-_INPUT_SOURCES = ("X", "spectra")
 _ANNOTATION_PROFILE = "nirs4all.sdk.prediction.v1"
 _CALIBRATION_PROFILE = "nirs4all.python.conformal-calibration-artifact.v1"
 _CALIBRATION_ROUTE = "provided_arrays"
@@ -136,7 +136,7 @@ def save_native_prediction(
     fields: dict[str, Any] = {}
     dataset = _input_dataset(result, row_ids, X, spectra, input_dataset, sources)
     if dataset is not None:
-        arrays = _input_arrays(dataset, row_ids, len(result))
+        arrays = input_arrays(dataset, row_ids, len(result))
         fields["input_dataset"] = dataset.to_dict()
         if n_features is None:
             n_features = next(iter(arrays.values())).shape[1]
@@ -218,7 +218,7 @@ def _without_inputs(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
         return {}
     if not isinstance(metadata, Mapping):
         raise ValueError("Prediction metadata must be a mapping")
-    return {key: value for key, value in metadata.items() if key not in _INPUT_SOURCES}
+    return {key: value for key, value in metadata.items() if key not in INPUT_SOURCES}
 
 
 def _input_dataset(
@@ -230,7 +230,7 @@ def _input_dataset(
     metadata: Sequence[Mapping[str, Any]],
 ) -> Dataset | None:
     arrays = {}
-    for key, explicit in zip(_INPUT_SOURCES, (X, spectra), strict=True):
+    for key, explicit in zip(INPUT_SOURCES, (X, spectra), strict=True):
         value = explicit if explicit is not None else next((source[key] for source in metadata if source.get(key) is not None), None)
         if value is not None:
             arrays[key] = value
@@ -248,27 +248,6 @@ def _input_dataset(
     # These are names within the IO attachment, not physical sample identities.
     labels = row_ids if row_ids is not None else tuple(f"observation:{index}" for index in range(len(result)))
     return Dataset.from_sources(arrays, sample_ids=labels)
-
-
-def _input_arrays(dataset: Dataset, row_ids: Sequence[str] | None, row_count: int) -> dict[str, np.ndarray]:
-    """Expose complete dense SDK inputs by role without sorting their IO rows."""
-    from nirs4all_io import TensorSource
-
-    ids = tuple(dataset.sample_ids)
-    if len(ids) != row_count or (row_ids is not None and ids != tuple(row_ids)):
-        raise ValueError("IO input_dataset sample_ids must match the prediction row count and exact order")
-    sources = dataset.multimodal.sources
-    if not sources or sources.keys() - set(_INPUT_SOURCES):
-        raise ValueError("IO input_dataset supports only named X and spectra sources")
-    result = {}
-    for name in _INPUT_SOURCES:
-        if name not in sources:
-            continue
-        source = sources[name]
-        if not isinstance(source, TensorSource) or source.values.ndim != 2 or tuple(source.sample_ids) != ids or not np.all(source.presence_mask):
-            raise ValueError(f"IO input_dataset {name} must be a complete row-aligned dense matrix")
-        result[name] = source.values
-    return result
 
 
 def _classification_block(
@@ -340,7 +319,7 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
         return _to_predict_result(record)
     with WorkspaceStore.open_readonly(workspace_path) as store:
         store.check_identity(receipt["workspace_id"], receipt["revision"])
-        evaluation = store.get_prediction(prediction_id, load_arrays=True)
+        evaluation = store.get_prediction(prediction_id, load_arrays=True, include_inputs=True)
     _verify_revision(workspace_path, receipt)
     if evaluation is None:
         if receipt["result"]:
@@ -395,7 +374,7 @@ def _evaluation_result(row: Mapping[str, Any]) -> PredictResult:
     result_metadata = dict(_metadata_mapping(row.get("result_metadata")))
     for metadata in (sample_metadata, result_metadata):
         metadata.pop("conformal_guarantee_status", None)
-    point_fields = ("y_pred", "sample_ids", "sample_indices", "model_name", "preprocessing_steps", "preprocessings")
+    point_fields = ("y_pred", "sample_ids", "sample_indices", "model_name", "preprocessing_steps", "preprocessings", "X")
     result = PredictResult.from_prediction_record({
         **{key: row[key] for key in point_fields if key in row},
         "metadata": sample_metadata,
@@ -564,7 +543,7 @@ def _result_arrays(record: Mapping[str, Any]) -> tuple[np.ndarray, dict[str, Any
         from nirs4all_io import Dataset
 
         dataset = Dataset.from_dict(record["input_dataset"])
-        inputs = _input_arrays(dataset, prediction.get("sample_labels"), len(points))
+        inputs = input_arrays(dataset, prediction.get("sample_labels"), len(points))
     return points, category, inputs
 
 

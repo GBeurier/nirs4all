@@ -4,10 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from nirs4all_core import Workspace
+    from nirs4all_io import Dataset
+
+INPUT_SOURCES = ("X", "spectra")
 
 
 def capture_inputs(dataset: Any) -> bytes:
@@ -50,3 +59,70 @@ def attach_inputs(fields: dict[str, Any], directory: Path, inputs: bytes) -> Non
     fields["companion"]["references"].append({
         "kind": "dataset", "dataset_id": f"inputs:{digest}", "sha256": digest, "artifact": str(path),
     })
+
+
+def input_arrays(dataset: Dataset, row_ids: Sequence[str] | None, row_count: int) -> dict[str, np.ndarray]:
+    """Expose complete dense SDK inputs by role without sorting their IO rows."""
+    from nirs4all_io import TensorSource
+
+    ids = tuple(dataset.sample_ids)
+    if len(ids) != row_count or (row_ids is not None and ids != tuple(row_ids)):
+        raise ValueError("IO input_dataset sample_ids must match the prediction row count and exact order")
+    sources = dataset.multimodal.sources
+    if not sources or sources.keys() - set(INPUT_SOURCES):
+        raise ValueError("IO input_dataset supports only named X and spectra sources")
+    result = {}
+    for name in INPUT_SOURCES:
+        if name not in sources:
+            continue
+        source = sources[name]
+        if not isinstance(source, TensorSource) or source.values.ndim != 2 or tuple(source.sample_ids) != ids or not np.all(source.presence_mask):
+            raise ValueError(f"IO input_dataset {name} must be a complete row-aligned dense matrix")
+        result[name] = source.values
+    return result
+
+
+@dataclass(frozen=True)
+class RetainedInputs:
+    """One IO input read per run, indexed by physical observation ID."""
+
+    reference: dict[str, str]
+    values: np.ndarray
+    positions: dict[str, int]
+
+    @classmethod
+    def open(cls, project: Workspace, run_id: str) -> RetainedInputs | None:
+        from nirs4all_core import native_workspace
+        from nirs4all_io import Dataset
+
+        from .workspace_record import PROFILE
+
+        record = project.record(PROFILE, run_id)
+        if record is None:
+            raise ValueError("Missing workspace experiment companion")
+        references = [ref for ref in record["references"] if ref["kind"] == "dataset"]
+        if not references:
+            return None
+        reference, = references
+        with TemporaryDirectory(prefix="n4a-input-") as directory:
+            path = Path(directory) / "dataset.json"
+            receipt = native_workspace(
+                project.path, "export_dataset", read_only=True, dataset_id=reference["dataset_id"], destination=str(path),
+                expected_workspace_id=project.workspace_id, expected_revision=project.revision,
+            )
+            if receipt["result"]["sha256"] != reference["sha256"]:
+                raise ValueError("Retained dataset differs from the experiment reference")
+            data = Dataset.from_dict(json.loads(path.read_bytes()))
+        ids = data.sample_ids
+        arrays = input_arrays(data, None, len(ids))
+        if set(arrays) != {"X"} or len(set(ids)) != len(ids):
+            raise ValueError("Retained input requires one dense X matrix with unique observation IDs")
+        return cls(reference, arrays["X"], {key: i for i, key in enumerate(ids)})
+
+    def select(self, sample_ids: Sequence[str]) -> np.ndarray:
+        """Gather in prediction order. Positions in a prediction are never join keys."""
+        try:
+            indices = [self.positions[key] for key in sample_ids]
+        except KeyError as exc:
+            raise ValueError("Retained input is missing a prediction observation ID") from exc
+        return self.values[indices]

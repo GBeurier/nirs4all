@@ -763,8 +763,14 @@ class WorkspaceStore:
     def _prediction_records(
         self, *, dataset_name: str | None = None, run_id: str | None = None,
         prediction_id: str | None = None, load_arrays: bool, measurements_only: bool = False,
-        include_display_aliases: bool = True,
+        include_display_aliases: bool = True, include_inputs: bool = False,
     ) -> Iterator[dict[str, Any]]:
+        from nirs4all.pipeline.dagml.workspace_inputs import RetainedInputs
+
+        if include_inputs and not load_arrays:
+            raise ValueError("include_inputs requires load_arrays=True")
+        current = None
+        inputs = None
         for row in self._predictions(
             dataset_name=dataset_name, run_id=run_id, prediction_id=prediction_id,
             load_arrays=load_arrays, presentation=True, measurements_only=measurements_only,
@@ -773,6 +779,18 @@ class WorkspaceStore:
             row.pop("aggregate_view", None)
             if load_arrays:
                 row["sample_ids"] = row["sample_metadata"]["physical_sample_id"]
+            if include_inputs and current != row["native_run_id"]:
+                current = row["native_run_id"]
+                inputs = RetainedInputs.open(self._project, current)
+            if inputs is not None:
+                row["X"] = inputs.select(row["sample_ids"])
+                evidence: dict[str, Any] = {"X": "prediction_arrays.X", "input_dataset": dict(inputs.reference)}
+                if row["fold_id"] == "final" and "branch_view_of" not in row["result_metadata"]:
+                    chain = self.get_chain(row["chain_id"])
+                    digest = chain["fold_artifacts"].get("final") if chain is not None else None
+                    if digest is not None:
+                        evidence["predictor_refit"] = {"chain_id": row["chain_id"], "sha256": digest}
+                row["result_metadata"]["robustness_evidence"] = evidence
             for key in ("scores", "best_params"):
                 if row[key] is not None:
                     row[key] = json.loads(row[key])
@@ -780,12 +798,14 @@ class WorkspaceStore:
 
     def iter_prediction_records(
         self, *, dataset_name: str | None = None, run_id: str | None = None, load_arrays: bool = True,
-        measurements_only: bool = True,
+        measurements_only: bool = True, include_inputs: bool = False,
     ) -> Iterator[dict[str, Any]]:
         """Yield saved measurement records without replay or aggregation.
 
         Each row carries the original projection and workspace run reference.
         Sample identifiers and native array shapes are available with ``load_arrays``.
+        With ``include_inputs=True``, also gather explicitly retained inputs by
+        observation ID. No model is loaded and folds never inherit the final refit.
         Set ``measurements_only=False`` to include linked unscored inference
         (partition ``"prediction"``, refit context ``"unscored_prediction"``).
         Both modes exclude display aliases such as full-training test scores
@@ -793,12 +813,12 @@ class WorkspaceStore:
         """
         return self._prediction_records(
             dataset_name=dataset_name, run_id=run_id, load_arrays=load_arrays,
-            measurements_only=measurements_only, include_display_aliases=False,
+            measurements_only=measurements_only, include_display_aliases=False, include_inputs=include_inputs,
         )
 
-    def get_prediction(self, prediction_id: str, load_arrays: bool = False) -> dict[str, Any] | None:
+    def get_prediction(self, prediction_id: str, load_arrays: bool = False, *, include_inputs: bool = False) -> dict[str, Any] | None:
         """Read one identified output with optional native-shaped arrays."""
-        return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays), None)
+        return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, include_inputs=include_inputs), None)
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
         """Restore the public Python presentation from each native block exactly once."""
