@@ -232,7 +232,6 @@ def run_cv_refit_bundle(
         else:
             dataset._dagml_generated_view_manifest = manifest
     node_results = payload.get("node_results", [])
-    from .native_vote import collect_vote_evidence
     from .node_runner import collect_cv_searches
 
     outcome = {
@@ -245,7 +244,6 @@ def run_cv_refit_bundle(
         "variant_catalog": payload.get("variant_catalog", []),
         "selected_refit_variant_ids": payload.get("selected_refit_variant_ids", []),
         "generated_view_manifest": payload.get("generated_view_manifest"),
-        "classification_evidence": collect_vote_evidence(store),
         "cv_searches": collect_cv_searches(store) if not refit else [],
         # The fitted REFIT estimators the run produced, captured HOST-SIDE from the live `store` the
         # op_callback closed over (P3 Slice 2c-i, D1 — zero ABI change). The store STILL holds the REFIT
@@ -420,24 +418,21 @@ def attach_test_cohort(dataset: Any, graph: dict[str, Any], envelope: dict[str, 
         )
 
 
-def _split_host_evidence(frames: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Separate local vote and search receipts from native CLI node results."""
-    evidence = []
+def _split_cv_searches(frames: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate host search receipts from native CLI result frames."""
     searches = []
     native_frames = []
     for frame in frames:
-        if frame.get("type") == "nirs4all_cv_search":
+        frame_type = frame.get("type")
+        if frame_type == "nirs4all_cv_search":
             if frame.get("schema_version") != 1 or not isinstance(frame.get("search"), dict):
                 raise ValueError("invalid CV search sidecar")
             searches.append(frame["search"])
-        elif frame.get("type") == "nirs4all_classification_evidence":
-            records = frame.get("records")
-            if frame.get("schema_version") != 1 or not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
-                raise ValueError("invalid classification evidence sidecar")
-            evidence.extend(records)
-        else:
+        elif frame_type is None or frame_type == "result":
             native_frames.append(frame)
-    return native_frames, evidence, searches
+        else:
+            raise ValueError(f"unexpected DAG-ML result frame type: {frame_type!r}")
+    return native_frames, searches
 
 
 def run_cv_refit_bundle_router(
@@ -566,9 +561,7 @@ def run_cv_refit_bundle_router(
         output = json.loads(phase["phase_output"].read_text())
         if output["phase"] != "REFIT":
             raise ValueError("selected operator CLI returned an unexpected phase")
-        _, votes, _ = _split_host_evidence(phase["results"])
         return {
-            "classification_evidence": votes,
             "returncode": 0, "stdout": phase["stdout"], "results": output["node_results"],
             "scores": output["scores"],
             "refit_artifacts": _load_subprocess_refit_artifacts(output["node_results"], phase["artifact_dir"]),
@@ -591,9 +584,8 @@ def run_cv_refit_bundle_router(
         refit=refit,
         refit_top_k=refit_top_k,
     )
-    native_frames, evidence, searches = _split_host_evidence(outcome["results"])
+    native_frames, searches = _split_cv_searches(outcome["results"]) if outcome["returncode"] == 0 else (outcome["results"], [])
     outcome["results"] = native_frames
-    outcome["classification_evidence"] = evidence
     outcome["cv_searches"] = searches
     # Lift the native ScoreSet from the bundle the CLI wrote, so the outcome shape matches the
     # in-process branch (the call sites read outcome["scores"], not bundle.json). Only on success;

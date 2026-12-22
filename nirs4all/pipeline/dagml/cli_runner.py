@@ -435,9 +435,9 @@ def run_cv_refit_bundle(
     results = [json.loads(line) for line in capture.read_text().splitlines() if line.strip()] if capture.exists() else []
     if proc.returncode == 0:
         # The coordinator resolves output ports and produces native nodes. The
-        # Python callbacks precede those decisions. Only sidecars such as
-        # classification evidence belong exclusively to the adapter capture.
-        results = [frame for frame in results if frame.get("type") in {"nirs4all_classification_evidence", "nirs4all_cv_search"}]
+        # Python callbacks precede those decisions. The adapter capture
+        # supplies the host CV search sidecars.
+        results = [frame for frame in results if frame.get("type") == "nirs4all_cv_search"]
         results.extend(json.loads(node_results_path.read_text()))
         results.extend(json.loads(oof_average_path.read_text()))
     return {"returncode": proc.returncode, "stdout": proc.stdout + proc.stderr, "results": results}

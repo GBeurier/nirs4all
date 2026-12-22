@@ -33,11 +33,6 @@ class HostOperators:
         self.store: dict[Any, Any] = {}
         self.calls = 0
 
-    def evidence(self) -> Any:
-        from .native_vote import collect_vote_evidence
-
-        return collect_vote_evidence(self.store)
-
     def __call__(self, task: dict[str, Any], fit: Any, prediction: Any, columns: list[str] | None) -> Any:
         from .in_process_runner import _capture_refit_artifacts, run_node
         from .node_runner import _FittedXChain

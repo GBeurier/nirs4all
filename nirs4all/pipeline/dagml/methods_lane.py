@@ -395,7 +395,6 @@ def _run_native_methods(
         "residual_gates": payload.get("residual_gates", []),
         "variant_catalog": payload.get("variant_catalog", []),
         "selected_refit_variant_ids": payload.get("selected_refit_variant_ids", []),
-        "classification_evidence": host.evidence() if host else [],
         "cv_searches": collect_cv_searches(host.store) if host and not refit else [],
         "execution_lane": lane_record(MIXED_LANES if host and host.calls else NATIVE_METHODS_LANE),
         "refit_artifacts": _host_refit_artifacts(node_results, payloads, graph, resolver, host),

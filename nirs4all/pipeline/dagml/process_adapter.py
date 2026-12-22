@@ -215,7 +215,6 @@ def _build_handler() -> NodeHandler:
             result = run_node(task, resolver, nodes.__getitem__, store, edges, y_transform_node, sample_metadata,
                               graph_metadata=graph.get("metadata"))
         capture = os.environ.get("N4A_DAGML_RESULT_CAPTURE")
-        _capture_vote_sidecar(task, store, capture)
         if capture and task["phase"] == "FIT_CV":
             key = ("host_hpo_evidence", task["node_plan"]["node_id"], task.get("variant_id") or "base", "FIT_CV", task.get("fold_id"))
             if key in store:
@@ -239,17 +238,6 @@ def _capture_refit_sidecar(result: dict[str, Any], store: dict[int, Any], direct
 
     for artifact in _capture_refit_artifacts([result], store):
         joblib.dump(artifact, _refit_artifact_path(Path(directory), artifact["artifact_id"]), compress=3)
-
-
-def _capture_vote_sidecar(task: dict[str, Any], store: dict[Any, Any], capture_path: str | None) -> None:
-    """Write host evidence only to the host capture, never to the DAG protocol."""
-    from .native_vote import EVIDENCE_KEY
-
-    key = (EVIDENCE_KEY, task["node_plan"]["node_id"], task.get("variant_id"), task["phase"], task.get("fold_id"))
-    records = store.pop(key, None)
-    if records and capture_path:
-        with open(capture_path, "a", encoding="utf-8") as capture_file:
-            _emit(capture_file, {"type": "nirs4all_classification_evidence", "schema_version": 1, "records": records})
 
 
 class _Tee:
