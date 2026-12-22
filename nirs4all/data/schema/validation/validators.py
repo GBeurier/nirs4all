@@ -168,6 +168,7 @@ class ConfigValidator:
         """Validate that data sources are properly specified."""
         has_train_x = config.get("train_x") is not None
         has_test_x = config.get("test_x") is not None
+        has_val_x = config.get("val_x") is not None
         has_files = config.get("files") is not None
         has_sources = config.get("sources") is not None
 
@@ -181,20 +182,21 @@ class ConfigValidator:
             ))
 
         # Check for mixed formats (warning only)
-        if (has_train_x or has_test_x) and (has_files or has_sources):
+        if (has_train_x or has_val_x or has_test_x) and (has_files or has_sources):
             warnings.append(ValidationWarning(
                 code="MIXED_FORMAT",
-                message="Both train_x/test_x and files/sources detected. "
+                message="Both positional feature fields and files/sources detected. "
                         "Use one format consistently."
             ))
 
         # Validate multi-source consistency
-        train_x = config.get("train_x")
-        if isinstance(train_x, list) and not all(isinstance(p, (str, Path)) for p in train_x) and not all(isinstance(p, np.ndarray) for p in train_x):
-            errors.append(ValidationError(
+        for field_name in ("train_x", "val_x"):
+            features = config.get(field_name)
+            if isinstance(features, list) and not all(isinstance(p, (str, Path)) for p in features) and not all(isinstance(p, np.ndarray) for p in features):
+                errors.append(ValidationError(
                     code="MIXED_SOURCE_TYPES",
-                    message="Multi-source train_x contains mixed types.",
-                    field="train_x",
+                    message=f"Multi-source {field_name} contains mixed types.",
+                    field=field_name,
                     suggestion="Use either all file paths or all numpy arrays."
                 ))
 
@@ -230,7 +232,7 @@ class ConfigValidator:
             self._validate_params_dict(global_params, "global_params", errors, warnings)
 
         # Check partition-level params
-        for partition in ["train", "test"]:
+        for partition in ("train", "val", "test"):
             params_key = f"{partition}_params"
             params = config.get(params_key)
             if params is not None:
@@ -240,7 +242,12 @@ class ConfigValidator:
             for data_type in ["x", "y", "group"]:
                 params_key = f"{partition}_{data_type}_params"
                 params = config.get(params_key)
-                if params is not None:
+                if params is None:
+                    continue
+                if params_key == "val_x_params" and isinstance(params, list):
+                    for i, source_params in enumerate(params):
+                        self._validate_params_dict(source_params, f"{params_key}[{i}]", errors, warnings)
+                else:
                     self._validate_params_dict(params, params_key, errors, warnings)
 
     def _validate_params_dict(
@@ -339,6 +346,7 @@ class ConfigValidator:
         """Validate that referenced files exist."""
         file_fields = [
             "train_x", "train_y", "train_group",
+            "val_x", "val_y", "val_group",
             "test_x", "test_y", "test_group"
         ]
 

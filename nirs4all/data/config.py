@@ -676,8 +676,9 @@ class DatasetConfigs:
         cache_key = self._make_cache_key(name, config)
 
         dataset = SpectroDataset(name=name)
-        if (config.get("val_x") is None) != (config.get("val_y") is None):
-            raise ValueError("A declared validation partition requires both val_x and val_y")
+        val_targets = config.get("val_y") is not None or config.get("val_y_filter") is not None
+        if (config.get("val_x") is not None) != val_targets:
+            raise ValueError("A declared validation partition requires both val_x and val_y (or val_y_filter for embedded targets)")
         if config.get("val_x") is not None and config.get("train_x") is None:
             raise ValueError("A declared validation partition requires training data")
         partitions = self.cache.get(cache_key)

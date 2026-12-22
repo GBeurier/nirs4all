@@ -1165,6 +1165,21 @@ class DatasetConfigSchema(BaseModel):
         description="Training metadata: path to CSV file or DataFrame."
     )
 
+    val_x: Any | None = Field(
+        default=None,
+        description="Validation features: path(s) to CSV file(s) or numpy array."
+    )
+
+    val_y: Any | None = Field(
+        default=None,
+        description="Validation targets: path to CSV file, column indices, or numpy array."
+    )
+
+    val_group: Any | None = Field(
+        default=None,
+        description="Validation metadata: path to CSV file or DataFrame."
+    )
+
     test_x: Any | None = Field(
         default=None,
         description="Test features: path(s) to CSV file(s) or numpy array."
@@ -1196,6 +1211,21 @@ class DatasetConfigSchema(BaseModel):
         description="Column indices to select from train_group."
     )
 
+    val_x_filter: list[int] | None = Field(
+        default=None,
+        description="Column indices to select from val_x."
+    )
+
+    val_y_filter: list[int] | None = Field(
+        default=None,
+        description="Column indices to select from val_y (or from val_x if val_y is None)."
+    )
+
+    val_group_filter: list[int] | None = Field(
+        default=None,
+        description="Column indices to select from val_group."
+    )
+
     test_x_filter: list[int] | None = Field(
         default=None,
         description="Column indices to select from test_x."
@@ -1222,6 +1252,11 @@ class DatasetConfigSchema(BaseModel):
         description="Parameters applied to all training files."
     )
 
+    val_params: LoadingParams | None = Field(
+        default=None,
+        description="Parameters applied to all validation files."
+    )
+
     test_params: LoadingParams | None = Field(
         default=None,
         description="Parameters applied to all test files."
@@ -1240,6 +1275,21 @@ class DatasetConfigSchema(BaseModel):
     train_group_params: LoadingParams | None = Field(
         default=None,
         description="Parameters for loading train_group."
+    )
+
+    val_x_params: LoadingParams | list[LoadingParams] | None = Field(
+        default=None,
+        description="Parameters for loading val_x."
+    )
+
+    val_y_params: LoadingParams | None = Field(
+        default=None,
+        description="Parameters for loading val_y."
+    )
+
+    val_group_params: LoadingParams | None = Field(
+        default=None,
+        description="Parameters for loading val_group."
     )
 
     test_x_params: LoadingParams | list[LoadingParams] | None = Field(
@@ -1404,8 +1454,9 @@ class DatasetConfigSchema(BaseModel):
         return cast(AggregateMethod | None, v)
 
     @field_validator(
-        "global_params", "train_params", "test_params",
+        "global_params", "train_params", "val_params", "test_params",
         "train_x_params", "train_y_params", "train_group_params",
+        "val_x_params", "val_y_params", "val_group_params",
         "test_x_params", "test_y_params", "test_group_params",
         mode="before"
     )
@@ -1553,7 +1604,7 @@ class DatasetConfigSchema(BaseModel):
         Parameters are merged with precedence: specific > partition > global.
 
         Args:
-            partition: 'train' or 'test'
+            partition: 'train', 'val', or 'test'
             data_type: 'x', 'y', or 'group'
 
         Returns:
@@ -1563,7 +1614,9 @@ class DatasetConfigSchema(BaseModel):
         result = self.global_params or LoadingParams()
 
         # Merge partition-level params
-        partition_params = self.train_params if partition == "train" else self.test_params
+        partition_params = self.val_params if partition == "val" else (
+            self.train_params if partition == "train" else self.test_params
+        )
         if partition_params:
             result = partition_params.merge_with(result)
 
@@ -1583,6 +1636,8 @@ class DatasetConfigSchema(BaseModel):
         if isinstance(self.train_x, list) and len(self.train_x) > 1:
             return True
         if isinstance(self.test_x, list) and len(self.test_x) > 1:
+            return True
+        if isinstance(self.val_x, list) and len(self.val_x) > 1:
             return True
         # New format multi-source
         return bool(self.sources is not None and len(self.sources) > 1)
@@ -1614,6 +1669,8 @@ class DatasetConfigSchema(BaseModel):
             return len(self.train_x)
         if isinstance(self.test_x, list):
             return len(self.test_x)
+        if isinstance(self.val_x, list):
+            return len(self.val_x)
         return 1
 
     def is_variations_format(self) -> bool:
