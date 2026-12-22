@@ -592,11 +592,14 @@ SDK 1.10.0 refused these recipes before the first fit.
   `nirs4all workspace convert` and `copy-v5` are removed.
 - A default run keeps the fitted model of any pipeline that trains,
   including your own transforms, filters, estimators and Torch modules.
-  The workspace records the source file or wheel version that defines each
-  component and refuses the replay when it has changed.
   A metadata branch with one model per partition and no merge keeps its
   scores and predictions, and the run warns that its models are not stored.
   Use `result.export("model.n4a")` to keep them.
+- A stored model still opens after an update of Python, nirs4all or another
+  package. `predict`, `explain` and `retrain` then give one warning with the
+  old and the new version of each changed package. They refuse a model when
+  the source file of your own transform or estimator changed, and name the file.
+  SDK 1.10.0 used the changed file without a message.
 - Reopening a Python model from a workspace executes stored Python state.
   `predict`, `explain` and `retrain` therefore require
   `trust_host_state=True` for a project that you or someone you trust

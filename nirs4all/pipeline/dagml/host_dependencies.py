@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import platform
 import sys
 from ctypes import CDLL
 from importlib import import_module
 from importlib.machinery import EXTENSION_SUFFIXES, ModuleSpec, PathFinder
-from importlib.metadata import PackageNotFoundError, distribution, packages_distributions
+from importlib.metadata import Distribution, PackageNotFoundError, distribution, packages_distributions
 from importlib.util import find_spec
 from pathlib import Path
 from types import FunctionType, ModuleType
@@ -16,7 +17,6 @@ import cloudpickle
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from importlib.metadata import Distribution
 
 _PROFILES = {
     "lightgbm": ("lightgbm.sklearn", ("LGBMClassifier", "LGBMRegressor"), ("lightgbm",)),
@@ -479,6 +479,45 @@ def _torch_provider_files() -> dict[str, str]:
         "sdk-torch-controller": sdk / "controllers/models/torch_model.py",
     })
     return {name: str(_installed_path(path, name)) for name, path in files.items()}
+
+
+def with_releases(installation: dict[str, Any]) -> dict[str, Any]:
+    """Add the readable release that supplies each file, so that a later reader can name what changed."""
+    import dag_ml
+    import n4m
+
+    from nirs4all import __version__
+
+    sdk = Path(__file__).resolve().parents[2]
+    known = {"dag-ml": f"dag-ml {dag_ml.__version__}", "n4m": f"nirs4all-methods {n4m.__version__}"}
+    owners: Any = None
+
+    def release(identifier: str, path: Path) -> str | None:
+        nonlocal owners
+        if identifier in known:
+            return known[identifier]
+        if path.is_relative_to(sdk):
+            return f"nirs4all {__version__}"
+        if path.name == "METADATA" and path.parent.name.endswith(".dist-info"):
+            dist = Distribution.at(path.parent)
+            return f"{dist.metadata['Name']} {dist.version}"
+        # Any other file belongs to a wheel, or it is the caller's own code.
+        owners = packages_distributions() if owners is None else owners
+        roots = {Path(entry).resolve() for entry in sys.path if entry}
+        package = next((item.name.partition(".")[0] for item in (path, *path.parents) if item.parent in roots), "")
+        name = next((name for name in owners.get(package, ()) if _wheel_owns(name, package, path)), None)
+        return None if name is None else f"{name} {distribution(name).version}"
+
+    components = []
+    for component in installation["components"]:
+        version = release(component["id"], Path(component["path"]))
+        components.append(component if version is None else {**component, "version": version})
+    return {**installation, "version": f"Python {platform.python_version()}", "components": components}
+
+
+def is_caller_source(identifier: str) -> bool:
+    """Whether a component is measured by the source file of one module."""
+    return identifier.startswith((_PYTHON_MODULE, _TORCH_FACTORY))
 
 
 def provider_files(names: Iterable[str]) -> dict[str, str]:

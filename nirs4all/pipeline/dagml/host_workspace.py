@@ -773,6 +773,14 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
     }
 
 
+def _measurable(names: set[str]) -> bool:
+    try:
+        installation(names)
+    except ValueError:
+        return False
+    return True
+
+
 def host_providers(steps: Any, *, n_sources: int = 1, checked: Iterable[str] = ()) -> tuple[set[str], set[str]]:
     """Name what Core must measure for one recipe, and the modules it cannot measure.
 
@@ -781,21 +789,14 @@ def host_providers(steps: Any, *, n_sources: int = 1, checked: Iterable[str] = (
     """
     from .host_dependencies import caller_providers
 
-    def measurable(names: set[str]) -> bool:
-        try:
-            installation(names)
-        except ValueError:
-            return False
-        return True
-
     profiles: set[str] = set()
     try:
         profiles = check_host_pipeline(steps, n_sources=n_sources)
-        if profiles <= set(checked) or measurable(profiles):
+        if profiles <= set(checked) or _measurable(profiles):
             return profiles, set()
     except ValueError:
         pass
-    known = {name for name in profiles if measurable({name})}
+    known = {name for name in profiles if _measurable({name})}
     # AutoGluon is a namespace package: its predictor lives in one submodule.
     packages = {"autogluon.tabular" if name == "autogluon" else name for name in profiles - known}
     providers, unmeasured = caller_providers(steps, packages)
@@ -806,10 +807,58 @@ def measure_host_installation(path: Path, identity: dict[str, Any], providers: s
     """Pin installed controllers before any estimator is fitted."""
     from nirs4all_core import native_workspace
 
-    measured = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True,
+    from .host_dependencies import with_releases
+
+    measured = native_workspace(path, "runtime_inventory", installation=with_releases(installation(providers)), read_only=True,
                                 expected_workspace_id=identity["workspace_id"])
     identity["result"] = measured["result"]
     identity["python_providers"] = sorted(providers)
+
+
+def _match_installation(path: Path, run_id: str, providers: Iterable[str], pin: dict[str, Any]) -> str:
+    """Compare the installed files with those that trained the model. Return the digest of the stored run.
+
+    Other releases of the packages give a warning that names them. A component
+    of the caller whose source changed would compute something else, so it is refused.
+    """
+    from nirs4all_core import native_workspace
+
+    from .host_dependencies import is_caller_source, with_releases
+
+    try:
+        current = installation(providers)
+    except ValueError:
+        # Core names what is missing now. Loading the model fails later if it needs it.
+        current = installation(name for name in providers if _measurable({name}))
+    current = with_releases(current)
+    checked = native_workspace(path, "verify_installations", read_only=True, run_id=run_id, installations=[current],
+                               report_changes=True, **pin)["result"]
+    files = {item["id"]: item["path"] for item in current["components"]}
+    releases = [item["version"] for item in (current, *current["components"]) if "version" in item]
+    installed = dict(release.rsplit(" ", 1) for release in releases)
+    differences = {}
+    for change in checked["changes"]:
+        name, trained, now = change["id"], change["trained"], change["installed"]
+        if is_caller_source(name) and trained is None:
+            module = name.partition(":")[2]
+            if change["status"] == "missing":
+                raise ValueError(f"The saved model uses your module {module!r}, which was not found. Add its folder to the Python path")
+            raise ValueError(f"The saved model uses your module {module!r}, and its source file changed after the training: "
+                             f"{files[name]}. Restore that version of the file, or train the model again")
+        if name == "platform":
+            differences[name] = f"{trained} -> {now}"
+            continue
+        name, _, version = (trained or now or name).rpartition(" ")
+        if trained and name not in installed:
+            differences[name] = f"{trained} -> not installed"
+        elif trained and installed[name] != version:
+            differences[name] = f"{trained} -> {installed[name]}"
+        else:
+            differences.setdefault(name or change["id"], f"{trained or now or change['id']} (other files)")
+    if differences:
+        warnings.warn("The saved model was trained with other package versions: " + ", ".join(differences.values())
+                      + ". Its predictions can differ. Train it again to use the installed versions.", UserWarning, stacklevel=2)
+    return str(checked["package_sha256"])
 
 
 def _composite_replay(manifest: dict[str, Any]) -> dict[str, Any] | None:
@@ -829,8 +878,6 @@ def _composite_replay(manifest: dict[str, Any]) -> dict[str, Any] | None:
 
 def _named_outputs(path: Path, run_id: str, winner: str, lock: str, *, ranked: bool = False) -> list[dict[str, Any]]:
     """Derive every retained output from the original native captures before hydration."""
-    from nirs4all import __version__
-
     from .attested_by_source import validate_source_archive_before_model
     from .general_archive import initial_refit_package
     from .host_container import open_n4a_source
@@ -861,8 +908,6 @@ def _named_outputs(path: Path, run_id: str, winner: str, lock: str, *, ranked: b
 
     def bind(package: dict[str, Any], item: dict[str, Any], variant: str, binding: dict[str, Any], artifact: str, controller_id: str) -> None:
         version = package["effective_plan"]["controller_manifests"][controller_id]["controller_version"]
-        if version != __version__:
-            raise ValueError("Independent source controller version differs from the Python SDK")
         outputs.append({
             "output_binding_id": item["output_binding_id"], "artifact_id": artifact,
             "variant_id": variant, "producer_port": binding["port_name"],
@@ -1039,6 +1084,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     from nirs4all import __version__
 
     from .cancellation import check_cancellation
+    from .host_dependencies import with_releases
     from .native_results import write_workspace_experiment
 
     check_cancellation()
@@ -1095,13 +1141,13 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
         if not named and not ranked:
             _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
         archive.rename(experiment / "host_state")
-        current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
+        current = native_workspace(path, "runtime_inventory", installation=with_releases(installation(providers)), read_only=True)
         if current["result"] != measured["result"]:
             raise RuntimeError("inventory_changed: the measured runtime changed during training")
         check_cancellation()
         receipt = publish_at_current_revision(
             path, "import_host_experiment", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
-            check=_parent_is_open(path, measured), artifact=str(experiment), **fields,
+            check=_parent_is_open(path, measured), artifact=str(experiment), inventories=[current["result"]], **fields,
         )
     _attach_receipt(result, path, run_id, receipt, entry, chains)
     # Native export read an independent copy of the captured artifacts. Neither
@@ -1182,8 +1228,6 @@ def verified_host_refit(
     """Check the stored bytes against a live publication or the installed runtime."""
     from nirs4all_core import native_workspace, open_experiment
 
-    from nirs4all import __version__
-
     pin = project_pin(expected_workspace_id, expected_revision)
     chain_id = run_id
     binding = None
@@ -1218,8 +1262,7 @@ def verified_host_refit(
             providers = json.loads(companion["payload_json"])["provenance"].get("python_providers", [])
             if not isinstance(providers, list) or not all(isinstance(item, str) for item in providers):
                 raise ValueError("Invalid Python controller list")
-        checked = native_workspace(path, "verify_installations", read_only=True, run_id=run_id, installations=[installation(providers)], **pin)
-        experiment_digest = checked["result"]["package_sha256"]
+        experiment_digest = _match_installation(path, run_id, providers, pin)
     if binding is not None:
         if output is not None and output != binding:
             raise ValueError("Requested output differs from the selected workspace chain")
@@ -1238,8 +1281,8 @@ def verified_host_refit(
         from .ranked_refit import CODEC as ranked_codec
 
         ranked = bool(named) and refit.get("codec") == ranked_codec
-        if (not ranked and refit.get("codec") != _CODEC) or (not named and refit.get("controller_version") != __version__):
-            raise ValueError("Unsupported Python host REFIT codec or SDK version")
+        if not ranked and refit.get("codec") != _CODEC:
+            raise ValueError("Unsupported Python host REFIT codec")
         if named:
             if retrain:
                 if ranked:

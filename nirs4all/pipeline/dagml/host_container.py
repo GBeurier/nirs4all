@@ -559,8 +559,8 @@ def load_host_joblib(container: HostContainer, member: str, scratch: Path) -> An
 
         saved_by = (container.bundle_manifest or {}).get("nirs4all_version") or "of an unknown version"
         raise ValueError(
-            f"This archive was exported by nirs4all {saved_by} and holds an operator that nirs4all {__version__} no longer has ({error}). "
-            f"Predict with nirs4all {saved_by}, or run and export the pipeline again."
+            f"This model was saved by nirs4all {saved_by} and holds an operator that nirs4all {__version__} no longer has ({error}). "
+            f"Predict with nirs4all {saved_by}, or run the pipeline again and keep the model with result.export('model.n4a')."
         ) from error
     finally:
         private.unlink(missing_ok=True)

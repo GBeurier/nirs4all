@@ -48,7 +48,7 @@ def ranked_outputs(manifest: dict[str, Any]) -> list[dict[str, Any]]:
                 or item.get("artifact_id") != _artifact_id(node, variant)
                 or not isinstance(item.get("producer_port"), str) or not item["producer_port"]
                 or item.get("controller_id") != "controller:nirs4all.model"
-                or item.get("controller_version") != __version__):
+                or not isinstance(item.get("controller_version"), str)):
             raise ValueError("Invalid ranked REFIT binding")
         seen.add(variant)
     if outputs[0]["variant_id"] != manifest.get("dagml_selected_variant_id"):

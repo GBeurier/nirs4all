@@ -127,8 +127,11 @@ before loading state. It uses the saved fit.
 
 Any pipeline that trains on this host can keep its fitted model, including
 your own transforms, filters, estimators and Torch modules. Core records the
-files that define the Python components and refuses the replay when one of
-them has changed:
+files that define the Python components. After an update of Python or a
+package, the model still opens, with one warning that gives the old and the new
+version of each changed package. When the source file of your own component has
+changed or is missing, the replay is refused with the name of its module. The
+files are measured as follows:
 
 - scikit-learn, Methods and the SDK are measured for every run;
 - supported optional packages, such as LightGBM, XGBoost, Torch on CPU and
