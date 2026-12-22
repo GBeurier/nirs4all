@@ -1,5 +1,8 @@
 """Public checkpoints with a new splitter between two models."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
@@ -8,9 +11,11 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
+
+# Exact SDK 1.10.0 rows retain their historical order and final aliases.
+_SPLITTER_REFERENCES = json.loads(Path(__file__).with_name("interleaved_splitter_reference.json").read_text(encoding="utf-8"))
 
 
 def _dataset() -> tuple[SpectroDataset, np.ndarray]:
@@ -41,18 +46,16 @@ def test_new_splitter_uses_independent_native_fold_sets_and_refits(
         KFold(2, shuffle=True, random_state=1), {"model": PLSRegression(n_components=2)},
         KFold(2, shuffle=True, random_state=second_seed), {"model": Ridge(alpha=0.3)},
     ]
-    legacy_data, _ = _dataset()
-    legacy = _legacy_oracle.run(pipeline, legacy_data, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    historical = _SPLITTER_REFERENCES[str(second_seed)]
     native_data, x_test = _dataset()
     native = nirs4all.run(pipeline, native_data, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         assert len(native.runs) == 2
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
+        legacy_rows = historical["rows"]
         for model in ("PLSRegression", "Ridge"):
             for partition, fold_id in (("val", 0), ("val", 1), ("test", 0), ("test", 1),
                                        ("test", "avg"), ("test", "w_avg")):
@@ -87,4 +90,3 @@ def test_new_splitter_uses_independent_native_fold_sets_and_refits(
                                    np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
     finally:
         native.close()
-        legacy.close()

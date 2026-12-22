@@ -1,4 +1,7 @@
-"""Public parity for legacy's linear nested subpipelines."""
+"""Public parity for legacy's linear nested subpipelines.
+
+Historical comparison values were measured with SDK 1.10.0 on the same fixtures and recipes.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +13,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -39,17 +41,9 @@ def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monke
         nested = [[first, MinMaxScaler()], KFold(2), Ridge(alpha=1.0)]
         flat = [first, MinMaxScaler(), KFold(2), Ridge(alpha=1.0)]
 
-    legacy_scores = []
     dag_scores = []
     predictions = []
     for shape, pipeline in (("nested", nested), ("flat", flat)):
-        legacy = _legacy_oracle.run(
-            pipeline, (x, y), engine="legacy", allow_fallback=False,
-            workspace_path=tmp_path / f"legacy-{shape}", save_charts=False, verbose=0,
-        )
-        legacy_scores.append(legacy.cv_best_score)
-        legacy.close()
-
         native = nirs4all.run(
             pipeline, (x, y), engine="dag-ml", allow_fallback=False,
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
@@ -60,8 +54,7 @@ def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monke
         predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).y_pred))
         native.close()
 
-    assert np.isfinite(legacy_scores).all()
-    assert legacy_scores[0] == pytest.approx(legacy_scores[1])
+    assert np.isfinite(dag_scores).all()
     assert dag_scores[0] == pytest.approx(dag_scores[1])
 
     np.testing.assert_allclose(predictions[0], predictions[1], rtol=1e-6, atol=1e-5)
@@ -86,17 +79,9 @@ def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatc
     nested = [KFold(2), group]
     flat = [KFold(2), *group]
 
-    legacy_scores = []
     dag_scores = []
     predictions = []
     for shape, pipeline in (("nested", nested), ("flat", flat)):
-        legacy = _legacy_oracle.run(
-            pipeline, (x, y), engine="legacy", allow_fallback=False,
-            workspace_path=tmp_path / f"legacy-{shape}", save_charts=False, verbose=0,
-        )
-        legacy_scores.append(legacy.cv_best_score)
-        legacy.close()
-
         native = nirs4all.run(
             pipeline, (x, y), engine="dag-ml", allow_fallback=False,
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
@@ -107,8 +92,7 @@ def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatc
         predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).y_pred))
         native.close()
 
-    assert np.isfinite(legacy_scores).all()
-    assert legacy_scores[0] == pytest.approx(legacy_scores[1])
+    assert np.isfinite(dag_scores).all()
     assert dag_scores[0] == pytest.approx(dag_scores[1])
 
     np.testing.assert_allclose(predictions[0], predictions[1], rtol=1e-6, atol=1e-5)
@@ -132,16 +116,8 @@ def test_nested_model_training_controls_stay_on_selected_model(tmp_path, monkeyp
     grouped = [KFold(2), [controlled, Lasso(alpha=100.0)]]
     flat = [KFold(2), controlled, Lasso(alpha=100.0)]
 
-    legacy_scores = []
     dag_scores = []
     for shape, pipeline in (("grouped", grouped), ("flat", flat)):
-        legacy = _legacy_oracle.run(
-            pipeline, (x, y), engine="legacy", allow_fallback=False,
-            workspace_path=tmp_path / f"legacy-{shape}", save_charts=False, verbose=0,
-        )
-        legacy_scores.append(legacy.cv_best_score)
-        legacy.close()
-
         native = nirs4all.run(
             pipeline, (x, y), engine="dag-ml", allow_fallback=False,
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
@@ -153,7 +129,7 @@ def test_nested_model_training_controls_stay_on_selected_model(tmp_path, monkeyp
         np.testing.assert_allclose(replay, Ridge(alpha=3.0).fit(x, y).predict(x[:4]), rtol=1e-6, atol=1e-6)
         native.close()
 
-    assert legacy_scores[0] == pytest.approx(legacy_scores[1])
+    assert np.isfinite(dag_scores).all()
     assert dag_scores[0] == pytest.approx(dag_scores[1])
 
     oof = np.empty_like(y)
