@@ -1499,6 +1499,41 @@ def _meta_learner(model_step: dict[str, Any], *, allow_finetune: bool = False, a
     return None
 
 
+def _is_shared_step(step: Any) -> bool:
+    """True for a feature step or a target step that every following model fits on its own training rows."""
+    if isinstance(step, dict):
+        return set(step) in ({"y_processing"}, {"preprocessing"}, {"concat_transform"}, {"feature_augmentation"})
+    return hasattr(step, "fit") and hasattr(step, "transform") and not hasattr(step, "predict")
+
+
+def model_step_name(step: Any) -> str:
+    """The name of a model step: the one given by the user, or the class of the estimator."""
+    if not isinstance(step, dict):
+        return type(step).__name__
+    return str(step.get("name") or type(step["model"]).__name__)
+
+
+def _base_model_branches(steps: list[Any]) -> list[list[Any]] | None:
+    """One branch per base model: the model after the feature and target steps that precede it.
+
+    A model does not transform the input of the next one. The last step must be a model:
+    nothing would read a step between the last base model and the meta-model.
+    """
+    prefix: list[Any] = []
+    branches: list[list[Any]] = []
+    for step in steps:
+        operator = step.get("model") if isinstance(step, dict) else step
+        if hasattr(operator, "fit") and hasattr(operator, "predict"):
+            if isinstance(step, dict) and not set(step) <= {"model", "name"}:
+                return None
+            branches.append([*prefix, step if isinstance(step, dict) else {"model": step}])
+        elif _is_shared_step(step):
+            prefix.append(step)
+        else:
+            return None
+    return branches if branches and len(branches[-1]) == len(prefix) + 1 else None
+
+
 def _detect_sequential_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]], Any, list[dict[str, Any]] | None] | None:
     """Sequential base estimators followed by a selected numeric MetaModel."""
     from nirs4all.operators.models.meta import BranchScope, MetaModel
@@ -1517,21 +1552,13 @@ def _detect_sequential_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]], 
                             allow_base_only=True, allow_relation_profile=True, allow_no_cv_with_split=True)
     if learner is None:
         return None
-    models: list[Any] = []
-    for base in steps[:-1]:
-        if isinstance(base, dict):
-            if set(base) != {"model"}:
-                return None
-            operator = base["model"]
-        else:
-            operator = base
-        if not (hasattr(operator, "fit") and hasattr(operator, "predict")):
-            return None
-        models.append(operator)
+    bases = _base_model_branches(steps[:-1])
+    if bases is None:
+        return None
     from nirs4all.operators.models.selection import DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
 
     selector = wrapper.selector
-    names = [type(model).__name__ for model in models]
+    names = [model_step_name(branch[-1]) for branch in bases]
     if type(selector) is TopKByMetricSelector:
         if wrapper.use_proba:
             return None
@@ -1544,13 +1571,13 @@ def _detect_sequential_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]], 
                 select["diverse_fold_candidates"]["ascending"] = selector.ascending
             else:
                 select["ascending"] = selector.ascending
-        return [[{"model": model}] for model in models], learner, [
+        return bases, learner, [
             {"select": select, "metric": selector.metric}
         ]
     if type(selector) is DiversitySelector:
         if wrapper.use_proba:
             return None
-        return [[{"model": model}] for model in models], learner, [{
+        return bases, learner, [{
             "select": {"diverse_fold_candidates": {
                 "max_per_class": selector.max_per_class,
                 "preferred_classes": list(selector.preferred_classes),
@@ -1568,10 +1595,9 @@ def _detect_sequential_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]], 
     else:
         return None
     if requested_names == "all":
-        branches = [[{"model": model}] for model in models]
         if wrapper.use_proba:
-            return branches, learner, [{"branch": f"branch_{index}", "aggregate": "proba_mean"} for index in range(len(models))]
-        return branches, learner, None
+            return bases, learner, [{"branch": f"branch_{index}", "aggregate": "proba_mean"} for index in range(len(bases))]
+        return bases, learner, None
     if not isinstance(requested_names, list) or not requested_names:
         return None
     if len(set(requested_names)) != len(requested_names) or any(name not in names for name in requested_names):
@@ -1580,11 +1606,11 @@ def _detect_sequential_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]], 
     # candidate sharing that name. Branch order fixes the meta-feature order.
     order = [i for name in requested_names for i, candidate in enumerate(names) if candidate == name]
     selected_count = len(order)
-    order.extend(i for i in range(len(models)) if i not in order)
-    branches = [[{"model": models[i]}] for i in order]
+    order.extend(i for i in range(len(bases)) if i not in order)
+    branches = [bases[i] for i in order]
     selectors = [
         {"branch": f"branch_{i}", "aggregate": "proba_mean"} if wrapper.use_proba
-        else {"model": f"branch:{i}.node:0"}
+        else {"model": f"branch:{i}.node:{len(branches[i]) - 1}"}
         for i in range(selected_count)
     ]
     return branches, learner, selectors
@@ -1606,10 +1632,10 @@ def _detect_named_multi_level_metamodel(
     if len(trailing) < 2:
         return None
     base_steps = steps[:-len(trailing)]
-    available_names = {
-        type(step.get("model") if isinstance(step, dict) else step).__name__
-        for step in base_steps
-    }
+    bases = _base_model_branches([step for step in base_steps if not _is_split_step(step)])
+    if bases is None:
+        return None
+    available_names = {model_step_name(branch[-1]) for branch in bases}
     first_step = trailing[0]
     first_name = first_step.get("name") or first_step["model"].name
     if isinstance(first_name, str):
@@ -1617,7 +1643,7 @@ def _detect_named_multi_level_metamodel(
     for level, current_step in enumerate(trailing[1:], start=2):
         current = current_step["model"]
         sources = current.source_models
-        if not isinstance(sources, list) or not sources or any(name not in available_names for name in sources):
+        if sources != "all" and (not sources or any(name not in available_names for name in sources)):
             return None
         allowed_levels = {StackingLevel.AUTO}
         if level <= StackingLevel.LEVEL_3.value:
@@ -1630,7 +1656,7 @@ def _detect_named_multi_level_metamodel(
         ):
             return None
         current_name = current_step.get("name") or current.name
-        if not isinstance(current_name, str):
+        if not isinstance(current_name, str) or current_name in available_names:
             return None
         available_names.add(current_name)
     first_stage = _detect_sequential_metamodel(pipeline[:-(len(trailing) - 1)])
@@ -1795,6 +1821,7 @@ def _detect_stacking_branch(pipeline: list[Any]) -> tuple[list[list[Any]], Any] 
       native meta-model variant selection is not yet implemented. Concrete sibling parameters are
       applied to a clone of the meta-estimator by :func:`_meta_learner`.
     """
+    from nirs4all.operators.models.meta import BranchScope
     from nirs4all.pipeline.dagml_bridge import is_param_generator_spec
 
     branch_steps = [step for step in pipeline if _is_duplication_branch_step(step)]
@@ -1822,7 +1849,7 @@ def _detect_stacking_branch(pipeline: list[Any]) -> tuple[list[list[Any]], Any] 
             continue
         if step is merge_step or step is model_step or _is_split_step(step):
             continue
-        if before_branch and hasattr(step, "fit") and hasattr(step, "transform") and not hasattr(step, "predict"):
+        if before_branch and _is_shared_step(step):
             shared_transforms.append(step)
             continue
         return None
@@ -1832,7 +1859,8 @@ def _detect_stacking_branch(pipeline: list[Any]) -> tuple[list[list[Any]], Any] 
         return None
     if not all(any(isinstance(sub, dict) and "model" in sub for sub in branch) for branch in branches):
         return None
-    meta_learner = _meta_learner(model_step, allow_finetune=True)
+    # The merge already joins every branch, so this scope asks for nothing more.
+    meta_learner = _meta_learner(model_step, allow_finetune=True, allowed_branch_scope=BranchScope.ALL_BRANCHES)
     if meta_learner is None:
         return None
     if shared_transforms:
@@ -1867,7 +1895,7 @@ def _detect_all_branches_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]]
             before_branch = False
         elif step is model_step or _is_split_step(step):
             continue
-        elif before_branch and hasattr(step, "fit") and hasattr(step, "transform") and not hasattr(step, "predict"):
+        elif before_branch and _is_shared_step(step):
             shared_transforms.append(step)
         else:
             return None

@@ -228,7 +228,6 @@ def test_meta_model_stacks_out_of_fold_predictions(order: list[str] | None, coho
     _check_stack(_bases(), False, order, [], False, cohort, tmp_path)
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="documented MetaModel pipeline (user_guide/pipelines/stacking.md) refused by published 1.10.0 and by the current engine")
 @pytest.mark.parametrize("named, order, prefix, scale_y", [
     pytest.param(False, None, [MinMaxScaler()], False, id="documented-quickstart"),
     pytest.param(False, None, [], True, id="target-processing"),

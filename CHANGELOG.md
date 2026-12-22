@@ -132,6 +132,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model**, if the step accepts a fit without targets. It received no target. It
   now receives the training targets, as before other models.
 
+### Recipes that now run
+
+SDK 1.10.0 refused these recipes before the first fit.
+
+- Preprocessing steps and `y_processing` before the base models of a
+  `MetaModel`, or between them. Each base model fits its own steps in every
+  inner fold. `y_processing` applies to the base models; the meta-model learns
+  in the units of the target.
+- Names of base models (`{"model": ..., "name": "PLS_3"}`) in `source_models`,
+  and `source_models="all"` at the second level and above.
+- `y_processing` before the branches of a prediction merge.
+
 ### Calibration and prediction
 
 - **Recheck grouped intervals** if a stored calibration artifact was

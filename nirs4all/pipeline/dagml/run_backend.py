@@ -64,6 +64,7 @@ from .detect import (
     _is_flat_single_operator_generator,
     _is_stacking_merge_step,
     _is_unconstrained_operator_generator,
+    model_step_name,
     with_prepared_rows,
 )
 from .errors import DagMlUnavailable, DagMlUnsupported, _OperatorLoweringUnsupported
@@ -1452,9 +1453,11 @@ def _dispatch_run(
         if len(models) >= 2 and isinstance(models[-1], MetaModel):
             if any(isinstance(step, dict) and "exclude" in step for step in pipeline):
                 raise DagMlUnsupported("A MetaModel over earlier models does not support an exclude step. Remove these samples from the dataset before the run")
+            names = [model_step_name(step) for step in pipeline if isinstance(step, dict) and "model" in step]
             raise DagMlUnsupported(
                 "sequential MetaModel requires a supported native OOF feature contract; "
-                "probability features and non-default stacking options are not yet lowered"
+                "place feature steps, `y_processing` and base models before it, with a base model last, "
+                f"and name existing models in `source_models` (here: {', '.join(names[:-1])})"
             )
     detected_proba_stacking = _detect_proba_mean_stacking_branch(list(pipeline))
     detected_named_metamodel_stack = _detect_named_metamodel_feature_stack(list(pipeline))

@@ -3852,12 +3852,14 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
         source_nodes: dict[str, list[str]] = {}
         source_steps: dict[str, dict[str, Any]] = {}
         source_estimators: dict[str, Any] = {}
+        from .detect import model_step_name
         from .operator_routing import route_graph_node
 
+        authored = {node: step for index, branch in enumerate(branches) for node, step in _branch_step_ids(branch, index)}
         for branch in canonical_dsl["steps"][0]["branches"]:
             for source_step in branch["steps"]:
                 if source_step["kind"] == "model":
-                    source_name = source_step["operator"]["class"].rsplit(".", 1)[-1]
+                    source_name = model_step_name(authored[source_step["id"]])
                     source_nodes.setdefault(source_name, []).append(source_step["id"])
                     source_steps[source_step["id"]] = source_step
                     source_estimators[source_step["id"]] = route_graph_node(source_step)
@@ -3888,7 +3890,7 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
                 })
             final_meta_learner = step["model"].model
             final_meta_node_id = f"{_META_NODE_ID}.level{level}"
-            requested_names = list(dict.fromkeys(step["model"].source_models))
+            requested_names = list(source_nodes if step["model"].source_models == "all" else dict.fromkeys(step["model"].source_models))
             explicit_sources = requested_names != [previous_meta_name]
             requested_sources = [node_id for name in requested_names for node_id in source_nodes[name]]
             sources = requested_sources if explicit_sources else []
