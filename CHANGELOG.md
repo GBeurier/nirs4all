@@ -262,6 +262,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one example, the typed 0.3 was reported and the RMSE is 0.688. A warning
   names a typed score that differs. The selected parameters and the
   predictions do not change.
+- **Recheck `run(tuning=...)` with a regressor on a dataset with integer or
+  text targets.** SDK 1.10.0 fitted and scored every trial on label numbers
+  0, 1, 2... In one example on whole-number targets, the best RMSE was 0.771
+  and is now 0.641. With decimals stored as text, the search chose `alpha=1`
+  with RMSE 18.4. It now chooses `alpha=0.1` with 0.578. Arrays, decimal
+  targets and classifiers keep their results.
 - `run(tuning=...)` accepts sample identifiers and groups of the training data
   with every model. In SDK 1.10.0 each trial of a scikit-learn model failed,
   because its `fit` method does not take them. They now go only to models that
