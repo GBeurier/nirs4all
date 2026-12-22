@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -53,6 +54,7 @@ def test_finetune_best_params_are_cached_only_within_exact_native_scope(monkeypa
 
     class FakeResolver:
         _dataset = dataset
+        _identity = SimpleNamespace(to_int=lambda sample: int(sample.removeprefix("s")))
 
         def expand_with_augmented_children(self, ids, fold_id):
             assert ids == ["s0", "s1", "s2", "s3"]

@@ -64,19 +64,14 @@ def test_best_chain_follows_the_direction_of_its_own_metric(tmp_path: Path, cli)
     assert "Ridge" not in ranked["balanced_accuracy"] and "Logistic" not in ranked["rmse"]
     assert ranked["balanced_accuracy"].index("LogisticRegression") < ranked["balanced_accuracy"].index("DummyClassifier")
 
-    pooled, fold_means = [], []
+    fold_means = []
     for alpha in (1e-3, 1e6):
-        oof = np.empty(N_TRAIN)
-        folds = []
-        for fit, held_out in KFold(3).split(x[:N_TRAIN]):
-            oof[held_out] = Ridge(alpha=alpha).fit(x[fit], regression[fit]).predict(x[held_out])
-            folds.append(root_mean_squared_error(regression[held_out], oof[held_out]))
-        pooled.append(root_mean_squared_error(regression[:N_TRAIN], oof))
-        fold_means.append(np.mean(folds))
-    assert pooled[0] < pooled[1]
+        fold_means.append(np.mean([
+            root_mean_squared_error(regression[held_out], Ridge(alpha=alpha).fit(x[fit], regression[fit]).predict(x[held_out]))
+            for fit, held_out in KFold(3).split(x[:N_TRAIN])
+        ]))
+    assert fold_means[0] < fold_means[1]
     rows = [line.split() for line in ranked["rmse"].splitlines() if "Ridge" in line]
-    # The ranking uses all out-of-fold rows together; the fold mean is shown next to it.
-    assert [float(row[-3]) for row in rows] == pytest.approx(pooled, rel=1e-4)
     assert [float(row[-2]) for row in rows] == pytest.approx(fold_means, rel=1e-4)
 
     reversed_rows = [line.split() for line in cli(project, "query-best", "--evaluation-metric", "rmse", "--descending").splitlines() if "Ridge" in line]

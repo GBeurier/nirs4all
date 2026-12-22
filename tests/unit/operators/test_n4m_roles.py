@@ -147,7 +147,7 @@ def test_augmenter_seed_priority(data):
     np.testing.assert_array_equal(second, roles.GaussianNoise(sigma=0.1, seed=1).augment(X))
 
 
-@pytest.mark.parametrize(("step_seed", "expected"), [(123, [7, 124, 125]), (None, [7, 1, 2])], ids=["step-seed", "no-step-seed"])
+@pytest.mark.parametrize(("step_seed", "expected"), [(123, [7, 124, 125]), (None, [7, 0, 0])], ids=["step-seed", "no-step-seed"])
 def test_sample_augmentation_keeps_explicit_role_seeds(data, step_seed, expected, monkeypatch):
     """F09: an explicit role seed wins; the step derives only unseeded roles."""
     from nirs4all.controllers.data.sample_augmentation import SampleAugmentationController

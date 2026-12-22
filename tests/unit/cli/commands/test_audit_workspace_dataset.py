@@ -48,15 +48,16 @@ def workspace(tmp_path_factory):
         dataset.add_targets(truth[36:])
         for estimator in estimators:
             split = KFold(3, shuffle=True, random_state=21)
-            expected = np.empty_like(truth[:36])
-            for train, val in split.split(x[:36]):
-                expected[val] = clone(estimator).fit(x[train], truth[train]).predict(x[val])
+            # The command ranks on the mean of the fold scores.
+            fold_scores = [
+                score(truth[val], clone(estimator).fit(x[train], truth[train]).predict(x[val])) for train, val in split.split(x[:36])
+            ]
             with nirs4all.run(
                 [split, estimator], dataset, engine="dag-ml", workspace_path=project, refit=True,
                 save_artifacts=False, save_charts=False, name=metric, verbose=0,
             ) as result:
                 chain = result.best["chain_id"]
-            scores[metric][chain] = score(truth[:36], expected)
+            scores[metric][chain] = mean(map(float, fold_scores))
         assert len(set(scores[metric].values())) == 2
 
         if metric == "rmse":
@@ -100,7 +101,7 @@ def test_query_best_uses_stored_metric_direction(workspace, monkeypatch, metric,
     assert unrankable not in output
     for chain_id in (first, second):
         line, = (line for line in output.splitlines() if chain_id in line)
-        assert float(line.split()[-3]) == pytest.approx(expected_scores[chain_id], abs=1e-6)
+        assert float(line.split()[-2]) == pytest.approx(expected_scores[chain_id], abs=1e-6)
 
 
 def test_query_best_direction_partition_and_mixed_metric_selection(workspace, monkeypatch):

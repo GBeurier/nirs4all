@@ -54,7 +54,9 @@ def test_n4a_bundle_roundtrip_cross_engine_parity(case_name: str, tmp_path: Path
         bundle = Path(dagml.export(tmp_path / "dagml.n4a"))
         assert bundle.is_file()
         loader_points = np.asarray(BundleLoader(bundle).predict(x_test), dtype=float).reshape(len(ids), -1)
-        public_points = np.asarray(nirs4all.predict(bundle, x_test, engine="dag-ml").y_pred).reshape(len(ids), -1)
+        # The rows are evaluated in the order of their IDs. These IDs keep the order of the loader, so both round alike.
+        rows = {"X": x_test, "sample_ids": [f"row-{position:03d}" for position in range(len(ids))]}
+        public_points = np.asarray(nirs4all.predict(bundle, rows, engine="dag-ml").y_pred).reshape(len(ids), -1)
         assert loader_points.shape == public_points.shape == (len(ids), 1)
         assert historical.shape == (len(ids),)
         np.testing.assert_allclose(loader_points, public_points, atol=_BUNDLE_IO_EXACT_TOL, rtol=0)
