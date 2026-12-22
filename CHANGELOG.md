@@ -101,6 +101,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Loading files
 
+- **`target_column` works.** The documentation shows it in five places, but SDK
+  1.10.0 refused it for CSV and Excel files with an error about pandas, and
+  ignored it at the root of the configuration. The named column is now the
+  target, and it is never a feature. It can hold text classes. A name that the
+  file does not hold is refused. For `.npz` and `.mat` arrays, which have no
+  column names, the option gives a warning and has no effect, as before. With
+  `target_column` at the root, a dataset that had no target now has one.
 - **Load the data again if you wrote `key`, `variable`, `sheet_name` or
   `member` at the root of a dataset configuration.** SDK 1.10.0 ignored them
   there, although it accepts the other loading options at the root, and read

@@ -77,6 +77,9 @@ def _get_effective_global_params(config: dict[str, Any]) -> dict[str, Any] | Non
 
     return effective if effective else None
 
+# Formats whose readers can leave one column out while they read.
+_TEXT_TABLES = ('.csv', '.gz', '.zip', '.tar', '.tgz', '.bz2', '.xz', '.tsv', '.txt', '.xlsx', '.xls')
+
 # Options that choose one table of a file, with the formats that know them.
 _TABLE_OPTIONS = {
     'key': ('.npz',),
@@ -86,7 +89,9 @@ _TABLE_OPTIONS = {
 }
 
 def _feature_params(config: dict[str, Any], path: Any, params: dict[str, Any]) -> dict[str, Any]:
-    """Add the table that the root of the configuration declares for the feature files. More specific settings win."""
+    """Add the target column and the table that the root of the configuration declares. More specific settings win."""
+    if config.get("target_column") is not None:
+        params = {"target_column": config["target_column"], **params}
     if not isinstance(path, (str, Path)):
         return params
     name = str(path).lower()
@@ -237,6 +242,22 @@ def _warn_about_source_identities(frames: list[pd.DataFrame], paths: list[Any]) 
                 )
 
 
+def _names_columns(path: Any) -> bool:
+    """Whether the input names its columns. NumPy and MATLAB files hold arrays without names."""
+    if isinstance(path, (str, Path)):
+        return not str(path).lower().endswith(('.npy', '.npz', '.mat'))
+    return isinstance(path, (pd.DataFrame, pd.Series))
+
+
+def _target_from(y_df: pd.DataFrame, target_column: str, path: Any) -> pd.DataFrame:
+    """Return the target column of a loaded table."""
+    if target_column not in y_df.columns:
+        names = [str(name) for name in y_df.columns]
+        shown = ", ".join(names if len(names) <= 10 else [*names[:5], "...", *names[-5:]])
+        raise ValueError(f"target_column {target_column!r} is not in {path if isinstance(path, (str, Path)) else 'the table'}. Its columns are: {shown}")
+    return y_df.loc[:, [target_column]]
+
+
 def _load_beside_x(path: Any, params: dict[str, Any], x_report: dict[str, Any], x_header_unit: str) -> tuple[pd.DataFrame | None, dict[str, Any], pd.Series | None, list[str], str]:
     """Load targets or metadata. If X has no header row, a file that is one row short has none either."""
     loaded = _load_file_with_registry(path, **params)
@@ -246,7 +267,7 @@ def _load_beside_x(path: Any, params: dict[str, Any], x_report: dict[str, Any], 
     return loaded
 
 
-def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | None, y_filter: Any, y_params: dict[str, Any], m_path: str | None = None, m_filter: Any = None, m_params: dict[str, Any] | None = None, *, row_info: dict[str, Any] | None = None) -> tuple[np.ndarray, np.ndarray, Any, list[str], list[str], str, SignalType | None]:
+def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | None, y_filter: Any, y_params: dict[str, Any], m_path: str | None = None, m_filter: Any = None, m_params: dict[str, Any] | None = None, *, row_info: dict[str, Any] | None = None, with_targets: bool = True) -> tuple[np.ndarray, np.ndarray, Any, list[str], list[str], str, SignalType | None]:
     """
     Load X, Y, and metadata from single paths. For multi-source, this will be called multiple times.
 
@@ -264,6 +285,10 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
     - m_filter: Filter to apply to metadata (not implemented yet).
     - m_params (dict): Parameters for loading metadata.
     - row_info (dict): Optional output for original row count and retained indices.
+    - with_targets (bool): False for a further source: its ``target_column`` is only left out of X.
+
+    A ``target_column`` in the parameters names the target. It is read from ``y_path``,
+    or from the X file without ``y_path``, and it is never a feature.
 
     Returns:
     - tuple: (x, y, m, x_headers, m_headers, x_header_unit, x_signal_type) where:
@@ -299,6 +324,30 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
     if x_signal_type_raw is not None:
         x_signal_type = normalize_signal_type(x_signal_type_raw)
 
+    target_column = x_params.pop('target_column', None)
+    y_params = dict(y_params or {})
+    target_column = y_params.pop('target_column', target_column)
+    m_params = {name: value for name, value in (m_params or {}).items() if name != 'target_column'}
+    if target_column is not None:
+        target_column = str(target_column)
+        target_path = x_path if y_path is None else y_path
+        if not _names_columns(target_path):
+            warnings.warn(f"target_column {target_column!r} is not used: {target_path if isinstance(target_path, (str, Path)) else 'the array'} has no column names.", UserWarning, stacklevel=2)
+            target_column = None
+        elif isinstance(target_path, (pd.DataFrame, pd.Series)) and target_column not in pd.DataFrame(target_path).columns.astype(str):
+            warnings.warn(f"target_column {target_column!r} is not used: the DataFrame has no such column.", UserWarning, stacklevel=2)
+            target_column = None
+        elif y_filter is not None:
+            raise ValueError("Declare the target with target_column or with y_filter, not with both")
+    if target_column is not None:
+        if y_path is None and with_targets:
+            # The same file gives the features and the target, each read by its own rules.
+            y_path = x_path
+            y_params = {name: value for name, value in x_params.items() if name not in ('usecols', 'data_type', 'categorical_mode')}
+            y_params['header_unit'] = x_header_unit
+        if isinstance(x_path, (str, Path)) and str(x_path).lower().endswith(_TEXT_TABLES) and 'usecols' not in x_params:
+            x_params['usecols'] = lambda name: str(name) != target_column
+
     # Load X data using format-aware loader
     try:
         x_df, x_report, x_na_mask, x_headers, x_unit = _load_file_with_registry(
@@ -308,6 +357,9 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
             raise ValueError(f"Failed to load X data from {x_path}: {x_report.get('error', 'Unknown error')}")
     except Exception as e:
         raise ValueError(f"Error loading X data from {x_path}: {str(e)}") from e
+
+    if target_column is not None and target_column in x_df.columns:
+        x_df = x_df.drop(columns=target_column)
 
     if x_filter is not None:
         raise NotImplementedError("Auto-filtering not implemented yet")
@@ -348,6 +400,8 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
                 raise ValueError(f"Failed to load Y data from {y_path}: {y_report.get('error', 'Unknown error')}")
             if initial_rows != y_report["initial_shape"][0]:
                 raise ValueError(f"Row count mismatch: X({initial_rows}) Y({y_report['initial_shape'][0]})")
+            if target_column is not None:
+                y_df = _target_from(y_df, target_column, y_path)
             # Targets fits one encoder on original training labels and reuses
             # it for held-out labels, instead of retaining file-local codes.
             for column, info in y_report.get("categorical_info", {}).items():
@@ -709,7 +763,7 @@ def handle_data(config, t_set):
                     x_single, _, _, x_headers, _, x_unit, x_sig_type = load_XY(
                         single_x_path, x_filter, source_x_params,
                         None, None, y_params,
-                        None, None, None, row_info=row_info
+                        None, None, None, row_info=row_info, with_targets=False
                     )
 
                 x_arrays.append(x_single)

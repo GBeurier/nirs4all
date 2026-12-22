@@ -45,7 +45,8 @@ def detect_task_type(y: np.ndarray, threshold: float = 0.05) -> TaskType:
     y_clean = y_flat[~np.isnan(y_flat)]
 
     if len(y_clean) == 0:
-        raise ValueError("Target array contains only NaN values")
+        hint = "" if y_flat.size else ". The dataset has no target: declare train_y, or target_column for a column of the feature file"
+        raise ValueError(f"Target array contains only NaN values{hint}")
 
     # Check if all values are integers (potential classification)
     if np.all(np.equal(np.mod(y_clean, 1), 0)):

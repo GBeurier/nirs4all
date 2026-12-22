@@ -132,14 +132,17 @@ dataset = DatasetConfigs(
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `delimiter` | str | `","` | Column separator |
+| `delimiter` | str | `";"` | Column separator |
 | `decimal_separator` | str | `"."` | Decimal point character |
 | `has_header` | bool | `True` | First row is header |
 | `header_unit` | str | `"auto"` | Header interpretation |
 | `signal_type` | str | `"auto"` | Spectral signal type |
 | `na_policy` | str | `"drop"` | Missing value handling |
 | `target_column` | str | `None` | Target column name (combined files) |
-| `sheet_name` | str | `None` | Excel sheet name |
+| `sheet_name` | str | first sheet | Excel sheet name |
+| `key` | str | first array | Array name in an `.npz` file |
+| `variable` | str | `X`, `data`, `spectra` or the first array | Variable name in a `.mat` file |
+| `member` | str | first CSV file | File name in an archive |
 
 #### Header Unit Options
 
@@ -147,7 +150,7 @@ dataset = DatasetConfigs(
 |-------|-------------|
 | `"nm"` | Wavelengths in nanometers |
 | `"cm-1"` | Wavenumbers in cm⁻¹ |
-| `"none"` | No header row |
+| `"none"` | No header row. A first row of text is still read as a header |
 | `"text"` | Text labels (ignored) |
 | `"index"` | Numeric indices |
 | `"auto"` | Automatic detection |

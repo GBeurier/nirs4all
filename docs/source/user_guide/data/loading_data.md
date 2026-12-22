@@ -37,17 +37,18 @@ data/
 
 ### From a Single File
 
-`DatasetConfigs` reads every column of a spectra file as a feature. Separate the
-target first when one file holds both:
+Name the target when one file holds the spectra and the target:
 
 ```python
-import pandas as pd
-
-table = pd.read_csv("data.csv")
-target = table.pop("protein")
-
-result = nirs4all.run(pipeline, (table.to_numpy(), target.to_numpy()))
+dataset = DatasetConfigs({
+    "train_x": "data.csv",
+    "global_params": {"target_column": "protein"}
+})
 ```
+
+The target is not a feature. A name that the file does not hold is refused.
+NumPy and MATLAB arrays have no column names, so the option has no effect on
+them and gives a warning.
 
 :::{warning}
 `DatasetConfigs("data.csv")` does not find the target in the last column. It
@@ -163,7 +164,7 @@ dataset = DatasetConfigs({
     "train_x": "data.xlsx",
     "train_x_params": {
         "sheet_name": "Spectra",    # Specific sheet
-        "header_row": 0             # Header row index
+        "header": 0                 # Header row index
     }
 })
 ```
@@ -202,7 +203,7 @@ dataset = DatasetConfigs({
 |---------------|-------------|-----------------|
 | `"nm"` | Wavelengths in nanometers | `900, 902, 904, ...` |
 | `"cm-1"` | Wavenumbers in cm⁻¹ | `4000, 3998, 3996, ...` |
-| `"none"` | No header row | - |
+| `"none"` | No header row. A first row of text is still read as a header | - |
 | `"text"` | Text labels (ignored) | `V1, V2, V3, ...` |
 | `"index"` | Numeric indices | `1, 2, 3, ...` |
 
