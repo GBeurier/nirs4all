@@ -61,6 +61,48 @@ async function rehash(index, members) {
   return new TextEncoder().encode(JSON.stringify(inventory));
 }
 
+test('model-free linked JSON must agree on the target axis', async () => {
+  const { createHash } = await import('node:crypto');
+  const encode = value => new TextEncoder().encode(JSON.stringify(value));
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const key = {
+    producer_node: 'model', producer_port: 'oof', partition: 'test',
+    level: 'sample', fold_id: null, variant_id: 'winner',
+  };
+  const prediction = {
+    target_names: ['y'], target_width: 1, sample_ids: ['probe'], sample_indices: [0],
+    variant_id: 'winner', score_links: { test: { report: key, purpose: 'measurement' } },
+  };
+  async function read(report) {
+    const score_set = { reports: [report] };
+    const scoreBytes = encode(score_set);
+    const manifest = {
+      schema_version: 2, engine: 'dag-ml', run_id: 'run', selected_variant_id: 'winner',
+      score_links: 'dag-ml.score-links.v1', score_set_hash: hash(scoreBytes),
+    };
+    const index = encode({
+      schema: 'nirs4all.experiment.v1', run_id: 'run', winner_variant_id: 'winner', model_archive: null,
+      results: { 'manifest.json': '', 'score_set.json': '', 'predictions.parquet': '' },
+    });
+    const members = {
+      'results/manifest.json': encode(manifest),
+      'results/score_set.json': scoreBytes,
+      // Model-free openExperiment hashes this opaque byte member.
+      'results/predictions.parquet': Uint8Array.of(1),
+      'result_view.json': encode({ manifest, score_set, predictions: [prediction] }),
+    };
+    return openExperiment(await rehash(index, members), members);
+  }
+  const report = { ...key, target_names: ['y'], target_width: 1 };
+  const view = await read(report);
+  assert.equal(view.validationLevel, 'hashed_native_projection');
+  assert.equal(view.modelPredictionClosure, false);
+  assert.deepEqual(view.compare()[0].target_names, ['y']);
+  await assert.rejects(read({ ...report, target_names: ['foreign-target'] }), /target axis differs/);
+  await assert.rejects(read({ ...report, target_width: 2 }), /target axis differs/);
+  await assert.rejects(read({ ...report, producer_port: 'another-port' }), /Unresolved projected score report/);
+});
+
 test('rehashed forged prediction projection cannot claim native model closure', { skip: !fixture }, async () => {
   for (const field of ['y_pred', 'y_true', 'sample_ids', 'sample_indices', 'target_names', 'refit_context']) {
     const { index, members } = await inputs();

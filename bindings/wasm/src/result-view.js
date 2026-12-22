@@ -80,6 +80,27 @@ export function experimentInspection(manifest, scores, predictions) {
   };
 }
 
+// Compare identities already present in the two JSON projections. This does
+// not read Parquet or validate DAG score semantics.
+function checkProjectedScoreAxes(manifest, scores, predictions) {
+  if (!Object.hasOwn(manifest, 'score_links')) return;
+  const key = ({ producer_node, producer_port, partition, level, fold_id, variant_id }) =>
+    JSON.stringify([producer_node, producer_port, partition, level, fold_id, variant_id]);
+  const reports = new Map(scores.reports.map(report => [key(report), report]));
+  if (reports.size !== scores.reports.length) throw new Error('Ambiguous projected score report');
+  for (const row of predictions) {
+    for (const link of Object.values(object(row.score_links, 'prediction score links'))) {
+      const report = reports.get(key(object(link?.report, 'score report reference')));
+      if (!report) throw new Error('Unresolved projected score report');
+      if (!Array.isArray(row.target_names) || !Array.isArray(report.target_names)
+          || row.target_width !== report.target_width
+          || canonical(row.target_names) !== canonical(report.target_names)) {
+        throw new Error('Projected score target axis differs from prediction row');
+      }
+    }
+  }
+}
+
 /** Open an experiment from exact host-provided member bytes. */
 export async function openExperiment(indexBytes, members) {
   const index = parse(indexBytes, 'experiment.json');
@@ -150,6 +171,7 @@ export async function openExperiment(indexBytes, members) {
       decoder.decode(opened.trainingOutcome), JSON.stringify(predictions),
     );
   }
+  checkProjectedScoreAxes(manifest, scores, predictions);
   return Object.freeze({
     validationLevel: 'hashed_native_projection',
     modelPredictionClosure: archive !== null,
