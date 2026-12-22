@@ -69,3 +69,74 @@ test('Core WASM executes the paired dense recipes against the full SDK oracle', 
   fixture.pipeline[0].class = 'unknown.role';
   await assert.rejects(runBrowserPortablePipeline(fixture, dataset, { methods }), /unknown|unsupported|not admitted/i);
 });
+
+// 30 rows whose class shifts one band; Kennard-Stone holds 30 % out.
+function classDataset() {
+  const order = [2, 0, 1];
+  const X = Array.from({ length: 30 }, (_, r) => Array.from({ length: 8 }, (_, c) =>
+    1 + 0.05 * c + (c === order[r % 3] * 2 + 1 ? 0.6 : 0) + 0.01 * ((r * 7 + c * 3) % 11)));
+  return { X, classes: X.map((_, r) => order[r % 3]), y: X.map((row, r) => 2 * row[1] - row[4] + 0.1 * (r % 5)),
+    sample_ids: X.map((_, r) => 'row_' + (30 - r)) };
+}
+
+// Direct Methods calls: fit each branch on the training rows, join the columns
+// in declaration order, then fit the terminal model on the same rows.
+function direct(methods, methodIds, terminal, params, X, train, evaluation, target) {
+  const matrix = rows => ({ data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length });
+  const split = ({ data, rows, cols }) => Array.from({ length: rows }, (_, i) => Array.from(data.subarray(i * cols, (i + 1) * cols)));
+  const fitRows = train.map(i => X[i]), evalRows = evaluation.map(i => X[i]);
+  const joined = [fitRows.map(() => []), evalRows.map(() => [])];
+  for (const id of methodIds) {
+    const step = new (methods.methodClass(id))({});
+    try {
+      step.fit(matrix(fitRows));
+      [fitRows, evalRows].forEach((rows, k) => split(step.transform(matrix(rows))).forEach((row, i) => joined[k][i].push(...row)));
+    } finally { step.dispose(); }
+  }
+  const model = new (methods.methodClass(terminal))(params);
+  try {
+    if (Number.isInteger(target[0])) {
+      model.fit(matrix(joined[0]), undefined, { labels: BigInt64Array.from(train, i => BigInt(target[i])) });
+      return Array.from(model.predictLabels(matrix(joined[1])), Number);
+    }
+    model.fit(matrix(joined[0]), matrix(train.map(i => [target[i]])));
+    return Array.from(model.predict(matrix(joined[1])).data);
+  } finally { model.dispose(); }
+}
+
+test('Core WASM evaluates branched and classification definitions like direct Methods calls', async t => {
+  const artifact = requireMethodsArtifact(t);
+  if (!artifact) return;
+  const methods = await import(artifact.indexUrl.href);
+  await methods.loadModule();
+  const { X, y, classes, sample_ids } = classDataset();
+  const branch = [{ branch: [{ name: 'z_msc', steps: [{ class: 'n4m.MSC' }] }, { name: 'a_snv', steps: [{ class: 'n4m.SNV' }] }] }, { merge: 'features' }];
+  const split = { class: 'n4m.KennardStone', params: { test_size: 0.3 } };
+  const pls = { model: { class: 'n4m.PLS', params: { n_components: 2 } } };
+  const plsda = { model: { class: 'n4m.SparsePLSDA', params: { n_components: 2, sparsity_lambda: 0.05 } } };
+  const both = ['preprocessing.scatter.msc', 'preprocessing.scatter.snv'], snv = ['preprocessing.scatter.snv'];
+  for (const [profile, steps, methodIds] of [
+    ['portable_feature_regression.v1', [...branch, pls], both],
+    ['portable_feature_classification.v1', [...branch, plsda], both],
+    ['portable_linear_classification.v1', [{ class: 'n4m.SNV' }, plsda], snv],
+  ]) for (const holdout of [true, false]) {
+    const classification = steps.at(-1) === plsda, target = classification ? classes : y;
+    const result = await runBrowserPortablePipeline({ pipeline: holdout ? [split, ...steps] : steps },
+      { X, y: target, sample_ids }, { methods });
+    assert.equal(result.profile, profile);
+    const { trainIndices: train, testIndices: evaluation } = result.split;
+    assert.equal(evaluation.length, holdout ? 9 : 30);
+    assert.deepEqual(result.identities.evaluation_sample_ids, evaluation.map(i => sample_ids[i]));
+    assert.deepEqual(result.targets, evaluation.map(i => target[i]));
+    const { model } = steps.at(-1);
+    const expected = direct(methods, methodIds, classification ? 'models.sparse.sparse_pls_da' : 'models.pls.pls_regression',
+      model.params, X, train, evaluation, target);
+    if (classification) {
+      assert.deepEqual(result.selected.predictions, expected);
+      close([result.selected.accuracy], [expected.filter((v, i) => v === result.targets[i]).length / expected.length], 1e-15);
+    } else {
+      close(result.selected.predictions, expected, 1e-10);
+      close([result.selected.rmse], [Math.sqrt(expected.reduce((sum, v, i) => sum + (v - result.targets[i]) ** 2, 0) / expected.length)], 1e-10);
+    }
+  }
+});

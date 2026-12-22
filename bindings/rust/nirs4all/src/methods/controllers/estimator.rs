@@ -6630,7 +6630,6 @@ pub fn preflight_methods_feature_graph(
 }
 
 /// The declared profile selects the terminal role; the live manifest validates it.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn preflight_methods_feature_graph_for(
     profile: &str,
     recipe: &[serde_json::Value],
@@ -6830,6 +6829,8 @@ pub fn preflight_methods_feature_graph_for(
             .set("seed", &ParamValue::Int(seed as i64))
             .map_err(|e| invalid(".seed", e.to_string()))?;
         named.insert("seed".into(), serde_json::json!(seed));
+        // In the browser Methods validates the values when it runs the procedure.
+        #[cfg(not(target_arch = "wasm32"))]
         native
             .validate(context)
             .map_err(|e| invalid("", e.to_string()))?;

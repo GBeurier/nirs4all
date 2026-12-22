@@ -297,11 +297,6 @@ pub fn preflight_pipeline_steps_for(steps: &[Value], terminal: PortableTerminal)
         return Err(failure("empty recipe"));
     }
     let classifier = terminal == PortableTerminal::Classifier;
-    if cfg!(target_arch = "wasm32") && classifier {
-        return Err(failure(
-            "browser pipeline steps require a regression terminal",
-        ));
-    }
     let context = Context::new().map_err(failure)?;
     let mut params = Vec::with_capacity(steps.len());
     for (i, step) in steps.iter().enumerate() {
@@ -363,7 +358,8 @@ pub fn preflight_pipeline_steps_for(steps: &[Value], terminal: PortableTerminal)
         }
         #[cfg(target_arch = "wasm32")]
         for (input, requirement) in &info.inputs {
-            if requirement == "required" && input != "y" {
+            let labels = last && classifier && input == "labels";
+            if requirement == "required" && input != "y" && !labels {
                 return Err(failure(format!(
                     "{id}: unsupported required fit input {input}"
                 )));

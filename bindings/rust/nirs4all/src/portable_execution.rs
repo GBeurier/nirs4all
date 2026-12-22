@@ -563,10 +563,6 @@ fn require_portable_methods_abi((major, minor): (u32, u32)) -> Result<(), String
 pub fn run(value: &Value, library: &Path) -> Result<Value, String> {
     let request = request(value)?;
     let admission = admit(&request)?;
-    #[cfg(target_arch = "wasm32")]
-    if admission.profile != crate::methods_contracts::PORTABLE_LINEAR_PROFILE {
-        return Err("unsupported browser portable pipeline profile".into());
-    }
     let classification = matches!(
         admission.profile.as_str(),
         crate::methods_contracts::PORTABLE_CLASSIFICATION_PROFILE
@@ -613,22 +609,16 @@ pub fn run(value: &Value, library: &Path) -> Result<Value, String> {
     require_portable_methods_abi(runtime.abi_version())?;
     // The graph compiles live-resolved train augmentation nodes; the plan,
     // canonical identities and the response keep the declared recipe.
-    #[cfg(not(target_arch = "wasm32"))]
     let mut resolved;
     let executable = if feature_graph {
-        #[cfg(target_arch = "wasm32")]
-        return Err("unsupported browser feature graph".into());
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            resolved = admission.clone();
-            resolved.recipe = crate::methods::preflight_methods_feature_graph_for(
-                &admission.profile,
-                &admission.recipe,
-                &admission.candidates,
-            )
-            .map_err(|e| e.to_string())?;
-            &resolved
-        }
+        resolved = admission.clone();
+        resolved.recipe = crate::methods::preflight_methods_feature_graph_for(
+            &admission.profile,
+            &admission.recipe,
+            &admission.candidates,
+        )
+        .map_err(|e| e.to_string())?;
+        &resolved
     } else {
         for params in &admission.candidates {
             let mut selected =

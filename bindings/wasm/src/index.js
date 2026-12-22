@@ -209,14 +209,14 @@ export async function loadPortableStack(keys = upstreams.map((item) => item.key)
   return loaded;
 }
 
-/** Evaluate a dense portable regression definition on the shared Core owner path. */
+/** Evaluate a dense portable definition on the shared Core owner path, which
+ * derives the profile (regression or classification, linear or branched). */
 export async function runBrowserPortablePipeline(source, dataset, options = {}) {
   const unknown = Object.keys(options).find(key => !['sourceId', 'methods'].includes(key));
   if (unknown !== undefined) throw new TypeError(`Unsupported portable option: ${unknown}`);
   const definition = typeof source === 'string' ? parsePipelineText(source) : source;
   const config = exactJson({
     schema_version: 1,
-    profile: 'portable_linear_regression.v1',
     source_id: options.sourceId ?? 'spectra',
     definition,
   }, true);
