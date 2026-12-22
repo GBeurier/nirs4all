@@ -339,11 +339,10 @@ pub(crate) fn browser_options(req: &mut TrainingRequest, automatic: bool) -> Tra
             let spec = KFoldSpec {
                 n_splits: n as usize,
                 shuffle: false,
-                seed: None,
+                seed: req.campaign.root_seed,
             };
-            // Rows are dealt in dataset order, like the default folds.
             *split = spec
-                .split_in_input_order("native:folds", &split.sample_ids)
+                .split("native:folds", &split.sample_ids)
                 .map_err(|e| e.to_string())?;
         }
     }

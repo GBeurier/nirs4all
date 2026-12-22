@@ -53,11 +53,6 @@
   `mirror`, so its predictions could differ from the other hosts. Existing
   archives still predict as they were fitted. `retrain` refuses them. Train a
   new workflow instead.
-- The JavaScript `run`, `retrain`, `tuneBrowser` and the `folds` option of
-  `runBrowserPipeline` deal the rows to the folds in the order of your
-  dataset. They sorted the sample IDs first, so renaming samples changed the
-  scores. Existing archives keep their folds. A tuning checkpoint with IDs
-  that are not in sorted order cannot be resumed.
 - `produceN4aNative` and `retrainN4aNative` return `warnings` that count the
   `test` and `predict` rows left out of the training results.
 - MATLAB/Octave no longer has `nirs4all.predictMultimodalArchive`. It could not

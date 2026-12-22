@@ -213,12 +213,12 @@ test('a model fitted on a resampled axis predicts from its saved state', {skip:!
   }
   resampler.dispose();ridge.dispose();
 });
-test('rows are dealt to the requested folds in dataset order', {skip:!qualified}, async()=>{
-  const options={...await dependencies(),pipeline}, ids=X.map((_,i)=>`s${(i*5)%12}`);
+test('rows are dealt to the requested folds in the order of their IDs', {skip:!qualified}, async()=>{
+  const options={...await dependencies(),pipeline}, ids=X.map((_,i)=>`s${(i*5)%12}`), sorted=[...ids].sort();
   const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:ids,y:X.map(row=>row[0]),targetNames:['a']}).toJSON();
   for(const folds of [2,3]) {
     const {fold_set}=(await runBrowserPipeline(input,{...options,folds})).outcome.effective_plan;
     assert.deepEqual(fold_set.folds.map(fold=>[...fold.validation_sample_ids].sort()),
-      Array.from({length:folds},(_,k)=>ids.filter((_,i)=>i%folds===k).sort()));
+      Array.from({length:folds},(_,k)=>sorted.filter((_,i)=>i%folds===k)));
   }
 });
