@@ -24,7 +24,21 @@ def _specimens(partition: str) -> tuple[set[str], np.ndarray, np.ndarray]:
 
 
 def assert_repetition_holdout(result: Any, *, profile: str) -> None:
-    """Compare the public fit or a historical control with its direct sklearn fit.
+    """Check the current run's held-out points and scores."""
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    assert_repetition_measurement(
+        result.cv_best_score, final, (result.best_score, result.best_rmse, result.best_r2), profile=profile,
+    )
+
+
+def assert_repetition_measurement(
+    cv_score: float,
+    final: dict[str, Any],
+    scores: tuple[float, float, float],
+    *,
+    profile: str,
+) -> None:
+    """Check the reported scope against the direct sklearn fit.
 
     Public SNV acts on the full early-fusion vector. Historically the sources
     profile normalized only the first block and the processing profile fed
@@ -53,8 +67,7 @@ def assert_repetition_holdout(result: Any, *, profile: str) -> None:
     if profile != "joined":
         errors = np.array([float(y[i]) - value for i, values in estimates.items() for value in values])
     score = np.sqrt(np.mean(errors ** 2))
-    np.testing.assert_allclose(result.cv_best_score, score, rtol=0, atol=1e-8)
-    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(cv_score, score, rtol=0, atol=1e-8)
     np.testing.assert_array_equal(final["sample_indices"], np.arange(len(y), len(y) + len(y_test)))
     np.testing.assert_array_equal(np.ravel(final["y_true"]), y_test)
     predicted = predict(np.arange(len(y)), x_test)
@@ -62,4 +75,4 @@ def assert_repetition_holdout(result: Any, *, profile: str) -> None:
     residuals = np.square(y_test - predicted)
     rmse = np.sqrt(np.mean(residuals))
     r2 = 1 - residuals.sum() / np.square(y_test.astype(float) - y_test.astype(float).mean()).sum()
-    np.testing.assert_allclose([result.best_score, result.best_rmse, result.best_r2], [rmse, rmse, r2], rtol=0, atol=1e-8)
+    np.testing.assert_allclose(scores, [rmse, rmse, r2], rtol=0, atol=1e-8)

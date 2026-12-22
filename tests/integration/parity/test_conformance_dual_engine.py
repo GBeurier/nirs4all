@@ -1,33 +1,8 @@
-"""DUAL-ENGINE CONFORMANCE: the same case on legacy AND dag-ml, asserted equal.
+"""Conformance of the current DAG-ML SDK against detached historical measurements.
 
-The single contract reference for the nirs4all-core → dag-ml migration. Every
-:class:`PipelineCase` in the registry is run on BOTH engines via
-:func:`_conformance_helpers.dual_engine_runner` and dispositioned by what the
-dag-ml engine actually did:
-
-* **NATIVE** (``dagml_native is True``) — the dag-ml backend ran the pipeline
-  itself. Assert FULL parity: score (within the case's tolerances), exact
-  ``num_predictions``, the public ``RunResult`` contract, and per-sample
-  ``y_pred``. This is the real "both engines agree" claim.
-* **FALLBACK** (``dagml_native is False``) — the dag-ml path rejected the shape
-  and re-ran legacy. A parity assertion here would be legacy-vs-legacy and
-  trivially true, so we instead assert ``dagml_native is False`` as a DOCUMENTED
-  coverage-boundary: this case is not yet dag-ml-native. The day dag-ml gains
-  native coverage, this assertion flips to a failure and forces the case into
-  the NATIVE branch — the boundary can never silently widen.
-
-Known cross-engine NON-EQUALITIES are either marked ``xfail(strict=True)`` AT
-PARAMETRIZE TIME (NOT loosened tolerances) when neither side should be treated
-as the passing contract, or routed through explicit passing parity-notes when
-dag-ml is authoritative and legacy is wrong. Strict xfail XPASS-flips the moment
-the engines converge, so a fixed divergence never goes silent. The
-``legacy_bug`` registry cases are likewise strict-xfail (the legacy engine
-itself is broken, so no legacy oracle exists), and the ``fixture`` /
-``unknown_semantics`` cases ``skip`` — mirroring ``test_parity_smoke``.
-
-Slow: each case runs twice (legacy + dag-ml). Gated by the ``slow`` marker.
-
-    pytest tests/integration/parity/test_conformance_dual_engine.py -q
+The native refusal boundary remains independent from comparisons. Compatible
+held-out measurements keep their original tolerances; documented scientific
+differences keep their independent current oracles.
 """
 
 from __future__ import annotations
@@ -41,6 +16,7 @@ import pytest
 from n4m import roles
 
 from . import _conformance_helpers as H
+from . import _historical_dual as A
 from ._registry import PipelineCase, all_cases
 
 pytestmark = [pytest.mark.parity, pytest.mark.slow]
@@ -249,7 +225,7 @@ def _sample_generator_nodes(obj: object) -> list[dict[str, Any]]:
     return nodes
 
 
-def _assert_unseeded_nondeterministic_contract(legacy: Any, dagml: Any, case: PipelineCase) -> None:
+def _assert_unseeded_nondeterministic_contract(dagml: Any, case: PipelineCase) -> None:
     """Assert an unseeded `_sample_` case ran natively without claiming equality."""
     sample_nodes = _sample_generator_nodes(case.pipeline)
     assert sample_nodes, f"{case.name}: nondeterministic contract requires a `_sample_` generator"
@@ -257,33 +233,28 @@ def _assert_unseeded_nondeterministic_contract(legacy: Any, dagml: Any, case: Pi
         f"{case.name}: nondeterministic contract is only valid for unseeded `_sample_`; "
         "seeded `_sample_` belongs in the strict parity path"
     )
-    for engine_name, result in (("legacy", legacy), ("dag-ml", dagml)):
-        assert result.num_predictions >= case.expected_min_predictions, (
-            f"{case.name}: {engine_name} run emitted too few predictions for the run-only contract: "
-            f"{result.num_predictions} < {case.expected_min_predictions}"
-        )
-        assert math.isfinite(result.best_score), f"{case.name}: {engine_name} best_score must be finite"
-        if case.task != "classification":
-            assert math.isfinite(result.best_rmse), f"{case.name}: {engine_name} best_rmse must be finite"
-        assert result.best.get("metric"), f"{case.name}: {engine_name} run must record the selected metric"
+    assert dagml.num_predictions >= case.expected_min_predictions
+    assert math.isfinite(dagml.best_score)
+    if case.task != "classification":
+        assert math.isfinite(dagml.best_rmse)
+    assert dagml.best["metric"]
 
 
 def _assert_legacy_cv_score_divergence(
-    legacy: Any,
+    historical: dict[str, Any],
     dagml: Any,
     case: PipelineCase,
     expected: _LegacyCvScoreDivergence,
 ) -> None:
     """Assert a pinned dag-ml-authoritative cv_best_score non-equivalence."""
-    gold = H.observe(legacy, case.task)
     obs = H.observe(dagml, case.task)
     for key in ("models", "datasets"):
-        assert gold.get(key) == obs.get(key), (
+        assert historical.get(key) == obs.get(key), (
             f"{case.name}: non-score structure diverged while asserting legacy cv score bug: "
-            f"{key} legacy={gold.get(key)!r} dag-ml={obs.get(key)!r}"
+            f"{key} legacy={historical.get(key)!r} dag-ml={obs.get(key)!r}"
         )
 
-    legacy_cv = gold.get("metrics", {}).get("cv_best_score")
+    legacy_cv = historical["cv_best_score"]
     dagml_cv = obs.get("metrics", {}).get("cv_best_score")
     assert legacy_cv is not None and dagml_cv is not None, (
         f"{case.name}: expected both engines to report cv_best_score for legacy score-bug coverage; "
@@ -411,52 +382,17 @@ EXPECTED_REFUSAL: frozenset[str] = frozenset(EXPECTED_MIGRATION_REFUSAL) | {"bra
 
 
 def _assert_stacking_semantic_contract(
-    legacy: Any,
     dagml: Any,
-    case: PipelineCase,
     expected: dict[str, Any],
     dataset: Any,
     tmp_path: Path,
 ) -> None:
-    """Pin scientifically correct fold-local stacking instead of legacy scores."""
+    """Check current fold-local stacking and each retained output's replay."""
     from nirs4all.pipeline.bundle import BundleLoader
 
-    legacy_rows = legacy.predictions.filter_predictions(load_arrays=True)
-    legacy_cv = [row for row in legacy_rows if str(row.get("fold_id")) != "final"]
-    legacy_final = [row for row in legacy_rows if str(row.get("fold_id")) == "final"]
-    # Preserve the historical CV cardinality oracle. The supported structured
-    # refit now additionally exposes genuine final fits, qualified separately.
-    if expected.get("source_layout"):
-        from ._source_local_profile import assert_source_local_stacking_profile
-
-        # 90 describes the historical spectral-concatenation bug, not the
-        # declared source-local OOF merge. Keep that provenance unchanged and
-        # qualify the corrected source_local_v160 algorithm independently.
-        assert expected["legacy"] == 90
-        assert_source_local_stacking_profile(legacy, dataset)
-    else:
-        assert len(legacy_cv) == expected["legacy"]
-    assert legacy.num_predictions == len(legacy_cv) + len(legacy_final)
-    if expected.get("merge_all"):
-        # The historical witness fails its merge REFIT. Keep its original CV
-        # baseline intact and check real, independently replayable DAG captures.
-        assert not legacy_final
-    else:
-        assert legacy_final
-    assert all(row.get("refit_context") == "stacking" for row in legacy_final)
-    assert not {row["pipeline_uid"] for row in legacy_cv} & {row["pipeline_uid"] for row in legacy_final}
-    assert not {row["model_artifact_id"] for row in legacy_cv} & {row["model_artifact_id"] for row in legacy_final}
+    # The frozen SDK receipts retain the original historical structure,
+    # independent legacy-profile assertions and archive replay.
     raw_dataset = dataset.get_dataset_at(0)
-    for chain_id in dict.fromkeys(row["chain_id"] for row in legacy_final):
-        chain_rows = [row for row in legacy_final if row["chain_id"] == chain_id]
-        selected_final = next((row for row in chain_rows if row["partition"] == "test"), chain_rows[0])
-        selector = {"sample": selected_final["sample_indices"], "processing": [["raw"]]}
-        raw_x = raw_dataset.x(selector, layout="2d")
-        np.testing.assert_array_equal(raw_dataset._indexer.x_indices(selector), selected_final["sample_indices"])
-        archive = legacy.export(tmp_path / f"{chain_id}.n4a", source=selected_final)
-        with BundleLoader(archive) as loader:
-            np.testing.assert_allclose(np.asarray(loader.predict(raw_x)).ravel(),
-                                       np.asarray(selected_final["y_pred"]).ravel(), rtol=1e-5, atol=1e-8)
     H.assert_native_score_evidence(dagml)
     rows = dagml.predictions.filter_predictions(load_arrays=True)
 
@@ -619,40 +555,24 @@ def test_native_refusal_boundary(case: PipelineCase) -> None:
 
 @pytest.mark.parametrize("case", _params())
 def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
-    """Run ``case`` on both engines and assert PARITY for its disposition.
-
-    The native/fallback BOUNDARY is owned by the never-xfailed
-    :func:`test_native_refusal_boundary`; here a refused case simply returns
-    (its boundary is asserted there), and a native case asserts full parity.
-    Keeping the boundary out of this strict-xfail-marked body is what prevents a
-    KNOWN_DIVERGENCES/legacy_bug marker from masking a boundary regression.
-    """
+    """Run the current SDK and compare at the registered scientific scope."""
+    historical = A.archived_case(case)
     dataset = H.make_dataset(case)
     if case.name in EXPECTED_MIGRATION_REFUSAL:
         with pytest.raises(EXPECTED_MIGRATION_REFUSAL[case.name]):
             H.dagml_native_status(case, dataset)
         return
-    run = H.dual_engine_runner(case, dataset)
-    legacy, dagml, native = run["legacy"], run["dag-ml"], run["dagml_native"]
-
+    dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001 - also used by the independent boundary.
     if not native:
-        # REFUSAL: parity is N/A. The boundary (allowlist membership) is
-        # enforced by test_native_refusal_boundary, NEVER here —
-        # so this test's strict-xfail marker cannot mask a boundary regression.
+        assert case.name in EXPECTED_REFUSAL, repr(dagml)
         return
 
     if case.name in UNSEEDED_NONDETERMINISTIC_CASES:
-        # RUN-ONLY NATIVE CONTRACT: the case intentionally has `_sample_` without
-        # `_seed_`, so the two engines may draw different random variant sets and
-        # select different winners. Assert only that both runs are meaningful
-        # native executions. The seeded parity twin carries the equality claim.
-        _assert_unseeded_nondeterministic_contract(legacy, dagml, case)
+        _assert_unseeded_nondeterministic_contract(dagml, case)
         return
 
     if case.name in STACKING_SEMANTIC_DIVERGENCE:
-        _assert_stacking_semantic_contract(
-            legacy, dagml, case, STACKING_SEMANTIC_DIVERGENCE[case.name], dataset, tmp_path
-        )
+        _assert_stacking_semantic_contract(dagml, STACKING_SEMANTIC_DIVERGENCE[case.name], dataset, tmp_path)
         return
 
     if case.name == "baseline_detrend_firstderiv_gbr":
@@ -670,21 +590,22 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         ids = data.index_column("sample", test)
         H.assert_native_score_evidence(dagml)
         assert dagml.execution_lane == "mixed"
-        assert legacy.get_models() == dagml.get_models()
-        assert legacy.get_datasets() == dagml.get_datasets()
-        for result, dtype in ((legacy, np.float32), (dagml, np.float64)):
+        assert historical["models"] == sorted(dagml.get_models())
+        assert historical["datasets"] == sorted(dagml.get_datasets())
+        for is_historical, dtype in ((True, np.float32), (False, np.float64)):
             detrend, derivative, _, step = case.pipeline
             train_x = derivative.fit_transform(detrend.fit_transform(x.astype(dtype)))
             test_x = derivative.transform(detrend.transform(xt.astype(dtype)))
             expected = step["model"].fit(train_x, y).predict(test_x)
-            observed = H._final_test_pred_by_sample(result)
+            observed = A.measured_test_points(historical) if is_historical else H._final_test_pred_by_sample(dagml)
             assert set(observed) == set(ids)
             np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-10, rtol=0)
-            assert result.best["metric"] == "rmse"
-            assert result.best_rmse == pytest.approx(np.sqrt(np.mean((yt - expected) ** 2)), abs=1e-10)
-            assert result.best_score == pytest.approx(result.best_rmse, abs=1e-10)
-            if result is dagml:
-                archive = result.export(tmp_path / "derivative-gbr.n4a")
+            metrics, metric = A.historical_metrics(historical) if is_historical else (H.observe(dagml, case.task)["metrics"], dagml.best["metric"])
+            assert metric == "rmse"
+            assert metrics["rmse"] == pytest.approx(np.sqrt(np.mean((yt - expected) ** 2)), abs=1e-10)
+            assert metrics["best_score"] == pytest.approx(metrics["rmse"], abs=1e-10)
+            if not is_historical:
+                archive = dagml.export(tmp_path / "derivative-gbr.n4a")
                 predicted = nirs4all.predict(archive, xt, verbose=0)
                 np.testing.assert_allclose(np.asarray(predicted.y_pred).ravel(), expected, atol=1e-10, rtol=0)
         return
@@ -704,34 +625,37 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         # Preserve winner, metric and prediction comparisons, while requiring
         # each native partition to carry real evidence instead of filler rows.
         expected = NUM_PREDICTIONS_DIVERGENCE[case.name]
-        H.assert_same_winner(legacy, dagml, case)
-        assert legacy.num_predictions == expected["legacy"]
+        A.assert_winner(historical, dagml)
+        assert historical["direct_live_observation"]["num_predictions"] == expected["legacy"]
         H.assert_native_score_evidence(dagml)
-        H.assert_score_parity_metrics_only(legacy, dagml, case)
-        H.assert_runresult_contract(legacy, dagml, case)
-        H.assert_winner_y_pred_parity(legacy, dagml, case)
+        A.assert_result(historical, dagml, case)
+        A.assert_test_points(historical, dagml, H._DEFAULT_YPRED_TOL, winner_only=True)  # noqa: SLF001
         return
 
     if case.name in LEGACY_CV_SCORE_DIVERGENCE:
-        from ._repetition_reference import assert_repetition_holdout
+        from ._repetition_reference import assert_repetition_holdout, assert_repetition_measurement
 
         H.assert_native_score_evidence(dagml)
-        assert legacy.get_models() == dagml.get_models()
-        assert legacy.get_datasets() == dagml.get_datasets()
-        assert legacy.best["metric"] == dagml.best["metric"] == "rmse"
+        assert historical["models"] == sorted(dagml.get_models())
+        assert historical["datasets"] == sorted(dagml.get_datasets())
+        metrics, metric = A.historical_metrics(historical)
+        assert metric == dagml.best["metric"] == "rmse"
+        final = A.final_test_row(historical)
+        assert final is not None
         profile = "historical_first_scan" if case.name == "rep_to_sources_basic" else "historical_raw"
-        assert_repetition_holdout(legacy, profile=profile)
+        assert_repetition_measurement(
+            historical["cv_best_score"], final, (metrics["best_score"], metrics["rmse"], metrics["r2"]), profile=profile,
+        )
         assert_repetition_holdout(dagml, profile="joined")
         return
 
     # NATIVE: the real both-engines-agree contract. For a KNOWN_DIVERGENCES case
     # these run under the collection-time strict-xfail and are expected to fail.
-    H.assert_score_parity(legacy, dagml, case)
     H.assert_native_score_evidence(dagml)
-    H.assert_runresult_contract(legacy, dagml, case)
+    A.assert_result(historical, dagml, case)
 
     if case.name == "generator_cartesian_pick":
-        _assert_cartesian_selection(case, dataset, legacy, dagml)
+        _assert_cartesian_selection(case, dataset, historical, dagml)
         return
 
     # Engine-level WINNER-IDENTITY lock for the multi-variant generator/constraint
@@ -739,7 +663,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
     # here both engines must agree on WHICH survivor wins (a wrong-prune that tipped
     # the winner is caught). Single-variant cases are excluded (empty dag-ml config_name).
     if case.name in SAME_WINNER_CASES:
-        H.assert_same_winner(legacy, dagml, case)
+        A.assert_winner(historical, dagml)
 
     if case.name in {
         "generator_or_multistep_branch", "generator_or_pick_mutex", "generator_or_pick_exclude",
@@ -747,7 +671,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         "generator_or_multistep_choices", "generator_chain_multistep_configs",
         "generator_or_with_pick", "generator_cartesian_stages",
         "generator_or_multistep_pick",
-    } and legacy.best.get("preprocessings") in {"SNV>1stDer", "SNV>1stDer>Detr"}:
+    } and (A.final_test_row(historical) or {}).get("preprocessings") in {"SNV>1stDer", "SNV>1stDer>Detr"}:
         # The private oracle stores each intermediate channel as float32.
         # Core keeps float64 across this chain. On these spectra PLS amplifies
         # that rounding to 0.003508, within the derivative family's 0.005.
@@ -756,12 +680,12 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
 
         from nirs4all.operators.transforms import StandardNormalVariate
 
-        H.assert_same_winner(legacy, dagml, case)
+        A.assert_winner(historical, dagml)
         data = dataset.get_dataset_at(0)
         train, test = {"partition": "train"}, {"partition": "test"}
         y = data.y(train).ravel()
         ids = data.index_column("sample", test)
-        for result, dtype in ((legacy, np.float32), (dagml, np.float64)):
+        for is_historical, dtype in ((True, np.float32), (False, np.float64)):
             x = np.asarray(data.x(train, layout="2d"), dtype=dtype)
             xt = np.asarray(data.x(test, layout="2d"), dtype=dtype)
             transforms = [StandardNormalVariate(), FirstDerivative()]
@@ -771,23 +695,23 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
                 x = transform.fit_transform(x).astype(dtype)
                 xt = transform.transform(xt).astype(dtype)
             expected = case.pipeline[-1]["model"].fit(x, y).predict(xt).ravel()
-            observed = H._final_test_pred_by_sample(result)
+            observed = A.measured_test_points(historical) if is_historical else H._final_test_pred_by_sample(dagml)
             assert set(observed) == set(ids)
             # SciPy's float32 detrending depends on matrix batch size.
-            tolerance = 1e-4 if result is legacy and len(transforms) == 3 else 1e-8
+            tolerance = 1e-4 if is_historical and len(transforms) == 3 else 1e-8
             np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=tolerance, rtol=0)
-        H.assert_y_pred_parity(legacy, dagml, case, tol=5e-3)
+        A.assert_test_points(historical, dagml, tol=5e-3)
         return
 
     y_pred_tol = Y_PRED_TOL_OVERRIDES.get(case.name, H._DEFAULT_YPRED_TOL)  # noqa: SLF001
     if case.name in Y_PRED_TOL_OVERRIDES:
         # A relaxed y_pred tolerance is only valid when the engines picked the SAME
         # winning variant — make that claim LOAD-BEARING, not a comment.
-        H.assert_same_winner(legacy, dagml, case)
-    H.assert_y_pred_parity(legacy, dagml, case, tol=y_pred_tol)
+        A.assert_winner(historical, dagml)
+    A.assert_test_points(historical, dagml, tol=y_pred_tol)
 
 
-def _assert_cartesian_selection(case: PipelineCase, dataset: Any, legacy: Any, dagml: Any) -> None:
+def _assert_cartesian_selection(case: PipelineCase, dataset: Any, historical: dict[str, Any], dagml: Any) -> None:
     """Check all six candidate scores on unique OOF samples and replay the winning refit."""
     from itertools import combinations, product
 
@@ -803,7 +727,7 @@ def _assert_cartesian_selection(case: PipelineCase, dataset: Any, legacy: Any, d
     x = data.x({"partition": "train"}, layout="2d").astype(float)
     y = data.y({"partition": "train"}).ravel()
     aliases = {"StandardNormalVariate": "SNV", "MSC": "MSC", "Detrend": "Detr", "FirstDerivative": "1stDer"}
-    names = {row["preprocessings"]: row["config_name"] for row in legacy.predictions.filter_predictions(partition="val", fold_id="avg")}
+    names = {row["preprocessings"]: row["config_name"] for row in historical["average_validation_rows"]}
     scores = {row["config_name"]: row["val_score"] for row in dagml.predictions.filter_predictions(partition="val", fold_id="avg")}
     assert len(names) == len(scores) == 6
     candidates = {}
@@ -839,10 +763,10 @@ def test_historical_repetition_preprocessing(case: PipelineCase, tmp_path: Path)
     from ._datasets import historical_fusion_calibration
 
     dataset = DatasetConfigs(historical_fusion_calibration(tmp_path), **case.dataset_kwargs)
-    run = H.dual_engine_runner(case, dataset)
-    assert run["dagml_native"]
-    legacy, dagml = run["legacy"], run["dag-ml"]
-    _assert_legacy_cv_score_divergence(legacy, dagml, case, LEGACY_CV_SCORE_DIVERGENCE[case.name])
+    historical = A.archived_case(case, repetition=True)
+    dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
+    assert native, repr(dagml)
+    _assert_legacy_cv_score_divergence(historical, dagml, case, LEGACY_CV_SCORE_DIVERGENCE[case.name])
     H.assert_native_score_evidence(dagml)
-    H.assert_runresult_contract(legacy, dagml, case)
-    H.assert_y_pred_parity(legacy, dagml, case)
+    A.assert_result(historical, dagml, case, compare_primary=False)
+    A.assert_test_points(historical, dagml, H._DEFAULT_YPRED_TOL)  # noqa: SLF001

@@ -38,7 +38,6 @@ import numpy as np
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline.dagml.rt import RtError
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 from ._oracle import compare, observe
@@ -95,6 +94,8 @@ def dual_engine_runner(case: PipelineCase, dataset: DatasetConfigs) -> _DualResu
     Returns:
         ``{"legacy": RunResult, "dag-ml": RunResult, "dagml_native": bool}``.
     """
+    from tests import _legacy_oracle
+
     legacy = _legacy_oracle.run(pipeline=case.pipeline, dataset=dataset, verbose=0, engine="legacy")
     dagml, dagml_native = _run_dagml_leg(case, dataset)
     return {"legacy": legacy, "dag-ml": dagml, "dagml_native": dagml_native}
@@ -358,7 +359,7 @@ def _final_test_pred_by_sample(result: Any, config_name: str | None = None) -> d
         flat = arr.reshape(len(sample_indices), -1) if arr.ndim > 1 else arr.reshape(-1, 1)
         if flat.shape[0] != len(sample_indices):
             continue
-        for sid, vec in zip(sample_indices, flat):
+        for sid, vec in zip(sample_indices, flat, strict=True):
             by_sample[int(sid)] = vec
     return by_sample
 
