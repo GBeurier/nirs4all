@@ -587,6 +587,9 @@ def verify(root, readers, env):
         if observation["operation"] in ("fit", "retrain"):
             verify_fit(root, observation, dataset, classifier, x)
     observations.extend(observation_checks.run(root, env))
+    if classifier:
+        observations.extend(classification.sdk_fit_and_replay(root, train, encode, check_replay))
+
     training_ids = dataset["sample_ids"]
     for label, suffix in CASES:
         record = json.loads((root / f"predict{suffix}.json").read_text())

@@ -258,6 +258,143 @@ def inspect_backup(root, backup, env, go_reader, *, linked=True, case=CV_CASE):
     ]
 
 
+def refuse_wrong_target(root, backup, env):
+    """Refuse a linked report with a different target axis, even with correct hashes."""
+    from unittest import TestCase
+
+    from dag_ml import DagMlValidationError
+    from nirs4all_core import native_workspace, open_experiment
+
+    original, changed = root / "experiment", root / "wrong-target"
+    catalog = native_workspace(backup, "list", read_only=True)
+    (entry,) = catalog["result"]["runs"]
+    native_workspace(
+        backup,
+        "export_run",
+        run_id=entry["run_id"],
+        destination=str(original),
+        expected_workspace_id=catalog["workspace_id"],
+        expected_revision=catalog["revision"],
+        read_only=True,
+    )
+    source = open_experiment(original)
+    check_links(source.view)
+    shutil.copytree(original, changed)
+
+    def store_json(relative, data):
+        payload = json.dumps(
+            data,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode()
+        (changed / relative).write_bytes(payload)
+        return hashlib.sha256(payload).hexdigest()
+
+    view = json.loads((changed / "result_view.json").read_bytes())
+    (row,) = [
+        row
+        for row in view["predictions"]
+        if (row["partition"], row["fold_id"]) == ("test", "final")
+    ]
+    reference = row["score_links"]["test"]["report"]
+    (report,) = [
+        report
+        for report in view["score_set"]["reports"]
+        if all(report.get(field) == reference[field] for field in REFERENCE_FIELDS)
+    ]
+    assert report["target_names"] == row["target_names"] == ["y"]
+    report["target_names"] = ["foreign-target"]
+    view["manifest"]["score_set_hash"] = store_json(
+        "results/score_set.json", view["score_set"]
+    )
+    index = json.loads((changed / "experiment.json").read_bytes())
+    index["results"]["score_set.json"] = view["manifest"]["score_set_hash"]
+    index["results"]["manifest.json"] = store_json(
+        "results/manifest.json", view["manifest"]
+    )
+    index["result_view_sha256"] = store_json("result_view.json", view)
+    store_json("experiment.json", index)
+    assert (changed / "results/predictions.parquet").read_bytes() == (
+        original / "results/predictions.parquet"
+    ).read_bytes()
+
+    reason = "score link disagrees with producer, variant, level or target axis"
+    with TestCase().assertRaisesRegex(DagMlValidationError, reason) as python:
+        open_experiment(changed)
+    messages = [("python", str(python.exception))]
+    cli = env["NIRS4ALL_CORE_CLI"]
+    output = root / "wrong-target-cli.json"
+    commands = {
+        "cli": [cli, "experiment-open", "--input", changed, "--output", output],
+        "r": [
+            os.environ.get("RSCRIPT", "Rscript"),
+            "--vanilla",
+            HERE / "score_links.R",
+            original,
+            changed,
+        ],
+        "octave": [
+            os.environ.get("OCTAVE", "octave-cli"),
+            "-qf",
+            HERE / "score_links.m",
+            original,
+            changed,
+        ],
+    }
+    for host, (exe, *args) in commands.items():
+        command = shutil.which(exe)
+        assert command, exe
+        process = subprocess.run(
+            [command, *args],
+            env=dict(env, NIRS4ALL_MATLAB=os.environ["NIRS4ALL_MATLAB"]),
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert process.returncode != 0 and not process.stdout, (host, process)
+        assert reason in process.stderr, (host, process.stderr)
+        messages.append((host, process.stderr.strip()))
+    assert not output.exists()
+
+    node = shutil.which("node")
+    assert node
+    projection = json.loads(
+        subprocess.run(
+            [node, HERE / "score_links.mjs", "--projection-target", original, changed],
+            cwd=root,
+            env=env,
+            check=True,
+            stdout=subprocess.PIPE,
+        ).stdout
+    )
+    assert projection == {
+        "validation_level": "hashed_native_projection",
+        "model_prediction_closure": False,
+        "message": "Projected score target axis differs from prediction row",
+    }
+    return [
+        {
+            "host": host,
+            "operation": "open_experiment",
+            "case": "wrong-score-target",
+            "outcome": "invalid_score_target",
+            "message": message,
+        }
+        for host, message in messages
+    ] + [
+        {
+            "host": "js",
+            "operation": "open_experiment",
+            "case": "wrong-score-target",
+            "outcome": "inconsistent_projection_target",
+            **projection,
+        }
+    ]
+
+
 def run(root, env, go_reader):
     from host_experiment import publish
     from nirs4all_core import native_workspace
@@ -281,4 +418,6 @@ def run(root, env, go_reader):
         project.rename(case_root / "offline")
         client_env = dict(env, NIRS4ALL_RAGGED_NODE=os.environ["NIRS4ALL_RAGGED_NODE"])
         rows.extend(inspect_backup(case_root, backup, client_env, go_reader, case=case))
+        if case == CV_CASE:
+            rows.extend(refuse_wrong_target(case_root, backup, client_env))
     return rows

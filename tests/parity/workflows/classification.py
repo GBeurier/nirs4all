@@ -1,5 +1,9 @@
 """Masked binary and multiclass PLS-LDA on dense spectra and ragged kinetics."""
 
+import hashlib
+import json
+from copy import deepcopy
+
 import numpy as np
 from sklearn.cross_decomposition import PLSSVD
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
@@ -218,3 +222,142 @@ def replay_oracle(dataset, x, query):
         reference(x, y[:, t], masks[:, t], np.arange(len(x)), query)
         for t in range(y.shape[1])
     ]
+
+
+def sdk_fit_and_replay(root, train, encode, check_replay):
+    """Fit the same masked PLS-LDA through the public Python SDK facade."""
+    import nirs4all
+
+    from fit_scope import compare, read
+
+    dataset = train["dataset"]
+    x = encode(train)
+    pipeline, policies = (read(root, name) for name in ("pipeline", "policies"))
+    run_id = "run:sdk:masked-classification"
+    path = nirs4all.run_multimodal(train, pipeline, policies, run_id=run_id).export(
+        root / "sdk-classifier.json"
+    )
+    restored = nirs4all.NativeMultimodal.load(path)
+    sources = restored.outcomes
+    assert [outcome["run_id"] for outcome in sources] == [
+        f"{run_id}:target:0",
+        f"{run_id}:target:1",
+    ]
+    values = np.asarray(dataset["y"]["values"])
+    observed = np.asarray(dataset["target_mask"]["values"])
+    assert np.any(~observed, axis=0).all()
+    for i, (name, outcome) in enumerate(
+        zip(dataset["target_names"], sources, strict=True)
+    ):
+        verify_target(
+            outcome, name, dataset["sample_ids"], x, values[:, i], observed[:, i]
+        )
+    archive = path.read_bytes()
+    packed = [
+        target["model"]["package"]["training_outcome"]
+        for target in json.loads(archive)["target_models"]
+    ]
+    for outcome, locator in zip(sources, packed, strict=True):
+        for key in (
+            "outcome_id",
+            "outcome_fingerprint",
+            "training_request_fingerprint",
+            "effective_plan_fingerprint",
+        ):
+            assert outcome[key] == locator[key]
+    sha = hashlib.sha256(archive).hexdigest()
+    rows = [
+        {
+            "host": "sdk",
+            "operation": "fit",
+            "case": "sdk",
+            "outcome": "passed",
+            "entrypoint": "nirs4all.run_multimodal",
+            "artifact_sha256": sha,
+        }
+    ]
+
+    changed = deepcopy(train)
+    changed["dataset"]["y"]["values"] = np.where(observed, values, -999).tolist()
+    poisoned = nirs4all.run_multimodal(changed, pipeline, policies, run_id=run_id)
+    for before, after in zip(sources, poisoned.outcomes, strict=True):
+        compare(before, after)
+    rows.append(
+        {"host": "sdk", "operation": "fit_scope", "case": "masked", "outcome": "passed"}
+    )
+
+    for label, name in (("original", "predict"), ("fresh", "predict-fresh")):
+        record = read(root, name)
+        query = record["dataset"]
+        assert query["y"] is None and query["target_mask"] is None
+        if label == "fresh":
+            assert len(query["sample_ids"]) == 4
+            assert set(query["sample_ids"]).isdisjoint(dataset["sample_ids"])
+        expected = replay_oracle(dataset, x, encode(record))
+        prediction = restored.predict(record)
+        check_replay(prediction, query, dataset["target_names"], expected, packed)
+        for i, target in enumerate(prediction["target_results"]):
+            (block,) = target["replay"]["outputs"][0]["predictions"]
+            classes = set(values[observed[:, i], i])
+            assert all(row[0] in classes for row in block["values"]), block
+        rows.append(
+            {
+                "host": "sdk",
+                "operation": "predict",
+                "case": f"sdk:{label}",
+                "outcome": "passed",
+                "artifact_sha256": sha,
+                "predictions": [
+                    target["replay"]["outputs"][0]["predictions"][0]
+                    for target in prediction["target_results"]
+                ],
+            }
+        )
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == sha
+
+    heldout = deepcopy(train)
+    heldout_index = 10
+    heldout_id = dataset["sample_ids"][heldout_index]
+    heldout["dataset"]["partitions"]["values"][heldout_index] = "test"
+    heldout["fold_ids"][heldout_index] = None
+    fit = np.delete(np.arange(len(x)), heldout_index)
+    run_id = "run:sdk:heldout-classification"
+    base = nirs4all.run_multimodal(heldout, pipeline, policies, run_id=run_id)
+    assert observed[heldout_index].all()
+    assert heldout["dataset"]["y"]["values"][heldout_index] == [1, 7]
+    heldout["dataset"]["y"]["values"][heldout_index] = [0, 3]
+    intervention = nirs4all.run_multimodal(heldout, pipeline, policies, run_id=run_id)
+    ids = dataset["sample_ids"]
+    for i, (before, after) in enumerate(
+        zip(base.outcomes, intervention.outcomes, strict=True)
+    ):
+        compare(before, after)
+        assert before["effective_plan"]["fold_set"]["sample_ids"] == sorted(
+            ids[j] for j in fit
+        )
+        assert all(
+            heldout_id not in entry["physical_sample_ids"]
+            for entry in before["training_influence"]["entries"]
+        )
+        assert all(
+            report["partition"] != "test" for report in before["score_set"]["reports"]
+        )
+        (final,) = [
+            block for output in before["outputs"] for block in output["predictions"]
+        ]
+        assert final["partition"] == "final"
+        assert final["sample_ids"] == sorted(ids[j] for j in fit)
+        order = [ids.index(key) for key in final["sample_ids"]]
+        expected = reference(x, values[:, i], observed[:, i], fit, x[order])
+        np.testing.assert_array_equal(final["values"], expected[:, None])
+        assert before["outputs"] == after["outputs"]
+    rows.append(
+        {
+            "host": "sdk",
+            "operation": "fit_scope",
+            "case": "heldout",
+            "outcome": "passed",
+            "heldout_sample_id": heldout_id,
+        }
+    )
+    return rows

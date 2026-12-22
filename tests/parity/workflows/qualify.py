@@ -86,6 +86,9 @@ def required_cells():
     for host in ("cli", "python", "node", "go", "r", "octave"):
         yield "score_links", host, "query", "ridge-experiment-backup", "passed"
         yield "score_links", host, "query", "ridge-full-train-no-validation", "passed"
+    for host in ("cli", "python", "r", "octave"):
+        yield "score_links", host, "open_experiment", "wrong-score-target", "invalid_score_target"
+    yield "score_links", "js", "open_experiment", "wrong-score-target", "inconsistent_projection_target"
     for host in ("cli", "sdk", "python", "node", "r", "octave"):
         for operation in ("fit", "predict"):
             yield "stacking", host, operation, "nested-oof-ridge", "passed"
@@ -144,6 +147,9 @@ def required_cells():
             yield "conformal", host, "metrics", case, "invalid_truth_ids"
     for host in ("cli", "sdk", "python", "r", "octave", "js"):
         yield "conformal", host, "predict", "small-sample-mixed", "passed"
+    for host in ("cli", "python", "r", "octave", "js"):
+        yield "conformal", host, "calibrate", "strict-rank-finite", "passed"
+        yield "conformal", host, "calibrate", "strict-rank-exhausted", "small_sample_rank"
     for host in ("cli", "sdk", "python", "r", "octave", "js"):
         yield "tuning_r2", host, "tune", "pooled_r2_refit", "passed"
         yield "tuning_r2", host, "tune", "heldout", "invalid_partition"
@@ -154,6 +160,12 @@ def required_cells():
         yield from multimodal_cells(profile)
         if profile == "ragged":
             yield profile, "sdk", "fit_scope", "target_refit", "passed"
+        else:
+            yield profile, "sdk", "fit", "sdk", "passed"
+            yield profile, "sdk", "fit_scope", "masked", "passed"
+            yield profile, "sdk", "fit_scope", "heldout", "passed"
+            for case in ("original", "fresh"):
+                yield profile, "sdk", "predict", f"sdk:{case}", "passed"
         for host in ("python", "r", "octave", "node"):
             for target in targets:
                 yield profile, host, "query_observations", target, "passed"

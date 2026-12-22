@@ -12,6 +12,7 @@ from unittest import TestCase
 import nirs4all
 import nirs4all_core as core
 import numpy as np
+
 import workspace
 
 FIXTURE = (
@@ -249,6 +250,118 @@ def small_sample(root, archive, sdk_data, features, ids, points, rows):
     ]
 
 
+def strict_rank(root, archive, calibration):
+    """Distinguish a valid highest order statistic from rank exhaustion."""
+    root.mkdir()
+    seed_bytes = archive.read_bytes()
+    path = root / "model.n4a"
+    path.write_bytes(seed_bytes)
+    inputs = root / "calibration.json"
+    inputs.write_text(json.dumps(calibration, allow_nan=False))
+    count = len(calibration["dataset"]["sample_ids"])
+    levels = (0.92, 0.93)
+    ranks = [math.ceil((count + 1) * Fraction(str(level))) for level in levels]
+    assert (count, ranks) == (12, [12, 13])
+    refusal = "finite-sample rank 13 exceeds calibration size 12"
+    radius = sorted(abs(CAL_ERRORS))[ranks[0] - 1]
+    result = root / "cli-calibration.json"
+    for label, coverage in zip(("finite", "refused"), levels, strict=True):
+        cli_archive = root / f"cli-{label}.n4a"
+        process = subprocess.run(
+            [
+                os.environ["NIRS4ALL_CORE_CLI"],
+                "conformal-calibrate",
+                "--input",
+                inputs,
+                "--archive",
+                path,
+                "--destination",
+                cli_archive,
+                "--methods-library",
+                os.environ["N4M_LIBRARY_PATH"],
+                "--source-id",
+                "spectra",
+                "--run-id",
+                "conformal:rank",
+                "--small-sample-policy",
+                '"error"',
+                "--coverages",
+                json.dumps([coverage]),
+                "--output",
+                result,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        python_archive = root / f"python-{label}.n4a"
+        if label == "finite":
+            assert process.returncode == 0, process.stderr
+            cli = json.loads(result.read_bytes())["calibration"]
+            result.unlink()
+            python_calibration = core.calibrate(
+                path,
+                calibration,
+                coverages=[coverage],
+                small_sample_policy="error",
+                archive=python_archive,
+            ).calibration
+            assert cli_archive.is_file() and python_archive.is_file()
+        else:
+            assert process.returncode != 0 and refusal in process.stderr, process.stderr
+            assert not cli_archive.exists() and not result.exists()
+            with TestCase().assertRaisesRegex(RuntimeError, refusal) as rejected:
+                core.calibrate(
+                    path,
+                    calibration,
+                    coverages=[coverage],
+                    small_sample_policy="error",
+                    archive=python_archive,
+                )
+            assert not python_archive.exists()
+    clients = [
+        ("cli", {"calibration": cli, "refusal": process.stderr}),
+        (
+            "python",
+            {"calibration": python_calibration, "refusal": str(rejected.exception)},
+        ),
+        *workspace.portable_clients(root, "conformal", "rank"),
+    ]
+    rows = []
+    for host, result in clients:
+        receipt = result["native"] if host == "octave" else result
+        (quantile,) = receipt["calibration"]["quantiles"]
+        (bound,) = quantile["radii"]
+        assert quantile["coverage"] == levels[0] and quantile["rank"] == ranks[0], host
+        assert bound["status"] == "finite", host
+        np.testing.assert_allclose(
+            bound["value"], radius, rtol=0, atol=1e-11, err_msg=host
+        )
+        assert refusal in result["refusal"], (host, result["refusal"])
+        rows.extend(
+            [
+                {
+                    "host": host,
+                    "operation": "calibrate",
+                    "case": "strict-rank-finite",
+                    "outcome": "passed",
+                    "rank": ranks[0],
+                    "radius": bound["value"],
+                },
+                {
+                    "host": host,
+                    "operation": "calibrate",
+                    "case": "strict-rank-exhausted",
+                    "outcome": "small_sample_rank",
+                    "rank": ranks[1],
+                    "message": result["refusal"].strip(),
+                },
+            ]
+        )
+    assert path.read_bytes() == archive.read_bytes() == seed_bytes
+    return rows
+
+
 def run():
     observations = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -284,6 +397,9 @@ def run():
             "shape": [len(x)],
             "values": ["predict"] * len(x),
         }
+        observations.extend(
+            strict_rank(base / "strict-rank", base / "model.n4a", calibration)
+        )
         (base / "model.n4a").unlink()
         for case, order in (
             ("ordered", np.arange(len(x))),
