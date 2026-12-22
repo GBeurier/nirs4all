@@ -13,6 +13,7 @@ from tests._runner_guard import forbid_pipeline_runner
 @pytest.mark.parametrize("with_split", [True, False])
 def test_successive_models_preserve_prefix_and_captured_export(tmp_path, monkeypatch, with_split):
     import nirs4all
+    from nirs4all.pipeline.dagml.native_results import read_native_results
 
     rng = np.random.default_rng(126)
     X = rng.normal(size=(30, 5))
@@ -29,7 +30,7 @@ def test_successive_models_preserve_prefix_and_captured_export(tmp_path, monkeyp
     monkeypatch.setattr(splitter, "split", split)
     forbid_pipeline_runner(monkeypatch)
     pipeline = [StandardScaler(), *([splitter] if with_split else []), Ridge(0.1), RobustScaler(), Ridge(10)]
-    result = nirs4all.run(pipeline, (X, y), save_artifacts=False)
+    result = nirs4all.run(pipeline, (X, y), save_artifacts=False, results_path=tmp_path / "results")
     assert len(result.runs) == 2
     assert len(calls) == int(with_split)
     expected = [
@@ -42,6 +43,10 @@ def test_successive_models_preserve_prefix_and_captured_export(tmp_path, monkeyp
         assert child._dagml_refit_artifacts
         np.testing.assert_allclose(child._dagml_refit_artifacts[0]["estimator"].predict(X32), expected[index], atol=1e-6)
         rows = child.predictions.filter_predictions(load_arrays=True)
+        position = 2 + int(with_split) + 2 * index
+        assert {row["step_idx"] for row in rows} == {position}
+        with read_native_results(child._dagml_results_dir)["predictions"] as restored:
+            assert {row["step_idx"] for row in restored.to_dicts()} == {position}
         fold_memberships.append({str(row["fold_id"]): tuple(row["sample_indices"]) for row in rows if row["partition"] == "val"})
         path = child.export(tmp_path / f"model-{index}.n4a")
         np.testing.assert_allclose(nirs4all.predict(path, X).y_pred, expected[index], atol=1e-6)

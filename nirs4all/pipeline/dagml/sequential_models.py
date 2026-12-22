@@ -22,6 +22,12 @@ def _is_model_checkpoint(step: Any) -> bool:
 
 
 def sequential_model_pipelines(pipeline: Any) -> list[list[Any]] | None:
+    """Return each checkpoint's recipe for callers that only need its operators."""
+    checkpoints = sequential_model_checkpoints(pipeline)
+    return [child for _, child in checkpoints] if checkpoints else None
+
+
+def sequential_model_checkpoints(pipeline: Any) -> list[tuple[int, list[Any]]] | None:
     """Retain the cumulative non-model prefix at each top-level model checkpoint.
 
     Models do not transform the input of the following checkpoint. In particular,
@@ -51,7 +57,7 @@ def sequential_model_pipelines(pipeline: Any) -> list[list[Any]] | None:
             for item in terminals
         ):
             return None
-        return [[*steps[:index + 1], terminal] for terminal in terminals]
+        return [(position, [*steps[:index + 1], terminal]) for position, terminal in enumerate(terminals, index + 2)]
 
     if any(isinstance(step, dict) and isinstance(step.get("model"), MetaModel) for step in steps):
         # The residual checkpoint after a sequential MetaModel does not consume
@@ -90,7 +96,7 @@ def sequential_model_pipelines(pipeline: Any) -> list[list[Any]] | None:
             children = [[*meta_prefix, base] for base in bases]
             children.append([*meta_prefix, *bases, steps[meta_positions[0]]])
             children.append([*meta_prefix, steps[model_positions[-1]]])
-            return children
+            return [(index + 1, child) for index, child in zip(model_positions, children, strict=True)]
         return None
     if any(isinstance(step, dict) and any(key in step for key in ("branch", "merge", "sample_augmentation")) for step in steps):
         return None
@@ -135,7 +141,7 @@ def sequential_model_pipelines(pipeline: Any) -> list[list[Any]] | None:
     # A final chart still describes the final checkpoint, not an earlier model.
     last_model = max(index for index, step in enumerate(steps) if _is_model_checkpoint(step))
     children[-1].extend(steps[last_model + 1:])
-    return children
+    return [(index + 1, child) for index, child in zip(model_positions, children, strict=True)]
 
 
 def share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any]]:

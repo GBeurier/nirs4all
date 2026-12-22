@@ -215,7 +215,7 @@ class DagMLBatchResult(RunResult):
             result.close()
 
 
-def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
+def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ...] | None = None, **options: Any) -> RunResult:
     """Apply the public cartesian-product semantics using only DAG child runs.
 
     Reuse the public distinction between a nested step and a pipeline batch.
@@ -233,19 +233,20 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
         from .dataset import _materialize_dataset
         from .independent_outputs import independent_outputs, run_outputs
         from .run_backend import _normalize_public_pipeline_input
-        from .sequential_models import sequential_model_pipelines, share_model_folds
+        from .sequential_models import sequential_model_checkpoints, share_model_folds
 
         runtime = deserialize_component(_normalize_public_pipeline_input(single_pipeline))
         outputs = independent_outputs(runtime)
         if outputs:
             return run_outputs(outputs, single_dataset, child_options)
-        successive = sequential_model_pipelines(runtime)
+        successive = sequential_model_checkpoints(runtime)
         if successive is None:
             return run_via_dagml(single_pipeline, single_dataset, **child_options)
         spectro = _materialize_dataset(single_dataset)
         # A request-local FoldSet is resolved once before any child executes.
         # Recursion only expands the now single-model requests, never retries.
-        return run_dagml_public(share_model_folds(successive, spectro), spectro, **child_options)
+        children = share_model_folds([steps for _, steps in successive], spectro)
+        return run_dagml_public(children, spectro, _model_steps=tuple(index for index, _ in successive), **child_options)
 
     pipelines = _normalize_to_list(pipeline, _is_single_pipeline)
     datasets = _normalize_to_list(dataset, _is_single_dataset)
@@ -275,9 +276,10 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
                 return True
         return False
 
-    pipeline_entries: list[tuple[Any, str, str | None]] = []
+    pipeline_entries: list[tuple[Any, str, str | None, int | None]] = []
     residual_choice_campaign = False
     for index, single_pipeline in enumerate(pipelines):
+        model_step = _model_steps[index] if _model_steps is not None else None
         base_name = options.get("name", "")
         pipeline_name = f"{base_name}_p{index}" if base_name else f"pipeline_{index}" if len(pipelines) > 1 else base_name
         runtime_steps = deserialize_component(single_pipeline)
@@ -290,9 +292,9 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
         )):
             variants = expand_full_train_variants(runtime_steps, name=pipeline_name, random_state=options.get("random_state"))
         if variants:
-            pipeline_entries.extend((steps, pipeline_name, variant_name) for steps, variant_name in variants)
+            pipeline_entries.extend((steps, pipeline_name, variant_name, model_step) for steps, variant_name in variants)
         else:
-            pipeline_entries.append((single_pipeline, pipeline_name, None))
+            pipeline_entries.append((single_pipeline, pipeline_name, None, model_step))
     from .progress import execution_progress
 
     observer = execution_progress()
@@ -301,14 +303,16 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
         from .sequential_models import sequential_model_pipelines
 
         try:
-            dispatches = sum(len(sequential_model_pipelines(deserialize_component(entry)) or [[]]) for entry, _, _ in pipeline_entries)
+            dispatches = sum(len(sequential_model_pipelines(deserialize_component(entry)) or [[]]) for entry, _, _, _ in pipeline_entries)
         except Exception:
             # Counting is telemetry; the child run reports any genuine pipeline error itself.
             dispatches = 0
         if dispatches:
             observer.plan_dispatches(dispatches * len(datasets))
     if len(pipeline_entries) == len(datasets) == 1 and not residual_choice_campaign:
-        entry, _, resolved_name = pipeline_entries[0]
+        entry, _, resolved_name, model_step = pipeline_entries[0]
+        if model_step is not None:
+            options["_model_step"] = model_step
         if resolved_name is not None:
             options = {**options, "resolved_config_name": resolved_name}
         return run_child(entry, datasets[0], options)
@@ -317,9 +321,11 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
     results: list[RunResult] = []
     scratch_root = Path(options["workdir"]) / f"batch-{uuid4().hex}" if options.get("workdir") is not None else None
     try:
-        for index, (single_pipeline, pipeline_name, resolved_config_name) in enumerate(pipeline_entries):
+        for index, (single_pipeline, pipeline_name, resolved_config_name, model_step) in enumerate(pipeline_entries):
             for dataset_index, single_dataset in enumerate(datasets):
                 child_options = {**options, "name": pipeline_name}
+                if model_step is not None:
+                    child_options["_model_step"] = model_step
                 if resolved_config_name is not None:
                     child_options["resolved_config_name"] = resolved_config_name
                 if scratch_root is not None:

@@ -355,6 +355,7 @@ def run_via_dagml(
     report_naming: str = "nirs",
     resolved_config_name: str | None = None,
     output: Output | None = None,
+    _model_step: int | None = None,
     _multimodal_tuning: CompletedMultimodalTuning | None = None,
 ) -> RunResult:
     """Execute a general pipeline and project its scored results.
@@ -667,6 +668,12 @@ def run_via_dagml(
             _attach_export_spec(result, pipeline, dataset, name, random_state)
         if target_missing is not None:
             attach_target_missing_predictions(result, prediction_spectro, target_missing)
+        if _model_step is not None:
+            # The author position survives split replacement and expansion.
+            # Native producer IDs are local to the individual compiled graph.
+            for row in result.predictions.iter_entries():
+                row["step_idx"] = _model_step
+                row["result_metadata"]["dagml_projection"]["model_step_idx"] = _model_step
         if requested_charts:
             from .chart_projection import render_run_charts
 
