@@ -378,6 +378,9 @@ SDK 1.10.0 refused these recipes before the first fit.
   `float32` spectra, run on any number of rows. SDK 1.10.0 refused the run as
   soon as one row missed a sum of one by more than 0.000001. The limit for
   these rows is now the one of scikit-learn, 0.000345.
+- `patience` for a PyTorch or JAX model now gives a warning. It never had an
+  effect: no training row is held out to monitor, so every declared epoch runs.
+  Results stay the same.
 
 ### Workspaces
 

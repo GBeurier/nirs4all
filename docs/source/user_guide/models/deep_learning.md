@@ -120,6 +120,11 @@ Control the training process:
 }
 ```
 
+PyTorch and JAX models train for every declared epoch. They are fitted on all
+training rows and hold out none to monitor, so `patience` has no effect and
+gives a warning. TensorFlow models hold out the last 20 % of the training rows
+(`validation_split`) to monitor their loss.
+
 For TensorFlow pipelines, `custom_callbacks` and `cyclic_lr` are not currently
 portable training controls. A public legacy run serializes custom callback
 instances as strings, so Keras rejects them before fitting. With current Keras
@@ -394,7 +399,7 @@ Use Optuna integration for automated architecture search:
 
 1. **Preprocess carefully**: Neural networks are sensitive to scale—always use `MinMaxScaler` or `StandardScaler`
 2. **Start simple**: Begin with `nicon` or `decon` before custom architectures
-3. **Use early stopping**: Set reasonable epochs and use validation loss monitoring
+3. **Choose the number of epochs**: compare values of `epochs` by cross-validation. Only TensorFlow models can stop early (see [train_params](#train_params))
 4. **Batch size matters**: Smaller batches (16-32) often work better for spectral data
 5. **Learning rate**: Start with 0.001, reduce if training is unstable
 6. **Cross-validate**: Always use multiple folds to assess generalization

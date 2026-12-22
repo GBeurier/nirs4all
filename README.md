@@ -263,7 +263,7 @@ pipeline = [
     {
         "model": nicon,
         "name": "NICON-CNN",
-        "train_params": {"epochs": 100, "patience": 20}
+        "train_params": {"epochs": 100}
     }
 ]
 ```

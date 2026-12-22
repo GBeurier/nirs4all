@@ -9,6 +9,7 @@ owner; setting an estimator's warm_start parameter alone cannot transfer weights
 from __future__ import annotations
 
 import json
+import warnings
 from collections.abc import Mapping
 from typing import Any
 
@@ -36,6 +37,18 @@ def _requests_cv_weight_transfer(value: Any, seen: set[int] | None = None) -> bo
         return any(_requests_cv_weight_transfer(child, seen) for key, child in value.items()
                    if key not in {"params", "train_params", "refit_params", "finetune_params"})
     return False
+
+
+def _warn_patience_without_validation_rows(model: Any, metadata: Mapping[str, Any]) -> None:
+    """Say that a declared patience is not used: PyTorch and JAX fits hold out no rows."""
+    if getattr(model, "framework", None) not in {"pytorch", "jax"}:
+        return
+    if any("patience" in controls for controls in metadata.values()):
+        warnings.warn(
+            "'patience' has no effect: PyTorch and JAX models are fitted on all training rows, without validation rows "
+            "to monitor, so every declared epoch runs. Choose 'epochs' by cross-validation.",
+            UserWarning, stacklevel=2,
+        )
 
 
 def validate_training_control_declarations(value: Any) -> None:
@@ -81,6 +94,7 @@ def validate_training_control_declarations(value: Any) -> None:
 
             apply_model_training_controls(clone(model), metadata, "FIT_CV")
             apply_model_training_controls(clone(model), metadata, "REFIT")
+            _warn_patience_without_validation_rows(model, metadata)
         for key, child in value.items():
             # The residual payload is an operator's constructor configuration.
             # Its train_params belong to the residual learner, not a pipeline step.
