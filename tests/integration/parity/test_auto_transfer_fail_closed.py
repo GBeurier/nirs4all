@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -27,10 +28,8 @@ from nirs4all.controllers.data.auto_transfer_preproc import AutoTransferPreproce
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle.generator import write_single_model_bundle
 from nirs4all.pipeline.bundle.loader import BundleLoader
-from nirs4all.pipeline.config.context import ExecutionPhase
 from nirs4all.pipeline.dagml.auto_transfer import DagMLAutoTransferPreprocessor, transfer_selection_metadata
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -161,9 +160,8 @@ def test_incomplete_selection_cannot_be_converted_to_executable_recommendation(c
             getattr(result, conversion)()
 
 
-@pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
 @pytest.mark.parametrize("failure", ["sg_exception", "non_finite"])
-def test_production_run_refuses_incomplete_selection_before_model_fit(transfer_views, monkeypatch, tmp_path, engine: str, failure: str) -> None:
+def test_production_run_refuses_incomplete_selection_before_model_fit(transfer_views, monkeypatch, tmp_path, failure: str) -> None:
     if failure == "sg_exception":
         _inject_sg_failure(monkeypatch)
         message = _SG_FAILURE
@@ -184,9 +182,9 @@ def test_production_run_refuses_incomplete_selection_before_model_fit(transfer_v
     dataset.add_samples(target, {"partition": "test"})
     dataset.add_targets(np.arange(len(source) + len(target), dtype=float).reshape(-1, 1))
     with pytest.raises(Exception, match=message):  # noqa: PT011 -- engine envelopes preserve the original candidate failure
-        (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(
+        nirs4all.run(
             [{"auto_transfer_preproc": {"preset": "fast", "verbose": 0}}, PLSRegression(3)],
-            dataset, engine=engine, allow_fallback=False, workspace_path=tmp_path / engine,
+            dataset, engine="dag-ml", allow_fallback=False, workspace_path=tmp_path,
             save_artifacts=False, save_charts=False, verbose=0,
         )
     assert model_fit_calls == []
@@ -315,13 +313,14 @@ def _invalid_pca_selection() -> dict:
     return {"auto_transfer_preproc": {"preset": "fast", "verbose": 0, "preprocessing_spec": {"_or_": [PCA(n_components=1000), "snv"]}}}
 
 
-def test_parallel_variants_propagate_real_candidate_failure_with_records(transfer_views, tmp_path) -> None:
-    """The real loky boundary must retain an error whose text names n_components."""
-    pipeline = [{"_or_": [_invalid_pca_selection(), {"auto_transfer_preproc": {"preset": "fast", "verbose": 0}}]}, PLSRegression(3)]
+def test_parallel_selectors_propagate_real_candidate_failure_with_records(transfer_views) -> None:
+    """Caller-managed loky workers must retain the full selector failure."""
+    from joblib import Parallel, delayed
+
+    invalid = TransferPreprocessingSelector(**_invalid_pca_selection()["auto_transfer_preproc"], n_jobs=1)
     with pytest.raises(TransferSelectionError, match="n_components") as error:
-        _legacy_oracle.run(
-            pipeline, _candidate_failure_dataset(transfer_views), engine="legacy", n_jobs=2,
-            refit=False, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
+        Parallel(n_jobs=2, backend="loky")(
+            delayed(selector.fit)(*transfer_views) for selector in (invalid, _selector(n_jobs=1))
         )
     assert error.value.candidate_records
     assert any(record.status == "failed" and record.exception_type == "ValueError" and record.message is not None and "n_components" in record.message for record in error.value.candidate_records)
@@ -329,22 +328,67 @@ def test_parallel_variants_propagate_real_candidate_failure_with_records(transfe
     assert "n_components" in str(error.value.__cause__)
 
 
-def test_continue_on_error_cannot_publish_partial_pipeline_after_candidate_failure(transfer_views, tmp_path, monkeypatch) -> None:
-    model_fits = []
+def test_parallel_runner_option_refused_before_any_transfer_candidate(transfer_views, tmp_path, monkeypatch) -> None:
+    from nirs4all.pipeline.dagml.rt import RtError
 
-    def forbidden_fit(*args, **kwargs):
-        model_fits.append(True)
-        raise AssertionError("an incomplete search cannot reach model fitting")
-
-    monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
-    with pytest.raises(TransferSelectionError, match="n_components") as error:
-        _legacy_oracle.run(
-            [{"_or_": [_invalid_pca_selection()]}, PLSRegression(3)], _candidate_failure_dataset(transfer_views),
-            engine="legacy", continue_on_error=True, workspace_path=tmp_path,
-            save_artifacts=False, save_charts=False, verbose=0,
+    pipeline = [{"_or_": [_invalid_pca_selection(), {"auto_transfer_preproc": {"preset": "fast", "verbose": 0}}]}, PLSRegression(3)]
+    monkeypatch.setattr(TransferPreprocessingSelector, "fit", lambda *a, **k: pytest.fail("selector reached fit"))
+    project = tmp_path / "unsupported"
+    with pytest.raises(RtError, match="n_jobs") as error:
+        nirs4all.run(
+            pipeline, _candidate_failure_dataset(transfer_views), engine="dag-ml", n_jobs=2,
+            refit=False, workspace_path=project, save_artifacts=False, save_charts=False, verbose=0,
         )
-    assert error.value.candidate_records
+    assert error.value.cause == "unsupported_shape"
+    assert not project.exists()
+
+
+def _check_transfer_failure_with_runner_options(dataset, pipeline, tmp_path, monkeypatch):
+    from dag_ml import DagMlRuntimeError
+    from nirs4all_core import native_workspace
+
+    from nirs4all.pipeline.dagml.rt import RtError
+
+    model_fits = []
+    failures = []
+    original = DagMLAutoTransferPreprocessor.select_with_views
+
+    def unexpected_fit(*args, **kwargs):
+        model_fits.append(True)
+        raise AssertionError("an incomplete declared search cannot reach model fitting")
+
+    def capture_failure(self, views):
+        try:
+            return original(self, views)
+        except TransferSelectionError as error:
+            failures.append(error)
+            raise
+
+    monkeypatch.setattr(PLSRegression, "fit", unexpected_fit)
+    monkeypatch.setattr(DagMLAutoTransferPreprocessor, "select_with_views", capture_failure)
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    options = {"engine": "dag-ml", "save_artifacts": False, "save_charts": False, "verbose": 0}
+    with pytest.raises(RtError, match="continue_on_error") as error:
+        nirs4all.run(pipeline, dataset, continue_on_error=True, workspace_path=tmp_path / "unsupported", **options)
+    assert error.value.cause == "unsupported_shape"
+    assert failures == model_fits == []
+    assert not (tmp_path / "unsupported").exists()
+
+    with pytest.raises(DagMlRuntimeError, match="TransferSelectionError"):
+        nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "strict", **options)
     assert model_fits == []
+    (failure,) = failures
+    assert native_workspace(tmp_path / "strict", "list", read_only=True)["result"]["runs"] == []
+    return failure
+
+
+def test_continue_on_error_cannot_publish_partial_pipeline_after_candidate_failure(transfer_views, tmp_path, monkeypatch) -> None:
+    pipeline = [{"_or_": [_invalid_pca_selection()]}, PLSRegression(3)]
+    failure = _check_transfer_failure_with_runner_options(
+        _candidate_failure_dataset(transfer_views), pipeline, tmp_path, monkeypatch,
+    )
+    assert "n_components" in str(failure)
+    assert failure.candidate_records
 
 
 def test_generator_supervised_validation_uses_stored_transform_objects(transfer_views) -> None:
@@ -366,67 +410,75 @@ def test_generator_supervised_validation_uses_stored_transform_objects(transfer_
 @pytest.mark.parametrize("stacking", [False, True])
 def test_refit_candidate_failure_cannot_return_successful_cv_result(transfer_views, tmp_path, monkeypatch, stacking: bool) -> None:
     """A valid CV pass cannot hide an applicable-candidate error during REFIT."""
-    original_train = AutoTransferPreprocessingController._execute_train_mode
-    original_apply = selector_module.apply_pipeline
-    phase = {"current": None}
-    observed = []
+    from dag_ml import DagMlRuntimeError
+    from nirs4all_core import native_workspace
 
-    def train_mode(controller, config, dataset, context, runtime_context, source=-1):
-        phase["current"] = runtime_context.phase
-        observed.append(runtime_context.phase)
+    from nirs4all.pipeline.dagml import node_runner
+    from nirs4all.pipeline.dagml.rt import RtError
+
+    original_train = node_runner._run_fitted_transform_node
+    original_apply = selector_module.apply_pipeline
+    phase = None
+    observed = []
+    failed = []
+
+    def train_mode(task, *args, **kwargs):
+        nonlocal phase
+        prior, phase = phase, task["phase"]
         try:
-            return original_train(controller, config, dataset, context, runtime_context, source)
+            result = original_train(task, *args, **kwargs)
+            observed.append(phase)
+            return result
+        except TransferSelectionError as error:
+            failed.extend(error.candidate_records)
+            raise
         finally:
-            phase["current"] = None
+            phase = prior
 
     def apply_pipeline(features, transforms):
-        if phase["current"] == ExecutionPhase.REFIT and any(
+        if phase == "REFIT" and any(
             getattr(transform, "window_length", None) == 15 and getattr(transform, "deriv", None) == 1 for transform in transforms
         ):
             raise RuntimeError(_SG_FAILURE)
         return original_apply(features, transforms)
 
-    monkeypatch.setattr(AutoTransferPreprocessingController, "_execute_train_mode", train_mode)
+    monkeypatch.setattr(node_runner, "_run_fitted_transform_node", train_mode)
     monkeypatch.setattr(selector_module, "apply_pipeline", apply_pipeline)
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     pipeline = [{"auto_transfer_preproc": {"preset": "fast", "verbose": 0}}, KFold(2)]
     if stacking:
         pipeline.extend([{"branch": [[PLSRegression(2)], [PLSRegression(3)]]}, {"merge": "predictions"}, PLSRegression(2)])
     else:
         pipeline.append(PLSRegression(3))
-    with pytest.raises(TransferSelectionError, match=_SG_FAILURE) as error:
-        _legacy_oracle.run(
-            pipeline,
-            _candidate_failure_dataset(transfer_views), engine="legacy", refit=True,
-            workspace_path=tmp_path, save_charts=False, verbose=0,
-        )
-    assert ExecutionPhase.CV in observed and ExecutionPhase.REFIT in observed
-    assert any(record.name == "savgol15_d1" and record.status == "failed" for record in error.value.candidate_records)
+    request = {
+        "engine": "dag-ml", "refit": True, "workspace_path": tmp_path, "save_charts": False, "verbose": 0,
+    }
+    dataset = _candidate_failure_dataset(transfer_views)
+    if stacking:
+        with pytest.raises(RtError, match="this richer stacking shape is not yet wired") as error:
+            nirs4all.run(pipeline, dataset, **request)
+        assert error.value.cause == "unsupported_shape"
+        assert observed == failed == []
+    else:
+        with pytest.raises(DagMlRuntimeError, match=_SG_FAILURE):
+            nirs4all.run(pipeline, dataset, **request)
+        assert observed == ["FIT_CV", "FIT_CV"]
+        assert any(record.name == "savgol15_d1" and record.status == "failed" for record in failed)
+    result = native_workspace(tmp_path, "list", read_only=True)["result"]
+    assert result["runs"] == []
 
 
 def test_declared_generation_failure_cannot_be_skipped_with_continue_on_error(transfer_views, tmp_path, monkeypatch) -> None:
-    model_fits = []
-
-    def forbidden_fit(*args, **kwargs):
-        model_fits.append(True)
-        raise AssertionError("an incomplete declared generator cannot reach model fitting")
-
-    monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
     config = {"preset": "balanced", "verbose": 0, "preprocessing_spec": {"_or_": [StandardScaler(), PCA(n_components=3)]}}
-    with pytest.raises(TransferSelectionError) as error:
-        _legacy_oracle.run(
-            [{"auto_transfer_preproc": config}, PLSRegression(3)], _candidate_failure_dataset(transfer_views),
-            engine="legacy", continue_on_error=True, workspace_path=tmp_path,
-            save_artifacts=False, save_charts=False, verbose=0,
-        )
-    assert model_fits == []
-    assert any(record.status == "completed" for record in error.value.candidate_records)
-    assert any(record.status == "failed" for record in error.value.candidate_records)
+    pipeline = [{"auto_transfer_preproc": config}, PLSRegression(3)]
+    failure = _check_transfer_failure_with_runner_options(
+        _candidate_failure_dataset(transfer_views), pipeline, tmp_path, monkeypatch,
+    )
+    assert any(record.status == "completed" for record in failure.candidate_records)
+    assert any(record.status == "failed" for record in failure.candidate_records)
 
 
-
-
-@pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
-def test_invalid_serialized_candidate_cannot_be_skipped(transfer_views, tmp_path, monkeypatch, engine: str) -> None:
+def test_invalid_serialized_candidate_cannot_be_skipped(transfer_views, tmp_path, monkeypatch) -> None:
     """Constructor failures retain their cause before any downstream fit."""
     dataset = _candidate_failure_dataset(transfer_views)
     fitted = []
@@ -436,21 +488,26 @@ def test_invalid_serialized_candidate_cannot_be_skipped(transfer_views, tmp_path
         raise AssertionError("A failed transfer specification must not train a model")
 
     monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
-    if engine == "dag-ml":
-        monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    pipeline = [{"auto_transfer_preproc": {
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    config = {
         "preprocessing_spec": {"_or_": [{"class": "sklearn.decomposition.PCA", "params": {"bogus": 1}}]},
         "verbose": 0,
-    }}, PLSRegression(2)]
-    # DAG rejects malformed constructors in its public preflight, before a
-    # selector exists. Legacy also reaches its guarded step-parser boundary.
-    expected_error = TransferSelectionError if engine == "legacy" else ValueError
-    with pytest.raises(expected_error, match="bogus") as error:
-        (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(pipeline, dataset, engine=engine, continue_on_error=True, workspace_path=tmp_path / engine, verbose=0)
-    assert not fitted
-    if engine == "legacy":
-        assert error.value.candidate_records[0].stage == "specification"
-        assert "bogus" in error.value.candidate_records[0].message
+    }
+    # The same guarded specification boundary used by the selector is
+    # independently covered even though the public run rejects it earlier.
+    controller = AutoTransferPreprocessingController()
+    with pytest.raises(TransferSelectionError, match="bogus") as error:
+        controller._build_selector_kwargs(controller._parse_config(config))
+    (candidate,) = error.value.candidate_records
+    assert candidate.stage == "specification"
+    assert "bogus" in candidate.message
+
+    with pytest.raises(ValueError, match="bogus"):
+        nirs4all.run(
+            [{"auto_transfer_preproc": config}, PLSRegression(2)], dataset,
+            engine="dag-ml", continue_on_error=True, workspace_path=tmp_path, verbose=0,
+        )
+    assert fitted == []
 
 
 @pytest.mark.parametrize("pipeline_type", ["single", "stacked", "augmented"])
@@ -529,17 +586,37 @@ def test_same_class_selected_recipes_fit_all_channels_without_losing_parameters(
     assert [serialize_component(chain[0]) for chain in chains] == specs
 
 
-@pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
+def _assert_historical_transfer(node: str, row: dict, archive: Path) -> None:
+    path = Path(__file__).with_name("fixtures") / "historical-transfer-recipes.json"
+    historical = json.loads(path.read_text(encoding="utf-8"))[node]
+    np.testing.assert_array_equal(row["sample_indices"], historical["sample_indices"])
+    np.testing.assert_allclose(
+        np.asarray(row["y_pred"]).ravel(), historical["predictions"], rtol=1e-5, atol=1e-8,
+    )
+    with open_n4a_source(archive) as source:
+        (artifact,) = source.require_host().bundle_manifest["transfer_preprocessing_selection"]["artifacts"]
+        (selection,) = artifact["selections"]
+    recommendation = selection["recommendation"]
+    assert recommendation["complete"] is True
+    assert {
+        "pipeline_spec": recommendation["pipeline_spec"],
+        "best_name": recommendation["best_name"],
+        "records": [
+            {"name": record["name"], "status": record["status"]} for record in recommendation["candidate_records"]
+        ],
+    } == historical["recommendation"]
+
+
 @pytest.mark.parametrize("use_augmentation", [False, True])
 @pytest.mark.parametrize("top_k", [1, 2])
-def test_real_generated_selection_pipeline_and_archive_preserve_recipes(transfer_views, tmp_path, monkeypatch, engine: str, use_augmentation: bool, top_k: int) -> None:
+def test_real_generated_selection_pipeline_and_archive_preserve_recipes(transfer_views, tmp_path, monkeypatch, use_augmentation: bool, top_k: int) -> None:
     """A successful generated search must be executable, archived and replayable."""
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     dataset = _candidate_failure_dataset(transfer_views)
     config = {"preset": "fast", "top_k": top_k, "use_augmentation": use_augmentation, "verbose": 0,
               "preprocessing_spec": {"_or_": [StandardScaler(with_mean=False), StandardScaler(with_std=False)]}}
-    with (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(
-        [{"auto_transfer_preproc": config}, PLSRegression(3)], dataset, engine=engine,
+    with nirs4all.run(
+        [{"auto_transfer_preproc": config}, PLSRegression(3)], dataset, engine="dag-ml",
         workspace_path=tmp_path / "workspace", save_artifacts=True, save_charts=False, refit=False, verbose=0,
     ) as result:
         rows = result.predictions.filter_predictions(partition="test", load_arrays=True)
@@ -547,13 +624,17 @@ def test_real_generated_selection_pipeline_and_archive_preserve_recipes(transfer
         expected = np.asarray(rows[0]["y_pred"]).ravel()
         assert np.isfinite(expected).all()
         archive = result.export(tmp_path / "generated.n4a")
+        _assert_historical_transfer(
+            f"test_real_generated_selection_pipeline_and_archive_preserve_recipes[{top_k}-{use_augmentation}-legacy]",
+            rows[0], archive,
+        )
 
     def forbidden_fit(*args, **kwargs):
         raise AssertionError("replay must not repeat selection or fit a preprocessing")
 
     monkeypatch.setattr(TransferPreprocessingSelector, "fit", forbidden_fit)
     monkeypatch.setattr(StandardScaler, "fit", forbidden_fit)
-    replay = (_legacy_oracle.predict if engine=="legacy" else nirs4all.predict)(archive, dataset.x({"partition": "test"}), engine=engine, verbose=0)
+    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}), engine="dag-ml", verbose=0)
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-5, atol=1e-8)
 
 
@@ -636,8 +717,7 @@ def test_evaluated_augmented_candidate_isolates_inplace_branches(transfer_views)
     assert deserialize_component(serialize_component(np.copy), strict_imports=True) is np.copy
 
 
-@pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
-def test_real_inplace_augmentation_selects_trains_and_replays_without_mutation(transfer_views, tmp_path, monkeypatch, engine: str) -> None:
+def test_real_inplace_augmentation_selects_trains_and_replays_without_mutation(transfer_views, tmp_path, monkeypatch) -> None:
     """A declared centroid-only search really selects and archives the augmented candidate."""
     from sklearn.linear_model import Ridge
 
@@ -660,14 +740,17 @@ def test_real_inplace_augmentation_selects_trains_and_replays_without_mutation(t
         train_parts.append(scaler.transform(raw_train.copy()))
         test_parts.append(scaler.transform(raw_test.copy()))
     expected = Ridge(alpha=1.7).fit(np.hstack(train_parts), y_train).predict(np.hstack(test_parts)).ravel()
-    with (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(
-        [{"auto_transfer_preproc": config}, Ridge(alpha=1.7)], dataset, engine=engine,
+    with nirs4all.run(
+        [{"auto_transfer_preproc": config}, Ridge(alpha=1.7)], dataset, engine="dag-ml",
         workspace_path=tmp_path / "workspace", save_artifacts=True, save_charts=False, refit=False, verbose=0,
     ) as result:
         rows = result.predictions.filter_predictions(partition="test", load_arrays=True)
         assert len(rows) == 1
         np.testing.assert_allclose(np.asarray(rows[0]["y_pred"]).ravel(), expected, rtol=1e-5, atol=1e-8)
         archive = result.export(tmp_path / "inplace_augmentation.n4a")
+        _assert_historical_transfer(
+            "test_real_inplace_augmentation_selects_trains_and_replays_without_mutation[legacy]", rows[0], archive,
+        )
 
     def forbidden_fit(*args, **kwargs):
         raise AssertionError("archive replay must not select or fit a branch again")
@@ -675,7 +758,7 @@ def test_real_inplace_augmentation_selects_trains_and_replays_without_mutation(t
     monkeypatch.setattr(TransferPreprocessingSelector, "fit", forbidden_fit)
     monkeypatch.setattr(StandardScaler, "fit", forbidden_fit)
     heldout = raw_test.copy()
-    actual = np.asarray((_legacy_oracle.predict if engine=="legacy" else nirs4all.predict)(archive, heldout, engine=engine, verbose=0).y_pred).ravel()
+    actual = np.asarray(nirs4all.predict(archive, heldout, engine="dag-ml", verbose=0).y_pred).ravel()
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-8)
     np.testing.assert_array_equal(heldout, raw_test)
 
@@ -712,18 +795,14 @@ Ridge.fit=forbidden
 TransferPreprocessingSelector.fit=forbidden
 WorkspaceStore.__init__=forbidden
 inputs=np.load(sys.argv[2]);raw=inputs['x'];before=raw.copy()
-if sys.argv[4]=='legacy':
-    from nirs4all.pipeline.bundle.loader import BundleLoader
-    actual=np.asarray(BundleLoader(sys.argv[1]).predict(raw)).ravel()
-else:
-    actual=np.asarray(nirs4all.predict(sys.argv[1],raw,engine=sys.argv[4],verbose=0).y_pred).ravel()
+actual=np.asarray(nirs4all.predict(sys.argv[1],raw,engine="dag-ml",verbose=0).y_pred).ravel()
 np.testing.assert_allclose(actual,inputs['expected'],rtol=1e-5,atol=1e-8)
 np.testing.assert_array_equal(raw,before)
 assert not accesses
 print('COLD_REPLAY_PASS',nirs4all.__file__)
 """
     result = subprocess.run(
-        [sys.executable, "-c", child, str(archive), str(inputs), str(tmp_path / "workspace"), engine],
+        [sys.executable, "-c", child, str(archive), str(inputs), str(tmp_path / "workspace")],
         cwd=tmp_path, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
