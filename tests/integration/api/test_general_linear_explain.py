@@ -69,3 +69,23 @@ def test_linear_explainer_refuses_a_nonlinear_chain(tmp_path):
     model, X = _chain(tmp_path, [StandardNormalVariate()])
     with pytest.raises(ValueError, match="linear in its raw inputs"):
         _explain(model, X, "linear", tmp_path)
+
+
+def test_chain_locator_names_the_same_fitted_model_as_the_selection(tmp_path):
+    """The chain ID and workspace path are enough to predict, explain and retrain."""
+    model, X = _chain(tmp_path, [StandardScaler()])
+    locator = {"chain_id": model["chain_id"], "workspace_path": str(tmp_path)}
+    with pytest.raises(ValueError, match="trust_host_state=True"):
+        nirs4all.predict(locator, X[:8])
+    for call in (nirs4all.explain, nirs4all.retrain):
+        with pytest.raises(ValueError, match="trust_host_state=True"):
+            call(locator, X[:8])
+    selected, located = (nirs4all.predict(source, X[:8], trust_host_state=True) for source in (model, locator))
+    np.testing.assert_array_equal(located.y_pred, selected.y_pred)
+    np.testing.assert_array_equal(_explain(locator, X, "linear", tmp_path).values, _explain(model, X, "linear", tmp_path).values)
+    fits = [
+        nirs4all.retrain(source, (X, X[:, 2]), mode="transfer", trust_host_state=True, save_artifacts=False, save_charts=False, verbose=0)
+        for source in (model, locator)
+    ]
+    rows = [fit.predictions.filter_predictions(load_arrays=True)[0]["y_pred"] for fit in fits]
+    np.testing.assert_array_equal(rows[1], rows[0])

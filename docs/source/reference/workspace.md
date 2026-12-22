@@ -118,21 +118,24 @@ Supply it only for projects from a trusted source because loading Python
 state can execute code. Replay verifies the archive and measured runtime
 before loading state. It uses the saved fit.
 
-Supported Python components include measured scikit-learn models and
-transforms. A concrete scikit-learn `TransformedTargetRegressor` can wrap
-a measured regressor and an explicit, invertible measured transformer.
-Function callbacks, unmeasured child classes, replacing measured
-components through controls, and wrapper-local tuning are refused. The
-tested late-fusion cases use Ridge and StandardScaler, with one or two
-targets and differing source availability.
+Any pipeline that trains on this host can keep its fitted model, including
+your own transforms, filters, estimators and Torch modules. Core records the
+files that define the Python components and refuses the replay when one of
+them has changed:
 
-The measured Torch profile admits concrete SDK Torch estimators on CPU.
-Use exactly one importable dotted factory or a declared template, with
-inert configuration and the supported training controls. Named Torch
-also requires its named input declaration. The inventory includes the
-Torch runtime, SDK adapters and the factory's module source when a
-factory is used. It checks declared installation files. Publisher trust
-and the rest of the Python environment remain the caller's responsibility.
+- scikit-learn, Methods and the SDK are measured for every run;
+- supported optional packages, such as LightGBM, XGBoost, Torch on CPU and
+  the SDK factories, are measured by wheel and native library;
+- every other component is measured by the source file of the module that
+  defines it, or by the version metadata of its wheel.
+
+A class defined in a notebook has no source file. The run keeps the model and
+lists the module under `python_unmeasured_modules` in its provenance. The
+class must exist in the process that reopens the model. Publisher trust and
+the rest of the Python environment remain the caller's responsibility.
+
+A pipeline without a single replayable REFIT keeps its scores and predictions.
+The run then warns that the workspace has no fitted model for it.
 
 ### Retain inputs for inspection and replay
 

@@ -267,7 +267,7 @@ def predict(
 
     selection = None
     if isinstance(model, dict):
-        from nirs4all.pipeline.dagml.host_workspace import workspace_selection
+        from nirs4all.pipeline.dagml.host_workspace import chain_locator, workspace_selection
 
         if workspace_selection(model):
             selection = model
@@ -275,6 +275,8 @@ def predict(
             workspace_path = workspace_path or model.get("workspace_path")
             if not chain_id:
                 raise ValueError("Selected prediction has no retained workspace REFIT")
+        elif chain_locator(model):
+            chain_id, workspace_path, model = model["chain_id"], workspace_path or model.get("workspace_path"), None
         elif model.get("chain_id") and (workspace_path is not None or model.get("workspace_path")):
             raise ValueError("Replay requires an intact Core workspace selection and trust_host_state=True after reopening")
     native_chain = chain_id and workspace_path is not None and (Path(workspace_path) / "catalog.sqlite").exists()

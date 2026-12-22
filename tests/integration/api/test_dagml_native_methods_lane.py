@@ -244,27 +244,9 @@ def test_mixed_cold_replay_preserves_feature_edge_precision(spectra, monkeypatch
         transforms = [MinMaxScaler()]
     pipeline = [*transforms, roles.FirstDerivative(), KFold(3), {"model": Ridge()}]
     workspace = tmp_path / "workspace"
-    if narrowing == "custom":
-        # A caller-defined transform can run and be exported by the live host,
-        # but cannot enter the measured native workspace serializer.
-        def forbid_fit(*args, **kwargs):
-            pytest.fail("The unmeasured transform reached model fit")
-
-        with monkeypatch.context() as refusal:
-            refusal.setattr(Ridge, "fit", forbid_fit)
-            with pytest.raises(ValueError, match="native workspace host experiment requires transforms"):
-                run(pipeline, (x, y, {"train": 45}), refusal,
-                    native_lane=True, save_artifacts=True, workspace_path=workspace)
-        from nirs4all_core import open_workspace
-
-        if (workspace / "catalog.sqlite").exists():
-            with open_workspace(workspace) as reopened:
-                assert not reopened.runs()
-
-    options = {} if narrowing == "custom" else {"save_artifacts": True, "workspace_path": workspace}
     result = run(
         pipeline, (x, y, {"train": 45}), monkeypatch,
-        native_lane=True, **options,
+        native_lane=True, save_artifacts=True, workspace_path=workspace,
     )
     assert result.execution_lane == "mixed"
     final = result.best_final
@@ -284,16 +266,14 @@ def forbid_fit(*args, **kwargs):
 
 Ridge.fit = forbid_fit
 workspace, chain_id, archive, probe, tolerance = sys.argv[1:]
-requests = [{"model": archive}]
-if chain_id:
-    requests.append({"chain_id": chain_id, "workspace_path": workspace, "trust_host_state": True})
+requests = [{"model": archive}, {"chain_id": chain_id, "workspace_path": workspace, "trust_host_state": True}]
 with np.load(probe) as data:
     for model in requests:
         prediction = nirs4all.predict(data=data["x"], **model)
         assert prediction.metadata["training_performed"] is False
         assert prediction.metadata["artifact_integrity_verified"] is True
         np.testing.assert_allclose(prediction.flatten(), data["expected"], atol=float(tolerance), rtol=float(tolerance))
-""", str(workspace), "" if narrowing == "custom" else final["chain_id"], str(archive), str(probe), str(TOLERANCE)],
+""", str(workspace), final["chain_id"], str(archive), str(probe), str(TOLERANCE)],
         cwd=Path(__file__).resolve().parents[3],
         check=True,
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,9 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from dag_ml import DagMlRuntimeError
 from nirs4all_core import native_workspace
+from sklearn.ensemble import VotingRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import GridSearchCV, KFold
@@ -22,6 +25,7 @@ from sklearn.preprocessing import Binarizer, StandardScaler
 import nirs4all
 from nirs4all.pipeline.dagml import host_workspace
 from nirs4all.pipeline.dagml.native_workspace_projection import NativeWorkspacePublicationError
+from nirs4all.pipeline.dagml.rt import RtError
 
 
 def _data() -> tuple[np.ndarray, np.ndarray]:
@@ -248,28 +252,79 @@ def test_concurrent_commit_preserves_the_completed_host_fit(tmp_path: Path, monk
     catalog = native_workspace(project, "list")
     assert catalog["revision"] == 1 and not catalog["result"]["runs"]
 
-class _UnmeasuredRidge(Ridge):
-    """Local component absent from the pinned sklearn runtime."""
+class _LocalRidge(Ridge):
+    """A caller's own estimator, defined outside the installed packages."""
 
 
-@pytest.mark.parametrize("pipeline", [
-    [KFold(3), GridSearchCV(Ridge(), {"alpha": [1., 2.]})],
-    [KFold(3), {"y_processing": Ridge()}, Ridge()],
-    [KFold(3), {"y_processing": Binarizer()}, Ridge()],
-    [KFold(3), {"y_processing": make_pipeline(StandardScaler())}, Ridge()],
-    *[
-        [KFold(3), {"branch": [[{"model": member}], [{"model": Ridge()}]]},
-         {"merge": {"predictions": [{"branch": 0}, {"branch": 1}]}}, {"model": Ridge()}]
-        for member in (GridSearchCV(Ridge(), {"alpha": [1., 2.]}), _UnmeasuredRidge())
-    ],
-    [KFold(3), KFold(2), Ridge()],
+@pytest.mark.parametrize(("pipeline", "message"), [
+    ([KFold(3), {"y_processing": Ridge()}, Ridge()], "fit_transform"),
+    ([KFold(3), {"y_processing": Binarizer()}, Ridge()], "inverse_transform"),
+    ([KFold(3), KFold(2), Ridge()], "cannot route KFold"),
 ])
-def test_host_preflight_rejects_unsupported_profiles(tmp_path: Path, pipeline: list[Any]) -> None:
+def test_invalid_pipeline_leaves_the_project_unchanged(tmp_path: Path, pipeline: list[Any], message: str) -> None:
     workspace = tmp_path / "workspace"
     native_workspace(workspace, "create", project_id="trial")
-    with patch.object(Ridge, "fit", side_effect=AssertionError("unexpected fit")), pytest.raises(ValueError, match="native workspace"):
+    with pytest.raises((DagMlRuntimeError, RtError), match=message):
         nirs4all.run(pipeline, _data(), workspace_path=workspace, engine="dag-ml", verbose=0)
     assert native_workspace(workspace, "list")["revision"] == 0
+
+
+@pytest.mark.parametrize(("model", "oracle", "providers"), [
+    (GridSearchCV(Ridge(), {"alpha": [1., 2.]}), GridSearchCV(Ridge(), {"alpha": [1., 2.]}), set()),
+    (_LocalRidge(alpha=2.), Ridge(alpha=2.), {f"python-module:{__name__}"}),
+    (VotingRegressor([("a", _LocalRidge()), ("b", Ridge(alpha=3.))]), VotingRegressor([("a", Ridge()), ("b", Ridge(alpha=3.))]),
+     {f"python-module:{__name__}"}),
+])
+def test_caller_model_is_retained_and_replayed_with_trust(tmp_path: Path, model: Any, oracle: Any, providers: set[str]) -> None:
+    """A default run keeps any trained model, with the files that define its classes."""
+    project = tmp_path / "project"
+    x, y = _data()
+    with nirs4all.run([StandardScaler(), KFold(3), model], (x, y, {"train": 24}), workspace_path=project, verbose=0) as result:
+        metadata, = result.per_dataset.values()
+    expected = make_pipeline(StandardScaler(), oracle).fit(x[:24], y[:24]).predict(x[24:])
+    record = native_workspace(project, "read_record", read_only=True, profile="nirs4all.python.run.v1", record_id=metadata["run_id"])
+    provenance = json.loads(record["result"]["payload_json"])["provenance"]
+    assert set(provenance.get("python_providers", [])) == providers
+    assert "python_unmeasured_modules" not in provenance
+    with patch.object(Ridge, "fit", side_effect=AssertionError("repeated fit")):
+        with pytest.raises(ValueError, match="trust_host_state=True"):
+            nirs4all.predict(data=x[24:], chain_id=metadata["run_id"], workspace_path=project)
+        replay = nirs4all.predict(data=x[24:], chain_id=metadata["run_id"], workspace_path=project, trust_host_state=True)
+    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=2e-6, atol=2e-6)
+
+
+def test_changed_caller_source_is_refused_before_loading(tmp_path: Path) -> None:
+    """Editing the module that defines a stored model invalidates its replay."""
+    script = tmp_path / "train.py"
+    module = tmp_path / "lab_models.py"
+    module.write_text("from sklearn.linear_model import Ridge\n\nclass LabRidge(Ridge):\n    pass\n")
+    script.write_text("""
+import sys
+import numpy as np
+from sklearn.model_selection import KFold
+import nirs4all
+
+x = np.random.default_rng(42).normal(size=(30, 5)).astype("float32")
+if sys.argv[1] == "train":
+    from lab_models import LabRidge
+    result = nirs4all.run([KFold(3), LabRidge()], (x, x[:, 0], {"train": 24}), workspace_path="project", verbose=0)
+    metadata, = result.per_dataset.values()
+    open("run_id", "w").write(metadata["run_id"])
+else:
+    prediction = nirs4all.predict(data=x[24:], chain_id=open("run_id").read(), workspace_path="project", trust_host_state=True)
+    assert np.isfinite(prediction.y_pred).all()
+""")
+
+    def execute(mode: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-B", str(script), mode], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+
+    for mode in ("train", "predict"):
+        done = execute(mode)
+        assert done.returncode == 0, done.stderr
+    module.write_text(module.read_text().replace("pass", "alpha_scale = 2"))
+    changed = execute("predict")
+    assert changed.returncode != 0
+    assert "refusal" in changed.stderr and "lab_models" not in changed.stderr.splitlines()[-1]
 
 
 @pytest.mark.parametrize("classes", [2, 3])

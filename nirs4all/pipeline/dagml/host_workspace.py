@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import warnings
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
@@ -746,6 +747,33 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
     }
 
 
+def host_providers(steps: Any, *, n_sources: int = 1, checked: Iterable[str] = ()) -> tuple[set[str], set[str]]:
+    """Name what Core must measure for one recipe, and the modules it cannot measure.
+
+    Components outside the closed profiles are the caller's own code or another
+    build of an optional package. Their source files and wheels identify them.
+    """
+    from .host_dependencies import caller_providers
+
+    def measurable(names: set[str]) -> bool:
+        try:
+            installation(names)
+        except ValueError:
+            return False
+        return True
+
+    profiles: set[str] = set()
+    try:
+        profiles = check_host_pipeline(steps, n_sources=n_sources)
+        if profiles <= set(checked) or measurable(profiles):
+            return profiles, set()
+    except ValueError:
+        pass
+    known = {name for name in profiles if measurable({name})}
+    providers, unmeasured = caller_providers(steps, profiles - known)
+    return providers | known, unmeasured
+
+
 def measure_host_installation(path: Path, identity: dict[str, Any], providers: set[str]) -> None:
     """Pin installed controllers before any estimator is fitted."""
     from nirs4all_core import native_workspace
@@ -1000,7 +1028,12 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             ranked = len(result._dagml_ranked_variants) > 1
             named = bool(result._dagml_source_training_captures) or result._dagml_initial_full_refit_package is not None
             archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", independent_outputs=named, retain=retained.append)
-            if archive is None or len(retained) != 1:
+            if archive is None:
+                warnings.warn("The workspace keeps the scores and predictions of this run, but not its fitted model: "
+                              "this pipeline has no single replayable REFIT.", UserWarning, stacklevel=2)
+                publish_report(path, measured, result, header, inputs=inputs)
+                return
+            if len(retained) != 1:
                 raise ValueError("Workspace publication requires a replayable terminal REFIT")
             with archive.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -1026,6 +1059,8 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             providers = measured["python_providers"]
             if providers:
                 header["provenance"]["python_providers"] = providers
+            if measured.get("python_unmeasured_modules"):
+                header["provenance"]["python_unmeasured_modules"] = measured["python_unmeasured_modules"]
             fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
             if inputs is not None:
                 attach_inputs(fields, root, inputs)
@@ -1105,6 +1140,11 @@ def workspace_selection(source: Any) -> bool:
             or not source.get("chain_id") or (not named and source["chain_id"] != locator.get("run_id"))):
         raise ValueError("Selected prediction has no retained workspace REFIT")
     return True
+
+
+def chain_locator(source: Any) -> bool:
+    """Identify a mapping that only names a chain, as the keyword form does."""
+    return isinstance(source, dict) and "chain_id" in source and set(source) <= {"chain_id", "workspace_path"}
 
 
 @contextmanager

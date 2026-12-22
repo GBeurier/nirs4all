@@ -204,6 +204,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Workspaces and upgrades
 
+- A default run keeps the fitted model of any pipeline that trains,
+  including your own transforms, filters, estimators and Torch modules.
+  The workspace records the source file or wheel version that defines each
+  component and refuses the replay when it has changed.
+- Reopening a Python model from a workspace executes stored Python state.
+  `predict`, `explain` and `retrain` therefore require
+  `trust_host_state=True` for a project that you or someone you trust
+  wrote. A result that is still open does not need it, nor does a file
+  written with `result.export("model.n4a")`.
+- `predict`, `explain` and `retrain` accept
+  `{"chain_id": ..., "workspace_path": ...}` for a retained model.
+- A cross-validation fold row is refused as a prediction source. SDK 1.10.0
+  silently answered with the final model. Select the `final` row instead.
 - Use `nirs4all workspace inspect` to identify a native project and
   `nirs4all workspace copy-v5` for an offline comparison copy of a closed
   SQLite and Parquet store. Retain the original for rollback. The SDK

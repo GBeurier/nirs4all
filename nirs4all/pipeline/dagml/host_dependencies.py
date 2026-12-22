@@ -6,11 +6,13 @@ import sys
 from ctypes import CDLL
 from importlib import import_module
 from importlib.machinery import EXTENSION_SUFFIXES, ModuleSpec, PathFinder
-from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import PackageNotFoundError, distribution, packages_distributions
 from importlib.util import find_spec
 from pathlib import Path
 from types import FunctionType, ModuleType
 from typing import TYPE_CHECKING, Any
+
+import cloudpickle
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -31,6 +33,10 @@ _LIBRARIES = {
 }
 _TRANSFORMS = "nirs4all.operators.transforms."
 _TORCH_FACTORY = "torch-factory:"
+_PYTHON_MODULE = "python-module:"
+_PYTHON_PACKAGE = "python-package:"
+# Every host REFIT already measures these packages.
+_BASELINE_PACKAGES = frozenset({"builtins", "copyreg", "dag_ml", "joblib", "n4m", "numpy", "scipy", "sklearn"})
 _FRAMEWORK_FACTORIES = {
     f"nirs4all.operators.models.{framework}.nicon.{factory}": framework
     for framework in ("jax", "tensorflow")
@@ -238,6 +244,93 @@ def torch_factory_provider(factory_path: str) -> str:
     return _TORCH_FACTORY + module
 
 
+class _ComponentModules(cloudpickle.Pickler):
+    """Collect the modules that define the classes and functions of a value."""
+
+    def __init__(self) -> None:
+        self.modules: set[str] = set()
+        super().__init__(self)
+
+    def write(self, data: Any) -> int:
+        return memoryview(data).nbytes
+
+    def reducer_override(self, value: Any) -> Any:
+        if isinstance(value, (type, FunctionType)) and isinstance(value.__module__, str):
+            self.modules.add(value.__module__)
+            # An SDK model factory declares the framework that it builds with.
+            framework = vars(value).get("framework")
+            if isinstance(framework, str):
+                self.modules.add({"pytorch": "torch"}.get(framework, framework))
+        return super().reducer_override(value)
+
+
+def _declared_modules(value: Any) -> set[str]:
+    """Return the modules of components declared by dotted name."""
+    if isinstance(value, dict):
+        names = {value[key].rpartition(".")[0] for key in ("class", "function") if isinstance(value.get(key), str)}
+        return (names - {""}).union(*map(_declared_modules, value.values()))
+    if isinstance(value, (list, tuple)):
+        return set().union(*map(_declared_modules, value))
+    return set()
+
+
+def caller_providers(steps: Any, packages: Iterable[str] = ()) -> tuple[set[str], set[str]]:
+    """Name the measurable files behind a caller's own components.
+
+    ``packages`` adds packages that the components need but do not name.
+    Returns the providers and the modules without a file, such as a notebook.
+    """
+    collector = _ComponentModules()
+    collector.modules.update(packages)
+    providers: set[str] = set()
+    unmeasured: set[str] = set()
+    try:
+        collector.dump(steps)
+    except Exception as exc:  # noqa: BLE001 -- a component may raise anything from its own reducer
+        unmeasured.add(f"component without a serialized form ({type(exc).__name__})")
+    owners = packages_distributions()
+    for module in collector.modules | _declared_modules(steps):
+        package = module.partition(".")[0]
+        if package in _BASELINE_PACKAGES or package in sys.stdlib_module_names and module != "__main__":
+            continue
+        try:
+            source = _caller_module_origin(module)
+        except ValueError:
+            unmeasured.add(module)
+            continue
+        # A wheel version covers its whole package. Local and editable code is
+        # measured by source file because its version does not follow edits.
+        name = next((name for name in owners.get(package, ()) if _wheel_owns(name, package, source)), None)
+        providers.add(_PYTHON_MODULE + module if name is None else _PYTHON_PACKAGE + name)
+    return providers, unmeasured
+
+
+def _wheel_owns(name: str, package: str, source: Path) -> bool:
+    dist = distribution(name)
+    return _wheel_metadata(dist) is not None and source.is_relative_to(Path(str(dist.locate_file(package))).resolve())
+
+
+def _wheel_metadata(dist: Distribution) -> Any:
+    return next((file for file in dist.files or () if file.name == "METADATA" and file.parent.name.endswith(".dist-info")), None)
+
+
+def _caller_module_origin(module: str) -> Path:
+    if module == "__main__":
+        return _installed_path(Path(getattr(sys.modules[module], "__file__", None) or "").absolute(), module)
+    return _matched_module_origin(module)
+
+
+def _package_metadata(name: str) -> str:
+    try:
+        dist = distribution(name)
+    except PackageNotFoundError as exc:
+        raise ValueError(f"Missing installed package: {name}") from exc
+    metadata = _wheel_metadata(dist)
+    if metadata is None:
+        raise ValueError(f"Missing installed package metadata for {name}")
+    return str(_installed_path(dist.locate_file(metadata), name))
+
+
 def framework_factory_provider(model: Any) -> tuple[str, str] | None:
     """Admit only the installed SDK Decon factory functions."""
     if not isinstance(model, FunctionType):
@@ -409,6 +502,10 @@ def provider_files(names: Iterable[str]) -> dict[str, str]:
             if source.suffix != ".py":
                 raise ValueError("Measured Torch factory requires an installed Python source file")
             files[name] = str(source)
+        elif name.startswith(_PYTHON_MODULE):
+            files[name] = str(_caller_module_origin(name.removeprefix(_PYTHON_MODULE)))
+        elif name.startswith(_PYTHON_PACKAGE):
+            files[name] = _package_metadata(name.removeprefix(_PYTHON_PACKAGE))
         else:
             raise ValueError(f"Unsupported booster provider: {name!r}")
     return files

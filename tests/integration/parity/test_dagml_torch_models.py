@@ -11,9 +11,6 @@ from sklearn.model_selection import KFold
 pytest.importorskip("dag_ml")
 torch = pytest.importorskip("torch")
 
-# Raw Torch declarations and host Optuna use live fits and explicit archive
-# export here. The attested workspace route is exercised separately below.
-
 
 @pytest.mark.torch
 @pytest.mark.parity
@@ -79,7 +76,7 @@ def test_builtin_customizable_decon_run_export_replay(tmp_path, monkeypatch, mec
         {"model": customizable_decon, "model_params": {"output_units": 2}, "train_params": {"epochs": 1, "batch_size": 4}},
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify captured refit identity
@@ -128,7 +125,7 @@ def test_builtin_customizable_decon_multiclass_logits_replay(tmp_path, monkeypat
         },
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - captured refit model
@@ -161,7 +158,7 @@ def test_raw_torch_module_keeps_flat_input_and_multiple_regression_outputs(tmp_p
     model = torch.nn.Linear(16, 2)
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=1), {"model": model, "train_params": {"epochs": 1, "batch_size": 4}}]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
     assert result.execution_engine == "dag-ml"
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify captured refit identity
     assert fitted.input_layout_ == "flat"
@@ -175,7 +172,7 @@ def test_raw_torch_module_keeps_flat_input_and_multiple_regression_outputs(tmp_p
 
 @pytest.mark.torch
 @pytest.mark.parity
-def test_raw_torch_conv_module_receives_channel_axis() -> None:
+def test_raw_torch_conv_module_receives_channel_axis(tmp_path) -> None:
     """A caller-supplied CNN retains the channel layout it used in legacy."""
     import nirs4all
 
@@ -190,12 +187,16 @@ def test_raw_torch_conv_module_receives_channel_axis() -> None:
     )
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=1), {"model": model, "train_params": {"epochs": 1, "batch_size": 4}}]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / "ws", save_charts=False)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify captured refit identity
     assert fitted.input_layout_ == "channels_first"
     assert fitted.model_._nirs4all_input_shape == (1, 24)
-    assert np.asarray(fitted.predict(x[:3])).shape == (3, 1)
+    expected = np.asarray(fitted.predict(x[:3]))
+    assert expected.shape == (3, 1)
+    metadata, = result.per_dataset.values()
     result.close()
+    replay = nirs4all.predict(data=x[:3], chain_id=metadata["run_id"], workspace_path=tmp_path / "ws", trust_host_state=True)
+    np.testing.assert_array_equal(np.ravel(replay.y_pred), np.ravel(expected))
 
 
 @pytest.mark.torch
@@ -222,7 +223,7 @@ def test_builtin_factory_deterministic_finetune_replay(tmp_path) -> None:
         },
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
     assert result.num_predictions >= 4  # both candidate architectures emit fold scores
@@ -263,7 +264,7 @@ def test_builtin_factory_host_optuna_finetune_replay(tmp_path, approach) -> None
         },
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - selected refit candidate
     assert fitted.factory_params["filters1"] in {4, 8}
@@ -300,7 +301,7 @@ def test_host_optuna_sampled_training_control_is_trial_scoped() -> None:
         },
     ]
 
-    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, save_charts=False)
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
     assert np.isfinite(result.cv_best_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - selected refit candidate
     assert fitted.factory_params["filters1"] == 4
@@ -363,3 +364,36 @@ def test_measured_torch_factory_preserves_identity_on_trusted_workspace_replay(t
     assert list(restored.sample_ids) == sample_ids
     np.testing.assert_array_equal(np.asarray(restored.y_pred).reshape(expected.shape), expected)
     assert native_workspace(project, "list", read_only=True) == catalog
+
+
+@pytest.mark.torch
+@pytest.mark.parity
+def test_other_torch_build_keeps_its_fitted_model(tmp_path, monkeypatch) -> None:
+    """A Torch wheel without a closed CPU profile is measured by its version."""
+    import json
+
+    from nirs4all_core import native_workspace
+
+    import nirs4all
+    from nirs4all.operators.models.pytorch.nicon import customizable_decon
+    from nirs4all.pipeline.dagml import host_dependencies
+
+    def accelerator_build():
+        raise ValueError("Measured Torch requires a CPU runtime")
+
+    monkeypatch.setattr(host_dependencies, "_torch_provider_files", accelerator_build)
+    rng = np.random.default_rng(3)
+    x, y = rng.uniform(0, 1, (12, 64)).astype(np.float32), rng.uniform(0, 1, 12).astype(np.float32)
+    project = tmp_path / "project"
+    with nirs4all.run(
+        [KFold(2), {"model": customizable_decon, "train_params": {"epochs": 1, "batch_size": 4}}], (x, y),
+        workspace_path=project, save_charts=False, verbose=0,
+    ) as result:
+        metadata, = result.per_dataset.values()
+        expected = np.asarray(result._dagml_refit_artifacts[0]["estimator"].predict(x[:3]))  # noqa: SLF001 - fitted model of this run
+    record = native_workspace(project, "read_record", read_only=True, profile="nirs4all.python.run.v1", record_id=metadata["run_id"])
+    providers = json.loads(record["result"]["payload_json"])["provenance"]["python_providers"]
+    assert "python-package:torch" in providers
+    assert "python-module:nirs4all.operators.models.pytorch.nicon" in providers
+    replay = nirs4all.predict(data=x[:3], chain_id=metadata["run_id"], workspace_path=project, trust_host_state=True)
+    np.testing.assert_array_equal(np.ravel(replay.y_pred), np.ravel(expected))

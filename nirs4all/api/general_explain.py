@@ -117,13 +117,14 @@ def _raw_tree_estimator(captured: Any, target_inverse: Any) -> Any:
 
 
 def _load_captured_source(model: Any, session: Any, workspace_path: Any = None, *, trust_host_state: bool = False) -> dict[str, Any]:
-    from nirs4all.pipeline.dagml.host_workspace import open_host_refit, workspace_selection
+    from nirs4all.pipeline.dagml.host_workspace import chain_locator, open_host_refit, workspace_selection
 
-    if workspace_selection(model):
+    locator = chain_locator(model)
+    if locator or workspace_selection(model):
         root = workspace_path or model.get("workspace_path") or getattr(session, "workspace_path", None)
         if not root:
             raise ValueError("Explaining a workspace selection requires a workspace path")
-        with open_host_refit(Path(root), model["chain_id"], selection=model, trust_host_state=trust_host_state) as loaded:
+        with open_host_refit(Path(root), model["chain_id"], selection=None if locator else model, trust_host_state=trust_host_state) as loaded:
             return loaded
     if trust_host_state is not False:
         raise ValueError("trust_host_state requires a Python workspace selection")

@@ -1225,18 +1225,22 @@ def _dispatch_run(
         if configurations.expansion_count == 1 and resolved_config_name is None:
             config_name = configurations.names[0]
     if native_workspace is not None:
-        from .host_workspace import check_host_pipeline, measure_host_installation
+        from .host_workspace import host_providers, measure_host_installation
 
         # Inspect the concrete components from the same draw the DAG executes.
         # Re-expanding an unseeded template here could admit a different model.
         providers: set[str] = set()
+        unmeasured: set[str] = set()
         for resolved_steps in _expand_operator_generators(configurations or list(pipeline)):
             independent = _detect_by_source_auto_models(resolved_steps, spectro.features_sources()) is not None
             if refit_top_k > 1 and not independent:
                 providers.add("sdk-ranked-refits")
             # The terminal source merge declares separate named outputs. Each
             # branch model and preprocessing still needs runtime measurement.
-            providers.update(check_host_pipeline(resolved_steps[:-1] if independent else resolved_steps, n_sources=spectro.features_sources()))
+            known, missing = host_providers(resolved_steps[:-1] if independent else resolved_steps, n_sources=spectro.features_sources(), checked=providers)
+            providers.update(known)
+            unmeasured.update(missing)
+        native_workspace[1]["python_unmeasured_modules"] = sorted(unmeasured)
         measure_host_installation(*native_workspace, providers)
     expanded_pipeline = pipeline
     observer = execution_progress()
