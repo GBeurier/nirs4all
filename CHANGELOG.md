@@ -438,6 +438,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one example with three scans per sample, the RMSE changes from 1.796 to
   1.770. The ranking uses the same score, so the order of the models can
   change.
+- **Recheck stacks of classifiers that keep the best models of a branch without
+  a `metric`.** This concerns `{"branch": 0, "select": "best"}` and
+  `{"top_k": 2}` in `{"merge": {"predictions": [...]}}`. SDK 1.10.0 ranked the
+  models by the RMSE of the class numbers. It could keep a model that always
+  gives the same class, and with three classes the choice depended on their
+  order. The models are now ranked by balanced accuracy, the default for
+  classification. In one example the balanced accuracy on 60 test samples was
+  0.500 and is now 0.689. `"metric": "rmse"` gives the old choice.
+  `"metric": "balanced_accuracy"` was refused and is now accepted.
 
 ### Recipes that now run
 

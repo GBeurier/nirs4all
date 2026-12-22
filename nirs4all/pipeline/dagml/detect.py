@@ -1956,9 +1956,13 @@ def _detect_all_branches_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]]
 
 
 def _detect_proba_mean_stacking_branch(
-    pipeline: list[Any],
+    pipeline: list[Any], *, is_classification: bool = False,
 ) -> tuple[list[list[Any]], Any, list[dict[str, Any]]] | None:
-    """Recognize per-branch prediction selection or aggregation before a meta-model."""
+    """Recognize per-branch prediction selection or aggregation before a meta-model.
+
+    Without a ``metric``, classifiers are ranked by balanced accuracy and
+    regressors by RMSE.
+    """
     branch_steps = _merge_branch_steps(pipeline)
     merge_steps = [step for step in pipeline if isinstance(step, dict) and "merge" in step]
     model_steps = [step for step in pipeline if isinstance(step, dict) and "model" in step]
@@ -1999,10 +2003,11 @@ def _detect_proba_mean_stacking_branch(
         valid_explicit = isinstance(select, list) and bool(select) and all(isinstance(name, str) and name for name in select)
         if select not in ("all", "best") and not valid_top_k and not valid_explicit:
             return None
-        metric = config.get("metric") or "rmse"
+        # The RMSE of class numbers depends on the order of the classes.
+        metric = config.get("metric") or ("balanced_accuracy" if is_classification and not config.get("weight_metric") else "rmse")
         if not isinstance(metric, str) or not metric.strip():
             return None
-        if select != "all" and metric not in {"rmse", "mse", "mae", "r2", "accuracy", "f1", "auc", "log_loss"}:
+        if select != "all" and metric not in {"rmse", "mse", "mae", "r2", "accuracy", "balanced_accuracy", "f1", "auc", "log_loss"}:
             return None
         use_proba = config.get("proba", aggregate == "proba_mean")
         if not isinstance(use_proba, bool) or (aggregate == "proba_mean" and not use_proba) or config.get("sources", "all") != "all":

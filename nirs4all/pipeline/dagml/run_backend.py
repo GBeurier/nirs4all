@@ -1487,7 +1487,7 @@ def _dispatch_run(
                 "place feature steps, `y_processing` and base models before it, with a base model last, "
                 f"and name existing models in `source_models` (here: {', '.join(names[:-1])})"
             )
-    detected_proba_stacking = _detect_proba_mean_stacking_branch(list(pipeline))
+    detected_proba_stacking = _detect_proba_mean_stacking_branch(list(pipeline), is_classification=is_classification)
     detected_named_metamodel_stack = _detect_named_metamodel_feature_stack(list(pipeline))
     detected_by_source = _detect_by_source_branch(list(pipeline), spectro.features_sources())
     detected_by_source_auto = _detect_by_source_auto_models(list(pipeline), spectro.features_sources())

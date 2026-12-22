@@ -183,6 +183,9 @@ pipeline = [
 ]
 ```
 
+Without a `metric`, `select` ranks regressors by RMSE and classifiers by
+balanced accuracy.
+
 ### Pattern 3: Minimum Coverage
 
 Stop the run when the outer folds validate less than 80% of the training rows:
