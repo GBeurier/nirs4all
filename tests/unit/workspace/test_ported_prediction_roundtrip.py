@@ -202,3 +202,31 @@ def test_training_on_every_row_keeps_one_final_prediction_after_reopening(tmp_pa
     np.testing.assert_array_equal(np.sort(stored["sample_indices"]), np.arange(6))
     np.testing.assert_allclose(np.ravel(stored["y_pred"]), x[stored["sample_indices"]].ravel(), rtol=0, atol=1e-6)
     np.testing.assert_array_equal(stored["y_pred"], final["y_pred"])
+
+
+def test_deleting_one_run_keeps_an_identical_sibling_usable(tmp_path: Path) -> None:
+    """Two runs of one recipe store the same bytes; deleting one keeps the other."""
+    x = _spectra()
+    y, splitter, estimator, groups = _problem("regression")
+    project = tmp_path / "project"
+    chains, live = [], []
+    for name in ("first", "second"):
+        with nirs4all.run(
+            [splitter, clone(estimator)], _dataset("regression", y, groups), name=name, engine="dag-ml",
+            workspace_path=project, save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            chains.append(result.best["chain_id"])
+            live.append({row["id"]: row for row in result.predictions.filter_predictions(load_arrays=True)})
+    with WorkspaceStore(project) as store:
+        deleted = store.get_chain(chains[0])["run_id"]
+        store.delete_run(deleted)
+    with Predictions.from_workspace(project) as reopened:
+        restored = {row["id"]: row for row in reopened.filter_predictions(load_arrays=True)}
+    assert restored.keys() == live[1].keys()
+    for prediction_id, row in restored.items():
+        _assert_same_arrays(row, live[1][prediction_id])
+    replay = nirs4all.predict(chain_id=chains[1], data=x[N_TRAIN:], workspace_path=project, trust_host_state=True, verbose=0)
+    expected = clone(estimator).fit(x[:N_TRAIN], y[:N_TRAIN]).predict(x[N_TRAIN:])
+    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=1e-6)
+    with pytest.raises((KeyError, ValueError, RuntimeError)):
+        nirs4all.predict(chain_id=chains[0], data=x[N_TRAIN:], workspace_path=project, trust_host_state=True, verbose=0)
