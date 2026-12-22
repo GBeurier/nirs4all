@@ -15,8 +15,9 @@ import nirs4all
 from nirs4all.data import MergeReport, Predictions, SpectroDataset
 from nirs4all.pipeline.storage import WorkspaceStore
 
-X = np.random.default_rng(4).normal(size=(30, 4))
-Y = X[:, 0] + X[:, 1] ** 2
+# A dataset holds spectra in single precision, so scikit-learn fits the same numbers.
+X = np.random.default_rng(4).normal(size=(30, 4)).astype(np.float32)
+Y = X[:, 0].astype(float) + X[:, 1].astype(float) ** 2
 TRAIN, TEST = np.arange(21), np.arange(21, 30)
 NAMES = np.array([f"s{i // 3}" for i in range(30)])
 FOLDS = 3
@@ -75,6 +76,25 @@ def test_a_percent_sign_in_a_filter_is_a_pattern(workspace):
         assert set(store.query_predictions(model_class="%Ridge")["dataset_name"]) == {"wheat"}
         assert store.query_chain_summaries(model_class="%linear_model%").height == 3
         assert store.query_predictions(model_class="Ridge").is_empty()
+
+
+def test_a_percent_sign_in_the_name_of_a_run_a_pipeline_or_a_removal_is_a_character(workspace):
+    """These calls take one exact name, as in SDK 1.10.0. A removal with a pattern would take other datasets too."""
+    with WorkspaceStore(workspace) as store:
+        assert store.list_runs(dataset="w%").is_empty()
+        assert store.list_runs(status="comp%").is_empty()
+        assert store.list_runs(project_id="harv%").is_empty()
+        assert store.list_pipelines(dataset_name="w%").is_empty()
+        rows = store.query_predictions().height
+        assert store.delete_dataset_predictions("%") == 0
+        assert store.query_predictions().height == rows
+
+
+def test_an_empty_list_in_a_chain_query_is_no_filter(workspace):
+    with WorkspaceStore.open_readonly(workspace) as store:
+        for name in ("run_id", "pipeline_id", "chain_id", "dataset_name", "model_class"):
+            assert store.query_chain_summaries(**{name: []}).height == 3
+            assert store.count_chain_summaries(**{name: []}) == 3
 
 
 def test_projects_are_the_labels_of_the_runs(workspace):

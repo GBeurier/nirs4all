@@ -241,7 +241,8 @@ class WorkspaceStore:
         """List the predictions of one or every dataset: those of its runs, and those saved without a run."""
         from nirs4all.api._native_prediction import standalone_records
 
-        rows = [row["prediction_id"] for _, _, chain in self._chains(dataset_name=dataset_name) for row in chain["predictions"]]
+        rows = [row["prediction_id"] for _, run, chain in self._chains() if dataset_name in (None, run["dataset"]["name"])
+                for row in chain["predictions"]]
         return rows + [record["prediction_id"] for record in standalone_records(self, dataset_name)]
 
     def delete_dataset_predictions(self, dataset_name: str) -> int:
@@ -445,20 +446,20 @@ class WorkspaceStore:
         self, status: str | None = None, dataset: str | None = None, project_id: str | None = None,
         limit: int | None = 100, offset: int = 0,
     ) -> pl.DataFrame:
-        """List published SDK runs in reverse chronological order."""
+        """List published SDK runs in reverse chronological order. The filters are exact values, not patterns."""
         rows = []
         for group in self._groups().values():
-            if (not _matches(group["status"], status) or not _matches(group.get("project_id"), project_id)
+            if (status not in (None, group["status"]) or project_id not in (None, group.get("project_id"))
                     or (dataset is not None and not any(d.get("name") == dataset for d in group["datasets"]))):
                 continue
             rows.append({**group, **{key: _json(group[key]) for key in ("config", "datasets", "summary")}})
         for entry, run in self._runs().values():
             if run.get("parent_run_id"):
                 continue
-            if not _matches(run["dataset"]["name"], dataset) or not _matches(run.get("project"), project_id):
+            if dataset not in (None, run["dataset"]["name"]) or project_id not in (None, run.get("project")):
                 continue
             row = self._run(entry, run)
-            if _matches(row["status"], status):
+            if status in (None, row["status"]):
                 rows.append({**row, **{key: _json(row[key]) for key in ("config", "datasets", "summary")}})
         return _frame(_page(rows, limit, offset))
 
@@ -592,7 +593,11 @@ class WorkspaceStore:
         self, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None,
         dataset_name: _Filter = None, model_class: _Filter = None, metric: str | None = None, task_type: str | None = None,
     ) -> pl.DataFrame:
-        """Return one descriptive summary per output, without choosing a winner."""
+        """Return one descriptive summary per output, without choosing a winner. An empty list is no filter."""
+        run_id, pipeline_id, chain_id, dataset_name, model_class, metric = (
+            None if isinstance(value, (list, tuple)) and not value else value
+            for value in (run_id, pipeline_id, chain_id, dataset_name, model_class, metric)
+        )
         rows = []
         for entry, run, chain in self._chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
             if not _matches(chain["model_class"], model_class):
@@ -833,9 +838,11 @@ class WorkspaceStore:
         raise ValueError("Pipeline not found")
 
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
-        """List newest SDK configurations first, breaking ties by ascending pipeline ID."""
+        """List newest SDK configurations first, breaking ties by ascending pipeline ID. The filters are exact values."""
         rows = []
-        for entry, run, chain in self._chains(run_id=run_id, dataset_name=dataset_name):
+        for entry, run, chain in self._chains(run_id=run_id):
+            if dataset_name not in (None, run["dataset"]["name"]):
+                continue
             row = self._pipeline(entry, run, chain)
             rows.append({**row, **{key: _json(row[key]) for key in ("original_template", "expanded_config", "generator_choices")}})
         return _frame(rows).sort(["created_at", "pipeline_id"], descending=[True, False]) if rows else pl.DataFrame()
