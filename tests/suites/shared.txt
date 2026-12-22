@@ -555,7 +555,7 @@ tests/integration/pipeline/test_aggregation_integration.py::TestRepetitionAutoAg
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeBasicFunctionality
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeCascadeToAugmented
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeWithCrossValidation
-tests/integration/pipeline/test_groupsplit_integration.py::TestGroupSplitIntegration::test_group_kfold_no_leakage
+tests/integration/pipeline/test_groupsplit_integration.py
 tests/integration/pipeline/test_merge_auto_detect.py
 tests/integration/pipeline/test_merge_strategies.py::TestMergeAutoDetectsBranchType
 tests/integration/pipeline/test_merge_strategies.py::TestSourceMergeUnifiedSyntax
