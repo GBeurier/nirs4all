@@ -574,6 +574,17 @@ SDK 1.10.0 refused these recipes before the first fit.
   model. In SDK 1.10.0 a merged run had the status `running` and no scores.
 - The summary of a run with an `aggregate` column has the test score of the
   aggregated rows in `final_agg_test_score`. It was empty.
+- `delete_prediction` and `remove_bottom` leave the scores of a chain as they
+  are. In SDK 1.10.0 the removal of one validation row could change
+  `cv_val_score`: in one example from 1.569 to 1.513, a mean that counted the
+  removed fold twice and the others three times.
+- A ranking over several metrics is refused: give one metric per call, for
+  example `query_top_chains(metric="balanced_accuracy")`. SDK 1.10.0 sorted the
+  metrics together and placed the worst classifier first.
+- The Inspector confusion matrix counts each sample once for each run. SDK
+  1.10.0 counted a validation row three times and a test row six times.
+- The Inspector bias and variance view uses the test rows when you ask for a
+  test score. SDK 1.10.0 showed the validation result under that name.
 - `WorkspaceStore.replay_chain` requires `trust_host_state=True`. In SDK 1.10.0
   it stopped with an error on every run of `nirs4all.run`.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
