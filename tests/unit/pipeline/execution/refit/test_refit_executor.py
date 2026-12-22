@@ -1206,7 +1206,7 @@ class TestExtractTopConfigs:
 
     def _setup_store_with_pipelines(self, tmp_path, n_pipelines=3):
         """Create a store with completed pipelines for testing."""
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        from tests._legacy_store.workspace_store import WorkspaceStore
 
         store = WorkspaceStore(workspace_path=tmp_path / "workspace")
         run_id = store.begin_run("test", config={}, datasets=[{"name": "ds"}])
@@ -1330,8 +1330,8 @@ class TestExtractTopConfigs:
 
     def test_raises_on_no_completed_pipelines(self, tmp_path):
         """Raises ValueError when no completed pipelines exist."""
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
         from tests._legacy_refit.config_extractor import extract_top_configs
+        from tests._legacy_store.workspace_store import WorkspaceStore
 
         store = WorkspaceStore(workspace_path=tmp_path / "workspace")
         run_id = store.begin_run("test", config={}, datasets=[{"name": "ds"}])

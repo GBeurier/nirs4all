@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -37,10 +37,10 @@ if TYPE_CHECKING:
 
     from nirs4all.pipeline.bundle import BundleLoader
     from nirs4all.pipeline.resolver import ResolvedPrediction
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
     from nirs4all.pipeline.trace import ExecutionTrace, MinimalPipeline
     from tests._legacy_explainer import Explainer
     from tests._legacy_orchestrator import PipelineOrchestrator
+    from tests._legacy_store.workspace_store import WorkspaceStore
 
     class _ExecutionHost(Protocol):
         """Execution resources shared by prediction, explanation and retraining."""

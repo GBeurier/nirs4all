@@ -176,7 +176,7 @@ def test_parallel_supervised_models_match_fold_oracles_and_archive(tmp_path, par
         archive = result.export(tmp_path / "parallel.n4a")
         replay = _legacy_oracle.predict(archive, X[24:], engine="legacy", verbose=0)
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-5, atol=1e-6)
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        from tests._legacy_store.workspace_store import WorkspaceStore
 
         with WorkspaceStore(tmp_path / "workspace") as store:
             chains = store.get_chains_for_pipeline(result.best["pipeline_uid"]).to_dicts()

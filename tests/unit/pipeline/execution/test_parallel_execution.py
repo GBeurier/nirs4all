@@ -129,7 +129,7 @@ class TestParallelExecution:
         across the full execution path for both sequential and parallel runs.
         """
         from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        from tests._legacy_store.workspace_store import WorkspaceStore
 
         dataset = _make_dataset()
         workspace = tmp_path / f"workspace_{n_jobs}"
@@ -181,7 +181,7 @@ class TestParallelExecution:
         PipelineOrchestrator: best_val must match the avg-fold CV entry,
         not the best individual fold selected by get_best(score_scope="folds").
         """
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        from tests._legacy_store.workspace_store import WorkspaceStore
 
         dataset = _make_dataset()
         workspace = tmp_path / "workspace"

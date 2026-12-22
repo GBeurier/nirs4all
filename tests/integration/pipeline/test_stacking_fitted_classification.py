@@ -13,8 +13,8 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.bundle import BundleLoader
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])

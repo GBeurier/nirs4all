@@ -11,9 +11,9 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel, StackingConfig, TestAggregation
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
 from tests._legacy_runner import PipelineRunner
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 from ._cold_replay import run_cold_replay
 

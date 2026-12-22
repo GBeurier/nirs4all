@@ -18,7 +18,7 @@ from nirs4all.pipeline.storage.store_schema import (
     REFIT_CONTEXT_STANDALONE,
     create_schema,
 )
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 # =========================================================================
 # Helpers
@@ -465,6 +465,7 @@ class TestPredictionsRefitContext:
         from sklearn.model_selection import KFold
 
         import nirs4all
+        from nirs4all.workspace.store import WorkspaceStore as NativeWorkspaceStore
 
         rng = np.random.default_rng(42)
         x = rng.normal(size=(24, 4)).astype(np.float32)
@@ -480,7 +481,7 @@ class TestPredictionsRefitContext:
             (expected,) = [row for row in rows if row["partition"] == "train" and row["fold_id"] == "final"]
             assert expected["refit_context"] == REFIT_CONTEXT_STANDALONE
 
-        with WorkspaceStore.open_readonly(path) as store, open_workspace(path) as workspace:
+        with NativeWorkspaceStore.open_readonly(path) as store, open_workspace(path) as workspace:
             (stored,) = store.get_chain_predictions(chain_id, partition="train", fold_id="final").to_dicts()
             assert stored["prediction_id"] == expected["id"]
             assert stored["refit_context"] == REFIT_CONTEXT_STANDALONE

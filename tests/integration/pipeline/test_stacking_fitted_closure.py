@@ -11,8 +11,8 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 from ._cold_replay import run_cold_replay
 

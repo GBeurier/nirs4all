@@ -62,23 +62,14 @@ def _list_pipelines_in_creation_order(
     ``rowid`` preserves insertion order for this table and is stable enough
     for reconstructing variant indices within one run.
     """
-    if hasattr(store, "_fetch_pl"):
-        sql = "SELECT rowid AS _rowid, * FROM pipelines WHERE run_id = ?"
-        params: list[Any] = [run_id]
-        if dataset_name is not None:
-            sql += " AND dataset_name = ?"
-            params.append(dataset_name)
-        sql += " ORDER BY rowid ASC"
-        return store._fetch_pl(sql, params)  # noqa: SLF001
+    sql = "SELECT rowid AS _rowid, * FROM pipelines WHERE run_id = ?"
+    params: list[Any] = [run_id]
+    if dataset_name is not None:
+        sql += " AND dataset_name = ?"
+        params.append(dataset_name)
+    sql += " ORDER BY rowid ASC"
+    return store._fetch_pl(sql, params)  # noqa: SLF001
 
-    pipelines_df = _list_pipelines_in_creation_order(
-        store,
-        run_id=run_id,
-        dataset_name=dataset_name,
-    )
-    if "created_at" in getattr(pipelines_df, "columns", []):
-        return pipelines_df.sort("created_at")
-    return pipelines_df
 
 @dataclass
 class RefitSlotPlan:
@@ -263,7 +254,7 @@ def extract_top_configs(
     Raises:
         ValueError: If the run has no completed pipelines.
     """
-    from nirs4all.pipeline.storage.workspace_store import _infer_metric_ascending
+    from nirs4all.core.metrics import infer_ascending as _infer_metric_ascending
 
     # Reserved evaluation-scope hook (roadmap N0/N4): carried into refit
     # metadata but kept out of legacy ranking decisions.
@@ -555,7 +546,7 @@ def extract_winning_config(
         ValueError: If the run has no completed pipelines or no
             predictions to rank.
     """
-    from nirs4all.pipeline.storage.workspace_store import _infer_metric_ascending
+    from nirs4all.core.metrics import infer_ascending as _infer_metric_ascending
 
     # Get pipelines for this run, filtered by dataset if specified
     pipelines_df = _list_pipelines_in_creation_order(
@@ -702,8 +693,8 @@ def extract_per_model_configs(
         tuples.  Empty dict if only one model class exists (standard refit
         suffices).
     """
+    from nirs4all.core.metrics import infer_ascending as _infer_metric_ascending
     from nirs4all.pipeline.analysis.topology import analyze_topology
-    from nirs4all.pipeline.storage.workspace_store import _infer_metric_ascending
     from tests._legacy_refit.model_selector import PerModelSelection
 
     pipelines_df = _list_pipelines_in_creation_order(

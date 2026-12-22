@@ -25,7 +25,7 @@ class FailsOnLargerFold(Ridge):
 
 @pytest.mark.parametrize("cross_validate", [False, True])
 def test_late_failure_preserves_completed_model_and_replay(tmp_path, cross_validate):
-    from nirs4all.pipeline.storage import WorkspaceStore
+    from tests._legacy_store.workspace_store import WorkspaceStore
 
     rng = np.random.default_rng(832)
     X = rng.normal(size=(25, 4)).astype(np.float32)
@@ -60,7 +60,7 @@ def test_late_failure_preserves_completed_model_and_replay(tmp_path, cross_valid
 
 
 def test_failed_models_first_fold_is_not_attached_to_completed_model(tmp_path):
-    from nirs4all.pipeline.storage import WorkspaceStore
+    from tests._legacy_store.workspace_store import WorkspaceStore
 
     X = np.random.default_rng(833).normal(size=(25, 4))
     y = X[:, 0] - X[:, 1]

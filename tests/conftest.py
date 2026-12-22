@@ -53,18 +53,16 @@ def pytest_unconfigure(config):
     """
     Clean up after all tests complete.
 
-    Removes the temporary workspace directory.
+    Removes the temporary workspace directories.
 
     Args:
         config: pytest config object (required by pytest hook)
     """
-    global _TEST_WORKSPACE_DIR
-    if _TEST_WORKSPACE_DIR and os.path.exists(_TEST_WORKSPACE_DIR):
-        import shutil
-        try:
-            shutil.rmtree(_TEST_WORKSPACE_DIR)
-        except Exception:
-            pass  # Best effort cleanup
+    import shutil
+
+    # The private 1.10.0 engine writes in its own sibling directory.
+    for directory in (_TEST_WORKSPACE_DIR, f"{_TEST_WORKSPACE_DIR}-legacy"):
+        shutil.rmtree(directory, ignore_errors=True)
     if "NIRS4ALL_WORKSPACE" in os.environ:
         del os.environ["NIRS4ALL_WORKSPACE"]
 

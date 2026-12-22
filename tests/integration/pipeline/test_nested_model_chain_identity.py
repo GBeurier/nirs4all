@@ -16,8 +16,8 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.pipeline.bundle import BundleGenerator
 from nirs4all.pipeline.config.context import ExecutionContext
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 @pytest.mark.parametrize("mode", ["train", "predict"])

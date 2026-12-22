@@ -10,8 +10,8 @@ import polars as pl
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STANDALONE
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests._legacy_executor import PipelineExecutor
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 def test_refit_predictions_are_persisted_with_final_fold_and_context(tmp_path):

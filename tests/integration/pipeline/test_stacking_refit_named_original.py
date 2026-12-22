@@ -6,8 +6,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 class _RecordedRidge(Ridge):
@@ -146,7 +146,7 @@ def test_mixed_selected_refit_preserves_cv_choice_feature_paths_and_training_sco
     steps += [{"merge": {"features": [2], "predictions": configs, "include_original": True}},
               {"model": _RecordedRidge(alpha=.7), "name": "FINAL"}]
     train_x = x[:36].astype(np.float32)
-    train_y = y[:36].astype(np.float32)
+    train_y = y[:36]
     original = StandardScaler().fit_transform(train_x)
     path0 = StandardScaler().fit_transform(original)
     path0_late = PCA(n_components=2).fit_transform(path0)

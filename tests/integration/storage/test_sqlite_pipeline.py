@@ -8,9 +8,9 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.pipeline.storage.chain_builder import ChainBuilder
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.workspace.store import WorkspaceStore as NativeWorkspaceStore
 from tests._legacy_runner import PipelineRunner
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 @pytest.fixture

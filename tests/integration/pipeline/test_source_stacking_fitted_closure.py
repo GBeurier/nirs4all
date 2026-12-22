@@ -11,8 +11,8 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 def test_source_stacking_final_keeps_source_axes_prefixes_and_cold_predictions(tmp_path):

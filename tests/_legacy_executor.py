@@ -4,7 +4,7 @@ import hashlib
 import json
 import time
 from collections.abc import Mapping
-from typing import Any, Optional
+from typing import Any
 from uuid import uuid4
 
 from nirs4all.core.logging import get_logger
@@ -15,6 +15,7 @@ from nirs4all.pipeline.execution.executor import _StepArtifactValue as _StepArti
 from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts, unpack_step_artifact
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.trace import TraceRecorder
+from tests._legacy_store.flush import flush
 
 logger = get_logger(__name__)
 
@@ -686,9 +687,10 @@ class PipelineExecutor:
                 if runtime_context.phase == ExecutionPhase.REFIT:
                     refit_fold_override = refit_fold_override or "final"
 
-        prediction_store.flush(
+        flush(
+            prediction_store,
+            store,
             pipeline_id=pipeline_id,
-            store=store,
             chain_id_resolver=_select_chain_id,
             fold_id_override=str(refit_fold_override) if refit_fold_override is not None else None,
             refit_context_override=refit_context_override,

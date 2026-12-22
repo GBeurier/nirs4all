@@ -20,8 +20,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests._legacy_runner import PipelineRunner
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 @pytest.fixture

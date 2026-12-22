@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -133,7 +133,9 @@ class PipelineRunner:
         if workspace_path is None:
             from nirs4all.workspace import get_active_workspace
 
+            # The current SDK owns the active workspace, in another format.
             workspace_path = get_active_workspace()
+            workspace_path = workspace_path.with_name(f"{workspace_path.name}-legacy")
         self.workspace_path = Path(workspace_path)
 
         self.verbose = verbose

@@ -9,8 +9,8 @@ import pytest
 
 import nirs4all
 from nirs4all.api.result import PredictResult
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 def test_public_predict_can_publish_workspace_prediction_evidence(monkeypatch, tmp_path) -> None:

@@ -37,6 +37,7 @@ from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from tests._legacy_refit.config_extractor import RefitConfig
 from tests._legacy_refit.model_selector import PerModelSelection
 from tests._legacy_runner import PipelineRunner
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 logger = get_logger(__name__)
 
@@ -229,6 +230,12 @@ class HistoricalRunResult(RunResult):
             return result
 
         return super().models
+
+    def _open_store_for_export(self) -> WorkspaceStore:
+        """Read the private 1.10.0 workspace of this run."""
+        if self._workspace_path is None:
+            raise self._no_workspace_export_error()
+        return WorkspaceStore.open_readonly(self._workspace_path)
 
 
 _DUAL_COMPATIBILITY_LEDGER_RESOURCE = "compatibility_ledger.json"
@@ -728,6 +735,8 @@ def run(
         This closure is reached only by explicit legacy selection or the explicit
         bounded dual oracle, never by automatic selection or backend failure.
         """
+        if project is not None:
+            raise NotImplementedError("The private engine does not tag projects")
         # Normalize pipelines and datasets to lists
         pipelines = _normalize_to_list(pipeline_input, _is_single_pipeline)
         datasets = _normalize_to_list(dataset_input, _is_single_dataset)
@@ -841,14 +850,6 @@ def run(
         # Extract per-model selections from the orchestrator (if available)
         orchestrator = getattr(runner, "orchestrator", None)
         per_model_selections = getattr(orchestrator, "_per_model_selections", None) if orchestrator else None
-
-        # Tag the run with a project if requested
-        if project is not None and orchestrator is not None:
-            run_id = shared_run_id or getattr(orchestrator, "last_run_id", None)
-            store = getattr(orchestrator, "store", None)
-            if run_id and store and hasattr(store, "get_or_create_project"):
-                project_id = store.get_or_create_project(project)
-                store.set_run_project(run_id, project_id)
 
         result = HistoricalRunResult(
             predictions=all_predictions,
@@ -1005,24 +1006,15 @@ def predict(
 
         # ---- Store-based path (chain_id) ----
         if chain_id is not None:
-            result = _predict_from_chain(
+            if save_to_workspace:
+                raise NotImplementedError("The private engine does not publish chain predictions")
+            return _predict_from_chain(
                 chain_id=chain_id,
                 data=data,
                 workspace_path=workspace_path,
                 session=session,
                 verbose=verbose,
                 **runner_kwargs,
-            )
-            return _maybe_publish_predict_result(
-                result,
-                data=data,
-                name=name,
-                save_to_workspace=save_to_workspace,
-                workspace_path=session.runner.workspace_path if session else workspace_path,
-                session=None,
-                workspace_metadata=workspace_metadata,
-                workspace_result_metadata=workspace_result_metadata,
-                chain_id=chain_id,
             )
 
         # ---- Model-based path ----
@@ -1116,16 +1108,13 @@ def _predict_from_chain(
     **runner_kwargs: Any,
 ) -> PredictResult:
     """Replay a stored chain on new data via WorkspaceStore."""
-    from nirs4all.pipeline.storage.chain_replay import replay_chain
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
     # Resolve workspace path
     if session is not None:
         ws_path: Path = session.runner.workspace_path
     elif workspace_path is not None:
         ws_path = Path(workspace_path)
     else:
-        ws_path = Path("workspace")
+        raise ValueError("The private engine needs the workspace_path that holds the chain")
 
     # Get X from data
     X = _extract_X(data)
@@ -1133,7 +1122,7 @@ def _predict_from_chain(
     # Open store, replay, and fetch chain metadata in one session
     store = WorkspaceStore(ws_path)
     try:
-        y_pred = replay_chain(store, chain_id=chain_id, X=X)
+        y_pred = store.replay_chain(chain_id=chain_id, X=X)
         chain_info = store.get_chain(chain_id)
         model_name = chain_info.get("model_class", "") if chain_info else ""
         relation_replay_manifest = chain_info.get("relation_replay_manifest") if isinstance(chain_info, Mapping) else None
@@ -1372,4 +1361,4 @@ def retrain(path: str, data: Any) -> RunResult:
 
     with session(verbose=0, save_artifacts=True) as owned, BundleLoader(path) as source:
         predictions, per_dataset = owned.runner.retrain(source=source, dataset=data, mode="full", dataset_name="retrain", verbose=0)
-        return RunResult(predictions=predictions, per_dataset=per_dataset, _workspace_path=owned.runner.workspace_path)
+        return HistoricalRunResult(predictions=predictions, per_dataset=per_dataset, _workspace_path=owned.runner.workspace_path)

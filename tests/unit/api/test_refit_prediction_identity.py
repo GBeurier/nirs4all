@@ -11,6 +11,7 @@ import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 def _row(**changes):
@@ -98,18 +99,19 @@ def test_real_legacy_refit_overlap_and_reopened_store(tmp_path):
         assert result.final["id"] == finals[0]["id"]
         assert result.best["id"] == finals[0]["id"]
         assert result.final_score is None
-        with Predictions.from_workspace(tmp_path, load_arrays=True) as reopened:
-            stored = reopened.filter_predictions(fold_id="final", load_arrays=True)
-            assert len(stored) == 1
+        # 1.10.0 stored these absent values as NULL or zero.
+        absent = {"branch_name": "", "exclusion_count": None, "exclusion_rate": None}
+        with WorkspaceStore.open_readonly(tmp_path) as store:
+            (reference,) = store.query_predictions(fold_id="final").to_dicts()
+            stored = [{**store.get_prediction(reference["prediction_id"], load_arrays=True), **absent}]
             merged = _result(finals, stored)._refit_predictions().filter_predictions(fold_id="final")
             assert len(merged) == 1
             np.testing.assert_allclose(merged[0]["y_pred"].ravel(), x.ravel(), atol=1e-6)
-        with Predictions.from_workspace(tmp_path, load_arrays=False) as metadata_only:
-            rows = metadata_only.filter_predictions(fold_id="final", load_arrays=False)
-            merged = _result(finals, rows)._refit_predictions().filter_predictions(fold_id="final")
-            assert len(merged) == 1
-            np.testing.assert_array_equal(merged[0]["sample_indices"], finals[0]["sample_indices"])
-            np.testing.assert_array_equal(merged[0]["y_pred"], finals[0]["y_pred"])
+            metadata_only = {**store.get_prediction(reference["prediction_id"], load_arrays=False), **absent}
+        merged = _result(finals, [metadata_only])._refit_predictions().filter_predictions(fold_id="final")
+        assert len(merged) == 1
+        np.testing.assert_array_equal(merged[0]["sample_indices"], finals[0]["sample_indices"])
+        np.testing.assert_array_equal(merged[0]["y_pred"], finals[0]["y_pred"])
     finally:
         result.close()
 

@@ -69,12 +69,11 @@ class TestPredictValidation:
 class TestPredictFromChain:
     """Tests for the chain-based prediction path."""
 
-    @patch("nirs4all.pipeline.storage.chain_replay.replay_chain")
-    @patch("nirs4all.pipeline.storage.workspace_store.WorkspaceStore")
-    def test_returns_predict_result(self, MockStore, mock_replay):
+    @patch("tests._legacy_oracle.WorkspaceStore")
+    def test_returns_predict_result(self, MockStore):
         """_predict_from_chain should return a PredictResult."""
         store_instance = MockStore.return_value
-        mock_replay.return_value = np.array([1.0, 2.0])
+        store_instance.replay_chain.return_value = np.array([1.0, 2.0])
         store_instance.get_chain.return_value = {"model_class": "PLSRegression"}
 
         X = np.random.randn(2, 10)
@@ -89,11 +88,10 @@ class TestPredictFromChain:
         assert isinstance(result, PredictResult)
         np.testing.assert_array_equal(result.y_pred, np.array([1.0, 2.0]))
         assert result.metadata["chain_id"] == "abc123"
-        mock_replay.assert_called_once()
+        store_instance.replay_chain.assert_called_once()
 
-    @patch("nirs4all.pipeline.storage.chain_replay.replay_chain")
-    @patch("nirs4all.pipeline.storage.workspace_store.WorkspaceStore")
-    def test_returns_relation_replay_manifest(self, MockStore, mock_replay):
+    @patch("tests._legacy_oracle.WorkspaceStore")
+    def test_returns_relation_replay_manifest(self, MockStore):
         """_predict_from_chain should expose relation replay metadata."""
         relation_manifest = {
             "version": "1.0",
@@ -107,7 +105,7 @@ class TestPredictFromChain:
             },
         }
         store_instance = MockStore.return_value
-        mock_replay.return_value = np.array([1.0])
+        store_instance.replay_chain.return_value = np.array([1.0])
         store_instance.get_chain.return_value = {
             "model_class": "PLSRegression",
             "relation_replay_manifest": relation_manifest,
@@ -124,15 +122,14 @@ class TestPredictFromChain:
         assert result.relation_replay_manifest == relation_manifest
         assert result.relation_materialization_manifest["fingerprint"] == "mat-fp"
 
-    @patch("nirs4all.pipeline.storage.chain_replay.replay_chain")
-    @patch("nirs4all.pipeline.storage.workspace_store.WorkspaceStore")
-    def test_uses_session_workspace(self, MockStore, mock_replay):
+    @patch("tests._legacy_oracle.WorkspaceStore")
+    def test_uses_session_workspace(self, MockStore):
         """_predict_from_chain should use session's workspace path when provided."""
         session = MagicMock()
         session.runner.workspace_path = Path("/session/workspace")
 
         store_instance = MockStore.return_value
-        mock_replay.return_value = np.array([0.5])
+        store_instance.replay_chain.return_value = np.array([0.5])
         store_instance.get_chain.return_value = None
 
         X = np.random.randn(1, 5)

@@ -31,7 +31,7 @@ def test_hard_voting_keeps_independent_outputs_and_weights():
 @pytest.mark.parametrize("estimator_class", [ClassifierChain, MultiOutputClassifier])
 @pytest.mark.parametrize("with_test", [False, True])
 def test_multioutput_classification_preserves_target_axes(tmp_path, estimator_class, with_test):
-    from nirs4all.pipeline.storage import WorkspaceStore
+    from tests._legacy_store.workspace_store import WorkspaceStore
 
     X = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
     y = np.column_stack([X[:, 0] > 0, X[:, 1] > 0]).astype(int)
@@ -70,7 +70,7 @@ def test_multioutput_classification_preserves_target_axes(tmp_path, estimator_cl
 def test_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path):
     from sklearn.linear_model import MultiTaskElasticNet
 
-    from nirs4all.pipeline.storage import WorkspaceStore
+    from tests._legacy_store.workspace_store import WorkspaceStore
 
     X = np.random.default_rng(221).normal(size=(48, 6)).astype("float32")
     y = np.column_stack([3 * X[:, 0] - X[:, 2], 2 * X[:, 1] + X[:, 3]])

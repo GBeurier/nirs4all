@@ -18,8 +18,8 @@ from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
 from nirs4all.pipeline.config.context import MapArtifactProvider
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_n4a_source
 from nirs4all.pipeline.resolver import ResolvedPrediction
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 def _cohort():
@@ -122,7 +122,7 @@ def test_final_meta_refit_artifact_survives_close_and_incomplete_export_refuses(
     cold = subprocess.run([sys.executable, "-c", """
 import sys
 import numpy as np
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests._legacy_store.workspace_store import WorkspaceStore
 store = WorkspaceStore(sys.argv[1])
 try:
     model = store.load_artifact(sys.argv[2])

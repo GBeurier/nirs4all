@@ -20,11 +20,10 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.data.relations import check_repetition_exclusivity, detect_repetition_mechanisms
 from nirs4all.pipeline.analysis.topology import analyze_topology
-from nirs4all.pipeline.config.context import BestChainEntry, RuntimeContext
+from nirs4all.pipeline.config.context import RuntimeContext
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.storage.chain_builder import ChainBuilder
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.visualization.naming import NamingMode, get_metric_names
 from nirs4all.visualization.reports import TabReportManager
 from tests._legacy_builder import ExecutorBuilder
@@ -38,6 +37,7 @@ from tests._legacy_stacking_refit import (
     execute_stacking_refit,
 )
 from tests._legacy_step_cache import StepCache
+from tests._legacy_store.workspace_store import WorkspaceStore
 
 logger = get_logger(__name__)
 

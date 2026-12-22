@@ -6,8 +6,8 @@ import numpy as np
 
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.pipeline.bundle import BundleGenerator
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_store.workspace_store import WorkspaceStore
 from tests.integration.parity.cases_branches_merges import _factory_dup_named_with_metamodel
 
 from ._cold_replay import run_cold_replay
