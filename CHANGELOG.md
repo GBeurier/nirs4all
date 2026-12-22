@@ -374,6 +374,10 @@ SDK 1.10.0 refused these recipes before the first fit.
   probability of the class that you select, in the order of the sorted labels.
   This applies to both explainer backends. Labels 0, 1, 2, ... and regressors
   keep their values.
+- Classifiers that return `float32` probabilities, such as `GaussianNB` on
+  `float32` spectra, run on any number of rows. SDK 1.10.0 refused the run as
+  soon as one row missed a sum of one by more than 0.000001. The limit for
+  these rows is now the one of scikit-learn, 0.000345.
 
 ### Workspaces
 

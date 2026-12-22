@@ -51,6 +51,8 @@ if TYPE_CHECKING:
 
 _PREDICTION_PARTITION = {"FIT_CV": "validation", "REFIT": "final", "PREDICT": "final", "EXPLAIN": "final"}
 _CV_WEIGHT_TRANSFER_STORE_KEY = ("cv_weight_transfer_store",)
+# Rows of a float32 classifier sum to one only in float32: the rule of scikit-learn, also used by DAG-ML.
+_PROBABILITY_SUM_TOLERANCE = float(np.sqrt(np.finfo(np.float32).eps))
 
 
 def clear_cv_weight_transfers(model_store: MutableMapping[Any, Any]) -> None:
@@ -2587,7 +2589,7 @@ def run_model_node(
                 raise ValueError("partial-source predictions must be finite on every present row")
             if (proba_output or full_probabilities) and (
                 scaled.shape[1] != len(availability["class_labels"]) or np.any(scaled < 0)
-                or np.any(scaled > 1) or not np.allclose(scaled.sum(axis=1), 1, rtol=0, atol=1e-8)
+                or np.any(scaled > 1) or not np.allclose(scaled.sum(axis=1), 1, rtol=0, atol=_PROBABILITY_SUM_TOLERANCE)
             ):
                 raise ValueError("partial-source classification requires full native-vocabulary probability distributions")
         return [[float(value) for value in row] for row in scaled]
@@ -2837,7 +2839,7 @@ def _partial_meta_feature_matrix(specs: list[dict[str, Any]], node_id: str, reso
             if spec.get("source_port") != "proba":
                 raise ValueError("partial classification requires the signed probability source port")
             observed = values[presence]
-            if np.any(observed < 0) or np.any(observed > 1) or not np.allclose(observed.sum(axis=1), 1, rtol=0, atol=1e-8):
+            if np.any(observed < 0) or np.any(observed > 1) or not np.allclose(observed.sum(axis=1), 1, rtol=0, atol=_PROBABILITY_SUM_TOLERANCE):
                 raise ValueError("present source classification features must be genuine complete probability distributions")
         elif "class_labels" not in availability and spec.get("source_port", "oof") != "oof":
             raise ValueError("partial regression requires original target-space predictions")
