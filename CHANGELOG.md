@@ -478,6 +478,7 @@ SDK 1.10.0 refused these recipes before the first fit.
   `FileNotFoundError` for a missing store. Check `MergeReport.errors`
   for unavailable sources. To read SQLite schemas 2–4, first use
   `nirs4all.workspace.upgrade.upgrade_workspace_copy` on a closed store.
+  (SDK 1.11.0 removes this function.)
 
 - Use `nirs4all.run` for DAG execution and `nirs4all.predict` for a saved
   checkpoint or a named archive output. For trusted fitted Python chains,
