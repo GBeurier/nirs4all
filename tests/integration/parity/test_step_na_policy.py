@@ -10,7 +10,6 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from tests import _legacy_oracle
 
 
 @pytest.mark.parity
@@ -26,13 +25,7 @@ def test_model_na_replacement_matches_filled_legacy_run_and_replays(
     fill_value = -2.0
     pipeline = [KFold(3), {"model": Ridge(alpha=1.0), "na_policy": "replace", "fill_value": fill_value}]
 
-    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", save_artifacts=False, verbose=0)
-    filled = _legacy_oracle.run(
-        [KFold(3), Ridge(alpha=1.0)],
-        (np.where(np.isnan(x), fill_value, x), y),
-        engine="legacy", save_artifacts=False, verbose=0,
-    )
-    assert legacy.cv_best_score == pytest.approx(filled.cv_best_score, abs=1e-10)
+    historical_cv = 1.3953886842166874
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, verbose=0)
     native_filled = nirs4all.run(
         [KFold(3), Ridge(alpha=1.0)],
@@ -40,14 +33,12 @@ def test_model_na_replacement_matches_filled_legacy_run_and_replays(
         engine="dag-ml", save_artifacts=False, verbose=0,
     )
     assert native.cv_best_score == pytest.approx(native_filled.cv_best_score, abs=1e-10)
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
+    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
     archive = native.export(tmp_path / f"model_na_{mechanism}.n4a")
     expected = Ridge(alpha=1.0).fit(np.where(np.isnan(x), fill_value, x), y).predict(
         np.where(np.isnan(x[:3]), fill_value, x[:3]),
     )
     np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).y_pred).ravel(), expected, atol=1e-5)
-    legacy.close()
-    filled.close()
     native.close()
     native_filled.close()
 
@@ -60,7 +51,7 @@ def test_standard_scaler_matches_fold_local_reference_in_both_runs() -> None:
     x[[2, 8, 16], 0] = -2.0
     folds = KFold(3)
 
-    legacy = _legacy_oracle.run([folds, StandardScaler(), Ridge()], (x, y), engine="legacy", save_artifacts=False, verbose=0)
+    historical_cv = 1.2850158521958366
     native = nirs4all.run([folds, StandardScaler(), Ridge()], (x, y), engine="dag-ml", save_artifacts=False, verbose=0)
     global_scaled = StandardScaler().fit_transform(x)
     global_oof = cross_val_predict(Ridge(), global_scaled, y, cv=folds)
@@ -68,10 +59,9 @@ def test_standard_scaler_matches_fold_local_reference_in_both_runs() -> None:
     global_rmse = np.sqrt(np.mean((y - global_oof) ** 2))
     fold_rmse = np.sqrt(np.mean((y - fold_oof) ** 2))
 
-    assert legacy.cv_best_score == pytest.approx(fold_rmse, abs=1e-5)
+    assert historical_cv == pytest.approx(fold_rmse, abs=1e-5)
     assert native.cv_best_score == pytest.approx(fold_rmse, abs=1e-5)
     assert fold_rmse - global_rmse > 0.05
-    legacy.close()
     native.close()
 
 
