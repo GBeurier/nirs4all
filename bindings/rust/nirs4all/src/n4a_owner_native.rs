@@ -20,7 +20,6 @@ use serde_json::json;
 
 #[cfg(test)]
 use crate::archive_codec::sha256;
-use crate::conformal::validate_independent_record;
 #[cfg(test)]
 use crate::io_training::validate_disjoint_calibration_relations;
 use crate::io_training::DatasetPackageMethodsProvider;
@@ -128,7 +127,9 @@ fn prepare(
 
 fn replay(
     prepared: Prepared,
-    request: &NativeActionRequest<'_>,
+    request_id: &str,
+    run_id: &str,
+    runtime: NativeRuntime<'_>,
 ) -> ActionResult<(PreparedReplay, TrainingReplayOutcome)> {
     let Prepared {
         snapshot,
@@ -150,8 +151,8 @@ fn replay(
     let predictor = snapshot.context.owner_proofs[&root_id]
         .predictor_package()
         .ok_or_else(|| unsupported("predictor required"))?;
-    let replay_request = predict_replay_request(predictor, &binding_id, request.request_id)?;
-    let run_id = RunId::new(request.run_id)?;
+    let replay_request = predict_replay_request(predictor, &binding_id, request_id)?;
+    let run_id = RunId::new(run_id)?;
     let admitted = admit_facet_predict(
         &snapshot.graph,
         &snapshot.context,
@@ -162,14 +163,11 @@ fn replay(
     )?;
     // All owner/static preflight, schema, record and independence work precedes
     // attestation and runtime configuration; preserve the closed owner error.
-    let runtime = configure_attested_methods_runtime(
-        request.runtime.library,
-        request.runtime.expected_sha256,
-    )?;
+    let runtime = configure_attested_methods_runtime(runtime.library, runtime.expected_sha256)?;
     let result = execute_admitted_methods_facet_replay(
         admitted,
         runtime,
-        format!("outcome:{}", request.request_id),
+        format!("outcome:{request_id}"),
         run_id,
     )?;
     let FacetMethodsReplayOutcome::Predictor(result) = result else {
@@ -204,8 +202,30 @@ pub fn predict_n4a_native(
     container: &OwnedN4a,
     request: NativeActionRequest<'_>,
 ) -> ActionResult<NativePrediction> {
-    let prepared = prepare(container, &request, false)?;
-    let (prepared, replay) = replay(prepared, &request)?;
+    let prepared = prepare_prediction(container, &request)?;
+    predict_prepared(
+        prepared,
+        request.request_id,
+        request.run_id,
+        request.runtime,
+    )
+}
+
+/// Every check of a prediction that needs no Methods runtime.
+pub(crate) fn prepare_prediction(
+    container: &OwnedN4a,
+    request: &NativeActionRequest<'_>,
+) -> ActionResult<Prepared> {
+    prepare(container, request, false)
+}
+
+pub(crate) fn predict_prepared(
+    prepared: Prepared,
+    request_id: &str,
+    run_id: &str,
+    runtime: NativeRuntime<'_>,
+) -> ActionResult<NativePrediction> {
+    let (prepared, replay) = replay(prepared, request_id, run_id, runtime)?;
     Ok(NativePrediction {
         replay,
         receipt: prepared.receipt,
@@ -233,7 +253,12 @@ pub fn calibrate_n4a_native(
             .ok_or_else(|| mismatch("calibration outcome absent"))?,
     )?;
     validate_carry(container, &before)?;
-    let (prepared, replay) = replay(prepared, &request)?;
+    let (prepared, replay) = replay(
+        prepared,
+        request.request_id,
+        request.run_id,
+        request.runtime,
+    )?;
     let truth = DatasetPackageMethodsProvider::new(&prepared.package, request.source_id)
         .map_err(NativeActionError::Record)?
         .conformal_truth_by_name(&replay, &prepared.binding_id)
@@ -359,7 +384,16 @@ pub fn retrain_n4a_native(
     container: &OwnedN4a,
     request: NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeProduction> {
-    let stored = read_stored_training(container, request.memory_budget)?;
+    retrain_stored(
+        &read_stored_training(container, request.memory_budget)?,
+        request,
+    )
+}
+
+pub(crate) fn retrain_stored(
+    stored: &StoredTraining,
+    request: NativeRetrainRequest<'_>,
+) -> ActionResult<NativeProduction> {
     produce_n4a_native_with_view(NativeProduceRequest {
         record: request.record,
         source_id: &stored.view.source_id,

@@ -1455,6 +1455,19 @@ pub(crate) struct TrainingSeal<'a> {
     pub(crate) memory_budget: N4aMemoryBudget,
 }
 
+/// Shared record policy; normalization and numeric decoding remain IO-owned.
+pub(crate) fn validate_independent_record(normalized: &Value) -> Result<(), String> {
+    let raw = &normalized["dataset"];
+    if !raw["groups"].is_null()
+        || normalized["origin_ids"] != raw["sample_ids"]
+        || raw.get("independent_unit_ids").is_some()
+        || raw.get("repetition_ids").is_some()
+    {
+        return Err("uncertainty requires independent physical samples without groups, origin aliases or declared experimental units/repetitions".into());
+    }
+    Ok(())
+}
+
 /// Bind one fit to the request that planned it and to its reserved metadata.
 /// Both hosts seal through this check, native or externally executed.
 pub(crate) fn check_training_retention(
@@ -2250,36 +2263,21 @@ impl PortableTrainPlan {
     }
 }
 
-/// What the executing host runs: the controller manifests it trusts and the
-/// manifest of its loaded Methods library.
-#[derive(Clone, Copy)]
-pub struct PortableHostCatalog<'a> {
-    pub controllers_json: &'a str,
-    pub methods_manifest_json: &'a str,
-}
-
 fn plan_portable_training(
     record: &[u8],
     source_id: &str,
     recipe: &NativePipelineRecipe,
-    host: PortableHostCatalog<'_>,
+    manifests_json: &str,
     run_id: &str,
     budget: N4aMemoryBudget,
 ) -> ActionResult<PortableTrainPlan> {
     refuse_outside_portable_recipe(recipe)?;
     let producer =
         |detail| NativeActionError::Producer(NativePipelineProducerError::Training(detail));
-    // Same typing as the native routes: request identity follows the Methods
-    // parameter types, not the number encoding of the calling host.
-    let methods = crate::methods_contracts::N4mManifest::from_json(host.methods_manifest_json)
-        .map_err(|e| producer(e.to_string()))?;
-    let mut recipe = recipe.clone();
-    recipe.type_params(&methods).map_err(producer)?;
-    let recipe = &recipe;
     let value = decode_record(record, budget)?;
     normalized_record(&value)?;
     let manifests: Vec<ControllerManifest> =
-        serde_json::from_value(decode_record(host.controllers_json.as_bytes(), budget)?)
+        serde_json::from_value(decode_record(manifests_json.as_bytes(), budget)?)
             .map_err(FacetRefusal::from)?;
     let (dataset, provider, request) =
         canonical_export_training_request(&value, source_id, recipe, |dataset, provider| {
@@ -2330,19 +2328,19 @@ fn plan_portable_training(
     })
 }
 
-/// Plan one fit from exact IO record bytes and a recipe. The request embeds
-/// exactly the controller manifests of `host`, so a host running another
-/// catalog is refused by DAG.
+/// Plan one fit from exact IO record bytes and a recipe. `manifests_json` are
+/// the controller manifests the executing host trusts; the request embeds
+/// exactly these, so a host running another catalog is refused by DAG.
 pub fn prepare_train_portable(
     record: &[u8],
     source_id: &str,
     recipe_json: &str,
-    host: PortableHostCatalog<'_>,
+    manifests_json: &str,
     run_id: &str,
     budget: N4aMemoryBudget,
 ) -> ActionResult<PortableTrainPlan> {
     let recipe = parse_native_recipe_json(recipe_json, budget)?;
-    plan_portable_training(record, source_id, &recipe, host, run_id, budget)
+    plan_portable_training(record, source_id, &recipe, manifests_json, run_id, budget)
 }
 
 /// Phase one of a retrain: the stored recipe and source ID, read once from the
@@ -2363,11 +2361,18 @@ impl PortableRetrainFacts {
     pub fn plan(
         &self,
         record: &[u8],
-        host: PortableHostCatalog<'_>,
+        manifests_json: &str,
         run_id: &str,
         budget: N4aMemoryBudget,
     ) -> ActionResult<PortableTrainPlan> {
-        plan_portable_training(record, &self.source_id, &self.recipe, host, run_id, budget)
+        plan_portable_training(
+            record,
+            &self.source_id,
+            &self.recipe,
+            manifests_json,
+            run_id,
+            budget,
+        )
     }
 }
 
@@ -2389,9 +2394,9 @@ pub fn read_retrain_facts(
 pub fn prepare_retrain_portable(
     archive_bytes: &[u8],
     record: &[u8],
-    host: PortableHostCatalog<'_>,
+    manifests_json: &str,
     run_id: &str,
     budget: N4aMemoryBudget,
 ) -> ActionResult<PortableTrainPlan> {
-    read_retrain_facts(archive_bytes, budget)?.plan(record, host, run_id, budget)
+    read_retrain_facts(archive_bytes, budget)?.plan(record, manifests_json, run_id, budget)
 }

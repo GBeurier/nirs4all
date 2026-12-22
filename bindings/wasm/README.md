@@ -95,16 +95,12 @@ fitting. `export()` copies the retained index and member bytes.
 ## Canonical V1 `.n4a` exchange
 
 The new library actions are `produceN4aNative`, `inspectN4aBytes`,
-`predictN4aNative` and `retrainN4aNative`. Their source is being integrated with
-the shared Core portable owner API; compiled exchange qualification is pending.
-Use a matching local Core/DAG-ML/IO/Methods cohort until the coordinated V1
-package release. This section does not claim support from older published packages.
+`predictN4aNative` and `retrainN4aNative`. They need the matching
+`@nirs4all/methods` package.
 
-The actions accept exact IO record and archive bytes. Core/IO derive identities
-and prepare requests, DAG-ML schedules training, scoring, selection and replay,
-and Methods owns fitted state and numerical operations. JavaScript marshals
-arrays and selects callback rows by sample ID. It does not compile recipes or
-replace missing state by fitting.
+The actions accept exact IO record and archive bytes. Core runs them with the
+controllers of the native hosts, so a recipe or a record is accepted or refused
+as it is there. JavaScript passes bytes and text, and does not read them.
 
 ```javascript
 import { produceN4aNative, predictN4aNative, retrainN4aNative } from 'nirs4all';

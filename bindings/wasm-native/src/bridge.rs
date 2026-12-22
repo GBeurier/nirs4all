@@ -16,8 +16,23 @@ use std::result::Result;
 use wasm_bindgen::prelude::*;
 #[path = "../../rust/nirs4all/src/methods/controllers/estimator.rs"]
 mod estimator;
+#[path = "../../rust/nirs4all/src/methods/facets.rs"]
+pub(crate) mod facets;
 #[path = "../../rust/nirs4all/src/matrix_replay.rs"]
-pub(crate) mod native_methods_replay;
+mod matrix_replay;
+#[path = "../../rust/nirs4all/src/n4a_owner_native.rs"]
+mod n4a_owner_native;
+pub(crate) mod native_methods_replay {
+    pub(crate) use super::matrix_replay::*;
+    /// The host passes a Methods module that is already loaded, so there is no
+    /// library file to attest here. `NativeRuntime` keeps the native signature.
+    pub(crate) fn configure_attested_methods_runtime(
+        path: &std::path::Path,
+        _expected_sha256: &str,
+    ) -> dag_ml_core::artifact_facets::FacetResult<super::methods::MethodsRuntime> {
+        super::facets::configure_facet_methods_runtime(path)
+    }
+}
 #[path = "../../rust/nirs4all/src/methods/controllers/pls.rs"]
 mod pls;
 #[path = "../../rust/nirs4all/src/portable_execution.rs"]
@@ -43,7 +58,7 @@ pub(crate) mod io_training {
 }
 pub(crate) mod methods {
     pub(crate) use super::{
-        contracts, contracts::*, estimator::*, pls::*, replay::*, role_pipeline::*,
+        contracts, contracts::*, estimator::*, facets, pls::*, replay::*, role_pipeline::*,
     };
     #[derive(Clone)]
     pub(crate) struct MethodsRuntime(u32, u32);
@@ -59,6 +74,18 @@ pub(crate) mod methods {
         ))
     }
     impl MethodsRuntime {
+        pub(crate) fn configure(
+            path: impl AsRef<std::path::Path>,
+        ) -> Result<Self, super::native_methods_replay::NativeMethodsReplayError> {
+            configure_methods_runtime_for_source(path.as_ref())
+                .map_err(super::matrix_replay::replay_error)
+        }
+        /// One module serves the whole invocation: there is nothing to rebind.
+        pub(crate) fn ensure_process_binding(
+            &self,
+        ) -> Result<(), super::native_methods_replay::NativeMethodsReplayError> {
+            Ok(())
+        }
         pub(crate) fn abi_version(&self) -> (u32, u32) {
             (self.0, self.1)
         }
@@ -125,15 +152,209 @@ pub fn browser_methods_json(
     run: &str,
     host: Function,
 ) -> std::result::Result<String, JsError> {
+    with_host(host, || execute(op, request, source, run))
+}
+fn with_host<T, E: fmt::Display>(
+    host: Function,
+    action: impl FnOnce() -> Result<T, E>,
+) -> Result<T, JsError> {
     HOST.with(|slot| {
         if slot.borrow().is_some() {
             return Err(JsError::new("reentrant Methods invocation"));
         }
         slot.replace(Some(host));
-        let result = execute(op, request, source, run);
+        let result = action();
         slot.replace(None);
-        result.map_err(|e| JsError::new(&e))
+        result.map_err(|e| JsError::new(&e.to_string()))
     })
+}
+
+/// Sealed `.n4a` bytes with the view of the same fit.
+#[wasm_bindgen]
+pub struct N4aSealed {
+    bytes: Vec<u8>,
+    view_json: String,
+}
+#[wasm_bindgen]
+impl N4aSealed {
+    /// The archive. It moves out: a second call returns an empty array.
+    pub fn take_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
+    pub fn view_json(&self) -> String {
+        self.view_json.clone()
+    }
+}
+fn sealed(production: n4a_owner_native::NativeProduction) -> Result<N4aSealed, String> {
+    Ok(N4aSealed {
+        view_json: crate::n4a_owner_portable::n4a_view_json(
+            &production.container,
+            &production.training,
+        )?,
+        bytes: production.container.into_archive_bytes().into_vec(),
+    })
+}
+fn budget(working_bytes: Option<u64>) -> crate::n4a::N4aMemoryBudget {
+    crate::n4a::N4aMemoryBudget::new(working_bytes)
+}
+fn open(
+    archive: Vec<u8>,
+    memory_budget: Option<u64>,
+) -> Result<crate::n4a::OwnedN4a, crate::n4a::N4aError> {
+    crate::n4a::open_owned_n4a_bytes(archive.into_boxed_slice(), budget(memory_budget))
+}
+fn loaded() -> n4a_owner_native::NativeRuntime<'static> {
+    n4a_owner_native::NativeRuntime {
+        library: Path::new("wasm"),
+        expected_sha256: "",
+    }
+}
+
+/// Train once from an IO record and a recipe, then seal the `.n4a` archive.
+// Positional JavaScript signatures of the native actions.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn n4a_produce(
+    record: &[u8],
+    source_id: &str,
+    recipe_json: &str,
+    run_id: &str,
+    container_id: &str,
+    embed_training_record: bool,
+    memory_budget: Option<u64>,
+    host: Function,
+) -> Result<N4aSealed, JsError> {
+    with_host(host, || {
+        let recipe = n4a_owner_native::parse_native_recipe_json(recipe_json, budget(memory_budget))
+            .map_err(|e| e.to_string())?;
+        n4a_owner_native::produce_n4a_native_with_view(n4a_owner_native::NativeProduceRequest {
+            record,
+            source_id,
+            recipe: &recipe,
+            runtime: loaded(),
+            run_id,
+            container_id,
+            embed_training_record,
+            memory_budget: budget(memory_budget),
+        })
+        .map_err(|e| e.to_string())
+        .and_then(sealed)
+    })
+}
+
+/// The recipe and source of a validated archive. The constructor needs no
+/// Methods module, so an unsupported archive is refused before one is loaded.
+#[wasm_bindgen]
+pub struct N4aRetrainFacts {
+    stored: crate::n4a_owner_portable::StoredTraining,
+}
+#[wasm_bindgen]
+impl N4aRetrainFacts {
+    #[wasm_bindgen(constructor)]
+    pub fn new(archive: Vec<u8>, memory_budget: Option<u64>) -> Result<N4aRetrainFacts, JsError> {
+        crate::n4a_owner_portable::read_stored_training(
+            &open(archive, memory_budget)?,
+            budget(memory_budget),
+        )
+        .map(|stored| Self { stored })
+        .map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Fit the stored recipe on a new IO record and seal the result.
+    pub fn retrain(
+        &self,
+        record: &[u8],
+        run_id: &str,
+        container_id: &str,
+        embed_training_record: bool,
+        memory_budget: Option<u64>,
+        host: Function,
+    ) -> Result<N4aSealed, JsError> {
+        with_host(host, || {
+            n4a_owner_native::retrain_stored(
+                &self.stored,
+                n4a_owner_native::NativeRetrainRequest {
+                    record,
+                    runtime: loaded(),
+                    run_id,
+                    container_id,
+                    embed_training_record,
+                    memory_budget: budget(memory_budget),
+                },
+            )
+            .map_err(|e| e.to_string())
+            .and_then(sealed)
+        })
+    }
+}
+
+/// One checked prediction. The constructor needs no Methods module, so an
+/// unsupported archive or record is refused before one is loaded.
+#[wasm_bindgen]
+pub struct N4aPredictPlan {
+    prepared: Option<crate::n4a_owner_portable::Prepared>,
+    request_id: String,
+}
+#[wasm_bindgen]
+impl N4aPredictPlan {
+    /// `record` is `undefined` for the stored input or exact external IO bytes.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        archive: Vec<u8>,
+        entrypoint: &str,
+        record: Option<Vec<u8>>,
+        source_id: &str,
+        partition: &str,
+        require_training_schema: bool,
+        request_id: &str,
+        memory_budget: Option<u64>,
+    ) -> Result<N4aPredictPlan, JsError> {
+        use n4a_owner_native::{NativeInput, NativeSchemaPolicy};
+        let request = n4a_owner_native::NativeActionRequest {
+            entrypoint,
+            input: record
+                .as_deref()
+                .map_or(NativeInput::Stored, NativeInput::External),
+            source_id,
+            partition,
+            schema_policy: if require_training_schema {
+                NativeSchemaPolicy::RequireTrainingSchema
+            } else {
+                NativeSchemaPolicy::AllowUnavailable
+            },
+            request_id,
+            run_id: "",
+            memory_budget: budget(memory_budget),
+            runtime: loaded(),
+        };
+        n4a_owner_native::prepare_prediction(&open(archive, memory_budget)?, &request)
+            .map(|prepared| Self {
+                prepared: Some(prepared),
+                request_id: request_id.into(),
+            })
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+
+    /// Predict once. Returns `replay`, `receipt` and `sample_ids` as JSON.
+    pub fn predict(&mut self, run_id: &str, host: Function) -> Result<String, JsError> {
+        let prepared = self.prepared.take();
+        with_host(host, || {
+            let prediction = n4a_owner_native::predict_prepared(
+                prepared.ok_or("this prediction has already run")?,
+                &self.request_id,
+                run_id,
+                loaded(),
+            )
+            .map_err(|e| e.to_string())?;
+            let value = json!({
+                "replay": prediction.replay,
+                "receipt": prediction.receipt,
+                "sample_ids": prediction.sample_ids,
+            });
+            serde_json::to_string(&value).map_err(|e| e.to_string())
+        })
+    }
 }
 fn execute(op: &str, request: &str, source: &str, run: &str) -> Transport<String> {
     use procedure_charts as charts;

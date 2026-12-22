@@ -40,6 +40,12 @@
   not used during training. A warning in the result counts the unused rows.
 - Native pipelines and stacks refuse an operand that no step reads, such as
   a weight column without `fit_inputs`. The model was fitted without it and
+- `produceN4aNative`, `retrainN4aNative` and `predictN4aNative` run the same
+  controllers as the native hosts. They now accept classifiers, augmenters,
+  splitters, sample filters, declared `fit_inputs`, models that keep training
+  rows when the step allows it, `native_target_index` and partly masked
+  targets. Archives keep their format. The option `dagMl` is still accepted,
+  but the actions no longer use it.
   the result did not say so.
 - In Python, `run_portable_pipeline` and `parse_execution_plan` use your edits
   of the `pipeline` of a loaded definition. They ran the original document.
@@ -59,9 +65,9 @@
   hosts: `point_prediction`, `dimensions`, `target_names` and `guarantee`.
 - `runBrowserPortablePipeline` also evaluates classification recipes and
   recipes with a feature branch and merge.
-- Portable training and retraining plans in the browser read parameters by
-  their declared Methods type, as the native routes do. `4` and `4.0` give
-  the same recipe for a float parameter.
+- `produceN4aNative` and `retrainN4aNative` read parameters by their declared
+  Methods type, as the native routes do. `4` and `4.0` give the same recipe
+  for a float parameter.
 - JavaScript results from a dataset with a target mask can be compared.
   `predictions()` still refuses them, because its dense rows have no mask.
   Results of a classifier are labelled as classification.

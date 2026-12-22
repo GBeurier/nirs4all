@@ -13,12 +13,10 @@ pub use stack_recipe::{run_stack, StackKind, StackRecipe};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[cfg(not(target_arch = "wasm32"))]
 use dag_ml_core::artifact_facets::{build_training_artifact_facets, ArtifactFacetExport};
 use dag_ml_core::{ControllerManifest, PortablePredictorPackage, TrainingOutcome, TrainingRequest};
 use serde_json::Value;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use crate::n4a_owner_portable::NativePipelineProducerError;
 pub use crate::native_pipeline_contract::{
     validate_pipeline, NativePipelineRecipe, NativePipelineStep,
@@ -26,7 +24,6 @@ pub use crate::native_pipeline_contract::{
 
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::bind_reference_source;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::n4a_owner_portable::{
     canonical_export_training_request, check_training_retention, provider_linear_facts,
 };
@@ -46,7 +43,6 @@ pub fn run_staged_selection_pipeline(
 
 /// Complete native producer output before container composition. DAG builds
 /// every scientific facet/link and retains the exact fitted-state payloads.
-#[cfg(not(target_arch = "wasm32"))]
 pub struct NativePipelineTrainingExport {
     pub dataset: DatasetPackage,
     pub request: TrainingRequest,
@@ -157,7 +153,6 @@ pub fn native_pipeline_training_request(
     provider_training_request(dataset, &provider, recipe, library)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn provider_training_request(
     dataset: &DatasetPackage,
     provider: &DatasetPackageMethodsProvider,
@@ -197,7 +192,6 @@ pub fn native_pipeline_export_training_request(
 /// Train through the existing DAG/Methods execution and build its complete
 /// owner facet closure. Container entrypoints and IO anchors are composed by
 /// the native action module; this function does not invent dataset links.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn train_native_pipeline_for_export(
     dataset_record: &Value,
     source_id: &str,

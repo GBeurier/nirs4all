@@ -1,8 +1,8 @@
 # Native n4a actions: Stage D source
 
 This describes the native n4a actions, including the portable split,
-`retrain_n4a_native` and the portable plans under
-[Portable plans and native retrain](#portable-plans-and-native-retrain).
+`retrain_n4a_native`, the browser actions and the portable plans under
+[Shared actions and native retrain](#shared-actions-and-native-retrain).
 Source availability of an entrypoint is not parity. Qualification names the
 profile, operation, artifact, build and platform that were actually executed,
 and it is never inferred for another one. The text below states contracts and
@@ -180,17 +180,18 @@ this slice. The Rust test
 `training_view_of_a_sealed_producer_export_matches_its_model_evidence` in
 `n4a_owner_native_predict` covers the training view of a sealed producer export.
 
-## Portable plans and native retrain
+## Shared actions and native retrain
 
-This section states the portable and retrain contract. Its test targets are
+This section states the shared and retrain contract. Its test targets are
 named at the end of the section.
 
 **Split.** `n4a_owner_portable.rs` holds everything that needs no Methods
 runtime: record decoding, owner snapshot, schema and identity checks, the
 training view, `prepare_action`, `compose` and the shared seal. The file loads
-no library and reads no path, so both the native crate and `wasm-native` compile
-it. `n4a_owner_native.rs` keeps runtime attestation, cohort freezing, replay,
-calibration and the producer. `io_package_provider.rs` holds the unchanged
+no library and reads no path. `n4a_owner_native.rs` keeps cohort freezing, replay,
+calibration and the producer. The native crate and `wasm-native` compile both
+files. On WASM the host passes a Methods module that it has already loaded, so
+there is no library file to attest. `io_package_provider.rs` holds the unchanged
 `DatasetPackageMethodsProvider`; the portable module mounts it with a
 file-relative path, so a host mounts one module only.
 
@@ -209,7 +210,7 @@ because manifests are read before DAG validates. Invalid training facts still
 refuse. A full record that mixes train and test rows is scoped to its train
 rows before the facts are built (see "Mixed train/test records" below).
 
-**Seal.** Native and portable fits seal through the same two steps.
+**Seal.** Every host seals through the same two steps.
 `check_training_retention` requires `outcome.training_request_fingerprint` to
 equal the planned request and refuses lost reserved metadata.
 `seal_training_facets` then composes the owner facets and optionally embeds the
@@ -226,7 +227,14 @@ recipes retrain natively. Python exposes `retrain_n4a_native(archive_bytes, *,
 record, methods_library_path, methods_library_sha256, run_id, container_id,
 embed_training_record=True)`, which returns `{"archive_bytes", "view"}`.
 
-**Portable plans.** `prepare_predict_portable`, `prepare_train_portable`,
+**JavaScript/WASM.** `n4a_produce`, `n4a_retrain` and `n4a_predict` in
+`wasm-native` call the native actions above with the same controllers and
+scheduler. Methods runs in its own WASM module, which Core calls through one
+host function. JavaScript passes bytes and text only, so both hosts accept and
+refuse the same recipes and records. Core checks the archive and the record
+before JavaScript loads Methods.
+
+**Portable plans (Rust only).** `prepare_predict_portable`, `prepare_train_portable`,
 `prepare_retrain_portable`, `PortableTrainPlan::seal` and
 `inspect_n4a_view_json` give a host without a native runtime the same static
 checks. A plan is data: the executing DAG runtime re-admits it. A predict plan
@@ -239,7 +247,7 @@ The profile keys on roles and fitted-state capabilities, not on method names,
 and it does not narrow any native action.
 
 The test targets are `n4a_owner_portable` and the library test
-`pipeline_workflow::request_transition`. Execution by DAG WASM belongs to
+`pipeline_workflow::request_transition`. Execution in WASM belongs to
 `n4a_wasm_exchange`. To test the installed npm artifact, set
 `NIRS4ALL_CORE_WASM_DIR` to the absolute path of `node_modules/nirs4all`
 and set the six native and WASM runtime variables listed at the top of

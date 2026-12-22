@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_native_package::LoadedNativePackage;
+use crate::n4a_owner_portable::validate_independent_record;
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 
 /// Structured cohorts retain IO schema/physical identity; positional inputs
@@ -43,19 +44,6 @@ fn uncertainty_package(archive: &LoadedNativePackage) -> Result<PortablePredicto
         .predictor_package()
         .cloned()
         .map_err(|e| e.to_string())
-}
-
-/// Shared record policy; normalization and numeric decoding remain IO-owned.
-pub(crate) fn validate_independent_record(normalized: &Value) -> Result<(), String> {
-    let raw = &normalized["dataset"];
-    if !raw["groups"].is_null()
-        || normalized["origin_ids"] != raw["sample_ids"]
-        || raw.get("independent_unit_ids").is_some()
-        || raw.get("repetition_ids").is_some()
-    {
-        return Err("uncertainty requires independent physical samples without groups, origin aliases or declared experimental units/repetitions".into());
-    }
-    Ok(())
 }
 
 /// Resolve one independent cohort before native uncertainty replay and sealing.
