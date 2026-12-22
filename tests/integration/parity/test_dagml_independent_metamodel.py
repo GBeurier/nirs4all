@@ -11,7 +11,6 @@ import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.dagml.native_results import read_native_results
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -42,27 +41,17 @@ def test_independent_named_metamodels_keep_both_scores_and_archives(
         {"model": MetaModel(Ridge(alpha=1), source_models=["PLSRegression"], name="A")},
         {"model": MetaModel(Ridge(alpha=2), source_models=["Ridge"], name="B")},
     ]
-    legacy = _legacy_oracle.run(
-        pipeline, dataset, engine="legacy", allow_fallback=False, refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
     native = nirs4all.run(
         pipeline, dataset, engine="dag-ml", allow_fallback=False, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     try:
-        # Legacy attests two finite CV outputs. Its own REFIT of this shape is
-        # broken, so numerical CV scores are not required to match nested OOF.
-        legacy_meta = {
-            row["model_name"]: row
-            for row in legacy.predictions.filter_predictions(partition="val", fold_id="avg")
-            if row["model_name"] in {"A", "B"}
-        }
-        assert set(legacy_meta) == {"A", "B"}
-        assert all(np.isfinite(row["val_score"]) and row["n_samples"] == 48 for row in legacy_meta.values())
-
         assert native.execution_engine == "dag-ml"
         assert [child.cv_best["model_name"] for child in native.runs] == ["A", "B"]
+        for child in native.runs:
+            (oof,) = child.predictions.filter_predictions(partition="val", fold_id="avg")
+            assert oof["n_samples"] == 48
+            assert np.asarray(oof["y_pred"]).size == 48 and np.isfinite(oof["y_pred"]).all()
         assert all(np.isfinite(child.cv_best_score) and np.isfinite(child.best_rmse) for child in native.runs)
         assert native.runs[0].cv_best_score < native.runs[1].cv_best_score
         assert native._dagml_selection_decision["selected_candidate_id"] == "merge:stack"
@@ -94,4 +83,3 @@ def test_independent_named_metamodels_keep_both_scores_and_archives(
         )
     finally:
         native.close()
-        legacy.close()

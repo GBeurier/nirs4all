@@ -11,7 +11,6 @@ from sklearn.model_selection import StratifiedKFold
 import nirs4all
 from nirs4all.pipeline.dagml.detect import _detect_proba_mean_stacking_branch
 from nirs4all.pipeline.dagml.rt import RtError
-from tests import _legacy_oracle
 
 
 def _pipeline() -> list:
@@ -49,12 +48,6 @@ def test_legacy_and_dag_support_per_branch_probability_mean(tmp_path, monkeypatc
     assert detected is not None
     assert [entry["branch"] for entry in detected[2]] == ["branch_0", "branch_1"]
 
-    legacy = _legacy_oracle.run(
-        pipeline, (features, labels), engine="legacy", refit=False,
-        save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert legacy.cv_best_score == pytest.approx(0.9326599326599327)
-
     native = nirs4all.run(
         pipeline, (features, labels), engine="dag-ml", refit=True,
         workspace_path=tmp_path / "dag", save_artifacts=False, save_charts=False, verbose=0,
@@ -81,7 +74,6 @@ def test_legacy_and_dag_support_per_branch_probability_mean(tmp_path, monkeypatc
             assert row["val_score"] == pytest.approx(expected)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parametrize("labels", [[2.0, 5.0], [2.0, 5.0, 9.0]], ids=["binary", "multiclass"])
@@ -196,9 +188,6 @@ def test_legacy_merge_selection_metrics_complete_native_stacking(tmp_path, monke
     labels = (features[:, 0] + 0.5 * features[:, 1] > 0).astype(int)
     pipeline = _pipeline()
     pipeline[2]["merge"]["predictions"][0].update({"select": "best", "metric": metric})
-    legacy = _legacy_oracle.run(pipeline, (features, labels), engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, (features, labels), engine="dag-ml", refit=True,
                          allow_fallback=False, workspace_path=tmp_path / metric,
                          save_artifacts=False, save_charts=False, verbose=0)
@@ -216,4 +205,3 @@ def test_legacy_merge_selection_metrics_complete_native_stacking(tmp_path, monke
             assert all(metric not in report["metrics"] for report in base_reports)
     finally:
         native.close()
-        legacy.close()
