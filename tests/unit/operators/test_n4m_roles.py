@@ -342,7 +342,7 @@ def test_splitter_folds_equal_the_direct_call(data, method, columns, groups):
     labels = np.array([f"lot {i // 5}" for i in range(len(X))]) if groups else None
     splitter = roles.method_class(method)()
     direct = splitter.split(X, targets if columns else None, np.arange(len(X)) // 5 if groups else None)
-    codes = plan_split(splitter, X, targets, labels)
+    codes = plan_split(splitter, X, targets, [str(i) for i in range(len(X))], labels)
     assert len(codes) > 0
     for (train, validation), (expected_train, expected_validation) in zip(codes, direct, strict=True):
         np.testing.assert_array_equal(train, expected_train)

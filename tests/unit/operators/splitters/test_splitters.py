@@ -17,7 +17,8 @@ def test_spxy_uses_whole_physical_groups(aggregation, metric, holdout):
     y = groups / 10
     role = roles.SPXYGroupFold(aggregation=aggregation, metric=metric, n_splits=4, pca_components=3, test_size=.25 if holdout else 0.)
     direct = list(role.split(x, y, groups))
-    planned = plan_split(role, x, y, groups)
+    ids = [f"sample-{i*11}" for i in range(len(x))]
+    planned = plan_split(role, x, y, ids, groups)
     assert len(planned) == (1 if holdout else 4)
     for (train, test), (expected_train, expected_test) in zip(planned, direct, strict=True):
         assert set(train) == set(expected_train)
@@ -69,7 +70,7 @@ def test_binned_group_folds_keep_each_specimen_intact(strategy):
     X = np.arange(150.0).reshape(50, 3)
     y = groups / 10
     role = roles.BinnedStratifiedGroupKFold(n_splits=5, n_bins=5, strategy=strategy, shuffle=False)
-    folds = plan_split(role, X, y, groups)
+    folds = plan_split(role, X, y, [f"measurement-{i}" for i in range(len(X))], groups)
     direct = list(role.split(X, y, groups))
     assert len(folds) == 5
     for (train, test), (expected_train, expected_test) in zip(folds, direct, strict=True):

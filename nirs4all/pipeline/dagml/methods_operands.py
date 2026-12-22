@@ -181,13 +181,20 @@ def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: 
 USED_METHODS_STEP = ContextVar("used_methods_step", default=False)
 
 
-def plan_split(role: Any, x: np.ndarray, y: np.ndarray, groups: Any) -> list[tuple[Any, Any]]:
-    """Folds of a Methods splitter as row positions, in the order that it returns."""
+def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: Any) -> list[tuple[Any, Any]]:
+    """Folds of a Methods splitter as positions in ``ids``, in the order that it returns."""
+    from n4m import N4MError
+
+    if len(ids) != len(x):
+        raise ValueError("A splitter needs one identity for each row")
     needs = role.input_requirements()
     USED_METHODS_STEP.set(True)
     if groups is not None:
         _, groups = np.unique(groups, return_inverse=True)
-    folds = role.split(x, y if y.size and needs["y"] != "none" else None, groups if needs["groups"] != "none" else None)
+    try:
+        folds = list(role.split(x, y if y.size and needs["y"] != "none" else None, groups if needs["groups"] != "none" else None))
+    except (N4MError, ValueError) as error:
+        raise ValueError(f"{role._method_id}: {error}") from error
     return [(train.tolist(), validation.tolist()) for train, validation in folds]
 
 

@@ -215,7 +215,7 @@ preds.y_proba      # one row per sample, one column per class
 preds.class_names  # the class of each column, e.g. ["barley", "wheat"]
 ```
 
-`to_dataframe()` adds one `y_proba_<class>` column per class. `y_proba` and `class_names` are `None` for regressors, for mean fusions and for classifiers without `predict_proba`.
+`y_proba` and `class_names` are `None` for regressors, for mean fusions and for classifiers without `predict_proba`.
 
 ### PredictResult with Evaluation
 

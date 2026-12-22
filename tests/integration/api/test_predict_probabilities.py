@@ -42,8 +42,6 @@ def check(path: Path, new: np.ndarray, expected: np.ndarray, classes: np.ndarray
     assert result.class_names == classes.tolist()
     np.testing.assert_allclose(result.y_proba, expected, rtol=0, atol=atol)
     np.testing.assert_array_equal(np.ravel(result.y_pred), classes[expected.argmax(axis=1)])
-    frame = result.to_dataframe()
-    np.testing.assert_array_equal(frame[[f"y_proba_{name}" for name in classes]], result.y_proba)
 
     wrapped = NIRSPipelineClassifier.from_bundle(path)
     np.testing.assert_array_equal(wrapped.classes_, classes)

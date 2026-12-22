@@ -3915,10 +3915,6 @@ class PredictResult:
         else:
             data["y_pred"] = self.y_pred.flatten()
 
-        if self.y_proba is not None:
-            for name, column in zip(self.class_names or range(self.y_proba.shape[1]), self.y_proba.T, strict=True):
-                data[f"y_proba_{name}"] = column
-
         for coverage in self.interval_coverages:
             interval = self.intervals[coverage]
             lower = np.asarray(interval.lower)

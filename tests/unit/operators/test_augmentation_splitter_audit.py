@@ -42,7 +42,7 @@ def test_kmeans_one_representative_per_occupied_cluster(X, representatives):
     assert len(train) == len(set(train)) == representatives
     assert len(test) == 30 - representatives
     np.testing.assert_array_equal(np.sort(np.r_[train, test]), np.arange(30))
-    planned = plan_split(roles.KMeans(test_size=.3, seed=5), X, X[:, 0], None)
+    planned = plan_split(roles.KMeans(test_size=.3, seed=5), X, X[:, 0], [str(i) for i in range(len(X))], None)
     np.testing.assert_array_equal(sorted(planned[0][0]), sorted(train))
     np.testing.assert_array_equal(sorted(planned[0][1]), sorted(test))
 
@@ -51,9 +51,10 @@ def test_kmeans_one_representative_per_occupied_cluster(X, representatives):
 def test_split_seed_ratio_and_global_rng(fraction):
     X = np.random.default_rng(8).normal(size=(40, 5))
     role = roles.method_class("splitters.split_splitter")(test_size=fraction, seed=9)
+    ids = [str(i) for i in range(len(X))]
     state = np.random.get_state()
-    first = plan_split(role, X, X[:, 0], None)[0]
-    second = plan_split(role, X, X[:, 0], None)[0]
+    first = plan_split(role, X, X[:, 0], ids, None)[0]
+    second = plan_split(role, X, X[:, 0], ids, None)[0]
     np.testing.assert_array_equal(first[1], second[1])
     assert len(first[1]) == int(np.ceil(40 * fraction))
     np.testing.assert_array_equal(np.sort(np.r_[first[0], first[1]]), np.arange(40))
@@ -67,8 +68,8 @@ def test_split_seed_ratio_and_global_rng(fraction):
 def test_split_refuses_unsupported_ratios(fraction):
     X = np.arange(100).reshape(20, 5)
     role = roles.method_class("splitters.split_splitter")(test_size=fraction)
-    with pytest.raises((ValueError, N4MError), match="SPlitSplitter"):
-        plan_split(role, X, X[:, 0], None)
+    with pytest.raises(ValueError, match="splitters.split_splitter"):
+        plan_split(role, X, X[:, 0], [str(i) for i in range(len(X))], None)
 
 
 def test_spxy_pca_uses_original_target_distance():
@@ -91,10 +92,11 @@ def test_spxy_pca_uses_original_target_distance():
 def test_circular_split_does_not_modify_python_global_rng():
     X = np.arange(100).reshape(20, 5)
     role = roles.SystematicCircular(seed=12)
+    ids = [str(i) for i in range(len(X))]
     state = random.getstate()
-    train, test = plan_split(role, X, np.arange(20), None)[0]
+    train, test = plan_split(role, X, np.arange(20), ids, None)[0]
     assert random.getstate() == state
-    repeated = plan_split(role, X, np.arange(20), None)[0]
+    repeated = plan_split(role, X, np.arange(20), ids, None)[0]
     np.testing.assert_array_equal(train, repeated[0])
     np.testing.assert_array_equal(np.sort(np.r_[train, test]), np.arange(20))
 
