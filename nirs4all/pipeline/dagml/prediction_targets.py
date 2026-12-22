@@ -65,9 +65,9 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
             labels = getattr(owner, "classes_", None)
             result.__dict__["_prediction_class_axis"] = None if labels is None else np.asarray(labels).tolist()
         if probabilities is not None:
-            result.__dict__["_prediction_probabilities"] = _probability_columns(
-                probabilities, result.__dict__.get("_prediction_class_axis"), transformer,
-            )
+            axis = result.__dict__.get("_prediction_class_axis")
+            result.y_proba = _probability_columns(probabilities, axis, transformer)
+            result.class_names = _class_names(axis)
         return result
     if probabilities is not None:
         raise ValueError("learned or fixed target bins have no captured classifier probability axis")
@@ -81,8 +81,8 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
     return result
 
 
-def _probability_columns(probabilities: dict[str, Any], axis: list[Any] | None, transformer: Any) -> dict[str, Any]:
-    """Name predict_proba columns, in fitted estimator.classes_ order, by captured axis IDs."""
+def _probability_columns(probabilities: dict[str, Any], axis: list[Any] | None, transformer: Any) -> np.ndarray:
+    """Order predict_proba columns, given in fitted estimator.classes_ order, by the captured class axis."""
     if axis is None:
         raise ValueError("captured class probabilities require the fitted classifier class axis")
     classes = np.asarray(probabilities["class_labels"], dtype=float)
@@ -94,15 +94,20 @@ def _probability_columns(probabilities: dict[str, Any], axis: list[Any] | None, 
         raise ValueError("captured probability classes lie outside the fitted class axis") from exc
     if sorted(class_ids) != list(range(len(axis))):
         raise ValueError("captured probability classes must cover the complete fixed class axis once")
-    return {"class_ids": class_ids, "values": probabilities["values"]}
+    values = np.empty_like(probabilities["values"])
+    values[:, class_ids] = probabilities["values"]
+    return values
+
+
+def _class_names(axis: list[Any]) -> list[Any]:
+    return [int(item) if type(item) is float and item.is_integer() and abs(item) < 2**53 else item for item in axis]
 
 
 def prediction_probabilities(result: PredictResult) -> dict[str, Any] | None:
-    """Expose authentic captured class probabilities for explicit standalone publication."""
-    captured = result.__dict__.get("_prediction_probabilities")
-    if captured is None:
+    """Return the class probabilities of a prediction for its workspace record."""
+    if result.y_proba is None:
         return None
-    return {"class_ids": list(captured["class_ids"]), "values": captured["values"].tolist()}
+    return {"class_ids": list(range(result.y_proba.shape[1])), "values": result.y_proba.tolist()}
 
 
 def prediction_vocabulary(result: PredictResult) -> dict[str, Any] | None:
@@ -112,8 +117,7 @@ def prediction_vocabulary(result: PredictResult) -> dict[str, Any] | None:
     labels = result.__dict__["_prediction_class_axis"]
     if not isinstance(labels, list) or not labels:
         raise ValueError("Classification publication requires the complete captured class axis")
-    names = [int(item) if type(item) is float and item.is_integer() and abs(item) < 2**53 else item for item in labels]
-    return {"schema_version": 1, "class_labels": list(range(len(names))), "label_names": names}
+    return {"schema_version": 1, "class_labels": list(range(len(labels))), "label_names": _class_names(labels)}
 
 
 def categorical_scoring_targets(result: PredictResult, raw_targets: Any, validity_mask: Any = None) -> dict[str, Any] | None:

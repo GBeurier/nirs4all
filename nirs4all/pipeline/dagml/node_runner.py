@@ -772,7 +772,10 @@ class _MultiBlockEstimator:
         options = self._source_options(source_masks)
         blocks = self._restore_blocks(blocks)
         transformed = [self._transform_block(steps, block) for steps, block in zip(self._block_chains, blocks, strict=True)]
-        return np.asarray(self._model.predict_proba(transformed, **options))
+        from .methods_operands import requires_blocks
+
+        values = np.hstack(transformed) if requires_blocks(self._model) else transformed
+        return np.asarray(self._model.predict_proba(values, **options))
 
 
 class _SourceConcatEstimator:

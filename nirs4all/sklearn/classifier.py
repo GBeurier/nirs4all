@@ -147,7 +147,21 @@ class NIRSPipelineClassifier(NIRSPipeline):
         return instance
 
     def _extract_classes(self) -> None:
-        """Extract class labels from the underlying model."""
+        """Extract the class of each probability column, as ``predict`` writes it."""
+        from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeStackingModel
+        from nirs4all.pipeline.dagml.target_capture import CapturedTargetTransform
+
+        selected = self._selected_bundle_model()
+        if isinstance(selected, _DagmlNativeStackingModel):
+            selected = selected.meta_member
+        if isinstance(selected, _DagmlExportedModel):
+            classes = getattr(selected.estimator, "classes_", None)
+            if classes is not None:
+                decoder = selected.y_transform
+                self._classes = np.asarray(
+                    decoder.decode(np.asarray(classes, dtype=float).reshape(-1, 1)) if isinstance(decoder, CapturedTargetTransform) else classes
+                ).ravel()
+            return
         try:
             model = self.model_
             if hasattr(model, 'classes_'):
@@ -201,7 +215,8 @@ class NIRSPipelineClassifier(NIRSPipeline):
             X: Feature matrix (n_samples, n_features).
 
         Returns:
-            Class probability matrix (n_samples, n_classes).
+            Class probability matrix (n_samples, n_classes), with columns in
+            the order of ``classes_``.
 
         Raises:
             RuntimeError: If model doesn't support predict_proba.
@@ -218,6 +233,11 @@ class NIRSPipelineClassifier(NIRSPipeline):
         # Try to get predict_proba from underlying model
         try:
             model = self.model_
+
+            from nirs4all.api.result import _DagmlNativeStackingModel
+
+            if isinstance(model, _DagmlNativeStackingModel) and hasattr(model.meta_member.estimator, "predict_proba"):
+                return np.asarray(model.predict_proba_numeric(X))
 
             # First transform X through preprocessing
             X_transformed = self.transform(X)

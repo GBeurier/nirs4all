@@ -193,13 +193,11 @@ def predict_captured_artifact(
         from .fixed_cohort_views import FixedCohortViewStore
 
         fixed_views = FixedCohortViewStore(resolver, named_input, envelope)
-    # Only a plain single-target classifier replayed in its fitted label space
-    # has one authentic fixed class axis for predict_proba columns.
+    # A classifier that answers in its fitted label space has one class axis.
+    # A mean fusion has no class probabilities of its own.
     probability_classes = None
-    if (named_input is None and late_contract is None and runtime_target_transform is None and metadata_by_id is None
-            and len(names) == 1 and not isinstance(estimator, (
-                _MultiBlockEstimator, _SourceConcatEstimator, _DagmlNativeStackingModel,
-                _DagmlNativeFusionModel, _DagmlNativeBySourceFusionModel))):
+    if (named_input is None and runtime_target_transform is None and metadata_by_id is None
+            and len(names) == 1 and not isinstance(estimator, _DagmlNativeFusionModel)):
         probability_classes = _probability_classes(estimator)
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
@@ -280,10 +278,13 @@ def predict_captured_artifact(
         }
         probabilities: list[dict[str, Any]] = []
         if probability_classes is not None:
-            distribution = _probability_matrix(estimator, x, len(ids), **options)
+            if isinstance(estimator, _DagmlNativeStackingModel):
+                distribution = estimator.predict_proba_numeric(x, **options)
+            else:
+                distribution = _probability_matrix(estimator, x, len(ids), **options)
             if response_order is not None:
                 distribution = distribution[response_order]
-            probabilities.append(_probability_block(block, estimator, distribution.tolist()))
+            probabilities.append(_probability_block(block, _final_estimator(estimator), distribution.tolist()))
         result = _build_result(task, [block], [], {}, classification_probabilities=probabilities)
         if captured_domain is not None:
             validated = validate_captured_bin_domain(y_transform)
@@ -351,13 +352,25 @@ def predict_captured_artifact(
     return (values.ravel() if len(names) == 1 else values), evidence
 
 
+def _final_estimator(estimator: Any) -> Any:
+    """Return the fitted estimator that decides: the meta-model of a stack, or the estimator."""
+    from nirs4all.api.result import _DagmlNativeStackingModel
+
+    return estimator.meta_member.estimator if isinstance(estimator, _DagmlNativeStackingModel) else estimator
+
+
 def _probability_classes(estimator: Any) -> list[float] | None:
     """Return the fitted class axis of a classifier exposing real predict_proba."""
-    from .target_capture import _predicts_encoded_classes
+    from .target_capture import CapturedTargetTransform, _predicts_encoded_classes
 
-    if not _predicts_encoded_classes(estimator) or not callable(getattr(estimator, "predict_proba", None)):
+    final = _final_estimator(estimator)
+    if final is not estimator:
+        transform = estimator.meta_member.y_transform
+        if transform is not None and not (isinstance(transform, CapturedTargetTransform) and transform.transformer is None):
+            return None
+    if not _predicts_encoded_classes(final) or not callable(getattr(final, "predict_proba", None)):
         return None
-    classes = np.asarray(getattr(estimator, "classes_", None), dtype=float)
+    classes = np.asarray(getattr(final, "classes_", None), dtype=float)
     if classes.ndim != 1 or len(classes) < 2 or not np.isfinite(classes).all() or len(np.unique(classes)) != len(classes):
         raise ValueError("captured classifier probabilities require one fixed fitted class axis")
     return [float(label) for label in classes]

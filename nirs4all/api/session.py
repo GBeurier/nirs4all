@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, cast
 
-from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
+from nirs4all.pipeline.dagml.host_container import N4aSource, former_engine_message, open_n4a_source
 
 if TYPE_CHECKING:
     from nirs4all.api.result import PredictResult, RunResult
@@ -615,6 +615,8 @@ class Session:
                 metadata=metadata,
                 model_name="MethodsN4MM",
                 preprocessing_steps=[],
+                y_proba=metadata.pop("y_proba", None),
+                class_names=metadata.pop("class_names", None),
             )
 
         from nirs4all.pipeline.dagml.rt import RtError
@@ -894,7 +896,7 @@ def load_session(
             loaded._n4a_source = active_source
             source = None
             return loaded
-        raise ValueError("This host bundle requires conversion to a current DAG archive")
+        raise ValueError(former_engine_message(active_source))
     finally:
         if source is not None:
             source.close()

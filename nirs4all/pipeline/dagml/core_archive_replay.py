@@ -490,6 +490,17 @@ def _decode_prediction(
     return cast(np.ndarray, values)
 
 
+def replayed_probabilities(outcome: dict[str, Any], sample_ids: Sequence[str]) -> tuple[np.ndarray, list[int]] | None:
+    """Class probabilities of a native replay in ``sample_ids`` order, with the class ID of each column."""
+    blocks = outcome.get("classification_probabilities")
+    if not blocks:
+        return None
+    (block,) = blocks
+    row = {sample_id: index for index, sample_id in enumerate(block["sample_ids"])}
+    values = np.asarray(block["values"], dtype=float)[[row[sample_id] for sample_id in sample_ids]]
+    return values, [int(label) for label in block["class_labels"]]
+
+
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -501,5 +512,6 @@ __all__ = [
     "CoreArchiveValidation",
     "core_input",
     "predict_core_methods_archive_v2",
+    "replayed_probabilities",
     "validate_core_methods_archive_v2",
 ]

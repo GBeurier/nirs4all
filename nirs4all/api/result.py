@@ -3541,6 +3541,10 @@ class PredictResult:
         intervals: Materialized conformal intervals keyed by coverage.
         sample_ids: Optional row labels aligned with ``y_pred`` rows, in the same
             order. Routes that only know positions leave it ``None``.
+        y_proba: Class probabilities of a classifier that has ``predict_proba``,
+            one row per ``y_pred`` row and one column per class. ``None`` for
+            other models.
+        class_names: Class of each ``y_proba`` column, as written in ``y_pred``.
 
     Properties:
         values: Alias for y_pred (for consistency).
@@ -3574,6 +3578,8 @@ class PredictResult:
     preprocessing_steps: list[str] = field(default_factory=list)
     intervals: dict[float, Any] = field(default_factory=dict)
     sample_ids: list[str] | None = None
+    y_proba: np.ndarray | None = None
+    class_names: list[Any] | None = None
 
     def __post_init__(self):
         """Ensure y_pred is a numpy array."""
@@ -3908,6 +3914,10 @@ class PredictResult:
                 data[f"y_pred_{i}"] = self.y_pred[:, i]
         else:
             data["y_pred"] = self.y_pred.flatten()
+
+        if self.y_proba is not None:
+            for name, column in zip(self.class_names or range(self.y_proba.shape[1]), self.y_proba.T, strict=True):
+                data[f"y_proba_{name}"] = column
 
         for coverage in self.interval_coverages:
             interval = self.intervals[coverage]

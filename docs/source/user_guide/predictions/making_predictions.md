@@ -203,6 +203,20 @@ preds.is_multioutput  # True if multi-output prediction
 preds.flatten()       # flattened 1D array
 ```
 
+### Class Probabilities
+
+For a classifier with `predict_proba`, the result also holds the probabilities:
+
+```python
+preds = nirs4all.predict(model="classifier.n4a", data=X_new)
+
+preds.y_pred       # predicted labels
+preds.y_proba      # one row per sample, one column per class
+preds.class_names  # the class of each column, e.g. ["barley", "wheat"]
+```
+
+`to_dataframe()` adds one `y_proba_<class>` column per class. `y_proba` and `class_names` are `None` for regressors, for mean fusions and for classifiers without `predict_proba`.
+
 ### PredictResult with Evaluation
 
 When you provide both `X` and `y` (as a tuple), you can evaluate the predictions against ground truth:

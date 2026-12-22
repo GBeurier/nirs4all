@@ -269,6 +269,26 @@ def test_fixed_learned_late_uses_native_preflight_and_no_optimizer(monkeypatch: 
         np.testing.assert_array_equal(actual.y_pred.ravel(), np.asarray(names)[expected.argmax(axis=1)])
 
 
+@pytest.mark.xfail(strict=True, reason="needs DAG-ML and Core builds that return the class probabilities of a replay")
+@pytest.mark.parametrize("late", [False, True])
+def test_native_archive_returns_class_probabilities_on_new_rows(tmp_path: Path, late: bool) -> None:
+    cohort, new = example.make_dataset(), example.make_dataset(29, prediction=True)
+    names = sorted(set(cohort.y.tolist()))
+    vocabulary = {"schema_version": 1, "class_labels": [0, 1, 2], "label_names": names}
+    train, rows = np.flatnonzero(np.asarray(cohort.partitions) == "train"), np.arange(len(new.sample_ids))
+    if late:
+        steps = example.make_late(("image", "nir"))
+        params = {"late.image.n_components": 1, "late.nir.n_components": 1, "late.meta.n_components": 1}
+    else:
+        steps, params = [{"model": example.make_model(("nir", "image", "series", "metadata"))}], {"early.n_components": 1}
+    expected = topology_probabilities(steps, cohort, train, new, rows, params, vocabulary)
+    with _run([GroupKFold(3), *steps], cohort, tmp_path / "workspace") as result:
+        actual = nirs4all.predict(result.export(tmp_path / "native.n4a"), new, engine="dag-ml")
+    assert actual.class_names == names
+    np.testing.assert_allclose(actual.y_proba, expected, rtol=0, atol=2e-7)
+    assert not {"y_proba", "class_names"} & actual.metadata.keys()
+
+
 def test_large_original_int64_labels_survive_fixed_archive_replay(tmp_path: Path) -> None:
     source = example.make_dataset(n_classes=2, numeric=True)
     label_map = {-9: -(1 << 62) + 5, 17: (1 << 62) + 3}

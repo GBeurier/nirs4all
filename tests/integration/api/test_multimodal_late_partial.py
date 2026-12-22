@@ -216,8 +216,10 @@ def test_partial_target_or_source_refit_and_cold_replay(classification: bool, so
     assert replay.metadata["target_names"] == list(training.target_names)
     if classification:
         np.testing.assert_array_equal(replay.y_pred, expected)
+        np.testing.assert_allclose(replay.y_proba, probabilities, rtol=1e-9, atol=1e-9)
     else:
         np.testing.assert_allclose(replay.y_pred, expected, rtol=1e-9, atol=1e-9)
+        assert replay.y_proba is None
     for relation in replay.metadata["predict_cohort"]["relations"]["records"]:
         presence = relation["metadata"]["prediction_source_presence"]
         assert set(presence) == set(training.sources)

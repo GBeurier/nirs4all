@@ -151,6 +151,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written by SDK 1.10.0.** Train it again with `nirs4all.retrain`.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`.
+- `nirs4all.predict` returns the class probabilities of a classifier on new
+  rows: `PredictResult.y_proba`, with the class of each column in
+  `class_names`. This includes stacks and joined sources. Both are `None` for
+  regressors, mean fusions and classifiers without `predict_proba`.
+- `NIRSPipelineClassifier.classes_` gives the training labels in the order of
+  the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
+  `predict_proba` now also works for a stack.
 
 ### Workspaces
 

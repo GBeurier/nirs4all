@@ -646,7 +646,7 @@ def predict_methods_multimodal_archive(path: str | Path, data: Any, *, methods_l
     from nirs4all.api.portable_archive import read_portable_predictor_archive_v2
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    from .core_archive_replay import _decode_prediction, _resolve_methods_library_identity
+    from .core_archive_replay import _decode_prediction, _resolve_methods_library_identity, replayed_probabilities
     from .dataset import _materialize_dataset
     from .raw_replay_lowerer import _source_outcome_fingerprint
 
@@ -726,11 +726,15 @@ def predict_methods_multimodal_archive(path: str | Path, data: Any, *, methods_l
             vocabulary = graph_vocabulary(graph)
             values = decode_labels(values, vocabulary)
             profile = CLASSIFICATION_PROFILE
+        distribution = replayed_probabilities(evidence, cohort.sample_ids)
+        probabilities = {} if distribution is None or vocabulary is None else {
+            "y_proba": distribution[0], "class_names": [vocabulary["label_names"][label] for label in distribution[1]],
+        }
         audit = copy.deepcopy(controller.audit)
         if any(event.get("operation") in {"fit", "FIT_CV", "REFIT"} for event in audit):
             raise RuntimeError("Methods multimodal inference unexpectedly performed training")
         return values, {"engine": "core-native", "native_profile": profile, "classification": vocabulary, "archive_path": str(path),
                         "archive_schema_version": 2, "sample_ids": list(cohort.sample_ids), "target_names": ["y"],
-                        "outcome_id": outcome_id, "run_id": run_id, "training_performed": False, "methods_multimodal_audit": audit}
+                        "outcome_id": outcome_id, "run_id": run_id, "training_performed": False, "methods_multimodal_audit": audit, **probabilities}
     finally:
         controller.close()
