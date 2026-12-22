@@ -11,8 +11,9 @@ import pandas as pd
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
+import nirs4all
 from nirs4all.data import SpectroDataset
-from tests import _legacy_oracle
+from nirs4all.workspace.store import WorkspaceStore
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
 PIPELINE_NAME = "multimodal_portable_roundtrip"
@@ -247,6 +248,7 @@ def _spectro_dataset(dataset: dict[str, Any]) -> SpectroDataset:
     X = np.asarray(portable["X"], dtype=np.float64).reshape(portable["rows"], portable["cols"])
     y = np.asarray(portable["y"], dtype=np.float64)
     spectro = SpectroDataset(dataset["name"])
+    spectro.set_task_type("regression")
     spectro.add_samples(X, headers=dataset["feature_headers"], header_unit="text")
     spectro.add_metadata(pd.DataFrame(dataset["samples"]))
     spectro.add_targets(y)
@@ -372,37 +374,70 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
     predictions.to_parquet(predictions_path, index=False)
     _write_json(predictions_json_path, {"rows": predictions.to_dict(orient="records")})
 
-    run_summary: dict[str, Any] = {"status": "not_run"}
-    result = _legacy_oracle.run(
-        pipeline,
-        _spectro_dataset(dataset),
-        engine="legacy",
-        name=PIPELINE_NAME,
-        verbose=0,
-        save_charts=False,
-        save_artifacts=True,
-        workspace_path=workspace_dir,
-        show_spinner=False,
-        random_state=42,
-        refit=True,
-    )
-    export_summary: dict[str, Any]
-    export_path = artifacts_dir / "python-best-model.n4a"
-    try:
-        exported = result.export(export_path)
-        export_summary = {"status": "created", "path": exported.name, "sha256": _file_hash(exported)}
-    except Exception as exc:  # pragma: no cover - export availability is reported, not required for oracle generation
-        export_summary = {"status": "blocked", "reason": str(exc)}
-
-    run_summary = {
-        "status": "passed",
-        "workspace_path": str(workspace_dir),
-        "workspace_exists": workspace_dir.exists(),
-        "num_predictions": int(result.num_predictions),
-        "best_rmse": _finite_or_none(result.best_rmse),
-        "best_r2": _finite_or_none(result.best_r2),
-        "export": export_summary,
+    spectro = _spectro_dataset(reopened_dataset)
+    features = np.asarray(spectro.x({}))
+    targets = np.asarray(spectro.y({})).ravel()
+    train, validation = next(roles.KennardStone(test_size=0.25).split(features))
+    components = _component_values(reopened_pipeline["pipeline"][-1])
+    expected = {
+        n: PLSRegression(n_components=n).fit(features[train], targets[train]).predict(features[validation]).ravel()
+        for n in components
     }
+    by_validation_id = dict(zip(validation.tolist(), range(len(validation)), strict=True))
+    export_path = artifacts_dir / "python-best-model.n4a"
+    with nirs4all.run(
+        reopened_pipeline, spectro, engine="dag-ml", name=PIPELINE_NAME,
+        verbose=0, save_charts=False, save_artifacts=True, workspace_path=workspace_dir,
+        show_spinner=False, random_state=42, refit=True,
+    ) as result:
+        assert result.execution_engine == "dag-ml"
+        validation_rows = result.predictions.filter_predictions(partition="val", fold_id="0", load_arrays=True)
+        assert len(validation_rows) == len(expected)
+        matched = set()
+        for row in validation_rows:
+            indices = list(row["sample_indices"])
+            assert len(indices) == len(validation) and set(indices) == set(validation.tolist())
+            order = [by_validation_id[index] for index in indices]
+            actual = np.asarray(row["y_pred"]).ravel()
+            np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), targets[indices])
+            matches = [
+                n for n, values in expected.items()
+                if np.allclose(actual, values[order], atol=PREDICTION_TOLERANCE, rtol=0)
+            ]
+            n, = matches
+            assert n not in matched
+            matched.add(n)
+        assert matched == set(expected)
+
+        winner = min(expected, key=lambda n: np.mean((expected[n] - targets[validation]) ** 2))
+        rmse = np.sqrt(np.mean((expected[winner] - targets[validation]) ** 2))
+        np.testing.assert_allclose(result.cv_best_score, rmse, rtol=0, atol=PREDICTION_TOLERANCE)
+        assert winner == oracle["selected"]["n_components"]
+        final = result.final
+        final_id = final["id"]
+        exported = result.export(export_path)
+        run_summary = {
+            "status": "passed",
+            "workspace_path": str(workspace_dir),
+            "workspace_exists": workspace_dir.exists(),
+            "num_predictions": int(result.num_predictions),
+            "best_rmse": _finite_or_none(result.best_rmse),
+            "best_r2": _finite_or_none(result.best_r2),
+            "export": {"status": "created", "path": exported.name, "sha256": _file_hash(exported)},
+        }
+
+    with WorkspaceStore.open_readonly(workspace_dir) as workspace:
+        stored = workspace.get_prediction(final_id, load_arrays=True)
+    replay_model = PLSRegression(n_components=winner).fit(features, targets)
+    positions = np.asarray(stored["sample_indices"])
+    ids = stored["sample_ids"]
+    assert positions.tolist() == list(range(len(features)))
+    np.testing.assert_array_equal(stored["y_true"].ravel(), targets[positions])
+    refit_expected = replay_model.predict(features[positions]).ravel()
+    np.testing.assert_allclose(stored["y_pred"].ravel(), refit_expected, rtol=0, atol=PREDICTION_TOLERANCE)
+    restored = nirs4all.predict(exported, {"X": features[positions][::-1], "sample_ids": ids[::-1]}, engine="dag-ml")
+    assert restored.sample_ids == ids[::-1]
+    np.testing.assert_allclose(restored.y_pred.ravel(), refit_expected[::-1], rtol=0, atol=PREDICTION_TOLERANCE)
 
     evidence = {
         "scenario_id": SCENARIO_ID,

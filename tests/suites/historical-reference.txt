@@ -1,3 +1,5 @@
+tests/e2e/test_pipeline_generation_performance.py::test_generate_family
+tests/e2e/test_pipeline_reopen_paper_repository.py::test_reopen_rerun_parity
 tests/integration/parity/test_parity_baseline.py::test_legacy_gold_baseline[aggregation_classification_vote]
 tests/integration/parity/test_parity_baseline.py::test_legacy_gold_baseline[aggregation_rep_mean]
 tests/integration/parity/test_parity_baseline.py::test_legacy_gold_baseline[aggregation_rep_median]

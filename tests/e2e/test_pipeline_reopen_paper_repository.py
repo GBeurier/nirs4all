@@ -15,6 +15,7 @@ import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.sklearn import NIRSPipeline
+from nirs4all.workspace.store import WorkspaceStore
 from tests import _legacy_oracle
 from tests.integration.parity._datasets import dataset_path
 
@@ -339,9 +340,10 @@ def test_native_paper_recipe_reopens_and_replays_held_out_by_id(tmp_path, monkey
     y_test = _vector(dataset.y({"partition": "test"}))
     model = PLSRegression(n_components=5).fit(snv(x_train), y_train)
     expected_test = _vector(model.predict(snv(x_test)))
+    project = tmp_path / "project"
     with nirs4all.run(
         _load_saved_pipeline(saved_pipeline), dataset, engine="dag-ml", random_state=42, refit=True,
-        workspace_path=tmp_path / "project", save_charts=False, verbose=0,
+        workspace_path=project, save_charts=False, verbose=0,
     ) as result:
         assert result.execution_engine == "dag-ml"
         final = result.final
@@ -358,6 +360,18 @@ def test_native_paper_recipe_reopens_and_replays_held_out_by_id(tmp_path, monkey
         raise AssertionError("Cold paper archive replay fitted a model")
 
     monkeypatch.setattr(PLSRegression, "fit", unexpected_fit)
+    with WorkspaceStore.open_readonly(project) as workspace:
+        stored = workspace.get_prediction(final["id"], load_arrays=True)
+    assert stored["sample_ids"] == final["metadata"]["physical_sample_id"]
+    np.testing.assert_array_equal(stored["sample_indices"], test_ids)
+    np.testing.assert_array_equal(_vector(stored["y_true"]), y_test)
+    np.testing.assert_allclose(_vector(stored["y_pred"]), expected_test, rtol=0, atol=1e-8)
+    cold = nirs4all.predict(
+        model=final, workspace_path=project, trust_host_state=True, engine="dag-ml",
+        data={"X": x_test[::-1], "sample_ids": stored["sample_ids"][::-1]},
+    )
+    assert cold.sample_ids == stored["sample_ids"][::-1]
+    np.testing.assert_allclose(_vector(cold.y_pred), expected_test[::-1], rtol=0, atol=1e-8)
     for matrix, expected, ids in ((x_test, expected_test, test_ids), (x_train, _vector(model.predict(snv(x_train))), train_ids)):
         replay_ids = [f"sample.{index}" for index in reversed(ids)]
         replay = nirs4all.predict(archive, {"X": matrix[::-1], "sample_ids": replay_ids}, engine="dag-ml")

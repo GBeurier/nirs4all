@@ -488,3 +488,93 @@ def test_generate_family(artifacts_dir: Path) -> None:
     assert python_open_pipeline["selected_model_match"] is True
     assert python_open_pipeline["selected_metric_match"] is True
     assert python_open_pipeline["prediction_rows_match"] is True
+
+
+def test_native_reopened_zip_family_preserves_all_variant_predictions(tmp_path: Path) -> None:
+    from sklearn.cross_decomposition import PLSRegression
+
+    from nirs4all.workspace.store import WorkspaceStore
+
+    case = get_case("generator_zip_paired")
+    path = tmp_path / "pipeline-candidate.n4a.json"
+    candidate = _candidate_descriptor(case)
+    _write_json(path, candidate)
+    reopened = json.loads(path.read_text(encoding="utf-8"))
+    assert _stable_hash(reopened) == _stable_hash(candidate)
+    assert reopened["variants"] == [{"n_components": n, "scale": True} for n in _PERFORMANCE_ZIP_COMPONENTS]
+    pipeline = _pipeline_from_descriptor(reopened)
+    dataset = DatasetConfigs(dataset_path(case.dataset_key)).get_dataset_at(0)
+    train_ids = np.asarray(dataset.index_column("sample", {"partition": "train"}))
+    test_ids = np.asarray(dataset.index_column("sample", {"partition": "test"}))
+    x = dataset.x({}, layout="2d").astype(np.float64)
+    centered = x - x.mean(axis=1, keepdims=True)
+    x = (centered / x.std(axis=1, keepdims=True)).astype(np.float32)
+    y = np.asarray(dataset.y({})).ravel()
+    expected = {}
+    validation_scores = {}
+    for n in _PERFORMANCE_ZIP_COMPONENTS:
+        blocks = {}
+        for fold, (fit, val) in enumerate(pipeline[1].split(x[train_ids])):
+            fit_ids, val_ids = train_ids[fit], train_ids[val]
+            model = PLSRegression(n_components=n, scale=True).fit(x[fit_ids], y[fit_ids])
+            blocks["val", str(fold)] = (val_ids, model.predict(x[val_ids]).ravel())
+            blocks["test", str(fold)] = (test_ids, model.predict(x[test_ids]).ravel())
+        expected[n] = blocks
+        by_id = {}
+        for (partition, _), (indices, points) in blocks.items():
+            if partition == "val":
+                for index, value in zip(indices, points, strict=True):
+                    by_id.setdefault(index, []).append(value)
+        validation_scores[n] = np.sqrt(np.mean([
+            (np.mean(values) - y[index]) ** 2 for index, values in by_id.items()
+        ]))
+
+    project = tmp_path / "project"
+    with nirs4all.run(
+        pipeline, dataset, engine="dag-ml", workspace_path=project, random_state=42, refit=True,
+        save_charts=False, save_artifacts=True, verbose=0,
+    ) as result:
+        assert result.execution_engine == "dag-ml"
+        assert result.num_predictions >= reopened["expected_min_predictions"]
+        final_id = result.final["id"]
+        np.testing.assert_allclose(result.cv_best_score, min(validation_scores.values()), rtol=0, atol=1e-9)
+
+    groups = {}
+    with WorkspaceStore.open_readonly(project) as workspace:
+        for row in workspace.iter_prediction_records():
+            scope = (row["partition"], row["fold_id"])
+            if scope in expected[_PERFORMANCE_ZIP_COMPONENTS[0]]:
+                blocks = groups.setdefault(row["chain_id"], {})
+                assert scope not in blocks
+                blocks[scope] = row
+        final = workspace.get_prediction(final_id, load_arrays=True)
+    assert len(groups) == len(expected)
+    matched = {}
+    physical_ids = {}
+    for chain_id, rows in groups.items():
+        answers = []
+        for n, blocks in expected.items():
+            assert rows.keys() == blocks.keys()
+            if all(
+                np.array_equal(rows[scope]["sample_indices"], indices)
+                and np.allclose(rows[scope]["y_pred"].ravel(), points, rtol=0, atol=1e-8)
+                for scope, (indices, points) in blocks.items()
+            ):
+                answers.append(n)
+        n, = answers
+        assert n not in matched.values()
+        matched[chain_id] = n
+        for scope, (indices, _) in expected[n].items():
+            np.testing.assert_array_equal(rows[scope]["y_true"].ravel(), y[indices])
+            ids = rows[scope]["sample_ids"]
+            assert len(set(ids)) == len(indices)
+            for index, identifier in zip(indices, ids, strict=True):
+                assert physical_ids.setdefault(index, identifier) == identifier
+    assert set(matched.values()) == set(_PERFORMANCE_ZIP_COMPONENTS)
+    winner_n = min(validation_scores, key=validation_scores.__getitem__)
+    assert matched[final["chain_id"]] == winner_n
+    assert final["sample_ids"] == [physical_ids[index] for index in test_ids]
+    winner = PLSRegression(n_components=winner_n, scale=True).fit(x[train_ids], y[train_ids])
+    np.testing.assert_array_equal(final["sample_indices"], test_ids)
+    np.testing.assert_array_equal(final["y_true"].ravel(), y[test_ids])
+    np.testing.assert_allclose(final["y_pred"].ravel(), winner.predict(x[test_ids]).ravel(), rtol=0, atol=1e-8)
