@@ -2,9 +2,9 @@
 
 The learner must be fitted on ``y - base_oof``, where every base prediction
 comes from rows outside its own fit, and the automatic gate on learner
-predictions that are out of fold as well. SDK 1.10.0 reported the score of the
-base model as the CV score of the residual model, so its CV value is not a
-reference for the fused prediction.
+predictions that are out of fold as well. Published SDK 1.10.0 passes the
+in-process cases. The private pre-1.7 engine behind the historical tests
+reported the base model's CV score instead, so its CV value is not a reference.
 """
 
 from __future__ import annotations

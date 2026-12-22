@@ -1,9 +1,10 @@
 """Stacked meta-models recomputed with direct sklearn fits.
 
-SDK 1.10.0 checked chained, scoped and partially covered meta-models only
-through finite scores and replay. These tests recompute every fold prediction,
-every level score and the refit without calling the SDK or DAG-ML. The meta
-learner must see out-of-fold base predictions only, at every depth.
+The historical tests checked chained, scoped and partially covered meta-models
+only through finite scores and replay. These tests recompute every fold
+prediction, every level score and the refit without calling the SDK or DAG-ML.
+The meta learner must see out-of-fold base predictions only, at every depth.
+Published SDK 1.10.0 gives the same values on float32-rounded targets.
 """
 
 from __future__ import annotations
@@ -177,7 +178,7 @@ def test_branch_scope_decides_which_base_predictions_reach_the_meta_learner(tmp_
     CoverageStrategy.DROP_INCOMPLETE, CoverageStrategy.IMPUTE_MEAN, CoverageStrategy.IMPUTE_ZERO, CoverageStrategy.IMPUTE_FOLD_MEAN,
 ])
 def test_partial_outer_coverage_never_puts_imputed_rows_in_the_meta_fit(tmp_path, cohort, strategy: CoverageStrategy) -> None:
-    """Complete inner predictions replace the sparse outer ones that 1.10.0 dropped or filled."""
+    """Complete inner predictions replace the sparse outer ones that the private pre-1.7 engine dropped or filled."""
     dataset, x, y = cohort
     splitter = ShuffleSplit(n_splits=3, test_size=0.2, random_state=42)
     x_train, y_train, x_test, y_test = x[:_N_TRAIN], y[:_N_TRAIN], x[_N_TRAIN:], y[_N_TRAIN:]

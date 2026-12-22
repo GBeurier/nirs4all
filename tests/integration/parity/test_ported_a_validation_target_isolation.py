@@ -1,9 +1,9 @@
 """Changing the targets of a validation fold must not change its predictions.
 
-SDK 1.10.0 failed this check for chained meta-models (they were fitted on
-outer validation targets), for supervised wavelength selection and for
-target-balanced augmentation (both ran once before the split). The check
-needs no reference implementation: it compares two public runs.
+The check needs no reference implementation: it compares two public runs.
+Published SDK 1.10.0 passes it. The private pre-1.7 engine behind the
+historical tests did not for chained meta-models, which it fitted on outer
+validation targets.
 """
 
 from __future__ import annotations

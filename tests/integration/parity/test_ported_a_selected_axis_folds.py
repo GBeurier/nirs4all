@@ -1,9 +1,10 @@
 """Wavelength selection followed by resampling, recomputed fold by fold.
 
-SDK 1.10.0 selected the wavelengths once on all training rows before CV, so its
-CV scores used validation targets. Each fold must select on its own training
-rows, resample on the wavelengths it kept, and the exported refit must return
-the scored held-out predictions.
+Each fold must select on its own training rows, resample on the wavelengths it
+kept, and the exported refit must return the scored held-out predictions.
+Published SDK 1.10.0 does this. The private pre-1.7 engine behind the
+historical tests selected once before CV, so its CV scores used validation
+targets.
 """
 
 from __future__ import annotations

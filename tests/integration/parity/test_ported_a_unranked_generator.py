@@ -1,6 +1,6 @@
 """An operator generator without validation keeps every refit and ranks none.
 
-SDK 1.10.0 returned the variant with the lowest held-out test error, which
+Published SDK 1.10.0 returned the variant with the lowest test error, which
 selects on the test set. Both refits stay available here. Each must equal the
 same recipe run alone, and the variant that 1.10.0 published must keep its
 measured error.
