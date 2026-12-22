@@ -214,8 +214,16 @@ def run_companion(
         if key not in outputs:
             outputs[key] = _output_chain(row, source, primary, entry, run_id, fitted)
         chain = outputs[key]
+        branch_view = row["result_metadata"].get("branch_view_of")
+        if branch_view is not None:
+            base = presentations.get(branch_view)
+            if (not base or base not in chain["predictions"] or "branch_view_of" in base
+                    or base["partition"] != row["partition"] or base["fold_id"] != str(row["fold_id"])):
+                raise ValueError("A branch view must name one matching terminal measurement")
         chain["predictions"].append({
             "prediction_id": row["id"], "partition": row["partition"], "fold_id": str(row["fold_id"]),
+            **({"branch_view_of": branch_view, "branch_id": row["branch_id"], "branch_name": row["branch_name"]}
+               if branch_view is not None else {}),
             "native_partition": role, "created_at": row["created_at"], "step_idx": row["step_idx"],
             "projection": {key: source[key] for key in ("schema", "producer_node", "role", "unavailable_partitions",
                                                        "target_domains", "target_domain_context") if key in source},

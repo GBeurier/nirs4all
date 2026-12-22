@@ -134,6 +134,9 @@ def project_named_stacking(
         views.extend((meta_node_id, meta_label, index, name, pipeline) for index, name in enumerate(branch_names))
     else:
         views.append((meta_node_id, meta_label, None, None, pipeline))
+    # ALL_BRANCHES exposes the terminal in every branch, but each fold and
+    # partition comes from a single prediction in the shared DAG outcome.
+    terminal_rows: dict[tuple[str, str], str] = {}
     for producer, label, branch_id, branch_name, training_pipeline in views:
         if producer == meta_node_id:
             own_captures = captures if meta_captures is None else meta_captures
@@ -154,6 +157,12 @@ def project_named_stacking(
             row["branch_name"] = branch_name
             row["stacking_role"] = stacking_role
             row["result_metadata"] = {**(row.get("result_metadata") or {}), "dagml_producer_node": producer, "stacking_role": stacking_role}
+            if producer == meta_node_id and meta_per_branch:
+                scope = (row["partition"], str(row["fold_id"]))
+                if branch_id == 0:
+                    terminal_rows[scope] = row["id"]
+                else:
+                    row["result_metadata"]["branch_view_of"] = terminal_rows[scope]
         for metadata in child.per_dataset.values():
             metadata["producer_node"] = producer
             metadata["stacking_oof_execution"] = "nested_oof_v1"

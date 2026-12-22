@@ -343,9 +343,10 @@ def _projection_rows(predictions: Predictions, *, measurements_only: bool = Fals
             # The linked table contains measurements only. run_companion
             # binds these points to a separate typed prediction at import.
             continue
-        if measurements_only and "aggregate_evidence" in (entry.get("result_metadata") or {}):
-            # Derived reports retain their IDs in the SDK companion. They are
-            # never additional sample blocks in the original DAG ScoreSet.
+        if measurements_only and ("aggregate_evidence" in (entry.get("result_metadata") or {})
+                                  or "branch_view_of" in (entry.get("result_metadata") or {})):
+            # Derived reports and additional views of the same stacked
+            # terminal retain their IDs only in the SDK companion.
             continue
         y_true = entry.get("y_true")
         y_pred = entry.get("y_pred")

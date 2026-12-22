@@ -642,7 +642,7 @@ class WorkspaceStore:
                 native_role = item["native_partition"]
                 if measurements_only and native_role == "prediction":
                     continue
-                if not include_display_aliases and role != native_role:
+                if not include_display_aliases and (role != native_role or "branch_view_of" in item):
                     continue
                 if current != entry["run_id"]:
                     current = entry["run_id"]
@@ -671,6 +671,7 @@ class WorkspaceStore:
                     "n_samples": len(block["sample_ids"]), "branch_path": _json(chain.get("branch_path")),
                     "scores": _json(scores), "best_params": _json(chain.get("best_params")), "val_score": val,
                     **{k: chain.get(k) for k in ("model_class", "preprocessings", "branch_id", "branch_name")},
+                    **{k: item[k] for k in ("branch_id", "branch_name") if k in item},
                     **{k: block.get(k) for k in ("model_name", "config_name", "variant_id", "task_type", "metric", "test_score",
                                                "train_score", "refit_context", "fold_id")},
                 }
@@ -694,6 +695,8 @@ class WorkspaceStore:
                         "dagml_projection": projection,
                         "workspace_run": {"workspace_id": self._workspace_id, "run_id": current, "sha256": entry["sha256"]},
                     }
+                    if "branch_view_of" in item:
+                        row["result_metadata"]["branch_view_of"] = item["branch_view_of"]
                     if "output_role" in run["provenance"]:
                         row["result_metadata"]["output_role"] = run["provenance"]["output_role"]
                     if "classification_axis" in block:
