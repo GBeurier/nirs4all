@@ -175,9 +175,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     scalers, MSC and PCA. Row-wise steps such as SNV keep their results, and
     so do branches that also hold the model.
   - *What to do.* Train again. A file trained before keeps its transforms.
-  - *What is refused.* Folds without training rows for a group. The transform
-    has nothing to learn there, and the message names the fold and the group.
-    A row-wise step still runs.
+  - *Folds without training rows for a group.* The transform of that group
+    learns from all training rows of the fold, as in SDK 1.10.0, and a warning
+    names the group.
 - **Recheck the scores of a `by_metadata` model branch without a merge.**
   `cv_best_score`, `best_score` and `result.models` now cover the rows of all
   groups, as with `{"merge": "concat"}`. SDK 1.10.0 gave the scores of the

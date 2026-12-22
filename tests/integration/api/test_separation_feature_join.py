@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from nirs4all.operators.models import ResidualModel
 
 
 @pytest.mark.sklearn
@@ -222,7 +223,7 @@ def test_a_scaler_per_site_removes_the_difference_between_sites(tmp_path: Path) 
 
 
 def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
-    """A row-wise step still runs for that site. A scaler has nothing to learn and says so."""
+    """A row-wise step runs for that site. A scaler learns from all training rows of the fold, and a warning says so."""
     from nirs4all.operators.transforms import StandardNormalVariate
 
     sites = np.array(["west"] * 12 + ["east"] * 24 + ["west", "east"] * 3)
@@ -236,5 +237,26 @@ def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
     held_out = np.concatenate([Ridge().fit(rowwise[fit], y[fit]).predict(rowwise[rows]) for fit, rows in KFold(3).split(np.arange(36))])
     with nirs4all.run(recipe(StandardNormalVariate()), data, workspace_path=tmp_path / "rowwise", save_charts=False, verbose=0) as result:
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y[:36]) ** 2)), rel=1e-4)
-    with pytest.raises((ValueError, DagMlRuntimeError), match="StandardScaler learns from the training rows of each group.*site='west'"):
-        nirs4all.run(recipe(StandardScaler()), data, workspace_path=tmp_path / "scaler", save_charts=False, verbose=0)
+
+    held_out = []
+    for fit, rows in KFold(3).split(np.arange(36)):
+        scaled = np.empty(X.shape)
+        for site in ("west", "east"):
+            own = fit[sites[fit] == site]
+            scaled[sites == site] = StandardScaler().fit(X[own if own.size else fit].astype(float)).transform(X[sites == site])
+        held_out.append(Ridge().fit(scaled[fit], y[fit]).predict(scaled[rows]))
+    with (
+        pytest.warns(UserWarning, match="StandardScaler learns from the training rows of each group.*site='west'"),
+        nirs4all.run(recipe(StandardScaler()), data, workspace_path=tmp_path / "scaler", save_charts=False, verbose=0) as result,
+    ):
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((np.concatenate(held_out) - y[:36]) ** 2)), rel=1e-4)
+
+
+def test_inner_folds_of_a_residual_model_can_lack_a_site(tmp_path: Path) -> None:
+    """The inner folds are automatic: with alternating sites each one holds out a whole site, and the recipe still runs."""
+    sites = np.array(["west", "east"] * 21)
+    data, _, _ = _site_offsets(sites, 36)
+    recipe = [KFold(3), {"branch": {"by_metadata": "site", "steps": [StandardScaler()]}}, {"merge": "concat"},
+              {"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)}]
+    with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        assert np.isfinite(result.cv_best_score) and np.isfinite(result.best_rmse)

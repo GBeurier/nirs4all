@@ -1318,13 +1318,14 @@ def _run_fitted_transform_node(
     if fold_ids and not view["sample_ids"]:
         from nirs4all.controllers.transforms.transformer import TransformerMixinController
 
-        # A row-wise transform learns nothing from rows, so a value without training rows can still use it.
+        # The group has nothing to learn from here. Its rows use the transform of all training rows, as in SDK 1.10.0.
+        # The folds inside a stack or a residual model are drawn automatically, so a refusal could not be avoided.
         operator = route_graph_node(node_lookup(task["node_plan"]["node_id"]), variant_overrides=_variant_overrides(task, task["node_plan"]["node_id"]))
         if not TransformerMixinController._is_stateless(operator):
             group = " and ".join(f"{key}={value!r}" for key, value in ((_branch_selector(task) or {}).get("metadata") or {}).items())
-            raise ValueError(
-                f"{type(operator).__name__} learns from the training rows of each group, and fold {task.get('fold_id') or 'refit'!r} "
-                f"has none for {group or 'one branch'}. Use folds that keep training rows of every group"
+            warnings.warn(
+                f"{type(operator).__name__} learns from the training rows of each group. Where a fit has none for {group or 'one branch'}, "
+                "it learns from all training rows for that group.", stacklevel=2,
             )
         view["sample_ids"] = fold_ids
     fit_on_all = view["partition"] == "all_observations" or (task["phase"] == "REFIT" and metadata.get("nirs4all_fit_on_all"))
