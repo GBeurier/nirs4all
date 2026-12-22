@@ -1,25 +1,9 @@
-"""CONFORMANCE: error / refusal parity (B-011 / SW5 §6c, PYREF-err).
+"""Public and backend refusals retain stable RT-003 cause mappings.
 
-Today every ``pytest.raises`` in the parity dir is single-engine dag-ml-only
-(A2 §4.4). No test feeds the SAME invalid pipeline to BOTH engines and asserts
-the same refusal, and nothing pins the dag-ml refusal to a STABLE cause string.
-This module closes both gaps:
-
-* **Cross-engine refusal parity.** A structurally invalid pipeline (a model
-  given impossible hyperparameters) must be rejected by BOTH ``engine="legacy"``
-  and ``engine="dag-ml"`` — the dag-ml leg must RAISE, never silently fall back
-  to legacy and mask the bug (the fallback contract catches only
-  ``DagMlUnsupported``/``DagMlUnavailable``; a genuine fit failure propagates —
-  ``errors.py:_raise_run_failure``). This proves the engines agree on *which
-  pipelines are invalid*, not only on valid-pipeline numerics.
-
-* **Stable dag-ml refusal cause.** Each dag-ml refusal maps to a stable
-  ``RtError.cause`` from the CAP-004 / RT-003 vocabulary through the shared
-  runtime envelope helpers (``DagMlUnsupported → unsupported_shape``,
-  ``DagMlUnavailable → unavailable_backend``, a genuine runtime failure →
-  ``runtime_error``, bad request/workspace/spec → ``invalid_request``). The
-  vocabulary is owned by CAP-004; this test references it, it does not invent
-  strings.
+These cases exercise a genuine fit error, a malformed data request and
+an unsupported operator with the native runtime available. The frozen
+comparison separately records the retired runner's rejection of the
+same invalid input and estimator declaration.
 """
 
 from __future__ import annotations
@@ -33,7 +17,6 @@ import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline.dagml.errors import DagMlUnavailable, DagMlUnsupported, _reject_multi_model
 from nirs4all.pipeline.dagml.rt import RT_ERROR_CAUSES, RtError
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -56,44 +39,29 @@ def _valid_pipeline() -> list:
     return [ShuffleSplit(n_splits=2, random_state=0), {"model": PLSRegression(n_components=2)}]
 
 
-def test_invalid_pipeline_refused_by_both_engines() -> None:
-    """The same invalid pipeline RAISES on legacy AND on dag-ml (no silent fallback).
+def test_invalid_pipeline_preserves_native_runtime_failure(monkeypatch, tmp_path) -> None:
+    """A real impossible fit propagates as a DAG runtime error."""
+    from dag_ml import DagMlRuntimeError
+    from nirs4all_core import native_workspace
 
-    The dag-ml leg must propagate — a genuine fit failure is NOT an unsupported
-    shape, so ``run()`` re-raises instead of redirecting to legacy
-    (``errors.py:_raise_run_failure``). If dag-ml silently fell back here it would
-    run the SAME invalid pipeline on legacy and hit the SAME error, so the raise
-    is asserted on both legs independently.
-    """
-    with pytest.raises(Exception) as legacy_exc:  # noqa: PT011 - cross-engine: type differs per engine
-        _legacy_oracle.run(
-            pipeline=_invalid_hyperparam_pipeline(),
-            dataset=DatasetConfigs(dataset_path("regression")),
-            verbose=0,
-            engine="legacy",
-        )
-
-    with pytest.raises(Exception) as dagml_exc:  # noqa: PT011
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    project = tmp_path / "invalid-fit"
+    native_workspace(project, "create", project_id="bad-hyperparameters")
+    before = native_workspace(project, "list", read_only=True)
+    with pytest.raises(DagMlRuntimeError, match=r"n_components.*99999") as error:
         nirs4all.run(
             pipeline=_invalid_hyperparam_pipeline(),
             dataset=DatasetConfigs(dataset_path("regression")),
-            verbose=0,
-            engine="dag-ml",
+            workspace_path=project, save_artifacts=False, save_charts=False,
+            allow_fallback=False, verbose=0, engine="dag-ml",
         )
 
-    # Both engines reject the invalid pipeline (the parity claim).
-    assert legacy_exc.value is not None and dagml_exc.value is not None
-
-    # The dag-ml refusal carries a STABLE cause from the CAP-004 / RT-003 vocab.
-    cause = RtError.runtime_error(dagml_exc.value, verb="run").cause
-    assert cause in RT_ERROR_CAUSES, f"dag-ml refusal cause {cause!r} not in RT-003 vocabulary"
-    # A genuine fit failure (not an unsupported-shape / unavailable-backend
-    # refusal) classifies to runtime_error — the engines agree it is a real
-    # rejection, not a coverage gap that should have fallen back.
-    assert cause == "runtime_error", (
-        f"invalid-hyperparameter refusal should map to runtime_error, got {cause!r} "
-        f"(dag-ml raised {type(dagml_exc.value).__name__})"
-    )
+    mapped = RtError.runtime_error(error.value, verb="run")
+    assert mapped.cause in RT_ERROR_CAUSES
+    assert mapped.cause == "runtime_error"
+    assert mapped.verb == "run"
+    assert "n_components" in mapped.message
+    assert native_workspace(project, "list", read_only=True) == before
 
 
 def test_dagml_refusals_map_to_stable_rt_error_causes() -> None:
@@ -128,7 +96,7 @@ def test_dagml_refusals_map_to_stable_rt_error_causes() -> None:
         assert error.cause in RT_ERROR_CAUSES
 
 
-def test_unsupported_operator_refusal_maps_to_unsupported_shape() -> None:
+def test_unsupported_operator_refusal_maps_to_unsupported_shape(tmp_path) -> None:
     """A dag-ml-only unsupported operator raises the catchable backend error and maps through ``RtError``."""
     from nirs4all.pipeline.dagml.steps import _assert_supported_operators
 
@@ -141,17 +109,36 @@ def test_unsupported_operator_refusal_maps_to_unsupported_shape() -> None:
     assert error.cause in RT_ERROR_CAUSES
 
 
-def test_invalid_dataset_spec_maps_to_invalid_request_on_both_engines(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A malformed dataset partition spec is an invalid request on both engines, not a dag-ml fallback signal."""
-    import nirs4all.pipeline.dagml.run_backend as run_backend
+    with pytest.raises(RtError, match="custom controller") as public:
+        nirs4all.run(
+            [object()], (np.zeros((5, 2)), np.arange(5, dtype=float)),
+            engine="dag-ml", allow_fallback=False, workspace_path=tmp_path / "unsupported",
+            save_artifacts=False, save_charts=False, verbose=0,
+        )
+    assert public.value.cause == error.cause
+    assert public.value.verb == error.verb
 
-    monkeypatch.setattr(run_backend, "preflight_dagml_backend", lambda _cli: None)
+
+def test_invalid_dataset_spec_maps_to_invalid_request_before_fit(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """The public data parser refuses the malformed partition before model fitting."""
+    from nirs4all_core import native_workspace
+
+    def forbidden_fit(*args, **kwargs):
+        pytest.fail("malformed partition reached the estimator")
+
+    monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
+    workspace = tmp_path / "bad-dataset"
+    native_workspace(workspace, "create", project_id="bad-dataset")
+    before = native_workspace(workspace, "list", read_only=True)
     malformed_dataset = (np.zeros((5, 2)), np.arange(5, dtype=float), {"train": "bad"})
-    for engine in ("legacy", "dag-ml"):
-        with pytest.raises(Exception) as excinfo:  # noqa: PT011 - exact parser/load exception differs by engine path
-            (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(pipeline=_valid_pipeline(), dataset=malformed_dataset, verbose=0, engine=engine)
-
-        assert not isinstance(excinfo.value, (DagMlUnsupported, DagMlUnavailable))
-        error = RtError.invalid_request(excinfo.value, verb="run")
-        assert error.cause == "invalid_request"
-        assert error.verb == "run"
+    with pytest.raises(ValueError, match="Invalid partition spec for 'train': bad") as excinfo:
+        nirs4all.run(
+            pipeline=_valid_pipeline(), dataset=malformed_dataset,
+            engine="dag-ml", allow_fallback=False, workspace_path=workspace,
+            save_artifacts=False, save_charts=False, verbose=0,
+        )
+    assert not isinstance(excinfo.value, (DagMlUnsupported, DagMlUnavailable))
+    error = RtError.invalid_request(excinfo.value, verb="run")
+    assert error.cause == "invalid_request"
+    assert error.verb == "run"
+    assert native_workspace(workspace, "list", read_only=True) == before

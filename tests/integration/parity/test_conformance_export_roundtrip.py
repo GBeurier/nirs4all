@@ -1,27 +1,7 @@
-"""CONFORMANCE: export_model → reload → predict round-trips on BOTH engines.
+"""Conformance for native model export, verified replay and explicit refusals.
 
-Pins the model-export contract for representative shapes. Two regimes, matching
-how ``RunResult.export_model`` actually behaves:
-
-* **NATIVE single-model dag-ml run** (regression single, classification, sweep,
-  y_processing) — with native results enabled (``results_path=``) the dag-ml
-  backend captures the fitted REFIT chain and ``export_model`` exports it
-  DIRECTLY as a predict-capable ``_DagmlExportedModel`` (P3 Slice 2c-ii). The
-  reloaded model's ``predict(X_test)`` reproduces the run's final-(test)
-  ``y_pred`` EXACTLY (asserted within 1e-6; measured 0.0). The captured model
-  embeds the preprocessing, so it predicts on RAW test X.
-
-* **Branch dag-ml run** (branch + merge) — the default dag-ml path either exports
-  a captured single native artifact or refuses when the shape is not a single
-  replayable artifact. The legacy engine still writes a loadable artifact for
-  the same shape.
-
-The legacy engine's ``export_model`` returns the BARE estimator at the model
-step (no preprocessing wrapper), so its ``predict`` on raw X does not reproduce
-the run's y_pred — the exactness claim is dag-ml-native only. For legacy we
-assert the export round-trips (writes + loads).
-
-Slow: each case runs twice. Gated by ``slow``.
+The frozen SDK 1.10.0 branch case separately confirms the historical artifact
+was loadable. The active branch always exercises the real DAG-ML export path.
 """
 
 from __future__ import annotations
@@ -31,18 +11,17 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pytest
+from sklearn.cross_decomposition import PLSRegression
 
 import nirs4all
 from nirs4all.api.result import RunResult
-from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.target_capture import CapturedTargetTransform
-from tests import _legacy_oracle
 from tests._runner_guard import forbid_pipeline_runner
 
 from . import _conformance_helpers as H
-from ._datasets import dataset_path
+from ._archive_reference import holdout_test_x
 from ._registry import PipelineCase, get
 
 pytestmark = [pytest.mark.parity, pytest.mark.slow]
@@ -59,19 +38,6 @@ _BRANCH_MERGE = "branch_dup_two_way_merge_features"
 _Y_PROCESSING = "round_trip_with_y_processing_inverse"
 
 _EXACT_CASES = (_REGRESSION_SINGLE, _CLASSIFICATION, _SWEEP, _Y_PROCESSING)
-
-
-def _test_x(dataset_key: str) -> tuple[list[int], np.ndarray]:
-    """The held-out test sample ids + their 2D feature matrix (raw, pre-preprocessing).
-
-    X is returned at the dataset's NATIVE storage dtype (float32) — the same dtype the dag-ml RUN
-    predicts on (the resolver/node_runner no longer widen X to float64). Feeding the reloaded export
-    model float64 would diverge it from the run's final-(test) y_pred (the captured estimator is
-    dtype-faithful; only the test input differs), so the round-trip oracle uses native X.
-    """
-    base = DatasetConfigs(dataset_path(dataset_key)).get_dataset_at(0)
-    ids = [int(s) for s in base.index_column("sample", {"partition": "test"})]
-    return ids, np.asarray(base.x_rows(ids, layout="2d"))
 
 
 def _final_test_by_sample(result) -> dict[int, np.ndarray]:
@@ -91,8 +57,8 @@ def _minimal_dagml_result(*, export_spec: dict[str, object] | None = None) -> Ru
 @pytest.mark.parametrize(
     ("kwargs", "expected_fragment"),
     [
-        ({"source": {"prediction_id": "p0"}}, "source=/chain_id"),
-        ({"chain_id": "chain-0"}, "source=/chain_id"),
+        ({"source": {"prediction_id": "p0"}}, "source= for independent outputs"),
+        ({"chain_id": "chain-0"}, "chain_id= for a retained workspace REFIT"),
     ],
 )
 def test_dagml_n4a_export_rejects_workspace_selectors_before_legacy_refit(
@@ -101,19 +67,26 @@ def test_dagml_n4a_export_rejects_workspace_selectors_before_legacy_refit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Explicit workspace selectors on a dag-ml result fail fast and do not refit.
-
-    ``source=`` and ``chain_id=`` name legacy workspace records. A dag-ml run has
-    no such workspace, so the export path must raise before materializing the
-    explicit compatibility delegate.
-    """
+    """Unbound selectors cannot select a retained state or materialize a refit."""
     result = _minimal_dagml_result(export_spec={"pipeline": [], "dataset": object()})
 
     forbid_pipeline_runner(monkeypatch)
 
+    destination = tmp_path / "model.n4a"
     with pytest.raises(NotImplementedError, match=expected_fragment):
-        result.export(tmp_path / "model.n4a", **kwargs)
+        result.export(destination, **kwargs)
+    assert not destination.exists()
+    assert not hasattr(result, "_dagml_legacy_result")
 
+
+def test_dagml_exports_refuse_legacy_refit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _minimal_dagml_result(export_spec={"pipeline": [], "dataset": object()})
+    forbid_pipeline_runner(monkeypatch)
+    for export, filename in ((result.export, "model.n4a"), (result.export_model, "model.joblib")):
+        path = tmp_path / filename
+        with pytest.raises(ValueError, match="Exports cannot retrain a pipeline"):
+            export(path, compatibility="legacy-refit")
+        assert not path.exists()
     assert not hasattr(result, "_dagml_legacy_result")
 
 
@@ -153,7 +126,7 @@ def test_native_dagml_export_reproduces_final_test_pred(case_name: str, tmp_path
     if len(result._dagml_refit_artifacts) != 1:  # noqa: SLF001
         pytest.skip(f"{case_name}: not a single-artifact native run; covered by the refusal test")
 
-    ids, x_test = _test_x(case.dataset_key)
+    ids, x_test = holdout_test_x(case.dataset_key)
     reloaded = H.round_trip_export_reload_predict(result, x_test, tmp_path / "model.joblib")
 
     by_sample = _final_test_by_sample(result)
@@ -176,32 +149,35 @@ def test_native_dagml_export_reproduces_final_test_pred(case_name: str, tmp_path
         np.testing.assert_array_equal(actual, expected)
 
 
-def test_branch_merge_export_model_uses_native_or_refuses_without_legacy_refit(tmp_path: Path) -> None:
-    """A branch/merge run exports on legacy; dag-ml exports native single-artifact shapes or refuses."""
+def test_branch_merge_export_model_uses_native_or_refuses_without_legacy_refit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A branch/merge must export the captured model or refuse without refitting."""
     case: PipelineCase = get(_BRANCH_MERGE)
-    dataset = H.make_dataset(case)
-
-    legacy = _legacy_oracle.run(pipeline=case.pipeline, dataset=dataset, verbose=0, engine="legacy")
-    legacy_out = tmp_path / "model_legacy.joblib"
-    legacy_path = legacy.export_model(legacy_out)
-    assert Path(legacy_path).exists(), f"{_BRANCH_MERGE} (engine='legacy'): export_model wrote no file"
-    assert hasattr(joblib.load(legacy_path), "predict")
+    forbid_pipeline_runner(monkeypatch)
 
     dagml = nirs4all.run(
         pipeline=case.pipeline,
-        dataset=dataset,
+        dataset=H.make_dataset(case),
         verbose=0,
         engine="dag-ml",
         results_path=str(tmp_path / "res_dagml"),
     )
-    if not dagml._is_dagml_engine():  # noqa: SLF001
-        pytest.skip(f"{_BRANCH_MERGE}: dag-ml ran legacy fallback on this build; dag-ml export refusal N/A")
+    assert dagml._is_dagml_engine()  # noqa: SLF001
 
+    def forbid_refit(*args: object, **kwargs: object) -> None:
+        pytest.fail("Export or replay refitted the branch estimator")
+
+    monkeypatch.setattr(PLSRegression, "fit", forbid_refit)
     dagml_out = tmp_path / "model_dagml.joblib"
     if len(dagml._dagml_refit_artifacts) == 1:  # noqa: SLF001
+        ids, x_test = holdout_test_x(case.dataset_key)
         dagml_path = dagml.export_model(dagml_out)
         assert Path(dagml_path).exists(), f"{_BRANCH_MERGE} (engine='dag-ml'): native export_model wrote no file"
-        assert hasattr(joblib.load(dagml_path), "predict")
+        model = joblib.load(dagml_path)
+        assert hasattr(model, "predict")
+        by_sample = _final_test_by_sample(dagml)
+        assert set(ids) == set(by_sample)
+        actual = np.asarray(model.predict(x_test)).reshape(len(ids), -1)
+        np.testing.assert_allclose(actual, np.stack([by_sample[sample_id] for sample_id in ids]), rtol=0, atol=1e-6)
     else:
         with pytest.raises(RtError) as excinfo:
             dagml.export_model(dagml_out)
