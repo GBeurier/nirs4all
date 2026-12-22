@@ -33,6 +33,7 @@ def test_multi_source_preserves_axes_and_independent_noise():
     np.testing.assert_array_equal(result.sources["a"], repeated.sources["a"])
     dataset = MultiSourceGenerator(random_state=42).create_dataset(48, sources=sources + [{"name": "aux", "type": "aux", "n_features": 3}])
     assert dataset.n_sources == 3
+    assert dataset.num_samples == 48
     assert len(dataset.headers(0)) == 41 and len(dataset.headers(2)) == 3
     np.testing.assert_allclose(dataset.wavelengths_nm(0), np.arange(1100, 1120.1, .5))
 

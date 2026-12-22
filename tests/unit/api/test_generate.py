@@ -185,6 +185,7 @@ class TestGenerateFunction:
             engine="dag-ml",
         )
 
+        assert X.shape[0] == len(y) == 50
         assert np.all(np.isfinite(X))
         assert np.all(np.isfinite(y))
 
@@ -200,6 +201,7 @@ class TestGenerateFunction:
             engine="dag-ml",
         )
 
+        assert X.shape[0] == len(y) == 50
         assert np.all(np.isfinite(X))
 
     def test_generate_complexity_complex(self):
@@ -214,6 +216,7 @@ class TestGenerateFunction:
             engine="dag-ml",
         )
 
+        assert X.shape[0] == len(y) == 50
         assert np.all(np.isfinite(X))
 
     def test_generate_wavelength_range(self):
