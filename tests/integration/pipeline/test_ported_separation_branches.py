@@ -152,31 +152,42 @@ def test_by_source_model_parameter_generator(sources, tmp_path) -> None:
     _check_sources(PARAMETERS, sources, tmp_path)
 
 
-def _check_groups(scalers: list[Any], pipeline: list[Any], sources: Any, sites: np.ndarray, tmp_path: Path) -> None:
+def _group_points(scalers: list[Any], sources: Any, sites: np.ndarray) -> tuple[dict[Any, Any], dict[Any, dict[int, float]], tuple[int, ...]]:
+    """Predictions of each (site, scaler, scope), and the scaler with the lowest validation error of each site."""
     blocks, y = sources
-    x = blocks[0]
-    rows = _run(pipeline, _dataset([x], y, sites), tmp_path)
-    scopes = [("val", str(fold), fit, validation) for fold, (fit, validation) in enumerate(SPLITTER.split(np.arange(TRAIN)))]
-    expected = {}
-    for index, scaler in enumerate(scalers):
-        for partition, fold, fit, ids in [*scopes, ("test", "final", np.arange(TRAIN), np.arange(TRAIN, TOTAL))]:
-            points = np.empty(TOTAL)
-            for site in np.unique(sites):
-                train, evaluate = fit[sites[fit] == site], ids[sites[ids] == site]
-                points[evaluate] = make_pipeline(scaler, Ridge()).fit(x[train], y[train]).predict(x[evaluate])
-            expected[index, partition, fold] = ids, points
-    for partition, fold, found in [("val", "0", len(scalers)), ("val", "1", len(scalers)), ("test", "final", 1)]:
+    x, names = blocks[0], np.unique(sites)
+    scopes = {("val", str(fold)): scope for fold, scope in enumerate(SPLITTER.split(np.arange(TRAIN)))}
+    scopes["test", "final"] = np.arange(TRAIN), np.arange(TRAIN, TOTAL)
+    points: dict[Any, dict[int, float]] = {}
+    for site, (index, scaler), (scope, (fit, ids)) in product(names, enumerate(scalers), scopes.items()):
+        train, evaluate = fit[sites[fit] == site], ids[sites[ids] == site]
+        points[site, index, scope] = dict(zip(evaluate, make_pipeline(scaler, Ridge()).fit(x[train], y[train]).predict(x[evaluate]), strict=True))
+
+    def error(site: Any, index: int) -> float:
+        return float(np.mean([(value - y[row]) ** 2 for scope in scopes if scope[0] == "val" for row, value in points[site, index, scope].items()]))
+
+    return scopes, points, tuple(min(range(len(scalers)), key=lambda index: error(site, index)) for site in names)
+
+
+def _check_groups(scalers: list[Any], pipeline: list[Any], sources: Any, sites: np.ndarray, tmp_path: Path) -> None:
+    """Each site has its own choice of scaler, and the final fit keeps the choice with the lowest validation error of each site."""
+    blocks, y = sources
+    names = np.unique(sites)
+    rows = _run(pipeline, _dataset([blocks[0]], y, sites), tmp_path)
+    scopes, points, best = _group_points(scalers, sources, sites)
+    for scope, (_, ids) in scopes.items():
         observed: dict[Any, dict[int, float]] = {}
         for row in rows:
-            if (row["partition"], str(row["fold_id"])) == (partition, fold):
+            if (row["partition"], str(row["fold_id"])) == scope:
                 key = row["result_metadata"]["dagml_projection"]["variant_id"]
                 observed.setdefault(key, {}).update(zip(row["sample_indices"], np.ravel(row["y_pred"]), strict=True))
-        matches = {
-            index for index in range(len(scalers)) for values in observed.values()
-            if sorted(values) == sorted(expected[index, partition, fold][0])
-            and np.allclose([values[i] for i in values], expected[index, partition, fold][1][list(values)], rtol=TOLERANCE, atol=TOLERANCE)
-        }
-        assert len(observed) == len(matches) == found
+        found = []
+        for values in observed.values():
+            assert sorted(values) == sorted(ids)
+            found += [choice for choice in product(range(len(scalers)), repeat=len(names)) if all(
+                np.isclose(values[row], value, rtol=TOLERANCE, atol=TOLERANCE)
+                for site, index in zip(names, choice, strict=True) for row, value in points[site, index, scope].items())]
+        assert sorted(found) == ([best] if scope[0] == "test" else list(product(range(len(scalers)), repeat=len(names))))
 
 
 def _by_site(*steps: Any) -> dict[str, Any]:
@@ -191,10 +202,23 @@ def test_each_metadata_group_keeps_its_scores_without_a_merge(sources, sites, tm
     _check_groups([StandardScaler()], [SPLITTER, _by_site(StandardScaler(), Ridge())], sources, sites, tmp_path)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError, RuntimeError), strict=True, reason="a generated metadata branch trains, then its result is lost")
-@pytest.mark.parametrize("scalers, pipeline", [
-    pytest.param([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge())], id="or-without-merge"),
-    pytest.param([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}], id="or"),
-])
-def test_metadata_forms_lost_after_training_match_independent_fits(scalers, pipeline, sources, sites, tmp_path) -> None:
-    _check_groups(scalers, pipeline, sources, sites, tmp_path)
+def test_each_metadata_group_chooses_its_own_operator(sources, sites, tmp_path) -> None:
+    _check_groups([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge())], sources, sites, tmp_path)
+
+
+@pytest.mark.filterwarnings("ignore:The branch has choices")
+def test_generated_metadata_groups_with_a_join_keep_the_selected_models(sources, sites, tmp_path) -> None:
+    blocks, y = sources
+    pipeline = [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}]
+    with nirs4all.run(pipeline, _dataset([blocks[0]], y, sites), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "groups.n4a")
+    replay = np.ravel(nirs4all.predict(archive, _dataset([blocks[0]], y, sites)).y_pred)
+    _, points, best = _group_points([StandardScaler(), Normalizer()], sources, sites)
+    expected = {row: value for site, index in zip(np.unique(sites), best, strict=True) for row, value in points[site, index, ("test", "final")].items()}
+    np.testing.assert_allclose(replay[-len(expected):], [expected[row] for row in sorted(expected)], rtol=TOLERANCE, atol=TOLERANCE)
+
+
+@pytest.mark.filterwarnings("ignore:The branch has choices")
+@pytest.mark.xfail(raises=ValueError, strict=True, reason="DAG-ML removes the join from the plan of a generated variant, so the joined rows have no score; same in published 1.10.0")
+def test_generated_metadata_groups_can_be_joined(sources, sites, tmp_path) -> None:
+    _check_groups([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}], sources, sites, tmp_path)

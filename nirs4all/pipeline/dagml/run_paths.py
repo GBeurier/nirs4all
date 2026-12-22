@@ -10,6 +10,7 @@ into a :class:`~nirs4all.api.result.RunResult`.
 from __future__ import annotations
 
 import copy
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -2204,21 +2205,8 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     if outcome["returncode"] != 0:
         _raise_run_failure(outcome, "dag-ml separation-branch run failed")
 
-    winner_variant_id = next(
-        (
-            report.get("variant_id")
-            for report in (outcome["scores"] or {}).get("reports", [])
-            if report.get("partition") == "final" and report.get("fold_id") is None
-        ),
-        None,
-    )
-    if winner_variant_id is None and not refit:
-        winner_variant_id = next(
-            (report.get("variant_id") for report in (outcome["scores"] or {}).get("reports", [])
-             if report.get("partition") == "validation" and report.get("fold_id") != "avg"),
-            None,
-        )
-    results_by_variant = _frames_by_variant(outcome["results"], winner_variant_id) if winner_variant_id is not None else None
+    winner_variant_id = outcome["selected_refit_variant_ids"][0]
+    results_by_variant = _frames_by_variant(outcome["results"], winner_variant_id)
 
     # The concat-merge producer's reports carry both the full-universe cross-fold OOF average
     # (`cv_best_score`) AND a reassembled `(test, fold_id=None)` block (`best_rmse`): dag-ml's native
@@ -2230,7 +2218,11 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
             outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type, producer=_MERGE_NODE_ID,
             config_name=config_name, refit_artifacts=outcome["refit_artifacts"], results_by_variant=results_by_variant, identity=identity,
         )
-        if refit and test_samples:
+        if any(step["kind"] == "generator" for branch in fanned_dsl["steps"][0]["branches"] for step in branch["steps"]):
+            # DAG-ML removes the join from the plan of each generated variant. The selected model of each group is still fitted.
+            warnings.warn("The branch has choices, so merge: 'concat' gives no joined predictions or scores, and the workspace "
+                          "stores nothing. The selected model of each group can be exported. Remove the merge to get the scores of each group", stacklevel=2)
+        elif refit and test_samples:
             held_out = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=False)
             if len(held_out) != 1 or sorted(held_out[0]["sample_indices"]) != sorted(test_samples):
                 raise ValueError("Metadata partitions must predict every declared held-out sample exactly once")
@@ -2250,6 +2242,10 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
         result._dagml_score_set = outcome["scores"]  # noqa: SLF001
         result._dagml_refit_artifacts = outcome["refit_artifacts"]  # noqa: SLF001
         result._dagml_node_results = outcome["results"]  # noqa: SLF001
+        if len(results_by_variant) > 1:
+            # Each group has its own choices, so a variant is one choice for every group.
+            result._dagml_selected_variant_id = winner_variant_id  # noqa: SLF001
+            result._dagml_variant_frames = results_by_variant  # noqa: SLF001
     from .native_results import separation_replay_manifest
 
     replay_manifest = separation_replay_manifest(graph, key, outcome["refit_artifacts"])
