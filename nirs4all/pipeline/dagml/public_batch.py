@@ -37,6 +37,26 @@ def _projection_identity(row: dict[str, Any]) -> tuple[str, str, str, str, str, 
     return identity if any(identity) else None
 
 
+def _find_row(result: RunResult, identifier: str) -> dict[str, Any] | None:
+    """Return a row of ``predictions``, or the row that scores all groups of a branch together."""
+    row = result.predictions.get_prediction_by_id(identifier, load_arrays=False)
+    if row is None and result._ranked_predictions is not None:
+        row = result._ranked_predictions.get_prediction_by_id(identifier, load_arrays=False)
+    return row
+
+
+def _artifact_identity(result: RunResult, row: dict[str, Any]) -> tuple[str, str, str, str, str, str, str] | None:
+    """Return the identity of the file that holds the model of a row.
+
+    A branch without a merge exports the models of all its groups in one file, so its rows differ by group only.
+    """
+    identity = _projection_identity(row)
+    if identity is None or result._ranked_predictions is None:
+        return identity
+    dataset, config, variant, _, model, _, _ = identity
+    return dataset, config, variant, "", model, "", ""
+
+
 def _validate_leaf_export_selection(
     result: RunResult,
     source: dict[str, Any] | None,
@@ -47,7 +67,7 @@ def _validate_leaf_export_selection(
         return
 
     canonical = result.best
-    canonical_identity = _projection_identity(canonical)
+    canonical_identity = _artifact_identity(result, canonical)
     if canonical_identity is None:
         raise DagMlExportRefusal(
             "batch export",
@@ -58,8 +78,8 @@ def _validate_leaf_export_selection(
     requested_identities: list[tuple[str, str, str, str, str, str, str]] = []
     if source is not None:
         identifier = source.get("id") or source.get("prediction_id")
-        resolved = result.predictions.get_prediction_by_id(identifier, load_arrays=False) if identifier else None
-        identity = _projection_identity(resolved) if resolved is not None else None
+        resolved = _find_row(result, identifier) if identifier else None
+        identity = _artifact_identity(result, resolved) if resolved is not None else None
         if identity is None:
             raise DagMlExportRefusal(
                 "batch export",
@@ -69,7 +89,7 @@ def _validate_leaf_export_selection(
         requested_identities.append(identity)
     if chain_id is not None:
         chain_rows = result.predictions.filter_predictions(chain_id=chain_id, load_arrays=False)
-        identities = {_projection_identity(row) for row in chain_rows}
+        identities = {_artifact_identity(result, row) for row in chain_rows}
         if not chain_rows or None in identities or len(identities) != 1:
             raise DagMlExportRefusal(
                 "batch export",
@@ -168,7 +188,7 @@ class DagMLBatchResult(RunResult):
         if chain_id is not None:
             matches = [result for result in self.runs if result.predictions.filter_predictions(chain_id=chain_id)]
         elif identifier:
-            matches = [result for result in self.runs if result.predictions.get_prediction_by_id(identifier, load_arrays=False) is not None]
+            matches = [result for result in self.runs if _find_row(result, identifier) is not None]
         else:
             raise ValueError("Cannot identify the source run for this batch export")
         if len(matches) != 1:

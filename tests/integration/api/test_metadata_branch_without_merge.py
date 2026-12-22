@@ -198,3 +198,40 @@ def test_a_group_with_a_single_class_is_classified(tmp_path: Path, merge: list[A
     if not merge:
         west, = [row for row in rows if row["branch_name"] == "west"]
         np.testing.assert_array_equal(np.reshape(west["y_proba"], (-1, 2)), np.tile([0.0, 1.0], (5, 1)))
+
+
+@pytest.mark.parametrize("batch", ["datasets", "pipelines"])
+@pytest.mark.filterwarnings("ignore:The workspace keeps the scores")
+def test_a_batch_exports_the_run_of_the_given_row(tmp_path: Path, batch: str) -> None:
+    """The best row covers all groups, and each group has its own rows. All lead to the file of their run."""
+    _, x, y, site = _three_sites()
+    test, train = np.arange(80, 105), np.arange(80)
+    query = {"X": x[test], "metadata": {"site": site[test].tolist()}}
+
+    def recipe(alpha: float) -> list[Any]:
+        return [KFold(4), {"branch": {"by_metadata": "site", "steps": [{"model": Ridge(alpha)}]}}]
+
+    # The second run of each batch has the larger error.
+    if batch == "datasets":
+        measured = [y, y + 3 * np.random.default_rng(2).normal(size=105)]
+        alphas, datasets = [1.0, 1.0], [_sites_dataset(x, target, site) for target in measured]
+        for name, data in zip("ab", datasets, strict=True):
+            data.name = name
+        result = nirs4all.run(recipe(1.0), datasets, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
+    else:
+        measured, alphas = [y, y], [1.0, 200.0]
+        result = nirs4all.run([recipe(alpha) for alpha in alphas], _sites_dataset(x, y, site), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
+    expected = [_by_group(Ridge(alpha), x, target, site, train, test) for alpha, target in zip(alphas, measured, strict=True)]
+    assert not np.allclose(*expected, atol=0.01)
+
+    def check(name: str, run: int, **source: Any) -> None:
+        archive = result.export(tmp_path / f"{name}.n4a", **source)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, query, verbose=0).y_pred), expected[run], rtol=0, atol=1e-5)
+
+    with result:
+        check("default", 0)
+        check("best", 0, source=result.best)
+        check("cv_best", 0, source=result.cv_best)
+        for run, child in enumerate(result.runs):
+            for row in child.predictions.filter_predictions(partition="test", fold_id="final"):
+                check(f"{run}-{row['branch_name']}", run, source=row)
