@@ -176,10 +176,11 @@ class _Observer:
         return np.concatenate([self.cohort.sources[name].values[rows] for name in names], axis=1)
 
     def targets(self, ids: list[str]) -> np.ndarray:
-        # The public TargetConverter stores numeric targets in float32 before
-        # native callbacks expose them as float64; preserve that input contract
-        # while computing the reference fits independently.
-        return np.asarray(self.cohort.y, dtype=np.float32)[[self.rows[sample] for sample in ids]].astype(np.float64).reshape(-1, 1)
+        # Typed IO targets reach FIT at their original precision. The
+        # independent reference uses the source value for each declared ID.
+        targets = np.asarray(self.cohort.y)
+        assert targets.dtype == np.float64
+        return targets[[self.rows[sample] for sample in ids]].reshape(-1, 1)
 
     def assert_train(self, ids: list[str]) -> None:
         assert ids and len(ids) == len(set(ids))

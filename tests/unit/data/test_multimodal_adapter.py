@@ -248,7 +248,9 @@ def test_partial_target_masks_follow_requested_id_order(cohort: MultimodalDatase
     assert resolved["sample_ids"] == ids
     assert resolved["target_names"] == ["concentration", "moisture"]
     np.testing.assert_array_equal(resolved["validity_masks"], mask[[4, 0, 3, 4]])
-    expected = np.where(mask, targets, 0).astype(np.float32)[[4, 0, 3, 4]]
+    expected = np.where(mask, targets, 0)[[4, 0, 3, 4]]
+    assert expected.dtype == np.float64
+    assert not np.array_equal(expected, expected.astype(np.float32))
     np.testing.assert_array_equal(resolved["values"], expected)
     assert np.isfinite(resolved["values"]).all()
     assert np.isnan(declared.y[~mask]).all()
