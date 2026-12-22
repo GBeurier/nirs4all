@@ -2,6 +2,7 @@ tests/batteries/test_methods_nodes.py
 tests/batteries/test_negative_controls.py
 tests/batteries/test_pack_copy.py
 tests/batteries/test_third_party_nodes.py
+tests/integration/api/test_attached_folds.py
 tests/integration/api/test_composite_workspace_replay.py
 tests/integration/api/test_concurrent_imports.py
 tests/integration/api/test_cv_weight_warm_start.py
@@ -40,6 +41,7 @@ tests/integration/api/test_general_generation.py
 tests/integration/api/test_general_linear_explain.py
 tests/integration/api/test_general_retrain.py::test_clone_retaining_source_estimator_is_refused_before_fit
 tests/integration/api/test_general_retrain.py::test_corrupt_workspace_artifact_fails_before_any_new_fit
+tests/integration/api/test_header_unit_none.py
 tests/integration/api/test_host_finetune.py::test_failed_inner_fit_propagates_once_without_retry
 tests/integration/api/test_host_finetune.py::test_forced_first_trial_is_not_a_resume
 tests/integration/api/test_host_finetune.py::test_grid_exhaustion_stops_before_budget_without_duplicate_trials
@@ -127,11 +129,14 @@ tests/integration/api/test_portable_predictor_archive.py::test_reader_gets_exact
 tests/integration/api/test_portable_predictor_archive.py::test_reader_rejects_invalid_native_transport
 tests/integration/api/test_portable_predictor_archive.py::test_reader_reuses_the_callers_retained_core_proof_instead_of_reopening
 tests/integration/api/test_public_runner_science.py
+tests/integration/api/test_root_table_options.py
 tests/integration/api/test_source_list_inputs.py
+tests/integration/api/test_step_options.py
 tests/integration/api/test_structural_hpo_ridge_pls.py::test_failed_real_candidate_cleans_handles_and_does_not_change_next_candidate
 tests/integration/api/test_structural_hpo_ridge_pls.py::test_native_parallel_workers_match_sequential_recipe_scores_and_are_reaped
 tests/integration/api/test_structural_hpo_source_subsets.py::test_source_subset_parallel_workers_match_sequential_and_close_resources
 tests/integration/api/test_structural_hpo_torch.py
+tests/integration/api/test_target_column.py
 tests/integration/api/test_torch_runtime_initialization.py
 tests/integration/api/test_training_only_stack_workspace.py::test_training_only_stack_refuses_mismatched_archive_artifact_before_hydration
 tests/integration/api/test_workspace_chain_explain.py
@@ -819,6 +824,7 @@ tests/unit/data/indexer/test_sample_filtering.py::TestSchemaChanges
 tests/unit/data/indexer/test_tag_columns.py
 tests/unit/data/indexer/test_tag_serialization.py
 tests/unit/data/loaders/test_base.py
+tests/unit/data/loaders/test_loader_choice_warnings.py
 tests/unit/data/performance/test_exports.py
 tests/unit/data/predictions/test_predictions.py::TestAddPrediction
 tests/unit/data/predictions/test_predictions.py::TestClearAndSlice

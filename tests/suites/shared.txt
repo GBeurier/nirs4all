@@ -6,8 +6,10 @@ tests/integration/api/test_array_partition_identity.py
 tests/integration/api/test_attested_by_source_packages.py::test_native_source_packages_preserve_experimental_units
 tests/integration/api/test_attested_by_source_packages.py::test_ranked_source_archive_cold_installed_replay_never_fits
 tests/integration/api/test_attested_by_source_packages.py::test_real_by_source_training_retains_native_packages_and_ranked_replay
+tests/integration/api/test_binned_targets_without_folds.py
 tests/integration/api/test_branch_merge_fold_scope.py
 tests/integration/api/test_calibration_identities.py
+tests/integration/api/test_calibration_overlap.py
 tests/integration/api/test_checkpoint_selection.py
 tests/integration/api/test_dagml_native_methods_lane.py::test_captured_pipeline_retrains_without_fitting_methods_in_python
 tests/integration/api/test_dagml_native_methods_lane.py::test_catalog_session_public_prediction_and_fresh_fit
@@ -77,6 +79,7 @@ tests/integration/api/test_incomplete_source_stacking_execution.py::test_real_gr
 tests/integration/api/test_incomplete_source_stacking_execution.py::test_whole_stack_hpo_and_hidden_values_preserve_real_evidence
 tests/integration/api/test_incomplete_source_stacking_upstream.py
 tests/integration/api/test_integer_regression.py
+tests/integration/api/test_integer_targets.py
 tests/integration/api/test_legacy_artifact_identity.py::test_existing_artifact_identity_refuses_changed_content
 tests/integration/api/test_managed_process.py
 tests/integration/api/test_meta_model_names.py
@@ -219,6 +222,7 @@ tests/integration/api/test_source_concat_public.py::test_source_merge_preserves_
 tests/integration/api/test_source_concat_public.py::test_source_merge_refuses_target_transform_before_training
 tests/integration/api/test_source_concat_public.py::test_source_prefix_joined_selector_and_phase_controls
 tests/integration/api/test_source_stacking_native.py
+tests/integration/api/test_stack_with_missing_target.py
 tests/integration/api/test_structural_classification_installed.py
 tests/integration/api/test_structural_hpo_classification.py::test_direct_native_classifier_and_fixed_run_preserve_typed_labels_and_probabilities
 tests/integration/api/test_structural_hpo_classification.py::test_every_topology_matches_independent_train_only_grouped_probability_oracle
@@ -248,6 +252,7 @@ tests/integration/api/test_structural_hpo_typed_modalities.py::test_each_typed_r
 tests/integration/api/test_structural_hpo_typed_modalities.py::test_fresh_installed_typed_winner_requires_full_raw_contract_without_fit
 tests/integration/api/test_structural_hpo_typed_modalities.py::test_zero_weight_is_not_a_modality_exclusion
 tests/integration/api/test_supervised_transform_targets.py
+tests/integration/api/test_text_targets.py
 tests/integration/api/test_training_only_stack_workspace.py::test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit
 tests/integration/api/test_workspace_branch_checkpoints.py
 tests/integration/api/test_workspace_chain_summaries.py
@@ -584,6 +589,8 @@ tests/integration/parity/test_workspace_chain_snapshot.py
 tests/integration/pipeline/test_aggregation_integration.py::TestAggregationEndToEnd
 tests/integration/pipeline/test_aggregation_integration.py::TestRepetitionAutoAggregation
 tests/integration/pipeline/test_basic_pipeline.py
+tests/integration/pipeline/test_branch_ranking_with_choices.py
+tests/integration/pipeline/test_by_source_model_forms.py
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeBasicFunctionality
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeCascadeToAugmented
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeWithCrossValidation
@@ -604,6 +611,7 @@ tests/integration/pipeline/test_ported_multisource_models.py
 tests/integration/pipeline/test_ported_operator_pipelines.py
 tests/integration/pipeline/test_ported_separation_branches.py
 tests/integration/pipeline/test_ported_training_protocols.py
+tests/integration/pipeline/test_steps_around_a_feature_merge.py
 tests/integration/storage/test_fitted_class_votes.py
 tests/integration/storage/test_fitted_transform_replay.py
 tests/integration/storage/test_native_class_votes.py
