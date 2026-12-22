@@ -17,7 +17,10 @@ from ._n4m_roles import n4m_role_method_id, resolves_n4m_role
 
 @dataclass(frozen=True)
 class PipelineDefinition:
-    """A pipeline display view retaining its complete source document."""
+    """A pipeline display view retaining its complete source document.
+
+    ``pipeline`` can be edited. ``source`` and ``source_text`` stay as loaded.
+    """
 
     name: str
     description: str
@@ -27,9 +30,19 @@ class PipelineDefinition:
     source_text: str | None = None
 
     def as_dict(self) -> dict[str, Any] | list[Any]:
-        """Return a detached original document, or a manually built definition."""
+        """Return the document to run, detached: the original one, or with the
+        edited ``pipeline`` and without its comments.
+        """
         if self.source is not None:
-            return deepcopy(self.source)
+            document = deepcopy(self.source)
+            loaded = _strip_comments(_normalize_pipeline_root(document)["pipeline"])
+            # The text form also tells 4 from 4.0 and 1 from True.
+            if repr(self.pipeline) == repr(loaded):
+                return document
+            if isinstance(document, list):
+                return deepcopy(self.pipeline)
+            document["pipeline" if "pipeline" in document else "steps"] = deepcopy(self.pipeline)
+            return document
         result: dict[str, Any] = {
             "name": self.name,
             "description": self.description,

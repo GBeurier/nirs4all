@@ -41,6 +41,8 @@
 - Native pipelines and stacks refuse an operand that no step reads, such as
   a weight column without `fit_inputs`. The model was fitted without it and
   the result did not say so.
+- In Python, `run_portable_pipeline` and `parse_execution_plan` use your edits
+  of the `pipeline` of a loaded definition. They ran the original document.
 - Python `validation_diagnostics` aligns fold probabilities by class label
   when folds saw different classes. It paired them by position before.
 - Replaying a classifier on new rows now returns its class probabilities, with
