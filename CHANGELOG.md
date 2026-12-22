@@ -11,11 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Data partitions
 
-- Regression targets keep their 64-bit values when you declare
-  `task_type="regression"`. They were rounded to 32 bits, unlike the targets
-  of an inferred regression.
-- `PredictResult.scoring_targets` no longer rounds the observed targets to
-  32 bits. A value on a bin edge could get another class than in training.
+- **Scores of regression models change slightly.** Regression targets keep
+  their 64-bit values in the fit, in the scores and in
+  `PredictResult.scoring_targets`. SDK 1.10.0 rounded them to 32 bits. Linear
+  models change by about one part in ten million. Tree models can change
+  more.
+- Several models without a splitter or validation data have no winner. SDK
+  1.10.0 ranked them on the test rows. Choose one with
+  `result.export(..., source=row)`.
+- `run(..., random_state=...)` now fixes the draws of `_sample_` and `_or_`
+  with `count`. In SDK 1.10.0 they changed at every run.
 - **Recheck runs on data that you augmented with
   `dataset.augment_samples(data, ["raw"], ...)`.** The dataset ignored
   `data` and stored a copy of each original spectrum. It now stores the
@@ -37,14 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Methods runs (DS, PDS, SAPS, local centering, domain-invariant PLS).
 - Kernel, Gaussian process and local PLS models store training spectra. They
   run when the model step has `allow_training_rows_in_artifact: true`.
-- With a declared test set, native Methods and mixed Python pipelines
+- With a declared test set, pipelines that end with a Methods recipe step
   retain predictions from each fitted fold even when `refit=False`.
   Inspect them with `result.predictions.filter_predictions(partition="test",
   load_arrays=True)`. The fold models still use only their training rows.
-- Spectral callbacks receive the measured wavelengths on transformation
-  even when a custom `fit` implementation does not store them. A feature
-  index cannot stand in for a physical wavelength.
-
+- A `SpectraTransformerMixin` step with its own `fit` receives the measured
+  wavelengths on transformation. SDK 1.10.0 refused the run unless this
+  `fit` stored them through the base class. A feature index still cannot
+  stand in for a physical wavelength.
 - Explicit `val_x`/`val_y` and named `validation_x`/`validation_y` inputs now
   provide a real model-selection holdout. Use `test_x`/`test_y` for data that
   should only measure the final model. Refit still uses the declared training
@@ -64,16 +69,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overflow in finite arithmetic raise errors. A rank above the sample
   count still gives a fully unbounded interval. The standalone quantile
   function continues to accept signed scores.
-- Cold stacking replay uses the fitted input columns, members and
-  weights for each estimator and fold. Refit older stacks if a stage
-  selected different inputs across folds or used weighted aggregation.
+- Stacking archives store the fitted input columns, members and weights of
+  each estimator and fold. **SDK 1.11 cannot predict from a stacking archive
+  written by SDK 1.10.0.** Train it again with `nirs4all.retrain`.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`.
+
+### Workspaces
+
+- **`nirs4all.run` writes a Core project. SDK 1.11 does not open the
+  `store.sqlite` workspaces of SDK 1.10.0 and has no converter.** Use a new
+  directory, and keep the old environment to read old results.
+  `nirs4all workspace convert` and `copy-v5` are removed.
+- A default run keeps the fitted model of any pipeline that trains,
+  including your own transforms, filters, estimators and Torch modules.
+  The workspace records the source file or wheel version that defines each
+  component and refuses the replay when it has changed.
+  A metadata branch with one model per partition and no merge keeps its
+  scores and predictions, and the run warns that its models are not stored.
+  Use `result.export("model.n4a")` to keep them.
+- Reopening a Python model from a workspace executes stored Python state.
+  `predict`, `explain` and `retrain` therefore require
+  `trust_host_state=True` for a project that you or someone you trust
+  wrote. A result that is still open does not need it, nor does a file
+  written with `result.export("model.n4a")`.
+- `predict`, `explain` and `retrain` accept
+  `{"chain_id": ..., "workspace_path": ...}` for a retained model.
+- A cross-validation fold row is refused as a prediction source. SDK 1.10.0
+  silently answered with the final model. Select the `final` row instead.
+- See the [migration guide](docs/source/migration/python_1_11.md) for the
+  removed store methods and their replacements.
 
 ## [1.10.0] — 2026-12-19
 
 ### Prediction identities and calibration
 
+- Results report the name you give to a meta-model, with
+  `MetaModel(name=...)` or the `name` key of the step. Earlier versions showed
+  `MetaModel_<class>`.
 - **Recheck earlier conformal results** if replayed predictions could be
   out of order or a specimen could occur in both calibration and prediction.
   Earlier SDKs could discard labels when collecting predictions or use
@@ -230,22 +263,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Workspaces and upgrades
 
-- A default run keeps the fitted model of any pipeline that trains,
-  including your own transforms, filters, estimators and Torch modules.
-  The workspace records the source file or wheel version that defines each
-  component and refuses the replay when it has changed.
-  A metadata branch with one model per partition and no merge keeps its
-  scores and predictions, and the run warns that its models are not stored.
-  Use `result.export("model.n4a")` to keep them.
-- Reopening a Python model from a workspace executes stored Python state.
-  `predict`, `explain` and `retrain` therefore require
-  `trust_host_state=True` for a project that you or someone you trust
-  wrote. A result that is still open does not need it, nor does a file
-  written with `result.export("model.n4a")`.
-- `predict`, `explain` and `retrain` accept
-  `{"chain_id": ..., "workspace_path": ...}` for a retained model.
-- A cross-validation fold row is refused as a prediction source. SDK 1.10.0
-  silently answered with the final model. Select the `final` row instead.
 - Use `nirs4all workspace inspect` to identify a native project and
   `nirs4all workspace copy-v5` for an offline comparison copy of a closed
   SQLite and Parquet store. Retain the original for rollback. The SDK

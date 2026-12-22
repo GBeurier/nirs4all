@@ -176,9 +176,10 @@ assert scores[0] == scores[1]
 
 ### More test predictions per fold
 
-**What you see.** Some runs, mostly native Methods and mixed Python and R
-pipelines, store more prediction rows. Each fold model now has its own
-predictions on the test rows, also with `refit=False`.
+**What you see.** Runs whose final model is a Methods recipe step, such as
+`n4m:models.regularized.ridge`, store more prediction rows. Each fold model now has
+its own predictions on the test rows, also with `refit=False`. Runs with
+scikit-learn models already had them.
 
 **Why.** Fold models were already fitted. Their test predictions were lost on
 these routes. The cross-validation score does not change.
@@ -194,19 +195,55 @@ print(sorted(row["fold_id"] for row in per_fold))  # folds, then their averages
 
 With `refit=True`, the final model has `fold_id="final"`.
 
+### Data augmentation
+
+**What you see.** Scores of some runs with synthetic spectra change.
+
+**Why.** Four errors of version 1.10.0 are corrected:
+
+| Your recipe or code | In 1.10.0 | In 1.11 |
+| --- | --- | --- |
+| `sample_augmentation` with an `n4m` augmenter and no seed | Every spectrum got the same random change. | Each spectrum gets its own. The seeds are in `result.per_dataset[name]["augmentation_seeds"]`. |
+| `n4m` spline Y perturbations with `variation_scope="batch"` | The size of the change depended on the validation rows of the fold. | It is drawn inside each training fold. |
+| An augmenter that learns from data in its `fit` | It also learned from the synthetic rows it had just made. | It learns from the original rows only. |
+| `dataset.augment_samples(data, ["raw"], ...)` | `data` was ignored. Each synthetic row was a copy of its original. | The values you give are stored. |
+
+**What to write now.** Run these analyses again. A run with a seed on an `n4m`
+augmenter keeps its values.
+
+### Folds, groups and tuning
+
+**What you see.** Scores of some runs with groups, replicates, tuning or branches
+change. Several scores of 1.10.0 were too good.
+
+**Why.** Version 1.10.0 let related rows, or test targets, reach a fit in these cases:
+
+| Your recipe | In 1.10.0 | In 1.11 |
+| --- | --- | --- |
+| `finetune_params` on data with replicates or groups | A parameter could be validated on replicates of its own training samples. | The inner folds keep replicates and groups together. |
+| `ResidualModel` on data with replicates | Its inner folds separated the replicates of one sample. | They stay together. |
+| `fit_on_all: True` on a step that reads the targets | The step of the final model was fitted with the test targets. | It is fitted on the training rows only. |
+| An unseeded shuffling splitter with `_or_` or `_range_` | Each candidate had its own folds. The scores also compared the folds. | All candidates of a run share the same folds. |
+| A model between a branch and `{"merge": "features"}` | The model after the merge was fitted on each branch alone. | It is fitted once, on the merged features. |
+| Several targets with a supervised step, and `sample_augmentation` or `fit_on_all` | The step received the first target only. | It receives all of them. |
+| Several targets and an `aggregate` column | The `_agg` rows repeated the scores of the measurements. | Each target is aggregated per sample, then scored. |
+| `group_by` on a column with empty cells | All rows with an empty cell made one group. | Each of these rows is a group of its own. |
+
+**What to write now.** Keep the recipe and run these analyses again. Compare scores
+only between runs of the same version.
+
 ### Conformal intervals
 
-**What you see.** A saved grouped calibration is refused on reload, or a
-calculation raises an error instead of returning a half-infinite interval.
+**What you see.** A calculation with very large numbers raises an error instead of
+returning an interval with one infinite side. A grouped calibration that was edited
+by hand is refused on reload.
 
-**Why.** Reload now checks the scores of each group against the calibration
-rows. Before, only the total count was checked, so scores of one group could be
-used for another one.
+**Why.** An overflow is not a valid limit. For groups, version 1.10.0 checked only
+the total number of scores, so the scores of one group could be stored under the
+name of another. Calibrations that you did not edit still load.
 
-**What to write now.** Calibrate again from the original observations. A grouped
-calibrator also needs the group of each new row. Pass `prediction_groups` or
-`prediction_metadata` to `nirs4all.predict_calibrated`. See
-{doc}`/user_guide/models/native_tuning_conformal`.
+**What to write now.** Check the units of the values, or calibrate again from the
+original observations.
 
 ## Workspaces
 
@@ -217,8 +254,9 @@ unsupported. Choose a new Core project.`
 
 **Why.** Results are now stored in a Core project, which the Python, R,
 MATLAB/Octave and JavaScript SDKs can read. The SQLite store of 1.10.0 is no
-longer opened, and there is no converter. The SDK does not change or delete the
-old directory.
+longer opened, and there is no converter. A project made with
+`nirs4all workspace copy-v5` in 1.10.0 is refused too. The SDK does not change or
+delete the old directory.
 
 The default directory is `./workspace`, or the value of `NIRS4ALL_WORKSPACE`. If
 your scripts used the default in 1.10.0, the first run in the same directory is
@@ -378,7 +416,15 @@ except TypeError as error:
           print(row["branch_name"], row["test_score"])
   ```
 
-- **Several outputs in one run.** `predict(..., output=...)` selects one of them.
+- **Your own steps that use wavelengths.** A `SpectraTransformerMixin` class can have its
+  own `fit`. Version 1.10.0 stopped with `requires wavelengths but none were provided`
+  unless this `fit` called the one of the base class.
+- **Intervals for new samples of a grouped calibration.** Give the group of each new
+  row: `nirs4all.predict_calibrated(..., prediction_groups=["instrument-a"])`.
+  Version 1.10.0 accepted groups only during the calibration call.
+- **Models that keep training spectra.** Kernel, Gaussian process and local PLS store
+  training rows in the model file. They run when you accept this in the model step:
+  `{"model": model, "allow_training_rows_in_artifact": True}`.
 - **Linear models in ONNX.** `nirs4all.export_onnx_linear` writes a fitted
   scikit-learn linear model that JavaScript can apply. See
   {doc}`/reference/public_interfaces`.

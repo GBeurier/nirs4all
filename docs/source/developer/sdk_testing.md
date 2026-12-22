@@ -13,16 +13,30 @@ The complete description, for all languages, is in the Core documentation:
 | --- | --- |
 | The numbers of a Methods algorithm | [nirs4all-methods](https://github.com/GBeurier/nirs4all-methods) |
 | Folds, out-of-fold predictions, selection, refit | [dag-ml](https://github.com/GBeurier/dag-ml) |
-| A behaviour that every language must have | [nirs4all-core](https://github.com/GBeurier/nirs4all-core) |
+| A behaviour that every language must have | nirs4all-core, as a [shared scenario](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md) |
 | A scikit-learn, PyTorch, TensorFlow or JAX model in a pipeline | Here, in `tests/integration/` |
 | The Python API: arguments, results, errors, files | Here, in `tests/unit/` or `tests/integration/` |
 
 Add a new test file to one of the selectors described in the
 [test README](https://github.com/GBeurier/nirs4all/blob/main/tests/README.md).
 
-Two parts are not finished. Shared scenarios, written once as data and judged by Core
-for every language, are planned. Node batteries, which compare each step called
-directly, in a pipeline and from its archive, are in preparation.
+## Tests shared with the other languages
+
+`tests/conformance/run.sh results` runs the shared scenarios of Core with the installed
+Python SDK. The files of a scenario are in the `nirs4all-core` checkout next to this
+one. If it is absent, the command prints `SKIP`: nothing was tested. The
+[conformance guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
+lists the other programs that the command needs.
+
+`tests/batteries` checks each step in three ways: called directly, in a pipeline, and
+from its archive in a new process.
+
+- The Methods steps come from a list shared by all SDKs. `tests/batteries/pack` is a
+  copy. Change the original in `nirs4all-core/conformance/batteries`.
+- The scikit-learn estimators and splitters are found automatically. If one needs
+  parameters, or cannot be a pipeline step, add it to
+  `tests/batteries/third_party.json` with the reason. An estimator that is not listed
+  and does not run is a failure.
 
 ## Test a third-party controller
 
