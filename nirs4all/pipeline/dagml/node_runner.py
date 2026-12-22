@@ -676,15 +676,18 @@ class _MultiBlockEstimator:
 
         return get_tags(self._model)
 
-    def _fit_transform_block(self, steps: list[Any], block: Any, sample_weight: Any = None) -> Any:
+    def _fit_transform_block(self, steps: list[Any], block: Any, y: Any, sample_weight: Any = None) -> Any:
+        from nirs4all.controllers.transforms.transformer import TransformerMixinController
+
         out = block
         for step in steps:
+            target = (y,) if TransformerMixinController._uses_y(step) else ()
             if sample_weight is None:
-                out = np.asarray(normalize_transform_output(step.fit_transform(out), type(step).__name__))
+                out = np.asarray(normalize_transform_output(step.fit_transform(out, *target), type(step).__name__))
             else:
                 from .experimental_units import weighted_fit_kwargs
 
-                step.fit(out, **weighted_fit_kwargs(step, sample_weight))
+                step.fit(out, *target, **weighted_fit_kwargs(step, sample_weight))
                 out = np.asarray(dense_transform(step, out))
         return out
 
@@ -718,7 +721,7 @@ class _MultiBlockEstimator:
         self._block_chains = [[clone(step) for step in chain] for chain in templates]
         if sample_weight is not None and np.asarray(sample_weight).ndim != 1 and any(self._block_chains):
             raise ValueError("per-target weighted encoders must live inside the public multimodal model")
-        transformed = [self._fit_transform_block(steps, block, sample_weight) for steps, block in zip(self._block_chains, blocks, strict=True)]
+        transformed = [self._fit_transform_block(steps, block, y, sample_weight) for steps, block in zip(self._block_chains, blocks, strict=True)]
         from .methods_operands import fit_encoded_blocks
 
         self._model = fit_encoded_blocks(self._model, transformed, y, **options)

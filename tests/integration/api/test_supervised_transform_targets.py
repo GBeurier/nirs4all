@@ -100,3 +100,21 @@ def test_fit_on_all_fits_an_unsupervised_transform_on_all_spectra_without_target
     expected = LinearRegression().fit(transform.transform(X[:60]), y[:60]).predict(transform.transform(X[60:]))
     predictions = _final_test_predictions([KFold(3), {"preprocessing": _OptionalTarget(), "fit_on_all": True}, LinearRegression()], X, y)
     np.testing.assert_allclose(predictions, expected, rtol=1e-3)
+
+
+def test_a_supervised_transform_learns_from_targets_before_a_multi_block_model() -> None:
+    """Each source gets its own transform, fitted with the training targets."""
+    X, y = _data(1)
+    blocks = [X[:, :5], X[:, 3:] * 2]
+    dataset = SpectroDataset("blocks")
+    for partition, rows in (("train", slice(0, 60)), ("test", slice(60, None))):
+        dataset.add_samples([block[rows] for block in blocks], {"partition": partition})
+        dataset.add_targets(y[rows, 0])
+    result = nirs4all.run([KFold(3), _TargetScores(), {"model": roles.MBPLS(n_components=1)}], dataset, verbose=0, save_artifacts=False, random_state=0)
+    final = next(row for row in result.predictions.filter_predictions(load_arrays=True) if str(row["fold_id"]) == "final" and row["partition"] == "test")
+
+    scores = [LinearRegression().fit(block[:60], y[:60, 0]).predict(block) for block in blocks]
+    features = np.column_stack(scores)
+    model = roles.MBPLS(n_components=1)
+    model.fit(features[:60], y[:60, 0], blocks=[1, 1])
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(model.predict(features[60:])), rtol=1e-5)
