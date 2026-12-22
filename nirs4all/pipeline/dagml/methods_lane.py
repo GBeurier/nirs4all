@@ -18,7 +18,7 @@ MIXED_LANES = "mixed"
 
 _METHOD_OPERATOR_PREFIX = "n4m:"
 _METHOD_PARAM = "method_id"
-_OPERATOR_KEYS = frozenset({"class", "function", "ref", "type", "model"})
+_OPERATOR_KEYS = frozenset({"class", "function", "ref", "type", "model", "preprocessing"})
 
 
 def _role(step: Any) -> Any:
@@ -450,6 +450,8 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
             lowered["operator"] = reference if declared.get("kind") == "model" else {"ref": reference}
         elif isinstance(declared, dict) and "model" in declared:
             lowered["model"] = reference
+        elif isinstance(declared, dict) and "preprocessing" in declared:
+            lowered["preprocessing"] = {"ref": reference}
         else:
             lowered["ref"] = reference
         lowered["params"] = {_METHOD_PARAM: estimator._method_id, **native_params(estimator)}
