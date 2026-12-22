@@ -216,3 +216,23 @@ def test_each_target_is_aggregated_per_sample(method: str) -> None:
     raw, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
     for scored, prediction, truth in ((row, expected, observed), (raw, predicted.reshape(12, 2), y[36:])):
         assert scored["test_score"] == pytest.approx(np.sqrt(np.mean((prediction - truth) ** 2, axis=0)).mean(), rel=1e-4)
+
+
+def test_tuned_parameters_are_reported_for_each_fold_and_for_the_final_model() -> None:
+    """The reported alpha reproduces the predictions of the row that reports it."""
+    X = RNG.normal(size=(78, 20))
+    y = X[:, 0] + 0.8 * RNG.normal(size=78)
+    choices = [0.01, 1.0, 30.0, 300.0]
+    split = KFold(3)
+    result = _run(
+        [split, {"model": Ridge(), "finetune_params": {"n_trials": 4, "sampler": "grid", "model_params": {"alpha": choices}}}],
+        _dataset(60, {"sample": list(range(78))}, X=X, y=y),
+    )
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    assert set(final["best_params"]) == {"alpha"}
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(**final["best_params"]).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)
+    for fold, (train, validation) in enumerate(split.split(X[:60])):
+        row, = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+        model = Ridge(**row["best_params"]).fit(X[train], y[train])
+        expected = dict(zip(validation, model.predict(X[validation]), strict=True))
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), [expected[int(i)] for i in row["sample_indices"]], atol=1e-5)

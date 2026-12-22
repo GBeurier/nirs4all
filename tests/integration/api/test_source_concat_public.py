@@ -2,8 +2,9 @@
 
 import numpy as np
 import pytest
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data import SpectroDataset
@@ -259,3 +260,26 @@ def test_source_concat_flat_replay_requires_recorded_layout():
     del estimator._source_widths
     with pytest.raises(ValueError, match="fitted source layout"):
         estimator.predict(X)
+
+
+def test_joined_sources_keep_the_class_probabilities():
+    """The classifier behind a source join reports its probabilities on validation and test rows."""
+    import nirs4all
+
+    rng = np.random.default_rng(84)
+    X = rng.normal(size=(48, 8)).astype(np.float32)
+    y = np.digitize(X[:, 0] + X[:, 7], [-0.6, 0.6])
+    dataset = SpectroDataset("source_classes")
+    for partition, rows in (("train", slice(0, 36)), ("test", slice(36, None))):
+        dataset.add_samples([X[rows, :3], X[rows, 3:]], {"partition": partition})
+        dataset.add_targets(y[rows])
+    pipeline = [KFold(3), {"branch": {"by_source": True, "steps": [StandardScaler()]}}, {"merge": "concat"}, LogisticRegression()]
+    result = nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False)
+    # Scaling each source by itself equals scaling the joined matrix column by column.
+    oracle = make_pipeline(StandardScaler(), LogisticRegression())
+    row, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    np.testing.assert_allclose(row["y_proba"], oracle.fit(X[:36], y[:36]).predict_proba(X[36:]), atol=1e-4)
+    for fold, (train, validation) in enumerate(KFold(3).split(X[:36])):
+        row, = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+        expected = dict(zip(validation, oracle.fit(X[train], y[train]).predict_proba(X[validation]), strict=True))
+        np.testing.assert_allclose(row["y_proba"], [expected[int(i)] for i in row["sample_indices"]], atol=1e-4)

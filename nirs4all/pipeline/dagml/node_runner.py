@@ -833,7 +833,8 @@ class _SourceConcatEstimator:
         self._model.fit(self._assemble_blocks(transformed), y)
         return self
 
-    def predict(self, blocks: list[Any] | np.ndarray) -> np.ndarray:
+    def _joined(self, blocks: list[Any] | np.ndarray) -> np.ndarray:
+        """Apply the fitted source chains and join their outputs."""
         if isinstance(blocks, np.ndarray):
             # General archive replay supplies the original sources in one flat matrix.
             # Restore only the layout captured at fit time; never guess equal widths.
@@ -843,8 +844,20 @@ class _SourceConcatEstimator:
             blocks = list(np.split(blocks, np.cumsum(widths)[:-1], axis=1))
         if len(blocks) != len(self._source_chains):
             raise ValueError(f"by_source concat predict received {len(blocks)} blocks for {len(self._source_chains)} fitted source chain(s)")
-        transformed = [self._transform_chain(steps, block) for steps, block in zip(self._source_chains, blocks, strict=True)]
-        return np.asarray(self._model.predict(self._assemble_blocks(transformed)))
+        return self._assemble_blocks([self._transform_chain(steps, block) for steps, block in zip(self._source_chains, blocks, strict=True)])
+
+    def predict(self, blocks: list[Any] | np.ndarray) -> np.ndarray:
+        return np.asarray(self._model.predict(self._joined(blocks)))
+
+    @property
+    def classes_(self) -> np.ndarray:
+        """Expose the fitted classifier's probability-column order."""
+        return np.asarray(self._model.classes_)
+
+    @available_if(lambda self: hasattr(self._model, "predict_proba"))
+    def predict_proba(self, blocks: list[Any] | np.ndarray) -> np.ndarray:
+        """Return the model's class probabilities on the joined sources."""
+        return np.asarray(self._model.predict_proba(self._joined(blocks)))
 
 
 def _source_index(node: dict[str, Any]) -> int | None:
