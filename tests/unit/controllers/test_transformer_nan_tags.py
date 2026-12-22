@@ -33,8 +33,8 @@ def test_missing_indicator_sees_actual_nan_values_and_replays(tmp_path):
         row, = result.predictions.filter_predictions(partition="train", fold_id="final", load_arrays=True)
         chain_id = row["chain_id"]
         np.testing.assert_array_equal(row["sample_indices"], np.arange(len(X)))
-        # The IO-backed SpectroDataset materializes target storage as float32.
-        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y.astype(np.float32))
+        # Regression targets keep their float64 source precision.
+        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y, strict=True)
     indicator = MissingIndicator().fit(X)
     expected = Ridge().fit(indicator.transform(X), y).predict(indicator.transform(X))
     order = np.random.default_rng(54).permutation(len(X))

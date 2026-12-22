@@ -62,10 +62,10 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, monke
         assert sorted(len(values) for values in fit_inputs) == [24, 24, 24, 36]
         expected = [y[:36][train] for train, _ in KFold(3, shuffle=True, random_state=7).split(x[:36])]
         for values in expected:
-            assert any(np.array_equal(actual, values.astype(np.float32)) for actual in fit_inputs)
+            assert any(np.array_equal(actual, values) for actual in fit_inputs)
     else:
         assert len(fit_inputs) == 1
-        np.testing.assert_array_equal(fit_inputs[0], y[:36].astype(np.float32))
+        np.testing.assert_array_equal(fit_inputs[0], y[:36])
 
     transform = result._dagml_refit_artifacts[0]["y_transform"]
     assert isinstance(transform, CategoricalTargetTransform)
@@ -75,7 +75,7 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, monke
         assert set(np.unique(truth)) <= classes
         assert set(np.unique(prediction)) <= classes
         indices = np.asarray(row["sample_indices"], dtype=int)
-        np.testing.assert_array_equal(truth, transform.transform(y[indices].astype(np.float32).reshape(-1, 1)).reshape(-1))
+        np.testing.assert_array_equal(truth, transform.transform(y[indices].reshape(-1, 1)).reshape(-1))
         score = balanced_accuracy_score(truth, prediction)
         native = row.get(f"{row['partition']}_score")
         if native is not None:
@@ -92,7 +92,7 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, monke
     scoring = replayed.scoring_targets(y[36:])
     assert scoring["task_type"] == ("multiclass_classification" if mode == "fixed_multiclass" else "binary_classification")
     assert scoring["validity_mask"].all()
-    np.testing.assert_array_equal(scoring["values"].reshape(-1), transform.transform(y[36:].astype(np.float32).reshape(-1, 1)).reshape(-1))
+    np.testing.assert_array_equal(scoring["values"].reshape(-1), transform.transform(y[36:].reshape(-1, 1)).reshape(-1))
     np.testing.assert_array_equal(y, original)
 
 

@@ -38,7 +38,7 @@ def test_saved_target_replay_preserves_rows_and_inverse(mode, n_labels, chained)
             patch.object(StandardScaler, "fit", side_effect=AssertionError("Replay must not fit")):
         result = runner.execute({"y_processing": scalers if chained else scalers[0]}, dataset, context, runtime)
 
-    expected = labels.astype(np.float32)
+    expected = labels
     predicted = np.array([[5.25, 18.5], [7.75, 22.25]])
     scaled_predictions = predicted.copy()
     for scaler in scalers:

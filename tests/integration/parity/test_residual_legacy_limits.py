@@ -84,7 +84,7 @@ def test_residual_multi_target_preserves_validation_axes_after_reopen(tmp_path):
         assert sorted(samples) == sorted(expected_indices)
         assert record["sample_ids"] == row["metadata"]["physical_sample_id"]
         assert record["result_metadata"]["dagml_projection"]["target_names"] == target_names
-        truth = expected_targets["train"][samples].astype(np.float32)
+        truth = expected_targets["train"][samples]
         np.testing.assert_array_equal(record["y_true"], truth)
         points = np.asarray(row["y_pred"])
         assert points.shape == truth.shape == (len(samples), 2)

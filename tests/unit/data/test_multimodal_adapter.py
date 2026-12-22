@@ -345,7 +345,7 @@ def test_prediction_only_cohort_keeps_existing_target_behavior(cohort: Multimoda
     assert dataset.sample_ids == cohort.sample_ids
     assert dataset.index_column("sample", {"partition": "train"}) == []
     if with_targets:
-        np.testing.assert_array_equal(dataset.y({}).ravel(), cohort.y.astype(np.float32))
+        np.testing.assert_array_equal(dataset.y({}).ravel(), cohort.y)
     else:
         assert dataset._targets.num_samples == 0
 

@@ -61,7 +61,7 @@ def test_residual_prediction_join_pls_capacity_refit_and_replay(tmp_path, monkey
             assert sorted(indices) == sorted(expected_indices)
             observed = np.asarray(validation["y_pred"]).ravel()
             truth = np.asarray(validation["y_true"]).ravel()
-            np.testing.assert_array_equal(truth, targets[indices].astype(np.float32))
+            np.testing.assert_array_equal(truth, targets[indices])
             assert np.isfinite(observed).all()
             assert np.sqrt(np.mean((truth - observed) ** 2)) == pytest.approx(validation["val_score"], abs=1e-5)
         (final,) = native.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)

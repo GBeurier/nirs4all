@@ -93,7 +93,7 @@ def test_public_supervised_transfer_uses_only_fold_training_labels(transfer_data
     dataset, x_train, x_test, y_train = transfer_data
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     splitter = KFold(2)
-    expected = [tuple(sorted(y_train[indices].astype(np.float32))) for indices, _ in splitter.split(x_train)]
+    expected = [tuple(sorted(y_train[indices])) for indices, _ in splitter.split(x_train)]
     seen = []
     fit = TransferPreprocessingSelector.fit
 

@@ -42,7 +42,7 @@ def test_learned_cv_native_scores_domains_and_archive_replay(mode, n_bins, monke
     folds = list(splitter.split(x[:36]))
     transforms = {}
     for index, (train, _) in enumerate(folds):
-        matches = [transform for values, transform in fitted if np.array_equal(values, y[train].astype(np.float32))]
+        matches = [transform for values, transform in fitted if np.array_equal(values, y[train])]
         assert len(matches) == 1
         transforms[str(index)] = matches[0]
     transform = result._dagml_refit_artifacts[0]["y_transform"]
@@ -61,7 +61,7 @@ def test_learned_cv_native_scores_domains_and_archive_replay(mode, n_bins, monke
         indices = np.asarray(row["sample_indices"], dtype=int)
         truth = np.asarray(row["y_true"]).reshape(-1)
         prediction = np.asarray(row["y_pred"]).reshape(-1)
-        expected = transforms[row["fold_id"]].transform(y[indices].astype(np.float32).reshape(-1, 1)).reshape(-1)
+        expected = transforms[row["fold_id"]].transform(y[indices].reshape(-1, 1)).reshape(-1)
         np.testing.assert_array_equal(truth, expected)
         assert set(np.unique(prediction)) <= set(range(n_bins))
         score = balanced_accuracy_score(truth, prediction)

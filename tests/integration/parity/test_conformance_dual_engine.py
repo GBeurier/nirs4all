@@ -578,9 +578,11 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
 
     if case.name == "baseline_detrend_firstderiv_gbr":
         # The mixed Core graph materializes raw spectra in float64 before
-        # SciPy detrending. The private oracle detrends float32 storage.
-        # A 1.41e-7 change in derivative values changes tree splits. Check
-        # both refits by sample against their respective precision profiles.
+        # SciPy detrending, and regression targets keep their float64 source
+        # precision. The 1.10.0 measurement detrended float32 storage and fit
+        # float32-rounded targets. A 1.41e-7 change in derivative values
+        # changes tree splits. Check both refits by sample against their
+        # respective precision profiles.
         import nirs4all
 
         data = dataset.get_dataset_at(0)
@@ -597,13 +599,13 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
             detrend, derivative, _, step = case.pipeline
             train_x = derivative.fit_transform(detrend.fit_transform(x.astype(dtype)))
             test_x = derivative.transform(detrend.transform(xt.astype(dtype)))
-            expected = step["model"].fit(train_x, y).predict(test_x)
+            expected = step["model"].fit(train_x, y.astype(dtype)).predict(test_x)
             observed = A.measured_test_points(historical) if is_historical else H._final_test_pred_by_sample(dagml)
             assert set(observed) == set(ids)
             np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-10, rtol=0)
             metrics, metric = A.historical_metrics(historical) if is_historical else (observe(dagml, case.task)["metrics"], dagml.best["metric"])
             assert metric == "rmse"
-            assert metrics["rmse"] == pytest.approx(np.sqrt(np.mean((yt - expected) ** 2)), abs=1e-10)
+            assert metrics["rmse"] == pytest.approx(np.sqrt(np.mean((yt.astype(dtype) - expected) ** 2)), abs=1e-10)
             assert metrics["best_score"] == pytest.approx(metrics["rmse"], abs=1e-10)
             if not is_historical:
                 archive = dagml.export(tmp_path / "derivative-gbr.n4a")

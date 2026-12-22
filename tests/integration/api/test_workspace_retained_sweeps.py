@@ -20,7 +20,7 @@ _REPORT_SCOPE = ("producer_node", "producer_port", "variant_id", "partition", "f
     [
         ("alphas", "host_callback", "Ridge", 32),
         ("estimators", "host_callback", "LinearRegression", 32),
-        ("methods", "native_methods", "CPPLS", 22),
+        ("methods", "native_methods", "CPPLS", 32),
     ],
 )
 def test_retained_sweep_publishes_all_candidates_and_replays_only_winner(tmp_path, monkeypatch, case, lane, winner_model, row_count):

@@ -223,7 +223,7 @@ def test_target_chart_after_processing_uses_captured_target_transform(tmp_path):
     report = Path(next(iter(result.per_dataset.values()))["chart_reports"][0])
     with report.with_suffix(".csv").open() as stream:
         values = [float(row["target_0"]) for row in csv.DictReader(stream)]
-    expected = result._dagml_refit_artifacts[0]["y_transform"].transform(y.astype(np.float32).reshape(-1, 1)).ravel()
+    expected = result._dagml_refit_artifacts[0]["y_transform"].transform(y.reshape(-1, 1)).ravel()
     np.testing.assert_array_equal(np.asarray(values).reshape(20, 3)[:, 0], expected)
 
 

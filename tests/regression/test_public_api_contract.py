@@ -179,9 +179,9 @@ EXPECTED_SIGNATURES: dict[str, str] = {
         "workspace_metadata: 'Mapping[str, Any] | None' = None) -> 'RobustnessReport'"
     ),
     "robustness_from_workspace_prediction": (
-        "(workspace_path: 'str | Path', prediction_id: 'str', *, y_true: 'Any', X: 'Any | None' = None, "
+        "(workspace_path: 'str | Path', prediction_id: 'str', *, y_true: 'Any' = None, X: 'Any | None' = None, "
         "predictor: 'Any | None' = None, predictor_bundle: 'str | Path | None' = None, "
-        "mode: 'RobustnessMode' = 'clean_frozen', "
+        "trust_host_state: 'bool' = False, mode: 'RobustnessMode' = 'clean_frozen', "
         "scenarios: 'Sequence[RobustnessScenarioSpec | Mapping[str, Any]] | None' = None, "
         "slice_by: 'Sequence[str] | None' = None, "
         "metadata: 'Mapping[str, Any] | Sequence[Mapping[str, Any]] | None' = None, "

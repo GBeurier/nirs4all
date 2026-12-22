@@ -64,7 +64,7 @@ def test_named_metamodel_reuses_base_prediction_at_second_level(
             assert len(set(row["metadata"]["physical_sample_id"])) == len(samples)
             truth = np.asarray(row["y_true"]).ravel()
             predicted = np.asarray(row["y_pred"]).ravel()
-            np.testing.assert_array_equal(truth, np.asarray(targets[samples], dtype=np.float32))
+            np.testing.assert_array_equal(truth, np.asarray(targets[samples]))
             assert np.isfinite(predicted).all()
             assert row["val_score"] == pytest.approx(root_mean_squared_error(truth, predicted), abs=1e-6)
         persisted = read_native_results(native._dagml_results_dir)

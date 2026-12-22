@@ -144,8 +144,8 @@ def test_native_report_retains_full_training_measurement_and_sample_ids(project)
     assert (row["partition"], row["fold_id"], row["variant_id"]) == ("train", "final", winner)
     assert row["sample_indices"] == list(range(24))
     assert len(set(row["sample_ids"])) == 24
-    np.testing.assert_array_equal(row["y_true"], y.astype(np.float32))
-    expected = Ridge().fit(x.astype(np.float32), y.astype(np.float32)).predict(x.astype(np.float32))
+    np.testing.assert_array_equal(row["y_true"], y)
+    expected = Ridge().fit(x.astype(np.float32), y).predict(x.astype(np.float32))
     np.testing.assert_allclose(row["y_pred"], expected, rtol=0, atol=1e-6)
     assert row["val_score"] is None and row["test_score"] is None
     rmse = np.sqrt(np.mean((np.array(row["y_pred"]) - row["y_true"]) ** 2))
@@ -249,5 +249,5 @@ def test_native_report_retains_all_six_variant_scopes(project):
         _assert_folds(variant_rows, cv, x)
         for row in variant_rows:
             assert row["arrays_present"]
-            np.testing.assert_array_equal(row["y_true"], y.astype(np.float32)[row["sample_indices"]])
+            np.testing.assert_array_equal(row["y_true"], y[row["sample_indices"]])
             assert all(link["report"]["variant_id"] in (variant, None) for link in row["score_links"].values())
