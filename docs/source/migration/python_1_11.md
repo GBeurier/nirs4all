@@ -406,9 +406,9 @@ use the exported file.
 | `nirs4all.data.MergeReport` | Removed with `merge_stores`. |
 | `nirs4all workspace convert`, `nirs4all workspace copy-v5` | Removed. There is no conversion. |
 
-Ranking chains that were validated on different rows now raises
-`IncomparableValidationError`. Filter the query to one dataset and one split
-before you rank.
+`query_top_chains` lists the chains of several datasets together, as before, and
+now warns that their raw errors are not comparable. Filter the query to one dataset
+before you choose a model.
 
 ## Calls that are refused
 

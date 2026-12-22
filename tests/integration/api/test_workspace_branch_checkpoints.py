@@ -113,7 +113,8 @@ def test_no_cv_named_branches_keep_independent_retained_endpoints(tmp_path: Path
         chains = _read_chains(project)
         assert set(chains) == set(model_factories)
         with WorkspaceStore.open_readonly(project) as workspace:
-            assert workspace.query_top_chains().is_empty()
+            ranked = workspace.query_top_chains()
+            assert set(ranked["model_name"]) == set(model_factories) and ranked["cv_val_score"].to_list() == [None, None]
             assert {row["branch_name"] for row in workspace.query_chain_summaries().to_dicts()} == {"line", "constant"}
         ids = {}
         for name, record in chains.items():
@@ -193,6 +194,10 @@ def test_cv_selects_only_retained_branch_endpoints_and_keeps_intermediate_scores
 
 def test_independent_splits_have_no_implicit_winner_even_with_the_same_model_class(tmp_path: Path):
     train, truth, heldout = _cohorts()
+    means = {}
+    for name, folds, alpha in (("first", 2, 1), ("second", 3, 10)):
+        means[name] = np.mean([_rmse(truth[val], Ridge(alpha=alpha).fit(train[fit], truth[fit]).predict(train[val]))
+                               for fit, val in KFold(folds).split(train)])
     project = tmp_path / "different-folds"
     pipeline = [{"branch": {
         "first": [KFold(2), Ridge(alpha=1)],
@@ -213,5 +218,7 @@ def test_independent_splits_have_no_implicit_winner_even_with_the_same_model_cla
             export = result.export(target, chain_id=endpoint["chain_id"])
             np.testing.assert_allclose(nirs4all.predict(export, heldout, verbose=0).y_pred.ravel(), expected, rtol=2e-6, atol=2e-6)
     with WorkspaceStore.open_readonly(project) as workspace:
-        with pytest.raises(ValueError, match="matching validation cohorts"):
-            workspace.query_top_chains()
+        ranked = workspace.query_top_chains()
+    # The list describes the two outputs. It does not make one of them the result of the run.
+    assert ranked["branch_name"].to_list() == sorted(means, key=means.__getitem__)
+    np.testing.assert_allclose(ranked["cv_val_score"], sorted(means.values()), rtol=2e-6, atol=2e-6)

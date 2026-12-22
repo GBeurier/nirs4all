@@ -108,7 +108,7 @@ def test_interleaved_full_train_keeps_terminal_when_heldout_ranking_reverses(tmp
         assert replay.sample_ids == ids
         if project is not None:
             with WorkspaceStore.open_readonly(project) as store:
-                assert store.query_top_chains().is_empty()
+                assert store.query_top_chains()["cv_val_score"].to_list() == [None] * len(expected)
                 summaries = {r["model_name"]: r for r in store.query_chain_summaries().to_dicts()}
                 assert set(summaries) == set(expected)
                 for name, summary in summaries.items():

@@ -32,7 +32,7 @@ with WorkspaceStore.open_readonly("trial") as workspace:
 | `list_runs()`, `get_run(run_id)` | SDK run history and metadata. |
 | `list_pipelines(run_id=...)`, `get_chain(chain_id)` | Pipeline and chain presentation for the selected run or chain. |
 | `query_chain_summaries(...)`, `count_chain_summaries(...)` | Per-output summaries without selecting a winner. |
-| `query_top_chains(metric=..., n=..., offset=...)` | Comparable chains ranked by the mean of their validation fold scores, or by `score_column`. |
+| `query_top_chains(metric=..., n=..., offset=...)` | Chains ranked by the mean of their validation fold scores, or by `score_column`. Missing scores come last. A list with several datasets gives a warning, because their raw errors are not comparable. |
 | `query_predictions(...)`, `get_chain_predictions(chain_id, partition=..., fold_id=...)` | Projection of prediction records with IDs and reporting scopes. |
 | `iter_prediction_records(...)` | Stored measurements. Use `measurements_only=False` to include linked unscored outputs. Display aliases are excluded. |
 | `get_prediction(prediction_id, load_arrays=True)` | One prediction with its ordered sample IDs and arrays, or `None` if absent. |

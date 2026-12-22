@@ -14,7 +14,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.workspace.store import IncomparableValidationError, WorkspaceStore
+from nirs4all.workspace.store import WorkspaceStore
 
 
 @pytest.fixture(scope="module")
@@ -179,5 +179,7 @@ def test_native_history_dataset_metadata_is_linked_to_the_cohort(published_histo
     assert final_test["sample_ids"] == list(source.sample_ids[train:])
     np.testing.assert_array_equal(np.ravel(final_test["y_true"]), [expected_by_id[key] for key in final_test["sample_ids"]])
     assert final_test["metric"] == "rmse" and final_test["task_type"] == "regression"
-    with pytest.raises(IncomparableValidationError, match="requires one dataset"):
-        store.query_top_chains(dataset_name="corn", metric="rmse")
+    with pytest.warns(UserWarning, match="several datasets"):
+        ranked = store.query_top_chains(dataset_name="corn", metric="rmse", n=100)
+    scores = ranked["cv_val_score"].drop_nulls().to_list()
+    assert ranked.height == store.count_chain_summaries(dataset_name="corn", metric="rmse") and scores == sorted(scores)

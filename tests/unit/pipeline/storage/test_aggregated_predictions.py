@@ -623,8 +623,11 @@ class TestMetricAwareRanking:
         path, entries = native_ranked_chains
         expected, = [entry for entry in entries if entry["dataset"] == "wheat"]
         with WorkspaceStore.open_readonly(path) as store:
-            with pytest.raises(ValueError, match="requires one dataset"):
-                store.query_top_aggregated_predictions(metric="rmse")
+            with pytest.warns(UserWarning, match="several datasets"):
+                everything = store.query_top_aggregated_predictions(metric="rmse")
+            assert everything["chain_id"].to_list() == [
+                entry["chain_id"] for entry in sorted(entries, key=lambda entry: (entry["fold_mean"], entry["chain_id"]))
+            ]
             (row,) = store.query_top_aggregated_predictions(metric="rmse", dataset_name="wheat").to_dicts()
         assert (row["chain_id"], row["prediction_id"]) == (expected["chain_id"], expected["oof_id"])
 

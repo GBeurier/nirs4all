@@ -559,10 +559,9 @@ def get_histogram_data(run_id: list[str] | None = None, dataset_name: list[str] 
 def get_rankings_data(run_id: list[str] | None = None, dataset_name: list[str] | None = None, score_column: str = "cv_val_score", sort_ascending: bool | None = None, limit: int = 50, offset: int = 0):
     """Ranked chain summaries.
 
-    The store orders the comparable chains by the chosen score column. DAG-ML
-    owns the metric objective used when no direction is requested. Chains
-    without validation evidence have no place in a validation ranking and do
-    not count in its ``total``.
+    The store orders the chains by the chosen score column, with missing
+    scores last. DAG-ML owns the metric objective used when no direction is
+    requested.
     """
     from nirs4all.core.metrics import ranking_ascending
 
@@ -608,8 +607,8 @@ def get_heatmap_data(request: HeatmapRequest):
     Groups chains by (x_variable, y_variable) and aggregates score_column
     using the requested aggregation method (best/mean/median/worst). Best and
     worst follow the native validation ranking of each cell, which refuses test
-    scores and cells that span several datasets. Their cells leave out
-    checkpoints, which are measured but are never candidates.
+    scores. Their cells leave out checkpoints, which are measured but are never
+    candidates.
     """
     import numpy as np
 

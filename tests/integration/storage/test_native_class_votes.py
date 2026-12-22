@@ -112,7 +112,8 @@ def test_standalone_replays_single_fitted_model(tmp_path: Path, with_cv: bool) -
                 measures = {(row["partition"], row["fold_id"]) for row in store.iter_prediction_records()}
                 assert measures == {("train", "final"), ("test", "final")}
                 assert chain["selection_val_score"] is None
-                assert store.query_top_chains(metric="balanced_accuracy").is_empty()
+                (unranked,) = store.query_top_chains(metric="balanced_accuracy").to_dicts()
+                assert unranked["chain_id"] == chain_id and unranked["cv_val_score"] is None
                 reopened = store.get_prediction(alias["id"], load_arrays=True)
                 assert reopened["partition"] == "val" and reopened["native_partition"] == "test"
                 assert reopened["sample_ids"] == observed["metadata"]["physical_sample_id"]

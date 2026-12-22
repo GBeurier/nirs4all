@@ -242,7 +242,7 @@ def test_views_never_hydrate_a_retained_refit(project, monkeypatch):
     assert hydrated
 
 
-def test_same_named_datasets_with_different_content_are_never_compared(project):
+def test_same_named_datasets_with_different_content_are_listed_but_never_pooled(project):
     x, y = _data()
     pipeline = [KFold(3), Ridge()]
     first, first_run = _publish(project, pipeline, _cohort("cohort", x, y))
@@ -255,15 +255,21 @@ def test_same_named_datasets_with_different_content_are_never_compared(project):
     assert stored[first_id]["dataset_hash"] == stored[repeat_id]["dataset_hash"] != stored[other_id]["dataset_hash"]
 
     for operation, request in (
-        ("rankings", {}),
-        ("heatmap", {"aggregate": "best"}),
-        ("heatmap", {"aggregate": "worst"}),
         ("branch-comparison", {}),
         ("preprocessing-impact", {}),
         ("bias-variance", {"chain_ids": [first_id, other_id]}),
     ):
         with pytest.raises(ValueError, match="requires one dataset"):
             _view(project, operation, request, **pin)
+    # A ranking lists every dataset, in the order of the raw scores, and says what they are worth.
+    ordered = sorted(stored.values(), key=lambda row: (row["cv_val_score"], row["chain_id"]))
+    with pytest.warns(UserWarning, match="several datasets"):
+        listed = _view(project, "rankings", {}, **pin)
+    assert [row["chain_id"] for row in listed["rankings"]] == [row["chain_id"] for row in ordered] and listed["total"] == 3
+    for aggregate, row in (("best", ordered[0]), ("worst", ordered[-1])):
+        with pytest.warns(UserWarning, match="several datasets"):
+            (cell,) = _view(project, "heatmap", {"aggregate": aggregate}, **pin)["cells"]
+        assert cell["value"] == pytest.approx(row["cv_val_score"], abs=1e-6)
     # One run per cell compares nothing across datasets, and a distribution ranks nothing.
     cells = _view(project, "heatmap", {"x_variable": "run_id"}, **pin)["cells"]
     assert {cell["x_label"]: cell["value"] for cell in cells} == {

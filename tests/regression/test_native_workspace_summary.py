@@ -125,12 +125,13 @@ def test_native_ranking_ties_filters_and_pages_without_test_selection(readonly):
     }
     for ascending, sign in ((True, 1), (False, -1)):
         order = [chain_id for _, chain_id in sorted(measured, key=lambda row: (sign * expected[row[0]][0], row[1]))]
+        order.append(records["refit only"][1])  # No validation score: last in both directions.
         ranked = store.query_top_chains(dataset_name="corn", metric="rmse", ascending=ascending)
         assert ranked["chain_id"].to_list() == order
         assert store.query_top_chains(
             dataset_name="corn", metric="rmse", ascending=ascending, n=2, offset=2,
         )["chain_id"].to_list() == order[2:]
-    assert store.query_top_chains(dataset_name="corn", metric="rmse", n=1, offset=3).is_empty()
+    assert store.query_top_chains(dataset_name="corn", metric="rmse", n=1, offset=4).is_empty()
     assert store.query_top_chains(dataset_name="another-dataset", metric="rmse").is_empty()
     assert store.query_top_chains(dataset_name="corn", metric="r2").is_empty()
     by_test = store.query_top_chains(dataset_name="corn", metric="rmse", score_column="final_test_score")

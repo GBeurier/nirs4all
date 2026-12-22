@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from collections.abc import Iterator
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -73,10 +74,6 @@ def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> pl.Data
         raise ValueError("Page offset and limit must be non-negative")
     rows.sort(key=lambda r: (r["created_at"] is not None, r["created_at"]), reverse=True)
     return _frame(rows[offset:None if limit is None else offset + limit])
-
-
-class IncomparableValidationError(ValueError):
-    """The selected runs do not establish the same validation population."""
 
 
 class WorkspaceStore:
@@ -423,12 +420,14 @@ class WorkspaceStore:
         self, metric: str | None = None, n: int = 10, offset: int = 0, score_column: str = "cv_val_score",
         ascending: bool | None = None, **filters: Any,
     ) -> pl.DataFrame:
-        """Rank comparable outputs by one score of their summary.
+        """Rank outputs by one score of their summary, with missing scores last.
 
         The default is the mean of the validation fold scores. Use
         ``score_column="selection_val_score"`` for the evidence that training
         uses to select: the pooled out-of-fold score, an explicit macro score
-        or the score of a single validation fold.
+        or the score of a single validation fold. Outputs of several datasets
+        are listed together with a warning, because their raw errors are not
+        comparable.
         """
         column = _SCORE_ALIASES.get(score_column, score_column)
         if column not in _SCORE_COLUMNS:
@@ -441,7 +440,7 @@ class WorkspaceStore:
     def _ranked(
         rows: list[dict[str, Any]], column: str, n: int, offset: int, ascending: bool | None,
     ) -> list[dict[str, Any]]:
-        """Order comparable rows by one column, with missing scores last."""
+        """Order rows with one metric and task type by one column, with missing scores last."""
         from nirs4all.core.metrics import ranking_ascending
         from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError, validate_comparison
 
@@ -449,9 +448,7 @@ class WorkspaceStore:
             raise ValueError("Page offset and limit must be non-negative")
         if ascending is not None and type(ascending) is not bool:
             raise ValueError("Chain ranking requires a boolean sort direction")
-        validation = "_val_" in column
-        candidates = [row for row in rows if row["output_role"] != "checkpoint" and (
-            not validation or (row["selection_val_score"] is not None and np.isfinite(row["selection_val_score"])))]
+        candidates = [row for row in rows if row["output_role"] != "checkpoint"]
         if not candidates:
             return []
         contexts = {}
@@ -467,11 +464,8 @@ class WorkspaceStore:
         if len({row["task_type"] for row in candidates}) != 1:
             raise ValueError("Chain ranking requires a comparable task type")
         if len({(row["dataset_name"], row["dataset_hash"]) for row in candidates}) != 1:
-            raise IncomparableValidationError("Chain ranking requires one dataset. Filter by run or dataset.")
-        if validation and len(candidates) > 1:
-            cohorts = {row["validation_fingerprint"] for row in candidates}
-            if None in cohorts or len(cohorts) != 1 or len({row["selection_basis"] for row in candidates}) != 1:
-                raise IncomparableValidationError("Chain ranking requires matching validation cohorts, folds and score definitions. Filter by run or dataset.")
+            warnings.warn("This ranking lists results of several datasets. Their raw errors are not comparable. Filter by run or dataset.",
+                          UserWarning, stacklevel=3)
         if ascending is None:
             ascending = ranking_ascending(metrics.pop())
         sign = 1 if ascending else -1

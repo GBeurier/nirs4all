@@ -30,6 +30,14 @@ def _run(path, truth, splitter, heldout_truth):
     )
 
 
+def _fold_means(truth, splitter):
+    return [
+        np.mean([np.sqrt(np.mean((truth[val] - Ridge(alpha=alpha).fit(_X[fit], truth[fit]).predict(_X[val])) ** 2))
+                 for fit, val in splitter.split(_X)])
+        for alpha in _ALPHAS.values()
+    ]
+
+
 def test_workspace_ranks_fold_means_and_keeps_the_pooled_selection(tmp_path):
     splitter = KFold(3)
     expected = {}
@@ -66,10 +74,11 @@ def test_workspace_ranks_fold_means_and_keeps_the_pooled_selection(tmp_path):
 
 
 @pytest.mark.parametrize("change", ["training_targets", "fold_membership", "heldout_targets"])
-def test_workspace_compares_only_the_same_validation_cohort(tmp_path, change):
+def test_workspace_lists_runs_of_different_validation_cohorts(tmp_path, change):
     path = tmp_path / "workspace"
     native_workspace(path, "create", project_id="selection-cohort")
     truth, splitter, heldout_truth = _Y.copy(), KFold(3), _HELDOUT_Y.copy()
+    means = _fold_means(truth, splitter)
     with _run(path, truth, splitter, heldout_truth):
         pass
     if change == "training_targets":
@@ -78,6 +87,7 @@ def test_workspace_compares_only_the_same_validation_cohort(tmp_path, change):
         splitter = KFold(3, shuffle=True, random_state=27)
     else:
         heldout_truth += 20
+    means += _fold_means(truth, splitter)
     with _run(path, truth, splitter, heldout_truth):
         pass
 
@@ -86,12 +96,10 @@ def test_workspace_compares_only_the_same_validation_cohort(tmp_path, change):
         assert len(summaries) == 4
         assert all(row["cv_fold_count"] == 3 for row in summaries)
         assert len({row["dataset_name"] for row in summaries}) == 1
+        ranked = store.query_top_chains(metric="rmse").to_dicts()
+        assert [row["cv_val_score"] for row in ranked] == pytest.approx(sorted(means), abs=2e-6)
         if change == "heldout_targets":
-            ranked = store.query_top_chains(metric="rmse").to_dicts()
             assert [row["branch_name"] for row in ranked] == ["light", "light", "strong", "strong"]
             for first, second in (ranked[:2], ranked[2:]):
                 assert first["selection_val_score"] == second["selection_val_score"]
                 assert first["final_test_score"] != second["final_test_score"]
-        else:
-            with pytest.raises(ValueError, match=r"(?i)(cohort|fold|training target)"):
-                store.query_top_chains(metric="rmse")
