@@ -394,6 +394,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
         _detect_rep_to_sources_by_source,
         _detect_separation_branch,
         _detect_separation_preproc_concat,
+        _detect_source_concat_merge,
     )
     from .framework_estimator import DagMLFrameworkEstimator
     from .host_dependencies import (
@@ -564,6 +565,10 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             continue
         terminal = index == len(steps) - 1
         if id(step) in measured_tags and not terminal:
+            continue
+        if isinstance(step, dict) and set(step) == {"merge_sources"} and not terminal:
+            if _detect_source_concat_merge(normalized, n_sources) is None:
+                raise ValueError("A native workspace requires a supported full source concatenation before a single model")
             continue
         if isinstance(step, dict) and set(step) == {"merge"} and (
             not terminal or separation is not None or source_repetition is not None or (fusion is not None and fusion[1] == "mean")

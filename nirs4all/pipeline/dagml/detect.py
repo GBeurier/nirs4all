@@ -87,6 +87,9 @@ def _source_concat_indices(source_spec: Any, n_sources: int) -> list[int] | None
     if isinstance(source_spec, str):
         strategy = source_spec
     elif isinstance(source_spec, dict):
+        if (set(source_spec) - {"strategy", "mode", "sources", "select"}
+                or {"strategy", "mode"} <= source_spec.keys() or {"sources", "select"} <= source_spec.keys()):
+            return None
         raw_strategy = source_spec.get("strategy", source_spec.get("mode", "concat"))
         if not isinstance(raw_strategy, str):
             return None
@@ -119,16 +122,6 @@ def _source_concat_indices(source_spec: Any, n_sources: int) -> list[int] | None
     return indices
 
 
-def _is_stateless_x_transform(step: Any) -> bool:
-    """Whether a pre-merge transform is safe to replay per fold/source for this native boundary."""
-    if isinstance(step, dict) or _is_split_step(step):
-        return False
-    if not (hasattr(step, "fit") and hasattr(step, "transform")):
-        return False
-    tags = step._more_tags() if hasattr(step, "_more_tags") else {}
-    return bool(tags.get("stateless"))
-
-
 def _is_supported_x_transform(step: Any) -> bool:
     """Whether the dag-ml host can run this X transform in a projected branch path."""
     if isinstance(step, dict) or _is_split_step(step):
@@ -156,69 +149,59 @@ def _has_unseeded_random_state(step: Any) -> bool:
     return "random_state" in params and params["random_state"] is None
 
 
-def _detect_source_concat_merge(pipeline: list[Any], n_sources: int) -> tuple[list[Any], list[Any], list[int]] | None:
-    """Detect the exact top-level source-concat boundary this bridge can reproduce natively.
+def _detect_source_concat_merge(
+    pipeline: list[Any], n_sources: int,
+) -> tuple[list[Any] | dict[str, list[Any]], list[Any]] | None:
+    """Bind the host's ordered input transforms and its single post-join estimator.
 
-    Supported shape:
-
-    ``X-transform* -> {"merge": {"sources": "concat"}} -> splitter -> model``
-
-    The merge is a feature-layout boundary, not a model/fusion node: upstream X transforms must be
-    applied independently to each selected source and only then hstacked for the downstream model. Richer
-    compositions stay on the existing fallback path until their layout contracts are proven.
+    X steps before a source branch are fitted separately for every source.
+    X steps after the join consume the concatenated matrix. DAG supplies the
+    split, the training scope and the REFIT lifecycle for this controller.
     """
-    if n_sources <= 1:
+    if n_sources < 2 or sum(_is_split_step(step) for step in pipeline) != 1:
         return None
+    from .steps import _needs_wavelength_injection
 
-    merge_hits: list[tuple[int, list[int]]] = []
-    for index, step in enumerate(pipeline):
-        if not isinstance(step, dict) or "merge" not in step:
-            continue
-        merge_config = step["merge"]
-        if not isinstance(merge_config, dict) or "sources" not in merge_config:
-            continue
-        source_indices = _source_concat_indices(merge_config["sources"], n_sources)
-        if source_indices is None or len(source_indices) < 2:
-            return None
-        if source_indices != list(range(n_sources)):
-            return None
-        merge_hits.append((index, source_indices))
-    if len(merge_hits) != 1:
+    steps = [step for step in pipeline if not _is_split_step(step)]
+    if not steps or not isinstance(steps[-1], dict) or "model" not in steps[-1]:
         return None
-
-    merge_index, source_indices = merge_hits[0]
-    pre_merge = pipeline[:merge_index]
-    post_merge = pipeline[merge_index + 1 :]
-
-    # Keep this native contract narrow: no branch/sample/exclude/rep/generator composition, and the
-    # splitter must live after the source-layout boundary so the downstream model sees the merged matrix.
-    if any(
-        isinstance(step, dict)
-        and (
-            "branch" in step
-            or "sample_augmentation" in step
-            or "exclude" in step
-            or "tag" in step
-            or any(key in step for key in _REP_FUSION_KEYS)
-        )
-        for step in pipeline
+    boundaries = [i for i, step in enumerate(steps) if isinstance(step, dict) and ("merge" in step or "merge_sources" in step)]
+    if len(boundaries) != 1:
+        return None
+    boundary = boundaries[0]
+    merge = steps[boundary]
+    upstream, downstream = steps[:boundary], steps[boundary + 1:]
+    if not downstream or any(
+        not _is_supported_x_transform(step) or _needs_wavelength_injection(step) or getattr(step, "_requires_source_blocks", False)
+        for step in downstream[:-1]
     ):
         return None
-    if any(_is_split_step(step) for step in pre_merge):
+    branch = upstream.pop() if upstream and _is_by_source_branch_step(upstream[-1]) else None
+    if not all(_is_supported_x_transform(step) for step in upstream):
         return None
-    if not all(_is_stateless_x_transform(step) for step in pre_merge):
+    if set(merge) == {"merge_sources"}:
+        spec = merge["merge_sources"]
+    elif set(merge) == {"merge"} and isinstance(merge["merge"], dict) and set(merge["merge"]) == {"sources"}:
+        spec = merge["merge"]["sources"]
+    elif branch is not None and set(merge) == {"merge"} and merge["merge"] == "concat":
+        spec = "concat"
+    else:
         return None
-    if not any(_is_split_step(step) for step in post_merge):
+    if _source_concat_indices(spec, n_sources) != list(range(n_sources)):
         return None
-    if any(isinstance(step, dict) and ("model" in step or "y_processing" in step) for step in pre_merge):
+    if branch is None:
+        return upstream, downstream
+    if set(branch) != {"branch"} or set(branch["branch"]) != _HANDLED_BY_SOURCE_KEYS:
         return None
-    post_body = [step for step in post_merge if not _is_split_step(step)]
-    if len(post_body) != 1 or not isinstance(post_body[0], dict) or "model" not in post_body[0]:
+    body = branch["branch"]["steps"]
+    bodies = _branch_body_lists(body)
+    if not bodies or any(isinstance(op, dict) and ("model" in op or "y_processing" in op) for chain in bodies for op in chain):
         return None
-    if any(isinstance(step, dict) and "merge" in step for step in pre_merge + post_merge):
+    if isinstance(body, list):
+        return ([*upstream, *body], downstream) if body else None
+    if not isinstance(body, dict) or len(body) != n_sources or not all(isinstance(name, str) for name in body):
         return None
-
-    return pre_merge, post_merge, source_indices
+    return {name: [*upstream, *chain] for name, chain in body.items()}, downstream
 
 
 # Step keywords whose presence forces the Python path even alongside a model param sweep: Optuna
@@ -1085,94 +1068,12 @@ def _is_source_concat_merge_step(step: Any) -> bool:
     return _is_concat_merge_step(step) or (isinstance(step, dict) and step.get("merge") == {"sources": "concat"})
 
 
-def _detect_by_source_concat_shared_preproc(pipeline: list[Any], n_sources: int) -> tuple[list[Any], list[Any]] | None:
-    """Detect shared by_source preprocessing + concat features + one downstream model.
-
-    Admits ONLY the narrow legacy shape used by
-    ``multi_source_by_source_branch_shared_preproc``:
-
-    * a multi-source dataset (``n_sources >= 2``);
-    * one by_source branch with a shared LIST ``steps`` body that contains X preprocessing only
-      (no model, no per-source dict, no extra branch options);
-    * one concat merge (string or ``{"sources": "concat"}``) before a downstream model;
-    * no other top-level operator/keyword beside the splitter, branch, merge, and model.
-
-    The existing :func:`_detect_by_source_branch` owns by_source MODEL fusion
-    (``merge: mean``/``average``). This detector owns feature-axis concat reassembly and returns
-    ``(preproc_body, downstream_body)`` for the dedicated runner.
-    """
-    branch_steps = [step for step in pipeline if _is_by_source_branch_step(step)]
-    merge_steps = [step for step in pipeline if _is_source_concat_merge_step(step)]
-    model_steps = [step for step in pipeline if isinstance(step, dict) and "model" in step]
-    if len(branch_steps) != 1 or len(merge_steps) != 1 or len(model_steps) != 1 or n_sources < 2:
-        return None
-    branch_step, merge_step, model_step = branch_steps[0], merge_steps[0], model_steps[0]
-
-    order = [step for step in pipeline if step is branch_step or step is merge_step or step is model_step]
-    if order != [branch_step, merge_step, model_step]:
-        return None
-
-    for step in pipeline:
-        if step is branch_step or step is merge_step or step is model_step or _is_split_step(step):
-            continue
-        return None
-
-    criterion = branch_step["branch"]
-    if set(criterion) - _HANDLED_BY_SOURCE_KEYS:
-        return None
-    body = criterion.get("steps")
-    if not isinstance(body, list) or any(isinstance(sub, dict) and "model" in sub for sub in body):
-        return None
-    if not body:
-        return None
-    return body, [model_step]
-
-
 def _detect_by_source_distinct_preproc_concat(pipeline: list[Any], n_sources: int) -> tuple[dict[str, list[Any]], list[Any]] | None:
-    """Detect per-source by_source preprocessing + concat features + one downstream model.
-
-    Admits ONLY the target feature-concat shape:
-
-    * a multi-source dataset (``n_sources >= 2``);
-    * one by_source branch whose ``steps`` body is a DICT of per-source preprocessing lists;
-    * no model/y_processing inside any per-source body;
-    * one concat merge (string or ``{"sources": "concat"}``) before a downstream model;
-    * no other top-level step except the splitter.
-
-    Source-key validation is intentionally left to the runner, which consumes the explicit
-    envelope ``source_layout.source_order`` contract and rejects any dict that does not match
-    those legacy keys exactly.
-    """
-    branch_steps = [step for step in pipeline if _is_by_source_branch_step(step)]
-    merge_steps = [step for step in pipeline if _is_source_concat_merge_step(step)]
-    model_steps = [step for step in pipeline if isinstance(step, dict) and "model" in step]
-    if len(branch_steps) != 1 or len(merge_steps) != 1 or len(model_steps) != 1 or n_sources < 2:
+    """Require named source chains for generated views with a declared layout."""
+    detected = _detect_source_concat_merge(pipeline, n_sources)
+    if detected is None or not isinstance(detected[0], dict):
         return None
-    branch_step, merge_step, model_step = branch_steps[0], merge_steps[0], model_steps[0]
-
-    ordered_special = [step for step in pipeline if step is branch_step or step is merge_step or step is model_step]
-    if ordered_special != [branch_step, merge_step, model_step]:
-        return None
-    for step in pipeline:
-        if step is branch_step or step is merge_step or step is model_step or _is_split_step(step):
-            continue
-        return None
-
-    criterion = branch_step["branch"]
-    if set(criterion) - _HANDLED_BY_SOURCE_KEYS:
-        return None
-    body = criterion.get("steps")
-    if not isinstance(body, dict) or len(body) != n_sources or not all(isinstance(key, str) for key in body):
-        return None
-
-    normalized: dict[str, list[Any]] = {}
-    for key, value in body.items():
-        if not isinstance(value, list):
-            return None
-        if any(isinstance(substep, dict) and ("model" in substep or "y_processing" in substep) for substep in value):
-            return None
-        normalized[key] = value
-    return normalized, [model_step]
+    return detected[0], detected[1]
 
 
 _DUPLICATION_BRANCH_CONFIG_KEYS = frozenset({"parallel", "n_jobs"})

@@ -782,10 +782,10 @@ class _SourceConcatEstimator:
         return get_tags(self._model)
 
     @staticmethod
-    def _fit_transform_chain(steps: list[Any], block: Any) -> np.ndarray:
+    def _fit_transform_chain(steps: list[Any], block: Any, y: Any) -> np.ndarray:
         out = block
         for step in steps:
-            out = np.asarray(normalize_transform_output(step.fit_transform(out), type(step).__name__))
+            out = np.asarray(SpectralTransform(step).fit_transform(out, y))
         return np.asarray(out)
 
     @staticmethod
@@ -822,7 +822,7 @@ class _SourceConcatEstimator:
             raise ValueError(f"by_source concat received {len(blocks)} blocks for {len(source_chain_templates)} source chain(s)")
         self._source_widths = tuple(_fixed_block_width(block) for block in blocks)
         self._source_chains = [[clone(step) for step in chain] for chain in source_chain_templates]
-        transformed = [self._fit_transform_chain(steps, block) for steps, block in zip(self._source_chains, blocks, strict=True)]
+        transformed = [self._fit_transform_chain(steps, block, y) for steps, block in zip(self._source_chains, blocks, strict=True)]
         self._model.fit(self._assemble_blocks(transformed), y)
         return self
 
@@ -2077,6 +2077,9 @@ def run_model_node(
         if source_chains is not None:
             if source_templates is not None:
                 source_chains = [[*fitted, *configured] for fitted, configured in zip(source_templates, source_chains, strict=True)]
+            joined_steps = graph_node["metadata"]["source_concat_preprocessing"].get("post_merge", [])
+            if joined_steps:
+                model = make_pipeline(*(SpectralTransform(route_graph_node(step)) for step in joined_steps), model)
             estimator = _SourceConcatEstimator(
                 model,
                 source_chains or [],

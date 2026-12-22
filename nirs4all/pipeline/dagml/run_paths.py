@@ -762,183 +762,6 @@ def _run_concrete(
 
 
 
-def _source_concat_layout(source_indices: list[int], spectro: Any, envelope: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Internal source-layout marker for a proven ``{"merge": {"sources": "concat"}}`` boundary."""
-    envelope_layout = ((envelope or {}).get("plan") or {}).get("source_layout")
-    if isinstance(envelope_layout, dict) and source_indices == list(range(spectro.features_sources())):
-        return dict(envelope_layout)
-
-    source_order = [f"src{index}" for index in source_indices]
-    blocks: list[dict[str, Any]] = []
-    start = 0
-    num_features = spectro.num_features
-    for source_id, source_index in zip(source_order, source_indices, strict=True):
-        width = int(num_features[source_index] if isinstance(num_features, list) else num_features)
-        blocks.append(
-            {
-                "source_id": source_id,
-                "source_index": source_index,
-                "column_start": start,
-                "column_count": width,
-            }
-        )
-        start += width
-    return {
-        "kind": "by_source_concat",
-        "source_order": source_order,
-        "source_indices": list(source_indices),
-        "blocks": blocks,
-        "concat": {
-            "axis": "feature",
-            "total_column_count": start,
-            "preserve_source_order": True,
-        },
-    }
-
-
-def _graph_upstream_x_chain(graph: dict[str, Any], node_id: str) -> list[str]:
-    """Ordered upstream x-chain ids for a compiled linear graph."""
-    incoming: dict[str, str] = {}
-    for edge in graph.get("edges", []) or []:
-        target = edge.get("target") or {}
-        source = edge.get("source") or {}
-        contract = edge.get("contract") or {}
-        if target.get("port_name") == "x" and contract.get("kind") == "data":
-            incoming[str(target["node_id"])] = str(source["node_id"])
-    chain: list[str] = []
-    current = incoming.get(node_id)
-    while current is not None:
-        chain.append(current)
-        current = incoming.get(current)
-    chain.reverse()
-    return chain
-
-
-def _source_concat_preprocessing_metadata(
-    graph: dict[str, Any],
-    model_node: dict[str, Any],
-    source_indices: list[int],
-    source_layout: dict[str, Any],
-) -> dict[str, Any]:
-    """Build the node-runner contract for top-level source concat preprocessing."""
-    nodes_by_id = {node["id"]: node for node in graph.get("nodes", []) or []}
-    chain_nodes = [nodes_by_id[node_id] for node_id in _graph_upstream_x_chain(graph, str(model_node["id"]))]
-    if any(node.get("kind") != "transform" for node in chain_nodes):
-        raise DagMlUnsupported("source-concat preprocessing chain may contain only X transform nodes")
-
-    blocks_by_index = {
-        int(block["source_index"]): block
-        for block in source_layout.get("blocks", []) or []
-        if isinstance(block, dict) and "source_index" in block
-    }
-    raw_source_ids = source_layout.get("source_ids")
-    raw_source_order = source_layout.get("source_order")
-    source_ids: list[Any] = raw_source_ids if isinstance(raw_source_ids, list) else []
-    source_order: list[Any] = raw_source_order if isinstance(raw_source_order, list) else []
-    sources: list[dict[str, Any]] = []
-    for position, source_index in enumerate(source_indices):
-        block = blocks_by_index.get(source_index, {})
-        sources.append(
-            {
-                "source_name": block.get("source_name", source_order[position] if position < len(source_order) else f"source_{source_index}"),
-                "source_id": block.get("source_id", source_ids[position] if position < len(source_ids) else f"src{source_index}"),
-                "source_index": source_index,
-                "steps": chain_nodes,
-            }
-        )
-
-    return {
-        "mode": "top_level_sources_concat",
-        "preserve_legacy_sources_after_merge": False,
-        "source_layout": source_layout,
-        "sources": sources,
-    }
-
-
-def _mark_source_concat_model_nodes(graph: dict[str, Any], source_indices: list[int], spectro: Any, envelope: dict[str, Any]) -> None:
-    """Attach source-concat layout and per-source preprocessing metadata to model nodes."""
-    layout = _source_concat_layout(source_indices, spectro, envelope)
-    for node in graph.get("nodes", []):
-        if node.get("kind") != "model":
-            continue
-        metadata = dict(node.get("metadata") or {})
-        metadata["source_layout"] = layout
-        metadata["source_concat_preprocessing"] = _source_concat_preprocessing_metadata(graph, node, source_indices, layout)
-        node["metadata"] = metadata
-
-
-def _run_source_concat_merge(
-    pre_merge_steps: list[Any],
-    post_merge_steps: list[Any],
-    source_indices: list[int],
-    spectro: Any,
-    dataset_arg: str,
-    cli: str,
-    venv_python: str,
-    run_dir: Path,
-    metric: str,
-    task_type: str,
-    dataset_pickle: str | None = None,
-    config_name: str = "",
-    random_state: int | None = None,
-) -> RunResult:
-    """Run top-level source concat natively by preserving the per-source transform boundary.
-
-    Legacy applies upstream X transforms to each source independently, then ``{"merge": {"sources":
-    "concat"}}`` hstacks those transformed blocks before the downstream splitter/model. A plain native
-    early-fusion run would fit the X-chain on the already-concatenated matrix, which changes row-wise
-    transforms such as SNV. This path compiles the graph without the merge step but marks the model node
-    with a source-layout contract; the node runner then materializes source blocks, applies the upstream
-    X-chain per block, hstacks in source order, and fits/predicts the model.
-    """
-    native_pipeline = [*pre_merge_steps, *post_merge_steps]
-    steps, splitter = _split_pipeline(native_pipeline)
-    if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-    _reject_multi_model(steps)
-    _assert_supported_operators(steps)
-    steps = _apply_model_params(steps)
-
-    identity = mint_identity(spectro)
-    pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, spectro, pool))
-    dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-source-concat", n_splits=len(folds))
-
-    import dag_ml
-
-    dsl["root_seed"] = random_state if random_state is not None else 0
-    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
-    _mark_source_concat_model_nodes(graph, source_indices, spectro, envelope)
-    outcome = run_cv_refit_bundle(
-        dsl=dsl,
-        envelope=envelope,
-        graph=graph,
-        dataset_path=dataset_arg,
-        workdir=run_dir,
-        dagml_cli=cli,
-        venv_python=venv_python,
-        selection_metric=metric,
-        dataset_pickle=dataset_pickle,
-        dataset=spectro,
-        random_state=random_state,
-    )
-    if outcome["returncode"] != 0:
-        _raise_run_failure(outcome, "dag-ml source-concat merge run failed")
-
-    return _scores_to_run_result(
-        outcome["scores"],
-        spectro.name,
-        _model_name(steps),
-        metric,
-        task_type,
-        config_name=config_name,
-        results=outcome["results"],
-        identity=identity,
-        refit_artifacts=outcome["refit_artifacts"],
-    )
-
-
 def _run_repetition(
     pipeline: list[Any] | PipelineConfigs, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
     metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "",
@@ -2456,7 +2279,7 @@ def _canonical_branch_step(step: Any, node_id: str) -> dict[str, Any]:
         inner = compat["preprocessing"]
         return {
             "kind": "transform", "id": node_id,
-            "operator": {"class": inner["class"]}, "params": inner.get("params", {}),
+            "operator": {"class": inner["class"]}, "params": compat.get("params", inner.get("params", {})),
             **({"metadata": compat["metadata"]} if "metadata" in compat else {}),
             **({"shape": compat["shape"]} if "shape" in compat else {}),
         }
@@ -2743,8 +2566,8 @@ def _canonical_source_branch(branch_body: list[Any], source_index: int, *, force
     return branch
 
 
-def _source_preprocessing_metadata(source_steps: dict[str, list[Any]], source_layout: dict[str, Any] | None) -> dict[str, Any]:
-    """Lower per-source preprocessing dict by explicit ``source_layout.source_order``.
+def _source_preprocessing_metadata(source_steps: list[Any] | dict[str, list[Any]], source_layout: dict[str, Any] | None) -> dict[str, Any]:
+    """Bind shared or named steps in explicit ``source_layout.source_order``.
 
     The legacy by_source dict keys are user-facing source names (``source_0`` unless the
     dataset exposes names). The native data plan separately names the materialized blocks
@@ -2761,6 +2584,8 @@ def _source_preprocessing_metadata(source_steps: dict[str, list[Any]], source_la
         raise DagMlUnsupported("by_source distinct preprocessing requires source_layout.source_ids aligned to source_order")
     if len(set(source_order)) != len(source_order):
         raise DagMlUnsupported("by_source distinct preprocessing source_layout.source_order contains duplicate names")
+    if isinstance(source_steps, list):
+        source_steps = dict.fromkeys(source_order, source_steps)
     if set(source_steps) != set(source_order):
         raise DagMlUnsupported(
             "by_source distinct preprocessing keys must exactly match source_layout.source_order: "
@@ -3036,75 +2861,9 @@ def _run_separation_preproc_concat(
     )
 
 
-def _run_by_source_concat_shared_preproc(pipeline: list[Any], preproc_body: list[Any], downstream_body: list[Any], n_sources: int, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None) -> RunResult:
-    """Run shared by_source preprocessing + concat merge + one model as native CV/refit.
-
-    The downstream model is a normal single producer, but its compiled graph node carries
-    ``metadata.source_concat_x_chain``. The process adapter then applies the upstream X-chain once per
-    feature source and hstacks those transformed blocks before fitting/predicting, matching legacy's
-    by_source feature reassembly for the shared-body LIST form. The final projection is replicated per
-    source because legacy stores the same downstream rows under each source branch.
-    """
-    import dag_ml
-
-    if getattr(spectro, "independent_unit_ids", None) is not None:
-        raise DagMlUnsupported("experimental-unit influence does not support source-concat preprocessing")
-
-    _, splitter = _split_pipeline(pipeline)
-    if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-
-    steps = _supported_body_steps([step for step in [*preproc_body, *downstream_body] if not _is_split_step(step)])
-    _reject_multi_model(steps)
-    _assert_supported_operators(steps)
-    steps = _apply_model_params(steps)
-
-    identity = mint_identity(spectro)
-    pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, spectro, pool))
-    dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-by-source-concat", n_splits=len(folds))
-
-    dsl["root_seed"] = random_state if random_state is not None else 0
-    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
-    model_nodes = [node for node in graph["nodes"] if node["kind"] == "model"]
-    if len(model_nodes) != 1:
-        raise DagMlUnsupported(f"by_source concat compile produced {len(model_nodes)} model nodes, expected 1")
-    model_nodes[0]["metadata"] = {**model_nodes[0].get("metadata", {}), "source_concat_x_chain": True}
-
-    outcome = run_cv_refit_bundle(
-        dsl=dsl,
-        envelope=envelope,
-        graph=graph,
-        dataset_path=dataset_arg,
-        workdir=run_dir,
-        dagml_cli=cli,
-        venv_python=venv_python,
-        selection_metric=metric,
-        dataset_pickle=dataset_pickle,
-        dataset=spectro,
-        random_state=random_state,
-    )
-    if outcome["returncode"] != 0:
-        _raise_run_failure(outcome, "dag-ml by_source concat run failed")
-
-    result = _scores_to_run_result(
-        outcome["scores"],
-        spectro.name,
-        _model_name(steps),
-        metric,
-        task_type,
-        config_name=config_name,
-        results=outcome["results"],
-        identity=identity,
-        refit_artifacts=outcome["refit_artifacts"],
-    )
-    return result
-
-
-def _run_by_source_distinct_preproc_concat(
+def _run_source_concat_merge(
     pipeline: list[Any],
-    source_steps: dict[str, list[Any]],
+    source_steps: list[Any] | dict[str, list[Any]],
     downstream_body: list[Any],
     n_sources: int,
     spectro: Any,
@@ -3117,13 +2876,12 @@ def _run_by_source_distinct_preproc_concat(
     dataset_pickle: str | None = None,
     config_name: str = "",
     random_state: int | None = None,
+    refit: bool = True,
 ) -> RunResult:
-    """Run by_source DICT preprocessing + concat + downstream model as one native model node.
+    """Compile a single host model with ordered source-local transformer templates.
 
-    Each source's transform chain is cloned and fit on that source's fold-train block, the
-    transformed blocks are hstacked in ``source_layout.source_order``, and the downstream
-    model is fit on that concatenated matrix. Validation/test use the fitted per-source
-    chains, so preprocessing is fold-local and never fit on early-fused concat.
+    The DAG training task owns the fold and any final refit. Each transformer
+    appears once in the controller declaration, never also on an upstream edge.
     """
     import dag_ml
 
@@ -3132,12 +2890,10 @@ def _run_by_source_distinct_preproc_concat(
     _, splitter = _split_pipeline(pipeline)
     if splitter is None:
         raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-    if len(downstream_body) != 1:
-        raise DagMlUnsupported("by_source distinct preprocessing concat supports exactly one downstream model")
 
     downstream_steps = _apply_model_params(downstream_body)
     _reject_multi_model(downstream_steps)
-    model_node = _canonical_branch_step(downstream_steps[0], "model:source_concat")
+    model_node = _canonical_branch_step(downstream_steps[-1], "model:source_concat")
     if model_node["kind"] != "model":
         raise DagMlUnsupported("by_source distinct preprocessing concat requires a downstream model")
 
@@ -3147,6 +2903,11 @@ def _run_by_source_distinct_preproc_concat(
     envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, spectro, pool))
     source_layout = (envelope.get("plan") or {}).get("source_layout")
     source_preprocessing = _source_preprocessing_metadata(source_steps, source_layout)
+    if len(downstream_steps) > 1:
+        post = [_canonical_branch_step(step, f"joined:pre:{index}") for index, step in enumerate(downstream_steps[:-1])]
+        if any(node["kind"] != "transform" for node in post):
+            raise DagMlUnsupported("The joined matrix accepts only X transforms before the model")
+        source_preprocessing["post_merge"] = post
     if len(source_preprocessing["sources"]) != n_sources:
         raise DagMlUnsupported(
             f"by_source distinct preprocessing source layout has {len(source_preprocessing['sources'])} source(s), expected {n_sources}"
@@ -3180,9 +2941,10 @@ def _run_by_source_distinct_preproc_concat(
         dataset_pickle=dataset_pickle,
         dataset=spectro,
         random_state=random_state,
+        refit=refit,
     )
     if outcome["returncode"] != 0:
-        _raise_run_failure(outcome, "dag-ml by_source distinct-preprocessing concat run failed")
+        _raise_run_failure(outcome, "dag-ml source concat run failed")
 
     result = _scores_to_run_result(
         outcome["scores"],
