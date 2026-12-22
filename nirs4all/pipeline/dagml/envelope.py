@@ -519,6 +519,36 @@ def build_prediction_envelope(
     return build_envelope(dataset, identity, metadata_by_sample=metadata_by_sample, group_by_sample=group_by_sample)
 
 
+def attach_test_cohort(
+    envelope: dict[str, Any], dataset: SpectroDataset, identity: IdentityMap, test: list[int],
+    *, metadata_by_sample: dict[str, dict[int, Any]] | None = None,
+) -> None:
+    """Bind the physical test rows to DAG-ML without adding them to the fit scope."""
+    import dag_ml
+
+    from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+    from .errors import DagMlUnavailable
+    from .raw_training_lowerer import _array_content_fingerprint
+
+    if not test:
+        return
+    builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
+    if not callable(builder):
+        raise DagMlUnavailable("the installed DAG-ML runtime lacks the native test-cohort constructor")
+    held_out = build_test_envelope(dataset, identity, test, envelope, metadata_by_sample=metadata_by_sample)
+    # Keep the host DataPlan. The execution envelope only carries its fingerprint.
+    envelope.update(builder(envelope, {
+        "role": "external_test", "relations": held_out["coordinator_relations"],
+        "target_names": target_names(dataset),
+        "data_content_fingerprint": (
+            dataset.content_hash(sample_rows=test) if isinstance(dataset, MultimodalSpectroDataset)
+            else _array_content_fingerprint("X", dataset.x({"partition": "test"}, layout="2d"))
+        ),
+        "target_content_fingerprint": _array_content_fingerprint("y", dataset.y({"partition": "test"})),
+    }).to_dict())
+
+
 def build_test_envelope(
     dataset: SpectroDataset,
     identity: IdentityMap,

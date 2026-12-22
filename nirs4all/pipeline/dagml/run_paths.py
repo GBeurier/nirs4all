@@ -28,7 +28,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 
 from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl
 from .detect import _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
-from .envelope import build_envelope, build_fold_set
+from .envelope import attach_test_cohort, build_envelope, build_fold_set
 from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
 from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_grain, _split_base_samples, _split_group_grain, fold_population
@@ -2293,11 +2293,17 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     # Always by_metadata mode: the criterion (whether nirs4all by_metadata or by_tag) is emitted as a
     # metadata column on the relations, so the native fan-out discovers its values from there.
     has_concat_merge = any(isinstance(step, dict) and step.get("merge") == "concat" for step in pipeline)
+    test_samples = [int(sample) for sample in spectro.index_column("sample", {"partition": "test"})]
+    merge: dict[str, Any] = {"merge": "concat", "output_as": "predictions", "id": _MERGE_NODE_ID}
+    if has_concat_merge:
+        attach_test_cohort(envelope, spectro, identity, test_samples, metadata_by_sample=metadata_by_sample)
+        if not test_samples:
+            merge["metadata"] = {"refit_prediction_partition": "final"}
     compat_dsl: dict[str, Any] = {
         "id": "nirs4all-separation-branch",
         "pipeline": [
             {"branch": {"branches": [template]}, "mode": "by_metadata", "selector": {"metadata_key": key}, "metadata": {"auto_separate": True}},
-            *([{"merge": "concat", "output_as": "predictions", "id": _MERGE_NODE_ID}] if has_concat_merge else []),
+            *([merge] if has_concat_merge else []),
         ],
     }
 
@@ -2349,6 +2355,10 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
             outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type, producer=_MERGE_NODE_ID,
             config_name=config_name, refit_artifacts=outcome["refit_artifacts"], results_by_variant=results_by_variant, identity=identity,
         )
+        if refit and test_samples:
+            held_out = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=False)
+            if len(held_out) != 1 or sorted(held_out[0]["sample_indices"]) != sorted(test_samples):
+                raise ValueError("Metadata partitions must predict every declared held-out sample exactly once")
     else:
         predictions = Predictions()
         for branch_index, model_id in enumerate(model_ids):
