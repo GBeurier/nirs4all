@@ -1,6 +1,9 @@
-"""Public augmentation compositions that legacy already executes."""
+"""Public augmentation compositions compared with measured SDK 1.10.0 results."""
 
 from __future__ import annotations
+
+import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -16,12 +19,15 @@ import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
 
 pytestmark = pytest.mark.parity
+
+# SDK 1.10.0 measurements from these exact recipes and the frozen regression
+# fixture. Both historical transports agree, including ordered sample indices.
+_HISTORICAL = json.loads((Path(__file__).parent / "fixtures" / "augmentation_composition_reference.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -50,8 +56,7 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
         pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
 
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    historical = _HISTORICAL["branch"][str(with_splitter)]
     if with_splitter:
         native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                               workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
@@ -61,9 +66,9 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
                                   workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-8)
+        assert native.best_rmse == pytest.approx(historical["best_rmse"], abs=1e-8)
         if with_splitter:
-            assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-8)
+            assert native.cv_best_score == pytest.approx(historical["cv_best_score"], abs=1e-8)
 
         archive = tmp_path / "feature_branch_before_augmentation.n4a"
         native.export(archive)
@@ -74,7 +79,6 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
         assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(native.best_rmse, abs=1e-8)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -98,15 +102,14 @@ def test_model_checkpoint_before_augmentation_keeps_both_legacy_models(
         {"model": Ridge()},
     ]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    historical = _HISTORICAL["checkpoint"]
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
-        assert len(native.predictions.filter_predictions()) == len(legacy.predictions.filter_predictions()) == 28
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
+        assert len(native.predictions.filter_predictions()) == historical["row_count"] == 28
         for model_name in native.get_models():
-            legacy_final = next(row for row in legacy.predictions.filter_predictions()
+            legacy_final = next(row for row in historical["rows"]
                                 if row["model_name"] == model_name and row["fold_id"] == "final" and row["partition"] == "test")
             native_final = next(row for row in native.predictions.filter_predictions()
                                 if row["model_name"] == model_name and row["fold_id"] == "final" and row["partition"] == "test")
@@ -123,7 +126,6 @@ def test_model_checkpoint_before_augmentation_keeps_both_legacy_models(
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(ridge_final["y_pred"]).ravel(), atol=1e-3)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -150,16 +152,15 @@ def test_multiple_model_checkpoints_across_augmentation_match_legacy(
         *({"model": model} for model in models_after),
     ]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    historical = _HISTORICAL["multiple_cv"][str(before_count)]
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
         expected_models = sorted(type(model).__name__ for model in [*models_before, *models_after])
-        assert native.get_models() == legacy.get_models() == expected_models
+        assert native.get_models() == historical["models"] == expected_models
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
-        assert len(native_rows) == len(legacy_rows) == 14 * len(expected_models)
+        legacy_rows = historical["rows"]
+        assert len(native_rows) == historical["row_count"] == 14 * len(expected_models)
         for model_name in expected_models:
             legacy_final = next(row for row in legacy_rows
                                 if row["model_name"] == model_name and row["fold_id"] == "final" and row["partition"] == "test")
@@ -178,7 +179,6 @@ def test_multiple_model_checkpoints_across_augmentation_match_legacy(
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -204,17 +204,16 @@ def test_full_train_checkpoints_across_augmentation_match_legacy(
         *({"model": model} for model in models_after),
     ]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    historical = _HISTORICAL["multiple_unsplit"][str(before_count)]
     with pytest.warns(NoSplitEvaluationWarning):
         native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                               workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
         expected_models = sorted(type(model).__name__ for model in [*models_before, *models_after])
-        assert native.get_models() == legacy.get_models() == expected_models
+        assert native.get_models() == historical["models"] == expected_models
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
-        assert len(native_rows) == len(legacy_rows) == 3 * len(expected_models)
+        legacy_rows = historical["rows"]
+        assert len(native_rows) == historical["row_count"] == 3 * len(expected_models)
         for model_name in expected_models:
             legacy_test = next(row for row in legacy_rows if row["model_name"] == model_name and row["partition"] == "test")
             native_test = next(row for row in native_rows if row["model_name"] == model_name and row["partition"] == "test")
@@ -231,7 +230,6 @@ def test_full_train_checkpoints_across_augmentation_match_legacy(
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -270,15 +268,14 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
         {"model": PLSRegression(n_components=3)}, *middle, {"model": Ridge()},
     ]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    historical = _HISTORICAL["interleaved_cv"][interleaving]
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
-        assert len(native_rows) == len(legacy_rows) == 28
+        legacy_rows = historical["rows"]
+        assert len(native_rows) == historical["row_count"] == 28
         validation_ids = []
         original_targets = None
         if interleaving.startswith("exclude"):
@@ -319,7 +316,6 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -355,16 +351,15 @@ def test_unsplit_interleaved_augmentation_checkpoints_match_legacy(
     }[interleaving]
     pipeline = [{"model": PLSRegression(n_components=3)}, *middle, {"model": Ridge()}]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    historical = _HISTORICAL["interleaved_unsplit"][interleaving]
     with pytest.warns(NoSplitEvaluationWarning):
         native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                               workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
-        assert len(native_rows) == len(legacy_rows) == 6
+        legacy_rows = historical["rows"]
+        assert len(native_rows) == historical["row_count"] == 6
         assert len(native._dagml_checkpoint_score_sets) == 2
         for model_name in native.get_models():
             for partition in ("train", "test"):
@@ -394,4 +389,3 @@ def test_unsplit_interleaved_augmentation_checkpoints_match_legacy(
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(selected["y_pred"]).ravel(), atol=1e-3)
     finally:
         native.close()
-        legacy.close()
