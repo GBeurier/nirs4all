@@ -1,5 +1,8 @@
 """Library child results cannot finish a Studio-owned parent run."""
 
+import json
+from datetime import UTC, datetime
+
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
@@ -15,6 +18,9 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
         parent = store.begin_run(name="Studio multi-pipeline", config={}, datasets=[])
     running = studio_run_detail_http_inputs_v1(tmp_path, parent)
     assert running["run_detail"]["status"] == "running"
+    started = datetime.fromisoformat(running["run_detail"]["created_at"])
+    assert started.tzinfo == UTC
+    assert running["run_detail"]["completed_at"] is None
     assert running["pipeline_runtime"] == []
     assert set(running["runtime_column_provenance"].values()) == {"absent"}
     children = []
@@ -28,11 +34,19 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
         children.append(next(iter(result.per_dataset.values()))["native_run_id"])
         with WorkspaceStore(tmp_path) as store:
             assert store.get_run(parent)["status"] == "running"
+            child = store.get_run(children[-1])
+            assert started <= child["created_at"] <= child["completed_at"]
+            times = store.list_pipelines(run_id=children[-1]).select("created_at", "completed_at")
+            assert times.height == 1
+            begin, end = (datetime.fromisoformat(stamp) for stamp in times.row(0))
+            assert child["created_at"] <= begin <= end <= child["completed_at"]
     with WorkspaceStore(tmp_path) as store:
         assert store.query_predictions().height > result.num_predictions
         store.complete_run(parent, {"owner": "studio"})
         assert store.get_run(parent)["status"] == "completed"
     completed = studio_run_detail_http_inputs_v1(tmp_path, parent)
+    assert json.loads(json.dumps(completed))["run_detail"]["created_at"] == started.isoformat()
+    assert datetime.fromisoformat(completed["run_detail"]["completed_at"]) >= child["completed_at"]
     assert [row["pipeline_id"] for row in completed["pipeline_runtime"]] == [row["pipeline_id"] for row in completed["run_detail"]["pipelines"]]
     assert {row["native_result_refs"][0]["run_id"] for row in completed["pipeline_runtime"]} == set(children)
     assert completed["runtime_column_provenance"]["native_result_refs"] == "core"

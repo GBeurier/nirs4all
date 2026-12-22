@@ -233,6 +233,10 @@ def studio_run_detail_http_inputs_v1(
         if runtime is None:
             raise RuntimeError("studio run-detail runtime input disappeared during owner composition")
 
+        for field in ("created_at", "completed_at"):
+            if run_detail.get(field) is not None:
+                run_detail[field] = run_detail[field].isoformat()
+
         raw_pipelines = run_detail.get("pipelines")
         if not isinstance(raw_pipelines, list) or not all(isinstance(pipeline, dict) for pipeline in raw_pipelines):
             raise RuntimeError("studio run-detail owner input requires an ordered pipeline list")
