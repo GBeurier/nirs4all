@@ -666,23 +666,22 @@ class WorkspaceStore:
             raise ValueError("Page offset and limit must be non-negative")
         if ascending is not None and type(ascending) is not bool:
             raise ValueError("Chain ranking requires a boolean sort direction")
-        candidates = [row for row in rows if row["output_role"] != "checkpoint"]
-        if not candidates:
+        if not rows:
             return []
         contexts = {}
-        for row in candidates:
+        for row in rows:
             context = row["target_domain_context"]
             if row["cv_summary_fold_id"] == "macro" and (not isinstance(context, str) or not context):
                 raise TargetDomainComparisonError("Stored macro results lack captured target-domain context")
             contexts[row["chain_id"]] = {"target_domain_context": context} if context is not None else None
         validate_comparison(contexts)
-        metrics = {row["metric"] for row in candidates}
+        metrics = {row["metric"] for row in rows}
         if len(metrics) != 1:
             raise ValueError(f"A ranking has one metric, found {', '.join(sorted(map(str, metrics)))}. "
                              f"Give one: query_top_chains(metric={min(map(str, metrics))!r}), or --evaluation-metric on the command line.")
-        if len({row["task_type"] for row in candidates}) != 1:
+        if len({row["task_type"] for row in rows}) != 1:
             raise ValueError("A ranking has one task type. Filter by run or dataset, and make one call for each task.")
-        if len({(row["dataset_name"], row["dataset_hash"]) for row in candidates}) != 1:
+        if len({(row["dataset_name"], row["dataset_hash"]) for row in rows}) != 1:
             warnings.warn("This ranking lists results of several datasets. Their raw errors are not comparable. Filter by run or dataset.",
                           UserWarning, stacklevel=4)
         if ascending is None:
@@ -694,7 +693,7 @@ class WorkspaceStore:
             missing = score is None or not np.isfinite(score)
             return missing, 0.0 if missing else sign * score, row["chain_id"]
 
-        return sorted(candidates, key=order)[offset:offset + n]
+        return sorted(rows, key=order)[offset:offset + n]
 
     def _scoped(self, summaries: list[dict[str, Any]], score_scope: str) -> list[dict[str, Any]]:
         """Describe the stored rows of each output: fold models (``cv``), final model (``final``) or both (``all``).

@@ -1,4 +1,4 @@
-"""Retain comparable branch endpoints without selecting checkpoints or test labels."""
+"""Keep every model of the branches, and choose one on validation rows only."""
 
 from pathlib import Path
 from unittest.mock import patch
@@ -130,7 +130,7 @@ def test_no_cv_named_branches_keep_independent_retained_endpoints(tmp_path: Path
     assert ranking == ["LinearRegression", "DummyRegressor"]
 
 
-def test_cv_selects_only_retained_branch_endpoints_and_keeps_intermediate_scores(tmp_path: Path):
+def test_cv_chooses_among_every_model_of_the_branches(tmp_path: Path):
     train, truth, heldout = _cohorts()
     model_factories = {"LinearRegression": LinearRegression, "DummyRegressor": DummyRegressor, "Ridge": lambda: Ridge(alpha=15)}
     folds = list(KFold(3).split(train))
@@ -146,26 +146,25 @@ def test_cv_selects_only_retained_branch_endpoints_and_keeps_intermediate_scores
 
     observed = []
     heldout_rankings = []
-    for index, test_truth in enumerate((predictions["LinearRegression"], predictions["DummyRegressor"])):
+    for index, test_truth in enumerate((predictions["Ridge"], predictions["DummyRegressor"])):
         project = tmp_path / f"cv.{index}"
         pipeline = [KFold(3), {"branch": {"checkpoint": [LinearRegression(), DummyRegressor()], "ridge": [Ridge(alpha=15)]}}]
         with _project_run(project, pipeline, train, truth, heldout, test_truth) as result:
-            assert result.best_final["model_name"] == "Ridge"
-            assert result.cv_best["branch_name"] == "ridge"
-            checkpoint = result.runs[0].cv_best
-            with pytest.raises(ValueError, match="checkpoint"):
-                result.export(tmp_path / "early.n4a", chain_id=checkpoint["chain_id"])
+            # The test rows favour another model each time. The choice stays with the lowest validation error.
+            assert result.best_final["model_name"] == result.cv_best["model_name"] == "LinearRegression"
+            assert result.cv_best["branch_name"] == "checkpoint"
+            chosen = nirs4all.predict(result.export(tmp_path / f"chosen-{index}.n4a"), heldout, verbose=0)
+            np.testing.assert_allclose(np.ravel(chosen.y_pred), predictions["LinearRegression"], rtol=2e-6, atol=2e-6)
 
         chains = _read_chains(project)
         assert set(chains) == set(model_factories)
         with WorkspaceStore.open_readonly(project) as workspace:
-            assert workspace.query_top_chains()["model_name"].to_list() == ["Ridge", "DummyRegressor"]
-            assert chains["LinearRegression"][0]["output_role"] == "checkpoint"
+            assert workspace.query_top_chains()["model_name"].to_list() == ["LinearRegression", "Ridge", "DummyRegressor"]
             assert chains["LinearRegression"][0]["branch_id"] == chains["DummyRegressor"][0]["branch_id"]
             assert chains["Ridge"][0]["branch_name"] == "ridge"
         fold_ids = {}
         grouped_scores = {}
-        for name, (summary, chain, raw, _) in chains.items():
+        for name, (summary, _, raw, _) in chains.items():
             assert summary["cv_fold_count"] == len(folds)
             val_rows = {
                 frozenset(row["sample_indices"]): row for row in raw
@@ -179,14 +178,11 @@ def test_cv_selects_only_retained_branch_endpoints_and_keeps_intermediate_scores
                 fold_ids[name].append(tuple(row["sample_ids"]))
             assert summary["cv_val_score"] == pytest.approx(np.mean(expected_cv[name]), abs=2e-6)
             grouped_scores[name] = summary["cv_val_score"]
-            if name == "LinearRegression":
-                assert chain["fold_artifacts"] == {}
-            else:
-                _verify_endpoint(project, chains[name], len(train), heldout, test_truth, predictions[name])
+            _verify_endpoint(project, chains[name], len(train), heldout, test_truth, predictions[name])
         assert fold_ids["LinearRegression"] == fold_ids["Ridge"] == fold_ids["DummyRegressor"]
         assert grouped_scores["LinearRegression"] < grouped_scores["Ridge"] < grouped_scores["DummyRegressor"]
         observed.append(grouped_scores)
-        heldout_rankings.append(min(("Ridge", "DummyRegressor"), key=lambda name: chains[name][0]["final_test_score"]))
+        heldout_rankings.append(min(chains, key=lambda name: chains[name][0]["final_test_score"]))
         assert not (project / "store.sqlite").exists()
     assert heldout_rankings == ["Ridge", "DummyRegressor"]
     assert observed[0] == observed[1]

@@ -71,8 +71,8 @@ def independent_outputs(pipeline: Any) -> list[Output]:
         outputs: list[Output] = []
         for index, (body, name) in enumerate(zip(branches, names, strict=True)):
             recipe = [*prefix, *body]
-            children = sequential_model_pipelines(recipe) or [recipe]
-            outputs.extend(Output(child, i == len(children) - 1, index, name) for i, child in enumerate(children))
+            # Every model of a branch is a candidate, also one that another model follows.
+            outputs.extend(Output(child, True, index, name) for child in sequential_model_pipelines(recipe) or [recipe])
         return outputs
     if any(_is_split_step(step) or isinstance(step, dict) and "branch" in step for step in steps):
         return []

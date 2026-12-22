@@ -321,26 +321,23 @@ def test_confusion_adds_the_counts_of_different_datasets(project):
     assert [cell["count"] for cell in matrix["cells"]] == counts.ravel().tolist()
 
 
-def test_checkpoints_are_no_candidates_and_the_largest_error_comes_first(project):
+def test_every_model_of_a_branch_is_a_candidate_and_the_largest_error_comes_first(project):
     x, _ = _data()
-    # The checkpoint fits this target exactly, so it would win any ranking that admitted it.
+    # LinearRegression fits this target exactly. As in 1.10.0 it wins, although another model follows it in its branch.
     y = 3 * x[:, 0] + 1
     pipeline = [KFold(3), {"branch": {"a": [Ridge()], "b": [LinearRegression(), DummyRegressor()]}}]
     _publish(project, pipeline, (x, y, {"train": TRAIN}), retain=True)
     stored = {row["model_name"]: row for row in _summaries(project).values()}
-    assert stored["LinearRegression"]["output_role"] == "checkpoint"
     scores = {name: row["cv_val_score"] for name, row in stored.items()}
     assert scores["LinearRegression"] < scores["Ridge"] < scores["DummyRegressor"]
 
     one_cell = {"x_variable": "metric", "y_variable": "task_type"}
-    for aggregate, value, names in (
-        ("best", scores["Ridge"], {"Ridge", "DummyRegressor"}),
-        ("worst", scores["DummyRegressor"], {"Ridge", "DummyRegressor"}),
-        ("mean", np.mean(list(scores.values())), set(scores)),
+    for aggregate, value in (
+        ("best", scores["LinearRegression"]), ("worst", scores["DummyRegressor"]), ("mean", np.mean(list(scores.values()))),
     ):
         (cell,) = _view(project, "heatmap", {**one_cell, "aggregate": aggregate})["cells"]
         assert cell["value"] == pytest.approx(value, abs=1e-6)
-        assert set(cell["chain_ids"]) == {stored[name]["chain_id"] for name in names} and cell["count"] == len(names)
+        assert set(cell["chain_ids"]) == {row["chain_id"] for row in stored.values()} and cell["count"] == len(stored)
 
     # Branch "b" has the larger errors.
     for score_column in ("cv_val_score", "final_test_score"):

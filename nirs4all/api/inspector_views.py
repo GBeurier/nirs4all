@@ -595,8 +595,7 @@ def get_heatmap_data(request: HeatmapRequest):
     """Performance heatmap: aggregated score at intersection of two variables.
 
     Groups chains by (x_variable, y_variable) and aggregates score_column
-    using the requested aggregation method (best/mean/median/worst). Best and
-    worst leave out checkpoints, which are measured but are never candidates.
+    using the requested aggregation method (best/mean/median/worst).
     """
     import numpy as np
 
@@ -606,8 +605,6 @@ def get_heatmap_data(request: HeatmapRequest):
     store = _get_store()
     try:
         records = _scored_records(store, request.score_column, request.run_id, request.dataset_name)
-        if ranking:
-            records = [r for r in records if r["output_role"] != "checkpoint"]
         grid: dict[tuple[str, str], list[dict]] = {}
         for r in records:
             x_val = str(r.get(request.x_variable) or "(empty)")
