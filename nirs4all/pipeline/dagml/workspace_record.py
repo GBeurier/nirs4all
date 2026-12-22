@@ -65,15 +65,75 @@ def _held_out_labels(dataset: Any, vocabulary: dict[str, Any]) -> list[str]:
     return [str(mapping[index]) for index in range(len(learned), len(mapping))]
 
 
+def _operator_name(value: Any) -> str:
+    """Name an authored feature operator without importing its implementation."""
+    if isinstance(value, dict):
+        return _operator_name(value.get("class", value.get("preprocessing", value.get("feature_augmentation"))))
+    if isinstance(value, list):
+        return "+".join(filter(None, map(_operator_name, value)))
+    if isinstance(value, str):
+        return value.rsplit(".", 1)[-1]
+    return getattr(value, "__name__", type(value).__name__) if value is not None else ""
+
+
+def _model_reference(step: Any) -> str:
+    """Keep the original operator path for reports that retain no fitted object."""
+    if isinstance(step, dict):
+        step = step.get("model", step.get("residual", step))
+    if isinstance(step, dict):
+        step = step.get("class")
+    if step is None or isinstance(step, list):
+        return ""
+    if isinstance(step, str):
+        return step
+    operator = step if isinstance(step, type) else type(step)
+    return f"{operator.__module__}.{operator.__qualname__}"
+
+
+def annotate_recipe(result: RunResult, pipeline: Any, recipes: dict[str, list[Any]], model_step: int | None) -> None:
+    """Attach the one-based authored location and the selected feature steps to each output."""
+    from .public_normalization import _is_bare_transform, normalize_model_steps
+    from .sequential_models import _is_model_checkpoint
+
+    if not isinstance(pipeline, list):
+        return
+    steps = normalize_model_steps(pipeline)
+    positions = [pos for pos, step in enumerate(steps) if _is_model_checkpoint(step)]
+    if len(positions) != 1 or len(steps) != len(pipeline):
+        return
+    position = positions[0]
+    location = model_step if model_step is not None else position + 1
+    features = [
+        i for i, step in enumerate(steps[:position])
+        if _is_bare_transform(step) or isinstance(step, dict) and {"preprocessing", "feature_augmentation", "_or_"} & step.keys()
+    ]
+    labels: dict[str, tuple[str, str]] = {}
+    for row in result.predictions.iter_entries():
+        projection = row["result_metadata"]["dagml_projection"]
+        row["step_idx"] = projection["model_step_idx"] = location
+        label = projection["config_name"]
+        concrete = recipes.get(label) if recipes else steps
+        if concrete is not None and len(concrete) == len(steps):
+            if label not in labels:
+                names = ">".join(filter(None, (_operator_name(concrete[i]) for i in features)))
+                labels[label] = names, _model_reference(concrete[position])
+            names, reference = labels[label]
+            if names:
+                row["preprocessings"] = projection["preprocessings"] = names
+            if reference:
+                row["model_classname"] = projection["model_classname"] = reference
+
+
 def describe_run(
     result: RunResult, pipeline: Any, dataset: Any, *, name: str, project: str | None, started_at: datetime,
     report_naming: str, parent_run_id: str | None, random_state: int | None, tuning: TuningResult | None = None,
+    resolved_recipes: dict[str, list[Any]] | None = None,
 ) -> dict[str, Any]:
     """Keep authored steps and the original evaluation scope without embedding samples."""
     data = result.predictions
     metadata, = result.per_dataset.values()
     provenance = {key: metadata[key] for key in (
-        "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout", "output_role",
+        "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout", "output_role", "validation_source", "refit_scope",
         "relation_replay_manifest", "relation_materialization_manifest", "retrain_lineage", "tuning_profile", "target_missing",
     ) if key in metadata}
     if tuning is not None:
@@ -104,6 +164,7 @@ def describe_run(
         "name": name, "project": project, "parent_run_id": parent_run_id,
         "created_at": started_at.isoformat(), "completed_at": datetime.now(UTC).isoformat(),
         "config": {"engine": result.execution_engine, "pipeline": serialize_component(pipeline),
+                   "resolved_recipes": resolved_recipes,
                    "report_naming": report_naming, "random_state": random_state},
         "dataset": {"name": dataset.name, "hash": dataset.content_hash(),
                     "repetition": data.repetition_column, "aggregate": data.aggregate_column,
@@ -135,7 +196,7 @@ def _output_chain(
         steps = getattr(estimator, "steps", None)
         operator = type(steps[-1][1] if steps else estimator)
         model_class = f"{operator.__module__}.{operator.__qualname__}"
-        if steps:
+        if steps and not preprocessing:
             preprocessing = ">".join(
                 type(step.operator if isinstance(step, SpectralTransform) else step).__name__
                 for _, step in steps[:-1] if not isinstance(step, _Float64FeatureEdge)

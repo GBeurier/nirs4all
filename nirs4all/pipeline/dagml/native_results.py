@@ -1475,6 +1475,8 @@ def read_native_results(run_dir: str | Path) -> dict[str, Any]:
             config_name=row["config_name"],
             model_name=row["model_name"],
             step_idx=result_metadata.get("dagml_projection", {}).get("model_step_idx", 0),
+            preprocessings=result_metadata.get("dagml_projection", {}).get("preprocessings", ""),
+            model_classname=result_metadata.get("dagml_projection", {}).get("model_classname", ""),
             partition=row["partition"],
             fold_id=row["fold_id"] or None,
             refit_context=row["refit_context"] or None,

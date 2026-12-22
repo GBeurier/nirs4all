@@ -446,6 +446,10 @@ class WorkspaceStore:
 
     def _pipeline(self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
         summary = self._summary(entry, run, chain)
+        resolved = run["config"].get("resolved_recipes")
+        expanded = chain.get("expanded_config")
+        if resolved is not None:
+            expanded = resolved.get(chain["config_name"]) if resolved else run["config"]["pipeline"]
         return {
             "pipeline_id": chain["pipeline_id"], "run_id": run.get("parent_run_id") or entry["run_id"], "name": chain["config_name"],
             "dataset_name": run["dataset"]["name"], "dataset_hash": run["dataset"]["hash"],
@@ -453,7 +457,7 @@ class WorkspaceStore:
             "best_val": summary["cv_val_score"], "best_test": summary["final_test_score"],
             "created_at": min(p["created_at"] for p in chain["predictions"]),
             "completed_at": max(p["created_at"] for p in chain["predictions"]),
-            "original_template": run["config"]["pipeline"], "expanded_config": chain.get("expanded_config"),
+            "original_template": run["config"]["pipeline"], "expanded_config": expanded,
             "variant_id": chain["variant_id"], "generator_choices": chain.get("generator_choices"),
         }
 

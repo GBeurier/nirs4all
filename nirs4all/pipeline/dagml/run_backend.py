@@ -636,6 +636,7 @@ def run_via_dagml(
     resource_token = bind_execution_resources(execution_resources)
     transport_token = _DATASET_TRANSPORT_PREPARED.set(transport_prepared)
     methods_token = USED_METHODS_STEP.set(False)
+    resolved_recipes: dict[str, list[Any]] = {}
     try:
         with isolate_target_missing(spectro, target_missing):
             validate_repetition_holdout(spectro, holdout_train_sample_ids)
@@ -656,6 +657,7 @@ def run_via_dagml(
                 refit_top_k=quota or 1,
                 holdout_train_sample_ids=holdout_train_sample_ids,
                 declared_validation=bool(declared_validation),
+                resolved_recipes=resolved_recipes,
                 configurations=configurations,
                 native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and retain_state else None,
             )
@@ -715,12 +717,10 @@ def run_via_dagml(
             _attach_export_spec(result, pipeline, dataset, name, random_state)
         if target_missing is not None:
             attach_target_missing_predictions(result, prediction_spectro, target_missing)
-        if _model_step is not None:
-            # The author position survives split replacement and expansion.
-            # Native producer IDs are local to the individual compiled graph.
-            for row in result.predictions.iter_entries():
-                row["step_idx"] = _model_step
-                row["result_metadata"]["dagml_projection"]["model_step_idx"] = _model_step
+        if not methods_multimodal:
+            from .workspace_record import annotate_recipe
+
+            annotate_recipe(result, pipeline, resolved_recipes, _model_step)
         if requested_charts:
             from .chart_projection import render_run_charts
 
@@ -748,7 +748,7 @@ def run_via_dagml(
 
                 publisher = publish if retain_state else publish_report
                 header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
-                                      parent_run_id=parent_run_id, random_state=random_state, started_at=started_at,
+                                      parent_run_id=parent_run_id, random_state=random_state, started_at=started_at, resolved_recipes=resolved_recipes,
                                       tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
                 publisher(workspace_path, native_inventory, result, header, inputs=inputs)
                 if parent_run_id is not None:
@@ -1089,6 +1089,7 @@ def _dispatch_run(
     refit_top_k: int = 1,
     holdout_train_sample_ids: list[int] | None = None,
     declared_validation: bool = False,
+    resolved_recipes: dict[str, list[Any]] | None = None,
     native_workspace: tuple[Path, dict[str, Any]] | None = None,
     configurations: PipelineConfigs | None = None,
 ) -> RunResult:
@@ -1198,6 +1199,12 @@ def _dispatch_run(
         configurations = _rebase_configurations(configurations, configuration_source, pipeline)
     elif PipelineConfigs._has_gen_keys(pipeline):
         configurations = PipelineConfigs(pipeline, name=f"{name}_p0" if name else "", random_state=random_state)
+
+    if configurations is not None and resolved_recipes is not None:
+        # Snapshot this draw before unwrapping operators or consuming steps.
+        # A second expansion can produce different random choices.
+        for label, concrete in zip(configurations.names, configurations.steps, strict=True):
+            resolved_recipes[label] = concrete
 
     # Each resolved branch gets the same model normalization when materialized.
     # Rebasing a normalized template would discard its nested generator choices.
