@@ -139,7 +139,7 @@ jobs:
         }
         actual = {name: metadata.version(name) for name in expected}
         assert actual == expected, actual
-        assert n4m.abi_version() == (2, 31, 0)
+        assert n4m.abi_version() == (2, 32, 0)
         assert n4m.version().split("+abi.")[0] == actual["nirs4all-methods"]
         with Context():
             pass
