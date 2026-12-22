@@ -650,7 +650,8 @@ class Predictions:
                - ``"folds"``: Only CV fold entries (exclude refit entries).
                  ``"cv"`` is an alias for ``"folds"``.
                - ``"all"``: All entries (refit + CV) ranked together
-                 by score.  No special ordering — best score wins.
+                 by score. For validation ranking, refit entries use their
+                 selection evidence and require the requested selection metric.
                  ``"mix"`` and ``"auto"`` are aliases for ``"all"``.
                - ``"flat"``: All entries ranked equally, no special
                  treatment for refit entries.
@@ -890,8 +891,10 @@ class Predictions:
             if effective_scope == "folds" and (is_final or refit_context is not None):
                 continue
 
-            # Apply rank_partition filtering
-            if rank_partition and not is_final and r.get("partition") != rank_partition:
+            # REFIT validation comes from the selection event. Explicit train
+            # and test diagnostics must rank the requested measurement itself.
+            selection_rank = is_final and (effective_scope == "refit" or rank_partition == "val")
+            if rank_partition and not selection_rank and r.get("partition") != rank_partition:
                 continue
 
             # Apply task_type filter
@@ -1002,9 +1005,8 @@ class Predictions:
     ) -> list[dict[str, Any]]:
         """Compute ``rank_score`` per candidate, drop invalid, sort by score.
 
-        Refit-scope finals rank on ``selection_score``/``val_score`` so held-out
-        test targets cannot select an artifact. Finals in mixed scopes keep the
-        historical own-partition display ranking; non-finals use ``rank_partition``.
+        Finals ranked by validation use their selection evidence, regardless
+        of the display partition. Explicit refit scope always uses that evidence.
         Candidates with ``None``/``NaN`` scores are dropped, then the survivors
         are sorted by ``rank_score`` (descending when ``not ascending``).
         Returns the filtered, sorted list.
@@ -1014,10 +1016,18 @@ class Predictions:
         for r in candidates:
             projection = (r.get("result_metadata") or {}).get("dagml_projection") or {}
             unit_validation = projection.get("unit_validation")
-            if unit_validation and (effective_scope == "refit" or (not r["is_final"] and rank_partition == "val" and not by_rep_str)):
+            selection_rank = r["is_final"] and (effective_scope == "refit" or rank_partition == "val")
+            if selection_rank and r.get("refit_context") == "full_train":
+                # Display aliases for unsplit runs are never selection evidence.
+                r["rank_score"] = None
+                continue
+            if unit_validation and (selection_rank or (not r["is_final"] and rank_partition == "val" and not by_rep_str)):
                 # Rank on the native Group evidence. Keep val_score and all
                 # displayed arrays at the physical sample level.
                 if effective_metric not in unit_validation["metrics"]:
+                    if selection_rank and effective_scope != "refit":
+                        r["rank_score"] = None
+                        continue
                     raise ValueError(f"Independent-unit validation has no '{effective_metric}' measurement")
                 r["rank_score"] = unit_validation["metrics"][effective_metric]
                 r["selection_level"] = "group"
@@ -1026,17 +1036,15 @@ class Predictions:
                 # Selecting among refit artifacts must use evidence produced
                 # before the held-out test target is observed. Native rows use
                 # ``val_score`` as the selection-score compatibility field.
-                if effective_scope == "refit":
-                    if r.get("refit_context") == "full_train":
-                        # The no-split presentation can alias test to val.
-                        # Neither that alias nor training error selects a model.
-                        r["rank_score"] = None
-                        continue
+                if selection_rank:
                     score = r.get("selection_score")
                     if score is None:
                         score = r.get("val_score")
                     selection_metric = r.get("selection_metric") or r.get("metric") or effective_metric
                     if score is not None and selection_metric != effective_metric:
+                        if effective_scope != "refit":
+                            r["rank_score"] = None
+                            continue
                         raise ValueError(
                             f"Refit selection evidence uses '{selection_metric}', not requested rank metric '{effective_metric}'. "
                             "Use the selection metric or score_scope='cv' to rank CV evidence in another metric."
