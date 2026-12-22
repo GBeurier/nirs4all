@@ -94,3 +94,69 @@ def test_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path):
             replay = _legacy_oracle.predict(archive, X[:8], engine="legacy", verbose=0)
             assert np.asarray(replay.y_pred).shape == (8, 2)
             np.testing.assert_allclose(replay.y_pred, direct, atol=1e-6)
+
+
+def test_native_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path, monkeypatch):
+    """Match saved fold and final arrays to independent per-target sklearn fits."""
+    from sklearn.linear_model import MultiTaskElasticNet
+
+    import nirs4all
+    from nirs4all.pipeline.storage import WorkspaceStore
+
+    x = np.random.default_rng(221).normal(size=(48, 6)).astype("float32")
+    y = np.column_stack([3 * x[:, 0] - x[:, 2], 2 * x[:, 1] + x[:, 3]])
+    workspace = tmp_path / "workspace"
+    archive = tmp_path / "two-target.n4a"
+    model = MultiTaskElasticNet(alpha=.01)
+    with nirs4all.run(
+        [KFold(2), model], (x, y), engine="dag-ml", workspace_path=workspace,
+        save_artifacts=True, save_charts=False, verbose=0,
+    ) as result:
+        result.export(archive)
+        chain_id = result.best["chain_id"]
+
+    fits = {str(fold): MultiTaskElasticNet(alpha=.01).fit(x[train], y[train])
+            for fold, (train, _) in enumerate(KFold(2).split(x))}
+    final_model = MultiTaskElasticNet(alpha=.01).fit(x, y)
+    with WorkspaceStore.open_readonly(workspace) as store:
+        records = list(store.iter_prediction_records())
+        assert {record["chain_id"] for record in records} == {chain_id}
+        assert {(row["partition"], row["fold_id"]) for row in records} == (
+            {(part, fold) for part in ("train", "val") for fold in ("0", "1", "avg", "w_avg")}
+            | {("train", "final")}
+        )
+        assert len(records) == 9
+        assert set(store.get_chain(chain_id)["fold_artifacts"]) == {"final"}
+        for row in records:
+            ids = row["sample_indices"]
+            expected, actual = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
+            assert expected.shape == actual.shape == (len(ids), 2)
+            np.testing.assert_array_equal(expected, y[ids])
+            assert row["metric"] == "rmse"
+            macro = np.mean(np.sqrt(np.mean((expected - actual) ** 2, axis=0)))
+            assert row[f'{row["partition"]}_score'] == pytest.approx(macro, abs=1e-12)
+            if row["fold_id"] in fits:
+                fold = int(row["fold_id"])
+                train, val = tuple(KFold(2).split(x))[fold]
+                np.testing.assert_array_equal(np.sort(ids), train if row["partition"] == "train" else val)
+                np.testing.assert_allclose(actual, fits[row["fold_id"]].predict(x[ids]), rtol=0, atol=1e-6)
+            elif row["fold_id"] == "final":
+                np.testing.assert_array_equal(np.sort(ids), np.arange(len(y)))
+                np.testing.assert_allclose(actual, final_model.predict(x[ids]), rtol=0, atol=1e-6)
+
+    def unexpected_fit(*args, **kwargs):
+        pytest.fail("cold multi-output replay fitted the estimator")
+
+    monkeypatch.setattr(MultiTaskElasticNet, "fit", unexpected_fit)
+    order = [7, 0, 4, 1, 6, 2, 5, 3]
+    sample_ids = [f"probe-{i}" for i in order]
+    data = {"X": x[order], "sample_ids": sample_ids}
+    expected = final_model.predict(data["X"])
+    direct = nirs4all.predict(chain_id=chain_id, workspace_path=workspace, data=data, trust_host_state=True)
+    workspace.rename(tmp_path / "retired-project")
+    exported = nirs4all.predict(archive, data=data)
+    for replay in (direct, exported):
+        assert np.asarray(replay.y_pred).shape == (8, 2)
+        assert list(replay.sample_ids) == sample_ids
+        np.testing.assert_allclose(replay.y_pred, expected, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(exported.y_pred, direct.y_pred, atol=1e-6)
