@@ -98,6 +98,22 @@ restored <- nirs4all_pipeline_load("ridge.json")
 predictions <- nirs4all_pipeline_predict(restored, new_x, sample_ids = new_ids)
 ```
 
+Branches, merges, choices and ranges use the DSL of DAG-ML in the same function:
+
+```r
+recipe <- list(
+  schema = "dag-ml.pipeline-dsl.v1",
+  dsl = list(
+    list(branch = list(
+      scatter = list(list(class = "n4m:preprocessing.scatter.snv")),
+      scale = list(list(class = "n4m:preprocessing.scaling.standard_scale")))),
+    list(merge = "features"),
+    list(model = list(class = "n4m:models.regularized.ridge",
+                      params = list(alpha = list(`_or_` = list(0.1, 1)))))
+  )
+)
+```
+
 Pass sample-keyed operands separately. Use lists for singleton arrays and
 exact JSON when a numeric ID exceeds R's exact integer range. The full
 recipe retains training-only filters and augmentation for retraining.

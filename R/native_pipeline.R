@@ -9,7 +9,9 @@
 }
 
 .nirs4all_pipeline_recipe_json <- function(pipeline) {
+  # DAG-ML reads a DSL recipe, which names its schema.
   if (is.character(pipeline)) return(pipeline)
+  if (!is.null(pipeline$schema)) return(.nirs4all_json(pipeline))
   object <- function(x) {
     if (!length(x)) return(.nirs4all_role_empty())
     .nirs4all_role_map(x, "Pipeline parameters")
