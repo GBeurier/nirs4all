@@ -26,6 +26,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What to do.* Train again. The model now learns the measured values. A
     model or `.n4a` file trained before keeps predicting label numbers, and
     nothing in the file shows it.
+- **Recheck every regression whose targets were text or held an empty Python
+  value.** SDK 1.10.0 sorted the texts and trained the regressor on their
+  ranks. One cell such as `<LOD`, `n.d.` or `1,234.5` was enough to turn a
+  whole target column into ranks, also from a CSV file.
+  - *Who is affected.* Regressors without a declared task, on arrays of
+    strings (`"28.06"`), on object arrays with `None`, and on arrays or files
+    with a cell that is no number. Files with only numbers and empty cells
+    were read correctly.
+  - *What changes.* Numbers written as text are read as numbers. In a
+    regression, a cell that is no number is a missing target. A warning names
+    the cell, and its row takes no part in the fits and scores.
+    `na_policy="abort"` refuses it. With `task_type="regression"`, SDK 1.10.0
+    refused such a cell. It is now read in the same way.
+  - *What stays.* A classifier keeps its text labels. A regressor on text
+    without any number, such as `"low"` and `"high"`, still learns the label
+    numbers.
 - The model decides the task and the default metric: a regressor is scored
   with RMSE and a classifier with balanced accuracy, whatever the target
   values. Networks and AutoGluon follow the task of the dataset.

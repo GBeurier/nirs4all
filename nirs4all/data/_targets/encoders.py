@@ -54,7 +54,10 @@ class FlexibleLabelEncoder(TransformerMixin):
         """
         y = np.asarray(y).ravel()
         mask = ~pd.isna(y)
-        self.classes_ = np.unique(y[mask])
+        try:
+            self.classes_ = np.unique(y[mask])
+        except TypeError:  # Numbers and text in one column have no common order.
+            self.classes_ = np.array(sorted(set(y[mask]), key=str), dtype=object)
         self.class_to_idx = {cls: idx for idx, cls in enumerate(self.classes_)}
         return self
 

@@ -12,6 +12,27 @@ from nirs4all.core.task_type import TaskType
 from .encoders import FlexibleLabelEncoder
 
 
+def read_numbers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Read the cells of a text or object array as numbers.
+
+    Args:
+        values: Target cells of any dtype.
+
+    Returns:
+        The numbers in double precision, NaN where a cell holds none, and the
+        mask of the cells that hold something else than a number. Empty cells
+        are missing values and are not in this mask.
+    """
+    numbers = np.full(values.shape, np.nan, dtype=np.float64)
+    unread = np.zeros(values.shape, dtype=bool)
+    for cell, value in np.ndenumerate(values):
+        try:
+            numbers[cell] = float(value)
+        except (TypeError, ValueError):
+            unread[cell] = isinstance(value, (str, bytes)) and bool(value.strip())
+    return numbers, unread
+
+
 class NumericConverter:
     """
     Converts raw target data to numeric representation.

@@ -1,5 +1,6 @@
 """Target data management with processing chains."""
 
+import warnings
 from typing import Any, Optional, Union
 
 import numpy as np
@@ -8,7 +9,7 @@ from sklearn.preprocessing import FunctionTransformer
 
 from nirs4all.core.task_detection import detect_task_type
 from nirs4all.core.task_type import TaskType
-from nirs4all.data._targets.converters import NumericConverter
+from nirs4all.data._targets.converters import ColumnWiseTransformer, NumericConverter, read_numbers
 
 # Re-export for backward compatibility
 from nirs4all.data._targets.encoders import FlexibleLabelEncoder  # noqa: F401
@@ -57,6 +58,9 @@ class Targets:
         NumericConverter: Converts raw data to numeric
         TargetTransformer: Transforms predictions between states
     """
+
+    #: Refuse a regression target cell that holds no number, instead of reading it as missing.
+    refuse_missing: bool = False
 
     def __init__(self) -> None:
         """Initialize empty target manager."""
@@ -253,7 +257,7 @@ class Targets:
             # different targets in the numeric training view.
             raw = self._data["raw"]
             numeric, transformer = self._converter.convert(
-                raw, task_type=task_type,
+                self._read_measurements(raw), task_type=task_type,
                 numeric_dtype=np.float32 if np.can_cast(raw.dtype, np.float32) else np.float64,
             )
             if not np.array_equal(numeric, self._data["numeric"], equal_nan=True) or not isinstance(self._processing_chain.get_transformer("numeric"), FunctionTransformer):
@@ -270,6 +274,30 @@ class Targets:
             self._task_type_by_processing["numeric"] = task_type
         self._task_type = task_type
         self._task_type_forced = forced
+
+    def _read_measurements(self, targets: np.ndarray, first_row: int = 0) -> np.ndarray:
+        """Read regression targets given as text; a cell that is no number is a missing target."""
+        if targets.dtype.kind not in "OUS":
+            return targets
+        numbers, unread = read_numbers(targets)
+        if not unread.any():
+            return numbers
+        if first_row == 0 and (np.isnan(numbers).all(axis=0) & unread.any(axis=0)).any():
+            raise ValueError("Explicit regression targets must contain numeric values")
+        cells = [
+            f"row {first_row + row}{f', column {column}' if targets.shape[1] > 1 else ''}: {str(targets[row, column])!r}"
+            for row, column in np.argwhere(unread)
+        ]
+        shown = "; ".join(cells[:10]) + (f"; and {len(cells) - 10} more" if len(cells) > 10 else "")
+        message = f"{len(cells)} target cell(s) are not numbers (rows count from 0, training rows first): {shown}."
+        if self.refuse_missing:
+            raise ValueError(f"{message} Missing targets are refused here (na_policy 'abort').")
+        warnings.warn(
+            f"{message} A regression reads them as missing targets: their rows take no part in training and scores. "
+            "Write a decimal point and no thousands separator, as in 1234.5.",
+            UserWarning, stacklevel=3,
+        )
+        return numbers
 
     def get_task_type_for_processing(self, processing: str) -> TaskType | None:
         """
@@ -355,7 +383,8 @@ class Targets:
 
         # First time: initialize structure
         if self.num_processings == 0:
-            fit_targets = targets if selected is None else targets[selected]
+            measured = self._read_measurements(targets) if self._task_type_forced and self._task_type == TaskType.REGRESSION else targets
+            fit_targets = measured if selected is None else measured[selected]
             detected_task = self._task_type if self._task_type_forced else None
             if detected_task is None and fit_targets.size > 0 and np.issubdtype(fit_targets.dtype, np.number):
                 # Infer from original training precision: float32 storage may
@@ -374,7 +403,7 @@ class Targets:
                     for column in range(targets.shape[1]):
                         if not np.isin(targets[:, column], fit_targets[:, column]).all():
                             raise ValueError(f"Classification target column {column} contains labels absent from training; unknown held-out classes are unsupported. For a regression on integer values, declare task_type='regression'")
-                numeric_data, _ = self._converter.convert(targets, existing_transformer=transformer, numeric_dtype=dtype)
+                numeric_data, _ = self._converter.convert(measured, existing_transformer=transformer, numeric_dtype=dtype)
             else:
                 numeric_data = numeric_fit
             # Add "raw" processing (preserves original data types)
@@ -398,9 +427,14 @@ class Targets:
                 raise ValueError(f"Target data has {targets.shape[1]} targets, expected {self.num_targets}")
 
             # Update numeric data using existing transformer
+            transformer = self._processing_chain.get_transformer("numeric")
+            keeps_values = isinstance(transformer, FunctionTransformer) or (
+                isinstance(transformer, ColumnWiseTransformer) and not any(transformer.column_transformers.values())
+            )
+            measured = self._read_measurements(targets, self.num_samples) if keeps_values and self._task_type == TaskType.REGRESSION else targets
             numeric_data, _ = self._converter.convert(
-                targets,
-                self._processing_chain.get_transformer("numeric"),
+                measured,
+                transformer,
                 numeric_dtype=np.float64 if preserve_regression_precision and self._task_type == TaskType.REGRESSION
                 else self._data["numeric"].dtype.type,
             )

@@ -23,6 +23,7 @@ What to check first:
 | --- | --- |
 | A project directory with `store.sqlite` | [Old workspaces](#old-workspaces) |
 | Regression on integer targets, such as whole percent, days or grades | [Regression on integer targets](#regression-on-integer-targets) |
+| Regression targets written as text, or with cells such as `<LOD` | [Regression targets written as text](#regression-targets-written-as-text) |
 | Scores that moved in the seventh decimal, or a tree model that moved more | [Regression targets keep their full precision](#regression-targets-keep-their-full-precision) |
 | A comparison of models without cross-validation | [No winner without validation](#no-winner-without-validation) |
 | `val_x` or `validation_x` in your data | [Validation data is used for selection](#validation-data-is-used-for-selection) |
@@ -76,6 +77,31 @@ whole = {"train_x": X[:48], "train_y": moisture[:48], "test_x": X[48:], "test_y"
 with nirs4all.run([KFold(3), Ridge()], whole, workspace_path="moisture", **quiet) as result:
     row = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
 assert np.array_equal(np.ravel(row["y_true"]), moisture[48:])
+```
+
+### Regression targets written as text
+
+**What you see.** Predictions and scores of a regression are on another scale, or a
+warning says that target cells are not numbers.
+
+**Why.** Version 1.10.0 sorted targets given as text and trained regressors on their
+ranks, when the dataset had no declared task. This happened with arrays of strings,
+with object arrays that hold `None`, and with files where one cell is no number, such
+as `<LOD`, `n.d.` or `1,234.5`. Version 1.11 reads the numbers. A cell that is no number
+is a missing target: its row takes no part in the fits and scores, and the final model
+predicts it.
+
+**What to write now.** Read the warning and correct the cells it names. Write a decimal
+point and no thousands separator. Then train again: a model or `.n4a` file trained by
+1.10.0 on such targets keeps predicting ranks. To stop at such a cell in a file, set
+`"na_policy": "abort"`.
+
+```python
+written = np.round(y, 3).astype(str)
+as_text = {"train_x": X[:48], "train_y": written[:48], "test_x": X[48:], "test_y": written[48:]}
+with nirs4all.run([KFold(3), Ridge()], as_text, workspace_path="as_text", **quiet) as result:
+    row = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
+assert np.array_equal(np.ravel(row["y_true"]), np.round(y[48:], 3))
 ```
 
 ### Regression targets keep their full precision

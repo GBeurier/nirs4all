@@ -76,6 +76,11 @@ def _get_effective_global_params(config: dict[str, Any]) -> dict[str, Any] | Non
 
     return effective if effective else None
 
+def refuses_missing_targets(config: dict[str, Any], t_set: str) -> bool:
+    """Whether the configuration of one partition declares ``na_policy='abort'`` for its targets."""
+    params = _merge_params(config.get(f'{t_set}_y_params'), config.get(f'{t_set}_params'), _get_effective_global_params(config))
+    return params.get('na_policy') == 'abort'
+
 def _load_file_with_registry(
     file_path: str | Path,
     header_unit: str = "cm-1",

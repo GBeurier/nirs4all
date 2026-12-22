@@ -18,7 +18,7 @@ from nirs4all.data.dataset import SpectroDataset
 
 logger = get_logger(__name__)
 from nirs4all.data.config_parser import _load_config_from_file, parse_config
-from nirs4all.data.loaders.loader import _reject_unloadable_relation_config, _reject_unsupported_positional_options, handle_data
+from nirs4all.data.loaders.loader import _reject_unloadable_relation_config, _reject_unsupported_positional_options, handle_data, refuses_missing_targets
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
 
 
@@ -714,6 +714,7 @@ class DatasetConfigs:
                 if not train_labeled and labeled:
                     raise ValueError(f"Labeled {part} with unlabeled train is not supported: target rows would not align with sample ids. Provide training targets or a test-only dataset.")
 
+            dataset._targets.refuse_missing |= refuses_missing_targets(config, part)
             dataset.add_samples(x, {"partition": part}, headers=headers if first else None, header_unit=unit if first else None)
             if first and signal_type is not None:
                 for src, sig_type in enumerate(signal_type if isinstance(signal_type, list) else [signal_type]):

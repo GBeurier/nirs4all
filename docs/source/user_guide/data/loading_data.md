@@ -249,6 +249,11 @@ still learns these values. For a network or AutoGluon on such targets, declare
 the regression. Declare it also for a multimodal dataset whose test rows hold a
 value that no training row has.
 
+A regressor also reads numbers written as text, such as `"28.5"`. A cell that is
+no number, such as `<LOD`, `n.d.` or `1,234.5`, is then a
+[missing target](#handle-missing-values), and a warning names it. A classifier
+keeps text as labels.
+
 Declare the task of the dataset:
 
 ```python
@@ -546,6 +551,11 @@ target. Training excludes such a sample from fitting and scoring only, per
 selected target, and the refit model predicts it: the run result carries a
 `"prediction"` row for these samples and records them in
 `result.per_dataset[name]["target_missing"]`.
+
+In a regression, a target cell with a text that is no number is a missing target too.
+The run finds it after loading, when the model is known: `"abort"` refuses it, and
+every other policy, `"remove_sample"` included, leaves its row out of the fits and
+scores.
 
 ## Troubleshooting
 
