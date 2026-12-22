@@ -67,6 +67,11 @@ class CapturedTargetTransform(TransformerMixin, BaseEstimator):
         raise AttributeError("captured target decoder has no single class axis")
 
 
+def nearest_class(values: Any) -> np.ndarray:
+    """Read a mean of class numbers as the class that DAG-ML scores: the nearest one, the higher one for a tie."""
+    return np.asarray(np.floor(np.asarray(values, dtype=float) + 0.5))
+
+
 def _predicts_encoded_classes(estimator: Any) -> bool:
     """Whether a fitted estimator's ``predict`` output is a class index."""
     from sklearn.base import is_classifier
