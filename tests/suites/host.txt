@@ -125,6 +125,7 @@ tests/integration/api/test_workspace_model_catalogue.py
 tests/integration/api/test_workspace_predict_result_read.py
 tests/integration/api/test_workspace_prediction_exact_axes.py::test_default_keeps_historical_flat_layout
 tests/integration/api/test_workspace_prediction_read.py::test_native_prediction_lookup_restores_full_train_validation_alias_by_its_own_id
+tests/integration/api/test_workspace_project_label.py
 tests/integration/api/test_workspace_schema_concurrency.py
 tests/integration/api/test_workspace_schema_refusal.py
 tests/integration/api/test_workspace_studio_lineage.py

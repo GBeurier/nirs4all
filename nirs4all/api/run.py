@@ -347,8 +347,8 @@ def run(
 
         cache: Leave unset. DAG-ML refuses historical StepCache configurations.
 
-        project: Optional project name to tag the run with.  If the project
-            does not exist yet it will be created automatically.
+        project: Optional string label stored with the run. Use
+            ``workspace_path`` to select the workspace directory.
 
         report_naming: Naming convention for metrics in reports and summaries.
             - ``"nirs"`` (default): Chemometrics terminology (RMSECV, RMSEP, etc.)
@@ -409,7 +409,7 @@ def run(
             ``True`` is rejected before input inspection.
 
         **runner_kwargs: Additional options accepted by the selected controller:
-            - workspace_path: Workspace root directory
+            - workspace_path: Workspace root directory as a string or Path
             - continue_on_error: The general DAG-ML run accepts ``False`` as its default
               fail-fast behavior. ``True`` is rejected. Specialized profiles have separate options.
             - show_spinner: Whether to show progress spinners
@@ -514,6 +514,10 @@ def run(
     from .catalog import is_catalog_recipe
     from .run_selection import select_run_engine
 
+    project = _session_run_option(session, "project", project, None)
+    if project is not None and not isinstance(project, str):
+        raise TypeError("project must be a string run label or None; use workspace_path for a workspace directory")
+
     catalog_request = native_profile is None and is_catalog_recipe(pipeline)
     if catalog_request or native_profile is not None:
         resolve_engine(engine, allow_fallback=allow_fallback)
@@ -540,7 +544,6 @@ def run(
     random_state = _session_run_option(session, "random_state", random_state, None)
     refit = _session_run_option(session, "refit", refit, True)
     cache = _session_run_option(session, "cache", cache, None)
-    project = _session_run_option(session, "project", project, None)
     report_naming = _session_run_option(session, "report_naming", report_naming, "nirs")
     if isinstance(session, Session):
         public_keys = {"verbose", "save_artifacts", "save_charts", "plots_visible", "random_state", "refit", "cache", "project", "report_naming", "engine", "tuning", "calibration", "results_path"}
