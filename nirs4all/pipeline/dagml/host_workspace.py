@@ -1255,6 +1255,15 @@ def verified_host_refit(
         yield archive, "sha256:" + refit["sha256"], RetainedExperiment(output_binding_id=output, **locator)
 
 
+def _chain_model_name(path: Path, chain_id: str) -> str:
+    """Read the name that the run gave to its model."""
+    from nirs4all.workspace.store import WorkspaceStore
+
+    with WorkspaceStore.open_readonly(path) as store:
+        chain = store.get_chain(chain_id)
+    return str(chain["model_name"]) if chain else ""
+
+
 @contextmanager
 def open_host_refit(
     path: Path, run_id: str, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
@@ -1275,6 +1284,7 @@ def open_host_refit(
             raise ValueError("A named workspace output supports prediction only")
         loaded = _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model if live else None)
         loaded["workspace_source"] = experiment
+        loaded["model_name"] = selection["model_name"] if selection is not None else _chain_model_name(path, run_id)
         loaded["source_provenance"] = {
             "source_type": "workspace", "chain_id": run_id, "workspace_id": experiment.workspace_id,
             "run_sha256": experiment.sha256, "artifact_fingerprint": fingerprint,
