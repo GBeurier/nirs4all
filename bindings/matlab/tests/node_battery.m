@@ -1,7 +1,8 @@
 function results = node_battery(declarations, directory, selection)
 %NODE_BATTERY Direct call, pipeline and saved model agree for every Methods node.
 %   RESULTS = node_battery(DECLARATIONS, DIRECTORY, SELECTION) reads nodes.v0.json,
-%   fixtures/ and hosts/octave.json below DECLARATIONS. Each case is fitted by the
+%   fixtures/ and hosts/octave.json below DECLARATIONS (default: NIRS4ALL_NODE_BATTERY,
+%   then conformance/batteries of this checkout). Each case is fitted by the
 %   +n4m binding with every declared default, then by nirs4all.runPipeline with
 %   the case parameters only. The model is saved as a pipeline package and as a
 %   canonical .n4a; a new process predicts the held-out rows from both files.
@@ -12,7 +13,9 @@ function results = node_battery(declarations, directory, selection)
 %   regular expression on case IDs. Needs NIRS4ALL_CORE_CLI, N4M_LIBRARY_PATH,
 %   N4M_EXPECTED_LIBRARY_SHA256, and +nirs4all and a compiled +n4m on the path.
 if nargin < 1 || isempty(declarations), declarations = getenv('NIRS4ALL_NODE_BATTERY'); end
-assert(~isempty(declarations), 'Set NIRS4ALL_NODE_BATTERY to the folder of nodes.v0.json');
+if isempty(declarations)
+    declarations = fullfile(fileparts(mfilename('fullpath')), '..', '..', '..', 'conformance', 'batteries');
+end
 if nargin < 2 || isempty(directory), directory = tempname(); end
 if nargin < 3, selection = '.'; end
 if exist(directory, 'dir') ~= 7, mkdir(directory); end
