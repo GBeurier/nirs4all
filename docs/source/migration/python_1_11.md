@@ -558,7 +558,7 @@ sorted them together and could place the worst classifier first.
 | `project must be a string run label or None` | `project=` is a label. A path was accepted by the signature but failed later. | `run(..., project="wheat", workspace_path="projects/wheat")` |
 | `merge='all' needs a cross-validation splitter` | Without folds, the model after the merge learns from predictions that are too good. | Add a splitter. |
 | `TestAggregation.WEIGHTED_MEAN cannot average the class predictions` | Class numbers have no mean when there are three classes or more. | `use_proba=True`, or `MEAN` or `BEST_FOLD`. |
-| `One native graph cannot mix classification and regression target domains` | A regressor and a classifier in one `_or_` have no common score. | Run them as two pipelines. |
+| `One native graph cannot mix classification and regression target domains` | A regressor and a classifier in one `_or_` have no common score, except on two classes. | On three classes or more, a PLS-DA classifier such as `AOMPLSClassifier`. Otherwise, two pipelines. |
 | `No ranking objective for 'bias'` | A bias is best at zero. Version 1.10.0 placed the most negative one first. | Rank by another metric, or pass `ascending=`. |
 | `This workspace run has multiple named outputs. Pass output= to predict.` | The stored run has several final models, for example one per sensor. | Pass `output="output:source_0"`, or the chain ID of the model you want. |
 

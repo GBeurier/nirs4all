@@ -15,6 +15,7 @@ from nirs4all_io.multimodal import TensorSource
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
@@ -207,6 +208,41 @@ def test_missing_integer_targets_are_left_out_and_predicted(tmp_path: Path) -> N
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), Ridge().fit(X[measured], y[measured]).predict(X[TEST]), rtol=1e-4)
 
 
-def test_a_choice_between_a_regressor_and_a_classifier_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(nirs4all.pipeline.dagml.rt.RtError, match="cannot mix classification and regression"):
+@pytest.mark.parametrize("names", [[0, 1], [28, 40], ["no", "yes"]])
+def test_a_choice_between_a_regressor_and_a_classifier_of_two_classes(names: list[Any], tmp_path: Path) -> None:
+    """The regressor learns 0 and 1 and predicts the nearest class, also for an output below -0.5 or above 1.5."""
+    codes = np.arange(120) % 2
+    noise = np.random.default_rng(7)
+    x = np.hstack([np.eye(2, 8)[codes] * 1.3 + noise.normal(size=(120, 8)), noise.normal(size=(120, 40))]).astype(np.float32)
+    dataset = SpectroDataset("classes")
+    for partition, rows in (("train", slice(0, 80)), ("test", slice(80, 120))):
+        dataset.add_samples(x[rows], {"partition": partition})
+        dataset.add_targets(np.array(names)[codes[rows]])
+    models = {"PLSRegression": PLSRegression(3), "LogisticRegression": LogisticRegression(max_iter=1000)}
+    splitter = StratifiedKFold(4, shuffle=True, random_state=1)
+
+    def values(name: str, fit: np.ndarray, rows: np.ndarray) -> np.ndarray:
+        return np.ravel(models[name].fit(x[fit], codes[fit]).predict(x[rows]))
+
+    held_out = {name: np.zeros(80) for name in models}
+    for name in models:
+        for fit, rows in splitter.split(x[:80], codes[:80]):
+            held_out[name][rows] = values(name, fit, rows)
+    assert np.rint(held_out["PLSRegression"]).min() < 0 or np.rint(held_out["PLSRegression"]).max() > 1
+    expected = {name: balanced_accuracy_score(codes[:80], own > 0.5) for name, own in held_out.items()}
+
+    with nirs4all.run([splitter, {"model": {"_or_": list(models.values())}}], dataset, workspace_path=tmp_path / "workspace",
+                      save_charts=False, verbose=0, random_state=0) as result:
+        scores = {row["model_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg", load_arrays=False)}
+        (final,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), x[80:]).y_pred)
+    assert scores == pytest.approx(expected)
+    assert expected[final["model_name"]] == max(expected.values())
+    classes = (values(final["model_name"], np.arange(80), np.arange(80, 120)) > 0.5).astype(int)
+    np.testing.assert_array_equal(_pair(final)[1], classes)
+    np.testing.assert_array_equal(predicted, np.array(names)[classes])
+
+
+def test_a_choice_between_a_regressor_and_a_classifier_of_more_classes_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(nirs4all.pipeline.dagml.rt.RtError, match="cannot mix classification and regression.*AOMPLSClassifier"):
         _rows([KFold(3), {"model": {"_or_": [Ridge(), LogisticRegression()]}}], _dataset(), tmp_path / "workspace")

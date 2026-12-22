@@ -243,6 +243,11 @@ The model decides the task of a run:
 | Classifier after bins in `y_processing` | The bins of the measured values | Balanced accuracy |
 | Network or AutoGluon | The task of the dataset | From that task |
 
+On two classes, `{"model": {"_or_": [PLSRegression(3), LogisticRegression()]}}`
+compares both models by balanced accuracy. The regressor learns 0 and 1 and
+predicts the nearest class, as PLS-DA does. On three classes or more, use a
+classifier such as `AOMPLSClassifier`.
+
 The dataset has a task of its own. By default, it is a classification when the
 targets are text, whole numbers with 2 to 100 distinct values, or a few distinct
 decimals between 0 and 1. It is a regression otherwise. A regressor on whole numbers, such as a moisture of 28, 29 or 31 %,

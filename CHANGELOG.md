@@ -49,9 +49,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values. Networks and AutoGluon follow the task of the dataset.
 - Bins declared in `y_processing`, such as `RangeDiscretizer(edges=...)`, cut
   the measured values. On integer targets SDK 1.10.0 cut the label numbers.
-- `{"model": {"_or_": [...]}}` with a regressor and a classifier is refused.
-  SDK 1.10.0 ranked the regressor by its balanced accuracy. Run them as two
-  pipelines.
+- `{"model": {"_or_": [PLSRegression(3), LogisticRegression()]}}` on **two
+  classes** still ranks both by balanced accuracy. The regressor learns 0 and 1
+  and now predicts the nearest class: a PLS regression is then a PLS-DA. SDK
+  1.10.0 rounded its output without a limit, so -0.6 was class -1 and counted as
+  an error (0.750 instead of 0.760 on 96 samples). It also returned the decimal
+  number, where `predict` now returns the class.
+- The same choice on **three classes or more** is refused. SDK 1.10.0 fitted the
+  regressor on the class numbers as a quantity (balanced accuracy 0.557, against
+  0.760 for PLS-DA). Use a classifier, such as `AOMPLSClassifier`.
 
 ### Data partitions
 

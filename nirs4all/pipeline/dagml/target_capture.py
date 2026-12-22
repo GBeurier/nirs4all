@@ -12,7 +12,7 @@ import copy
 from typing import Any
 
 import numpy as np
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin, clone
 
 from .errors import DagMlUnsupported
 
@@ -65,6 +65,22 @@ class CapturedTargetTransform(TransformerMixin, BaseEstimator):
             if classes is not None:
                 return classes
         raise AttributeError("captured target decoder has no single class axis")
+
+
+class TwoClassRegressor(ClassifierMixin, BaseEstimator):
+    """A regressor on the numbers 0 and 1 of two classes that predicts the nearest class: PLS-DA for a PLS regression."""
+
+    def __init__(self, regressor: Any) -> None:
+        self.regressor = regressor
+
+    def fit(self, X: Any, y: Any, **options: Any) -> TwoClassRegressor:
+        self.classes_ = np.unique(y)
+        self.regressor_ = clone(self.regressor).fit(X, y, **options)
+        return self
+
+    def predict(self, X: Any) -> np.ndarray:
+        values = np.asarray(self.regressor_.predict(X), dtype=float).ravel()
+        return np.where(values >= self.classes_.mean(), self.classes_[-1], self.classes_[0])
 
 
 def _predicts_encoded_classes(estimator: Any) -> bool:
@@ -183,59 +199,61 @@ def _executable_steps(value: Any) -> Any:
         yield {"model": value}
 
 
-def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
-    """Resolve a homogeneous model task without mutating dataset targets.
-
-    Public successive checkpoints are dispatched separately before this point.
-    A single native graph has one task and cannot silently mix model tasks.
-    """
+def _model_task(model: Any) -> str | None:
+    """The task of one model, or None when the model does not say it."""
     from sklearn.base import is_regressor
 
     from nirs4all.operators.models.residual import ResidualModel
     from nirs4all.pipeline.config.component_serialization import deserialize_component
 
+    if isinstance(model, (str, dict)):
+        model = deserialize_component(model)
+    if isinstance(model, type):
+        try:
+            model = model()
+        except TypeError:
+            return None
+    if _predicts_encoded_classes(model):
+        return "classification"
+    candidates, seen = [model], set()
+    while candidates:
+        candidate = candidates.pop()
+        if candidate is None or id(candidate) in seen:
+            continue
+        seen.add(id(candidate))
+        try:
+            if isinstance(candidate, ResidualModel) or is_regressor(candidate):
+                return "regression"
+        except (AttributeError, TypeError):
+            pass
+        candidates.extend(getattr(candidate, name, None) for name in ("model", "_model"))
+    return None
+
+
+def _declared_tasks(pipeline: list[Any]) -> list[set[str | None]]:
+    """The tasks of each model step. ``{"model": {"_or_": [...]}}`` is one step with several models."""
     from .public_normalization import normalize_model_steps
 
+    models = [step["model"] for step in _executable_steps(normalize_model_steps(pipeline)) if "model" in step]
+    return [{_model_task(model) for model in (item["_or_"] if isinstance(item, dict) and "_or_" in item else [item])} for item in models]
+
+
+def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
+    """Resolve a homogeneous model task without mutating dataset targets.
+
+    Public successive checkpoints are dispatched separately before this point.
+    A single native graph has one task and cannot silently mix model tasks.
+    A step that chooses between a regressor and a classifier is a classification
+    on two classes, see :class:`TwoClassRegressor`.
+    """
+    two_classes = fallback.lower() == "binary_classification"
     if "classif" in fallback.lower():
         fallback = "classification"
     elif "regression" in fallback.lower():
         fallback = "regression"
-    tasks = set()
-    unknown_tasks = False
-    declared = [step["model"] for step in _executable_steps(normalize_model_steps(pipeline)) if "model" in step]
-    for model in [choice for item in declared for choice in (item["_or_"] if isinstance(item, dict) and "_or_" in item else [item])]:
-        if isinstance(model, (str, dict)):
-            model = deserialize_component(model)
-        if isinstance(model, type):
-            try:
-                model = model()
-            except TypeError:
-                tasks.add(fallback)
-                unknown_tasks = True
-                continue
-        if _predicts_encoded_classes(model):
-            tasks.add("classification")
-        elif isinstance(model, ResidualModel):
-            tasks.add("regression")
-        else:
-            candidates, seen = [model], set()
-            resolved = fallback
-            identified = False
-            while candidates:
-                candidate = candidates.pop()
-                if candidate is None or id(candidate) in seen:
-                    continue
-                seen.add(id(candidate))
-                try:
-                    if is_regressor(candidate):
-                        resolved = "regression"
-                        identified = True
-                        break
-                except (AttributeError, TypeError):
-                    pass
-                candidates.extend(getattr(candidate, name, None) for name in ("model", "_model"))
-            tasks.add(resolved)
-            unknown_tasks |= not identified
+    declared = _declared_tasks(pipeline)
+    unknown_tasks = any(None in own for own in declared)
+    tasks = {task or fallback for own in declared for task in ({"classification"} if two_classes and len(own) > 1 else own)}
     if (unknown_tasks or not tasks) and any(
         _contains_target_binning(step["y_processing"])
         for step in _executable_steps(pipeline) if "y_processing" in step
@@ -244,7 +262,10 @@ def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
     if len(tasks) > 1:
         raise DagMlUnsupported(
             "One native graph cannot mix classification and regression target domains. "
-            "Run these models as separate pipelines; top-level successive checkpoints are dispatched separately."
+            + ("With three classes or more, a regressor learns the class numbers as quantities. For PLS-DA, use a classifier: "
+               "AOMPLSClassifier or POPPLSClassifier of nirs4all.operators.models, or PLSDA of n4m.roles. "
+               if fallback == "classification" and not two_classes else "")
+            + "Run these models as separate pipelines; top-level successive checkpoints are dispatched separately."
         )
     return next(iter(tasks), fallback)
 
@@ -314,16 +335,23 @@ def with_measured_targets(spectro: Any, pipeline: Any = None) -> Any:
     0, 1, 2... The recipe decides: a regression on moisture 28, 29, 31 learns
     these values, and so does a regression on "28.5", "29.1". A text cell that
     is no number is a missing target. Text without any number stays a label.
+    A step that chooses between a regressor and a classifier of two classes keeps the labels.
     Without a ``pipeline``, the caller declares a regression.
     Returns another dataset when the targets change, and ``spectro`` otherwise.
     """
     from nirs4all.core.task_detection import detect_task_type
+    from nirs4all.core.task_type import TaskType
     from nirs4all.data._targets.converters import read_numbers
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     if not isinstance(spectro, SpectroDataset) or not isinstance(pipeline, list | None) or spectro._targets.num_samples == 0:
         return spectro
+    if pipeline is not None and spectro.task_type == TaskType.BINARY_CLASSIFICATION and any(
+            "regression" in own and len(own) > 1 for own in _declared_tasks(pipeline)):
+        chosen = copy.deepcopy(spectro)
+        chosen._regressors_choose_class = True
+        return chosen
     raw, numeric = (spectro._targets._data[name] for name in ("raw", "numeric"))
     fallback = "classification"
     if raw.dtype.kind in "OUS":

@@ -94,6 +94,8 @@ class SpectroDataset:
         # (e.g., loaded with na_policy="ignore" or after a transform introduces NaN).
         # Controllers check this flag to decide whether to run the runtime NaN guard.
         self._may_contain_nan: bool = False
+        # Two classes, and a step that chooses between a regressor and a classifier.
+        self._regressors_choose_class: bool = False
 
         # Initialize internal blocks
         _features_block = Features()

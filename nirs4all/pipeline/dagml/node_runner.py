@@ -1939,8 +1939,10 @@ def run_model_node(
     ``branch_view`` selector: train/predict ids are restricted to the partition, and the held-out
     TEST prediction (the refit best_rmse path) is likewise restricted to the branch's partition.
     """
+    from sklearn.base import is_regressor
+
     from .prediction_targets import _bin_count
-    from .target_capture import CategoricalTargetTransform, _predicts_encoded_classes, has_categorical_target_output
+    from .target_capture import CategoricalTargetTransform, TwoClassRegressor, _predicts_encoded_classes, has_categorical_target_output
 
     node_plan = task["node_plan"]
     node_id = node_plan["node_id"]
@@ -2087,6 +2089,8 @@ def run_model_node(
         source_concat = isinstance(estimator, _SourceConcatEstimator)
     else:
         model = route_graph_node(graph_node, variant_overrides=_variant_overrides(task, node_id))
+        if getattr(resolver._dataset, "_regressors_choose_class", False) and is_regressor(model):
+            model = TwoClassRegressor(model)
         if named_input is not None and not isinstance(model, DagMLNamedTorchEstimator):
             raise ValueError("named model ports require the named Torch runtime adapter")
         from .autogluon_estimator import DagMLAutoGluonEstimator
