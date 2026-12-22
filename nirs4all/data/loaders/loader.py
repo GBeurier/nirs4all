@@ -221,6 +221,15 @@ def _warn_about_source_identities(frames: list[pd.DataFrame], paths: list[Any]) 
                 )
 
 
+def _load_beside_x(path: Any, params: dict[str, Any], x_report: dict[str, Any], x_header_unit: str) -> tuple[pd.DataFrame | None, dict[str, Any], pd.Series | None, list[str], str]:
+    """Load targets or metadata. If X has no header row, a file that is one row short has none either."""
+    loaded = _load_file_with_registry(path, **params)
+    rows = (loaded[1].get("initial_shape") or (None,))[0]
+    if x_header_unit == "none" and x_report.get("has_header") is False and "has_header" not in params and rows == x_report["initial_shape"][0] - 1:
+        return _load_file_with_registry(path, **{**params, "has_header": False})
+    return loaded
+
+
 def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | None, y_filter: Any, y_params: dict[str, Any], m_path: str | None = None, m_filter: Any = None, m_params: dict[str, Any] | None = None, *, row_info: dict[str, Any] | None = None) -> tuple[np.ndarray, np.ndarray, Any, list[str], list[str], str, SignalType | None]:
     """
     Load X, Y, and metadata from single paths. For multi-source, this will be called multiple times.
@@ -262,6 +271,11 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
 
     # Extract header_unit from params (default to cm-1)
     x_header_unit = x_params.pop('header_unit', 'cm-1')
+
+    if x_header_unit == "none":
+        # No header row in X: a first row of numbers in the other files is a sample too.
+        y_params = {"header_unit": "none", **(y_params or {})}
+        m_params = {"header_unit": "none", **(m_params or {})}
 
     # Extract signal_type from params (default to None for auto-detect)
     x_signal_type_raw = x_params.pop('signal_type', None)
@@ -313,7 +327,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
             if y_params_copy.get('na_policy', 'auto') not in ('abort', 'remove_sample'):
                 y_params_copy['na_policy'] = 'ignore'
 
-            y_df, y_report, y_na_mask, _, _ = _load_file_with_registry(y_path, **y_params_copy)
+            y_df, y_report, y_na_mask, _, _ = _load_beside_x(y_path, y_params_copy, x_report, x_header_unit)
             if y_report.get("error") is not None or y_df is None:
                 raise ValueError(f"Failed to load Y data from {y_path}: {y_report.get('error', 'Unknown error')}")
             if initial_rows != y_report["initial_shape"][0]:
@@ -351,7 +365,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
             if m_params_copy.get('na_policy') != 'remove_sample':
                 m_params_copy['na_policy'] = 'ignore'
 
-            m_df, m_report, m_na_mask, m_headers, _ = _load_file_with_registry(m_path, **m_params_copy)
+            m_df, m_report, m_na_mask, m_headers, _ = _load_beside_x(m_path, m_params_copy, x_report, x_header_unit)
 
             if m_report.get("error") is not None or m_df is None:
                 raise ValueError(f"Failed to load metadata from {m_path}: {m_report.get('error', 'Unknown error')}")

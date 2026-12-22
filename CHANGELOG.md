@@ -101,6 +101,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Loading files
 
+- **Load files without a header again if you declared `header_unit: none`.**
+  The documentation describes this value as "No header row", but SDK 1.10.0
+  still read the first row as column names and lost the first sample of X, y
+  and the metadata.
+  - *Who is affected.* CSV and Excel files whose first row holds only numbers,
+    with `header_unit: none` and without `has_header`.
+  - *What changes.* The first row is a sample. The dataset has one more row,
+    so scores change.
+  - *What stays.* A real header is still read as a header, and `has_header`
+    still decides when it is declared.
 - **The loader now says what it guesses.** Values and results stay the same.
   Each case below was silent in SDK 1.10.0 and gives a warning:
   - The first row holds only numbers and is read as column names, so the first

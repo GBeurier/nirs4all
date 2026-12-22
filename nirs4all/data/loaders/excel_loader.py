@@ -246,6 +246,12 @@ class ExcelLoader(FileLoader):
             else:
                 data = result
 
+            header_is_data = not header_declared and first_row_looks_like_data(data, data_type)
+            if header_is_data and header_unit == "none":
+                # "none" declares a sheet without a header row.
+                report["has_header"] = header_is_data = False
+                data = pd.read_excel(path, **{**read_kwargs, "header": None, "sheet_name": report["sheet_name"]})
+
             report["initial_shape"] = data.shape
 
             # Ensure column names are strings
@@ -261,7 +267,7 @@ class ExcelLoader(FileLoader):
                     header_unit=header_unit,
                 )
 
-            if not header_declared and first_row_looks_like_data(data, data_type):
+            if header_is_data:
                 warn_about_choice(report, path, HEADER_IS_DATA)
 
             # Type conversion for X data

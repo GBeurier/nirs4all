@@ -386,6 +386,12 @@ class CSVLoader(FileLoader):
                     report["error"] = msg
                     return LoaderResult(report=report, header_unit=header_unit)
 
+            header_is_data = "has_header" not in user_params and "header" not in user_params and first_row_looks_like_data(data, data_type, decimal_sep)
+            if header_is_data and header_unit == "none":
+                # "none" declares a file without a header row.
+                report["has_header"] = header_is_data = False
+                data = pd.read_csv(io.StringIO(content), **{**read_csv_kwargs, "header": None})
+
             report["initial_shape"] = data.shape
 
             # Ensure column names are strings
@@ -396,7 +402,7 @@ class CSVLoader(FileLoader):
                     raise ValueError("Spectral headers collide after decimal-separator normalization")
                 data.columns = headers
             report["shape_after_all_na_col_removal"] = data.shape
-            if "has_header" not in user_params and "header" not in user_params and first_row_looks_like_data(data, data_type, decimal_sep):
+            if header_is_data:
                 warn_about_choice(report, path, HEADER_IS_DATA)
 
             if data.empty:
