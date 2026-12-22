@@ -175,7 +175,7 @@ def test_branch_scope_decides_which_base_predictions_reach_the_meta_learner(tmp_
 
 
 @pytest.mark.parametrize("strategy", [
-    CoverageStrategy.DROP_INCOMPLETE, CoverageStrategy.IMPUTE_MEAN, CoverageStrategy.IMPUTE_ZERO, CoverageStrategy.IMPUTE_FOLD_MEAN,
+    CoverageStrategy.STRICT, CoverageStrategy.DROP_INCOMPLETE, CoverageStrategy.IMPUTE_MEAN, CoverageStrategy.IMPUTE_ZERO, CoverageStrategy.IMPUTE_FOLD_MEAN,
 ])
 def test_partial_outer_coverage_never_puts_imputed_rows_in_the_meta_fit(tmp_path, cohort, strategy: CoverageStrategy) -> None:
     """Complete inner predictions replace the sparse outer ones that the private pre-1.7 engine dropped or filled."""
@@ -185,9 +185,10 @@ def test_partial_outer_coverage_never_puts_imputed_rows_in_the_meta_fit(tmp_path
     folds = list(splitter.split(x_train))
     covered = {int(row) for _, validation in folds for row in validation}
     assert 0.3 < len(covered) / _N_TRAIN < 0.8
+    ratio = 1.0 if strategy == CoverageStrategy.STRICT else 0.3  # STRICT accepts partial outer coverage and checks no share
     pipeline = [
         splitter, PLSRegression(n_components=2), Ridge(alpha=100.0),
-        {"model": MetaModel(Ridge(alpha=1.0), stacking_config=StackingConfig(coverage_strategy=strategy, min_coverage_ratio=0.3))},
+        {"model": MetaModel(Ridge(alpha=1.0), stacking_config=StackingConfig(coverage_strategy=strategy, min_coverage_ratio=ratio))},
     ]
     stack = _NestedStack(x_train, y_train, [lambda: PLSRegression(n_components=2), lambda: Ridge(alpha=100.0)], (1.0,))
     with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:

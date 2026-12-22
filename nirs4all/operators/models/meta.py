@@ -27,17 +27,20 @@ from .base import BaseModelOperator
 
 
 class CoverageStrategy(Enum):
-    """Strategy for handling partial coverage in OOF reconstruction.
+    """Whether to check the share of training rows that the outer folds validate.
 
-    When some samples are missing predictions (e.g., from sample partitioning),
-    this determines how to handle them.
+    The meta-model learns from inner out-of-fold predictions, which cover all
+    of its training rows. No strategy drops a row or fills a value: the names
+    describe an older method and are kept for existing recipes. A splitter
+    such as ``ShuffleSplit`` can leave training rows without outer validation.
 
     Attributes:
-        STRICT: Raise error if any sample is missing predictions (default).
-        DROP_INCOMPLETE: Drop samples missing any source model predictions.
-        IMPUTE_ZERO: Fill missing predictions with zeros.
-        IMPUTE_MEAN: Fill missing predictions with mean of available predictions.
-        IMPUTE_FOLD_MEAN: Fill with mean from the same fold.
+        STRICT: Accept such rows without a message (default).
+        DROP_INCOMPLETE: Stop the run when the validated share is below
+            ``min_coverage_ratio``.
+        IMPUTE_ZERO: Same check and same numbers as DROP_INCOMPLETE.
+        IMPUTE_MEAN: Same check and same numbers as DROP_INCOMPLETE.
+        IMPUTE_FOLD_MEAN: Same check and same numbers as DROP_INCOMPLETE.
     """
 
     STRICT = "strict"
@@ -107,11 +110,12 @@ class StackingConfig:
     to build the training features for the meta-model.
 
     Attributes:
-        coverage_strategy: How to handle samples with missing predictions.
+        coverage_strategy: Whether to check the share of training rows that the outer folds validate.
         test_aggregation: Which base models give the test features.
         branch_scope: Which branches to include as source models.
         allow_no_cv: If True, allow stacking without cross-validation (with warning).
-        min_coverage_ratio: Minimum ratio of source models required per sample.
+        min_coverage_ratio: Minimum share of training rows validated by the outer folds.
+            Keep 1.0 with STRICT, which does not check it.
         level: Stacking level for multi-level stacking (AUTO, LEVEL_1, LEVEL_2, LEVEL_3).
         allow_meta_sources: If True, allow other MetaModels as source models.
         max_level: Maximum allowed stacking level (for validation).

@@ -2353,6 +2353,7 @@ Branches receive disjoint subsets of samples.
 **Notes:**
 - Duplication branches are typically followed by `{"merge": "predictions"}` for stacking.
 - Separation branches are typically followed by `{"merge": "concat"}` to reassemble samples.
+- A `by_metadata` model branch without a merge is scored one group at a time, and `result.cv_best_score` is the score of the best group. Add `{"merge": "concat"}` for one score over the held-out rows of all groups.
 - A DAG-ML `by_metadata` model branch followed by `{"merge": "concat"}` can be exported as a `.n4a` bundle. Replaying it requires the same metadata column for every input row, for example `nirs4all.predict(bundle, {"X": X, "metadata": {"site": sites}}, engine="dag-ml")`; unseen partition values raise an error.
 - A named duplication branch can also end the pipeline without a merge. With `engine="dag-ml"`, each branch model is trained and scored independently; prediction rows retain their `branch_name`.
 - For a multi-source dataset, `by_source` model branches can end with `{"merge": "auto"}`. DAG-ML trains each source-local model on that source's features and reports its predictions separately. Source names in `steps` must match the dataset's source names.

@@ -340,8 +340,7 @@ to the workflow's outer evaluation. Forward independent-unit/group-aware
 folds where supported, and preserve the bank and chosen state in export.
 
 **Stacking and residual learning.** MetaModel consumes prior model
-predictions selected by its configuration; selection scope and coverage
-determine which rows are usable. A meta-model trained on in-sample predictions
+predictions selected by its configuration. A meta-model trained on in-sample predictions
 can learn unrealistically small residuals. Use out-of-fold predictions for
 training its input. A residual learner adds a correction to a base model;
 its exact `base`/`learner` constructor contract is documented in

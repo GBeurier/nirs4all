@@ -8,7 +8,7 @@ In nirs4all, the `MetaModel` operator provides a flexible, robust implementation
 
 - **Prevents data leakage** through out-of-fold (OOF) predictions
 - **Supports flexible source selection** (all, explicit, top-K, diversity)
-- **Handles edge cases** with configurable coverage strategies
+- **Can require a minimum outer coverage** when the folds do not validate every training row
 - **Integrates with branches** for multi-preprocessing pipelines
 - **Persists and reloads** seamlessly for production use
 
@@ -67,14 +67,18 @@ The `source_models` parameter controls which base models contribute to the meta-
 
 ### Coverage Strategies
 
-When some samples lack OOF predictions (e.g., excluded samples), coverage strategies determine behavior:
+The meta-model never learns from a missing prediction. DAG-ML computes the out-of-fold predictions of the base models with inner folds, which cover every row that the meta-model learns from. It drops no row and fills no value.
 
-| Strategy | Enum | Behavior |
-|----------|------|----------|
-| Strict | `CoverageStrategy.STRICT` | Error if any sample missing (default) |
-| Drop | `CoverageStrategy.DROP_INCOMPLETE` | Mask incomplete samples |
-| Impute Zero | `CoverageStrategy.IMPUTE_ZERO` | Fill missing with 0 |
-| Impute Mean | `CoverageStrategy.IMPUTE_MEAN` | Fill missing with column mean |
+The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2)` validates about two thirds of them. The cross-validation score then covers only these rows. The coverage strategy decides whether the run accepts this:
+
+| Strategy | Training rows that no outer fold validates |
+|----------|----------|
+| `CoverageStrategy.STRICT` (default) | Accepted, without a message |
+| `DROP_INCOMPLETE`, `IMPUTE_ZERO`, `IMPUTE_MEAN`, `IMPUTE_FOLD_MEAN` | The run stops when the validated share of the training rows is below `min_coverage_ratio` |
+
+These names describe an older method, and are kept for existing recipes. The last four strategies give the same numbers as `STRICT` when the run is accepted. To require that every training row is validated, use `DROP_INCOMPLETE` with `min_coverage_ratio=1.0`, or use a k-fold splitter.
+
+A `MetaModel` placed after `{"merge": "predictions"}` accepts only `STRICT`. The run refuses the other strategies there.
 
 ### Test Aggregation
 
@@ -107,10 +111,10 @@ MetaModel(
 from nirs4all.operators.models import StackingConfig, CoverageStrategy, TestAggregation, BranchScope
 
 config = StackingConfig(
-    coverage_strategy=CoverageStrategy.STRICT,    # How to handle missing OOF
+    coverage_strategy=CoverageStrategy.STRICT,    # Whether to check the outer coverage
     test_aggregation=TestAggregation.MEAN,        # Base models for the test set
     branch_scope=BranchScope.CURRENT_ONLY,        # Which branches to use
-    min_coverage_ratio=1.0,                       # Minimum required coverage
+    min_coverage_ratio=1.0,                       # Minimum validated share (not with STRICT)
     allow_no_cv=False,                            # Allow non-CV pipelines
 )
 ```
@@ -161,17 +165,17 @@ pipeline = [
 ]
 ```
 
-### Pattern 3: Robust Configuration
+### Pattern 3: Minimum Coverage
 
-Handle missing predictions gracefully:
+Stop the run when the outer folds validate less than 80% of the training rows:
 
 ```python
 from nirs4all.operators.models import StackingConfig, CoverageStrategy, TestAggregation
 
 config = StackingConfig(
-    coverage_strategy=CoverageStrategy.IMPUTE_MEAN,   # Fill gaps
-    test_aggregation=TestAggregation.WEIGHTED_MEAN,   # Weight by performance
-    min_coverage_ratio=0.8,                           # Allow up to 20% missing
+    coverage_strategy=CoverageStrategy.DROP_INCOMPLETE,  # Check the outer coverage
+    test_aggregation=TestAggregation.WEIGHTED_MEAN,      # Weight by performance
+    min_coverage_ratio=0.8,                              # At least 80% validated
 )
 
 pipeline = [
@@ -282,7 +286,7 @@ With two classes, each base model gives the probability of the second class. Wit
 - **Stack too many models** - Diminishing returns, consider top-K
 - **Ignore base model quality** - Bad base models hurt stacking
 - **Use complex meta-learner** - Simple models (Ridge, Linear) often best
-- **Forget to check coverage** - Ensure OOF predictions are complete
+- **Forget the outer coverage** - `ShuffleSplit` leaves rows without validation, and the default does not report it
 - **Over-engineer** - Sometimes a single good model is enough
 
 ## Troubleshooting
@@ -294,11 +298,11 @@ With two classes, each base model gives the probability of the second class. Wit
 Solution: Ensure base models are defined before MetaModel in pipeline
 ```
 
-**"Incomplete OOF coverage"**
+**"stacking OOF coverage ratio ... is below minimum required ..."**
 ```
 Solution:
-1. Check that KFold or similar is in pipeline
-2. Use CoverageStrategy.DROP_INCOMPLETE or IMPUTE_MEAN
+1. Use KFold or another splitter that validates every row
+2. Or lower min_coverage_ratio
 ```
 
 **"Source model not found: ModelName"**
@@ -369,13 +373,14 @@ class StackingConfig:
     Attributes
     ----------
     coverage_strategy : CoverageStrategy
-        How to handle missing OOF predictions
+        Whether to check the share of rows that the outer folds validate
     test_aggregation : TestAggregation
         Which base models give the test features
     branch_scope : BranchScope
         Which branches contribute source models
     min_coverage_ratio : float
-        Minimum required sample coverage (0.0-1.0)
+        Minimum share of training rows validated by the outer folds
+        (0.0-1.0). Keep 1.0 with STRICT, which does not check it.
     allow_no_cv : bool
         Allow stacking without cross-validation
     """
@@ -385,10 +390,11 @@ class StackingConfig:
 
 ```python
 class CoverageStrategy(Enum):
-    STRICT = "strict"              # Error if incomplete
-    DROP_INCOMPLETE = "drop"       # Mask incomplete samples
-    IMPUTE_ZERO = "impute_zero"    # Fill with 0
-    IMPUTE_MEAN = "impute_mean"    # Fill with column mean
+    STRICT = "strict"                        # No check of the outer coverage
+    DROP_INCOMPLETE = "drop_incomplete"      # These four check min_coverage_ratio
+    IMPUTE_ZERO = "impute_zero"
+    IMPUTE_MEAN = "impute_mean"
+    IMPUTE_FOLD_MEAN = "impute_fold_mean"
 
 class TestAggregation(Enum):
     MEAN = "mean"                  # Base models refitted on all training rows
@@ -396,8 +402,8 @@ class TestAggregation(Enum):
     BEST_FOLD = "best"             # The best fold model only
 
 class BranchScope(Enum):
-    CURRENT_ONLY = "current"       # Only current branch
-    ALL_BRANCHES = "all"           # All branches
+    CURRENT_ONLY = "current_only"  # Only current branch
+    ALL_BRANCHES = "all_branches"  # All branches
     SPECIFIED = "specified"        # Explicitly listed
 ```
 
