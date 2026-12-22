@@ -152,6 +152,18 @@ def _index_sample_blocks(
             unit_ids = [unit["id"] for unit in block.get("unit_ids", [])]
             target = _id_matched_sample_target(unit_ids, sample_targets)
             index[key] = (_with_class_probabilities({**block, "sample_ids": unit_ids}, result), target)
+    # A class that a fold model never saw keeps its column, with zero mass.
+    classes: dict[str, set[float]] = {}
+    for (producer, partition, _), (block, target) in index.items():
+        if "y_proba" in block:
+            truth = target["values"] if target is not None and partition != "test" else []
+            classes.setdefault(producer, set()).update(map(float, block["class_labels"]), np.ravel(truth).tolist())
+    for key, (block, target) in index.items():
+        labels = sorted(classes.get(key[0], ()))
+        if "y_proba" in block and labels != block["class_labels"]:
+            values = np.zeros((len(block["y_proba"]), len(labels)))
+            values[:, np.searchsorted(labels, block["class_labels"])] = block["y_proba"]
+            index[key] = ({**block, "class_labels": labels, "y_proba": values}, target)
     # Folds that repeat samples vote: their validation rows have no probabilities.
     # A stored output is either voted or averaged, so its other rows show none either.
     voted = {producer for (producer, partition, _), (block, _) in index.items() if partition == "validation" and "y_proba" not in block}
