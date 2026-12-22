@@ -635,30 +635,11 @@ class SampleAugmentationController(OperatorController):
         sample_id_to_idx = {sid: idx for idx, sid in enumerate(all_sample_ids_list)}
 
         # --- Wavelength caching ---
-        _MISSING = object()  # Sentinel for "no wavelengths needed/available"
-        wavelengths_cache: dict[int, Any] = {}  # source_idx -> wavelengths array or _MISSING
+        wavelengths_cache: dict[int, np.ndarray] = {}
 
         def get_wavelengths(source_idx, operator):
-            """Get wavelengths for a source, with caching."""
-            if source_idx in wavelengths_cache:
-                wl = wavelengths_cache[source_idx]
-                return None if wl is _MISSING else wl
-
+            """Axis of a source for an operator that uses one, whatever its neighbours need."""
             if not TransformerMixinController._needs_wavelengths(operator):
-                wavelengths_cache[source_idx] = _MISSING
-                return None
-
-            try:
-                wl = TransformerMixinController._extract_wavelengths(
-                    dataset, source_idx, operator.__class__.__name__
-                )
-                wavelengths_cache[source_idx] = wl
-                return wl
-            except (ValueError, AttributeError):
-                req = getattr(operator, '_requires_wavelengths', False)
-                if req is True:
-                    raise
-                wavelengths_cache[source_idx] = _MISSING
                 return None
 
         # Pre-fit all transformer x source x processing combinations

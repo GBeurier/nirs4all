@@ -76,6 +76,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step got the same draw. Each row now gets its own, and
   `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seeds. The
   other augmenters, and runs with a seed, keep their values.
+- **Recheck `sample_augmentation` steps where an `n4m` augmenter without an
+  axis (for example `GaussianNoise`) comes before one that uses it.** The
+  second one then got channel numbers instead of wavelengths:
+  `InstrumentBroaden`, `LinearDrift`, `LocalWarp` and `WavelengthShift`
+  changed. On 60 channels from 1100 to 2280 nm the slope of `LinearDrift`
+  was 20 times too small. `Temperature`, `Moisture`, `ParticleSize`,
+  `EMSCDistort` and the detector and edge effects were refused. Each
+  augmenter now gets the axis in any order.
 - **Recheck runs with `spline_y_perturbations` and
   `variation_scope="batch"`.** The perturbation depended on validation rows.
   It is now drawn inside each training fold.
