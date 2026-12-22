@@ -59,15 +59,17 @@ pub fn dense_regression_training_request(
     if !dataset.folds.is_empty() || !dataset.fold_provenance.is_empty() {
         return Err("this bounded two-fold workflow does not accept declared folds".into());
     }
-    if provider.relations().records.iter().any(|relation| {
-        relation
-            .group_id
-            .as_ref()
-            .is_some_and(|group| group.as_str() != relation.sample_id.as_str())
-            || relation.origin_sample_id.is_some()
-    }) {
+    let blocks = provider
+        .relations()
+        .split_blocks()
+        .map_err(|e| e.to_string())?;
+    if blocks
+        .iter()
+        .any(|(sample, block)| sample.as_str() != block.as_str())
+    {
         return Err(
-            "this bounded workflow requires independent samples without groups or origins".into(),
+            "this bounded workflow requires independent samples without groups, shared units or origins"
+                .into(),
         );
     }
     let profile = match preprocessing {

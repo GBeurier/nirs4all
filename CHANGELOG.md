@@ -23,6 +23,14 @@
   call, and `sample_indices` named the wrong row. When the IDs are not in
   sorted order, folds, scores and request fingerprints change. Run those
   pipelines again. Declared `fold_ids` keep the same folds.
+- Rows of one independent unit or origin stay together in every fold, also when
+  you declare `groups`. Only the groups were kept together, so replicates of
+  one specimen in two groups could be in training and in validation, and the
+  validation scores were too good. Native pipelines, stacks and multimodal
+  pipelines now need `fold_ids` or a group splitter that keep the specimens
+  together, and refuse other folds. `run` and `tune` take no folds and refuse
+  such data. If your dataset declares `groups` together with
+  `independent_unit_ids` or repeated `origin_ids`, run it again.
 - Native pipelines and stacks predict and score rows of the `test`
   partition with each fold model and with the refitted model. For a stack,
   the fold scores cover the base models only. These rows never enter a fit,

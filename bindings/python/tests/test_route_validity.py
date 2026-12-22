@@ -493,26 +493,45 @@ def test_related_rows_without_folds_are_refused():
             core.run_pipeline(record(x, y, ids, **{relation: related}), RECIPE)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "declared groups hide repeated independent units and origins: nirs4all-io public_dataset.rs "
-    "group_key keeps one relation and native_linear_pipeline.rs / workflow.rs only test that one"))
-@pytest.mark.parametrize("route", ["canonical", "splitter", "dense"])
+@pytest.mark.parametrize("route", ["canonical", "splitter", "group splitter", "dense"])
 @pytest.mark.parametrize("relation", ["units", "origins"])
 def test_groups_do_not_hide_repeated_units(route, relation):
+    """Every declared group is alone, so only the unit or origin joins the replicates."""
     x, y, ids, units = related_case()
     data = record(x, y, ids, groups=ids, **{relation: units})
     recipe = copy.deepcopy(RECIPE)
     if route == "splitter":
         recipe["steps"].insert(0, {"method_id": "splitters.kbins_stratified", "role": "splitter",
                                    "params": {"test_size": 0.25, "seed": 3}})
-    try:
+    if route == "group splitter":
+        recipe["steps"].insert(0, {"method_id": "splitters.spxy_g_fold", "role": "splitter",
+                                   "params": {"n_splits": 3}, "fit_inputs": {"groups": {"relations": True}}})
+    crossing = f"leaks {'independent unit' if relation == 'units' else 'origin sample'} `u"
+    message = {"canonical": "leakage-safe fold_ids", "dense": "independent samples"}.get(route, crossing)
+    with pytest.raises(RuntimeError, match=message):
         if route == "dense":
-            outcome = core.run(data, components=[1, 2], preprocessing="raw").outcome["training_outcome"]
+            core.run(data, components=[1, 2], preprocessing="raw")
         else:
-            outcome = core.run_pipeline(data, recipe).outcome
-    except RuntimeError:
-        return  # refusing the undeclared split is a valid answer
-    assert shared_units(outcome, ids, units) == 0
+            core.run_pipeline(data, recipe)
+
+
+@pytest.mark.parametrize("relation", ["units", "origins"])
+def test_declared_folds_follow_every_relation(relation):
+    """A group joins s0-s2 and a unit or origin joins s2-s3: the four rows are one block."""
+    x, y, ids, units = related_case()
+    groups = [f"g{i}" for i in range(24)]
+    groups[0] = groups[2] = "shared"
+    names = [f"f{(i // 2) % 3}" for i in range(24)]
+    data = dict(groups=groups, **{relation: units})
+    with pytest.raises(ValueError, match="cannot cross folds"):
+        core.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE)
+    names[2] = names[3] = names[0]
+    outcome = core.run_pipeline(record(x, y, ids, folds=names, **data), RECIPE).outcome
+    assert shared_units(outcome, ids, units) == shared_units(outcome, ids, groups) == 0
+    oof, _ = cross_validate(x, y, names, lambda rows: ridge(x[rows], y[rows], 0.01))
+    assert close(oof_array(outcome, ids), oof)
+    # The target carries no signal: a model that saw the other replicate has an R2 near 1.
+    assert scores(y, oof)["r2"] < 0.2
 
 
 def kennard_stone(distance, count):
@@ -692,19 +711,22 @@ def test_classification_metrics_labels_and_selection(seed):
 # Stacking -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("grouped", [False, True])
-def test_stack_meta_model_sees_only_nested_oof(grouped):
+@pytest.mark.parametrize("related", [None, "groups", "units"])
+def test_stack_meta_model_sees_only_nested_oof(related):
     r = np.random.default_rng(8)
     x, y, ids, _ = small_case(8)
     n = len(y)
     pair = np.arange(n) // 2
     groups = [f"g{i}" for i in pair]
+    declared = {None: {}, "groups": {"groups": groups}, "units": {"groups": ids, "units": groups}}[related]
+    if related == "units":  # every declared group is alone; a block has the smallest label in it
+        groups = [min(ids[j] for j in range(n) if pair[j] == g) for g in pair]
     parts = ["test" if g in (1, 6) else "train" for g in pair]
     folds = [f"f{g % 3}" if part == "train" else None for g, part in zip(pair, parts)]
     alphas, penalty = [0.05, 20.0], 0.75
     stack = {"method_id": "models.ensembles.moment_stack", "bases": [ridge_step(alpha=a) for a in alphas],
              "inner_folds": 2, "ridge_lambda": penalty}
-    data = record(x, y, ids, folds=folds, parts=parts, groups=groups if grouped else None)
+    data = record(x, y, ids, folds=folds, parts=parts, **declared)
     model = core.run_pipeline(data, stack=stack)
 
     def bases(rows):
@@ -713,7 +735,7 @@ def test_stack_meta_model_sees_only_nested_oof(grouped):
 
     def fit(rows):
         rows = sorted(rows, key=lambda i: ids[i])
-        if grouped:  # equal-sized groups go in name order to the smaller side
+        if related:  # equal-sized groups go in name order to the smaller side
             inner = [[], []]
             for g in sorted({groups[i] for i in rows}):
                 inner[len(inner[1]) < len(inner[0])] += [i for i in rows if groups[i] == g]
@@ -736,7 +758,7 @@ def test_stack_meta_model_sees_only_nested_oof(grouped):
     outside = [i for i in range(n) if parts[i] == "test"]
     x2, y2 = x.copy(), y.copy()
     x2[outside], y2[outside] = r.normal(size=(len(outside), x.shape[1])) * 50, -999
-    other = core.run_pipeline(record(x2, y2, ids, folds=folds, parts=parts, groups=groups if grouped else None), stack=stack)
+    other = core.run_pipeline(record(x2, y2, ids, folds=folds, parts=parts, **declared), stack=stack)
     assert outside_test(other.outcome) == outside_test(outcome)
     for block in outcome["outputs"][0]["predictions"]:
         if block["partition"] == "test":

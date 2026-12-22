@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use dag_ml_core::{
-    ControllerManifest, DataBinding, ExternalDataPlanEnvelope, GraphSpec, NodeId, Phase,
-    SampleRelationSet, TrainingDataIdentity, TrainingRequest, TRAINING_REQUEST_SCHEMA_VERSION,
+    admit_fold_set, ControllerManifest, DataBinding, ExternalDataPlanEnvelope, FoldSet, GraphSpec,
+    LeakageUnitPolicy, NodeId, Phase, SampleRelationSet, SplitUnit, TrainingDataIdentity,
+    TrainingRequest, TRAINING_REQUEST_SCHEMA_VERSION,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -576,30 +577,15 @@ pub(crate) fn lower_native_pipeline(
             .map(|r| r.sample_id.to_string())
             .collect()
     });
-    let groups: BTreeMap<String, String> = facts
+    // Samples joined by a group, a unit or an origin stay on one side of a fold.
+    let blocks = facts.relations.split_blocks().map_err(|e| e.to_string())?;
+    let dependent = blocks.values().collect::<BTreeSet<_>>().len() != blocks.len();
+    let trained: BTreeSet<_> = facts
         .relations
         .records
         .iter()
-        .map(|r| {
-            (
-                r.sample_id.to_string(),
-                r.group_id
-                    .as_ref()
-                    .map(|g| g.to_string())
-                    .unwrap_or_else(|| r.sample_id.to_string()),
-            )
-        })
+        .map(|r| r.sample_id.as_str())
         .collect();
-    let dependent = groups
-        .values()
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
-        != groups.len()
-        || facts
-            .relations
-            .records
-            .iter()
-            .any(|r| r.origin_sample_id.is_some());
     if !refit_only && dependent && facts.declared_folds.is_empty() && recipe.splitter().is_none() {
         return Err("dependent/grouped samples require explicit leakage-safe fold_ids".into());
     }
@@ -609,17 +595,42 @@ pub(crate) fn lower_native_pipeline(
         }
         let sample_ids: Vec<_> = input_sample_ids
             .iter()
-            .filter(|id| groups.contains_key(*id))
+            .filter(|id| trained.contains(id.as_str()))
             .cloned()
             .collect();
-        let fold_set = json!({"id":"native:declared-folds","sample_ids":sample_ids,
-            "sample_groups":if dependent {json!(groups)} else {json!({})},
+        let mut fold_set = json!({"id":"native:declared-folds","sample_ids":sample_ids,"sample_groups":{},
             "folds":facts.declared_folds.iter().enumerate().map(|(i,(train,validation))|{
                 let select = |indexes:&Vec<i64>| -> Result<Vec<String>,String> {
                     indexes.iter().map(|index| usize::try_from(*index).ok().and_then(|position|sample_ids.get(position)).cloned().ok_or("declared fold index outside native training cohort".into())).collect()
                 };
                 Ok(json!({"fold_id":format!("native.fold.{i}"),"train_sample_ids":select(train)?,"validation_sample_ids":select(validation)?,"metadata":{}}))
             }).collect::<Result<Vec<_>,String>>()?});
+        if dependent {
+            let policy = LeakageUnitPolicy {
+                split_unit: SplitUnit::Group,
+                ..Default::default()
+            };
+            let folds: FoldSet =
+                serde_json::from_value(fold_set.clone()).map_err(|e| e.to_string())?;
+            // DAG-ML refuses folds that separate a block when it admits them.
+            // They keep the declared groups, so that it names the relation.
+            fold_set["sample_groups"] =
+                if admit_fold_set(&folds, Some(&facts.relations), &[&policy]).is_ok() {
+                    json!(blocks)
+                } else {
+                    facts
+                        .relations
+                        .records
+                        .iter()
+                        .map(|r| {
+                            let group = r.group_id.as_ref().map(|g| g.as_str());
+                            let sample = r.sample_id.as_str();
+                            (sample.to_owned(), json!(group.unwrap_or(sample)))
+                        })
+                        .collect::<serde_json::Map<_, _>>()
+                        .into()
+                };
+        }
         request["campaign"]["split_invocation"]["fold_set"] = fold_set;
         request["campaign"]["split_invocation"]["id"] = json!("native:declared-folds");
     }

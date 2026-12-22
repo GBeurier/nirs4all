@@ -632,6 +632,44 @@ fn group_origin_and_declared_fold_leakage_policy_stays_with_dag() {
 }
 
 #[test]
+fn declared_groups_do_not_hide_a_unit() {
+    let mut facts = facts();
+    for (i, relation) in facts.relations.records.iter_mut().enumerate() {
+        relation.group_id = Some(GroupId::new(format!("g{i}")).unwrap());
+        // train-06 and train-01 are two measurements of one unit.
+        relation.metadata.insert(
+            "independent_unit_id".into(),
+            json!(format!("u{}", if i == 5 { 0 } else { i })),
+        );
+    }
+    refresh_relations(&mut facts);
+    let build = |facts: &_| {
+        native_pipeline_training_request(facts, &recipe(), &manifests()).map(|r| json!(r))
+    };
+    // The declared folds separate the unit: DAG-ML refuses them on admission.
+    let error = native_pipeline_training_request(&facts, &recipe(), &manifests())
+        .unwrap()
+        .campaign
+        .validate_data_envelope_relations(&facts.envelope)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("leaks independent unit `u0`"), "{error}");
+    facts.declared_folds = vec![
+        (vec![0, 3, 4, 5], vec![1, 2]),
+        (vec![1, 2], vec![0, 3, 4, 5]),
+    ];
+    let groups =
+        build(&facts).unwrap()["campaign"]["split_invocation"]["fold_set"]["sample_groups"].clone();
+    // Nested folds keep the unit together, under the smallest group in it.
+    assert_eq!(groups["train-06"], groups["train-01"]);
+    assert_eq!(groups["train-05"], "g1");
+    facts.declared_folds.clear();
+    assert!(build(&facts)
+        .unwrap_err()
+        .contains("explicit leakage-safe fold_ids"));
+}
+
+#[test]
 fn invalid_training_cohorts_and_declared_indexes_are_refused() {
     for mutation in 0..5 {
         let mut facts = facts();
