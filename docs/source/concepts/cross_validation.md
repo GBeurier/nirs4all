@@ -92,15 +92,15 @@ This gives you three leak-free test estimates:
 | Score       | How it is computed                               |
 |-------------|--------------------------------------------------|
 | Ens_Test    | Average of K fold-model predictions on test      |
-| W_Ens_Test  | Quality-weighted average of fold predictions      |
+| W_Ens_Test  | Average that gives more weight to the better folds. For a classifier, the confidence of each prediction counts too |
 | RMSEP       | Single refit model's prediction on test (see below) |
 
 ---
 
 ## Scoring and Metrics
 
-The default primary metric is **MSE** (mean squared error), but results are
-reported in several forms to match chemometrics conventions:
+The default metric of a regression is **RMSE** (root mean squared error).
+Results report it under several names, as is usual in chemometrics:
 
 | Metric   | Full name                              | Meaning                                |
 |----------|----------------------------------------|----------------------------------------|

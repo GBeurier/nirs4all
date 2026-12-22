@@ -90,8 +90,14 @@ This is NOT RMSEP. It shows how well the K fold models perform as an ensemble
 
 ### W_Ens_Test -- Weighted Ensemble Test Score
 
-Same as Ens_Test but using quality-weighted averaging of fold predictions
-(better-performing folds contribute more).
+Same as Ens_Test, but folds with a better validation score count more:
+
+- For a regression, the weight of a fold is `1 / RMSE` on its validation rows.
+- For a classifier with probabilities, the weight has two factors: the validation
+  score of the fold (balanced accuracy), and the confidence of the fold model in this
+  row, which is its highest class probability. The weights therefore change from one
+  row to the next, and a fold model that is sure of its answer counts more. The class
+  can differ in a few rows from an average weighted by the score alone.
 
 ### RMSEP -- Root Mean Square Error of Prediction
 
@@ -219,6 +225,15 @@ benefits from more data.
 | Several models, or branches without a merge | Every model, each with its own `fold_id="final"` rows |
 | Stacking / merge of predictions | The base models on all training rows, and the meta-model on their out-of-fold predictions |
 | Separation branches | One model per group, on the rows of that group |
+
+"All training rows" means the rows that at least one fold uses, for training or for
+validation. `KFold`, and `ShuffleSplit` with only `test_size`, use every row. Some
+splitters leave rows out, for example
+`ShuffleSplit(1, train_size=0.5, test_size=0.25)`, `TimeSeriesSplit` with
+`max_train_size`, or a fold file that does not list every sample. The final model does
+not learn from these rows, and a warning gives their number. On 48 training rows,
+the first splitter uses 36, and the final model is fitted on 36. To train on every row,
+choose folds that together contain all of them.
 
 ### Controlling Refit
 

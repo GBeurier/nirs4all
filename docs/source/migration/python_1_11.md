@@ -22,12 +22,16 @@ What to check first:
 | You have | Go to |
 | --- | --- |
 | A project directory with `store.sqlite` | [Old workspaces](#old-workspaces) |
+| Any regression: scores that moved in the seventh decimal, or more for a tree model | [Regression targets keep their full precision](#regression-targets-keep-their-full-precision) |
 | Regression on integer targets, such as whole percent, days or grades | [Regression on integer targets](#regression-on-integer-targets) |
 | Regression targets written as text, or with cells such as `<LOD` | [Regression targets written as text](#regression-targets-written-as-text) |
-| Scores that moved in the seventh decimal, or a tree model that moved more | [Regression targets keep their full precision](#regression-targets-keep-their-full-precision) |
 | A comparison of models without cross-validation | [No winner without validation](#no-winner-without-validation) |
-| `val_x` or `validation_x` in your data | [Validation data is used for selection](#validation-data-is-used-for-selection) |
-| A random search with `random_state` | [Seeded random search](#seeded-random-search) |
+| Code that takes the first row of `result.top()` | [The first row of a ranking](#the-first-row-of-a-ranking) |
+| Code that compares `y_pred` of test rows with your own `y` | [Order of the test rows](#order-of-the-test-rows) |
+| `finetune_params` on repeated scans | [Tuning on repeated scans](#tuning-on-repeated-scans) |
+| Branches with a model before `{"merge": "features"}` | [A model before a feature merge](#a-model-before-a-feature-merge) |
+| `by_source` with a choice in several sources | [A choice inside each source](#a-choice-inside-each-source) |
+| Groups, replicates, stacks, augmentation, tuning or calibration | [Other changes, by subject](#other-changes-by-subject) |
 | Code that predicts from a workspace | [Reopened models need your trust](#reopened-models-need-your-trust) |
 
 The examples share these data:
@@ -52,63 +56,19 @@ quiet = {"verbose": 0, "save_charts": False}
 
 ## Results that change
 
-### Regression on integer targets
+Each change below corrects a wrong result of version 1.10.0. Most new values were
+checked against a calculation outside the package, with scikit-learn or NumPy. The
+numbers in this section come from small examples. They show the kind of
+difference, not what you will get.
 
-**What you see.** Predictions, scores and `y_true` of a regression are on another
-scale. They are now in the unit of your targets.
-
-**Why.** Version 1.10.0 read integer targets with 2 to 100 distinct values as class
-labels when the dataset had no declared task. It did the same with a few distinct
-decimals between 0 and 1. It numbered the labels 0, 1, 2... and
-trained regressors on these numbers. A moisture of 28, 40 and 29 % became 7, 18 and
-8. Version 1.11 gives a regressor the measured values. The results do not change if
-your targets already are 0, 1, 2..., if you declared `task_type="regression"`, or if
-the model is a classifier.
-
-**What to write now.** Keep the recipe and train again. Do not compare the new scores
-with the old ones. To recognize an old run, look at `y_true` in its predictions: it
-holds 0, 1, 2... instead of your values. A model or `.n4a` file trained by 1.10.0 on
-such targets keeps predicting label numbers. The file does not record which numbers it
-learned, so version 1.11 cannot warn you when you load it.
-
-```python
-moisture = np.round(30 + 5 * X[:, 0]).astype(int)
-whole = {"train_x": X[:48], "train_y": moisture[:48], "test_x": X[48:], "test_y": moisture[48:]}
-with nirs4all.run([KFold(3), Ridge()], whole, workspace_path="moisture", **quiet) as result:
-    row = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
-assert np.array_equal(np.ravel(row["y_true"]), moisture[48:])
-```
-
-### Regression targets written as text
-
-**What you see.** Predictions and scores of a regression are on another scale, or a
-warning says that target cells are not numbers.
-
-**Why.** Version 1.10.0 sorted targets given as text and trained regressors on their
-ranks, when the dataset had no declared task. This happened with arrays of strings,
-with object arrays that hold `None`, and with files where one cell is no number, such
-as `<LOD`, `n.d.` or `1,234.5`. Version 1.11 reads the numbers. A cell that is no number
-is a missing target: its row takes no part in the fits and scores, and the final model
-predicts it.
-
-**What to write now.** Read the warning and correct the cells it names. Write a decimal
-point and no thousands separator. Then train again: a model or `.n4a` file trained by
-1.10.0 on such targets keeps predicting ranks. To stop at such a cell in a file, set
-`"na_policy": "abort"`.
-
-```python
-written = np.round(y, 3).astype(str)
-as_text = {"train_x": X[:48], "train_y": written[:48], "test_x": X[48:], "test_y": written[48:]}
-with nirs4all.run([KFold(3), Ridge()], as_text, workspace_path="as_text", **quiet) as result:
-    row = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
-assert np.array_equal(np.ravel(row["y_true"]), np.round(y[48:], 3))
-```
+The first nine sections concern many users. The
+[tables](#other-changes-by-subject) after them list the rest by subject.
 
 ### Regression targets keep their full precision
 
-**What you see.** Scores of linear and PLS models differ from 1.10.0 by about
-one part in 10 million. Tree models can differ by several percent on a small
-dataset.
+**What you see.** Every regression gives slightly other numbers. Linear and PLS models
+differ by about one part in 10 million: an RMSE of 0.10563298792 becomes
+0.10563298719. Tree models can differ by several percent on a small dataset.
 
 **Why.** Version 1.10.0 rounded regression targets to 32-bit floats before the
 fit. Version 1.11 fits and scores the 64-bit values you give. The rounding
@@ -116,8 +76,10 @@ changes linear models very little. A tree compares candidate splits, so a tiny
 difference in the target can choose another split and then another tree. Spectra
 from NumPy arrays are still converted to 32-bit floats, as in 1.10.0.
 
-**What to write now.** Nothing. To check that an old result differs only for this
-reason, round the targets yourself:
+**What to do.** Nothing in most cases. Train again if your targets need more than
+seven digits, such as whole numbers above 16,777,216 or small variations around a
+large value: version 1.10.0 lost the last digits. To check that another result
+differs only for this reason, round the targets yourself:
 
 ```python
 rounded = dict(
@@ -136,18 +98,76 @@ direct_rmse = np.sqrt(np.mean((direct.predict(X[48:]) - y[48:]) ** 2))
 assert np.isclose(exact.final_score, direct_rmse, rtol=1e-12)
 ```
 
+### Regression on integer targets
+
+**What you see.** Predictions, scores and `y_true` of a regression are on another
+scale. They are now in the unit of your targets. In one example with targets from
+20 to 35, the cross-validation RMSE was 0.496 and is now 2.481.
+
+**Why.** Version 1.10.0 read integer targets with 2 to 100 distinct values as class
+labels when the dataset had no declared task. It did the same with a few distinct
+decimals between 0 and 1. It numbered the labels 0, 1, 2... and
+trained regressors on these numbers. A moisture of 28, 40 and 29 % became 7, 18 and
+8. Version 1.11 gives a regressor the measured values. The results do not change if
+your targets already are 0, 1, 2..., if you declared `task_type="regression"`, or if
+the model is a classifier.
+
+**What to do.** Keep the recipe and train again. Do not compare the new scores
+with the old ones. To recognize an old run, look at `y_true` in its predictions: it
+holds 0, 1, 2... instead of your values. A model or `.n4a` file trained by 1.10.0 on
+such targets keeps predicting label numbers. The file does not record which numbers it
+learned, so version 1.11 cannot warn you when you load it. Conformal intervals
+calibrated on such a dataset are wrong too: see [Calibration](#calibration).
+
+```python
+moisture = np.round(30 + 5 * X[:, 0]).astype(int)
+whole = {"train_x": X[:48], "train_y": moisture[:48], "test_x": X[48:], "test_y": moisture[48:]}
+with nirs4all.run([KFold(3), Ridge()], whole, workspace_path="moisture", **quiet) as result:
+    row = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
+assert np.array_equal(np.ravel(row["y_true"]), moisture[48:])
+```
+
+### Regression targets written as text
+
+**What you see.** Predictions and scores of a regression are on another scale, or a
+warning says that target cells are not numbers. The old scores looked better than
+the right ones: in one example with 40 samples, the cross-validation RMSE was 11.8
+and is now 32.2.
+
+**Why.** Version 1.10.0 sorted targets given as text and trained regressors on their
+ranks, when the dataset had no declared task. This happened with arrays of strings,
+with object arrays that hold `None`, and with files where one cell is no number, such
+as `<LOD`, `n.d.` or `1,234.5`. Version 1.11 reads the numbers. A cell that is no number
+is a missing target: its row takes no part in the fits and scores, and the final model
+predicts it.
+
+**What to do.** Read the warning and correct the cells it names. Write a decimal
+point and no thousands separator. Then train again: a model or `.n4a` file trained by
+1.10.0 on such targets keeps predicting ranks. To stop at such a cell in a file, set
+`"na_policy": "abort"`.
+
+```python
+written = np.round(y, 3).astype(str)
+as_text = {"train_x": X[:48], "train_y": written[:48], "test_x": X[48:], "test_y": written[48:]}
+with nirs4all.run([KFold(3), Ridge()], as_text, workspace_path="as_text", **quiet) as result:
+    row = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
+assert np.array_equal(np.ravel(row["y_true"]), np.round(y[48:], 3))
+```
+
 ### No winner without validation
 
 **What you see.** You compare several models without a splitter. `result.best`
 is empty, `result.best_score` is `nan`, and `result.export()` raises
 `ValueError: Cannot identify the source run for this batch export`.
 
-**Why.** Version 1.10.0 ranked these models on the test rows. Changing only the
-test targets could then change the best model, so the test score was no longer an
-independent measure. Version 1.11 never uses test targets to choose.
+**Why.** Version 1.10.0 chose among these models on the test rows. In one example the
+exported model changed from `alpha=0.001` to `alpha=3000` when only the test targets
+changed. The test score of such a model is too good, because these rows chose it.
+Version 1.11 never uses test targets to choose.
 
-**What to write now.** Add a splitter, or [declare validation data](#validation-data-is-used-for-selection).
-If you choose the model yourself, name it at export:
+**What to do.** Do not report the old test score as an independent result. Add a
+splitter, or [declare validation data](#validation-data-is-used-for-selection), and run
+again. If you choose the model yourself, name it at export:
 
 ```python
 models = [
@@ -168,18 +188,101 @@ A single model without a splitter still works. It is fitted once on all training
 rows. When a recipe declares several models one after the other, the last one is
 the output, and the evaluation record says `selection="declared_terminal"`.
 
+### The first row of a ranking
+
+**What you see.** After a cross-validation of several models, `result.top()` gives
+the rows in another order.
+
+**Why.** Version 1.10.0 placed the final models by their test score and the other rows
+by their validation score. The first row could then be the model with the worst
+cross-validation error and the best test score. Version 1.11 orders all rows by their
+validation score.
+
+**What to do.** If you took your model from the first row, run
+`result.top()` again and compare. `result.best` and `result.top(score_scope="refit")`
+already used the validation score. The scores themselves do not change. To look at the
+test scores on purpose, use `result.top(rank_partition="test")`.
+
+### Order of the test rows
+
+**What you see.** Test predictions come in the order of your test data.
+
+**Why.** Version 1.10.0 sorted them by the text of their row number, so row 100 came
+before row 99. The rows are numbered with the training rows first. The order was
+wrong when the numbers of the test rows cross 10, 100, 1000 and so on. This concerns
+the test rows of each fold, `avg` and `w_avg` for every model, and the final row of
+Methods models such as `PLSQDA`.
+
+**What to do.** Compute again any score or plot for which you compared
+`y_pred` with your own `y`. In one example with 40 test rows, that accuracy was 0.45
+instead of 0.90. The scores that nirs4all reported were right, and so was a
+comparison with the `y_true` of the same row. Code that sorts by `sample_indices`
+still works.
+
+```python
+rng = np.random.default_rng(1)
+X_120 = rng.normal(size=(120, 8))
+y_120 = 2 * X_120[:, 0] + rng.normal(0, 0.3, 120)
+crossing = {"train_x": X_120[:90], "train_y": y_120[:90], "test_x": X_120[90:], "test_y": y_120[90:]}
+with nirs4all.run([KFold(3), Ridge()], crossing, workspace_path="crossing", **quiet) as result:
+    row = result.predictions.filter_predictions(partition="test", fold_id="avg", load_arrays=True)[0]
+assert list(row["sample_indices"]) == list(range(90, 120))
+np.testing.assert_allclose(np.ravel(row["y_true"]), y_120[90:])
+```
+
+### Tuning on repeated scans
+
+**What you see.** `finetune_params` chooses other parameters on data with repeated scans
+of the same samples.
+
+**Why.** Version 1.10.0 could validate a parameter on scans of samples that were also
+in training. In one example with 18 samples and 3 scans each, this happened to all 72
+validated scans. It favours models that copy the nearest sample: a nearest-neighbours
+model chose 1 neighbour, with a test RMSE of 1.530. With correct folds it
+chooses 30, with 0.870. The folds now keep the scans of one sample together, and
+also the groups of `group_by`.
+
+**What to do.** Run the tuning again and use the new parameters.
+
+### A model before a feature merge
+
+**What you see.** A recipe with branches, a model, `{"merge": "features"}` and a second
+model gives other scores for the second model.
+
+**Why.** Version 1.10.0 fitted the second model on each branch alone. Version 1.11 fits
+it once, on the features of all branches. In one example the cross-validation RMSE
+changes from 0.700 to 0.489, and the test RMSE from 0.578 to 0.502. The scores of the
+model before the merge do not change.
+
+**What to do.** Train again. An exported file of 1.10.0 keeps the old model.
+
+### A choice inside each source
+
+**What you see.** With `by_source`, one model for each source and a choice such as
+`_or_` inside a source, another option can be selected for the second source and the
+following ones.
+
+**Why.** Version 1.10.0 compared the options on the scores of the first source only. For
+the other sources the order of the options decided. In one example,
+`[StandardScaler(), Normalizer()]` kept `Normalizer` for the second source, with a
+validation RMSE of 3.342. The better option, `StandardScaler`, gives 3.083. Each source
+now keeps its own best option. A choice in the first source only does not change.
+
+**What to do.** Run again and train the model of each source again.
+
 ### Validation data is used for selection
 
-**What you see.** `val_x` and `val_y` (or `validation_x` and `validation_y`) now
-give a validation score in `cv_best_score`. The selected model can differ. Data
-with `val_x` but no `test_x` no longer has a test score.
+**What you see.** Data with `val_x`, `val_y` and test rows, in a recipe without a
+splitter, now give a validation score in `cv_best_score`. When you compare several
+models, the selected one can differ.
 
-**Why.** Version 1.10.0 treated these rows as test rows. They are now a real
-holdout. Candidates are fitted on the training rows, compared on the validation
-rows, and the winner is fitted again on the training rows only.
+**Why.** Version 1.10.0 left these rows out without a message. They are now a real
+holdout. Candidates are fitted on the training rows and compared on the validation
+rows. The winner is fitted again on the training rows only. The test score of a single
+model does not change.
 
-**What to write now.** Use `val_x` for the rows that choose, and `test_x` for the
-rows that only measure. If your `val_x` meant "test", rename it.
+**What to do.** Use `val_x` for the rows that choose, and `test_x` for the
+rows that only measure.
 
 ```python
 holdout = {
@@ -196,10 +299,6 @@ validation_rmse = np.sqrt(np.mean((candidate.predict(X[36:48]) - y[36:48]) ** 2)
 assert np.isclose(result.cv_best_score, validation_rmse, rtol=1e-6)
 ```
 
-A splitter and declared validation data cannot be combined. The run stops with
-`A declared validation partition cannot be combined with a second outer splitter`.
-In a tuple dataset, once you give `val`, name the test rows too:
-`(X, y, {"train": 36, "val": list(range(36, 48)), "test": list(range(48, 60))})`.
 See {doc}`/user_guide/data/loading_data`.
 
 ### Seeded random search
@@ -210,7 +309,7 @@ other parameter values than in 1.10.0. Two runs with the same seed now agree.
 **Why.** Version 1.10.0 did not pass `random_state` to these generators when it
 ran the pipeline, so the values changed from one run to the next.
 
-**What to write now.** Keep `random_state`. A `_seed_` inside a generator still has
+**What to do.** Keep `random_state`. A `_seed_` inside a generator still has
 priority over it.
 
 ```python
@@ -236,7 +335,7 @@ scikit-learn models already had them.
 **Why.** Fold models were already fitted. Their test predictions were lost on
 these routes. The cross-validation score does not change.
 
-**What to write now.** Do not count rows to find the final model. Filter by
+**What to do.** Do not count rows to find the final model. Filter by
 `fold_id`:
 
 ```python
@@ -247,55 +346,92 @@ print(sorted(row["fold_id"] for row in per_fold))  # folds, then their averages
 
 With `refit=True`, the final model has `fold_id="final"`.
 
+## Other changes, by subject
+
+If one of these rows describes your recipe, run the analysis again. A model or `.n4a`
+file trained by 1.10.0 keeps the old behaviour until you train it again. The last
+column says so when something else is needed.
+
+### Loading data
+
+| Your data | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| A CSV or Excel file without a header, declared with `header_unit: none` | The first sample was read as column names and lost. | All samples are read. RMSE of an example with 40 samples: 0.4258 before, 0.4208 now. | Load and train again. |
+| `key`, `variable`, `sheet_name` or `member` at the root of the configuration | Ignored: the first table of the file was read. | The table you name is read. RMSE of an example: 2.411 on the wrong table, 0.421 on the right one. | Load and train again. |
+| `dataset.augment_samples(data, ["raw"], ...)` | `data` was ignored. Each synthetic row was a copy of its original. | The values you give are stored. | Train again. |
+
+### Folds, groups and replicates
+
+| Your recipe | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| `dataset.set_folds(...)` and no splitter | The folds were ignored. The model was fitted once, without a cross-validation score. | The folds are the cross-validation. | Run again to get the score. |
+| `ResidualModel` on data with replicates | Its inner folds separated the replicates of one sample. The scores were too good: 1.41 and 8.20 on targets without any signal. | They stay together: 13.15 and 19.22. | Train again. |
+| `group_by` on a numeric column with missing labels (NaN) | Each of these rows was a group of its own, so replicates could be in training and in validation. Error of an example: 9.53. | They form one group, as rows with an empty text cell already did: 11.92. A warning gives their number. With all labels known, the error is 13.50. | Fill in the labels, then run again. |
+| An unseeded shuffling splitter with `_or_` or `_range_` | Each candidate had its own folds. The scores also compared the folds. | All candidates of a run share the same folds. | Compare the candidates again. |
+| `fit_on_all: True` on a step that reads the targets | The step of the final model was fitted with the test targets. The test RMSE was too good: 0.881 in an example. | It is fitted on the training rows only: 1.106. | Train again. |
+| Several targets with a supervised step, and `sample_augmentation` or `fit_on_all` | The step received the first target only. RMSE of an example: 2.28. | It receives all of them: 0.060. | Train again. |
+
+### Branches and stacks
+
+| Your recipe | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| A transform that learns, such as a scaler, in a `by_metadata` branch, then `{"merge": "concat"}` and a model | The transform learned from all groups together. RMSE of an example with three sites: 2.149. | Each group fits its own transform: 0.437. Row-wise steps such as SNV do not change. | Train again. |
+| A model in each `by_metadata` branch, no merge | `cv_best_score` and `best_score` were those of the easiest group: 0.156 and 0.141 in an example. | They cover the rows of all groups: 0.718 and 1.944. The scores of each group stay in `result.predictions`. | Read the scores again. The models do not change. |
+| A `by_metadata` branch, and test rows from a group without training rows | These rows were left out of the predictions and scores without a message: 10 of 20 in an example. | The result is the same. A warning gives their number and their group. | Read the warning. The test score covers the other rows only. |
+| Branches with different `y_processing` | The first scaler was used in every branch. Test RMSE of an example with an SVR: 82.1. | Each branch uses its own: 76.6. | Train again if a model depends on the scale of the target, as an SVR does. |
+| `ResidualModel` after `{"merge": "all"}` | It learned from predictions of rows that the branch models already knew. RMSE of an example: 2.249, too good. | It learns from out-of-fold predictions: 3.210. | Train again. |
+| `{"merge": "all"}` without a splitter, then a model | The model after the merge had the same defect. | The run is refused and asks for a splitter. | Add a splitter. |
+| `MetaModel(use_proba=True)` with three classes or more | The meta-model received the probability of the first class only. Balanced accuracy of an example: 0.533. | It receives all classes: 0.783, as `StackingClassifier` of scikit-learn. Two classes do not change. | Train again. |
+| `{"merge": "mean"}` of classifier branches with three classes or more | Class numbers were averaged, so classes 0 and 2 could give class 1. | The run is refused. Two classes keep their scores. | Use `VotingClassifier` of scikit-learn, or `{"merge": "predictions"}` followed by a classifier. |
+| `test_aggregation=WEIGHTED_MEAN` with three classes or more, without `use_proba` | Class numbers were averaged. In an example, 169 of 300 test rows had a value that is no class. | The run is refused. | Use `use_proba=True`, `MEAN` or `BEST_FOLD`. |
+
 ### Data augmentation
 
-**What you see.** Scores of some runs with synthetic spectra change.
+| Your recipe | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| `sample_augmentation` with an `n4m` augmenter that has no `variation_scope` parameter, such as `LinearDrift` or `LocalClip`, and no seed | Every spectrum got the same random change. | Each spectrum gets its own. The seeds are in `result.per_dataset[name]["augmentation_seeds"]`. Runs with a seed do not change, nor does `GaussianNoise`. | Train again. |
+| An augmenter without an axis, such as `GaussianNoise`, before `LinearDrift`, `LocalWarp`, `WavelengthShift` or `InstrumentBroaden` in one step | The second one got channel numbers instead of wavelengths. The slope of a drift was 20 times too small in an example. | Each augmenter gets the wavelengths, in any order. | Train again. |
+| `variation_scope="batch"` with `count` above 1 | Almost every row got its own draw: 70 different gains for 72 rows. | The rows of one copy share a draw: 3 gains for 3 copies. | Train again. |
+| `spline_y_perturbations` with `variation_scope="batch"` | The size of the change depended on the validation rows of the fold. | It is drawn inside each training fold. | Run again. |
+| An augmenter that learns from data in its `fit` | It also learned from the synthetic rows it had just made. | It learns from the original rows only. | Train again. |
 
-**Why.** Four errors of version 1.10.0 are corrected:
+### Tuning with `run(tuning=...)`
 
-| Your recipe or code | In 1.10.0 | In 1.11 |
-| --- | --- | --- |
-| `sample_augmentation` with an `n4m` augmenter and no seed | Every spectrum got the same random change. | Each spectrum gets its own. The seeds are in `result.per_dataset[name]["augmentation_seeds"]`. |
-| `n4m` spline Y perturbations with `variation_scope="batch"` | The size of the change depended on the validation rows of the fold. | It is drawn inside each training fold. |
-| An augmenter that learns from data in its `fit` | It also learned from the synthetic rows it had just made. | It learns from the original rows only. |
-| `dataset.augment_samples(data, ["raw"], ...)` | `data` was ignored. Each synthetic row was a copy of its original. | The values you give are stored. |
+| Your recipe | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| A regressor on a dataset with integer or text targets | Trials were fitted and scored on label numbers. In an example with text targets, the search chose `alpha=1`. | Trials use the measured values. The search chooses `alpha=0.1`: RMSE 0.578. | Tune again. |
+| A `winner` with a `score` | `best_score` was the number you typed: 0.3 in an example. | It is calculated from the predictions of the winner: 0.688. A warning names the difference. | Read `best_score` again. Parameters and predictions do not change. |
+| Sample identifiers or groups with a scikit-learn model | Every trial failed, and `best_params` was empty. | The trials run. | Tune again. |
 
-**What to write now.** Run these analyses again. A run with a seed on an `n4m`
-augmenter keeps its values.
+### Scores
 
-### Folds, groups and tuning
+| What you read | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| Training and test scores of the fold models of `SVC(probability=True)` | Computed from the largest probability, which can differ from the prediction of an SVC: 0.667 in an example. | Computed from the predictions, as in scikit-learn: 0.810. The validation scores do not change. | Read the scores again. |
+| `_agg` rows with several targets | The scores of single scans, or no score. | Each target is aggregated per sample, then scored. | Read the scores again. |
+| `result.top(aggregate=...)` | `aggregate` was ignored. RMSE of an example on 12 scans: 1.796. | The score is per sample: 1.770 on 4 samples. The order of the models can change. | Read the table again. |
+| `best_params` of the final row after `_grid_` or `finetune_params` | Empty. | The selected values. | Nothing. |
+| `avg_val_score` of a run without folds, from `query_aggregated_predictions(score_scope="final")` or `"all"` | The test error, shown as a validation score. | Empty. `avg_test_score` keeps the value. | Read `avg_test_score`. |
+| `eval(..., "specificity")` when all true rows are of one class | 0.375 in an example. | 0.75, the right value. | Calculate again. |
+| `consistency` and `nmse` of a constant target that is predicted exactly | The answer depended on the number of rows, by rounding. | Always 0 for `consistency` and infinity for `nmse`. | Nothing. |
 
-**What you see.** Scores of some runs with groups, replicates, tuning or branches
-change. Several scores of 1.10.0 were too good.
+### Calibration
 
-**Why.** Version 1.10.0 let related rows, or test targets, reach a fit in these cases:
+| Your code | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| `nirs4all.calibrate` with a dataset of integer or text targets | The errors were measured against label numbers. Half width of the interval in an example: 24.7. | The measured values are used: 1.13. Calibration data given as arrays were right. | Calibrate again. If version 1.10.0 also trained the model on such targets, train it again first. |
+| `nirs4all.calibrate` on samples that trained the model, or with `calibration_data=result.best` | The guarantee was `active`. In an example, the 90 % intervals held 36 % of new samples. | The interval is the same. A warning names these samples, and the guarantee is `invalidated`. | Calibrate again on samples that the model has not seen. |
 
-| Your recipe | In 1.10.0 | In 1.11 |
-| --- | --- | --- |
-| `finetune_params` on data with replicates or groups | A parameter could be validated on replicates of its own training samples. | The inner folds keep replicates and groups together. |
-| `ResidualModel` on data with replicates | Its inner folds separated the replicates of one sample. | They stay together. |
-| `fit_on_all: True` on a step that reads the targets | The step of the final model was fitted with the test targets. | It is fitted on the training rows only. |
-| An unseeded shuffling splitter with `_or_` or `_range_` | Each candidate had its own folds. The scores also compared the folds. | All candidates of a run share the same folds. |
-| A model between a branch and `{"merge": "features"}` | The model after the merge was fitted on each branch alone. | It is fitted once, on the merged features. |
-| Several targets with a supervised step, and `sample_augmentation` or `fit_on_all` | The step received the first target only. | It receives all of them. |
-| Several targets and an `aggregate` column | The `_agg` rows repeated the scores of the measurements. | Each target is aggregated per sample, then scored. |
-| `group_by` on a column with empty cells | All rows with an empty cell made one group. | Each of these rows is a group of its own. |
+### Classifiers and explanations
 
-**What to write now.** Keep the recipe and run these analyses again. Compare scores
-only between runs of the same version.
-
-### Conformal intervals
-
-**What you see.** A calculation with very large numbers raises an error instead of
-returning an interval with one infinite side. A grouped calibration that was edited
-by hand is refused on reload.
-
-**Why.** An overflow is not a valid limit. For groups, version 1.10.0 checked only
-the total number of scores, so the scores of one group could be stored under the
-name of another. Calibrations that you did not edit still load.
-
-**What to write now.** Check the units of the values, or calibrate again from the
-original observations.
+| Your code | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| `NIRSPipelineClassifier.classes_` with labels such as 10, 20, 30 | `[0, 1, 2]`, although `predict` returned 10, 20, 30. | `[10, 20, 30]`. The order of the probability columns does not change. | Remove your own conversion of these numbers. |
+| `predict_proba` of `NIRSPipelineClassifier` for a model without probabilities, such as `LinearSVC` | 0 for every class. | 1 for the predicted class. | Nothing. |
+| `explain` for a classifier with text labels, bins, or numbers other than 0, 1, 2... | The values explained the label number of the predicted class. Text labels failed. | They explain the probability of the class you select. Regressors and labels 0, 1, 2... do not change. | Explain again. |
+| The spectral SHAP figure, when the last bin does not end on the last channel | The remaining channels were missing. | A shorter last bin shows them. The SHAP values do not change. | Draw the figure again. |
+| An AutoGluon classifier | Predictions could be class numbers. | Predictions are your labels. | Remove your own conversion. |
+| `SparsePLSRegression` or `SparsePLSDAClassifier` of Methods with `sparsity_lambda` | The option had no effect. | It is applied, as in the R package `spls`. | Train again. |
 
 ## Workspaces
 
@@ -388,7 +524,8 @@ refused. Restore that version of the code, or train again.
 `Selected prediction has no retained workspace REFIT`.
 
 **Why.** Version 1.10.0 accepted the row and answered with the final model, without
-saying so.
+saying so. In one example these predictions were 10 to 21 away from those of the fold
+model.
 
 **What to write now.** Give the row of the final model, with `fold_id` `"final"`, or
 use the exported file.
@@ -416,7 +553,10 @@ before you choose a model.
 | Message | Why | What to write now |
 | --- | --- | --- |
 | `project must be a string run label or None` | `project=` is a label. A path was accepted by the signature but failed later. | `run(..., project="wheat", workspace_path="projects/wheat")` |
-| `A declared validation partition cannot be combined with a second outer splitter` | Two definitions of the validation rows. | Keep the splitter or `val_x`, not both. |
+| `merge='all' needs a cross-validation splitter` | Without folds, the model after the merge learns from predictions that are too good. | Add a splitter. |
+| `TestAggregation.WEIGHTED_MEAN cannot average the class predictions` | Class numbers have no mean when there are three classes or more. | `use_proba=True`, or `MEAN` or `BEST_FOLD`. |
+| `One native graph cannot mix classification and regression target domains` | A regressor and a classifier in one `_or_` have no common score. | Run them as two pipelines. |
+| `No ranking objective for 'bias'` | A bias is best at zero. Version 1.10.0 placed the most negative one first. | Rank by another metric, or pass `ascending=`. |
 | `This workspace run has multiple named outputs. Pass output= to predict.` | The stored run has several final models, for example one per sensor. | Pass `output="output:source_0"`, or the chain ID of the model you want. |
 
 ```python
@@ -457,6 +597,11 @@ except TypeError as error:
           print(row["branch_name"], row["test_score"])
   ```
 
+- **Recipes and files that 1.10.0 stopped on.** These now work: `target_column` for a
+  file that holds spectra and target, `RangeDiscretizer` on integer targets,
+  classifiers with 32-bit probabilities such as `GaussianNB` in a stack, a supervised
+  step before a multi-block model of Methods, and prediction with the exported file of
+  a stack that uses `aggregate: "proba_mean"`.
 - **Your own steps that use wavelengths.** A `SpectraTransformerMixin` class can have its
   own `fit`. Version 1.10.0 stopped with `requires wavelengths but none were provided`
   unless this `fit` called the one of the base class.

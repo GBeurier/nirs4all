@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dataset had no declared task. SDK 1.10.0 read
   them as class labels, numbered them 0, 1, 2..., and trained the regressor
   on these numbers. For targets 28, 40 and 29 the model learned 7, 18 and 8.
-  Scores and predictions were in label numbers.
+  Scores and predictions were in label numbers. In one example with targets
+  from 20 to 35, the RMSECV was 0.496 and is now 2.481.
   - *Who is affected.* Regressors on undeclared integer targets, in every kind
     of pipeline. Targets that already are 0, 1, 2... keep their results, and
     so do classifiers and datasets with `task_type="regression"`.
@@ -29,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck every regression whose targets were text or held an empty Python
   value.** SDK 1.10.0 sorted the texts and trained the regressor on their
   ranks. One cell such as `<LOD`, `n.d.` or `1,234.5` was enough to turn a
-  whole target column into ranks, also from a CSV file.
+  whole target column into ranks, also from a CSV file. The old scores look
+  better than the right ones: an RMSECV of 11.8 in one example is now 32.2.
   - *Who is affected.* Regressors without a declared task, on arrays of
     strings (`"28.06"`), on object arrays with `None`, and on arrays or files
     with a cell that is no number. Files with only numbers and empty cells
@@ -53,17 +55,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Data partitions
 
-- **Scores of regression models change slightly.** Regression targets keep
+- **Scores of every regression change slightly.** Regression targets keep
   their 64-bit values in the fit, in the scores and in
   `PredictResult.scoring_targets`. SDK 1.10.0 rounded them to 32 bits. Linear
-  models change by about one part in ten million. Tree models can change
-  more.
+  models change by about one part in ten million. Tree models can change by
+  several percent on a small dataset.
+  - *What to do.* Nothing in most cases. Train again if the targets need more
+    than seven digits, such as whole numbers above 16,777,216.
 - A warning gives the number of training rows that no fold names, for example
   12 of 48 with `ShuffleSplit(1, train_size=0.5, test_size=0.25)`. The final
   model does not learn from them, as in SDK 1.10.0, which said nothing.
-- Several models without a splitter or validation data have no winner. SDK
-  1.10.0 ranked them on the test rows. Choose one with
-  `result.export(..., source=row)`.
+- **Recheck comparisons of models without a splitter or validation data.** SDK
+  1.10.0 chose the winner on the test rows, so its test score was too good. In
+  one example the exported model changed from `alpha=0.001` to `alpha=3000` when
+  only the test targets changed. Such a run now has no winner. Add a splitter,
+  or choose a model yourself with `result.export(..., source=row)`.
+- **Recheck a model that you took from the first row of `result.top()`.** After
+  a cross-validation of several models, SDK 1.10.0 placed the final models by
+  their test score. The first row could be the model with the worst
+  cross-validation error. All rows are now ordered by their validation score.
+  `result.best` and `result.top(score_scope="refit")` do not change.
 - `run(..., random_state=...)` now fixes the draws of `_sample_` and `_or_`
   with `count`. In SDK 1.10.0 they changed at every run.
 - **Recheck runs on data that you augmented with
@@ -111,7 +122,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fit` stored them through the base class. A feature index still cannot
   stand in for a physical wavelength.
 - Explicit `val_x`/`val_y` and named `validation_x`/`validation_y` inputs now
-  provide a real model-selection holdout. Use `test_x`/`test_y` for data that
+  provide a real model-selection holdout. When `test_x` was also given, SDK
+  1.10.0 left the validation rows out without a message. The test score of a
+  single model does not change. Use `test_x`/`test_y` for data that
   should only measure the final model. Refit still uses the declared training
   rows only. A tuple that declares `val` needs an explicit `test` selector to
   retain any additional rows for testing.
@@ -135,7 +148,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck the scores of a `by_metadata` model branch without a merge.**
   `cv_best_score`, `best_score` and `result.models` now cover the rows of all
   groups, as with `{"merge": "concat"}`. SDK 1.10.0 gave the scores of the
-  group that was easiest to predict: 0.155 in cross-validation and 0.141 on
+  group that was easiest to predict: 0.156 in cross-validation and 0.141 on
   the test rows, where all rows together give 0.718 and 1.944. The scores of
   each group stay in `result.predictions` and in `result.top()`.
 - Test rows of a group without training rows have no model. The scores leave
@@ -220,10 +233,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `finetune_params` could validate a parameter on replicates of its own
   training samples. In SDK 1.10.0 this happened with `approach="single"` and
   `"individual"`, and with `"grouped"`, the default, on datasets with a
-  repetition column. It favoured models that copy the nearest sample. The
+  repetition column. It favoured models that copy the nearest sample. In one
+  example with three scans per sample, a nearest-neighbours model chose 1
+  neighbour, with a test RMSE of 1.530. It now chooses 30, with 0.870. The
   inner folds now keep the groups together.
 - **Recheck `ResidualModel` on data with repetitions.** Its inner folds
-  separated the replicates of one sample. They now keep them together. With
+  separated the replicates of one sample, so its scores were too good: 1.41 on
+  a target without any signal. They now keep them together: 13.15. With
   `group_by`, SDK 1.10.0 refused the run. It now works.
 - **Recheck runs whose grouping column has empty cells.** Rows without a label
   form one group, but a fold can still separate them from labelled rows of
@@ -256,12 +272,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   groups. A repetition that is in both is still refused.
 - **Recheck runs with `fit_on_all: True` on a step that learns from
   targets**, such as a supervised selector. The final model received the test
-  targets. Such a step now fits on the training rows only. A step that learns
+  targets, and its test score was too good: an RMSE of 0.881 in one example is
+  now 1.106. Such a step now fits on the training rows only. A step that learns
   from the spectra alone still fits on all rows, and no longer receives `y`.
 - **Recheck multi-target runs that combine a supervised transform with sample
   augmentation or `fit_on_all`.** The transform received the first target
   only. It now receives all of them, as on the other routes. A selector that
   accepts one target only now raises its own error.
+- **Recheck branches with different `y_processing` and a model that depends on
+  the scale of the target, such as an SVR.** SDK 1.10.0 used the first scaler in
+  every branch. Each branch now uses its own. In one example the test RMSE
+  changes from 82.1 to 76.6.
+- **Recheck the training and test scores of the fold models of
+  `SVC(probability=True)`.** SDK 1.10.0 took the class with the largest
+  probability, which can differ from the prediction of an SVC. The scores now use
+  the predictions, as in scikit-learn: 0.810 instead of 0.667 in one example.
+  Validation scores do not change.
+- `result.top(rank_metric="bias")` asks for `ascending=`. SDK 1.10.0 placed the
+  most negative bias first.
+- `eval(..., "specificity")` is right when all true rows are of one class: 0.75
+  instead of 0.375 in one example. `consistency` and `nmse` of a constant target
+  that is predicted exactly are always 0 and infinity. In SDK 1.10.0 they
+  depended on the number of rows, by rounding.
 - **Recheck the `_agg` rows of multi-target runs.** In SDK 1.10.0 they had no
   predictions and repeated the scores of the measurements. Each target is now
   aggregated per sample, then scored.
@@ -270,7 +302,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck recipes that place a model between a branch and
   `{"merge": "features"}`.** The model after the merge was fitted on each
   branch alone, and the fold rows of one branch were lost. It is now fitted
-  once, on the merged features. The model before the merge is an extra output, with
+  once, on the merged features: in one example the RMSECV changes from 0.700 to
+  0.489. The model before the merge is an extra output, with
   one result per branch. Its scores do not change.
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
@@ -408,7 +441,9 @@ SDK 1.10.0 refused these recipes before the first fit.
   count still gives a fully unbounded interval. The standalone quantile
   function continues to accept signed scores.
 - Stacking archives store the fitted input columns, members and weights of
-  each estimator and fold.
+  each estimator and fold. The exported file of a stack with
+  `aggregate: "proba_mean"` now predicts. In SDK 1.10.0 it stopped on the number
+  of features.
 - `.n4a` files exported by SDK 1.10.0 predict in SDK 1.11 the values that they
   predicted in 1.10.0. This includes stacks, means of branches and multimodal
   models.
@@ -487,6 +522,9 @@ SDK 1.10.0 refused these recipes before the first fit.
   `float32` spectra, run on any number of rows. SDK 1.10.0 refused the run as
   soon as one row missed a sum of one by more than 0.000001. The limit for
   these rows is now the one of scikit-learn, 0.000345.
+- An AutoGluon classifier returns the labels of your dataset, as scikit-learn
+  classifiers do. SDK 1.10.0 returned the values of AutoGluon, which can be class
+  numbers.
 - `patience` for a PyTorch or JAX model now gives a warning. It never had an
   effect: no training row is held out to monitor, so every declared epoch runs.
   Results stay the same.
@@ -522,7 +560,9 @@ SDK 1.10.0 refused these recipes before the first fit.
 - When a later model of a pipeline fails, the runs of its earlier models have
   the status `incomplete`, and `error` gives the reason. SDK 1.10.0 listed
   them as `completed`.
-- `predict` and `explain` say when a model file does not exist.
+- `predict` and `explain` say when a model file does not exist. The error is a
+  `FileNotFoundError`, and also the `RtError` or `ValueError` of SDK 1.10.0, so
+  code that catches one of them still works.
 - A run without folds has no `avg_val_score` in
   `query_aggregated_predictions(score_scope="final")` or `"all"`. SDK 1.10.0
   gave the test score there: in one example 0.718, the RMSE of the test rows.
