@@ -1830,31 +1830,24 @@ def test_public_robustness_from_workspace_prediction_uses_published_evidence_and
     robustness_module = importlib.import_module("nirs4all.api.robustness")
     workspace = tmp_path / "workspace"
     prediction = nirs4all.PredictResult(
-        y_pred=np.asarray([1.0, 2.0], dtype=float),
-        metadata={
-            "X": np.asarray([[1.0, 10.0], [2.0, 20.0]], dtype=float),
-            "robustness_evidence": {"predictor_bundle": "models/pls.n4a"},
-        },
-        sample_indices=np.asarray(["s1", "s2"], dtype=object),
+        y_pred=np.array([1.0, 2.0]), sample_ids=["s1", "s2"],
     )
-    saved_calls = []
-
-    monkeypatch.setattr(robustness_module, "load_workspace_predict_result", lambda path, prediction_id: prediction)
-    monkeypatch.setattr(
-        robustness_module,
-        "_predict_with_predictor_bundle",
-        lambda predictor_bundle, X, *, expected, sample_ids: np.asarray(X[:, 0], dtype=float),
+    x = np.array([[1.0, 10.0], [2.0, 20.0]])
+    prediction_id = nirs4all.save_workspace_predict_result(
+        workspace, prediction, dataset_name="spectral", X=x,
+        result_metadata={"robustness_evidence": {"predictor_bundle": "models/pls.n4a"}},
     )
+    replay_calls = []
 
-    def _fake_save(path, report, **kwargs):
-        saved_calls.append((path, report, kwargs))
-        return "robustness-001"
+    def replay(predictor_bundle, X, *, expected, sample_ids):
+        replay_calls.append((predictor_bundle, X.copy(), expected, list(sample_ids)))
+        return X[:, 0]
 
-    monkeypatch.setattr(robustness_module, "save_workspace_robustness_report", _fake_save)
+    monkeypatch.setattr(robustness_module, "_predict_with_predictor_bundle", replay)
 
     report = nirs4all.robustness_from_workspace_prediction(
         workspace,
-        "pred-001",
+        prediction_id,
         y_true=[1.0, 2.5],
         scenarios=[{"kind": "spectral_offset", "severity": 0.5}],
         save_to_workspace=True,
@@ -1871,18 +1864,16 @@ def test_public_robustness_from_workspace_prediction_uses_published_evidence_and
         "source": "predictor_bundle",
     }
     assert report.summary_rows()[0]["execution_scope"] == "spectral_replay"
-    assert saved_calls == [
-        (
-            workspace,
-            report,
-            {
-                "name": "Spectral audit",
-                "robustness_id": "robustness-001",
-                "metadata": {"source": "unit"},
-                "prediction_id": "pred-001",
-            },
-        )
-    ]
+    assert len(replay_calls) == 1
+    bundle, shifted, row_count, labels = replay_calls[0]
+    assert str(bundle) == "models/pls.n4a"
+    assert row_count == 2 and labels == ["s1", "s2"]
+    np.testing.assert_array_equal(shifted, x + 0.5)
+    assert nirs4all.load_workspace_robustness_report(workspace, "robustness-001").to_dict() == report.to_dict()
+    (row,) = list_result_rows(workspace, "robustness", limit=10, offset=0)
+    assert row["name"] == "Spectral audit"
+    assert json.loads(row["metadata"]) == {"source": "unit"}
+    assert row["prediction_id"] == prediction_id
 
 
 def test_public_robustness_convenience_methods_forward_predictor_bundle(monkeypatch) -> None:

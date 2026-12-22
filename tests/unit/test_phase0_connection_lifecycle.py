@@ -1,4 +1,4 @@
-"""Check Core workspace reader lifetime and retain historical SQLite witnesses."""
+"""Check Core workspace reader lifetime through public prediction APIs."""
 
 from __future__ import annotations
 
@@ -16,78 +16,11 @@ from nirs4all.api.result import PredictResult, RunResult
 from nirs4all.data import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from nirs4all.workspace.compat import UnsupportedWorkspace
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _make_store(tmp_path: Path) -> WorkspaceStore:
-    """Create a WorkspaceStore rooted at *tmp_path*."""
-    return WorkspaceStore(tmp_path / "workspace")
-
-
-def _setup_store_hierarchy(store: WorkspaceStore, dataset_name: str = "wheat") -> tuple[str, str, str]:
-    """Create run -> pipeline -> chain hierarchy.
-
-    Returns:
-        Tuple of (run_id, pipeline_id, chain_id).
-    """
-    run_id = store.begin_run(
-        "test_run",
-        config={"metric": "rmse"},
-        datasets=[{"name": dataset_name}],
-    )
-    pipeline_id = store.begin_pipeline(
-        run_id=run_id,
-        name="0001_pls_test",
-        expanded_config=[{"model": "PLSRegression"}],
-        generator_choices=[],
-        dataset_name=dataset_name,
-        dataset_hash="abc123",
-    )
-    chain_id = store.save_chain(
-        pipeline_id=pipeline_id,
-        steps=[{"step_idx": 0, "operator_class": "PLSRegression", "params": {}, "artifact_id": None, "stateless": False}],
-        model_step_idx=0,
-        model_class="sklearn.cross_decomposition.PLSRegression",
-        preprocessings="",
-        fold_strategy="per_fold",
-        fold_artifacts={},
-        shared_artifacts={},
-    )
-    return run_id, pipeline_id, chain_id
-
-
-def _add_predictions_and_flush(store: WorkspaceStore, n: int = 10, dataset_name: str = "wheat") -> Predictions:
-    """Create predictions, add entries, flush to store, and return the Predictions."""
-    _run_id, pipeline_id, chain_id = _setup_store_hierarchy(store, dataset_name)
-    preds = Predictions(store=store)
-    for i in range(n):
-        preds.add_prediction(
-            dataset_name=dataset_name,
-            dataset_path="/data/wheat",
-            config_name="pls_config",
-            config_path="/configs/pls.yaml",
-            pipeline_uid=f"pipe_{i:03d}",
-            step_idx=0,
-            op_counter=i,
-            model_name=f"PLS_{i + 1}",
-            model_classname="PLSRegression",
-            fold_id=0,
-            partition="val",
-            y_true=np.array([1.0, 2.0, 3.0, 4.0, 5.0]),
-            y_pred=np.array([1.1, 2.1, 3.1, 4.1, 5.1]),
-            val_score=0.1 * (i + 1),
-            test_score=0.12 * (i + 1),
-            train_score=0.08 * (i + 1),
-            metric="rmse",
-            task_type="regression",
-            n_samples=5,
-            n_features=100,
-        )
-    preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-    return preds
 
 
 def _native_run(path, name="wheat", *, variants=1, retain=False):
@@ -253,57 +186,61 @@ class TestPredictionsConnectionLifecycle:
                 assert row["result_metadata"]["workspace_run"] == by_id[row["id"]]["result_metadata"]["workspace_run"]
 
 
-    def test_from_file_accepts_sqlite_suffix(self, tmp_path: Path) -> None:
-        """_open_from_path treats .sqlite and .duckdb suffixes as DB files."""
-        store = _make_store(tmp_path)
-        _add_predictions_and_flush(store, n=2)
-        store.close()
+    def test_from_file_reads_native_directory_but_refuses_database_file(self, native_project, monkeypatch):
+        result, _, _ = _native_run(native_project)
+        with result:
+            original = result.predictions.to_dicts()
+        opened = _observe_readers(monkeypatch)
+        before = _snapshot(native_project)
 
-        ws = tmp_path / "workspace"
+        with Predictions.from_file(native_project) as preds:
+            _assert_arrays(original, preds.to_dicts())
+        assert len(opened) == 1
+        _assert_closed(opened[0])
+        assert _snapshot(native_project) == before
 
-        # Verify from_file with directory path works (baseline)
-        preds = Predictions.from_file(ws)
-        assert preds.num_predictions == 2
-        assert preds._store is None  # Closed after loading
+        for filename in ("catalog.sqlite", "store.sqlite", "store.duckdb"):
+            candidate = native_project / filename
+            if filename != "catalog.sqlite":
+                candidate = native_project.parent / filename
+                candidate.write_bytes(b"retired database file")
+            contents = candidate.read_bytes()
+            with pytest.raises(UnsupportedWorkspace, match="A workspace must be a directory"):
+                Predictions.from_file(candidate, load_arrays=False)
+            assert candidate.read_bytes() == contents
+        assert _snapshot(native_project) == before
 
-        # Verify that .sqlite suffix is accepted by the path detection
-        # code (it should derive workspace from parent).
-        preds2 = Predictions()
-        preds2._open_from_path(
-            ws / "store.sqlite",
-            load_arrays=False,
-        )
-        assert preds2.num_predictions == 2
+    def test_detached_prediction_count_agrees_with_pinned_reader(self, native_project, monkeypatch):
+        result, _, _ = _native_run(native_project)
+        with result:
+            original = result.predictions.to_dicts()
+        before = _snapshot(native_project)
+        opened = _observe_readers(monkeypatch)
 
-    def test_store_stats_works_without_open_store(self, tmp_path: Path) -> None:
-        """store_stats() re-opens the store temporarily in detached mode."""
-        store = _make_store(tmp_path)
-        _add_predictions_and_flush(store, n=5)
-        store.close()
+        with Predictions.from_workspace(native_project, load_arrays=False) as predictions:
+            assert len(opened) == 1
+            _assert_closed(opened[0])
+            assert predictions.num_predictions == len(original)
+            assert {row["id"] for row in predictions.to_dicts()} == {row["id"] for row in original}
+            with WorkspaceStore.open_readonly(native_project) as reader:
+                records = list(reader.iter_prediction_records(load_arrays=False))
+                assert {row["prediction_id"] for row in records} == {row["id"] for row in original}
+            _assert_closed(reader)
+        assert len(opened) == 2
+        assert _snapshot(native_project) == before
 
-        preds = Predictions.from_workspace(tmp_path / "workspace")
-
-        # store_stats() should work despite no open store
-        stats = preds.store_stats()
-
-        assert "db_file_bytes" in stats
-        assert stats["db_file_bytes"] > 0
-        assert "tables" in stats
-        assert stats["tables"]["predictions"] == 5
-        assert "arrays" in stats
-
-        # After store_stats(), the store should still be closed
-        assert preds._store is None
-
-    def test_store_stats_detects_db_file(self, tmp_path: Path) -> None:
-        """store_stats() finds the DB file regardless of name."""
-        store = _make_store(tmp_path)
-        _add_predictions_and_flush(store, n=2)
-        store.close()
-
-        preds = Predictions.from_workspace(tmp_path / "workspace")
-        stats = preds.store_stats()
-        assert stats["db_file_bytes"] > 0
+    def test_detached_reader_keeps_the_verified_object_inventory(self, native_project):
+        result, _, _ = _native_run(native_project)
+        with result:
+            ids = {row["id"] for row in result.predictions.to_dicts()}
+        before = _snapshot(native_project)
+        with Predictions.from_workspace(native_project) as detached:
+            assert {row["id"] for row in detached.to_dicts()} == ids
+        receipt = native_workspace(native_project, "verify_objects", read_only=True)
+        objects = [data for path, data in before.items() if path.parts[0] == "objects"]
+        assert objects and all(objects)
+        assert receipt["result"] == {"object_count": len(objects), "total_bytes": sum(map(len, objects))}
+        assert _snapshot(native_project) == before
 
 
 # ===========================================================================
