@@ -17,7 +17,7 @@ from sklearn.base import clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor
-from sklearn.linear_model import ElasticNet, Ridge
+from sklearn.linear_model import ElasticNet, Lasso, Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import FeatureUnion, make_pipeline
@@ -89,6 +89,19 @@ def test_each_model_of_a_sequence_is_fitted_alone_on_the_shared_preprocessing(co
     for name, model in models.items():
         oracle = TransformedTargetRegressor(make_pipeline(MinMaxScaler(feature_range=(0.1, 0.8)), roles.MSC(), model), transformer=MinMaxScaler())
         assert _matches([row for row in rows if row["model_name"] == name], oracle, double), name
+
+
+def test_target_scaling_reaches_the_models_inside_each_branch(cohort: Any, tmp_path: Path) -> None:
+    """The penalty of a Lasso depends on the target scale, so an ignored scaling changes the result."""
+    branches = {"standard": (StandardScaler(), Lasso(alpha=0.02)), "wide": (MinMaxScaler(feature_range=(0, 2)), Lasso(alpha=0.01))}
+    steps = [MinMaxScaler(), {"y_processing": MinMaxScaler()}, SPLIT, {"branch": {name: list(branch) for name, branch in branches.items()}}]
+    rows = _run(steps, cohort, tmp_path)
+    assert {row["branch_name"] for row in rows} == set(branches)
+    for name, branch in branches.items():
+        own = [row for row in rows if row["branch_name"] == name]
+        chain = make_pipeline(MinMaxScaler(), *map(clone, branch))
+        assert _matches(own, TransformedTargetRegressor(chain, transformer=MinMaxScaler()), cohort), name
+        assert not _matches(own, chain, cohort), name
 
 
 @pytest.mark.parametrize("transforms", [

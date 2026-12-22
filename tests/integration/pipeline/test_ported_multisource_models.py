@@ -173,7 +173,7 @@ def test_spectrum_operators_process_each_source_separately(name: str, cohort: An
     _check(ROW_WISE[name], *cohort, tmp_path)
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="target processing before duplication branches is refused by published 1.10.0 and by the current engine")
+@pytest.mark.xfail(raises=RtError, strict=True, reason="target processing before duplication branches that share a later model is refused by published 1.10.0 and by the current engine")
 @pytest.mark.parametrize("name", REFUSED)
 def test_branches_with_target_processing(name: str, cohort: Any, tmp_path: Path) -> None:
     _check(REFUSED[name], *cohort, tmp_path)

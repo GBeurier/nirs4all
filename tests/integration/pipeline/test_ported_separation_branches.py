@@ -191,7 +191,7 @@ def test_each_metadata_group_keeps_its_scores_without_a_merge(sources, sites, tm
     _check_groups([StandardScaler()], [SPLITTER, _by_site(StandardScaler(), Ridge())], sources, sites, tmp_path)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError, RuntimeError), strict=True, reason="training completes, then the result is lost; published 1.10.0 returns it")
+@pytest.mark.xfail(raises=(RtError, ValueError, RuntimeError), strict=True, reason="a generated metadata branch trains, then its result is lost")
 @pytest.mark.parametrize("scalers, pipeline", [
     pytest.param([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge())], id="or-without-merge"),
     pytest.param([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}], id="or"),

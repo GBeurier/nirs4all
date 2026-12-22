@@ -21,6 +21,7 @@ from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
+from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
@@ -261,3 +262,27 @@ def test_refused_branch_topologies_never_fit_a_partial_pipeline(name, cohort, tm
     with pytest.raises((RtError, ValueError)):
         nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0)
 
+
+def test_every_final_model_of_a_named_stack_replays_from_its_archive(cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    """Named bases, their meta models and the last model predict the same values cold, whatever the batch size."""
+    x, y, _ = cohort
+    selection = [{"branch": index, "select": "best", "metric": "rmse"} for index in range(2)]
+    steps = [
+        KFold(3, shuffle=True, random_state=42),
+        {"branch": {"latent": [StandardScaler(), {"concat_transform": [PCA(2), SelectKBest(f_regression, k=2)]}, {"name": "PLS", "model": PLSRegression(2)}],
+                    "ridge": [MinMaxScaler(), {"name": "Base", "model": Ridge(alpha=0.5)}]}},
+        {"name": "Meta", "model": MetaModel(Ridge(alpha=1.0))},
+        {"merge": {"predictions": selection, "output_as": "features"}},
+        {"model": Ridge(alpha=0.1), "name": "Last"},
+    ]
+    with nirs4all.run(steps, (x, y, {"train": TRAIN}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        archives = [result.export(tmp_path / f"{index}.n4a", source=row) for index, row in enumerate(rows)]
+    assert {(row["branch_name"], row["model_name"]) for row in rows} == {
+        ("latent", "PLS"), ("latent", "Meta"), ("ridge", "Base"), ("ridge", "Meta"), (None, "Last")}
+    for model in (PLSRegression, PCA, SelectKBest, Ridge, StandardScaler, MinMaxScaler):
+        monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
+    for row, archive in zip(rows, archives, strict=True):
+        spectra, expected = x[row["sample_indices"]], np.ravel(row["y_pred"])
+        for batch in (slice(None), slice(0, 1), slice(1, None), slice(None, None, -1)):
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, spectra[batch]).y_pred), expected[batch], rtol=1e-6)

@@ -254,6 +254,20 @@ def test_recommended_transfer_preprocessing_is_what_the_pipeline_applies(cohort:
         _check(_rows(result), make_pipeline(MinMaxScaler(), *map(clone, steps), PLSRegression(5)), SHUFFLE.split(x[:TRAIN]), x, y)
 
 
+@pytest.mark.xfail(raises=RtError, strict=True, reason="the recommendation names its operators and a run refuses names, also in published 1.10.0")
+@pytest.mark.parametrize("options", [{}, {"top_k": 2, "use_augmentation": True}], ids=["best", "two-views"])
+def test_transfer_recommendation_is_a_pipeline_step(options: dict[str, Any], cohort: Any, tmp_path: Path) -> None:
+    from nirs4all.analysis import TransferPreprocessingSelector, get_base_preprocessings
+
+    x, y = cohort
+    base = {name: get_base_preprocessings()[name] for name in ("snv", "d1", "savgol")}
+    results = TransferPreprocessingSelector(preset="fast", preprocessings=base, n_components=4, verbose=0, n_jobs=1).fit(x[:TRAIN], x[TRAIN:] * 1.3 + 0.5)
+    chains = [make_pipeline(*(clone(base[name]) for name in ranked.name.split(">"))) for ranked in results.ranking[:options.get("top_k", 1)]]
+    features = chains[0] if len(chains) == 1 else FeatureUnion([("raw", FunctionTransformer()), *((str(index), chain) for index, chain in enumerate(chains))])
+    with _run([MinMaxScaler(), results.to_pipeline_spec(**options), SHUFFLE, PLSRegression(5)], x, y, tmp_path) as result:
+        _check(_rows(result), make_pipeline(MinMaxScaler(), features, PLSRegression(5)), SHUFFLE.split(x[:TRAIN]), x, y)
+
+
 # --- Classification ---------------------------------------------------------------------------------
 
 def _forest(max_depth: int = 5) -> RandomForestClassifier:
