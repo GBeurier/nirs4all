@@ -82,6 +82,14 @@ class TestMetricsDefaults:
         assert all(isinstance(s, float) for s in scores)
 
 
+def test_singleton_prediction_report_preserves_defined_scores() -> None:
+    truth = np.array([[1.0, 3.0]])
+    predicted = np.array([[1.25, 3.25]])
+    report = evaluator.prediction_scores(truth, predicted, ["rmse", "r2", "r2_score", "mae"])
+    assert report == {"rmse": 0.25, "r2": None, "r2_score": None, "mae": 0.25}
+    assert np.isnan(evaluator.eval(truth, predicted, "r2"))
+
+
 def test_multi_target_regression_metrics_average_per_target() -> None:
     y_true = np.asarray([[0.0, 100.0], [1.0, 110.0], [2.0, 120.0], [3.0, 130.0]])
     y_pred = np.asarray([[0.0, 110.0], [1.0, 120.0], [2.0, 130.0], [3.0, 140.0]])

@@ -1078,6 +1078,25 @@ class TestAggregationEndToEnd:
         assert matched[0]["step_idx"] == 3
         assert matched[0].get("aggregated", False)
 
+    def test_one_validation_specimen_keeps_rmse_without_an_r2(self, repetition_data, tmp_path):
+        data_path, _, _, n_reps = repetition_data
+        pipeline = [ShuffleSplit(n_splits=2, test_size=1, random_state=5), PLSRegression(n_components=3)]
+        project = tmp_path / "workspace"
+        with nirs4all.run(
+            pipeline, self._make_dataset_config(data_path), workspace_path=project, save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            live = result.predictions
+        with Predictions.from_workspace(project) as cold:
+            for predictions in (live, cold):
+                (raw,) = predictions.filter_predictions(partition="val", fold_id="0")
+                (view,) = predictions.filter_predictions(partition="val", fold_id="0_agg")
+                assert raw["n_samples"] == n_reps and view["n_samples"] == 1
+                assert len(set(raw["metadata"]["sample_id"])) == 1
+                expected = abs(np.mean(raw["y_pred"]) - np.mean(raw["y_true"]))
+                assert view["scores"]["val"]["rmse"] == pytest.approx(expected, abs=1e-12)
+                assert "r2" not in view["scores"]["val"]
+                assert view["result_metadata"]["aggregate_evidence"]["selection_score"] is False
+
     @pytest.mark.parametrize("fusion", ["rep_to_pp", "rep_to_sources"])
     def test_fused_reports_keep_specimen_labels_after_reopening(self, tmp_path, repetition_data, fusion):
         from nirs4all.pipeline.dagml.identity import mint_identity

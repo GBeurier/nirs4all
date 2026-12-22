@@ -348,6 +348,10 @@ def prediction_scores(
     groups: dict[str, dict[str, str]] = {}
     for name in metrics:
         canonical = _METRIC_NAMES.get(name.lower())
+        # DAG-ML marks singleton R² as undefined. Keep the missing score
+        # explicit in prediction reports without swallowing numeric failures.
+        if canonical == "r2" and len(y_true) == 1:
+            continue
         if canonical is not None and (operand := _OPERANDS[canonical]) is not None:
             groups.setdefault(operand, {})[name] = canonical
     evaluation_labels = class_labels
