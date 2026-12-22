@@ -12,6 +12,7 @@ from nirs4all.pipeline.config.component_serialization import serialize_component
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
 from . import _conformance_helpers as H
+from ._oracle import compare, observe
 
 
 @lru_cache
@@ -99,10 +100,10 @@ def historical_metrics(historical: dict[str, Any]) -> tuple[dict[str, float], st
 def assert_result(historical: dict[str, Any], result: Any, case: Any, *, compare_primary: bool = True) -> None:
     """Retain the original model, metric and scalar tolerances on matching scopes."""
     metrics, metric_name = historical_metrics(historical)
-    observed = H.observe(result, case.task)
+    observed = observe(result, case.task)
     expected = {"models": historical["models"], "datasets": historical["datasets"], "metrics": metrics}
     tolerances = H._enforced_score_tolerances(case, expected, observed) if compare_primary else {}  # noqa: SLF001
-    violations = H.compare(expected, {k: v for k, v in observed.items() if k != "num_predictions"}, tolerances)
+    violations = compare(expected, {k: v for k, v in observed.items() if k != "num_predictions"}, tolerances)
     assert not violations, f"{case.name}: detached score/structure parity violated: {violations}"
     tolerance = max(case.metric_tolerances.values(), default=H._DEFAULT_SCORE_TOL)  # noqa: SLF001
     scalar_keys = ("best_score",) if case.task == "classification" else ("best_score", "rmse", "r2")

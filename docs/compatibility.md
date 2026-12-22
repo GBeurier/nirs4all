@@ -130,9 +130,10 @@ skip, and fallback bookkeeping (those are §C). The scattered live structures �
 `EXPECTED_REFUSAL` runs *native* on dag-ml and must equal the legacy oracle
 within its matching `cross_impl_*` (or `per_case_tight`) band. No pytest marker;
 **PASS = green parity**. This is the implicit majority tier (≈65 cases).
-Authority: **Python (legacy)**, the oracle of record (ADR-01). Enforced by
-`assert_score_parity` / `assert_y_pred_parity` / `assert_runresult_contract`
-(`_conformance_helpers.py:170,355,253`).
+The reference observations were captured with Python SDK 1.10.0 (ADR-01).
+`_historical_dual.py` checks recipe identity, the selected model, scalar
+metrics and predictions by sample ID. The running SDK supplies the native
+measurements checked by `_conformance_helpers.assert_native_score_evidence`.
 
 ### Tier 2 — dag-ml authoritative (legacy is wrong, or was deliberately changed)
 
@@ -142,7 +143,7 @@ Authority: **Python (legacy)**, the oracle of record (ADR-01). Enforced by
 | `rep_to_pp_basic` | both historical candidates used raw scans | dag-ml | **PASS** parity-note; `cv_best_score` non-equivalence pinned | `n/a_semantic` | `6.1427` (legacy bug) vs `6.1906` (correct) | `test_conformance_dual_engine.py:LEGACY_CV_SCORE_DIVERGENCE` |
 | `generator_or_models_pls_ridge` | multi-model `_or_` operator-SELECT refits the **winner only**; legacy refits every loser and stores its `(train,final)`+`(test,final)` rows | dag-ml | **PASS** parity-note; `num_predictions` pinned | `cross_impl_score` (winner) | winner/score/winner-y_pred all match (Δ≈`2e-15`); only count differs **34**(legacy)/**32**(dag-ml) | `:190-195` |
 | `generator_chain_model_configs` | same SELECT semantic over `_chain_` of distinct models | dag-ml | **PASS** parity-note; `num_predictions` pinned | `cross_impl_score` (winner) | **49**(legacy)/**47**(dag-ml) | `:196-201` |
-| *(contract-wide)* `best_rmse` / `best_r2` / `best_accuracy` re-anchored on the **SELECTED** model | 0.9.x **bugfix**: the scalar shortcuts previously re-ranked per metric and could each report a *different, non-selected* CV fold; they now read from `best` | dag-ml / post-fix nirs4all | enforced (not xfail) by `assert_runresult_contract` (`best_score` = selected-metric value) | `cross_impl_score` | e.g. `best_r2` returned fold R² `0.5426` instead of selected `0.5499` | `CHANGELOG.md:44-57`; `_conformance_helpers.py:286-300` |
+| *(contract-wide)* `best_rmse` / `best_r2` / `best_accuracy` re-anchored on the **SELECTED** model | 0.9.x **bugfix**: the scalar shortcuts previously re-ranked per metric and could each report a *different, non-selected* CV fold; they now read from `best` | dag-ml / post-fix nirs4all | enforced (not xfail) by `_historical_dual.assert_result` (`best_score` = selected-metric value) | `cross_impl_score` | e.g. `best_r2` returned fold R² `0.5426` instead of selected `0.5499` | `CHANGELOG.md:44-57`; `_historical_dual.py` |
 
 Overlapping validation folds use the same sample-level OOF rule throughout the
 DAG-ML result contract: average the held-out predictions for each physical
@@ -167,9 +168,10 @@ the predictions and scores with independent fits for each layout.
 > **Parity-note discipline:** Tier-2 legacy-bug cases are **not** xfail when
 > dag-ml is authoritative. The two rep-fusion `cv_best_score` values are pinned
 > by `LEGACY_CV_SCORE_DIVERGENCE` / `_assert_legacy_cv_score_divergence`, and the
-> two `num_predictions` parity-notes pin the exact `34/32` and `49/47` counts by
-> `assert_num_predictions_divergence` (`_conformance_helpers.py:220-243`). Any
-> unledgered value drift fails.
+> two multi-model cases retain the exact historical counts (34 and 49).
+> `NUM_PREDICTIONS_DIVERGENCE` records why a winner-only REFIT has fewer
+> rows. Each live partition must have measurement evidence, and the winner
+> and its predictions must agree with the historical run.
 
 ### Tier 3 — oracle non-executable / RNG / unknown-semantics (comparison invalid)
 

@@ -1,24 +1,8 @@
-"""CROSS-ENGINE EXPORT SURFACE (B-011 slice): the export/error/workspace contract both engines share.
+"""Check engine identity and export refusals on detached results.
 
-The dag-ml backend returns native scores with NO workspace (no SQLite store, no artifacts dir), while a
-legacy run owns a real workspace. ``RunResult`` branches on that difference at EVERY export entry point:
-dag-ml exports now use captured native artifacts or raise a stable ``RtError`` refusal, and the legacy refit
-bridge is hidden behind ``compatibility="legacy-refit"``. These tests pin that surface directly on
-constructed ``RunResult`` objects — NO pipeline run, NO ``dag-ml-cli`` binary, fully deterministic — so the
-cross-engine contract is locked even on a build where the native path is unavailable. They complement the
-run-based exactness tests in
-``test_conformance_export_roundtrip`` / ``test_dagml_native_export_model`` (both ``slow`` / binary-gated),
-which is why this module is FAST (``parity`` only, not ``slow``).
-
-Three contracts, each currently exercised only INDIRECTLY (or asymmetrically) elsewhere:
-
-* :meth:`RunResult._is_dagml_engine` — the workspace-marker predicate that gates every export branch. Used
-  load-bearingly by ``_conformance_helpers.dual_engine_runner`` and ``_no_workspace_export_error``, but never
-  unit-tested for its truth table (the ``any(...)`` over datasets + the ``isinstance(info, dict)`` guard).
-* The no-workspace ERROR contract — dag-ml returns a structured ``RtError`` refusal that points to native
-  artifacts / explicit compatibility; legacy returns a plain ``RuntimeError`` for genuine misuse.
-* ``export_model`` selector fast-rejection — ``export()`` already pins that an explicit ``source=``/``chain_id=``
-  on a dag-ml run fails BEFORE the legacy refit materializes; ``export_model`` had no such test (asymmetry).
+Run-based numerical checks live in ``test_conformance_export_roundtrip`` and
+``test_dagml_native_export_model``. These unit checks exercise public export
+methods and guard their selector and retired compatibility errors.
 """
 
 from __future__ import annotations

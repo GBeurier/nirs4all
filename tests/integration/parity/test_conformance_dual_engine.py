@@ -17,6 +17,7 @@ from n4m import roles
 
 from . import _conformance_helpers as H
 from . import _historical_dual as A
+from ._oracle import observe
 from ._registry import PipelineCase, all_cases
 
 pytestmark = [pytest.mark.parity, pytest.mark.slow]
@@ -247,7 +248,7 @@ def _assert_legacy_cv_score_divergence(
     expected: _LegacyCvScoreDivergence,
 ) -> None:
     """Assert a pinned dag-ml-authoritative cv_best_score non-equivalence."""
-    obs = H.observe(dagml, case.task)
+    obs = observe(dagml, case.task)
     for key in ("models", "datasets"):
         assert historical.get(key) == obs.get(key), (
             f"{case.name}: non-score structure diverged while asserting legacy cv score bug: "
@@ -600,7 +601,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
             observed = A.measured_test_points(historical) if is_historical else H._final_test_pred_by_sample(dagml)
             assert set(observed) == set(ids)
             np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-10, rtol=0)
-            metrics, metric = A.historical_metrics(historical) if is_historical else (H.observe(dagml, case.task)["metrics"], dagml.best["metric"])
+            metrics, metric = A.historical_metrics(historical) if is_historical else (observe(dagml, case.task)["metrics"], dagml.best["metric"])
             assert metric == "rmse"
             assert metrics["rmse"] == pytest.approx(np.sqrt(np.mean((yt - expected) ** 2)), abs=1e-10)
             assert metrics["best_score"] == pytest.approx(metrics["rmse"], abs=1e-10)
