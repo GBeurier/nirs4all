@@ -6,7 +6,8 @@
 \item{source}{Definition accepted by \code{nirs4all_load_pipeline()}.}
 \item{dataset}{List with \code{X}, \code{y} and optional
 \code{rows}/\code{cols}, \code{sample_ids}, \code{axis}, \code{metadata} and
-\code{provenance} (any other field is refused), or a \code{nirs4all_dataset} from
+\code{provenance} (any other field is ignored with a
+warning), or a \code{nirs4all_dataset} from
 \code{nirs4all_from_formats()}. Classification labels may be factor,
 character or finite numeric class codes; numeric codes retain their type
 in the returned predictions. A record-backed \code{nirs4all_dataset()} is

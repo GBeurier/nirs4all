@@ -133,7 +133,16 @@ test_that("a target that is not one number per row is refused", {
   refused(list(X = data$X, y = replace(data$y, 4L, NA)), "finite")
   refused(list(X = data$X, y = data$y[-1L]), "row-aligned")
   refused(list(X = data$X, yield = data$y), "must contain X and y")
-  refused(list(X = data$X, y = data$y, sample_weight = 1:20), "unsupported dense dataset field: sample_weight")
+})
+
+test_that("a dataset field without effect is named in a warning", {
+  skip_if_not(core_available, "nirs4all-core-archive")
+  data <- fixture()
+  expected <- ridge(data$X, data$y, data$X, 0.5)
+  # Version 0.11.1 ran this call; the extra field never had an effect.
+  expect_warning(result <- nirs4all_run_portable_pipeline(training,
+    list(X = data$X, y = data$y, note = "abc")), "without effect: \"note\"", fixed = TRUE)
+  expect_equal(unlist(result$variants[[1L]]$predictions), expected, tolerance = 1e-10)
 })
 
 test_that("the exact owner JSON of a portable run is available", {

@@ -2,8 +2,8 @@
 
 - `nirs4all_run_portable_pipeline()` uses the `sample_ids` of a plain-list
   dataset (it ignored them and reported positional identities) and forwards
-  `axis`, `metadata` and `provenance`. It refuses what it used to misread:
-  unknown fields, a factor target of a regression recipe (its level codes were
+  `axis`, `metadata` and `provenance`. A field that has no effect is
+  named in a warning. It refuses what it used to misread: a factor target of a regression recipe (its level codes were
   fitted), ragged or null cells (recycled), two target columns, and names of
   `X` or `y` that contradict the declared rows.
 - `nirs4all_export_pipeline()` writes every number exactly. JSON recipes were

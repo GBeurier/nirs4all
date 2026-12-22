@@ -928,10 +928,12 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
     dataset <- list(X = dataset$X, y = dataset$y, sample_ids = dataset$sample_ids)
   if (!is.list(dataset) || is.null(dataset[["X"]]) || is.null(dataset[["y"]]))
     stop("dataset must contain X and y", call. = FALSE)
-  unknown <- setdiff(names(dataset), .nirs4all_portable_dense_fields)
-  if (length(unknown) || anyDuplicated(names(dataset)))
-    stop("unsupported dense dataset field: ",
-         c(unknown, names(dataset)[anyDuplicated(names(dataset))])[1L], call. = FALSE)
+  unused <- !names(dataset) %in% .nirs4all_portable_dense_fields | duplicated(names(dataset))
+  if (any(unused)) {
+    warning("dataset field without effect: ",
+            paste(dQuote(names(dataset)[unused], FALSE), collapse = ", "), call. = FALSE)
+    dataset <- dataset[!unused]
+  }
   numeric <- setdiff(names(dataset), "sample_ids")
   dataset[numeric] <- .nirs4all_numbers(unclass(dataset)[numeric], "dataset")
   X <- nirs4all_matrix(nirs4all_portable_dense_matrix(dataset[["X"]],
@@ -1023,7 +1025,8 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
 #' general CV/OOF/refit use [nirs4all_dag_cv_refit_predict()].
 #' @param source Definition accepted by [nirs4all_load_pipeline()].
 #' @param dataset List with `X`, `y` and optional `rows`/`cols`, `sample_ids`,
-#'   `axis`, `metadata` and `provenance` (any other field is refused), a
+#'   `axis`, `metadata` and `provenance` (any other field is ignored with a
+#'   warning), a
 #'   `nirs4all_dataset` from [nirs4all_from_formats()], or a record-backed
 #'   `nirs4all_dataset()` (single finite source, owner projection; the owner
 #'   refuses it by name for classification until Core carries IO class labels).
