@@ -106,6 +106,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   All rows are now ordered by their validation score, also with another
   metric, such as `result.top(rank_metric="r2")`.
   `result.best` and `result.top(score_scope="refit")` do not change.
+- `best_val` in `WorkspaceStore.list_pipelines()` is now always the score of all
+  validation rows together, and `best_test` the test score of the final model. In
+  SDK 1.10.0 both came from the first row of `result.top()`, so they could belong
+  to one fold: 0.650 and 1.049 in a test, where they are 0.764 and 0.893 now.
 - `run(..., random_state=...)` now fixes the draws of `_sample_` and `_or_`
   with `count`. In SDK 1.10.0 they changed at every run. A random model without
   a seed in a named branch continues the random numbers of the branch before
