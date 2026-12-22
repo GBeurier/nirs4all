@@ -3,7 +3,7 @@
 Transformers, selectors, regressors and splitters are scikit-learn objects and
 run as they are; sample filters and augmenters reach the exclude / tag /
 branch and ``sample_augmentation`` steps through small adapters. Every role
-runs on the public engine and under a private historical oracle.
+runs through the public SDK router with a scoped assertion.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter
 from nirs4all.operators.filters.native import NativeRoleFilter, as_sample_filter
-from tests import _legacy_oracle
 
 roles = pytest.importorskip("n4m.roles")
 
@@ -33,25 +32,50 @@ def data():
     return X, y
 
 
-def run(pipeline, data, engine):
-    return (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(
+def run(pipeline, data):
+    return nirs4all.run(
         pipeline=pipeline,
         dataset=data,
         verbose=0,
         save_artifacts=False,
         save_charts=False,
-        engine=engine,
+        engine="dag-ml",
     )
 
 
-@pytest.mark.parametrize("engine", [None, "legacy"])
-def test_native_regressor_matches_sklearn(data, engine):
-    native = run([KFold(3), {"model": roles.PLSRegression(n_components=3)}], data, engine)
-    reference = run([KFold(3), {"model": PLSRegression(n_components=3)}], data, engine)
-    np.testing.assert_allclose(native.cv_best_score, reference.cv_best_score, rtol=1e-6)
+def test_native_regressor_matches_sklearn(data, tmp_path):
+    from nirs4all.data.dataset import SpectroDataset
+
+    x, y = data
+    stored = SpectroDataset("oracle")
+    stored.add_samples(x)
+    stored.add_targets(y)
+    x_fit = stored.x({}, layout="2d").astype(np.float64)
+    y_fit = stored.y({}).astype(np.float64).ravel()
+    expected = np.empty_like(y_fit)
+    folds = list(KFold(3).split(x_fit))
+    for train, validation in folds:
+        expected[validation] = PLSRegression(n_components=3).fit(x_fit[train], y_fit[train]).predict(x_fit[validation]).ravel()
+    rmse = np.sqrt(np.mean((expected - y_fit) ** 2))
+    with run([KFold(3), {"model": PLSRegression(n_components=3)}], data) as host:
+        np.testing.assert_allclose(host.cv_best_score, rmse, rtol=1e-6)
+        host_score = host.cv_best_score
+    with run([KFold(3), {"model": roles.PLSRegression(n_components=3)}], data) as native:
+        assert native.execution_lane == "native_methods"
+        np.testing.assert_allclose(native.cv_best_score, host_score, rtol=1e-6)
+        np.testing.assert_allclose(native.cv_best_score, rmse, rtol=1e-6)
+        for index, (_, validation) in enumerate(folds):
+            row, = native.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            np.testing.assert_array_equal(row["sample_indices"], validation)
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[validation], rtol=1e-6, atol=1e-8)
+        archive = native.export(tmp_path / "pls.n4a")
+
+    x_test = (x_fit[:6] + 0.1).astype(np.float32).astype(float)
+    expected_final = PLSRegression(n_components=3).fit(x_fit, y_fit).predict(x_test).ravel()
+    prediction = nirs4all.predict(archive, x_test)
+    np.testing.assert_allclose(np.ravel(prediction.y_pred), expected_final, rtol=1e-6, atol=1e-8)
 
 
-@pytest.mark.parametrize("engine", [None, "legacy"])
 @pytest.mark.parametrize(
     "steps",
     [
@@ -66,9 +90,18 @@ def test_native_regressor_matches_sklearn(data, engine):
     ],
     ids=["transformer", "selector", "exclude", "tag", "splitter", "augmenter", "augmenter-axis"],
 )
-def test_roles_run_in_pipelines(data, engine, steps):
-    result = run([*steps, {"model": roles.CPPLS(n_components=3)}], data, engine)
-    assert np.isfinite(result.cv_best_score)
+def test_roles_run_in_pipelines(data, steps):
+    with run([*steps, {"model": roles.CPPLS(n_components=3)}], data) as result:
+        assert np.isfinite(result.cv_best_score)
+        rows = [result.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True) for index in range(3)]
+        assert all(len(fold) == 1 for fold in rows)
+        ids = np.concatenate([fold[0]["sample_indices"] for fold in rows])
+        assert len(set(ids)) == len(ids)
+        assert set(ids) <= set(range(len(data[0])))
+        for (row,) in rows:
+            assert row["model_name"] == "CPPLS"
+            assert np.asarray(row["y_pred"]).size == len(row["sample_indices"]) > 0
+            assert np.isfinite(row["y_pred"]).all()
 
 
 def test_sample_filter_adapter(data):
@@ -113,45 +146,61 @@ def test_augmenter_seed_priority(data):
     np.testing.assert_array_equal(second, roles.GaussianNoise(sigma=0.1, seed=1).augment(X))
 
 
-@pytest.mark.parametrize("engine", [None, "legacy"])
 @pytest.mark.parametrize(("step_seed", "expected"), [(123, [7, 124, 125]), (None, [7, 0, 0])], ids=["step-seed", "no-step-seed"])
-def test_sample_augmentation_keeps_explicit_role_seeds(data, engine, step_seed, expected, monkeypatch):
-    """F09: an explicit role seed wins; the step random_state derives seeds for unseeded roles only."""
+def test_sample_augmentation_keeps_explicit_role_seeds(data, step_seed, expected, monkeypatch):
+    """F09: an explicit role seed wins; the step derives only unseeded roles."""
     from nirs4all.controllers.data.sample_augmentation import SampleAugmentationController
-    from nirs4all.pipeline.trace.recorder import TraceRecorder
+    from nirs4all.pipeline.dagml import methods_operands
 
-    resolved: list[list[int | None]] = []
-    recorded: list[list[dict]] = []
+    recorded = []
+    draws = []
     record_seeds = SampleAugmentationController._record_seeds
-    add_step_metadata = TraceRecorder.add_step_metadata
+    augment_rows = methods_operands.augment_rows
 
-    def spy_resolved(transformers, runtime_context):
-        resolved.append([transformer.base_seed for transformer in transformers])
+    def observe_resolved(transformers, runtime_context):
+        recorded.append([(type(transformer.role).__name__, transformer.base_seed) for transformer in transformers])
         record_seeds(transformers, runtime_context)
 
-    def spy_recorded(self, key, value):
-        if key == "augmentation_seeds":
-            recorded.append(value)
-        add_step_metadata(self, key, value)
+    def verify_draw(role, values, wavelengths):
+        result = augment_rows(role, values, wavelengths)
+        assert wavelengths is None
+        # The independent Methods binding receives the same inputs and actual
+        # resolved seed through its direct role API, without SDK augmentation.
+        np.testing.assert_array_equal(result, role.augment(values))
+        key = (type(role).__name__, role.get_params()["seed"], values.shape, values.tobytes())
+        draws.append((key, result.copy()))
+        return result
 
-    monkeypatch.setattr(SampleAugmentationController, "_record_seeds", staticmethod(spy_resolved))
-    monkeypatch.setattr(TraceRecorder, "add_step_metadata", spy_recorded)
+    monkeypatch.setattr(SampleAugmentationController, "_record_seeds", staticmethod(observe_resolved))
+    monkeypatch.setattr(methods_operands, "augment_rows", verify_draw)
     config = {
         "transformers": [roles.GaussianNoise(sigma=0.01, seed=7), roles.GaussianNoise(sigma=0.01), roles.MultiplicativeNoise(sigma_gain=0.01)],
         "count": 2,
-        "selection": "all",  # deterministic transformer assignment: only the seeds vary
+        "selection": "all",
     }
     if step_seed is not None:
         config["random_state"] = step_seed
     pipeline = [{"sample_augmentation": config}, KFold(3), {"model": roles.CPPLS(n_components=3)}]
 
-    scores = [run(pipeline, data, engine).cv_best_score for _ in range(2)]
-    assert scores[0] == scores[1]  # repeated runs reproduce the same augmented rows
-    assert resolved
-    assert all(seeds == expected for seeds in resolved)
-    if engine == "legacy":  # the executor traces training steps; the seeds are part of it
-        assert recorded
-        assert all(entry == [{"operator": type(role).__name__, "seed": seed} for role, seed in zip(config["transformers"], expected, strict=True)] for entry in recorded)
+    with run(pipeline, data) as first:
+        score = first.cv_best_score
+    first_draws = draws.copy()
+    draws.clear()
+    with run(pipeline, data) as second:
+        assert second.cv_best_score == score
+    assert recorded
+    assert all(entries == list(zip(("GaussianNoise", "GaussianNoise", "MultiplicativeNoise"), expected, strict=True)) for entries in recorded)
+    assert first_draws
+    # Different fold workers can deliver the same draws in a different
+    # order. Compare the actual input/seed pairs and all output rows.
+    def by_input(draw):
+        return draw[0]
+
+    for (first_key, first_values), (second_key, second_values) in zip(
+        sorted(first_draws, key=by_input), sorted(draws, key=by_input), strict=True,
+    ):
+        assert first_key == second_key
+        np.testing.assert_array_equal(first_values, second_values)
 
 
 def test_role_token_round_trips_through_serialization():
@@ -164,8 +213,7 @@ def test_role_token_round_trips_through_serialization():
     assert isinstance(deserialize_component("n4m:preprocessing.scatter.snv"), roles.SNV)
 
 
-@pytest.mark.parametrize("engine", [None, "legacy"])
-def test_json_recipe_of_role_tokens_runs(data, engine, tmp_path):
+def test_json_recipe_of_role_tokens_runs(data, tmp_path):
     import json
 
     recipe = {
@@ -184,7 +232,13 @@ def test_json_recipe_of_role_tokens_runs(data, engine, tmp_path):
         KFold(3),
         {"model": roles.CPPLS(n_components=3)},
     ]
-    np.testing.assert_allclose(run(str(path), data, engine).cv_best_score, run(direct, data, engine).cv_best_score, rtol=1e-12)
+    with run(str(path), data) as token_run, run(direct, data) as instance_run:
+        np.testing.assert_allclose(token_run.cv_best_score, instance_run.cv_best_score, rtol=1e-12)
+        for index in range(3):
+            token_row, = token_run.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            instance_row, = instance_run.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            np.testing.assert_array_equal(token_row["sample_indices"], instance_row["sample_indices"])
+            np.testing.assert_array_equal(token_row["y_pred"], instance_row["y_pred"])
 
 
 @pytest.mark.parametrize("make", [
@@ -200,8 +254,7 @@ def test_filters_resolve_from_every_representation(make):
     assert resolve_sample_filter("sklearn.preprocessing.StandardScaler") is None
 
 
-@pytest.mark.parametrize("engine", [None, "legacy"])
-def test_default_filter_runs_in_by_filter_branch(data, engine, monkeypatch):
+def test_default_filter_runs_in_by_filter_branch(data, monkeypatch):
     # Default parameters make the filter serialize to "n4m:filters.high_leverage".
     pipeline = [
         {"branch": {"by_filter": roles.HighLeverageFilter(), "steps": [roles.SNV()]}},
@@ -209,18 +262,20 @@ def test_default_filter_runs_in_by_filter_branch(data, engine, monkeypatch):
         KFold(3),
         {"model": PLSRegression(n_components=2)},
     ]
-    if engine is None:
-        def forbidden(*args, **kwargs):
-            pytest.fail("Methods role was fitted in Python")
+    def forbidden(*args, **kwargs):
+        pytest.fail("Methods role was fitted in Python")
 
-        monkeypatch.setattr(roles.SNV, "fit", forbidden)
-        monkeypatch.setattr(roles.HighLeverageFilter, "fit", forbidden)
-    result = run(pipeline, data, engine)
-    assert np.isfinite(result.cv_best_score)
-    if engine is None:
+    monkeypatch.setattr(roles.SNV, "fit", forbidden)
+    monkeypatch.setattr(roles.HighLeverageFilter, "fit", forbidden)
+    with run(pipeline, data) as result, run([roles.SNV(), KFold(3), {"model": PLSRegression(n_components=2)}], data) as shared:
+        assert np.isfinite(result.cv_best_score)
         assert result.execution_lane == "mixed"
-        shared = run([roles.SNV(), KFold(3), {"model": PLSRegression(n_components=2)}], data, engine)
         assert result.cv_best_score == shared.cv_best_score
+        for index in range(3):
+            row, = result.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            reference, = shared.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            np.testing.assert_array_equal(row["sample_indices"], reference["sample_indices"])
+            np.testing.assert_array_equal(row["y_pred"], reference["y_pred"])
 
 
 def test_dagml_branch_filter_resolves_default_role_token():
