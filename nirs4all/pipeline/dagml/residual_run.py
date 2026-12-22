@@ -76,8 +76,11 @@ def run_residual_model(
     config_name: str, random_state: int | None, refit: bool,
 ) -> RunResult:
     """Execute the native residual graph; host nodes only fit base/learner estimators."""
-    if task_type != "regression":
-        raise DagMlUnsupported("ResidualModel requires a regression target")
+    if task_type != "regression" or spectro.is_classification:
+        raise DagMlUnsupported(
+            "ResidualModel requires a regression target. This dataset has class labels; "
+            "if its integers are measurements, declare task_type='regression'"
+        )
     # The legacy Python controller treats True and None as requests for the
     # automatic gate. Lower those Python aliases to DAG-ML's explicit policy.
     gate_policy = "auto" if operator.gate is True or operator.gate is None else operator.gate
