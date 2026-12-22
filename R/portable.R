@@ -123,13 +123,23 @@ nirs4all_portable_branch_plan <- function(branch_value) {
   list(type = "FeatureConcat", params = list(branches = branches))
 }
 
+# R holds a recipe integer as a double, which rounds above 2^53.
+.nirs4all_portable_rounded <- function()
+  stop("the recipe contains an integer of 2^53 or more, which R rounds", call. = FALSE)
+
 nirs4all_portable_parse_text <- function(value, extension = "", lists = FALSE) {
-  if (identical(extension, "json"))
-    return(jsonlite::fromJSON(value, simplifyVector = FALSE))
+  read_json <- function() jsonlite::fromJSON(value, simplifyVector = FALSE)
+  # The second reading keeps such an integer as text, and only that.
+  exact <- function(parsed) {
+    if (!identical(parsed, jsonlite::fromJSON(value, simplifyVector = FALSE, bigint_as_char = TRUE)))
+      .nirs4all_portable_rounded()
+    parsed
+  }
+  if (identical(extension, "json")) return(exact(read_json()))
   if (extension %in% c("yaml", "yml"))
     return(nirs4all_portable_parse_yaml(value, lists))
-  parsed <- tryCatch(jsonlite::fromJSON(value, simplifyVector = FALSE), error = identity)
-  if (!inherits(parsed, "error")) return(parsed)
+  parsed <- tryCatch(read_json(), error = identity)
+  if (!inherits(parsed, "error")) return(exact(parsed))
   nirs4all_portable_parse_yaml(value, lists)
 }
 
@@ -143,7 +153,17 @@ nirs4all_portable_yaml_int <- function(x) {
   number <- suppressWarnings(as.numeric(x))
   if (length(number) != 1L || is.na(number))
     stop("not a plain decimal integer", call. = FALSE)
-  if (abs(number) <= .Machine$integer.max) as.integer(number) else number
+  if (abs(number) <= .Machine$integer.max) return(as.integer(number))
+  # yaml replaces a handler error by its own conversion, so the caller refuses.
+  if (abs(number) >= 2^53) structure(number, class = "nirs4all_rounded") else number
+}
+.nirs4all_yaml_load <- function(value, ...) {
+  parsed <- yaml::yaml.load(value, eval.expr = FALSE,
+                            handlers = list(int = nirs4all_portable_yaml_int, ...))
+  rounded <- function(x) if (is.list(x)) any(vapply(x, rounded, logical(1))) else
+    inherits(x, "nirs4all_rounded")
+  if (rounded(parsed)) .nirs4all_portable_rounded()
+  parsed
 }
 
 # `lists = TRUE` keeps every YAML sequence a list, and an explicit empty mapping
@@ -151,13 +171,10 @@ nirs4all_portable_yaml_int <- function(x) {
 # arrays and `{}` versus `[]` included) reaches the owner unchanged.
 nirs4all_portable_parse_yaml <- function(value, lists = FALSE) {
   if (isTRUE(lists))
-    return(yaml::yaml.load(value, eval.expr = FALSE, handlers = list(
-      int = nirs4all_portable_yaml_int,
-      seq = function(items) items,
+    return(.nirs4all_yaml_load(value, seq = function(items) items,
       map = function(items) if (length(items)) items else
-        structure(list(), names = character()))))
-  parsed <- yaml::yaml.load(value, eval.expr = FALSE,
-                            handlers = list(int = nirs4all_portable_yaml_int))
+        structure(list(), names = character())))
+  parsed <- .nirs4all_yaml_load(value)
   # yaml normally collapses a one-element numeric sequence to a scalar. Keep
   # only augmentation `values` as a list so a scalar cannot impersonate the
   # required positional array; leave all historical recipe nodes unchanged.
@@ -167,9 +184,7 @@ nirs4all_portable_parse_yaml <- function(value, lists = FALSE) {
   if (!is.list(nodes) || !any(vapply(nodes, function(node)
       is.list(node) && "train_augmentation" %in% names(node), logical(1))))
     return(parsed)
-  shaped <- yaml::yaml.load(value, eval.expr = FALSE,
-                            handlers = list(int = nirs4all_portable_yaml_int,
-                                            seq = function(items) items))
+  shaped <- .nirs4all_yaml_load(value, seq = function(items) items)
   shaped_nodes <- if (nirs4all_portable_named(shaped))
     nirs4all_portable_or(shaped$pipeline, shaped$steps) else shaped
   for (index in seq_along(nodes)) {
@@ -916,6 +931,8 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
   if (length(unknown) || anyDuplicated(names(dataset)))
     stop("unsupported dense dataset field: ",
          c(unknown, names(dataset)[anyDuplicated(names(dataset))])[1L], call. = FALSE)
+  numeric <- setdiff(names(dataset), "sample_ids")
+  dataset[numeric] <- .nirs4all_numbers(unclass(dataset)[numeric], "dataset")
   X <- nirs4all_matrix(nirs4all_portable_dense_matrix(dataset[["X"]],
     nirs4all_portable_or(dataset[["rows"]], dataset[["n_samples"]]),
     nirs4all_portable_or(dataset[["cols"]], dataset[["n_features"]])))

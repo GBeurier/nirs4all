@@ -214,7 +214,9 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
   .nirs4all_role_require(is.logical(allow_fit) && length(allow_fit) == 1L && !is.na(allow_fit),
     "allow_fit must be TRUE or FALSE")
   target_names <- .nirs4all_role_ids(target_names, "Target names")
-  sources <- .nirs4all_role_map(sources, "Sources", TRUE)
+  sources <- .nirs4all_numbers(.nirs4all_role_map(sources, "Sources", TRUE), "sources")
+  targets <- .nirs4all_numbers(targets, "targets")
+  fit_inputs <- .nirs4all_numbers(fit_inputs, "fit_inputs")
   leased <- any(vapply(sources, function(source) "x_lease" %in% names(source), logical(1)))
   .nirs4all_role_require(!leased || (length(sources) == 1L && !allow_fit &&
     is.null(targets) && is.null(classification) && !length(fit_inputs)),

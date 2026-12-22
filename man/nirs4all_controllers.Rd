@@ -42,7 +42,7 @@ controllers that set them.}
 \item{algo}{n4m PLS solver name.}
 \item{center_x,scale_x,center_y,scale_y}{Native n4m centering and scaling flags.}
 \item{num.trees}{Positive forest size.}
-\item{seed}{Non-negative ranger seed.}
+\item{seed}{Positive ranger seed. Seed 0 is refused: ranger treats it as no seed and results would change between runs.}
 \item{...}{Additional ranger arguments, excluding reserved fit arguments.}
 \item{lambda}{Positive glmnet regularization strength.}
 \item{alpha}{Elastic-net mixing value from zero (ridge) to one (lasso).}

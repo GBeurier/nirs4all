@@ -101,7 +101,8 @@ nirs4all_lm <- function() {
 
 #' Optional ranger random-forest controller
 #' @param num.trees Number of trees.
-#' @param seed Explicit random seed (the global R RNG state is not used).
+#' @param seed Explicit positive random seed (the global R RNG state is not
+#'   used). Seed 0 is refused: ranger treats it as no seed.
 #' @param ... Additional `ranger::ranger()` parameters. Avoid parameters that
 #'   override `formula`, `data`, `num.trees`, or `seed`.
 #' @export
@@ -112,12 +113,15 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
       num.trees < 1L || num.trees > .Machine$integer.max ||
       num.trees != floor(num.trees))
     stop("num.trees must be a positive integer", call. = FALSE)
+  # ranger reads seed 0 as "no seed" and then draws one from the system.
   if (length(seed) != 1L || !is.numeric(seed) || !is.finite(seed) ||
-      seed < 0L || seed > .Machine$integer.max || seed != floor(seed))
-    stop("seed must be a non-negative integer", call. = FALSE)
-  extra <- list(...)
-  if (any(names(extra) %in% c("formula", "data", "num.trees", "seed", "dependent.variable.name")))
-    stop("reserved ranger parameters cannot be overridden", call. = FALSE)
+      seed < 1L || seed > .Machine$integer.max || seed != floor(seed))
+    stop("seed must be a positive integer (ranger ignores seed 0)", call. = FALSE)
+  extra <- .nirs4all_numbers(list(...), "ranger parameter")
+  if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) ||
+      any(names(extra) %in% c("formula", "data", "num.trees", "seed", "dependent.variable.name"))))
+    stop("ranger extra parameters must be named and cannot override reserved fields",
+         call. = FALSE)
   controller <- nirs4all_controller(
     fit = function(X, y) {
       frame <- as.data.frame(X)
@@ -142,7 +146,7 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
 #' probabilities retain those levels as column names. The explicit seed makes
 #' refits independent of the caller's global R RNG state.
 #' @param num.trees Number of trees.
-#' @param seed Explicit non-negative random seed.
+#' @param seed Explicit positive random seed; ranger treats 0 as no seed.
 #' @param ... Additional `ranger::ranger()` parameters; model identity and
 #'   probability mode cannot be overridden.
 #' @export
@@ -153,13 +157,14 @@ nirs4all_ranger_classifier <- function(num.trees = 500L, seed = 1L, ...) {
       num.trees < 1L || num.trees > .Machine$integer.max ||
       num.trees != floor(num.trees))
     stop("num.trees must be a positive integer", call. = FALSE)
+  # ranger reads seed 0 as "no seed" and then draws one from the system.
   if (length(seed) != 1L || !is.numeric(seed) || !is.finite(seed) ||
-      seed < 0L || seed > .Machine$integer.max || seed != floor(seed))
-    stop("seed must be a non-negative integer", call. = FALSE)
-  extra <- list(...)
-  if (anyNA(names(extra)) || any(!nzchar(names(extra))) ||
+      seed < 1L || seed > .Machine$integer.max || seed != floor(seed))
+    stop("seed must be a positive integer (ranger ignores seed 0)", call. = FALSE)
+  extra <- .nirs4all_numbers(list(...), "ranger parameter")
+  if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) ||
       any(names(extra) %in% c("formula", "data", "num.trees", "seed",
-                              "dependent.variable.name", "probability")))
+                              "dependent.variable.name", "probability"))))
     stop("ranger extra parameters must be named and cannot override reserved fields",
          call. = FALSE)
   probabilities <- function(state, X) {
@@ -205,6 +210,8 @@ nirs4all_ranger_classifier <- function(num.trees = 500L, seed = 1L, ...) {
 nirs4all_glmnet <- function(lambda, alpha = 1, standardize = TRUE) {
   if (!requireNamespace("glmnet", quietly = TRUE))
     stop("Install the optional 'glmnet' package first", call. = FALSE)
+  lambda <- .nirs4all_numbers(lambda, "lambda")
+  alpha <- .nirs4all_numbers(alpha, "alpha")
   if (!is.numeric(lambda) || length(lambda) != 1L ||
       !is.finite(lambda) || lambda <= 0)
     stop("lambda must be a strictly positive finite number", call. = FALSE)

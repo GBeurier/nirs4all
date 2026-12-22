@@ -57,6 +57,7 @@ nirs4all_fit_role_recipe <- function(recipe, X, y, sample_ids = NULL, row_inputs
   ids <- nirs4all_role_sample_ids(sample_ids, X)
   aligned <- nirs4all_role_row_inputs(row_inputs, ids)
   X <- nirs4all_matrix(X, allow_missing = TRUE)
+  y <- .nirs4all_numbers(y, "y")
   n <- nrow(X)
   .nirs4all_check_row_names(X, ids, "X")
   .nirs4all_check_row_names(y, ids, "y")
@@ -120,7 +121,7 @@ nirs4all_role_row_inputs <- function(row_inputs, sample_ids) {
       anyNA(ids) || any(unname(ids) != sample_ids))
     stop(paste0("external_parameter is not aligned to the rows: its sample_ids must be the ",
                 "sample IDs of the rows, in the same order"), call. = FALSE)
-  values <- input$values
+  values <- .nirs4all_numbers(input$values, "external_parameter")
   if (!is.numeric(values) || !is.null(dim(values)) || length(values) != length(sample_ids))
     stop("external_parameter needs one number per sample ID", call. = FALSE)
   list(external_parameter = as.double(values))

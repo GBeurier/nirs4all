@@ -61,6 +61,7 @@ nirs4all_run_procedure_charts <- function(X, sample_ids, operation = NULL, axis 
     methods_library = Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")),
     methods_library_sha256 = Sys.getenv("N4M_EXPECTED_LIBRARY_SHA256"),
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
+  X <- .nirs4all_numbers(X, "X")
   if (!is.matrix(X) || !is.numeric(X) || nrow(X) != length(sample_ids))
     stop("Expected a numeric matrix and one sample ID per row")
   sample_ids <- .nirs4all_id_strings(sample_ids, nrow(X))

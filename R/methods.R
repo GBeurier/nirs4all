@@ -40,6 +40,7 @@ nirs4all_n4m_method <- function(method, n_components = 2L, params = list()) {
       !is.finite(n_components) || n_components < 1L ||
       n_components > .Machine$integer.max || n_components != floor(n_components))
     stop("n_components must be a positive integer", call. = FALSE)
+  params <- .nirs4all_numbers(params, "params")
   .nirs4all_refuse_obsolete_model_params(method, params)
   if (!is.list(params) || (length(params) &&
       (is.null(names(params)) || anyNA(names(params)) ||
@@ -242,6 +243,7 @@ nirs4all_sparse_pls_da <- function(n_components = 2L,
       !is.finite(n_components) || n_components < 1L ||
       n_components > .Machine$integer.max || n_components != floor(n_components))
     stop("n_components must be a positive integer", call. = FALSE)
+  sparsity_lambda <- .nirs4all_numbers(sparsity_lambda, "sparsity_lambda")
   if (!is.numeric(sparsity_lambda) || length(sparsity_lambda) != 1L ||
       !is.finite(sparsity_lambda) || sparsity_lambda < 0)
     stop("sparsity_lambda must be a finite non-negative number", call. = FALSE)

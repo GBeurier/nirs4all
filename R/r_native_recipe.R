@@ -46,7 +46,7 @@ nirs4all_r_recipe_learner <- function(class_name, params) {
       num.trees = nirs4all_portable_number(params$num_trees, 500L,
         "num_trees", integer = TRUE, minimum = 1L),
       seed = nirs4all_portable_number(params$seed, 1L,
-        "seed", integer = TRUE, minimum = 0L)), extra)))
+        "seed", integer = TRUE, minimum = 1L)), extra)))
   }
   if (identical(class_name, .nirs4all_r_model_aliases[["glmnet"]])) {
     params <- nirs4all_portable_allowed_params(params,

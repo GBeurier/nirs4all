@@ -19,6 +19,16 @@
   views are kept as text instead of being rounded.
 - Vector arguments of `nirs4all_ranger()` and `nirs4all_ranger_classifier()`,
   such as `split.select.weights`, work in DAG campaigns.
+- `integer64` values (targets, features, weights, external parameters, IDs)
+  are read exactly, with or without the `bit64` package. They used to become
+  numbers near zero without a message: always for features, and for targets
+  and weights when `bit64` was not loaded. As a number, an `integer64` of 2^53
+  or more is refused. Refit affected models.
+- `nirs4all_load_pipeline()` refuses a JSON or YAML recipe with an integer of
+  2^53 or more. It used to round it, so a seed could change without a message.
+- `nirs4all_ranger()`, `nirs4all_ranger_classifier()` and their recipes refuse
+  `seed = 0`, which ranger treats as no seed: two fits gave different models.
+  Unnamed extra arguments are refused too.
 - The native CLI now targets Core 0.11. Use `append_prediction` and
   `read_prediction` for standalone regression predictions, including
   host-declared split-conformal intervals. Native workflow and archive

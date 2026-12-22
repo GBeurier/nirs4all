@@ -21,6 +21,7 @@ nirs4all_run <- function(X, y, components = c(1L, 2L, 3L),
                          workdir = tempfile("nirs4all-workflow-"),
                          root_seed = 1L) {
   X <- nirs4all_matrix(X)
+  y <- .nirs4all_numbers(y, "y")
   if (!is.numeric(y) || is.matrix(y) || length(y) != nrow(X) ||
       anyNA(y) || any(!is.finite(y)))
     stop("y must be one finite numeric target per X row", call. = FALSE)

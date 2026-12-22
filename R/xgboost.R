@@ -14,6 +14,7 @@
 #' @export
 nirs4all_xgboost <- function(nrounds = 100L, max_depth = 6L, eta = 0.3,
                             seed = 1L, nthread = 1L) {
+  eta <- .nirs4all_numbers(eta, "eta")
   nirs4all_xgboost_check(nrounds, max_depth, eta, seed, nthread)
   params <- list(objective = "reg:squarederror", max_depth = as.integer(max_depth),
                  eta = eta, seed = as.integer(seed), nthread = as.integer(nthread))
@@ -38,6 +39,7 @@ nirs4all_xgboost <- function(nrounds = 100L, max_depth = 6L, eta = 0.3,
 #' @export
 nirs4all_xgboost_classifier <- function(nrounds = 100L, max_depth = 6L,
                                        eta = 0.3, seed = 1L, nthread = 1L) {
+  eta <- .nirs4all_numbers(eta, "eta")
   nirs4all_xgboost_check(nrounds, max_depth, eta, seed, nthread)
   probabilities <- function(state, X) {
     values <- nirs4all_xgboost_predict(state, X, nthread)

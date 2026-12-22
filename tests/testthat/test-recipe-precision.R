@@ -34,3 +34,18 @@ test_that("R-native recipes keep glmnet penalties and refit identically", {
     expect_equal(as.vector(nirs4all_predict(nirs4all_fit(read, X, y), X)), expected, tolerance = 1e-12)
   }
 })
+
+test_that("a recipe integer that R rounds is refused, a smaller one is exact", {
+  json <- function(seed) sprintf('{"pipeline":[{"class":"n4m.SNV"},{"model":{"class":"n4m.PLS","params":{"seed":%s}}}]}', seed)
+  yaml <- function(seed, form = "%s") sprintf(paste0("pipeline:\n- class: n4m.SNV\n- model:\n    class: n4m.PLS\n",
+                                                     "    params:\n      seed: ", form, "\n"), seed)
+  for (text in c(json("9007199254740993"), yaml("9007199254740993"), yaml("9007199254740993", "[1, %s]"),
+                 yaml("-9007199254740993")))
+    expect_error(nirs4all_load_pipeline(text), "integer of 2^53 or more", fixed = TRUE)
+  for (text in c(json("9007199254740991"), yaml("9007199254740991")))
+    expect_identical(sprintf("%.0f", nirs4all_load_pipeline(text)$pipeline[[2L]]$model$params$seed),
+                     "9007199254740991")
+  # A real number of that size is not an integer that lost its last digits.
+  for (text in c(json("1e300"), yaml("1.0e+300")))
+    expect_identical(nirs4all_load_pipeline(text)$pipeline[[2L]]$model$params$seed, 1e300)
+})

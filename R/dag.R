@@ -129,6 +129,7 @@ nirs4all_dag_cv_refit_predict <- function(
     X <- X$X
   }
   X <- nirs4all_matrix(X)
+  y <- .nirs4all_numbers(y, "y")
   y_names <- names(y)
   class_levels <- NULL
   if (classification) {

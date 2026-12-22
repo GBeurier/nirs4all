@@ -65,6 +65,7 @@ nirs4all_native_splitter <- function(kind, ...) {
       !(splitter$kind %in% names(.nirs4all_native_splitter_methods)))
     stop("splitter must be a native splitter specification", call. = FALSE)
   X <- nirs4all_matrix(X)
+  y <- .nirs4all_numbers(y, "y")
   sample_ids <- .nirs4all_native_ids(X, sample_ids)
   kind <- splitter$kind
   needs_y <- kind %in% .nirs4all_native_y_kinds

@@ -56,6 +56,7 @@ nirs4all_torch_module <- function(builder, name = "custom", epochs = 100L,
 nirs4all_torch_cpu_regressor <- function(builder, name, epochs,
                                          learning_rate, seed, spec,
                                          model_spec = NULL) {
+  spec$learning_rate <- learning_rate <- .nirs4all_numbers(learning_rate, "learning_rate")
   nirs4all_torch_check_training(epochs, learning_rate, seed)
   spec$epochs <- as.integer(epochs)
   spec$seed <- as.integer(seed)
@@ -180,6 +181,7 @@ nirs4all_torch_module_classifier <- function(builder, name = "custom",
 nirs4all_torch_cpu_classifier <- function(builder, name, epochs,
                                          learning_rate, seed, spec,
                                          model_spec = NULL) {
+  spec$learning_rate <- learning_rate <- .nirs4all_numbers(learning_rate, "learning_rate")
   nirs4all_torch_check_training(epochs, learning_rate, seed)
   spec$epochs <- as.integer(epochs)
   spec$seed <- as.integer(seed)

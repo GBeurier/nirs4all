@@ -21,6 +21,7 @@ nirs4all_calibrate <- function(model, data, coverages = c(0.9),
 }
 
 .nirs4all_uncertainty_rows <- function(X, ids = NULL, what = "X") {
+  X <- .nirs4all_numbers(X, what)
   .nirs4all_check_row_names(X, ids, what)
   if (is.list(X) && !is.data.frame(X) && all(lengths(X) == 1L)) X <- unlist(X)
   X <- as.matrix(X)
@@ -30,7 +31,7 @@ nirs4all_calibrate <- function(model, data, coverages = c(0.9),
 }
 
 .nirs4all_uncertainty_input <- function(X, sample_ids, source_id, cli) {
-  if (is.data.frame(X)) X <- as.matrix(X)
+  if (is.data.frame(X)) X <- as.matrix(.nirs4all_numbers(X, "X"))
   structured <- inherits(X, "nirs4all_dataset") || is.list(X) || is.character(X)
   if (structured) {
     if (!is.null(sample_ids)) stop("structured uncertainty uses Dataset sample IDs; omit sample_ids", call. = FALSE)

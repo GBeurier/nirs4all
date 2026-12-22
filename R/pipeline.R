@@ -30,6 +30,7 @@ nirs4all_local_snv <- function(window = 11L, pad_mode = "reflect",
   if (!is.character(pad_mode) || length(pad_mode) != 1L || is.na(pad_mode) ||
       !(pad_mode %in% c("reflect", "edge", "constant")))
     stop("unsupported local SNV pad_mode", call. = FALSE)
+  constant_value <- .nirs4all_numbers(constant_value, "constant_value")
   if (!is.numeric(constant_value) || length(constant_value) != 1L ||
       !is.finite(constant_value))
     stop("constant_value must be finite", call. = FALSE)
@@ -48,6 +49,7 @@ nirs4all_robust_snv <- function(with_center = TRUE, with_scale = TRUE,
   if (!is.logical(with_center) || length(with_center) != 1L || is.na(with_center) ||
       !is.logical(with_scale) || length(with_scale) != 1L || is.na(with_scale))
     stop("with_center and with_scale must be single logical values", call. = FALSE)
+  k <- .nirs4all_numbers(k, "k")
   if (!is.numeric(k) || length(k) != 1L || !is.finite(k) || k <= 0)
     stop("k must be positive and finite", call. = FALSE)
   structure(list(kind = "robust_snv", with_center = with_center,
@@ -161,7 +163,7 @@ nirs4all_n4m_selector <- function(method, n_components = NULL, params = list()) 
       stop("Specify n_components only once", call. = FALSE)
     params$n_components <- n_components
   }
-  params <- .nirs4all_method_params(manifest, params)
+  params <- .nirs4all_method_params(manifest, .nirs4all_numbers(params, "params"))
   structure(list(kind = "n4m_selector", method = method, params = params),
             class = "nirs4all_step")
 }
@@ -184,6 +186,8 @@ nirs4all_savgol <- function(window_length, polyorder = 2L, deriv = 0L,
     stop("polyorder must be an integer below window_length", call. = FALSE)
   if (!integer_scalar(deriv) || deriv < 0L || deriv > polyorder)
     stop("deriv must be an integer between zero and polyorder", call. = FALSE)
+  delta <- .nirs4all_numbers(delta, "delta")
+  cval <- .nirs4all_numbers(cval, "cval")
   if (length(delta) != 1L || !is.numeric(delta) || !is.finite(delta) || delta <= 0)
     stop("delta must be positive and finite", call. = FALSE)
   if (length(mode) != 1L || is.na(mode) ||
@@ -245,6 +249,7 @@ nirs4all_pipeline <- function(steps = list(), learner = nirs4all_pls(),
 
 nirs4all_matrix <- function(X, n_features = NULL, allow_missing = FALSE,
                             allow_infinite = FALSE) {
+  X <- .nirs4all_numbers(X, "X")
   if (!is.matrix(X) || !is.numeric(X) || length(dim(X)) != 2L ||
       nrow(X) < 1L || ncol(X) < 1L || (!allow_infinite && any(is.infinite(X))) ||
       (!allow_missing && anyNA(X))) {
@@ -437,6 +442,7 @@ nirs4all_fit <- function(pipeline, X, y = NULL,
   X <- if (identical(preprocessing, "legacy")) {
     nirs4all_controller_matrix(X, pipeline)
   } else nirs4all_matrix(X)
+  y <- .nirs4all_numbers(y, "y")
   task <- pipeline$learner$task
   if (is.null(task)) task <- "regression"
   response_matrix <- is.matrix(y) && isTRUE(pipeline$learner$multi_output)

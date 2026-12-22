@@ -25,6 +25,7 @@ nirs4all_native_augmentation <- function(kind, params = numeric(), seed = 0) {
   if (!is.character(kind) || length(kind) != 1L || is.na(kind) ||
       !(kind %in% names(.nirs4all_native_augmentation_counts)))
     stop("unsupported native X-only augmentation kind", call. = FALSE)
+  params <- .nirs4all_numbers(params, "params")
   if (!is.numeric(params) ||
       length(params) != .nirs4all_native_augmentation_counts[[kind]] ||
       anyNA(params) || any(!is.finite(params)))

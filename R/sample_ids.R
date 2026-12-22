@@ -3,9 +3,47 @@
 # 100000 into "1e+05" and rounds integers above 2^53. These helpers convert
 # exactly or refuse; they never reorder, invent or deduplicate an identity.
 
+# An integer64 vector stores its 64 bits in a double. Without bit64 loaded, and
+# in storage.mode<- and unlist() even with it, base R reads 5 as 2.5e-323.
+# These two functions read the bits themselves, so bit64 is never needed.
+.nirs4all_integer64_value <- function(value) {
+  words <- readBin(writeBin(as.vector(unclass(value)), raw(), endian = "little"),
+                   "integer", n = 2L * length(value), size = 4L, endian = "little")
+  words[is.na(words)] <- -2^31
+  low <- words[c(TRUE, FALSE)]
+  high <- words[c(FALSE, TRUE)]
+  missing <- high == -2^31 & low == 0
+  number <- high * 2^32 + ifelse(low < 0, low + 2^32, low)
+  number[missing] <- NA_real_
+  number
+}
+
+# Numbers given by the user, with every integer64 turned into the equal double:
+# a vector, a matrix, a data frame or nested lists. Other values are unchanged.
+.nirs4all_numbers <- function(value, what) {
+  exact <- function(x) {
+    number <- .nirs4all_integer64_value(x)
+    if (any(abs(number) >= 2^53, na.rm = TRUE))
+      stop(what, " contains an integer64 of 2^53 or more, which R doubles round", call. = FALSE)
+    attributes(number) <- attributes(unclass(x))
+    number
+  }
+  if (inherits(value, "integer64")) return(exact(value))
+  if (is.list(value)) rapply(value, exact, classes = "integer64", how = "replace") else value
+}
+
 .nirs4all_id_strings <- function(ids, n, label = "sample_ids") {
   refuse <- function(why) stop(paste(label, why), call. = FALSE)
+  integer64 <- function(x) {
+    number <- .nirs4all_integer64_value(x)
+    if (anyNA(number)) refuse("must not be missing or empty")
+    if (all(abs(number) < 2^53)) return(sprintf("%.0f", number))
+    if (!requireNamespace("bit64", quietly = TRUE))
+      refuse("of 2^53 or more in class integer64 need the 'bit64' package, or strings")
+    bit64::as.character.integer64(x)
+  }
   if (is.list(ids)) {
+    ids <- rapply(ids, integer64, classes = "integer64", how = "replace")
     scalar <- vapply(ids, function(id) is.atomic(id) && length(id) == 1L, logical(1))
     text <- vapply(ids, is.character, logical(1))
     if (!all(scalar) || (any(text) && !all(text)))
@@ -13,9 +51,7 @@
     ids <- unlist(ids, use.names = FALSE)
   }
   if (inherits(ids, "integer64")) {
-    if (!isNamespaceLoaded("bit64"))
-      refuse("of class integer64 need the 'bit64' package loaded, or strings")
-    ids <- as.character(ids)
+    ids <- integer64(ids)
   } else if (is.factor(ids) || is.integer(ids)) {
     ids <- as.character(ids)
   } else if (is.double(ids) && is.null(attr(ids, "class"))) {
