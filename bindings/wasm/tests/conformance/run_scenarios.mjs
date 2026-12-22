@@ -74,6 +74,7 @@ async function foldCv(plan) {
 
 async function observe(plan, recipe, work) {
   if (plan.route === 'fold-cv') return foldCv(plan);
+  if (plan.route === 'host') throw new Error('the JavaScript SDK has no public function for this recipe');
   const operands = plan.operands ? JSON.parse(read(plan.operands)) : undefined;
   const query = plan.query ? JSON.parse(read(plan.query)) : undefined;
   if (plan.route === 'portable') {

@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: host.residual.auto_gate
+title: "The automatic gate of a residual model uses out-of-fold corrections"
+families: [T09, T06]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/test_ported_a_residual_oof_oracle.py"
+  adaptation: "Twelve rows, three declared folds."
+route: host
+data: data/composition_12x3.json
+folds: data/composition.folds.json
+query: data/composition.query.json
+operations: [fit, export, predict]
+recipe:
+  pipeline:
+    - {class: sklearn.preprocessing.StandardScaler}
+    - residual:
+        base: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 1}}
+        learner: {class: sklearn.linear_model.Ridge, params: {alpha: 1.0}}
+        gate: auto
+# The learner has weight 0 in two folds, 0.618 in the third and 0.717 in the refit (see `gates` in the
+# anchor). nirs4all 1.10.0 passes.
+expect:
+  outcome: run
+  anchor: anchors/host.residual.auto_gate.json
+  host_run: {atol: 1.0e-5}
+  cross_host: {numeric_atol: 1.0e-5}
+hosts:
+  r:
+    pending: {refused: "the R SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+  octave:
+    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+  node:
+    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}

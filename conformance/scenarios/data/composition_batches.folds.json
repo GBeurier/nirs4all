@@ -1,0 +1,58 @@
+{
+ "id": "batches",
+ "sample_ids": [
+  "r0",
+  "r1",
+  "r2",
+  "r3",
+  "r4",
+  "r5",
+  "r6",
+  "r7",
+  "r8",
+  "r9",
+  "r10",
+  "r11"
+ ],
+ "partition_mode": "partition",
+ "folds": [
+  {
+   "fold_id": "fold0",
+   "train_sample_ids": [
+    "r0",
+    "r1",
+    "r2",
+    "r6",
+    "r7",
+    "r8"
+   ],
+   "validation_sample_ids": [
+    "r3",
+    "r4",
+    "r5",
+    "r9",
+    "r10",
+    "r11"
+   ]
+  },
+  {
+   "fold_id": "fold1",
+   "train_sample_ids": [
+    "r3",
+    "r4",
+    "r5",
+    "r9",
+    "r10",
+    "r11"
+   ],
+   "validation_sample_ids": [
+    "r0",
+    "r1",
+    "r2",
+    "r6",
+    "r7",
+    "r8"
+   ]
+  }
+ ]
+}

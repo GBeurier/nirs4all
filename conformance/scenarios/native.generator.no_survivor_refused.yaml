@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.generator.no_survivor_refused
+title: "Constraints that remove every generated pipeline are refused"
+families: [T03, T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/unit/pipeline/config/test_generator_phase4.py"
+route: native
+data: data/native_dense_14x3.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - _or_:
+        - {class: "n4m:preprocessing.scaling.standard_scale"}
+        - {class: "n4m:preprocessing.scatter.snv"}
+      pick: 2
+      _mutex_: [[{class: "n4m:preprocessing.scaling.standard_scale"}, {class: "n4m:preprocessing.scatter.snv"}]]
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+# Published packages: nirs4all 1.10.0 refuses ("selection policy has no candidates"); nirs4all-core 0.10.0
+# does not read this recipe.
+expect:
+  outcome: {refused: "the generators keep no survivor"}

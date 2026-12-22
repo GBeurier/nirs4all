@@ -486,6 +486,34 @@ def c_refit_value(o):
     o["replay"]["values"][0] += 1e-9
 
 
+def stored(o):
+    return json.loads((PACK / "scenarios/anchors" / f"{o['scenario']}.json").read_text())
+
+
+def c_other_replay(name):
+    def apply(o):
+        o["replay"]["values"] = list(stored(o)["other_replays"][name].values())
+    return apply
+
+
+def c_refit_on_all_rows(o):
+    o["replay"]["values"] = list(stored(o)["replay"].values())
+
+
+def c_refit_value_single(o):
+    o["replay"]["values"][0] += 1e-4
+
+
+def c_removed_pair_ranked(o):
+    ranked = selection(outcome(o["fit"]))["ranked_candidates"]
+    ranked.append({**ranked[-1], "candidate_id": "removed", "score": 15.773, "rank": len(ranked) + 1})
+
+
+def c_rows_without_source_dropped(o):
+    block = o["replay"]["target_results"][0]["replay"]["outputs"][0]["predictions"][0]
+    block["values"] = [[v] for v in stored(o)["other_replays"]["rows_without_the_source_dropped"]]
+
+
 def c_average_appears(o):
     anchor = json.loads((PACK / "scenarios/anchors" / f"{o['scenario']}.json").read_text())
     o["fit"]["average"] = {"sample_ids": list(anchor["average"]), "values": list(anchor["average"].values())}
@@ -588,6 +616,14 @@ CONTROLS = [
     ("repeated_cv.unequal_visits", "Refit prediction + 1e-9", c_refit_value, ["replay.refit_on_every_row"]),
     ("repeated_cv.overlap", "Fold that trains on a validation row accepted", c_empty_run, ["refusal.message"]),
     ("repeated_cv.two_repeats@node", "Node average appears without updating the scenario", c_average_appears, ["host.pending"]),
+    ("repeated_cv.row_outside_folds", "Python refit on the row that no fold names", c_refit_on_all_rows, ["replay.refit_on_every_row"]),
+    ("host.residual.oof", "Learner fitted on residuals of fitted rows", c_other_score("residuals_of_the_fitted_rows"), ["score.rmse_of_averages"]),
+    ("host.residual.oof@r", "Host gap closed without updating the scenario", c_empty_run, ["host.pending"]),
+    ("host.transfer.frozen", "Scaler fitted again on the new data", c_other_replay("scaler_fitted_again"), ["replay.refit_on_every_row"]),
+    ("host.transfer.frozen", "First model kept", c_other_replay("first_model_kept"), ["replay.refit_on_every_row"]),
+    ("host.tune.topology", "Refit prediction + 1e-4", c_refit_value_single, ["replay.refit_on_every_row"]),
+    ("native.generator.constraints", "A pair that a constraint removes is ranked", c_removed_pair_ranked, ["selection.ranked_scores"]),
+    ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 
 # Pairs of observations that `compare` must refuse to call equivalent.

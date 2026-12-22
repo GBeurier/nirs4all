@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: host.residual.no_learner_refused
+title: "A residual model without a learner is refused"
+families: [T09]
+origin:
+  kind: new
+  ref: "nirs4all/nirs4all/operators/models/residual.py"
+route: host
+data: data/composition_12x3.json
+folds: data/composition.folds.json
+operations: [fit]
+recipe:
+  pipeline:
+    - {class: sklearn.preprocessing.StandardScaler}
+    - residual:
+        base: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 1}}
+# nirs4all 1.10.0 refuses with the same text.
+expect:
+  outcome: {refused: "requires both `base` and `learner` models"}
+hosts:
+  r:
+    pending: {refused: "the R SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+  octave:
+    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+  node:
+    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}

@@ -74,6 +74,7 @@ if strcmp(plan.route, 'fold-cv')
     nirs4all.runPipeline(data_text, recipe, 'foldSet', jsondecode(fileread(plan.folds)));
     error('the Octave launcher does not read the result of a fold list yet');
 end
+if strcmp(plan.route, 'host'), error('the Octave SDK has no public function for this recipe'); end
 if strcmp(plan.route, 'portable')
     source = optional(plan, 'recipe_file');
     if isempty(source), source = recipe; end

@@ -1,0 +1,50 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_composition_scenarios.py: NumPy summaries of the series, scikit-learn StandardScaler and Ridge",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.9.1"
+ },
+ "other_replays": {
+  "rows_without_the_source_dropped": [
+   4.056656090336633,
+   0.9335736477582035,
+   1.699259056030483
+  ]
+ },
+ "targets": {
+  "response": {
+   "selection": {
+    "ranked_scores": [
+     3.190178065714848,
+     3.5276886202127895
+    ],
+    "selected_patch": {
+     "alpha": 8.0
+    }
+   },
+   "oof": {
+    "m7": 0.40645679851294325,
+    "m2": 1.3054116622480074,
+    "m9": -0.5609608417314667,
+    "m0": 0.1708446749146304,
+    "m5": 0.9859674565517556,
+    "m3": 0.392515644757066,
+    "m8": 1.3729165116905486,
+    "m1": 0.8529370915783168
+   },
+   "replay": {
+    "sample_ids": [
+     "u1",
+     "u0",
+     "u2"
+    ],
+    "values": [
+     3.826147784813539,
+     -0.30491874357524384,
+     1.140184871356505
+    ]
+   }
+  }
+ }
+}

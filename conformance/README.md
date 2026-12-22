@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave and JavaScript.
 This folder holds the tests that prove it, once for all four SDKs.
 
-- **`scenarios/`**: 139 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 158 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -102,8 +102,9 @@ complete example.
 | `recipe` | The recipe of the owner, unchanged. Never code of a language |
 | `expect.outcome` | `run`, `{refused: text}` or `{pending: {refused: text, gap: reason}}` |
 | `expect.anchor` | File of stored values |
-| `expect.<check>` | The checks to run and their tolerance: `selection`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `repeated_cv` |
+| `expect.<check>` | The checks to run and their tolerance: `selection`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `repeated_cv`, `host_run` |
 | `expect.cross_host` | Fields that must be identical on all hosts, and a numeric tolerance (0 means equal bits) |
+| `hosts.<host>.difference` | A declared difference of one host whose result is also valid: `anchor`, its own expected values, and `reason`. The host must match them. It is not compared with the others |
 | `hosts.<host>.pending` | A gap of one host: `refused` (text of the refusal) or `failing` (the checks that fail, by prefix), and `gap`, the reason |
 
 A refusal text is part of the message. It can be a mapping `{default: ..., r: ...}`
@@ -118,6 +119,7 @@ when hosts word it differently.
 | `native-conformal` | Native workflow, calibration, intervals and their metrics |
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
+| `host` | A form that not every SDK has. Today only Python runs it, with `nirs4all.run` and `nirs4all.retrain` |
 
 ## Add a scenario
 
@@ -137,7 +139,7 @@ when hosts word it differently.
    declaration is removed.
 
 To compute the data and anchors again (offline, with `nirs4all-methods`,
-scikit-learn and SciPy installed), run the four `tools/derive_*.py`. Without a
+scikit-learn and SciPy installed), run the five `tools/derive_*.py`. Without a
 change, `git diff` shows at most the last digits of the errors under
 `cross_checks`.
 
@@ -179,10 +181,28 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 - `fold-cv` has no owner document on every host. `fit` is `{"folds": [{"fold_id",
   "sample_ids", "values"}], "average": {"sample_ids", "values"}, "rmse"}` and
   `replay` is `{"sample_ids", "values"}`. Write `null` for what the SDK does not return.
+  `host` gives the same shape.
 - Export, then load the file again before the prediction.
 
 The Python launcher, `tests/conformance/run_scenarios.py` in the `nirs4all`
 repository, is the shortest one to copy.
+
+## Forms that only one SDK has
+
+The route `host` is for a form that one SDK runs and the others do not have yet. The
+scenario is shared all the same: the host that has the form is judged, and each other
+host declares the missing function under `hosts.<host>.pending`.
+
+The Python recipe is `{"pipeline": [...], "run": {...}, "retrain": {...}}`: the pipeline
+and the options of `nirs4all.run` and `nirs4all.retrain`. A new form needs a scenario and
+no change in the launcher. The launcher adds the folds of `folds` as the first step,
+unless the pipeline has a `split` step. The data file holds `x`, `y` and `sample_ids`,
+and optionally `metadata` or `train_rows`, the number of rows before the Test rows.
+
+When another SDK gets the form, add its call to its launcher and remove its declaration.
+Today: residual models (`host.residual.*`), transfer (`host.transfer.*`) and a search over
+topologies (`host.tune.*`). A residual model takes scikit-learn models only: the Python SDK
+refuses a Methods model there.
 
 ## Repeated cross-validation
 
@@ -193,7 +213,9 @@ once or never:
 - a row without a visit has no out-of-fold value, and is not in the score;
 - the score is computed on these means, so each row counts once. It differs from the
   mean of the fold scores and from the score of all visits together;
-- the refit uses every training row, also a row that no fold names;
+- a row that no fold names is in the refit of Node and out of the refit of Python, which gives
+  a warning. Both rules are valid, so `repeated_cv.row_outside_folds` declares the difference.
+  The native route refuses such a fold set (`native.structural.fold_gap_refused`);
 - a fold that trains on one of its validation rows is refused.
 
 Python runs these cases. Node runs the folds and the refit but returns no average. R

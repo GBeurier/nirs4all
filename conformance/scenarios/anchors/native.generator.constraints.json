@@ -1,0 +1,48 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_composition_scenarios.py: NumPy preprocessing and scikit-learn Ridge on the pairs that the constraints keep",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.9.1",
+  "scores_of_every_pair": {
+   "standard_scale + snv": 10.721902909223122,
+   "standard_scale + detrend": 13.196004977525982,
+   "standard_scale + first_derivative": 8.16685911011045,
+   "snv + detrend": 15.116419791328891,
+   "snv + first_derivative": 17.99991300850363,
+   "detrend + first_derivative": 10.047602596183289
+  }
+ },
+ "selection": {
+  "ranked_scores": [
+   13.196004977525982,
+   15.116419791328891
+  ]
+ },
+ "oof": {
+  "s00": 6.656953789408453,
+  "s11": -4.871027210165497,
+  "s05": 5.5414584016141575,
+  "s16": -5.122291269598357,
+  "s10": 8.22670318378532,
+  "s04": -4.185052349897365,
+  "s15": 5.993337836162683,
+  "s09": -5.194942996485496,
+  "s03": 9.610140918190796,
+  "s14": -3.62551525415511,
+  "s08": 6.258905610739818,
+  "s02": -5.394032487898514
+ },
+ "replay": {
+  "sample_ids": [
+   "s07",
+   "unseen",
+   "s13"
+  ],
+  "values": [
+   1.2189948490918074,
+   2.1088699580818306,
+   1.7499651185376162
+  ]
+ }
+}

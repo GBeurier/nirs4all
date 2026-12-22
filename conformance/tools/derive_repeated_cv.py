@@ -96,6 +96,12 @@ def main() -> None:
         }
         anchor["provenance"]["scikit_learn_max_abs"] = worst
         (root / f"anchors/repeated_cv.{name}.json").write_text(json.dumps(anchor, indent=1) + "\n")
+        if name in OUTSIDE:
+            # The Python SDK refits on the rows that a fold names.
+            named = [i for i in range(ROWS) if i not in OUTSIDE[name]]
+            anchor["provenance"]["source"] = "tools/derive_repeated_cv.py: the same folds, the refit on the rows that a fold names"
+            anchor["replay"] = dict(zip(query["sample_ids"], map(float, fit_predict(named, asked)), strict=True))
+            (root / f"anchors/repeated_cv.{name}.named_rows.json").write_text(json.dumps(anchor, indent=1) + "\n")
         print(name, anchor["rmse"], anchor["other_scores"], "sklearn", worst)
 
     # A fold that trains on one of its own validation rows.

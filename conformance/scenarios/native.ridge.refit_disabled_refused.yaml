@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.ridge.refit_disabled_refused
+title: "A native recipe that disables the refit is refused"
+families: [T07]
+origin:
+  kind: new
+  ref: "native.ridge.candidates, one change in the recipe"
+route: native
+data: data/native_dense_14x3.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  refit: false
+  dsl:
+    - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: true}}}
+# The native route always returns the refitted model. nirs4all-core 0.10.0 does not read this recipe.
+expect:
+  outcome: {refused: "`refit` must be true"}

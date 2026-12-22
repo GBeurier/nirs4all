@@ -1,0 +1,77 @@
+{
+ "id": "three-folds",
+ "sample_ids": [
+  "r0",
+  "r1",
+  "r2",
+  "r3",
+  "r4",
+  "r5",
+  "r6",
+  "r7",
+  "r8",
+  "r9",
+  "r10",
+  "r11"
+ ],
+ "partition_mode": "partition",
+ "folds": [
+  {
+   "fold_id": "fold0",
+   "train_sample_ids": [
+    "r1",
+    "r2",
+    "r4",
+    "r5",
+    "r7",
+    "r8",
+    "r10",
+    "r11"
+   ],
+   "validation_sample_ids": [
+    "r0",
+    "r3",
+    "r6",
+    "r9"
+   ]
+  },
+  {
+   "fold_id": "fold1",
+   "train_sample_ids": [
+    "r0",
+    "r2",
+    "r3",
+    "r5",
+    "r6",
+    "r8",
+    "r9",
+    "r11"
+   ],
+   "validation_sample_ids": [
+    "r1",
+    "r4",
+    "r7",
+    "r10"
+   ]
+  },
+  {
+   "fold_id": "fold2",
+   "train_sample_ids": [
+    "r0",
+    "r1",
+    "r3",
+    "r4",
+    "r6",
+    "r7",
+    "r9",
+    "r10"
+   ],
+   "validation_sample_ids": [
+    "r2",
+    "r5",
+    "r8",
+    "r11"
+   ]
+  }
+ ]
+}

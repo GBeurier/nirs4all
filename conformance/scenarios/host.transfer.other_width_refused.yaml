@@ -1,0 +1,28 @@
+schema: nirs4all.test-scenario.v0
+id: host.transfer.other_width_refused
+title: "Transfer to data with another number of variables is refused"
+families: [T14]
+origin:
+  kind: new
+  ref: "tools/derive_composition_scenarios.py"
+route: host
+data: data/composition_plain_12x3.json
+folds: data/composition.folds.json
+retrain_data: data/composition_transfer_8x2.json
+query: data/composition.query.json
+operations: [fit, export, retrain, predict]
+recipe:
+  pipeline:
+    - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+  retrain: {mode: transfer}
+# nirs4all 1.10.0 refuses with the same text, at the end of a Python traceback.
+expect:
+  outcome: {refused: "does not match the fitted estimator"}
+hosts:
+  r:
+    pending: {refused: "the R SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
+  octave:
+    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
+  node:
+    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}

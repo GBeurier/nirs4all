@@ -1069,7 +1069,9 @@ fn verdict(scenario_path: &Path, observation_path: &Path) -> (Value, bool) {
 fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks: &mut Checks) {
     let expect = &scenario["expect"];
     let input = |value: &Value| relative(scenario_path, value).map(|p| read_json(&p)).unwrap_or(Value::Null);
-    let anchor = input(&expect["anchor"]);
+    // A host with a declared difference has its own expected values.
+    let own = &scenario["hosts"][observation["host"].as_str().unwrap_or("")]["difference"]["anchor"];
+    let anchor = input(if own.is_null() { &expect["anchor"] } else { own });
     let data = input(&scenario["data"]);
     match scenario["route"].as_str() {
         Some("native") | Some("native-stack") | Some("native-tune") => {
@@ -1091,6 +1093,7 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             check_portable_data(&observation["fit"], &anchor, &data, &expect["variants"], checks);
         }
         Some("fold-cv") => check_fold_cv(observation, &anchor, &data, &input(&scenario["folds"]), &expect["repeated_cv"], checks),
+        Some("host") => check_fold_cv(observation, &anchor, &data, &input(&scenario["folds"]), &expect["host_run"], checks),
         other => push(checks, "route", false, format!("unknown route {other:?}")),
     }
 }
@@ -1112,7 +1115,7 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
             out.insert("intervals".into(), fit["prediction"]["interval_block"]["intervals"].clone());
             out.insert("metrics".into(), fit["metrics"]["coverages"].clone());
         }
-        Some("fold-cv") => {
+        Some("fold-cv") | Some("host") => {
             out.insert("fit".into(), observation["fit"].clone());
             out.insert("replay".into(), observation["replay"].clone());
         }
@@ -1182,10 +1185,13 @@ fn compare(scenario_path: &Path, observations: &[PathBuf]) -> (Value, bool) {
         let ok = refused == all.len() && refused > 0;
         return (json!({"scenario": scenario["id"], "hosts": all.len(), "equivalent": ok, "refused": refused, "pairs": []}), ok);
     }
-    // A host with a declared gap is judged by `check`, not compared. Every other host must have run.
+    // A host with a declared gap or difference is judged by `check`, not compared. Every other host must have run.
     let count = all.len();
-    let loaded: Vec<Value> =
-        all.into_iter().filter(|o| scenario["hosts"][o["host"].as_str().unwrap_or("")]["pending"].is_null()).collect();
+    let compared = |o: &Value| {
+        let host = &scenario["hosts"][o["host"].as_str().unwrap_or("")];
+        host["pending"].is_null() && host["difference"].is_null()
+    };
+    let loaded: Vec<Value> = all.into_iter().filter(compared).collect();
     let mut rows = Vec::new();
     let mut ok = count >= 2 && loaded.iter().all(|o| o["status"] == "ok");
     if let Some(first) = loaded.first() {
