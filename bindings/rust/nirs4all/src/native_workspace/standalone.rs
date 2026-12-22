@@ -1,6 +1,6 @@
 //! Keep a DAG-ML result and optional inert host annotation in one immutable object.
 //! A host may link the retained experiment it used (`source_run`). An
-//! experiment import may also declare one supplemental regression output for
+//! experiment import may also declare one supplemental prediction output for
 //! unlabelled rows (`experiment_output`). Neither relation turns a
 //! host-declared prediction into a training fold, a measurement or proof of
 //! model execution.
@@ -8,10 +8,10 @@
 use super::{digest, identifier, publish, read_object, Result};
 use dag_ml_core::standalone_prediction::{
     StandaloneClassificationPredictionV1 as Classification, StandaloneIntervalV1,
-    StandaloneRegressionPredictionBlockV1 as RegressionBlock,
     StandaloneRegressionPredictionV1 as Regression,
     STANDALONE_CLASSIFICATION_PREDICTION_PROFILE as CLASSIFICATION,
 };
+use dag_ml_core::TargetDomain;
 use dag_ml_results::{NativeResultsView, ScorePurpose};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -50,7 +50,9 @@ pub(super) struct Unscored {
     prediction_id: String,
     producer_node: String,
     producer_port: Option<String>,
-    prediction: RegressionBlock,
+    profile: Option<String>,
+    prediction: Value,
+    target_domain: Option<TargetDomain>,
 }
 
 /// Same-run relation, distinct from an external `source_run`. Core derives
@@ -69,10 +71,42 @@ struct ExperimentOutput {
 impl ExperimentOutput {
     /// Bind the output to the primary measured final row of the selected
     /// variant, and keep the declared rows outside every measured identity.
-    fn admit(&self, native: &NativeResultsView, ids: &[String], targets: &[String]) -> Result<()> {
+    fn admit(
+        &self,
+        native: &NativeResultsView,
+        evidence: &Evidence,
+        domain: Option<&TargetDomain>,
+    ) -> Result<()> {
         use dag_ml_core::metrics::ScoreSet;
         use dag_ml_core::policy::PredictionLevel;
         use dag_ml_core::PredictionPartition::{Final, Test, Train, Validation};
+        let (labels, names, vocabulary) = match evidence {
+            Evidence::Regression(result) => {
+                let block = result.prediction();
+                if block.calibration.is_some() || domain.is_some() {
+                    return Err("unscored_prediction_points_only".into());
+                }
+                (
+                    block.sample_labels.as_deref(),
+                    block.target_names.as_deref(),
+                    None,
+                )
+            }
+            Evidence::Classification(result) => {
+                let block = result.prediction();
+                if block.observed_class_ids.is_some() {
+                    return Err("unscored_prediction_observations_forbidden".into());
+                }
+                (
+                    block.sample_labels.as_deref(),
+                    block.target_name.as_ref().map(std::slice::from_ref),
+                    Some(&block.vocabulary),
+                )
+            }
+        };
+        let (Some(ids), Some(targets)) = (labels, names) else {
+            return Err("unscored_prediction_identity_required".into());
+        };
         if native.manifest.get("score_links").is_none() {
             return Err("unscored_prediction_requires_linked_results".into());
         }
@@ -120,12 +154,12 @@ impl ExperimentOutput {
                     ("train", Final) | ("test", Test)
                 )
             {
-                refit.push(row);
+                refit.push((row, report));
             }
         }
         // The selected training population is needed even when a final test
         // row exists. A test row alone says nothing about the fitted samples.
-        if !refit.iter().any(|row| row.partition == "train") {
+        if !refit.iter().any(|(row, _)| row.partition == "train") {
             return Err("unscored_prediction_producer_mismatch".into());
         }
         // The owner results reader validates every projected link. A caller
@@ -144,12 +178,48 @@ impl ExperimentOutput {
         }) {
             return Err("unscored_prediction_measurement_ids_required".into());
         }
-        if refit.iter().any(|row| {
-            row.task_type != "regression"
+        let task = if vocabulary.is_some() {
+            "classification"
+        } else {
+            "regression"
+        };
+        for (row, key) in refit {
+            if row.task_type != task
                 || row.target_names.as_slice() != targets
                 || usize::try_from(row.target_width).ok() != Some(targets.len())
-        }) {
-            return Err("unscored_prediction_target_mismatch".into());
+            {
+                return Err("unscored_prediction_target_mismatch".into());
+            }
+            if let Some(vocabulary) = vocabulary {
+                // Discrete codes from two independently fitted binning recipes
+                // can coincide. Match the exact REFIT scope, including fit IDs.
+                let report = scores
+                    .reports
+                    .iter()
+                    .find(|report| report.key() == *key)
+                    .ok_or("unscored_prediction_producer_mismatch")?;
+                if report.target_domain.as_ref() != domain {
+                    return Err("unscored_prediction_domain_mismatch".into());
+                }
+                let fixed = native.classification_vocabulary(row)?;
+                let aligned = if let Some(domain) = domain {
+                    fixed.is_none()
+                        && domain.class_labels.len() == vocabulary.class_labels.len()
+                        && domain
+                            .class_labels
+                            .iter()
+                            .zip(&vocabulary.label_names)
+                            .enumerate()
+                            .all(|(id, (label, name))| {
+                                *label == id as f64 && name.as_u64() == Some(id as u64)
+                            })
+                } else {
+                    fixed.as_ref() == Some(vocabulary)
+                };
+                if !aligned {
+                    return Err("unscored_prediction_vocabulary_mismatch".into());
+                }
+            }
         }
         if ids.iter().any(|id| measured.contains(id.as_str())) {
             return Err("unscored_prediction_sample_overlap".into());
@@ -159,25 +229,14 @@ impl ExperimentOutput {
 }
 
 impl Unscored {
-    /// Admit and publish the prediction object for one verified experiment.
-    /// The catalog row is written later, in the experiment's transaction.
-    pub(super) fn stage(
+    /// Validate the complete link before publishing any experiment object.
+    pub(super) fn admit(
         self,
-        root: &Path,
         verified: &crate::results::ExperimentResults,
         sha256: &str,
-    ) -> Result<Staged> {
+    ) -> Result<Stored<Evidence>> {
         identifier(&self.prediction_id)?;
-        if self.prediction.calibration.is_some() {
-            return Err("unscored_prediction_points_only".into());
-        }
-        // Owner admission checks the schema version, finite points, and the
-        // count, spelling and uniqueness of sample labels and target names.
-        let result = Regression::admit(self.prediction, None)?;
-        let block = result.prediction();
-        let (Some(ids), Some(targets)) = (&block.sample_labels, &block.target_names) else {
-            return Err("unscored_prediction_identity_required".into());
-        };
+        let result = Evidence::admit(self.profile.as_deref(), self.prediction, None)?;
         let output = ExperimentOutput {
             run_id: verified.run_id.clone(),
             sha256: sha256.to_owned(),
@@ -185,16 +244,16 @@ impl Unscored {
             producer_port: self.producer_port,
             variant_id: verified.winner_variant_id.clone(),
         };
-        output.admit(&verified.native, ids, targets)?;
-        Stored {
+        output.admit(&verified.native, &result, self.target_domain.as_ref())?;
+        Ok(Stored {
             prediction_id: self.prediction_id,
-            result: Evidence::Regression(result),
+            result,
+            target_domain: self.target_domain,
             annotation: None,
             input_dataset: None,
             source_run: None,
             experiment_output: Some(output),
-        }
-        .stage(root)
+        })
     }
 }
 
@@ -285,9 +344,11 @@ struct Annotation {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Stored<T> {
+pub(super) struct Stored<T> {
     prediction_id: String,
     result: T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_domain: Option<TargetDomain>,
     annotation: Option<Annotation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_dataset: Option<Value>,
@@ -300,7 +361,7 @@ struct Stored<T> {
 
 impl Stored<Evidence> {
     /// Publish the exact object bytes and derive the catalog summary from them.
-    fn stage(self, root: &Path) -> Result<Staged> {
+    pub(super) fn stage(self, root: &Path) -> Result<Staged> {
         let bytes = serde_json::to_vec(&self)?;
         let hash = digest(&bytes);
         publish(root, &bytes, &hash)?;
@@ -323,12 +384,34 @@ impl Stored<Evidence> {
 // the declared catalog profile, never by trial decoding the other profile.
 #[derive(Serialize)]
 #[serde(untagged)]
-enum Evidence {
+pub(super) enum Evidence {
     Regression(Regression),
     Classification(Classification),
 }
 
 impl Evidence {
+    fn admit(
+        profile: Option<&str>,
+        prediction: Value,
+        bounds: Option<&[StandaloneIntervalV1]>,
+    ) -> Result<Self> {
+        match profile.unwrap_or(REGRESSION) {
+            REGRESSION => Ok(Self::Regression(Regression::admit(
+                serde_json::from_value(prediction)?,
+                bounds,
+            )?)),
+            CLASSIFICATION => {
+                if bounds.is_some() {
+                    return Err("classification_bounds_unsupported".into());
+                }
+                Ok(Self::Classification(Classification::admit(
+                    serde_json::from_value(prediction)?,
+                )?))
+            }
+            _ => Err("unsupported_prediction_profile".into()),
+        }
+    }
+
     fn summary(
         &self,
         id: &str,
@@ -418,21 +501,11 @@ impl Append {
         if let Some(annotation) = &self.annotation {
             identifier(&annotation.profile)?;
         }
-        let result = match self.profile.as_deref().unwrap_or(REGRESSION) {
-            REGRESSION => Evidence::Regression(Regression::admit(
-                serde_json::from_value(self.prediction)?,
-                self.bounds.as_deref(),
-            )?),
-            CLASSIFICATION => {
-                if self.bounds.is_some() {
-                    return Err("classification_bounds_unsupported".into());
-                }
-                Evidence::Classification(Classification::admit(serde_json::from_value(
-                    self.prediction,
-                )?)?)
-            }
-            _ => return Err("unsupported_prediction_profile".into()),
-        };
+        let result = Evidence::admit(
+            self.profile.as_deref(),
+            self.prediction,
+            self.bounds.as_deref(),
+        )?;
         // An external append can never declare a same-run experiment output.
         let staged = Stored {
             prediction_id: self.prediction_id,
@@ -441,6 +514,7 @@ impl Append {
             annotation: self.annotation,
             source_run: self.source_run,
             experiment_output: None,
+            target_domain: None,
         }
         .stage(root)?;
         let (tx, next) = super::publication(db, expected)?;
@@ -500,6 +574,9 @@ pub(super) fn read(root: &Path, id: &str, entry: &Value) -> Result<Value> {
     }
     if let Some(output) = stored.experiment_output {
         value["experiment_output"] = json!(output);
+    }
+    if let Some(domain) = stored.target_domain {
+        value["target_domain"] = json!(domain);
     }
     if let Some(dataset) = result.input(stored.input_dataset)? {
         value["input_dataset"] = dataset;

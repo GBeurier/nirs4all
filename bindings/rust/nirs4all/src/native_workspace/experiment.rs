@@ -253,6 +253,10 @@ pub(super) fn import(
     if host != verified.native.manifest.get("host_refit").is_some() {
         return Err("host_refit_profile_mismatch".into());
     }
+    // A refused link must leave no orphaned data, model or companion blobs.
+    let prediction = unscored
+        .map(|input| input.admit(&verified, &index_hash))
+        .transpose()?;
     let mut inventory = json!({});
     let refit = if host {
         let state = HostRefit::read(&verified)?;
@@ -281,10 +285,7 @@ pub(super) fn import(
     let companion = companion
         .map(|record| record.stage_companion(root, &verified.run_id, &index_hash))
         .transpose()?;
-    // Check the declared output against the owner view of the staged bytes.
-    let prediction = unscored
-        .map(|input| input.stage(root, &verified, &index_hash))
-        .transpose()?;
+    let prediction = prediction.map(|input| input.stage(root)).transpose()?;
     let (tx, next) = super::publication(db, expected)?;
     // Both indexes have passed the owner reader. Admit exactly one complementary
     // retention choice, only for the same byte-identical result triple and view.

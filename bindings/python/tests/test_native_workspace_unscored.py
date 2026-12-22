@@ -212,7 +212,9 @@ def test_atomic_import_refuses_invalid_unscored_binding_and_rolls_back(
     assert _list(project) == before
 
 
+    objects = set((project / "objects").iterdir())
     for malformed in (
+        {**supplement, "profile": "unknown"},
         {**supplement, "producer_node": "other:model"},
         {**supplement, "producer_port": "other:port"},
         {**supplement, "prediction": {**points, "target_names": ["other-target"]}},
@@ -232,6 +234,7 @@ def test_atomic_import_refuses_invalid_unscored_binding_and_rolls_back(
             _import(project, experiment, malformed)
         assert "unknown field `unscored_prediction`" not in str(error.value)
         assert _list(project) == before
+        assert set((project / "objects").iterdir()) == objects
 
     prediction_id = supplement["prediction_id"]
     native_workspace(
