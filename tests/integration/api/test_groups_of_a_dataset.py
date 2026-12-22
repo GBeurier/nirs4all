@@ -77,3 +77,15 @@ def test_groups_need_one_label_for_each_row():
     for dataset in ((X, Y, {"groups": LABELS[:5]}), {"X": X, "y": Y, "groups": LABELS[:5]}):
         with pytest.raises(ValueError, match="36"):
             _run(GroupKFold(3), dataset)
+
+
+def test_keys_that_no_run_reads_are_named_and_the_others_are_kept():
+    dataset = {"X": X, "y": Y, "metadata": {"specimen": LABELS}, "sample_weight": np.ones(36), "wavelength": [1, 2, 3], "task_type": "regression"}
+
+    result, unused = _run({"split": GroupKFold(3), "group_by": "specimen"}, dataset)
+
+    # SDK 1.10.0 lost ``metadata`` as soon as another key stood beside it.
+    assert result.cv_best_score == pytest.approx(_rmsecv(GroupKFold(3), LABELS), rel=1e-6)
+    assert len(unused) == 1
+    assert "'sample_weight', 'wavelength'" in unused[0]
+    assert "'specimen'" not in unused[0] and "'task_type'" in unused[0]

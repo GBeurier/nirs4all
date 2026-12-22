@@ -256,6 +256,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `metadata` in the dict form is also kept when another key, such as
     `sample_ids` or `repetition`, stands beside it. A dict that declares two
     different `groups` is refused.
+- A run names the keys of `{"X": X, "y": y, ...}` that it does not use, such as
+  `sample_weight` or `sample_ids`, in a warning. SDK 1.10.0 dropped them
+  without a message.
 - **Run again if you attached folds with `dataset.set_folds` and gave no
   splitter.** SDK 1.10.0 ignored these folds without a message, although its
   documentation recommends them. It fitted the model once and gave no

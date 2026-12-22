@@ -8,6 +8,7 @@ re-materializes the byte-identical dataset (reloadable path vs. pickle).
 from __future__ import annotations
 
 import copy
+import warnings
 from collections.abc import Mapping
 from contextvars import ContextVar
 from pathlib import Path
@@ -96,6 +97,7 @@ def _materialize_dataset(dataset: Any) -> Any:
             if len(rows) > 1:
                 raise ValueError("dataset metadata columns and groups must match X row count")
             normalized["train_group"] = pd.DataFrame(columns)
+        _warn_about_unused_keys(normalized)
         spectro = DatasetConfigs(normalized).get_dataset_at(0)
         spectro._groups_column = "groups" if groups is not None else None
         return spectro
@@ -109,6 +111,24 @@ def _take_metadata_columns(normalized: dict[str, Any]) -> dict[str, np.ndarray]:
         return {}
     del normalized["metadata"]
     return {str(name): np.asarray(values).reshape(-1) for name, values in metadata.items()}
+
+
+def _warn_about_unused_keys(config: dict[str, Any]) -> None:
+    """Warn about the keys next to ``X`` and ``y`` that no loader reads."""
+    from nirs4all.data.loaders.loader import _LOADING_PARAM_KEYS, _TABLE_OPTIONS
+    from nirs4all.data.parsers.normalizer import ConfigNormalizer
+
+    aliases = ConfigNormalizer._key_alias_map()
+    read = {*aliases.values(), *_LOADING_PARAM_KEYS, "target_column", "partition", "partitions"} - {"targets", "metadata"}
+    if isinstance(config["train_x"], (str, Path)):
+        read.update(_TABLE_OPTIONS)
+    unused = [str(key) for key, value in config.items() if value is not None and aliases.get(ConfigNormalizer._normalize_key(key), key) not in read]
+    if unused:
+        warnings.warn(
+            f"The dataset key(s) {', '.join(map(repr, unused))} are not used. Next to 'X' and 'y', a run reads 'groups' and 'metadata' "
+            "(one value per row) and the settings of a dataset configuration, for example 'repetition' and 'task_type'.",
+            UserWarning, stacklevel=2,
+        )
 
 
 def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
