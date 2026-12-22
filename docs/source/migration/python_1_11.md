@@ -399,7 +399,8 @@ column says so when something else is needed.
 | --- | --- | --- | --- |
 | `sample_augmentation` with an `n4m` augmenter that has no `variation_scope` parameter, such as `LinearDrift` or `LocalClip`, and no seed | Every spectrum got the same random change. | Each spectrum gets its own. The seeds are in `result.per_dataset[name]["augmentation_seeds"]`. Runs with a seed do not change, nor does `GaussianNoise`. | Train again. |
 | An augmenter without an axis, such as `GaussianNoise`, before `LinearDrift`, `LocalWarp`, `WavelengthShift` or `InstrumentBroaden` in one step | The second one got channel numbers instead of wavelengths. The slope of a drift was 20 times too small in an example. | Each augmenter gets the wavelengths, in any order. | Train again. |
-| `variation_scope="batch"` with `count` above 1 | Almost every row got its own draw: 70 different gains for 72 rows. | The rows of one copy share a draw: 3 gains for 3 copies. | Train again. |
+| `variation_scope="batch"` with `count` above 1, one augmenter in the step | Almost every row got its own draw: 70 different gains for 72 rows. | The rows of one copy share a draw: 3 gains for 3 copies. | Train again. |
+| `variation_scope="batch"` with `count` above 1, several augmenters in the step | All copies that one augmenter made of a spectrum were equal: 48 different rows out of 96. | Each copy has its own draw: 96 different rows. | Train again. |
 | `spline_y_perturbations` with `variation_scope="batch"` | The size of the change depended on the validation rows of the fold. | It is drawn inside each training fold. | Run again. |
 | An augmenter that learns from data in its `fit` | It also learned from the synthetic rows it had just made. | It learns from the original rows only. | Train again. |
 

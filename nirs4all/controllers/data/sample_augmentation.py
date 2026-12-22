@@ -581,6 +581,16 @@ class SampleAugmentationController(OperatorController):
                         prediction_store=None
                     )
 
+    @staticmethod
+    def _copy_numbers(sample_ids: list[int]) -> np.ndarray:
+        """Number the copies of each sample: 0 for its first row, 1 for the second."""
+        seen: Counter[int] = Counter()
+        numbers = np.zeros(len(sample_ids), dtype=int)
+        for row, sample_id in enumerate(sample_ids):
+            numbers[row] = seen[sample_id]
+            seen[sample_id] += 1
+        return numbers
+
     def _emit_batch_copies(
         self,
         transformer: Any,
@@ -595,14 +605,8 @@ class SampleAugmentationController(OperatorController):
 
         if not runtime_context.step_runner:
             return
-        copies: list[list[int]] = []
-        seen: Counter[int] = Counter()
-        for sample_id in sample_ids:
-            if seen[sample_id] == len(copies):
-                copies.append([])
-            copies[seen[sample_id]].append(sample_id)
-            seen[sample_id] += 1
-
+        numbers = self._copy_numbers(sample_ids)
+        copies = [[sample_ids[row] for row in np.flatnonzero(numbers == copy)] for copy in range(numbers.max() + 1)]
         base_seed = getattr(transformer, 'random_state', None)
         # Each call adds children to the dataset. No call may learn from them.
         fit_samples = dataset._indexer.x_indices({"partition": "train"}).tolist()
@@ -734,7 +738,12 @@ class SampleAugmentationController(OperatorController):
 
             if self._supports_internal_variation(transformer) or scope == "batch":
                 # Performance path (internal variation support) or batch scope:
-                # single fit already done, single batch transform
+                # single fit already done, single batch transform. In batch scope,
+                # copy ``k`` of the samples has its own shared draw with seed + ``k``.
+                base_seed = getattr(transformer, 'random_state', None)
+                numbers = np.zeros(len(sample_ids), dtype=int)
+                if scope == "batch" and self._supports_internal_variation(transformer):
+                    numbers = self._copy_numbers(sample_ids)
                 transformed_per_source = []
                 for source_idx in range(n_sources):
                     source_origin = all_origin_data[source_idx]
@@ -744,11 +753,18 @@ class SampleAugmentationController(OperatorController):
                     for proc_idx in range(n_processings):
                         proc_data = local_source_data[:, proc_idx, :]
                         fitted = all_fitted[(trans_idx, source_idx, proc_idx)]
-
                         wl = get_wavelengths(source_idx, fitted)
-                        transformed = fitted.transform(proc_data, wavelengths=wl) if wl is not None else fitted.transform(proc_data)
+                        axis = {} if wl is None else {"wavelengths": wl}
 
-                        transformed_procs.append(transformed)
+                        parts = []
+                        for copy in range(numbers.max() + 1):
+                            if copy and base_seed is not None:
+                                fitted = clone(fitted)
+                                self._set_operator_random_state(fitted, base_seed + copy)
+                                fitted.fit(train_data[source_idx][:, proc_idx, :], **axis)
+                            parts.append(fitted.transform(proc_data[numbers == copy], **axis))
+                        rows = np.argsort(np.argsort(numbers, kind="stable"), kind="stable")
+                        transformed_procs.append(np.concatenate(parts)[rows])
 
                     source_3d = np.stack(transformed_procs, axis=1)
                     transformed_per_source.append(source_3d)

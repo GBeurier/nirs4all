@@ -59,3 +59,18 @@ def test_batch_scope_shares_one_gain_in_each_copy(tmp_path, monkeypatch, declare
 
     single, _ = _generated(tmp_path, monkeypatch, transformers=[gain], count=1, **scope)
     np.testing.assert_array_equal(rows[:24], single)
+
+
+def test_batch_scope_draws_again_for_each_copy_of_each_augmenter(tmp_path, monkeypatch) -> None:
+    """Two gains, four copies of 24 rows: 4 draws x 24 originals = 96 different rows."""
+    gains = [roles.MultiplicativeNoise(sigma_gain=0.1, seed=seed, variation_scope="batch") for seed in (7, 20)]
+    rows, origins = _generated(tmp_path, monkeypatch, transformers=gains, selection="all", count=4)
+    np.testing.assert_array_equal(origins, np.tile(np.repeat(np.arange(24), 2), 2))
+    ratios = (rows / SPECTRA[origins]).reshape(2, 24, 2, 60)
+    np.testing.assert_allclose(ratios, np.broadcast_to(ratios[:, :1, :, :1], ratios.shape), rtol=1e-5)
+    assert len(np.unique(ratios[:, 0, :, 0].round(4))) == 4
+    assert len(np.unique(rows.round(6), axis=0)) == 4 * 24
+
+    for position, gain in enumerate(gains):
+        alone, _ = _generated(tmp_path, monkeypatch, transformers=[gain], count=2)
+        np.testing.assert_array_equal(rows[48 * position:][:48].reshape(24, 2, 60).swapaxes(0, 1).reshape(48, 60), alone)

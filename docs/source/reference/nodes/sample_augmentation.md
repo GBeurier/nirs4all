@@ -133,6 +133,8 @@ For `roles.GaussianNoise(sigma=0.01)` in sample mode, noise standard deviation i
 
 In `sample` mode every row gets its own draw. Row `i` of an augmenter uses the augmenter seed plus `i`. Without any seed, each `n4m` augmenter starts from 0. `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seed of each augmenter, step by step. A Python augmenter without a seed reports `None`: its draws cannot be repeated.
 
+In `batch` mode the rows of one copy share a draw, and each copy has its own. Copy `k` uses the augmenter seed plus `k`, starting from 0.
+
 With `variation_scope: batch`, `n4m:augmentation.splines.spline_y_perturbations` scales its perturbation by the range of all rows that it receives. The run therefore augments inside each training fold. This needs a Python model; a run with a Methods model is refused.
 
 **Expected result:** more training rows with the same feature width and declared target relationship. Validation/test rows and future prediction counts do not increase. Check physical plausibility in an {doc}`charts` comparison.

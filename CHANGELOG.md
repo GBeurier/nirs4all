@@ -116,11 +116,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was 20 times too small. `Temperature`, `Moisture`, `ParticleSize`,
   `EMSCDistort` and the detector and edge effects were refused. Each
   augmenter now gets the axis in any order.
-- **Recheck `sample_augmentation` steps with `variation_scope="batch"`, one
-  augmenter and `count` above 1.** Every row got its own draw, as with
-  `"sample"`. The rows of one copy now share a draw, as with `count: 1`. Copy
-  `k` uses the seed plus `k`. This concerns the nine augmenters with a
-  `variation_scope` parameter, for example `GaussianNoise`.
+- **Recheck `sample_augmentation` steps with `variation_scope="batch"` and
+  `count` above 1.** With one augmenter, every row got its own draw, as with
+  `"sample"`. With several, all copies that one augmenter made of a spectrum
+  were equal: two augmenters and `count: 4` gave 48 different rows out of 96.
+  The rows of one copy now share a draw, as with `count: 1`, and each copy has
+  its own. Copy `k` uses the seed plus `k`. This concerns the nine augmenters
+  with a `variation_scope` parameter, for example `GaussianNoise`.
 - **Recheck runs with `spline_y_perturbations` and
   `variation_scope="batch"`.** The perturbation depended on validation rows.
   It is now drawn inside each training fold.
