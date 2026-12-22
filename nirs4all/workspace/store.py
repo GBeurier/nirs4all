@@ -1084,7 +1084,7 @@ class WorkspaceStore:
 
     def _unscored_block(
         self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any], item: dict[str, Any],
-        final: dict[str, Any],
+        measured: dict[str, Any],
     ) -> dict[str, Any]:
         """Join inference to the verified experiment digest and exact output."""
         record = self._project.read_prediction(item["prediction_id"])
@@ -1098,13 +1098,13 @@ class WorkspaceStore:
         labels = prediction["sample_labels"]
         extra: dict[str, Any] = {}
         probabilities = np.empty(0)
-        if final["task_type"] == "classification":
+        if measured["task_type"] == "classification":
             targets = [prediction["target_name"]]
             points = prediction["predicted_class_ids"]
             if "target_domain" in record:
                 extra["target_domain"] = record["target_domain"]
             else:
-                extra["classification_axis"] = final["classification_axis"]
+                extra["classification_axis"] = measured["classification_axis"]
             distribution = prediction.get("probabilities")
             if distribution is not None:
                 probabilities = np.asarray(distribution["values"])[:, np.argsort(distribution["class_ids"])]
@@ -1117,7 +1117,7 @@ class WorkspaceStore:
         if len(item["sample_indices"]) != len(labels) or item["point_rank"] != len(shape):
             raise ValueError("Unscored prediction axes disagree with the run descriptor")
         return {
-            "dataset": run["dataset"]["name"], "task_type": final["task_type"], "metric": item["metric"], **extra,
+            "dataset": run["dataset"]["name"], "task_type": measured["task_type"], "metric": item["metric"], **extra,
             **{key: chain[key] for key in ("config_name", "model_name", "variant_id")},
             "partition": "prediction", "refit_context": "unscored_prediction", "fold_id": "final",
             "sample_ids": labels, "sample_indices": item["sample_indices"], "target_names": targets,
@@ -1150,7 +1150,9 @@ class WorkspaceStore:
                     current = entry["run_id"]
                     blocks = self._blocks(current)
                 if native_role == "prediction":
-                    block = self._unscored_block(entry, run, chain, item, blocks[_output(chain), "train", "final"])
+                    # A stack has no measured training row. Every measured row of one output has the same task and classes.
+                    measured = next(row for (output, _, _), row in blocks.items() if output == _output(chain))
+                    block = self._unscored_block(entry, run, chain, item, measured)
                 else:
                     block = blocks[_output(chain), native_role, item["fold_id"]]
                 if role != native_role and (role, native_role, block["refit_context"]) != ("val", "test", "full_train"):
