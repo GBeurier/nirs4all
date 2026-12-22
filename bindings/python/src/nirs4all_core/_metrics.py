@@ -194,6 +194,10 @@ def validation_diagnostics(
     contributes once to this report. Repeated validation for model selection
     uses DAG-ML's scored population instead. A missing operand on any fold
     makes the pooled diagnostic unavailable.
+
+    Folds may list different classes in ``class_labels``, for example when a
+    training fold misses a rare class. Columns are then matched by label. A
+    class that a fold model never saw has probability zero in that fold.
     """
     import dag_ml
     import numpy as np
@@ -203,8 +207,14 @@ def validation_diagnostics(
     output, source, mean = dag_ml.validation_diagnostic_plan(task, metric, [fold.get("score") for fold in folds])
     key = "probabilities" if source == "probabilities" else "predicted"
     actual, estimates = [], []
-    labels = folds[0].get("class_labels")
-    for fold in folds:
+    declared = [fold.get("class_labels") for fold in folds]
+    fold_labels = None
+    if all(names is not None for names in declared):
+        fold_labels = [_labels(_matrix(names, "class_labels", labels=True)) for names in declared]
+    # A training fold may miss a class. Pool on the union of the lists.
+    labels = None if fold_labels is None else list(dict.fromkeys(label for names in fold_labels for label in names))
+    realign = labels is not None and any(list(names) != labels for names in fold_labels)
+    for index, fold in enumerate(folds):
         truth, values = fold.get("truth"), fold.get(key)
         if truth is None or values is None or not np.size(truth) or not np.size(values):
             return None, mean
@@ -214,8 +224,18 @@ def validation_diagnostics(
         ids = fold.get("sample_ids")
         if ids is not None and len(ids) and (len(ids) != len(truth) or len(set(ids)) != len(ids)):
             raise ValueError("Validation identities must match the rows and be unique within each fold")
-        if source == "probabilities" and not np.array_equal(labels, fold.get("class_labels")):
-            raise ValueError("Probability class order must be identical across folds")
+        if source == "probabilities":
+            if labels is None and any(names is not None for names in declared):
+                raise ValueError("Probability folds must all supply class_labels or none")
+            if realign:
+                names = fold_labels[index]
+                if len(names) == 2 and values.shape[1] == 1:
+                    values = np.column_stack([1 - _real(values), _real(values)])
+                if len(set(names)) != len(names) or values.shape[1] != len(names):
+                    raise ValueError("Probability columns must match the unique class_labels of their fold")
+                aligned = np.zeros((len(values), len(labels)))
+                aligned[:, [labels.index(name) for name in names]] = _real(values)
+                values = aligned
         if source != "probabilities" and truth.shape != values.shape:
             raise ValueError("Validation targets and predictions must have the same shape")
         actual.append(truth)

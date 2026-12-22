@@ -260,3 +260,40 @@ def test_multioutput_classification_pools_only_aligned_hard_labels():
         n4a.classification_diagnostics(truth, [[1, 0], [1, 0], [1, 0]], prediction_kind="probabilities")
     with pytest.raises(ValueError, match="one class label"):
         n4a.classification_diagnostics(truth, [["a", "a", "b"]] * 3)
+
+
+@pytest.mark.parametrize("second", (["a", "c"], ["c", "a"]))
+def test_validation_folds_with_different_class_lists_pool_by_label(second):
+    """The reference gives an unseen class zero probability, as cross_val_predict does."""
+    import numpy as np
+
+    metrics = pytest.importorskip("sklearn.metrics")
+    first = np.array([[0.7, 0.3], [0.2, 0.8], [0.6, 0.4]])
+    by_label = {"a": np.array([0.9, 0.35, 0.25]), "c": np.array([0.1, 0.65, 0.75])}
+    truth = (["a", "b", "b"], ["a", "c", "b"])
+    folds = [
+        {"truth": truth[0], "predicted": ["a", "b", "a"], "probabilities": first, "class_labels": ["a", "b"]},
+        {"truth": truth[1], "predicted": ["a", "c", "c"],
+         "probabilities": np.column_stack([by_label[name] for name in second]), "class_labels": second},
+    ]
+    dense = np.zeros((6, 3))
+    dense[:3, :2] = first
+    dense[3:, 0], dense[3:, 2] = by_label["a"], by_label["c"]
+    observed = [*truth[0], *truth[1]]
+
+    pooled, mean = nirs4all_core.validation_diagnostics(folds, task="multiclass_classification", metric="balanced_accuracy")
+    assert pooled == pytest.approx(metrics.balanced_accuracy_score(observed, ["a", "b", "a", "a", "c", "c"]))
+    assert mean is None
+    pooled, _ = nirs4all_core.validation_diagnostics(folds, task="multiclass_classification", metric="roc_auc")
+    assert pooled == pytest.approx(metrics.roc_auc_score(observed, dense, multi_class="ovr", average="weighted"))
+
+
+def test_validation_folds_refuse_columns_that_do_not_match_their_class_list():
+    import numpy as np
+
+    folds = [
+        {"truth": ["a", "b"], "predicted": ["a", "b"], "probabilities": np.full((2, 2), 0.5), "class_labels": ["a", "b"]},
+        {"truth": ["a", "c"], "predicted": ["a", "c"], "probabilities": np.full((2, 3), 1 / 3), "class_labels": ["a", "c"]},
+    ]
+    with pytest.raises(ValueError, match="columns must match"):
+        nirs4all_core.validation_diagnostics(folds, task="multiclass_classification", metric="roc_auc")
