@@ -4,7 +4,7 @@
 use super::{digest, identifier, publish, read_object, reference, Result};
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +24,14 @@ enum Reference {
         run_id: String,
         sha256: String,
     },
+    Dataset {
+        dataset_id: String,
+        sha256: String,
+        // A write request can include the IO bytes by local path. Retain
+        // only the immutable identity in the object and catalog.
+        #[serde(skip_serializing)]
+        artifact: Option<PathBuf>,
+    },
     Record {
         profile: String,
         record_id: String,
@@ -35,18 +43,34 @@ pub(super) struct Staged {
     key: String,
     entry: Value,
     references: Vec<Reference>,
+    datasets: Vec<(String, Value)>,
 }
 
 impl Staged {
     /// Validate dependencies against the same transaction that publishes the
     /// record. A companion may refer to a run just inserted by that transaction.
     pub(super) fn insert(self, tx: &rusqlite::Transaction<'_>, next: i64) -> Result<(i64, Value)> {
+        if !self.datasets.is_empty() && super::catalog_layout(tx)? == 1 {
+            return Err("dataset_requires_joint_publication_layout".into());
+        }
+        for (id, dataset) in self.datasets {
+            super::insert_entry(tx, next, &id, "dataset", dataset)?;
+        }
         for dependency in self.references {
             let (entry, expected) = match dependency {
                 Reference::Run { run_id, sha256 } => {
                     let mut entry = super::lookup(tx, &run_id, "run")?;
                     if super::is_experiment(&entry)? && entry["sha256"] != sha256 {
                         entry = super::experiment::select_export(tx, &run_id, Some(&sha256))?;
+                    }
+                    (entry, sha256)
+                }
+                Reference::Dataset {
+                    dataset_id, sha256, ..
+                } => {
+                    let entry = super::lookup(tx, &dataset_id, "dataset")?;
+                    if entry.get("sha256").is_none() {
+                        return Err("dataset_not_retained".into());
                     }
                     (entry, sha256)
                 }
@@ -114,9 +138,23 @@ impl Record {
         self.stage(root)
     }
 
-    pub(super) fn stage(self, root: &Path) -> Result<Staged> {
+    pub(super) fn stage(mut self, root: &Path) -> Result<Staged> {
         let id = key(&self.profile, &self.record_id)?;
         self.validate()?;
+        let mut datasets = Vec::new();
+        for dependency in &mut self.references {
+            if let Reference::Dataset {
+                dataset_id,
+                sha256,
+                artifact,
+            } = dependency
+            {
+                if let Some(path) = artifact.take() {
+                    let entry = super::stage_dataset(root, dataset_id, &path, true, Some(sha256))?;
+                    datasets.push((dataset_id.clone(), entry));
+                }
+            }
+        }
         let bytes = serde_json::to_vec(&self)?;
         let hash = digest(&bytes);
         publish(root, &bytes, &hash)?;
@@ -124,6 +162,7 @@ impl Record {
             key: id,
             entry: self.summary(&hash),
             references: self.references,
+            datasets,
         })
     }
 }
@@ -132,6 +171,15 @@ pub(super) fn read(root: &Path, profile: &str, id: &str, entry: &Value) -> Resul
     let record: Record = serde_json::from_slice(&read_object(root, entry)?)?;
     if record.profile != profile
         || record.record_id != id
+        || record.references.iter().any(|r| {
+            matches!(
+                r,
+                Reference::Dataset {
+                    artifact: Some(_),
+                    ..
+                }
+            )
+        })
         || &record.summary(reference(entry)?) != entry
     {
         return Err("record_identity_mismatch".into());

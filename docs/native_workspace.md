@@ -226,7 +226,7 @@ the stored bytes and identity and treats all payload fields as inert.
 It never interprets a label as run membership or executes a stored path.
 Use `verify_objects` and `backup` as for other retained objects.
 
-To link a host result to a run or another record, supply a `references`
+To link a host result to a run, a retained IO dataset or another record, supply a `references`
 array. Each entry must resolve to the declared digest in the transaction
 that publishes the result. A run reference can select either member of a
 complementary experiment pair. A record reference uses the envelope hash
@@ -235,10 +235,22 @@ from the catalog, including the original spelling of `payload_json`.
 ```python
 references = [
     dict(kind="run", run_id=run["run_id"], sha256=run["sha256"]),
+    dict(kind="dataset", dataset_id=data["dataset_id"], sha256=data["sha256"]),
     dict(kind="record", profile=note["profile"], record_id=note["record_id"],
          sha256=note["sha256"]),
 ]
 ```
+
+For a dataset, the digest covers the exact IO JSON bytes. A fingerprint-only
+registration cannot satisfy the reference. To retain the input and result
+together, include `artifact=str(input_path)` in the dataset reference on
+the write request. Core checks the digest, validates the dataset through IO
+and publishes the dataset and record in one catalog transaction. A refused
+dependency leaves both entries unpublished. The stored reference contains
+only the kind, dataset ID and digest. Use `export_dataset` to retrieve the
+bytes after moving the workspace. Reusing the same ID requires identical
+content and retention. The producer owns any assertion that this input
+was used for a particular fit or prediction.
 
 `import_experiment` and `import_host_experiment` also accept one complete
 record in `companion`. Its references must include the imported run and the

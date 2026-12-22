@@ -599,6 +599,32 @@ fn dataset_fingerprint(bytes: &[u8]) -> Result<String> {
     Ok(digest(&content))
 }
 
+// A caller can register a dataset independently or supply it together with
+// a record. In both cases fingerprint and retain the same validated IO bytes.
+fn stage_dataset(
+    root: &Path,
+    dataset_id: &str,
+    artifact: &Path,
+    retain: bool,
+    expected_hash: Option<&str>,
+) -> Result<Value> {
+    identifier(dataset_id)?;
+    crate::results::regular_file(artifact)?;
+    let bytes = fs::read(artifact)?;
+    let mut entry = json!({
+        "dataset_id":dataset_id, "input_content_fingerprint":dataset_fingerprint(&bytes)?
+    });
+    if retain {
+        let hash = digest(&bytes);
+        if expected_hash.is_some_and(|expected| expected != hash) {
+            return Err("record_reference_mismatch".into());
+        }
+        publish(root, &bytes, &hash)?;
+        entry["sha256"] = json!(hash);
+    }
+    Ok(entry)
+}
+
 fn append(
     db: &mut Connection,
     root: &Path,
@@ -865,17 +891,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             artifact,
             retain,
         } => {
-            identifier(&dataset_id)?;
-            crate::results::regular_file(&artifact)?;
-            let bytes = fs::read(artifact)?;
-            let mut entry = json!({
-                "dataset_id":dataset_id, "input_content_fingerprint":dataset_fingerprint(&bytes)?
-            });
-            if retain {
-                let hash = digest(&bytes);
-                publish(root, &bytes, &hash)?;
-                entry["sha256"] = json!(hash);
-            }
+            let entry = stage_dataset(root, &dataset_id, &artifact, retain, None)?;
             revision = insert(&mut db, &dataset_id, "dataset", entry.clone(), expected)?;
             entry
         }

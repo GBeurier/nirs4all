@@ -849,6 +849,81 @@ def test_experiment_model_is_an_explicit_export_choice(tmp_path):
         assert native_workspace(backup, "query", run_id=run_id)["result"]["predictions"]
 
 
+def test_record_retains_an_io_dataset_in_one_revision(tmp_path):
+    root = tmp_path / "source"
+    native_workspace(root, "create", project_id="fruit")
+    data, *_ = ragged_fixture()
+    artifact = tmp_path / "private spectra.json"
+    original = json.dumps(data, allow_nan=False).encode()
+    artifact.write_bytes(original)
+    digest = hashlib.sha256(original).hexdigest()
+    reference = {"kind": "dataset", "dataset_id": "input", "sha256": digest}
+    request = {
+        "profile": "analysis.v1",
+        "record_id": "study",
+        "fingerprint": "study:1",
+        "payload_json": '{"input":"input"}',
+    }
+
+    def append(*refs):
+        return native_workspace(root, "append_record", **request, references=list(refs))
+
+    retained = {**reference, "artifact": str(artifact)}
+    before = native_workspace(root, "list")
+    with pytest.raises(RuntimeError, match="record_reference_mismatch"):
+        append({**retained, "sha256": "0" * 64})
+    # A failed second dependency must roll back the dataset catalog entry.
+    with pytest.raises(RuntimeError, match="unknown_entry"):
+        append(retained, {**reference, "dataset_id": "unknown"})
+    assert native_workspace(root, "list") == before
+    with pytest.raises(RuntimeError, match="unknown_entry"):
+        native_workspace(
+            root,
+            "export_dataset",
+            dataset_id="input",
+            destination=str(tmp_path / "absent"),
+        )
+
+    receipt = append(retained)
+    assert receipt["revision"] == 1
+    assert receipt["result"]["references"] == [reference]
+    assert append(retained) == append(reference) == receipt
+    record = (root / "objects" / receipt["result"]["sha256"]).read_bytes()
+    assert str(artifact).encode() not in record
+    assert json.loads(record)["references"] == [reference]
+    moved = tmp_path / "reformatted.json"
+    moved.write_bytes(original + b"\n")
+    conflict = {
+        **retained,
+        "artifact": str(moved),
+        "sha256": hashlib.sha256(moved.read_bytes()).hexdigest(),
+    }
+    with pytest.raises(RuntimeError, match="identity_conflict"):
+        append(conflict)
+    with pytest.raises(RuntimeError, match="record_reference_mismatch"):
+        append({**reference, "sha256": "0" * 64})
+    native_workspace(
+        root, "register_dataset", dataset_id="external", artifact=str(artifact)
+    )
+    with pytest.raises(RuntimeError, match="dataset_not_retained"):
+        append({**reference, "dataset_id": "external"})
+    artifact.unlink()
+
+    archive = tmp_path / "portable.n4w"
+    copy = tmp_path / "copy"
+    native_workspace(root, "pack", destination=str(archive))
+    native_workspace(copy, "unpack", archive=str(archive))
+    observed = native_workspace(
+        copy, "read_record", profile="analysis.v1", record_id="study"
+    )
+    assert observed["result"]["references"] == [reference]
+    restored = tmp_path / "spectra.json"
+    native_workspace(
+        copy, "export_dataset", dataset_id="input", destination=str(restored)
+    )
+    assert restored.read_bytes() == original
+
+
 def test_dataset_reference_and_opt_in_copy(tmp_path):
     """Distinguish IO content from retained bytes and bind both to the same run."""
     root = tmp_path / "source"
