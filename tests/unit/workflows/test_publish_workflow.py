@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any, cast
@@ -93,7 +94,9 @@ def test_release_build_checks_final_citations_even_on_dry_runs(tmp_path: Path, v
     (tmp_path / "nirs4all/__init__.py").write_text(f'__version__ = "{version}"\n')
     (tmp_path / ".zenodo.json").write_text('{"title": "nirs4all", "version": "1.7.0"}')
     (tmp_path / "Dockerfile").write_text("FROM python:3.11\n")
-    result = subprocess.run(["bash", "-ec", steps[gate]["run"]], cwd=tmp_path, text=True, capture_output=True, timeout=10)
+    # The step calls "python": use the one that runs the tests.
+    environment = {**os.environ, "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.environ["PATH"]])}
+    result = subprocess.run(["bash", "-ec", steps[gate]["run"]], cwd=tmp_path, env=environment, text=True, capture_output=True, timeout=10)
     assert result.returncode == expected, result.stdout + result.stderr
     if expected:
         assert ".zenodo.json" in result.stdout
