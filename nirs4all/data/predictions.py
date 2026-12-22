@@ -1700,7 +1700,7 @@ class Predictions:
             removals.append(group.sort(metric, descending=not ascending, nulls_last=True).tail(int(len(group) * fraction)))
         worst = pl.concat(removals)
         threshold = worst[metric][0] if len(worst) and len(groups) == 1 else None
-        removed = 0 if dry_run else store._delete_predictions(worst["prediction_id"].to_list())
+        removed = 0 if dry_run else store._delete_predictions(worst["prediction_id"].to_list)
         return {"removed": removed, "remaining": len(rows) - removed, "threshold_score": threshold}
 
     def remove_run(self, run_id: str, *, dry_run: bool = False) -> dict[str, int]:

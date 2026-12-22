@@ -120,7 +120,9 @@ for examples.
 `WorkspaceStore.delete_run(run_id)` removes a run, or a closed group with its
 runs, and returns the number of removed rows. `Predictions.remove_dataset(name)`
 removes the predictions of a dataset, `remove_bottom(fraction)` the worst ones
-and `WorkspaceStore.delete_prediction(prediction_id)` a single one. The files stay in the project for
+and `WorkspaceStore.delete_prediction(prediction_id)` a single one. A calibration,
+robustness report or tuning result that names what you remove is no longer listed
+or loaded, but its record stays in the project and in its backups. The files stay in the project for
 readers that are still open, so the disk space is not freed. A Core `backup` copies only the
 files that the project still uses:
 

@@ -9,17 +9,23 @@ from pathlib import Path
 import numpy as np
 import pytest
 from nirs4all_core import native_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
 from nirs4all.pipeline.dagml.tuning_contracts import TrialResult, TuningResult, parse_tuning_spec
+from nirs4all.workspace.store import WorkspaceStore
 
 
 @pytest.mark.skipif(not os.environ.get("NIRS4ALL_CORE_CLI"), reason="requires the native Core workspace CLI")
 def test_backup_preserves_report_labels_and_prediction_identities(tmp_path: Path) -> None:
     project, backup = tmp_path / "project", tmp_path / "backup"
     identity = native_workspace(project, "create", project_id="grain")
-    owner = {"run_id": "trial-7", "pipeline_id": "pipeline-1", "chain_id": "ridge"}
+    x = np.random.default_rng(4).normal(size=(12, 3))
+    nirs4all.run([KFold(3), Ridge()], (x, x[:, 0]), workspace_path=project, save_charts=False, verbose=0)
+    with WorkspaceStore.open_readonly(project) as store:
+        owner = store.query_chain_summaries().select("run_id", "pipeline_id", "chain_id").row(0, named=True)
     tuning = TuningResult(
         tuning=parse_tuning_spec({"engine": "optuna", "space": {"model.alpha": [1, 2]}, "metric": "rmse", "direction": "minimize", "n_trials": 2, "sampler": "grid"}),
         best_params={"model.alpha": 2},
@@ -54,8 +60,7 @@ def test_backup_preserves_report_labels_and_prediction_identities(tmp_path: Path
     assert native_workspace(backup, "list", read_only=True) == captured
     assert captured["workspace_id"] == identity["workspace_id"]
     assert captured["project_id"] == "grain"
-    # The host labels are evidence. They cannot fabricate completed native runs.
-    assert captured["result"]["runs"] == []
+    assert [run["run_id"] for run in captured["result"]["runs"]] == [owner["run_id"]]
     assert not (backup / "store.sqlite").exists()
     reloaded = nirs4all.load_workspace_predict_result(backup, prediction_id)
     np.testing.assert_array_equal(reloaded.y_pred, predicted)
@@ -73,5 +78,8 @@ def test_backup_preserves_report_labels_and_prediction_identities(tmp_path: Path
         assert load(backup, original.fingerprint).to_dict() == original.to_dict()
 
     with pytest.raises(RuntimeError, match="identity_conflict"):
-        nirs4all.save_workspace_tuning_result(backup, tuning, tuning_id=tuning_id, **(owner | {"chain_id": "other"}))
+        nirs4all.save_workspace_tuning_result(backup, tuning, tuning_id=tuning_id, name="other", **owner)
+    # A label cannot name a run that the workspace does not have.
+    with pytest.raises(ValueError, match="chain_id.*'other'"):
+        nirs4all.save_workspace_tuning_result(backup, tuning, **(owner | {"chain_id": "other"}))
     assert native_workspace(backup, "list", read_only=True) == captured

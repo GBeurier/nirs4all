@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 from functools import wraps
@@ -24,7 +24,16 @@ from nirs4all.core.task_type import matches_task_type
 
 from ._fields import canonical_optional_id
 from ._project import RUN_END as _END
-from ._project import ensure_project, group_is_open, open_snapshot, publish_at_current_revision, require_project, run_timestamp, snapshot_pin
+from ._project import (
+    ensure_project,
+    group_is_open,
+    open_snapshot,
+    publish_at_current_revision,
+    require_project,
+    retry_on_conflict,
+    run_timestamp,
+    snapshot_pin,
+)
 from ._results import ResultKind, list_result_rows, read_result
 from ._tables import PREDICTION_COLUMNS, RELATION_COLUMNS
 
@@ -271,7 +280,7 @@ class WorkspaceStore:
         The runs stay in the history without predictions. Core keeps the bytes
         of a published run, so the files do not become smaller.
         """
-        return self._delete_predictions(self._dataset_prediction_ids(dataset_name))
+        return self._delete_predictions(lambda: self._dataset_prediction_ids(dataset_name))
 
     def delete_prediction(self, prediction_id: str) -> bool:
         """Remove one prediction from the workspace. Return ``False`` if it does not exist.
@@ -279,16 +288,44 @@ class WorkspaceStore:
         The chain keeps its scores, because they describe the trained models and
         not the listed rows. Core keeps the bytes of the run.
         """
-        return self._delete_predictions([prediction_id]) == 1
+        return self._delete_predictions(lambda: [prediction_id]) == 1
 
-    def _delete_predictions(self, prediction_ids: list[str]) -> int:
-        """Remove the listed predictions in one revision and return their number."""
+    def _delete_predictions(self, find: Callable[[], list[str]]) -> int:
+        """Remove the predictions that ``find`` lists, in one revision, and return their number."""
         if self._read_only:
             raise PermissionError("Removing predictions requires a writable workspace")
-        known = set(self._dataset_prediction_ids()).intersection(prediction_ids)
-        if known:
-            self._list_predictions(sorted(known), listed=False)
-        return len(known)
+
+        def remove() -> int:
+            known = set(self._dataset_prediction_ids()).intersection(find())
+            if known:
+                self._list_predictions(sorted(known), listed=False)
+            return len(known)
+
+        return self._at_current_revision(remove)
+
+    def _at_current_revision(self, remove: Callable[[], int]) -> int:
+        """Run a removal on the last commit, and again if another writer commits before it."""
+        def attempt() -> int:
+            self._reopen()
+            return remove()
+
+        self._require_writable()
+        return retry_on_conflict(attempt)
+
+    def _has_removals(self) -> bool:
+        catalog = self._project.index
+        return bool(catalog.get("removed_runs")) or any(row["profile"] in (_RETIRED, _PREDICTION_LIST) for row in catalog.get("records", []))
+
+    def _owner_ids(self) -> dict[str, set[str]]:
+        """List the runs, pipelines, chains and predictions that a stored result can name."""
+        chains = [chain for _, _, chain in self._chains()]
+        return {
+            "run_id": {*self._runs(), *self._groups()},
+            "pipeline_id": {chain["pipeline_id"] for chain in chains},
+            "chain_id": {chain["chain_id"] for chain in chains},
+            "prediction_id": {*self._dataset_prediction_ids(),
+                              *(row["aggregate_view"]["id"] for chain in chains for row in chain["predictions"] if "aggregate_view" in row)},
+        }
 
     def delete_run(self, run_id: str, delete_artifacts: bool = True) -> int:
         """Remove a standalone run, or a closed group with all its runs, in one revision.
@@ -301,6 +338,9 @@ class WorkspaceStore:
         """
         if self._read_only:
             raise PermissionError("Removing a run requires a writable workspace")
+        return self._at_current_revision(lambda: self._remove_run(run_id))
+
+    def _remove_run(self, run_id: str) -> int:
         catalog = self._project.index
         parents = _parents(catalog)
         runs = self._runs()

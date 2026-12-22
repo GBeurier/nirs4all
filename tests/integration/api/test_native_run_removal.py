@@ -130,7 +130,7 @@ def test_existing_writer_never_creates_a_replacement_project(tmp_path):
     assert not missing.exists()
 
 
-def test_delete_standalone_checks_permissions_identity_and_revision(workspace):
+def test_delete_standalone_checks_permissions_and_uses_the_last_revision(workspace):
     run_id = _train(workspace, "Standalone Ridge")
     original = _inventory(workspace)
     with WorkspaceStore.open_readonly(workspace) as reader:
@@ -146,14 +146,12 @@ def test_delete_standalone_checks_permissions_identity_and_revision(workspace):
             group = other.begin_run("Competing publication", {}, [])
             other.complete_run(group, {})
         current = _inventory(workspace)
-        with pytest.raises(RuntimeError, match="revision_conflict"):
-            stale.delete_run(run_id)
-        assert _inventory(workspace) == current
+        predictions = stale.query_predictions(run_id=run_id).height
+        assert predictions
+        assert stale.delete_run(run_id) == 3 + predictions
+        assert _inventory(workspace)["revision"] == current["revision"] + 1
 
     with WorkspaceStore(workspace) as writer:
-        predictions = writer.query_predictions(run_id=run_id).height
-        assert predictions
-        assert writer.delete_run(run_id) == 3 + predictions
         assert writer.get_run(run_id) is None
         assert writer.get_run(group)["status"] == "completed"
         group_revision = _inventory(workspace)["revision"]

@@ -690,6 +690,14 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Recipes with a transform of `n4m` now have the test predictions of each fold
   and of the averages, like other recipes: 17 rows instead of 12 for one model
   and three folds. `result.num_predictions` counts them. Scores do not change.
+- A calibration, robustness report or tuning result that names a run, pipeline,
+  chain or prediction is no longer listed or loaded once that is removed, as in
+  SDK 1.10.0. Its record stays in the project files, also in a `backup`.
+- An ID that the workspace does not have is refused with a `ValueError` when
+  you save such a result. SDK 1.10.0 raised a `sqlite3.IntegrityError`.
+- `predict`, `explain` and `retrain` name a `chain_id` that the workspace does
+  not have. The error is an `RtError` and a `ValueError`, so code that catches
+  the error of SDK 1.10.0 still works.
 - `WorkspaceStore.replay_chain` requires `trust_host_state=True`. In SDK 1.10.0
   it stopped with an error on every run of `nirs4all.run`.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
