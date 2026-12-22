@@ -7,7 +7,7 @@ Meta-model stacking (stacked generalization) is an ensemble technique that combi
 In nirs4all, the `MetaModel` operator provides a flexible, robust implementation of stacking that:
 
 - **Prevents data leakage** through out-of-fold (OOF) predictions
-- **Supports flexible source selection** (all, explicit, top-K, diversity)
+- **Supports source selection** (all models, models by name, or the best models)
 - **Can require a minimum outer coverage** when the folds do not validate every training row
 - **Integrates with branches** for multi-preprocessing pipelines
 - **Persists and reloads** seamlessly for production use
@@ -27,7 +27,6 @@ import nirs4all
 from nirs4all.operators.models import MetaModel
 
 # Pipeline with base models and meta-learner
-
 result = nirs4all.run(pipeline=[
     MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),  # Required for OOF
@@ -36,6 +35,24 @@ result = nirs4all.run(pipeline=[
     {"model": MetaModel(model=Ridge(alpha=1.0))},       # Meta-learner
 ], dataset="path/to/data/", name="Stacking")
 ```
+
+### Two Forms
+
+| Form | Use it when |
+|------|-------------|
+| Base models, then `{"model": MetaModel(...)}` | The base models share their preprocessing, or you need a `StackingConfig`, class probabilities or a second meta-model |
+| A `branch`, `{"merge": "predictions"}`, then a model | Each base model needs its own preprocessing or tuning |
+
+In the first form, each base model uses all the preprocessing steps that stand
+before it. A step between two base models applies to the later ones only. The
+last step before the meta-model must be a base model. In the second form,
+preprocessing steps may stand before the branch or inside each branch. Each base
+model fits its preprocessing on its own training rows, in the inner folds too.
+
+`y_processing` before the base models applies to the base models only. Their
+predictions return to the units of the target, and the meta-model learns in
+these units. Both forms refuse `exclude`: remove these samples from the dataset
+before the run.
 
 ## Core Concepts
 
@@ -61,9 +78,14 @@ The `source_models` parameter controls which base models contribute to the meta-
 | Mode | Syntax | Description |
 |------|--------|-------------|
 | All Previous | `source_models="all"` (default) | Use all models before the MetaModel |
-| Explicit | `source_models=["Model1", "Model2"]` | Use specific named models |
-| Top-K | `source_models={"top_k": 3, "metric": "r2"}` | Best N models by metric |
-| Diversity | `source_models={"diversity": True, "max_models": 5}` | Diverse model selection |
+| Explicit | `source_models=["PLS_3", "PLS_5"]` | Use the models with these names |
+| Best models | `selector=TopKByMetricSelector(k=3, metric="r2")` | Keep the best models by a validation metric |
+| Diversity | `selector=DiversitySelector(max_per_class=1)` | Keep the best models of each class |
+
+The name of a base model is its `name`, or its class when it has none.
+`source_models` accepts no dictionary. Import the selectors from
+`nirs4all.operators.models.selection`. To select among the models of one branch,
+see [Pattern 2](#pattern-2-top-k-selection).
 
 ### Coverage Strategies
 
@@ -78,7 +100,7 @@ The outer folds can still leave training rows without validation. `ShuffleSplit(
 
 These names describe an older method, and are kept for existing recipes. The last four strategies give the same numbers as `STRICT` when the run is accepted. To require that every training row is validated, use `DROP_INCOMPLETE` with `min_coverage_ratio=1.0`, or use a k-fold splitter.
 
-A `MetaModel` placed after `{"merge": "predictions"}` accepts only `STRICT`. The run refuses the other strategies there.
+A `MetaModel` placed after `{"merge": "predictions"}` reads every branch, so `BranchScope.CURRENT_ONLY` and `BranchScope.ALL_BRANCHES` give the same result there. The run refuses other coverage strategies, test aggregations, `source_models` and `use_proba` in this form.
 
 ### Test Aggregation
 
@@ -98,7 +120,7 @@ The final meta-model learns from the out-of-fold predictions. On new samples, it
 
 ```python
 MetaModel(
-    model,                    # Required: sklearn-compatible meta-learner
+    model=Ridge(),            # Required: sklearn-compatible meta-learner
     source_models="all",      # Source selection mode
     use_proba=False,          # Use probabilities (classification)
     stacking_config=None,     # StackingConfig instance
@@ -113,17 +135,15 @@ from nirs4all.operators.models import StackingConfig, CoverageStrategy, TestAggr
 config = StackingConfig(
     coverage_strategy=CoverageStrategy.STRICT,    # Whether to check the outer coverage
     test_aggregation=TestAggregation.MEAN,        # Base models for the test set
-    branch_scope=BranchScope.CURRENT_ONLY,        # Which branches to use
+    branch_scope=BranchScope.CURRENT_ONLY,        # ALL_BRANCHES is accepted after a merge
     min_coverage_ratio=1.0,                       # Minimum validated share (not with STRICT)
-    allow_no_cv=False,                            # Allow non-CV pipelines
+    allow_no_cv=False,                            # Accept a pipeline without a splitter
 )
 ```
 
 ## Usage Patterns
 
 ### Pattern 1: Named Source Selection
-
-Select specific models by name:
 
 ```python
 pipeline = [
@@ -134,34 +154,32 @@ pipeline = [
     {"model": PLSRegression(n_components=10), "name": "PLS_10"},
     RandomForestRegressor(n_estimators=100),  # Not selected
 
-    # Only use PLS models
-    {"model": MetaModel(
-        model=Ridge(),
-        source_models=["PLS_3", "PLS_5", "PLS_10"],
-    )},
+    # Only use the PLS models
+    {"model": MetaModel(model=Ridge(), source_models=["PLS_3", "PLS_5", "PLS_10"])},
 ]
 ```
 
 ### Pattern 2: Top-K Selection
 
-Automatically select best models:
+Keep the best models of a branch:
 
 ```python
 pipeline = [
-    MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
-    # Many base models...
-    PLSRegression(n_components=3),
-    PLSRegression(n_components=5),
-    PLSRegression(n_components=10),
-    RandomForestRegressor(n_estimators=50),
-    GradientBoostingRegressor(n_estimators=50),
-
-    # Select top 3 by validation R²
-    {"model": MetaModel(
-        model=Ridge(),
-        source_models={"top_k": 3, "metric": "r2"},
-    )},
+    {"branch": [
+        [
+            {"model": PLSRegression(n_components=3), "name": "PLS_3"},
+            {"model": PLSRegression(n_components=5), "name": "PLS_5"},
+            {"model": PLSRegression(n_components=10), "name": "PLS_10"},
+        ],
+        [RandomForestRegressor(n_estimators=50)],
+    ]},
+    # The two best PLS models by validation R², and the forest
+    {"merge": {"predictions": [
+        {"branch": 0, "select": {"top_k": 2}, "metric": "r2"},
+        {"branch": 1},
+    ]}},
+    {"model": Ridge()},
 ]
 ```
 
@@ -182,6 +200,7 @@ pipeline = [
     MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
     PLSRegression(n_components=5),
+    RandomForestRegressor(n_estimators=50),
     {"model": MetaModel(model=Ridge(), stacking_config=config)},
 ]
 ```
@@ -192,7 +211,6 @@ Stack models from preprocessing branches:
 
 ```python
 from n4m.roles import FirstDerivative, SecondDerivative
-from nirs4all.operators.models import MetaModel, StackingConfig, BranchScope
 
 pipeline = [
     MinMaxScaler(),
@@ -207,47 +225,40 @@ pipeline = [
     {"merge": "predictions"},
 
     # Stack all branch models
-    {"model": MetaModel(
-        model=Ridge(),
-        stacking_config=StackingConfig(
-            branch_scope=BranchScope.ALL_BRANCHES,
-        ),
-    )},
+    {"model": Ridge()},
 ]
 ```
 
 ### Pattern 5: Multi-Level Stacking
 
-Create hierarchical stacking:
+Name the models of each level:
 
 ```python
 pipeline = [
     MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
 
-    # Level 0: Base models
-    {"model": PLSRegression(n_components=3), "name": "PLS_L0"},
-    {"model": PLSRegression(n_components=10), "name": "PLS10_L0"},
-    RandomForestRegressor(n_estimators=50),
+    # Level 0: base models
+    {"model": PLSRegression(n_components=5), "name": "PLS_L0"},
+    {"model": RandomForestRegressor(n_estimators=50), "name": "RF_L0"},
 
-    # Level 1: Stack PLS models only
-    {"model": MetaModel(
-        model=Ridge(),
-        source_models=["PLS_L0", "PLS10_L0"],
-    ), "name": "Meta_L1"},
+    # Level 1: reads the two base models
+    {"model": MetaModel(model=Ridge(), source_models=["PLS_L0", "RF_L0"]), "name": "Meta_L1"},
 
-    # Level 2: Final meta-model
-    {"model": MetaModel(
-        model=Lasso(alpha=0.1),
-    ), "name": "Meta_L2"},
+    # Level 2: reads the base models and Meta_L1
+    {"model": MetaModel(model=Ridge(alpha=0.1), source_models="all"), "name": "Meta_L2"},
 ]
 ```
+
+At level 2 and above, `source_models="all"` reads every earlier model, base
+models included. Use `source_models=["Meta_L1"]` to read the level below only.
 
 ### Pattern 6: Classification Stacking
 
 Stack classification models:
 
 ```python
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 
@@ -278,7 +289,6 @@ With two classes, each base model gives the probability of the second class. Wit
 - **Set random_state** - Ensure reproducibility
 - **Start simple** - Begin with default settings, then tune
 - **Use diverse base models** - Mix linear and non-linear models
-- **Name your models** - Makes source selection clearer
 - **Test on held-out data** - Validate improvement on unseen data
 
 ### ❌ DON'T
@@ -305,9 +315,10 @@ Solution:
 2. Or lower min_coverage_ratio
 ```
 
-**"Source model not found: ModelName"**
+**"sequential MetaModel requires a supported native OOF feature contract"**
 ```
-Solution: Verify model names match exactly (case-sensitive)
+Solution: Place all preprocessing steps before the last base model, and use
+existing model names in source_models. The message lists these names
 ```
 
 **"No fold data found"**
@@ -328,7 +339,7 @@ Solution: Ensure cross-validation splitter is before base models
    ```python
    # After run
    for entry in result.top(5):
-       print(f"{entry.name}: RMSE={entry.rmse:.4f}")
+       print(f"{entry['model_name']}, fold {entry['fold_id']}: {entry['val_score']:.4f}")
    ```
 
 3. **Export best model**:
@@ -349,12 +360,11 @@ class MetaModel:
     ----------
     model : estimator
         Sklearn-compatible meta-learner (e.g., Ridge, LogisticRegression)
-    source_models : str, list, or dict
+    source_models : str or list
         Source model selection:
         - "all": Use all previous models (default)
-        - ["name1", "name2"]: Use specific named models
-        - {"top_k": N, "metric": "r2"}: Use top N by metric
-        - {"diversity": True}: Use diverse selection
+        - ["PLS_3", "PLS_5"]: Use the models with these names. A model
+          without a name is called by its class
     use_proba : bool
         For classification: use probabilities instead of predictions
     stacking_config : StackingConfig
@@ -377,12 +387,12 @@ class StackingConfig:
     test_aggregation : TestAggregation
         Which base models give the test features
     branch_scope : BranchScope
-        Which branches contribute source models
+        CURRENT_ONLY, or ALL_BRANCHES after {"merge": "predictions"}
     min_coverage_ratio : float
         Minimum share of training rows validated by the outer folds
         (0.0-1.0). Keep 1.0 with STRICT, which does not check it.
     allow_no_cv : bool
-        Allow stacking without cross-validation
+        Accept a pipeline without a cross-validation splitter
     """
 ```
 
@@ -402,9 +412,9 @@ class TestAggregation(Enum):
     BEST_FOLD = "best"             # The best fold model only
 
 class BranchScope(Enum):
-    CURRENT_ONLY = "current_only"  # Only current branch
-    ALL_BRANCHES = "all_branches"  # All branches
-    SPECIFIED = "specified"        # Explicitly listed
+    CURRENT_ONLY = "current_only"  # The default, and the only value that a run accepts
+    ALL_BRANCHES = "all_branches"
+    SPECIFIED = "specified"
 ```
 
 ## See Also

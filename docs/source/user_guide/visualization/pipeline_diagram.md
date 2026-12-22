@@ -153,11 +153,11 @@ Multi-source datasets with per-source preprocessing:
 ```python
 from n4m import roles
 pipeline = [
-    {"source_branch": {
-        "NIR": [SNV(), FirstDerivative()],
-        "Raman": [roles.MSC(), roles.Detrend()],
-    }},
-    {"merge_sources": "concat"},
+    {"branch": {"by_source": True, "steps": {
+        "source_0": [SNV(), FirstDerivative()],
+        "source_1": [roles.MSC(), roles.Detrend()],
+    }}},
+    {"merge": {"sources": "concat"}},
     PLSRegression(n_components=10),
 ]
 ```

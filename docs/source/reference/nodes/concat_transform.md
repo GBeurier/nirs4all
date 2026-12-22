@@ -120,7 +120,7 @@ pipeline = [
     {"model": Ridge(alpha=1.0)},
 ]
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="legacy",
+    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
                          workspace_path=workspace, save_charts=False, verbose=0)
     print("CV validation score:", result.cv_best_score)
     print("Selected model test RMSE:", result.best_rmse)
@@ -134,8 +134,7 @@ with tempfile.TemporaryDirectory() as workspace:
 **What to expect:** 31 SNV features plus three PCA scores make 34 columns for
 Ridge. All 48 observation identities and targets remain. PCA learns its axes
 from training data; new rows use saved axes.
-The standalone example explicitly selects `engine="legacy"`, where this
-controller is available. Use independently held-out evaluation when comparing
+Use independently held-out evaluation when comparing
 learned feature constructions.
 
 ## What each list level means

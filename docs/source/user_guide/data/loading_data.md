@@ -278,15 +278,16 @@ dataset = DatasetConfigs({
 
 ### Processing Multi-Source Data
 
-Use `source_branch` to apply different preprocessing to each source:
+Use a `by_source` branch to apply different preprocessing to each source. The
+sources are named `source_0`, `source_1`, … in the order of the list:
 
 ```python
 pipeline = [
-    {"source_branch": {
-        0: [StandardNormalVariate(), FirstDerivative()],  # NIR source
-        1: [StandardScaler()]                             # Markers source
-    }},
-    {"merge_sources": "concat"},  # Combine sources
+    {"branch": {"by_source": True, "steps": {
+        "source_0": [StandardNormalVariate(), FirstDerivative()],  # NIR source
+        "source_1": [StandardScaler()],                            # Markers source
+    }}},
+    {"merge": {"sources": "concat"}},  # Combine sources
     {"model": PLSRegression(n_components=10)}
 ]
 ```

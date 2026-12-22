@@ -17,7 +17,7 @@ cache_config
 :link: cache_config
 :link-type: doc
 
-Configure step-level caching and memory optimization for pipeline execution.
+Settings of the step cache of an older engine. `nirs4all.run` refuses them.
 :::
 
 ::::
@@ -27,12 +27,11 @@ Configure step-level caching and memory optimization for pipeline execution.
 Configuration objects are passed to API functions like `nirs4all.run()`:
 
 ```python
-from nirs4all.config.cache_config import CacheConfig
+from nirs4all.data import DatasetConfigs
 
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset=dataset,
-    cache=CacheConfig(step_cache_enabled=True),
+    dataset=DatasetConfigs("path/to/data", task_type="regression"),
 )
 ```
 
@@ -40,5 +39,5 @@ Most configurations are optional and use sensible defaults.
 
 ## See Also
 
-- {doc}`/user_guide/pipelines/cache_optimization` - Cache optimization guide
+- {doc}`/user_guide/pipelines/cache_optimization` - Time and memory of large searches
 - {doc}`/reference/pipeline_syntax` - Pipeline syntax reference

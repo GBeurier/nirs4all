@@ -143,7 +143,7 @@ pipeline = [
     {"model": PLSRegression(n_components=3)},
 ]
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="legacy",
+    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
                          workspace_path=workspace, save_charts=False, verbose=0)
     print("CV validation score:", result.cv_best_score)
     print("Target-adaptation RMSE (not an independent test):", result.best_rmse)

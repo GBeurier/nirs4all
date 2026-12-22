@@ -66,11 +66,6 @@ For a recipe that runs in those languages, use {doc}`/guide/languages`.
       }
     },
     {
-      "merge": {
-        "sources": "concat"
-      }
-    },
-    {
       "split": {
         "class": "sklearn.model_selection.KFold",
         "params": {
@@ -103,8 +98,6 @@ pipeline:
     expected_reps: 4
     on_unequal: error
     source_names: rep_{i}
-- merge:
-    sources: concat
 - split:
     class: sklearn.model_selection.KFold
     params:
@@ -145,12 +138,11 @@ pipeline = [
         "column": "Sample_ID", "expected_reps": 4,
         "on_unequal": "error", "source_names": "rep_{i}",
     }},
-    {"merge": {"sources": "concat"}},
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"model": PLSRegression(n_components=3)},
 ]
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="legacy",
+    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
                          workspace_path=workspace, save_charts=False, verbose=0)
     print("CV validation score:", result.cv_best_score)
     print("Selected model test RMSE:", result.best_rmse)
@@ -162,7 +154,7 @@ with tempfile.TemporaryDirectory() as workspace:
 
 
 **What to expect:** 120 scan rows become 30 material rows. Four 31-column sources
-are joined into 124 columns. CV now splits the 24 training materials, not the
+are joined into 124 columns before the model. No merge step is needed. CV now splits the 24 training materials, not the
 96 scans. The six held-out materials receive six predictions.
 `rep_0` means the first stored scan of each material; it does not mean instrument 0.
 

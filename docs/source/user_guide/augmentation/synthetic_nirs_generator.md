@@ -456,6 +456,7 @@ edge_config = EdgeArtifactsConfig(
     stray_fraction=0.002,
     left_peak_amplitude=0.05,
     right_peak_amplitude=0.03,
+    curvature_type="smile",            # "smile", "frown" or "asymmetric"
 )
 
 generator = SyntheticNIRSGenerator(

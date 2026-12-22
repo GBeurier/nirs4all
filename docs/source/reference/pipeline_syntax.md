@@ -265,22 +265,23 @@ pipeline = [
 
 ---
 
-### 5. String - File Path (Saved Transformer)
+### 5. Object - Transformer Loaded from a File
 
-**Syntax**: Path to a saved transformer file (`.pkl`, `.joblib`).
+**Syntax**: Load the object, then use it as a step. `run` refuses a file path
+such as `"transformer.pkl"`.
 
 ```python
+import joblib
+
+joblib.dump(StandardScaler(), "transformer.joblib")
+
 pipeline = [
-    "my/super/transformer.pkl"
+    joblib.load("transformer.joblib")
 ]
 ```
 
-**Behavior**: Loads the transformer from disk during execution.
-
-**Serializes to**:
-```json
-"my/super/transformer.pkl"
-```
+**Behavior**: The step keeps the parameters of the object. `run` fits it again on
+the training rows of each fold and does not use the state saved in the file.
 
 ---
 
@@ -508,21 +509,24 @@ pipeline = [
 
 ---
 
-### 5. Model - String File Path
+### 5. Model - Loaded from a File
 
-**Syntax**: Path to saved model file.
+**Syntax**: Load the model, then use it as a step. `run` refuses a file path such
+as `"My_awesome_model.pkl"`.
 
 ```python
+import joblib
+
+joblib.dump(PLSRegression(n_components=10), "my_model.joblib")
+
 pipeline = [
-    "My_awesome_model.pkl",           # Scikit-learn model
-    "My_awesome_tf_model.keras",      # TensorFlow/Keras model
-    "my_model.pth"                    # PyTorch model
+    {"model": joblib.load("my_model.joblib")}
 ]
 ```
 
-**Behavior**: Loads model from disk (framework detected by extension).
-
-**Serializes to**: (preserves file path)
+**Behavior**: `run` trains the model again with its parameters. To predict with a
+trained pipeline, or to train it further, see
+{doc}`/user_guide/predictions/making_predictions`.
 
 ---
 
@@ -646,7 +650,7 @@ pipeline = [
 - `verbose`: 0=silent, 1=basic, 2=detailed
 - `approach`: "single", "grouped", or "individual"
 - `eval_mode`: "best" or "avg" (for grouped approach)
-- `sample`: Optimizer strategy ("random", "grid", "bayes", "tpe", "hyperband", etc.)
+- `sample`: Optimizer strategy ("tpe", "random", "grid", "cmaes", "binary" or "auto")
 - `model_params`: Dict of parameters to optimize
   - Value format: `(type, min, max)` for ranges
   - Or list `[value1, value2, ...]` for categorical
@@ -689,7 +693,7 @@ pipeline = [
         "finetune_params": {
             "n_trials": 30,
             "verbose": 2,
-            "sample": "hyperband",
+            "sample": "tpe",
             "approach": "single",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],      # Categorical choices
@@ -714,22 +718,19 @@ pipeline = [
 
 ---
 
-### 9. Model - Custom Code File
+### 9. Model - Your Own Class
 
-**Syntax**: Dict with `source_file` and `class` keys.
+**Syntax**: Import the class, or give its import path as a string. The module must
+be importable from the folder where Python runs.
 
 ```python
 pipeline = [
-    {
-        "source_file": "my_model.py",
-        "class": "MyAwesomeModel"
-    }
+    {"model": "my_model.MyAwesomeModel"}   # Class MyAwesomeModel in my_model.py
 ]
 ```
 
-**Behavior**: Dynamically imports `MyAwesomeModel` from `my_model.py`.
-
-**Serializes to**: (preserves source file and class name)
+**Behavior**: Same as `from my_model import MyAwesomeModel` followed by
+`{"model": MyAwesomeModel()}`. The class needs `fit` and `predict`.
 
 ---
 
@@ -924,11 +925,9 @@ from n4m import roles
     "derivative": [FirstDerivative()],
 }}
 
-# Generator syntax
-{"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}}
 ```
 
-**Behavior**: Creates N parallel pipeline contexts. Steps after `branch` execute on all branches.
+**Behavior**: Creates one path per branch. Without a `merge`, the steps after `branch` run on every branch.
 
 ---
 
@@ -938,150 +937,73 @@ from n4m import roles
 
 ```python
 # Simple string syntax
-{"merge": "features"}      # Concatenate X matrices horizontally
-{"merge": "predictions"}   # Collect OOF predictions for stacking
+{"merge": "features"}      # Join the columns of all branches
+{"merge": "predictions"}   # Out-of-fold predictions, for stacking
 {"merge": "all"}           # Both features and predictions
+{"merge": "concat"}        # Predictions of all groups of a by_metadata branch
 
-# Dict syntax for fine control
-{"merge": {
-    "features": "all",              # or [0, 2] for specific branches
-    "predictions": [1, 3],          # specific branches by index
-    "include_original": True,       # include pre-branch features
-    "aggregation": "mean",          # mean | median | std | min | max
-    "output_as": "features",        # features | sources | dict
-    "on_missing": "error",          # error | warn | skip
-    "on_shape_mismatch": "error",   # error | allow | pad | truncate
-    "unsafe": False,                # use OOF reconstruction (default)
-}}
+# Features of some branches, by position
+{"merge": {"features": [0, 2]}}
 
-# Mixed merge (features from some, predictions from others)
-{"merge": {"features": [0, 1], "predictions": [2]}}
-
-# Per-branch prediction configuration
+# One entry per branch, by position
 {"merge": {
     "predictions": [
         {"branch": 0, "select": "best", "metric": "rmse"},
         {"branch": 1, "select": {"top_k": 2}, "metric": "r2"},
-        {"branch": 2, "select": ["PLS", "Ridge"]},
-        {"branch": 3, "select": "all", "aggregate": "mean"},
+        {"branch": 2, "select": "all", "aggregate": "mean"},
     ]
+}}
+
+# Features from some branches, predictions from others
+{"merge": {
+    "features": [0, 1],
+    "predictions": [{"branch": 2, "select": "best", "metric": "rmse"}],
 }}
 ```
 
-**Merge modes:**
-- `"features"` - Concatenate feature matrices from branches
-- `"predictions"` - Collect OOF predictions (for stacking/ensemble)
-- `"all"` - Both features and predictions
-
 **Selection strategies (for predictions):**
-- `"all"` - All models in branch (default)
+- `"all"` - All models in the branch (default)
 - `"best"` - Best model by metric
 - `{"top_k": N}` - Top N models by metric
-- `["model1", "model2"]` - Explicit model names
 
 **Aggregation strategies (for predictions):**
-- `"separate"` - Each model as separate feature (default)
+- `"separate"` - Each model as a separate feature (default)
 - `"mean"` - Simple average
 - `"weighted_mean"` - Weighted by validation scores
-- `"proba_mean"` - Average class probabilities (classification)
 
-**Important**: `merge` always exits branch mode and returns to single-path execution.
+After `merge`, the pipeline continues with one path. {doc}`/user_guide/pipelines/merging`
+lists the options that `run` refuses.
 
 ---
 
-### `source_branch` - Per-Source Preprocessing
+### `by_source` - Per-Source Preprocessing
 
 For a plain sequential pipeline on multiple sources, `engine="dag-ml"`
 concatenates the sources before applying its preprocessing chain. For example,
 `[SNV(), KFold(3), {"model": Ridge()}]` normalizes each sample across the
-combined channels. This differs from the legacy engine's source-by-source SNV,
-including when the sources have unequal widths. Keep this early-fusion contract
-when migrating an existing DAG pipeline; source-specific preprocessing requires
-explicit source routing supported by the selected engine. The `source_branch`
-syntax below describes that routing rather than an implicit default.
+combined channels, including when the sources have unequal widths. To prepare
+each source on its own, use a `by_source` branch.
 
-**Syntax**: Dict with `source_branch` key for source-specific pipelines.
+**Syntax**: `branch` with `by_source` and `steps`, then a merge of the sources.
 
 ```python
 from n4m import roles
-# Named sources
-{"source_branch": {
-    "NIR": [SNV(), FirstDerivative()],
-    "Raman": [roles.MSC(), SavitzkyGolay()],
-    "markers": [StandardScaler()],
-}}
-
-# Indexed sources
-{"source_branch": {
-    0: [SNV()],
-    1: [roles.MSC()],
-}}
-
-# Auto mode (empty pipeline per source)
-{"source_branch": "auto"}
-
-# With default pipeline for unlisted sources
-{"source_branch": {
-    "NIR": [SNV()],
-    "_default_": [MinMaxScaler()],
-}}
-
-# Control auto-merge behavior
-{"source_branch": {
-    "NIR": [SNV()],
-    "Raman": [roles.MSC()],
-    "_merge_after_": False,        # Disable auto-merge (default: True)
-    "_merge_strategy_": "concat",  # Merge strategy if merging
-}}
+pipeline = [
+    {"branch": {"by_source": True, "steps": {
+        "source_0": [SNV(), FirstDerivative()],
+        "source_1": [roles.MSC()],
+    }}},
+    {"merge": {"sources": "concat"}},
+    {"model": PLSRegression(n_components=10)},
+]
 ```
 
-**Behavior**: Applies different preprocessing to each data source. By default, sources are merged after processing.
+Name every source. The sources of a list are named `source_0`, `source_1`, … in
+order. A list under `steps` applies the same steps to each source. `concat` joins
+the prepared sources side by side: shape `(n, sum_of_features)`.
 
----
-
-### `merge_sources` - Combine Data Sources
-
-**Syntax**: Dict with `merge_sources` key for combining source features.
-
-```python
-# Simple string syntax
-{"merge_sources": "concat"}   # Horizontal concatenation
-{"merge_sources": "stack"}    # 3D stacking (n, sources, features)
-{"merge_sources": "average"}  # Element-wise average
-
-# Dict syntax for options
-{"merge_sources": {
-    "strategy": "concat",           # concat | stack | dict
-    "sources": "all",               # or ["NIR", "markers"]
-    "on_incompatible": "error",     # error | flatten | pad | truncate
-    "output_name": "merged",
-    "preserve_source_info": True,
-}}
-
-# Weighted merging
-{"merge_sources": {
-    "mode": "concat",
-    "weights": {"NIR": 1.0, "Raman": 0.5}
-}}
-
-# Selective merging
-{"merge_sources": {
-    "sources": ["NIR", "markers"],  # Exclude Raman
-    "mode": "concat"
-}}
-```
-
-**Merge strategies:**
-- `"concat"` - Horizontal concatenation: `shape (n, sum_of_features)`
-- `"stack"` - 3D stacking: `shape (n, n_sources, n_features)` (requires uniform dimensions)
-- `"average"` - Element-wise average: `shape (n, n_features)` (requires identical dimensions)
-- `"dict"` - Keep as dictionary for multi-input models
-
-**Incompatibility handling (for stack/average):**
-- `"error"` - Raise error on shape mismatch (default)
-- `"flatten"` - Fall back to 2D concatenation
-- `"pad"` - Zero-pad shorter sources
-- `"truncate"` - Truncate longer sources
+`run` refuses the keyword `source_branch` and the source merges `stack`, `average`,
+`dict` and `weights`. See {doc}`/user_guide/pipelines/multi_source`.
 
 ---
 
@@ -1122,31 +1044,16 @@ pipeline = [
 ```python
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
-    {"source_branch": {
-        "NIR": [SNV(), FirstDerivative()],
-        "markers": [StandardScaler()],
-    }},
-    {"merge_sources": "concat"},
+    {"branch": {"by_source": True, "steps": {
+        "source_0": [SNV(), FirstDerivative()],
+        "source_1": [StandardScaler()],
+    }}},
+    {"merge": {"sources": "concat"}},
     PLSRegression(n_components=15),
 ]
 ```
 
-**Example: Nested Branching**
-```python
-from n4m import roles
-pipeline = [
-    MinMaxScaler(),
-    ShuffleSplit(n_splits=5, random_state=42),
-    # Level 1: preprocessing
-    {"branch": {"snv": [SNV()], "msc": [roles.MSC()]}},
-    {"merge": "features"},
-    # Level 2: models
-    {"branch": {"pls": [PLSRegression(5)], "ridge": [Ridge()]}},
-    {"merge": "predictions"},
-    # Final meta-model
-    Ridge(alpha=0.1),
-]
-```
+`run` refuses a branch inside a branch and a second branch after a merge.
 
 ---
 
@@ -1266,7 +1173,6 @@ pipeline:
 | **Instance (custom)** | `MinMaxScaler(feature_range=(0,2))` | Non-default params | `{"class": "...", "params": {"feature_range": [0, 2]}}` |
 | **String (module)** | `"sklearn.preprocessing.StandardScaler"` | Portable reference | `"sklearn.preprocessing._data.StandardScaler"` (same as class) |
 | **String (controller)** | `"chart_2d"` | Built-in operator | `"chart_2d"` |
-| **String (file)** | `"transformer.pkl"` | Saved object | `"transformer.pkl"` |
 | **Dict (explicit, defaults)** | `{"class": "sklearn.preprocessing.StandardScaler"}` | Full control | `"sklearn.preprocessing._data.StandardScaler"` (same as class) |
 | **Dict (explicit, params)** | `{"class": "...", "params": {...}}` | Full control | `{"class": "...", "params": {...}}` (non-default only) |
 | **Dict (operator)** | `{"y_processing": MinMaxScaler}` | Special operator | `{"y_processing": "sklearn.preprocessing._data.MinMaxScaler"}` |
@@ -1283,9 +1189,9 @@ pipeline:
 | **Branch (named)** | `{"branch": {"a": [A], "b": [B]}}` | Named parallel | Creates named branches |
 | **Merge features** | `{"merge": "features"}` | Combine X | Exits branch mode |
 | **Merge predictions** | `{"merge": "predictions"}` | Stack OOF preds | For stacking |
-| **Merge (dict)** | `{"merge": {"features": [0], "predictions": [1]}}` | Fine control | Mixed merge |
-| **Source branch** | `{"source_branch": {"NIR": [A], "Raman": [B]}}` | Per-source | Source-specific preprocessing |
-| **Merge sources** | `{"merge_sources": "concat"}` | Combine sources | concat \| stack \| average |
+| **Merge (dict)** | `{"merge": {"features": [0], "predictions": [{"branch": 1, "select": "best", "metric": "rmse"}]}}` | Fine control | Mixed merge |
+| **Source branch** | `{"branch": {"by_source": True, "steps": {"source_0": [A], "source_1": [B]}}}` | Per-source | Source-specific preprocessing |
+| **Merge sources** | `{"merge": {"sources": "concat"}}` | Combine sources | After a source branch |
 
 **Key principle**: Different syntaxes producing the same object (same class + same non-default params) → **same serialization** → **same hash**.
 
@@ -1409,7 +1315,7 @@ nicon
 ```python
 {
     "model": {
-        "class": PLSRegression,
+        "class": "sklearn.cross_decomposition.PLSRegression",
         "params": {"n_components": 10}
     }
 }
@@ -1711,7 +1617,7 @@ pipeline = [
         "finetune_params": {
             "n_trials": 30,
             "verbose": 2,
-            "sample": "hyperband",
+            "sample": "tpe",
             "approach": "single",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],

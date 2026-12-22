@@ -123,14 +123,13 @@ pipeline = [
 ```python
 pipeline = [
     # Per-source preprocessing
-    {"source_branch": {
-        "NIR": [SNV(), FirstDerivative()],
-        "markers": [StandardScaler()],
-    }},
+    {"branch": {"by_source": True, "steps": {
+        "source_0": [SNV(), FirstDerivative()],
+        "source_1": [StandardScaler()],
+    }}},
 
-    # Merge strategies
-    {"merge_sources": "concat"},  # Horizontal concatenation
-    # or: "stack" for 3D stacking
+    # Join the prepared sources side by side
+    {"merge": {"sources": "concat"}},
 
     PLSRegression(n_components=10)
 ]

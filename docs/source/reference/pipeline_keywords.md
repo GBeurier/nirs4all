@@ -334,19 +334,12 @@ deterministic optimizer fingerprint:
 ```python
 result = nirs4all.run(
     pipeline=[{"model": estimator}],
-    dataset={
-        "X": X_dev,
-        "y": y_dev,
-        "sample_ids": train_sample_ids,
-        "groups": train_groups,
-        "metadata": train_metadata,
-    },
+    dataset={"X": X_dev, "y": y_dev},
     engine="dag-ml",
     workspace_path="workspace/",
     tuning={
         "engine": "optuna",
         "space": {"alpha": [0.1, 1.0]},
-        "force_params": {"alpha": 0.1},
         "metric": "rmse",
         "direction": "minimize",
         "sampler": "grid",
@@ -2402,14 +2395,20 @@ Applies data augmentation to training samples. Augmented samples are added to th
 ```python
 from n4m import roles
 
-# Single augmenter
-{"sample_augmentation": roles.GaussianNoise(sigma=0.01)}
+# One augmenter: one new row per training row
+{"sample_augmentation": {
+    "transformers": [roles.GaussianNoise(sigma=0.01)],
+    "count": 1,
+}}
 
-# Multiple augmenters (applied sequentially)
-{"sample_augmentation": [
-    roles.GaussianNoise(sigma=0.01),
-    roles.WavelengthShift(shift_lo=-1.0, shift_hi=1.0),
-]}
+# Several augmenters: each new row uses one of them
+{"sample_augmentation": {
+    "transformers": [
+        roles.GaussianNoise(sigma=0.01),
+        roles.WavelengthShift(shift_lo=-1.0, shift_hi=1.0),
+    ],
+    "count": 2,
+}}
 ```
 
 **Behavior:** The augmentation operator is applied to training data only. Augmented copies are appended to the training set. During prediction, this step is skipped.
@@ -2429,7 +2428,7 @@ Creates multiple preprocessing views of the same data. Supports three action mod
 from n4m.roles import Gaussian
 from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
-# Extend mode (default) - add new views alongside existing
+# Add mode (default) - transform every active view, keep the earlier ones
 {"feature_augmentation": [SNV(), SavitzkyGolay(deriv=1)]}
 
 # With explicit action mode
@@ -2442,9 +2441,9 @@ from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 | Action | Growth Pattern | Description |
 |--------|---------------|-------------|
-| `"extend"` (default) | Linear | Each operator runs independently on the base. New views are added to the set. |
-| `"add"` | Multiplicative + originals | Each operator is chained on top of ALL existing views. Originals are kept. |
-| `"replace"` | Multiplicative | Each operator is chained on top of ALL existing views. Originals are discarded. |
+| `"add"` (default) | Multiplicative + originals | Each operator runs on every active view. Earlier views are kept, and the next steps transform them too. |
+| `"extend"` | Linear | Each operator runs on the first view only. New views are added to the set. |
+| `"replace"` | Multiplicative | Each operator runs on every active view. Earlier views stay in the model input, but the next steps no longer change them. |
 
 **Example with `"extend"` (starting from raw_A):**
 ```
@@ -2458,7 +2457,7 @@ raw_A, raw_A+SNV, raw_A+SavitzkyGolay  (3 views)
 
 **Example with `"replace"` (starting from raw_A):**
 ```
-raw_A+SNV, raw_A+SavitzkyGolay  (2 views, raw_A discarded)
+raw_A, raw_A+SNV, raw_A+SavitzkyGolay  (3 views, raw_A is not changed by the next steps)
 ```
 
 ---

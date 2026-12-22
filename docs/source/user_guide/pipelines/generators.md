@@ -36,20 +36,27 @@ from n4m import roles
 import nirs4all
 from nirs4all.operators.transforms import SNV
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
 
 # Instead of manually creating 3 pipelines...
 pipeline = [
+    KFold(n_splits=3, shuffle=True, random_state=42),
     {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},  # Try each option
-    PLSRegression(n_components=10)
+    {"model": PLSRegression(n_components=10)},
 ]
 
 result = nirs4all.run(pipeline, dataset="sample_data/regression")
-print(f"Tested {result.num_predictions} variants")
+
+# fold_id="avg" gives one row for each variant, best first
+for row in result.top(10, fold_id="avg"):
+    print(row["preprocessings"], row["val_score"])
 # → 3 variants: SNV, MSC, Detrend
 ```
 
 **Key features:**
 - Each item in the list becomes a separate variant
+- An item can be a list of steps: `{"_or_": [SNV(), [SNV(), SavitzkyGolay()]]}`
+- The best variant is chosen on the validation score, so give the pipeline a splitter
 - Can use classes, instances, or dicts
 - Order doesn't matter (may be shuffled if using `count`)
 
@@ -94,18 +101,21 @@ pipeline = [
     SNV(),
     {"alpha": {"_log_range_": [0.0001, 10, 8]}, "model": Ridge}
 ]
-# → 8 variants: alpha ≈ 0.0001, 0.001, 0.01, 0.1, 1, 10
+# → 8 variants: alpha ≈ 0.0001, 0.0005, 0.0027, 0.014, 0.072, 0.37, 1.9, 10
 
-# Learning rate search (base 10, default)
+# One value for each power of ten
 pipeline = [
-    {"learning_rate": {"_log_range_": [1e-5, 1e-1, 9]}}
+    SNV(),
+    {"alpha": {"_log_range_": [0.0001, 10, 6]}, "model": Ridge}
 ]
-# → 9 variants logarithmically spaced from 0.00001 to 0.1
+# → 6 variants: alpha = 0.0001, 0.001, 0.01, 0.1, 1, 10
 ```
 
 **Why log scale?**
-- Linear `_range_`: `[0.0001, 10, 8]` → [0.0001, 1.43, 2.86, ...] (poor coverage at small values)
-- Log `_log_range_`: `[0.0001, 10, 8]` → [0.0001, 0.001, 0.01, 0.1, 1, 10] (even coverage)
+- Six values at equal distances between 0.0001 and 10: 0.0001, 2, 4, 6, 8, 10 (one small value)
+- `_log_range_`: `[0.0001, 10, 6]` → 0.0001, 0.001, 0.01, 0.1, 1, 10 (as many small values as large ones)
+
+The third number of `_log_range_` is the number of values. In `_range_` it is the step.
 
 **Key features:**
 - Default base is 10 (can customize: `{"base": 2}`)
@@ -169,11 +179,14 @@ pipeline = [
 pipeline = [
     {"_grid_": {
         "n_components": {"_range_": [5, 20, 5]},  # [5, 10, 15, 20]
-        "preprocessing": ["SNV", "MSC", None]
+        "scale": [True, False]
     }, "model": PLSRegression}
 ]
-# → 4 × 3 = 12 variants
+# → 4 × 2 = 8 variants
 ```
+
+The names in the grid are parameters of the model. To combine a grid with several
+preprocessings, put an `_or_` step before the model.
 
 **Caution**: Exponential explosion!
 - 3 params with 5 values each → 5³ = 125 variants
@@ -199,12 +212,14 @@ pipeline = [
 **Comparison with `_grid_`:**
 
 ```python
+from nirs4all.pipeline.config.generator import expand_spec
+
 # _zip_: 3 paired configurations
-{"_zip_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}}
+expand_spec({"_zip_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
 # → [{"x": 1, "y": "A"}, {"x": 2, "y": "B"}, {"x": 3, "y": "C"}]
 
 # _grid_: 3×3 = 9 all-combinations
-{"_grid_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}}
+expand_spec({"_grid_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
 # → [{"x": 1, "y": "A"}, {"x": 1, "y": "B"}, ..., {"x": 3, "y": "C"}]
 ```
 
@@ -221,10 +236,10 @@ pipeline = [
 # Progressive complexity study (order matters!)
 pipeline = [
     {"_chain_": [
-        {},                                         # Baseline: no preprocessing
-        {"transform": SNV()},                       # Add SNV
-        {"transform": SNV(), "derivative": 1},      # Add derivative
-        {"transform": SNV(), "derivative": 2}       # Add 2nd derivative
+        None,                               # Baseline: no preprocessing
+        SNV(),                              # Add SNV
+        [SNV(), roles.FirstDerivative()],   # Add derivative
+        [SNV(), roles.SecondDerivative()],  # Use 2nd derivative instead
     ]},
     PLSRegression(n_components=10)
 ]
@@ -258,26 +273,27 @@ pipeline = [
 ]
 # → 20 variants with random alpha values
 
-# Log-uniform sampling (better for learning rates)
+# Log-uniform sampling (better for regularization and learning rates)
 pipeline = [
-    {"learning_rate": {"_sample_": {
+    {"alpha": {"_sample_": {
         "distribution": "log_uniform",
-        "from": 1e-5,
-        "to": 1e-1,
+        "from": 1e-4,
+        "to": 10.0,
         "num": 20
-    }}}
+    }}, "model": Ridge}
 ]
-# → 20 variants with log-uniformly distributed learning rates
+# → 20 variants, with as many small values as large ones
 
 # Random choice from categorical options
 pipeline = [
-    {"preprocessing": {"_sample_": {
+    {"_sample_": {
         "distribution": "choice",
-        "values": ["SNV", "MSC", "Detrend", "EMSC"],
-        "num": 10
-    }}}
+        "values": [SNV(), roles.MSC(), roles.Detrend()],
+        "num": 2
+    }},
+    {"model": Ridge()}
 ]
-# → 10 random selections from 4 options (with replacement)
+# → 2 random selections from 3 options (the same option can be drawn twice)
 ```
 
 **Distributions:**
@@ -286,9 +302,11 @@ pipeline = [
 - `normal`/`gaussian`: Normal distribution
 - `choice`: Random selection from list
 
-**Reproducibility**: Use `_seed_` modifier for deterministic results:
+**Reproducibility**: Put `_seed_` beside `_sample_` to draw the same values every time:
 ```python
-{"_sample_": {...}, "_seed_": 42}  # Same results every time
+{"alpha": {"_sample_": {"distribution": "uniform", "from": 0.1, "to": 10.0, "num": 20},
+           "_seed_": 42},
+ "model": Ridge}
 ```
 
 ---
@@ -315,7 +333,7 @@ from n4m import roles
 # Grid with nested _or_
 pipeline = [
     {"_grid_": {
-        "preprocessing": {"_or_": [SNV(), roles.MSC()]},  # Expanded first
+        "scale": {"_or_": [True, False]},  # Expanded first
         "n_components": [5, 10, 15]
     }, "model": PLSRegression}
 ]
@@ -326,6 +344,7 @@ pipeline = [
 
 ```python
 from n4m import roles
+from nirs4all.operators.transforms import SavitzkyGolay
 # Realistic hyperparameter search
 pipeline = [
     # Preprocessing: 3 options
@@ -333,17 +352,17 @@ pipeline = [
 
     # Smoothing: 2 options
     {"_or_": [
-        {"window": 11, "polyorder": 2, "deriv": 0},  # Savitzky-Golay
+        SavitzkyGolay(window_length=11, polyorder=2, deriv=0),
         None  # No smoothing
     ]},
 
-    # Model grid: 3×4 = 12 combinations
+    # Model grid: 4×2 = 8 combinations
     {"_grid_": {
         "n_components": {"_range_": [5, 20, 5]},
         "scale": [True, False]
     }, "model": PLSRegression}
 ]
-# → 3 preprocessing × 2 smoothing × 12 model configs = 72 variants
+# → 3 preprocessing × 2 smoothing × 8 model configs = 48 variants
 ```
 
 ---
@@ -368,40 +387,23 @@ pipeline = [
 3. **Use `_zip_` for correlated parameters**
 4. **Progressive refinement**: Coarse grid → fine grid around best
 
-### Memory Management with Cache
-
-Generator expansion can create many variants. Use cache configuration to optimize memory:
-
-```python
-from nirs4all.config.cache_config import CacheConfig
-
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    cache=CacheConfig(
-        step_cache_enabled=True,      # Reuse preprocessing across variants
-        use_cow_snapshots=True,        # Efficient branch copies
-        step_cache_max_mb=2048,        # 2 GB cache budget
-    ),
-)
-```
-
-See [Cache Optimization Guide](cache_optimization.md) for details.
-
 ### Counting Variants Before Execution
 
+`PipelineConfigs` expands a pipeline without running it:
+
 ```python
-from nirs4all.pipeline.config.generator import count_combinations
+from nirs4all.pipeline import PipelineConfigs
 
-spec = {
-    "_grid_": {
+pipeline = [
+    {"_or_": [SNV(), roles.MSC()]},
+    {"_grid_": {
         "n_components": {"_range_": [5, 20, 5]},
-        "alpha": {"_log_range_": [0.01, 1, 5]}
-    }
-}
+        "scale": [True, False]
+    }, "model": PLSRegression}
+]
 
-count = count_combinations(spec)
-print(f"This will generate {count} variants")  # → 20
+count = len(PipelineConfigs(pipeline).steps)
+print(f"This will generate {count} variants")  # → 16
 ```
 
 ---
@@ -415,7 +417,7 @@ from n4m import roles
 # Phase 1: Quick exploration (few variants)
 pipeline = [
     {"_or_": [SNV(), roles.MSC()]},  # 2 options
-    {"n_components": {"_or_": [5, 10, 15]}}  # 3 options
+    {"n_components": {"_or_": [5, 10, 15]}, "model": PLSRegression}  # 3 options
 ]
 # → 6 variants, runs fast
 
@@ -423,7 +425,7 @@ pipeline = [
 best_preprocessing = SNV()  # From Phase 1
 pipeline = [
     best_preprocessing,
-    {"n_components": {"_range_": [8, 12]}}  # Fine sweep
+    {"n_components": {"_range_": [8, 12]}, "model": PLSRegression}  # Fine sweep
 ]
 # → 5 variants
 ```
@@ -443,27 +445,32 @@ pipeline = [
 ### 3. Use Constraints to Prune Invalid Combinations
 
 ```python
-# Only test combinations where SNV is not paired with MSC
+# Pick 2 steps out of 3, but never SNV together with MSC
 pipeline = [
-    {"_or_": ["SNV", "MSC", "Detrend", "None"],
-     "_mutex_": [["SNV", "MSC"]],  # Mutual exclusion
-     "pick": 2}
+    {"_or_": [SNV, roles.MSC, SavitzkyGolay],
+     "_mutex_": [[SNV, roles.MSC]],  # Mutual exclusion
+     "pick": 2},
+    {"model": PLSRegression(n_components=10)}
 ]
-# Excludes [SNV, MSC] combination
+# → [SNV, SavitzkyGolay] and [MSC, SavitzkyGolay]
 ```
+
+Write each member of a constraint exactly as it is written in `_or_`: the same class,
+the same instance settings or the same full name. A name that is not in the list, such
+as `"SNV"` here, matches nothing and gives no message.
 
 See [generator_keywords.md](../../reference/generator_keywords.md#phase-4-production-keywords) for constraint keywords.
 
 ### 4. Progressive Complexity
 
 ```python
-# Ablation study: baseline → +feature1 → +feature2
+# Ablation study: baseline → +SNV → +smoothing → +derivative
 pipeline = [
     {"_chain_": [
-        {},                                      # Baseline
-        {"feature": "A"},                        # +A
-        {"feature": "A", "feature2": "B"},       # +A+B
-        {"feature": "A", "feature2": "B", "feature3": "C"}  # +A+B+C
+        None,
+        SNV(),
+        [SNV(), SavitzkyGolay()],
+        [SNV(), SavitzkyGolay(), roles.FirstDerivative()]
     ]},
     PLSRegression(n_components=10)
 ]
@@ -479,13 +486,14 @@ register_preset("pls_search", {
     "_grid_": {
         "n_components": {"_range_": [5, 20, 5]},
         "scale": [True, False]
-    }
+    },
+    "model": PLSRegression
 })
 
 # Use in multiple pipelines
 pipeline = [
     SNV(),
-    {"_preset_": "pls_search", "model": PLSRegression}
+    {"_preset_": "pls_search"}
 ]
 
 # Resolve before execution
@@ -525,27 +533,20 @@ pipeline = [
 # Count total variants
 # 3 scatter × 2 derivative × (4 n_components × 2 scale) = 48 variants
 
-# Run with cache optimization
-from nirs4all.config.cache_config import CacheConfig
-
 result = nirs4all.run(
     pipeline=pipeline,
     dataset="sample_data/regression",
-    cache=CacheConfig(
-        step_cache_enabled=True,  # Reuse preprocessing
-        step_cache_max_mb=2048
-    ),
     verbose=1
 )
 
-# Analyze results
-print(f"Tested {result.num_predictions} variants")
-print(f"Best RMSE: {result.best_rmse:.4f}")
-print(f"Best config: {result.best_config}")
+# One row for each variant, best first
+variants = result.top(100, fold_id="avg")
+print(f"Tested {len(variants)} variants")
+print(f"Best preprocessing: {variants[0]['preprocessings']}")
+print(f"RMSECV: {result.cv_best_score:.4f}")
 
-# Export top 3 models
-for i, pred in enumerate(result.top(3), 1):
-    pred.export(f"model_top{i}.n4a")
+# Export the best variant, trained again on all training samples
+result.export("best_model.n4a")
 ```
 
 ---
@@ -553,7 +554,7 @@ for i, pred in enumerate(result.top(3), 1):
 ## See Also
 
 - {doc}`../../reference/generator_keywords` - Complete keyword reference
-- {doc}`/user_guide/pipelines/cache_optimization` - Memory management for large searches
+- {doc}`/user_guide/pipelines/cache_optimization` - Time and memory of large searches
 - {doc}`../../examples/developer` - Advanced generator examples (D01, D02)
 - [examples/developer/02_generators/](../../examples/developer/02_generators/) - Runnable examples
 

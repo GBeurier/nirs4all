@@ -158,7 +158,7 @@ for number, steps in enumerate(configs.steps, 1):
     print(number, name.split(".")[-1],
           steps[2]["model"]["params"]["n_components"])
 with tempfile.TemporaryDirectory() as workspace:
-    result = nirs4all.run(pipeline, dataset, engine="legacy",
+    result = nirs4all.run(pipeline, dataset, engine="dag-ml",
                          workspace_path=workspace, save_charts=False, verbose=0)
     print("Best validation score:", result.cv_best_score)
     print("Selected model test RMSE:", result.best_rmse)

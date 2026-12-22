@@ -9,315 +9,166 @@ Multi-source datasets combine data from different origins:
 - **Portable + Benchtop**: Same sensor type, different instruments
 - **Spectra + Metadata**: Spectral data with chemical markers or sensor readings
 
-nirs4all provides two key constructs for multi-source workflows:
-- **`source_branch`**: Apply different preprocessing to each source
-- **`merge_sources`**: Combine source features into a unified representation
+Two steps prepare the sources separately and join them again:
+- **`{"branch": {"by_source": True, "steps": {...}}}`**: Apply different preprocessing to each source
+- **`{"merge": {"sources": "concat"}}`**: Put the prepared features side by side
 
 ## Loading Multi-Source Data
 
-### From Multiple Files
+### From arrays
+
+```python
+dataset = {"X": [X_nir, X_markers], "y": y}
+```
+
+### From files
 
 ```python
 from nirs4all.data import DatasetConfigs
 
-dataset = DatasetConfigs([
-    {"path": "nir_spectra.csv", "source_name": "NIR"},
-    {"path": "raman_spectra.csv", "source_name": "Raman"},
-    {"path": "markers.csv", "source_name": "markers"},
-])
+dataset = DatasetConfigs({
+    "train_x": ["nir_spectra.csv", "markers.csv"],
+    "train_y": "targets.csv",
+})
 ```
 
-### Source Properties
+Row *i* of every file describes the same sample. The sources can have different
+numbers of features and different headers.
 
-Each source can have different:
-- Number of features (wavelengths, channels)
-- Headers (wavelength values)
-- Preprocessing requirements
+In these two forms, the sources are named `source_0`, `source_1`, and so on, in
+the order of the list. To use your own names, to align the sources by sample
+identifier, or to mix spectra with images and series, build a
+`MultimodalDataset`: see {doc}`/user_guide/data/multimodal`.
 
-## Source Branching
+## Source Branches
 
-Apply source-specific preprocessing pipelines:
+Each source gets its own steps:
 
 ```python
-from n4m import roles
+from n4m.roles import FirstDerivative
+
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
-
-    # Different preprocessing per source
-    {"source_branch": {
-        "NIR": [SNV(), FirstDerivative()],
-        "Raman": [roles.MSC(), SavitzkyGolay(window_length=11, polyorder=2)],
-        "markers": [VarianceThreshold(), StandardScaler()],
-    }},
-
-    # Sources are merged automatically after source_branch
-    PLSRegression(n_components=15),
+    {"branch": {"by_source": True, "steps": {
+        "source_0": [SNV(), FirstDerivative()],
+        "source_1": [StandardScaler()],
+    }}},
+    {"merge": {"sources": "concat"}},
+    {"model": PLSRegression(n_components=10)},
 ]
 ```
-
-### How source_branch Works
-
-1. **Isolation**: Each source is processed independently
-2. **Parallel execution**: Source pipelines run in parallel (conceptually)
-3. **Type-specific steps**: Each source gets its own transformer chain
-4. **Auto-merge**: By default, sources are concatenated after processing
 
 ```
 Input Data
     │
-    ├── NIR ──────► SNV → FirstDerivative ────┐
-    │                                          │
-    ├── Raman ────► MSC → SavitzkyGolay ──────├──► Merged Features
-    │                                          │
-    └── markers ──► VarianceThreshold ────────┘
-                    → StandardScaler
+    ├── source_0 ──► SNV → FirstDerivative ──┐
+    │                                        ├──► [source_0 | source_1] ──► PLS
+    └── source_1 ──► StandardScaler ─────────┘
 ```
 
-### source_branch Syntax Variants
+Rules:
 
-#### Named Sources (Recommended)
-```python
-{"source_branch": {
-    "NIR": [SNV(), FirstDerivative()],
-    "markers": [MinMaxScaler()],
-}}
-```
+- Name every source of the dataset. A missing or unknown name is refused. Use an
+  empty list for a source that needs no preparation.
+- To apply the same steps to every source, pass a list:
+  `{"branch": {"by_source": True, "steps": [SNV()]}}`.
+- Always write the merge. `{"merge": "concat"}` and `{"merge_sources": "concat"}`
+  mean the same as `{"merge": {"sources": "concat"}}`.
+- Steps can follow the merge, for example a scaler for all the joined features.
+- One model follows the merge. Give one pipeline per model to compare models.
 
-#### Indexed Sources
-```python
-{"source_branch": {
-    0: [SNV(), FirstDerivative()],
-    1: [MinMaxScaler()],
-}}
-```
+`run` refuses the keyword `source_branch`, and the merge options `stack`,
+`average`, `dict`, `weights` and lists of selected sources. To leave a source
+out, load the dataset without it.
 
-#### Auto Mode (Same Processing Per Source)
-```python
-{"source_branch": "auto"}  # Each source processed independently with empty pipeline
-```
+Without a source branch, a step such as `SNV()` is fitted on each source, and
+the model receives the sources side by side.
 
-#### Default Pipeline for Unlisted Sources
-```python
-{"source_branch": {
-    "NIR": [SNV()],
-    "_default_": [MinMaxScaler()],  # Applied to other sources
-}}
-```
+## One Model per Source
 
-### Disabling Auto-Merge
-
-By default, sources are merged after `source_branch`. To keep them separate:
+End each source branch with a model, and fit a last model on their
+out-of-fold predictions:
 
 ```python
-{"source_branch": {
-    "NIR": [SNV()],
-    "markers": [StandardScaler()],
-    "_merge_after_": False  # Keep sources separate
-}}
-```
-
-## Merging Sources
-
-Explicitly combine features from multiple sources:
-
-```python
-from n4m import roles
 pipeline = [
-    ShuffleSplit(n_splits=5, random_state=42),
-
-    {"source_branch": {
-        "NIR": [SNV()],
-        "Raman": [roles.MSC()],
-    }},
-
-    # Explicit merge with options
-    {"merge_sources": "concat"},  # Horizontal concatenation
-
-    PLSRegression(n_components=15),
+    KFold(n_splits=5, shuffle=True, random_state=42),
+    {"branch": {"by_source": True, "steps": {
+        "source_0": [SNV(), PLSRegression(n_components=10)],
+        "source_1": [StandardScaler(), Ridge()],
+    }}},
+    {"merge": "predictions"},
+    {"model": Ridge()},
 ]
 ```
 
-### Merge Strategies
-
-#### Concatenation (Default)
-```python
-{"merge_sources": "concat"}
-```
-Horizontally concatenates all sources: `[NIR_features | Raman_features | ...]`
-
-#### Stacking
-```python
-{"merge_sources": "stack"}
-```
-Creates 3D array `(samples, sources, features)`. Requires uniform feature dimensions.
-
-#### Averaging
-```python
-{"merge_sources": "average"}
-```
-Element-wise average of sources. Requires identical dimensions.
-
-### Advanced Merge Options
-
-#### Weighted Merging
-```python
-{"merge_sources": {
-    "mode": "concat",
-    "weights": {"NIR": 1.0, "Raman": 0.5}  # Scale Raman features by 0.5
-}}
-```
-
-#### Selective Merging
-```python
-{"merge_sources": {
-    "sources": ["NIR", "markers"],  # Exclude Raman
-    "mode": "concat"
-}}
-```
-
-## Complete Examples
-
-### Example 1: NIR + Chemical Markers
+## Complete Example
 
 ```python
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import KFold
-from sklearn.preprocessing import StandardScaler
-from sklearn.feature_selection import VarianceThreshold
+import nirs4all
+import numpy as np
 from n4m.roles import FirstDerivative
 from nirs4all.operators.transforms import SNV
-from nirs4all.data import DatasetConfigs
-import nirs4all
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
 
-# Multi-source dataset
-dataset = DatasetConfigs([
-    {"path": "nir_spectra.csv", "source_name": "NIR"},
-    {"path": "chemical_markers.csv", "source_name": "markers"},
-])
+rng = np.random.default_rng(0)
+spectra = np.cumsum(rng.normal(size=(80, 120)), axis=1) + 50
+markers = rng.normal(size=(80, 4))
+y = spectra[:, 40] - spectra[:, 60] + 3 * markers[:, 0]
 
-result = nirs4all.run(pipeline=[
-    KFold(n_splits=5, shuffle=True, random_state=42),
 
-    # Source-specific preprocessing
-    {"source_branch": {
-        "NIR": [SNV(), FirstDerivative()],
-        "markers": [VarianceThreshold(threshold=0.01), StandardScaler()],
-    }},
+def pipeline(model):
+    return [
+        KFold(n_splits=5, shuffle=True, random_state=42),
+        {"branch": {"by_source": True, "steps": {
+            "source_0": [SNV(), FirstDerivative()],
+            "source_1": [StandardScaler()],
+        }}},
+        {"merge": {"sources": "concat"}},
+        {"model": model},
+    ]
 
-    # Merge and model
-    {"merge_sources": "concat"},
-    PLSRegression(n_components=15),
-], dataset=dataset)
-print(f"Multi-source RMSE: {result.best_score:.4f}")
+
+result = nirs4all.run(
+    [pipeline(PLSRegression(n_components=5)), pipeline(RandomForestRegressor(n_estimators=100, random_state=0))],
+    {"X": [spectra, markers], "y": y},
+)
+for row in result.top(2, fold_id="avg"):
+    print(row["model_name"], round(row["val_score"], 3))
 ```
 
-### Example 2: Portable vs Benchtop Instruments
-
-```python
-pipeline = [
-    KFold(n_splits=5, shuffle=True, random_state=42),
-
-    # Instrument-specific calibration
-    {"source_branch": {
-        "portable": [
-            # Portable needs more aggressive preprocessing
-            SNV(),
-            SavitzkyGolay(window_length=15, polyorder=2),
-            FirstDerivative(),
-        ],
-        "benchtop": [
-            # Benchtop is more stable
-            SNV(),
-        ],
-    }},
-
-    # Weighted merge (trust benchtop more)
-    {"merge_sources": {
-        "mode": "concat",
-        "weights": {"portable": 0.7, "benchtop": 1.0}
-    }},
-
-    PLSRegression(n_components=10),
-]
-```
-
-### Example 3: Hybrid Branching (Sources + Preprocessing Variants)
-
-Combine source branching with regular pipeline branching:
-
-```python
-from n4m import roles
-pipeline = [
-    KFold(n_splits=3, shuffle=True, random_state=42),
-
-    # Step 1: Source-level preprocessing
-    {"source_branch": {
-        "NIR": [SNV()],
-        "Raman": [roles.MSC()],
-    }},
-
-    # Step 2: Feature scaling (applied to merged features)
-    MinMaxScaler(),
-
-    # Step 3: Compare models via regular branching
-    {"branch": {
-        "pls": [PLSRegression(n_components=10)],
-        "rf": [RandomForestRegressor(n_estimators=100)],
-    }},
-]
-
-result = nirs4all.run(pipeline=pipeline, dataset=dataset)
-print(f"Branches: {result.predictions.get_unique_values('branch_name')}")
-```
-
-## Sources vs Branches
-
-Understanding the difference between sources and branches:
+## Sources and Branches
 
 | Concept | Sources | Branches |
 |---------|---------|----------|
 | **Dimension** | Data provenance | Processing strategy |
 | **Origin** | Different sensors/files | Same data, different pipelines |
-| **Created by** | `DatasetConfigs` | `branch` keyword |
-| **Merged by** | `merge_sources` | `merge` keyword |
-| **Use case** | Multi-instrument fusion | Algorithm comparison |
-
-```
-Multi-Source Data                    Pipeline Branching
-
-NIR data ──────┐                     Input ─────┬── SNV → PLS
-               ├──► source_branch                │
-Raman data ────┘                                 ├── MSC → RF
-                                                 │
-                                                 └── Detrend → SVR
-```
+| **Created by** | The dataset | The `branch` step |
+| **Use case** | Multi-instrument fusion | Algorithm comparison, stacking |
 
 ## Best Practices
 
-1. **Name your sources**: Use descriptive names like `"NIR"`, `"Raman"` instead of indices
-2. **Match preprocessing to source**: Each source type has different noise characteristics
-3. **Consider feature scaling**: Sources may have very different scales
-4. **Test weighted merging**: Sometimes weighting sources improves performance
-5. **Use variance thresholding**: Remove uninformative features from metadata sources
-6. **Monitor source contributions**: Use SHAP or feature importance to understand each source's contribution
+1. **Match preprocessing to source**: Each source type has different noise characteristics
+2. **Scale the sources**: Sources may have very different scales, and a wide source can dominate a linear model
+3. **Check the gain**: Compare with a model trained on each source alone
 
 ## Troubleshooting
 
-### "merge_sources requires a dataset with feature sources"
-Your dataset has only one source. Check your `DatasetConfigs` definition.
+### "by_source distinct preprocessing keys must exactly match source_layout.source_order"
+The names under `steps` are not the names of the sources. The message lists the
+expected names.
 
 ### Sources have different sample counts
-All sources must have the same number of samples. Ensure your files are aligned by sample ID.
-
-### Feature dimension mismatch for stacking
-`"stack"` mode requires all sources to have the same number of features. Use `"concat"` for heterogeneous sources.
+All sources must have the same number of rows, in the same sample order.
 
 ## See Also
 
 - {doc}`/user_guide/data/loading_data` - Loading multi-source datasets
+- {doc}`/user_guide/data/multimodal` - Named sources, images, series and missing sources
 - {doc}`/user_guide/pipelines/branching` - Regular pipeline branching
 - {doc}`/reference/pipeline_syntax` - Complete pipeline syntax reference
-- [D04_merge_sources.py](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py) - Full example
 
 ```{seealso}
 **Related Examples:**

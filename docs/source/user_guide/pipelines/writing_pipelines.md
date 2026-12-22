@@ -264,22 +264,23 @@ pipeline = [
 
 ---
 
-### 5. String - File Path (Saved Transformer)
+### 5. Object - Transformer Loaded from a File
 
-**Syntax**: Path to a saved transformer file (`.pkl`, `.joblib`).
+**Syntax**: Load the object, then use it as a step. `run` refuses a file path
+such as `"transformer.pkl"`.
 
 ```python
+import joblib
+
+joblib.dump(StandardScaler(), "transformer.joblib")
+
 pipeline = [
-    "my/super/transformer.pkl"
+    joblib.load("transformer.joblib")
 ]
 ```
 
-**Behavior**: Loads the transformer from disk during execution.
-
-**Serializes to**:
-```json
-"my/super/transformer.pkl"
-```
+**Behavior**: The step keeps the parameters of the object. `run` fits it again on
+the training rows of each fold and does not use the state saved in the file.
 
 ---
 
@@ -507,21 +508,24 @@ pipeline = [
 
 ---
 
-### 5. Model - String File Path
+### 5. Model - Loaded from a File
 
-**Syntax**: Path to saved model file.
+**Syntax**: Load the model, then use it as a step. `run` refuses a file path such
+as `"My_awesome_model.pkl"`.
 
 ```python
+import joblib
+
+joblib.dump(PLSRegression(n_components=10), "my_model.joblib")
+
 pipeline = [
-    "My_awesome_model.pkl",           # Scikit-learn model
-    "My_awesome_tf_model.keras",      # TensorFlow/Keras model
-    "my_model.pth"                    # PyTorch model
+    {"model": joblib.load("my_model.joblib")}
 ]
 ```
 
-**Behavior**: Loads model from disk (framework detected by extension).
-
-**Serializes to**: (preserves file path)
+**Behavior**: `run` trains the model again with its parameters. To predict with a
+trained pipeline, or to train it further, see
+{doc}`/user_guide/predictions/making_predictions`.
 
 ---
 
@@ -648,7 +652,7 @@ pipeline = [
 - `verbose`: 0=silent, 1=basic, 2=detailed
 - `approach`: "single", "grouped", or "individual"
 - `eval_mode`: "best" or "avg" (for grouped approach)
-- `sample`: Optimizer strategy ("random", "grid", "bayes", "tpe", "hyperband", etc.)
+- `sample`: Optimizer strategy ("tpe", "random", "grid", "cmaes", "binary" or "auto")
 - `model_params`: Dict of parameters to optimize
   - Value format: `(type, min, max)` for ranges
   - Or list `[value1, value2, ...]` for categorical
@@ -691,7 +695,7 @@ pipeline = [
         "finetune_params": {
             "n_trials": 30,
             "verbose": 2,
-            "sample": "hyperband",
+            "sample": "tpe",
             "approach": "single",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],      # Categorical choices
@@ -716,22 +720,19 @@ pipeline = [
 
 ---
 
-### 9. Model - Custom Code File
+### 9. Model - Your Own Class
 
-**Syntax**: Dict with `source_file` and `class` keys.
+**Syntax**: Import the class, or give its import path as a string. The module must
+be importable from the folder where Python runs.
 
 ```python
 pipeline = [
-    {
-        "source_file": "my_model.py",
-        "class": "MyAwesomeModel"
-    }
+    {"model": "my_model.MyAwesomeModel"}   # Class MyAwesomeModel in my_model.py
 ]
 ```
 
-**Behavior**: Dynamically imports `MyAwesomeModel` from `my_model.py`.
-
-**Serializes to**: (preserves source file and class name)
+**Behavior**: Same as `from my_model import MyAwesomeModel` followed by
+`{"model": MyAwesomeModel()}`. The class needs `fit` and `predict`.
 
 ---
 
@@ -831,7 +832,7 @@ pipeline = [
 pipeline = [
     {"feature_augmentation": {
         "_or_": preprocessing_options,
-        "pick": [2, (1, 2)]  # 2 sub-pipelines, each with 1-2 items
+        "pick": [1, 2], "then_pick": 2  # 2 sub-pipelines, each with 1-2 items
     }}
 ]
 ```
@@ -1018,7 +1019,6 @@ pipeline:
 | **Instance (custom)** | `MinMaxScaler(feature_range=(0,2))` | Non-default params | `{"class": "...", "params": {"feature_range": [0, 2]}}` |
 | **String (module)** | `"sklearn.preprocessing.StandardScaler"` | Portable reference | `"sklearn.preprocessing._data.StandardScaler"` (same as class) |
 | **String (controller)** | `"chart_2d"` | Built-in operator | `"chart_2d"` |
-| **String (file)** | `"transformer.pkl"` | Saved object | `"transformer.pkl"` |
 | **Dict (explicit, defaults)** | `{"class": "sklearn.preprocessing.StandardScaler"}` | Full control | `"sklearn.preprocessing._data.StandardScaler"` (same as class) |
 | **Dict (explicit, params)** | `{"class": "...", "params": {...}}` | Full control | `{"class": "...", "params": {...}}` (non-default only) |
 | **Dict (operator)** | `{"y_processing": MinMaxScaler}` | Special operator | `{"y_processing": "sklearn.preprocessing._data.MinMaxScaler"}` |
@@ -1030,7 +1030,7 @@ pipeline:
 | **Generator (_range_)** | `{"_range_": [1, 10, 2], "param": "n", "model": ...}` | Param sweep | Expands to M pipelines |
 | **Generator + pick** | `{"_or_": [...], "pick": 2}` | Combinations | C(n, k) pipelines |
 | **Generator + count** | `{"_or_": [...], "count": 5}` | Random sample | 5 pipelines |
-| **Nested generator** | `{"_or_": [...], "pick": [2, (1,2)]}` | Sub-pipelines | Complex expansion |
+| **Nested generator** | `{"_or_": [...], "pick": [1,2], "then_pick": 2}` | Sub-pipelines | Complex expansion |
 
 **Key principle**: Different syntaxes producing the same object (same class + same non-default params) → **same serialization** → **same hash**.
 
@@ -1154,7 +1154,7 @@ nicon
 ```python
 {
     "model": {
-        "class": PLSRegression,
+        "class": "sklearn.cross_decomposition.PLSRegression",
         "params": {"n_components": 10}
     }
 }
@@ -1246,7 +1246,7 @@ pipeline_nn = [
     MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
     ShuffleSplit(n_splits=3),
-    {"model": nicon, "train_params": {"epochs": 100}}
+    {"model": nicon, "train_params": {"epochs": 100}}  # imported above
 ]
 
 # Run all pipelines independently
@@ -1547,7 +1547,7 @@ pipeline = [
         "finetune_params": {
             "n_trials": 30,
             "verbose": 2,
-            "sample": "hyperband",
+            "sample": "tpe",
             "approach": "single",
             "model_params": {
                 "filters_1": [8, 16, 32, 64],

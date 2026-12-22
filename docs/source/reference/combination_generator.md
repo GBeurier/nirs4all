@@ -1,7 +1,5 @@
 # Combination Generator Documentation
 
-> **Last Updated**: December 8, 2025 | **Version**: Post Phase 1.5
-
 ## Overview
 
 The Combination Generator is a powerful Python utility that expands configuration specifications into all possible combinations based on flexible syntax rules. It supports basic combinations, size constraints, explicit selection semantics (`pick`/`arrange`), second-order permutations (`then_pick`/`then_arrange`), and stochastic sampling for efficient exploration of large configuration spaces.
@@ -243,7 +241,6 @@ Handles the `pick` keyword (combinations):
 - Generates C(n, k) combinations where order doesn't matter
 - Supports int or tuple (from, to) range specification
 - Handles second-order with `then_pick` or `then_arrange`
-- `pick=[outer, inner]` array notation for second-order selection
 
 #### `_expand_with_arrange(choices, arrange_spec, count, then_pick, then_arrange)`
 Handles the `arrange` keyword (permutations):
@@ -317,7 +314,7 @@ import random
 from nirs4all.pipeline.config.generator import expand_spec, count_combinations
 
 # Safe workflow
-config = [{"_or_": ["A", "B", "C", "D"], "pick": [(1, 3), (1, 4)]}]
+config = [{"_or_": ["A", "B", "C", "D"], "pick": (1, 4), "then_pick": (1, 3)}]
 
 # Step 1: Estimate without generating
 estimated_count = count_combinations(config)
@@ -349,16 +346,21 @@ def estimate_and_generate(config, max_safe=1000):
 
 ## Usage Examples
 
+The strings in these examples stand for your operators and settings. `expand_spec` only
+builds the combinations: it does not check that a pipeline can run.
+
 ### Basic Pipeline Configuration
 
 ```python
+from nirs4all.pipeline.config.generator import expand_spec
+
 pipeline = [
     {"_or_": ["normalize", "standardize"]},
     {"model": {"_or_": ["svm", "rf", "xgb"], "pick": 2}},
     {"features": {"_or_": ["pca", "lda"], "count": 1}}
 ]
 
-results = expand_spec_fixed(pipeline)
+results = expand_spec(pipeline)
 # Generates all combinations of preprocessing, 2 models, and 1 random feature method
 ```
 
@@ -374,7 +376,7 @@ hyperparams = {
     }
 }
 
-results = expand_spec_fixed(hyperparams)
+results = expand_spec(hyperparams)
 # Generates: 7 × 7 × 3 = 147 hyperparameter combinations
 ```
 
@@ -389,18 +391,18 @@ config = [
     {"epochs": {"_range_": [10, 50, 10], "count": 3}}  # Random 3 values from [10, 20, 30, 40, 50]
 ]
 
-results = expand_spec_fixed(config)
+results = expand_spec(config)
 # Generates: 3 × 8 × 2 × 3 = 144 training configurations
 ```
 
 ### Complex second-Order Example
 
 ```python
-config = [{"_or_": ["A", "B", "C", "D"], "pick": [(1, 3), (2, 4)]}]
-results = expand_spec_fixed(config)
+config = [{"_or_": ["A", "B", "C", "D"], "arrange": (2, 4), "then_pick": (1, 3)}]
+results = expand_spec(config)
 # Generates:
-# - Inner: all permutations of 2-4 elements
-# - Outer: select 1-3 of those inner arrangements
+# - First: every arrangement of 2 to 4 elements (60)
+# - Then: every choice of 1 to 3 of those arrangements (36050)
 ```
 
 ### Numeric Range Integration
@@ -413,7 +415,7 @@ pipeline = [
     {"max_depth": {"_range_": {"from": 3, "to": 10, "step": 2}}}  # [3, 5, 7, 9]
 ]
 
-results = expand_spec_fixed(pipeline)
+results = expand_spec(pipeline)
 # Generates all combinations of preprocessing × n_estimators × max_depth
 ```
 
@@ -421,9 +423,10 @@ results = expand_spec_fixed(pipeline)
 
 ```python
 config = [{"_or_": ["method1", "method2", "method3", "method4"],
-           "pick": [3, (1, 4)],
+           "arrange": (1, 4),
+           "then_pick": 3,
            "count": 10}]
-results = expand_spec_fixed(config)
+results = expand_spec(config)
 # Random 10 samples from potentially thousands of combinations
 ```
 
@@ -448,7 +451,9 @@ results = expand_spec_fixed(config)
 1. **Estimate first**: Always use `count_combinations()` before generating
 2. **Use count limits**: For spaces >1000 combinations, use count sampling
 3. **Profile configurations**: Build up complexity incrementally
-4. **Smart generation**: Use estimation utilities for safe workflows## Error Handling
+4. **Smart generation**: Use estimation utilities for safe workflows
+
+## Error Handling
 
 ### Common Issues
 
@@ -461,8 +466,8 @@ results = expand_spec_fixed(config)
 
 ```python
 # Check combination count first
-config = [{"_or_": ["A", "B", "C"], "pick": [2, 2]}]
-results = expand_spec_fixed(config)
+config = [{"_or_": ["A", "B", "C"], "pick": 2, "then_pick": 2}]
+results = expand_spec(config)
 print(f"Total combinations: {len(results)}")
 
 # Test range counting vs generation
@@ -479,7 +484,7 @@ if len(results) > 100:
 
 - **v1.0**: Basic OR combinations and size constraints
 - **v1.1**: Tuple range support for size constraints
-- **v1.2**: Second-order combinations with array syntax
+- **v1.2**: Second-order combinations
 - **v1.3**: Stochastic count sampling
 - **v1.4**: Fixed permutation logic for inner arrays
 - **v1.5**: Added `_range_` keyword for numeric sequences with tuple and dict syntax

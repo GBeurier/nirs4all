@@ -65,17 +65,17 @@ Build meta-models that combine predictions from multiple base models.
 :link: multi_source
 :link-type: doc
 
-Handle multiple data sources with source_branch and merge_sources.
+Handle multiple data sources with one path for each source.
 
 +++
 {bdg-success}`Fusion`
 :::
 
-:::{grid-item-card} ⚡ Cache Optimization
+:::{grid-item-card} ⚡ Time and Memory
 :link: cache_optimization
 :link-type: doc
 
-Speed up generator-heavy pipelines with step-level caching.
+Count the variants of a search and make it faster.
 
 +++
 {bdg-warning}`Performance`
@@ -98,20 +98,25 @@ pipeline = [
 ### Branching Pipeline
 ```python
 from n4m import roles
+from sklearn.linear_model import Ridge
+
 pipeline = [
+    KFold(n_splits=5),
     {"branch": [
         [SNV(), PLSRegression(10)],
         [roles.MSC(), RandomForestRegressor()]
     ]},
-    {"merge": "predictions"}  # Combine for stacking
+    {"merge": "predictions"},  # The predictions of the two models...
+    {"model": Ridge()}         # ...are the inputs of this one
 ]
 ```
 
 ### Generator Pipeline
 ```python
 pipeline = [
-    {"_or_": [SNV, MSC, Detrend]},  # Try each preprocessing
-    {"_range_": [1, 20, 2], "model": PLSRegression}  # Sweep n_components
+    KFold(n_splits=5),
+    {"_or_": [SNV, roles.MSC, roles.Detrend]},  # Try each preprocessing
+    {"_range_": [1, 20, 2], "param": "n_components", "model": PLSRegression}  # Sweep n_components
 ]
 ```
 

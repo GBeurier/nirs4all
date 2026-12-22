@@ -70,7 +70,7 @@ All dict keywords: `model`, `y_processing`, `branch`, `merge`, `tag`, `exclude`,
 :link: configuration
 :link-type: doc
 
-PipelineConfigs, DatasetConfigs, CacheConfig specification.
+PipelineConfigs and DatasetConfigs specification.
 
 +++
 {bdg-info}`Config`
