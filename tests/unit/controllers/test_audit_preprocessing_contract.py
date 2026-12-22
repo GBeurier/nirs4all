@@ -33,11 +33,11 @@ def _dataset(sources=1):
     return dataset, X, y
 
 
-def _assert_cv_test_mean(result, expected, archive):
+def _assert_cv_test_mean(result, expected, archive, *, rtol=1e-7):
     rows = result.predictions.filter_predictions(partition="test", load_arrays=True)
     (average,) = [row for row in rows if row["fold_id"] == "avg"]
     np.testing.assert_array_equal(average["sample_indices"], np.arange(24, 30))
-    np.testing.assert_allclose(average["y_pred"].ravel(), expected, atol=1e-6)
+    np.testing.assert_allclose(average["y_pred"].ravel(), expected, rtol=rtol, atol=1e-6)
     with pytest.raises(RtError, match="requires captured native artifacts") as refused:
         result.export(archive)
     assert (refused.value.verb, refused.value.cause) == ("export", "unsupported_capability")
@@ -123,13 +123,15 @@ def test_public_sample_augmentation_refuses_unmixed_targets(tmp_path, engine, ki
 
 @pytest.mark.parametrize("merge_position", ["before_selector", "after_selector"])
 @pytest.mark.parametrize("refit", [False, True])
-def test_multisource_merge_cv_matches_independent_fold_oracle_and_replays(tmp_path, merge_position, refit):
+@pytest.mark.parametrize("merge", [{"merge_sources": "concat"}, {"merge": {"sources": "concat"}}], ids=["legacy-spelling", "canonical"])
+def test_multisource_merge_cv_matches_independent_fold_oracle_and_replays(tmp_path, monkeypatch, merge_position, refit, merge):
     dataset, sources, y = _dataset(sources=2)
     selector = SelectKBest(f_regression, k=3)
-    merge = {"merge_sources": "concat"}
     stages = [StandardScaler(), merge, selector] if merge_position == "before_selector" else [StandardScaler(), selector, merge]
     expected_oof = np.zeros(24)
     expected_test = []
+    held_out = np.arange(24, 30)
+    folds = list(KFold(3).split(sources[0][:24]))
 
     def fit_predict(train, evaluate):
         transformed_train, transformed_evaluate = [], []
@@ -145,21 +147,88 @@ def test_multisource_merge_cv_matches_independent_fold_oracle_and_replays(tmp_pa
             train_x, eval_x = selection.transform(train_x), selection.transform(eval_x)
         return Ridge().fit(train_x, y[train]).predict(eval_x)
 
-    for train, val in KFold(3).split(sources[0][:24]):
+    for train, val in folds:
         expected_oof[val] = fit_predict(train, val)
-        expected_test.append(fit_predict(train, np.arange(24, 30)))
-    with _legacy_oracle.run(stages + [KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path / "ws",
-                      save_charts=False, verbose=0, refit=refit) as result:
-        for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
-            if record["fold_id"] not in ("avg", "w_avg", "final"):
-                np.testing.assert_allclose(record["y_pred"].ravel(), expected_oof[record["sample_indices"]], rtol=1e-5, atol=1e-6)
-        expected = fit_predict(np.arange(24), np.arange(24, 30)) if refit else np.mean(expected_test, axis=0)
-        archive = result.export(tmp_path / "sources.n4a")
-        raw = np.concatenate([source[24:] for source in sources], axis=1)
-        np.testing.assert_allclose(_legacy_oracle.predict(archive, raw, engine="legacy", verbose=0).y_pred.ravel(), expected, rtol=1e-5, atol=1e-6)
+        expected_test.append(fit_predict(train, held_out))
+    expected = fit_predict(np.arange(24), held_out) if refit else np.mean(expected_test, axis=0)
+
+    # Count genuine fits by physical rows and source width, without counting
+    # the independent fits above or depending on the scheduler's order.
+    def rows(values):
+        return tuple(sorted(map(tuple, np.asarray(values, dtype=np.float32))))
+
+    fit_calls = []
+    fit = StandardScaler.fit
+
+    def capture(self, X, *args, **kwargs):
+        fit_calls.append(rows(X))
+        return fit(self, X, *args, **kwargs)
+
+    monkeypatch.setattr(StandardScaler, "fit", capture)
+    fit_sets = [train for train, _ in folds] + ([np.arange(24)] if refit else [])
+    expected_fits = [rows(source[train]) for train in fit_sets for source in sources]
+    project = tmp_path / "ws"
+    with nirs4all.run(
+        stages + [KFold(3), Ridge()], dataset, engine="dag-ml", workspace_path=project, save_charts=False, verbose=0, refit=refit,
+    ) as result:
+        validation = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        measured = [record for record in validation if record["fold_id"] not in ("avg", "w_avg", "final")]
+        assert len(measured) == 3
+        assert {str(record["fold_id"]) for record in measured} == {"0", "1", "2"}
+        for record in measured:
+            _, fold_ids = folds[int(record["fold_id"])]
+            indices = np.asarray(record["sample_indices"])
+            np.testing.assert_array_equal(np.sort(indices), fold_ids)
+            np.testing.assert_allclose(record["y_pred"].ravel(), expected_oof[indices], rtol=1e-5, atol=1e-6)
+        assert sorted(fit_calls) == sorted(expected_fits)
+        archive = tmp_path / "sources.n4a"
         if not refit:
-            replay = _legacy_oracle.predict(result.best, raw, engine="legacy", workspace_path=tmp_path / "ws", verbose=0)
-            np.testing.assert_allclose(replay.y_pred.ravel(), expected, rtol=1e-5, atol=1e-6)
+            # The old runner could also cold-replay the fold ensemble from
+            # this archive. Native CV exposes the same measured mean and
+            # explicitly refuses export when no REFIT state was captured.
+            assert not any(row["fold_id"] == "final" for row in result.predictions.to_dicts(load_arrays=False))
+            _assert_cv_test_mean(result, expected, archive, rtol=1e-5)
+            return
+        (final,) = [row for row in result.predictions.filter_predictions(partition="test", load_arrays=True) if row["fold_id"] == "final"]
+        np.testing.assert_array_equal(np.sort(final["sample_indices"]), held_out)
+        np.testing.assert_allclose(final["y_pred"].ravel(), expected[np.asarray(final["sample_indices"]) - 24], rtol=1e-5, atol=1e-6)
+        archive = result.export(archive)
+        selection = result.best
+
+    raw = np.concatenate([source[held_out] for source in sources], axis=1)
+    permutation = [3, 0, 5, 1, 4, 2]
+    cold = nirs4all.predict(archive, raw[permutation], engine="dag-ml", verbose=0)
+    np.testing.assert_allclose(cold.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
+    replay = nirs4all.predict(model=selection, data=raw[permutation], workspace_path=project, engine="dag-ml", trust_host_state=True, verbose=0)
+    np.testing.assert_allclose(replay.y_pred.ravel(), expected[permutation], rtol=1e-5, atol=1e-6)
+    assert sorted(fit_calls) == sorted(expected_fits)
+
+
+def test_source_concat_applies_a_non_idempotent_prefix_once(tmp_path):
+    from scipy.signal import savgol_filter
+
+    from nirs4all.operators.transforms.nirs import SavitzkyGolay
+
+    dataset, sources, y = _dataset(sources=2)
+    sources = [np.asarray(source, dtype=np.float32) for source in sources]
+
+    def transform(block):
+        return savgol_filter(block, window_length=5, polyorder=2)
+
+    once = np.hstack([transform(block) for block in sources])
+    twice = np.hstack([transform(transform(block)) for block in sources])
+    expected = Ridge().fit(once[:24], y[:24]).predict(once[24:])
+    duplicated = Ridge().fit(twice[:24], y[:24]).predict(twice[24:])
+    assert np.max(np.abs(expected - duplicated)) > 1e-2
+
+    with nirs4all.run(
+        [SavitzkyGolay(window_length=5, polyorder=2), {"merge": {"sources": "concat"}}, KFold(3), Ridge()],
+        dataset, engine="dag-ml", workspace_path=tmp_path / "project", refit=True, save_charts=False, verbose=0,
+    ) as result:
+        archive = result.export(tmp_path / "non-idempotent-prefix.n4a")
+    raw = np.concatenate([source[24:] for source in sources], axis=1)
+    replay = nirs4all.predict(archive, raw, engine="dag-ml", verbose=0)
+    np.testing.assert_allclose(replay.y_pred.ravel(), expected, rtol=1e-5, atol=1e-6)
 
 
 @pytest.mark.parametrize("layout", ["2d", "2d_interleaved", "3d", "3d_transpose"])

@@ -110,6 +110,84 @@ def test_source_merge_does_not_admit_extra_unconsumed_options_or_row_separation(
     assert _detect_separation_branch(row_pipeline) is None
 
 
+def test_source_prefix_joined_selector_and_phase_controls(tmp_path, monkeypatch):
+    from sklearn.feature_selection import SelectKBest, f_regression
+    from sklearn.pipeline import make_pipeline
+
+    import nirs4all
+
+    x = np.random.default_rng(108).normal(size=(36, 8)).astype(np.float32)
+    y = (x[:, 0] * 1.5 - x[:, 7]).astype(np.float32)
+    data = SpectroDataset("ordered sources")
+    data.add_samples([x[:, :3], x[:, 3:]], {"partition": "train"})
+    data.add_targets(y)
+    branches = {
+        "source_1": [MinMaxScaler(feature_range=(2, 4))],
+        "source_0": [StandardScaler(with_std=False)],
+    }
+    pipeline = [
+        StandardScaler(with_mean=False), KFold(3),
+        {"branch": {"by_source": True, "steps": branches}}, {"merge": "concat"},
+        SelectKBest(f_regression, k=3),
+        {"model": Ridge(0.1), "name": "joined", "train_params": {"alpha": 3.0}, "refit_params": {"alpha": 7.0}},
+    ]
+    fits = []
+    fit = Ridge.fit
+
+    def observe(self, X, y, **kwargs):
+        fits.append((X.shape, self.alpha))
+        return fit(self, X, y, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Ridge, "fit", observe)
+        with nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as trained:
+            assert fits == [((24, 3), 3.0)] * 3 + [((36, 3), 7.0)]
+            assert {row["model_name"] for row in trained.predictions.to_dicts()} == {"joined"}
+            artifact = trained.export(tmp_path / "joined.n4a")
+    left = make_pipeline(StandardScaler(with_mean=False), StandardScaler(with_std=False))
+    right = make_pipeline(StandardScaler(with_mean=False), MinMaxScaler(feature_range=(2, 4)))
+    merged = np.hstack([left.fit_transform(x[:, :3]), right.fit_transform(x[:, 3:])])
+    model = make_pipeline(SelectKBest(f_regression, k=3), Ridge(7)).fit(merged, y)
+    probe = x[::-1] + 1
+    expected = model.predict(np.hstack([left.transform(probe[:, :3]), right.transform(probe[:, 3:])]))
+    cold = nirs4all.predict(artifact, probe, verbose=0)
+    np.testing.assert_allclose(np.ravel(cold.y_pred), expected, rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.parametrize("requirement", ["_requires_wavelengths", "_requires_source_blocks"])
+def test_merged_matrix_cannot_claim_source_local_inputs(requirement):
+    from nirs4all.pipeline.dagml.detect import _detect_source_concat_merge
+    from nirs4all.pipeline.dagml.host_workspace import check_host_pipeline
+
+    transform = StandardScaler()
+    setattr(transform, requirement, True)
+    steps = [{"merge_sources": "concat"}, transform, KFold(3), {"model": Ridge()}]
+    assert _detect_source_concat_merge(steps, 2) is None
+    with pytest.raises(ValueError, match="supported full source concatenation"):
+        check_host_pipeline(steps, n_sources=2)
+
+
+def test_source_merge_refuses_target_transform_before_training(tmp_path, monkeypatch):
+    import nirs4all
+
+    data = SpectroDataset("ordered sources")
+    data.add_samples([np.ones((12, 3)), np.ones((12, 4))], {"partition": "train"})
+    data.add_targets(np.arange(12.0) ** 2)
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
+    pipeline = [StandardScaler(), {"merge_sources": "concat"}, {"y_processing": MinMaxScaler()}, KFold(3), {"model": Ridge()}]
+    with pytest.raises(ValueError, match="supported full source concatenation"):
+        nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", verbose=0)
+
+
+def test_source_merge_preserves_explicit_transform_parameters():
+    from nirs4all.pipeline.dagml.run_paths import _canonical_branch_step
+
+    transform = StandardScaler(with_std=False)
+    lowered = _canonical_branch_step({"preprocessing": transform}, "source:0")
+    assert lowered["kind"] == "transform"
+    assert lowered["params"] == transform.get_params(deep=False)
+
+
 def test_source_concat_flat_replay_requires_recorded_layout():
     from nirs4all.pipeline.dagml.node_runner import _SourceConcatEstimator
 
