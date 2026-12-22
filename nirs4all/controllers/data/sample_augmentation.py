@@ -501,6 +501,9 @@ class SampleAugmentationController(OperatorController):
 
         For operators without internal support and scope=="batch" (or default):
             Single step_runner call with all samples (original behavior).
+
+        An operator with ``_supports_variation_scope`` and scope=="batch" gets one
+        call per copy: its rows share a draw, and copy ``k`` uses the base seed + ``k``.
         """
         from sklearn.base import clone
 
@@ -508,7 +511,10 @@ class SampleAugmentationController(OperatorController):
             transformer = transformers[trans_idx]
             scope = variation_scopes[trans_idx]
 
-            if self._supports_internal_variation(transformer):
+            if scope == "batch" and self._supports_internal_variation(transformer) and len(set(sample_ids)) < len(sample_ids):
+                self._emit_batch_copies(transformer, sample_ids, dataset, context, runtime_context, loaded_binaries)
+
+            elif self._supports_internal_variation(transformer):
                 # Performance path: operator handles variation_scope internally
                 transformer_to_use = clone(transformer)
                 self._set_variation_scope(transformer_to_use, scope)
@@ -574,6 +580,44 @@ class SampleAugmentationController(OperatorController):
                         loaded_binaries=loaded_binaries,
                         prediction_store=None
                     )
+
+    def _emit_batch_copies(
+        self,
+        transformer: Any,
+        sample_ids: list[int],
+        dataset: 'SpectroDataset',
+        context: 'ExecutionContext',
+        runtime_context: 'RuntimeContext',
+        loaded_binaries: Any | None
+    ) -> None:
+        """Generate several copies per sample, one shared draw for each copy."""
+        from sklearn.base import clone
+
+        if not runtime_context.step_runner:
+            return
+        copies: list[list[int]] = []
+        seen: Counter[int] = Counter()
+        for sample_id in sample_ids:
+            if seen[sample_id] == len(copies):
+                copies.append([])
+            copies[seen[sample_id]].append(sample_id)
+            seen[sample_id] += 1
+
+        base_seed = getattr(transformer, 'random_state', None)
+        # Each call adds children to the dataset. No call may learn from them.
+        fit_samples = dataset._indexer.x_indices({"partition": "train"}).tolist()
+        for copy_index, targets in enumerate(copies):
+            cloned = clone(transformer)
+            self._set_variation_scope(cloned, "batch")
+            if base_seed is not None:
+                self._set_operator_random_state(cloned, base_seed + copy_index)
+            local_context = context.with_metadata(
+                augment_sample=True, target_samples=targets, fit_samples=fit_samples,
+            ).with_partition("train")
+            runtime_context.substep_number += 1
+            runtime_context.step_runner.execute(
+                cloned, dataset, local_context, runtime_context, loaded_binaries=loaded_binaries, prediction_store=None
+            )
 
     def _emit_augmentation_steps_parallel(
         self,
@@ -641,6 +685,16 @@ class SampleAugmentationController(OperatorController):
             """Axis of a source for an operator that uses one, whatever its neighbours need."""
             if not TransformerMixinController._needs_wavelengths(operator):
                 return None
+            if source_idx not in wavelengths_cache:
+                try:
+                    wavelengths_cache[source_idx] = TransformerMixinController._extract_wavelengths(
+                        dataset, source_idx, operator.__class__.__name__
+                    )
+                except (ValueError, AttributeError):
+                    if getattr(operator, '_requires_wavelengths', False) is True:
+                        raise
+                    return None
+            return wavelengths_cache[source_idx]
 
         # Pre-fit all transformer x source x processing combinations
         all_fitted = {}  # (trans_idx, source_idx, proc_idx) -> fitted transformer

@@ -1,4 +1,4 @@
-"""Axis of the augmenters of one step, against NumPy."""
+"""Axis and shared draws of the augmenters of one step, against NumPy."""
 
 import numpy as np
 import pytest
@@ -44,3 +44,18 @@ def test_temperature_runs_after_an_augmenter_without_an_axis(tmp_path, monkeypat
     alone, _ = _generated(tmp_path, monkeypatch, transformers=[temperature], count=1)
     beside, _ = _generated(tmp_path, monkeypatch, transformers=[roles.GaussianNoise(seed=9), temperature], selection="all", count=2)
     np.testing.assert_array_equal(beside[24:], alone)
+
+
+@pytest.mark.parametrize("declared_on_step", [True, False])
+def test_batch_scope_shares_one_gain_in_each_copy(tmp_path, monkeypatch, declared_on_step) -> None:
+    """A gain that all rows share is the ratio of a generated row to its original."""
+    gain = roles.MultiplicativeNoise(sigma_gain=0.1, seed=7, **({} if declared_on_step else {"variation_scope": "batch"}))
+    scope = {"variation_scope": "batch"} if declared_on_step else {}
+    rows, origins = _generated(tmp_path, monkeypatch, transformers=[gain], count=3, **scope)
+    ratios = (rows / SPECTRA[origins]).reshape(3, 24, 60)
+    np.testing.assert_array_equal(origins, np.tile(np.arange(24), 3))
+    np.testing.assert_allclose(ratios, np.broadcast_to(ratios[:, :1, :1], ratios.shape), rtol=1e-5)
+    assert len(np.unique(ratios[:, 0, 0].round(4))) == 3
+
+    single, _ = _generated(tmp_path, monkeypatch, transformers=[gain], count=1, **scope)
+    np.testing.assert_array_equal(rows[:24], single)
