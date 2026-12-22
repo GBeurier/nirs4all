@@ -782,7 +782,7 @@ def _run_repetition(
 
 
 def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> None:
-    """Join declared groups to raw predictions by observation ID in DAG order."""
+    """Join reporting labels by observation ID without changing DAG fit groups."""
     from nirs4all.controllers.splitters.split import _repetition_column
 
     predictions = result.predictions
@@ -793,12 +793,21 @@ def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> No
         aggregate, getattr(spectro, "aggregate_method", None),
         bool(getattr(spectro, "aggregate_exclude_outliers", False)),
     )
-    columns = [name for name in dict.fromkeys((repetition, aggregate)) if name and name != "y" and name in spectro.metadata_columns]
+    required = {repetition, aggregate}
+    columns = [name for name in spectro.metadata_columns if name != "y"]
     if not columns:
         return
     # Match the metadata accessor's inclusion policy, so excluded rows cannot shift labels.
     observations = spectro._indexer.x_indices({})
     for column, values in spectro.metadata({}, columns=columns).to_dict(as_series=False).items():
+        # A report may group by an additional key such as lot or site after
+        # fitting. Keep complete repeated scalar labels, never arbitrary payloads.
+        if column not in required and (
+            column in {"X", "spectra", "result_metadata", "physical_sample_id"}
+            or not all(isinstance(value, (str, bool, int)) or (isinstance(value, float) and np.isfinite(value)) for value in values)
+            or len(set(values)) == len(values)
+        ):
+            continue
         by_id = dict(zip(observations, values, strict=True))
         for row in predictions.iter_entries():
             ids = row.get("sample_indices")

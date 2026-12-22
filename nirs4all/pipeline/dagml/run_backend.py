@@ -655,6 +655,11 @@ def run_via_dagml(
         from .methods_multimodal import MethodsMultimodalRunResult
 
         methods_multimodal = isinstance(result, MethodsMultimodalRunResult)
+        if not methods_multimodal and getattr(spectro, "aggregate", None) and result.predictions.aggregate_column is None:
+            from .run_paths import _add_explicit_aggregate_twins, _attach_repetition_prediction_context
+
+            _attach_repetition_prediction_context(result, spectro)
+            _add_explicit_aggregate_twins(result, spectro)
         if output is not None:
             output.describe(result)
             pipeline = output.steps
