@@ -158,7 +158,9 @@ def test_mixed_best_selection_pairs_oof_predictions_and_features_by_identity(tmp
         assert set(measured) == set(ids[:80])
 
 
-def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samples(tmp_path: Path) -> None:
+def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     dataset, ids = _merge_dataset(historical_per_branch=True)
     x = dataset.x({}, layout="2d")
     y = dataset.y({}).ravel()
@@ -168,19 +170,25 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
         return ([make_pipeline(StandardNormalVariate(), PLSRegression(n_components=c)) for c in (3, 5)],
                 [make_pipeline(roles.MSC(), Ridge(alpha=alpha)) for alpha in (0.5, 1.0)])
 
+    names = ("PLS-three", "PLS-five", "Ridge-half", "Ridge-one")
     branches = [
-        [StandardNormalVariate(), *[{"model": PLSRegression(n_components=c)} for c in (3, 5)]],
-        [roles.MSC(), *[{"model": Ridge(alpha=alpha)} for alpha in (0.5, 1.0)]],
+        [StandardNormalVariate(), *[{"model": PLSRegression(n_components=c), "name": name} for c, name in zip((3, 5), names[:2], strict=True)]],
+        [roles.MSC(), *[{"model": Ridge(alpha=alpha), "name": name} for alpha, name in zip((0.5, 1.0), names[2:], strict=True)]],
     ]
     pipeline = [splitter, {"branch": dict(zip(("z-pick", "a-mean"), branches, strict=True))}, {"merge": {"predictions": [
         {"branch": 0, "select": "best", "metric": "rmse", "aggregate": "separate"},
         {"branch": 1, "select": "all", "aggregate": "mean"},
     ]}}, {"model": LinearRegression()}]
-    expected = {}
-    for fold, (train, validation) in enumerate(splitter.split(x[:80])):
+    expected_producers = [
+        (f"branch:{branch}.node:{step}", branch, branch_name, names[branch * 2 + step - 1])
+        for branch, branch_name in enumerate(("z-pick", "a-mean"))
+        for step in (1, 2)
+    ]
+
+    def oracle(train, evaluation):
         ordered = train[np.argsort(ids[train])]
         inner = np.empty((len(train), 4))
-        external = np.empty((len(validation), 4))
+        external = np.empty((len(evaluation), 4))
         errors = []
         for column, estimator in enumerate(estimator for branch in branch_models() for estimator in branch):
             fold_errors = []
@@ -190,19 +198,56 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
                 inner[side::2, column] = estimator.fit(x[fit_idx], y[fit_idx]).predict(x[valid]).ravel()
                 fold_errors.append(root_mean_squared_error(y[valid], inner[side::2, column]))
             errors.append(np.mean(fold_errors))
-            external[:, column] = estimator.fit(x[train], y[train]).predict(x[validation]).ravel()
+            external[:, column] = estimator.fit(x[train], y[train]).predict(evaluation).ravel()
         assert abs(errors[0] - errors[1]) > 1e-5
         winner = int(np.argmin(errors[:2]))
         joined = np.column_stack([inner[:, winner], inner[:, 2:].mean(axis=1)])
         targets = np.column_stack([external[:, winner], external[:, 2:].mean(axis=1)])
-        expected[str(fold)] = (validation, LinearRegression().fit(joined, y[ordered]).predict(targets))
+        meta = LinearRegression().fit(joined, y[ordered])
+        return external, meta.predict(targets)
 
+    expected = {}
+    base_expected = {producer: {} for producer, *_ in expected_producers}
+    for fold, (train, validation) in enumerate(splitter.split(x[:80])):
+        base, terminal = oracle(train, x[validation])
+        expected[str(fold)] = (validation, terminal)
+        for column, (producer, *_) in enumerate(expected_producers):
+            base_expected[producer][str(fold)] = (validation, base[:, column])
+    fresh = np.random.default_rng(16).standard_normal((7, x.shape[1])).astype(x.dtype)
+    fresh_ids = ["q-19", "q-2", "q-07", "q-0", "q-28", "q-3", "q-11"]
+    fresh_bases, fresh_terminal = oracle(np.arange(80), fresh)
+    assert all(
+        np.max(np.abs(fresh_bases[:, first] - fresh_bases[:, second])) > 1e-3
+        for first, second in ((0, 1), (2, 3))
+    )
+
+    def producer(row):
+        return row["result_metadata"]["dagml_projection"]["producer_node"]
+
+    archives = {}
     with nirs4all.run(pipeline, dataset, engine="dag-ml", refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         assert result.execution_engine == "dag-ml"
-        rows = [
-            row for row in result.predictions.to_dicts()
-            if row["partition"] == "val" and str(row["fold_id"]) in expected
-            and row["result_metadata"]["dagml_projection"]["producer_node"] == "merge:stack"
-        ]
-        _assert_fold_predictions(rows, expected, ids, y)
+        predictions = result.predictions.to_dicts()
+        rows = [row for row in predictions if row["partition"] == "val" and str(row["fold_id"]) in expected]
+        declaration = list(dict.fromkeys(
+            (producer(row), row["branch_id"], row["branch_name"], row["model_name"])
+            for row in rows if producer(row) != "merge:stack"
+        ))
+        assert declaration == expected_producers
+        for node, *_ in expected_producers:
+            _assert_fold_predictions([row for row in rows if producer(row) == node], base_expected[node], ids, y)
+        _assert_fold_predictions([row for row in rows if producer(row) == "merge:stack"], expected, ids, y)
+        for node in [*base_expected, "merge:stack"]:
+            selected, = [row for row in predictions if producer(row) == node and row["partition"] == "test" and str(row["fold_id"]) == "final"]
+            archives[node] = result.export(tmp_path / f"{node.replace(':', '-')}.n4a", source=selected)
+
+    def no_training(*args, **kwargs):
+        pytest.fail("Archive prediction attempted to train a fitted branch or terminal")
+
+    for model_type in (StandardNormalVariate, roles.MSC, PLSRegression, Ridge, LinearRegression):
+        monkeypatch.setattr(model_type, "fit", no_training)
+    for node, points in zip([*base_expected, "merge:stack"], [*fresh_bases.T, fresh_terminal], strict=True):
+        replay = nirs4all.predict(archives[node], fresh, sample_ids=fresh_ids, verbose=0)
+        assert replay.sample_ids == fresh_ids
+        np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), points, rtol=1e-6, atol=1e-6)
