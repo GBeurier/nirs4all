@@ -2,13 +2,21 @@
 
 import argparse
 import json
+from statistics import mean
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
+from sklearn.base import clone
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import balanced_accuracy_score, root_mean_squared_error
+from sklearn.model_selection import KFold
 
+import nirs4all
 from nirs4all.cli.commands import dataset as dataset_cli
 from nirs4all.cli.commands import workspace as workspace_cli
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from nirs4all.data import SpectroDataset
+from nirs4all.workspace.store import WorkspaceStore
 
 
 def _args(root, command, *options):
@@ -21,79 +29,153 @@ def _messages(log):
     return "\n".join(str(call.args[0]) for call in log.info.call_args_list)
 
 
-@pytest.fixture
-def workspace(tmp_path):
-    with WorkspaceStore(tmp_path) as store:
-        run = store.begin_run("CLI audit", {}, [])
-        pipeline = store.begin_pipeline(run, "CLI", [], [], "dataset", "hash")
-        chain = store.save_chain(pipeline, [], 0, "classifier", "", "per_fold", {}, {})
-        for name, test, train, val, partition in (("LowModel", .2, .8, .1, "val"),
-                                                  ("HighModel", .9, .3, .7, "val"),
-                                                  ("NullModel", None, .5, .4, "val"),
-                                                  ("HeldOutModel", .99, .1, .1, "test")):
-            store.save_prediction(pipeline, chain, "dataset", name, name, "fold_0", partition,
-                                  val, test, train, "balanced_accuracy", "classification", 4, 2, {}, {}, None, None, 0, 0)
-    return tmp_path
+@pytest.fixture(scope="module")
+def workspace(tmp_path_factory):
+    project = tmp_path_factory.mktemp("audit-project")
+    x = np.random.default_rng(16).normal(size=(48, 4)).astype(np.float32)
+    regression = (2 * x[:, 0] + np.sin(x[:, 1]) + x[:, 2] ** 2).astype(np.float32)
+    classification = (x[:, 0] + .6 * x[:, 1] + x[:, 2] ** 2 > .5).astype(int)
+    scores = {}
+    for metric, truth, estimators, score in (
+        ("rmse", regression, (Ridge(alpha=1), Ridge(alpha=100)), root_mean_squared_error),
+        ("balanced_accuracy", classification, (LogisticRegression(C=1), LogisticRegression(C=.0001)), balanced_accuracy_score),
+    ):
+        scores[metric] = {}
+        dataset = SpectroDataset(metric)
+        dataset.add_samples(x[:36], {"partition": "train"})
+        dataset.add_targets(truth[:36])
+        dataset.add_samples(x[36:], {"partition": "test"})
+        dataset.add_targets(truth[36:])
+        for estimator in estimators:
+            split = KFold(3, shuffle=True, random_state=21)
+            expected = np.empty_like(truth[:36])
+            for train, val in split.split(x[:36]):
+                expected[val] = clone(estimator).fit(x[train], truth[train]).predict(x[val])
+            with nirs4all.run(
+                [split, estimator], dataset, engine="dag-ml", workspace_path=project, refit=True,
+                save_artifacts=False, save_charts=False, name=metric, verbose=0,
+            ) as result:
+                chain = result.best["chain_id"]
+            scores[metric][chain] = score(truth[:36], expected)
+        assert len(set(scores[metric].values())) == 2
+
+        if metric == "rmse":
+            # Use the same cohort as the competing CV runs. This candidate
+            # has a held-out measurement but no selection-grade CV evidence.
+            with pytest.warns(UserWarning, match="No splitter provided"), nirs4all.run(
+                [Ridge()], dataset, engine="dag-ml", workspace_path=project, refit=True,
+                save_artifacts=False, save_charts=False, name="held-out-only", verbose=0,
+            ) as result:
+                unrankable = result.best["chain_id"]
+
+    # Real validation measurements with a missing held-out score exercise
+    # null exclusion even when the threshold is exactly zero.
+    train_only = SpectroDataset("train-only")
+    train_only.add_samples(x[:36], {"partition": "train"})
+    train_only.add_targets(regression[:36])
+    with nirs4all.run(
+        [KFold(3), Ridge()], train_only, engine="dag-ml", workspace_path=project, refit=False,
+        save_artifacts=False, save_charts=False, name="train-only", verbose=0,
+    ):
+        pass
+    with WorkspaceStore.open_readonly(project) as store:
+        chains = store.query_chain_summaries().to_dicts()
+    missing, = (chain for chain in chains if chain["chain_id"] == unrankable)
+    assert missing["selection_val_score"] is None and np.isfinite(missing["final_test_score"])
+    return project, scores, unrankable
 
 
-@pytest.mark.parametrize("metric,first,second", [("balanced_accuracy", "HighModel", "LowModel"),
-                                               ("r2", "HighModel", "LowModel"), ("rmse", "LowModel", "HighModel")])
-def test_query_best_uses_stored_metric_direction(workspace, monkeypatch, metric, first, second):
-    with WorkspaceStore(workspace) as store:
-        store._ensure_open().execute("UPDATE predictions SET metric = ?", [metric])
+@pytest.mark.parametrize("metric,ascending", [("balanced_accuracy", False), ("rmse", True)])
+def test_query_best_uses_stored_metric_direction(workspace, monkeypatch, metric, ascending):
+    project, scores, unrankable = workspace
     log = Mock()
     monkeypatch.setattr(workspace_cli, "logger", log)
-    args = _args(workspace, "query-best")
+    args = _args(project, "query-best", "--dataset", metric)
     assert args.ascending is None
     args.func(args)
+    expected_scores = scores[metric]
+    first, second = sorted(expected_scores, key=expected_scores.__getitem__, reverse=not ascending)
     output = _messages(log)
-    assert output.index(first) < output.index(second) < output.index("NullModel")
-    assert "HeldOutModel" not in output
+    assert output.index(first) < output.index(second)
+    assert unrankable not in output
+    for chain_id in (first, second):
+        line, = (line for line in output.splitlines() if chain_id in line)
+        assert float(line.split()[-3]) == pytest.approx(expected_scores[chain_id], abs=1e-6)
 
 
 def test_query_best_direction_partition_and_mixed_metric_selection(workspace, monkeypatch):
+    project, scores, unrankable = workspace
     log = Mock()
     monkeypatch.setattr(workspace_cli, "logger", log)
-    args = _args(workspace, "query-best", "--ascending")
-    args.func(args)
-    assert _messages(log).index("LowModel") < _messages(log).index("HighModel")
-    log.reset_mock()
-    args = _args(workspace, "query-best", "--descending", "--partition", "test")
-    assert args.ascending is False
-    args.func(args)
-    assert "HeldOutModel" in _messages(log) and "HighModel" not in _messages(log)
-    with WorkspaceStore(workspace) as store:
-        store._ensure_open().execute("UPDATE predictions SET metric = 'rmse' WHERE model_name = 'LowModel'")
-    args = _args(workspace, "query-best")
-    with pytest.raises(SystemExit) as exc:
+    first, second = sorted(scores["balanced_accuracy"], key=scores["balanced_accuracy"].__getitem__)
+    for direction, order in (("--ascending", (first, second)), ("--descending", (second, first))):
+        log.reset_mock()
+        args = _args(project, "query-best", "--dataset", "balanced_accuracy", direction)
+        assert args.ascending is (direction == "--ascending")
         args.func(args)
-    assert exc.value.code == 1
-    assert "--evaluation-metric" in str(log.error.call_args)
+        messages = _messages(log)
+        assert messages.index(order[0]) < messages.index(order[1])
+    for options, message in (
+        (("--partition", "test"), "Chain ranking requires --metric val_score and --partition val"),
+        ((), "Chain ranking requires one comparable validation metric"),
+    ):
+        log.reset_mock()
+        args = _args(project, "query-best", *options)
+        with pytest.raises(SystemExit) as exc:
+            args.func(args)
+        assert exc.value.code == 1
+        assert message in str(log.error.call_args)
     log.reset_mock()
-    args = _args(workspace, "query-best", "--evaluation-metric", "balanced_accuracy")
+    args = _args(project, "query-best", "--evaluation-metric", "balanced_accuracy")
     args.func(args)
-    assert "HighModel" in _messages(log) and "LowModel" not in _messages(log)
+    output = _messages(log)
+    assert output.index(second) < output.index(first)
+    assert all(chain not in output for chain in [*scores["rmse"], unrankable])
 
 
-@pytest.mark.parametrize("options,expected", [(('--test-score', '.5'), 2), (('--train-score', '.6'), 1),
-                                             (('--val-score', '.6'), 1), (('--test-score', '0'), 3),
-                                             (('--test-score', '.5', '--train-score', '.6'), 0)])
-def test_workspace_filters_apply_every_threshold(workspace, monkeypatch, options, expected):
+@pytest.fixture(scope="module")
+def prediction_rows(workspace):
+    with WorkspaceStore.open_readonly(workspace[0]) as store:
+        return store.query_predictions().to_dicts()
+
+
+@pytest.mark.parametrize("thresholds", [
+    {"test_score": .5}, {"train_score": .6}, {"val_score": .6}, {"test_score": 0.},
+    {"test_score": 3.2, "train_score": 2.3},
+])
+def test_workspace_filters_apply_every_threshold(workspace, prediction_rows, monkeypatch, thresholds):
     log = Mock()
     monkeypatch.setattr(workspace_cli, "logger", log)
-    args = _args(workspace, "filter", *options)
+    args = _args(workspace[0], "filter", *(arg for column, value in thresholds.items() for arg in ("--" + column.replace("_", "-"), str(value))))
     args.func(args)
-    assert f"Found {expected} predictions matching criteria" in _messages(log)
+    expected = {row["prediction_id"] for row in prediction_rows
+                if all(row[column] is not None and row[column] >= value for column, value in thresholds.items())}
+    output = _messages(log)
+    assert f"Found {len(expected)} predictions matching criteria" in output
+    assert {row["prediction_id"] for row in prediction_rows if row["prediction_id"] in output} == expected
+    if len(thresholds) == 1:
+        assert 0 < len(expected) < len(prediction_rows)
+    else:
+        # Either threshold alone has matches, but the conjunction has none.
+        assert not expected
+        assert all(any(row[column] is not None and row[column] >= value for row in prediction_rows)
+                   for column, value in thresholds.items())
 
 
-@pytest.mark.parametrize("column,mean", [("train_score", "0.425"), ("val_score", "0.325"), ("test_score", "0.696667")])
-def test_workspace_stats_use_selected_score_column(workspace, monkeypatch, column, mean):
+@pytest.mark.parametrize("column", ["train_score", "val_score", "test_score"])
+def test_workspace_stats_use_selected_score_column(workspace, prediction_rows, monkeypatch, column):
     log = Mock()
     monkeypatch.setattr(workspace_cli, "logger", log)
-    args = _args(workspace, "stats", "--metric", column)
+    args = _args(workspace[0], "stats", "--metric", column)
     args.func(args)
-    assert f"Score statistics for {column}" in _messages(log)
-    assert mean in _messages(log)
+    output = _messages(log)
+    assert f"Score statistics for {column}" in output
+    for metric in ("rmse", "balanced_accuracy"):
+        scores = [row[column] for row in prediction_rows if row["metric"] == metric and row[column] is not None]
+        line, = (line for line in output.splitlines() if line.split() and line.split()[0] == metric)
+        count, *stats = line.split()[1:]
+        assert int(count) == len(scores)
+        assert tuple(map(float, stats)) == pytest.approx((mean(scores), min(scores), max(scores)), abs=5.1e-7)
 
 
 @pytest.mark.parametrize("command", ["list-runs", "query-best", "filter", "stats", "list-library",
@@ -112,15 +194,15 @@ def test_inspection_rejects_existing_non_workspace_without_writes(tmp_path, comm
 
 @pytest.mark.parametrize("command", ["list-runs", "query-best", "filter", "stats", "list-library",
                                     "tuning list", "conformal list", "robustness list"])
-def test_inspection_opens_current_store_without_initialization(workspace, monkeypatch, command):
-    from nirs4all.pipeline.storage import workspace_store
-
-    schema = Mock(side_effect=AssertionError("inspection must not initialize or migrate"))
-    monkeypatch.setattr(workspace_store, "create_schema", schema)
-    args = _args(workspace, command)
+def test_inspection_opens_current_store_without_initialization(workspace, command):
+    project = workspace[0]
+    before = {path.relative_to(project): path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    options = ("--evaluation-metric", "balanced_accuracy") if command == "query-best" else ()
+    args = _args(project, command, *options)
     args.func(args)
-    schema.assert_not_called()
-    assert not (workspace / "library").exists()
+    after = {path.relative_to(project): path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    assert after == before
+    assert not (project / "store.sqlite").exists() and not (project / "library").exists()
 
 
 @pytest.mark.parametrize("format", ["json", "text"])
