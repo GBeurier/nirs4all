@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -76,17 +77,20 @@ def _score_set() -> dict:
 def _dagml_result() -> RunResult:
     """An in-memory dag-ml ``RunResult`` (predictions + stashed raw ScoreSet), as the projection produces."""
     preds = Predictions()
-    preds.add_prediction(
+    val_id = preds.add_prediction(
         dataset_name="ds", config_name="config_abc", model_name="PLS", partition="val", fold_id="avg",
         sample_indices=[0, 1, 2], y_true=np.array([1.0, 2.0, 3.0]), y_pred=np.array([1.1, 2.1, 2.9]),
         val_score=0.5, metric="rmse", task_type="regression",
     )
-    preds.add_prediction(
+    test_id = preds.add_prediction(
         dataset_name="ds", config_name="config_abc", model_name="PLS", partition="test", fold_id="final",
         sample_indices=[0, 1], y_true=np.array([1.0, 2.0]), y_pred=np.array([1.0, 2.0]),
         test_score=0.4, metric="rmse", task_type="regression",
     )
-    preds.flush()
+    assert [(row["id"], row["partition"], row["fold_id"], row["config_name"]) for row in preds.to_dicts(load_arrays=False)] == [
+        (val_id, "val", "avg", "config_abc"),
+        (test_id, "test", "final", "config_abc"),
+    ]
     result = RunResult(predictions=preds, per_dataset={"ds": {"engine": "dag-ml"}})
     result._dagml_score_set = _score_set()  # noqa: SLF001
     result._dagml_refit_artifacts = []  # noqa: SLF001
@@ -94,14 +98,17 @@ def _dagml_result() -> RunResult:
 
 
 def _legacy_result() -> RunResult:
-    """A legacy ``RunResult`` (no native ScoreSet) — the shape the transparent fallback returns."""
+    """A legacy ``RunResult`` (no native ScoreSet) — the historical fallback wire shape."""
     preds = Predictions()
-    preds.add_prediction(
+    prediction_id = preds.add_prediction(
         dataset_name="ds", config_name="config_abc", model_name="PLS", partition="test", fold_id="final",
         sample_indices=[0, 1], y_true=np.array([1.0, 2.0]), y_pred=np.array([1.0, 2.0]),
         test_score=0.4, metric="rmse", task_type="regression",
     )
-    preds.flush()
+    (row,) = preds.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    assert row["id"] == prediction_id
+    np.testing.assert_array_equal(row["sample_indices"], [0, 1])
+    np.testing.assert_array_equal(row["y_pred"], [1.0, 2.0])
     return RunResult(predictions=preds, per_dataset={"ds": {"engine": "legacy"}})
 
 
@@ -227,8 +234,13 @@ def test_to_rt_result_is_pure_projection() -> None:
     # Calling the seam must not mutate the source result.
     result = _dagml_result()
     before = result.num_predictions
+    recorded = deepcopy(result.predictions.to_dicts(load_arrays=True))
     result.to_rt_result()
     assert result.num_predictions == before
+    for original, after in zip(recorded, result.predictions.to_dicts(load_arrays=True), strict=True):
+        assert (after["id"], after["partition"], after["fold_id"]) == (original["id"], original["partition"], original["fold_id"])
+        for column in ("sample_indices", "y_true", "y_pred"):
+            np.testing.assert_array_equal(after[column], original[column])
     assert result._dagml_score_set == _score_set()  # noqa: SLF001 — untouched
 
 

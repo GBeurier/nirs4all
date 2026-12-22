@@ -103,8 +103,8 @@ def _add_prediction(
     values: list[float],
     val_score: float | None = None,
     test_score: float | None = None,
-) -> None:
-    predictions.add_prediction(
+) -> str:
+    return predictions.add_prediction(
         dataset_name="rt-golden-dataset",
         config_name="variant:base",
         model_name="rt-golden-pls",
@@ -124,11 +124,14 @@ def _add_prediction(
 def _golden_result(*, engine: str = "dag-ml") -> RunResult:
     """Build the deterministic in-memory RunResult projected by the fixtures."""
     predictions = Predictions()
-    _add_prediction(predictions, partition="validation", fold_id="avg", sample_indices=[0, 1, 2, 3], values=[1.0, 2.0, 3.0, 4.0], val_score=0.0)
-    _add_prediction(predictions, partition="validation", fold_id="fold-1", sample_indices=[0, 1], values=[1.0, 2.0], val_score=0.0)
-    _add_prediction(predictions, partition="validation", fold_id="fold-2", sample_indices=[2, 3], values=[3.0, 4.0], val_score=0.0)
-    _add_prediction(predictions, partition="test", fold_id="final", sample_indices=[4, 5], values=[5.0, 6.0], test_score=0.0)
-    predictions.flush()
+    ids = [
+        _add_prediction(predictions, partition="validation", fold_id="avg", sample_indices=[0, 1, 2, 3], values=[1.0, 2.0, 3.0, 4.0], val_score=0.0),
+        _add_prediction(predictions, partition="validation", fold_id="fold-1", sample_indices=[0, 1], values=[1.0, 2.0], val_score=0.0),
+        _add_prediction(predictions, partition="validation", fold_id="fold-2", sample_indices=[2, 3], values=[3.0, 4.0], val_score=0.0),
+        _add_prediction(predictions, partition="test", fold_id="final", sample_indices=[4, 5], values=[5.0, 6.0], test_score=0.0),
+    ]
+    assert len(set(ids)) == 4
+    assert [row["id"] for row in predictions.to_dicts(load_arrays=False)] == ids
 
     result = RunResult(predictions=predictions, per_dataset={"rt-golden-dataset": {"engine": engine}})
     result._dagml_refit_artifacts = []  # noqa: SLF001
