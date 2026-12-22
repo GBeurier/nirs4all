@@ -136,6 +136,11 @@ def _projection_identity(source: dict[str, Any]) -> dict[str, Any]:
         if link and link["partition"] in ("final", "test") and link["fold_id"] is None:
             identity.update(producer_node=link["producer_node"], producer_port=link.get("producer_port"))
             break
+    else:
+        # A stack has no training score. Without a test set, its folds name the output.
+        link = projection.get("score_provenance", {}).get("val")
+        if link:
+            identity.update(producer_node=link["producer_node"], producer_port=link.get("producer_port"))
     return {"dagml_projection": {**identity, "role": "refit", "score_provenance": {}, "unavailable_partitions": ["train", "val", "test"]}}
 
 
