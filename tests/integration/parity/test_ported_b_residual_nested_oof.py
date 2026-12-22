@@ -242,6 +242,9 @@ _COMPOSITIONS: dict[str, tuple[list[Any], ResidualModel, dict[str, Any]]] = {
                         {"prepare": _scaled(StandardScaler())}),
     "branch_predictions": (_model_branches("predictions"), _operator(), {"prepare": _joined_predictions(*_BRANCH_MODELS)}),
     "branch_predictions_automatic_gate": (_model_branches("predictions"), _operator(gate="auto"), {"prepare": _joined_predictions(*_BRANCH_MODELS)}),
+    # Published 1.10.0 trained both stages on predictions of rows that the branch models had learned.
+    "branch_features_and_predictions": (_model_branches("all"), _operator(), {"prepare": _joined_predictions(*_BRANCH_MODELS, features=_BOTH_SCALERS)}),
+    "branch_features_and_predictions_automatic_gate": (_model_branches("all"), _operator(gate="auto"), {"prepare": _joined_predictions(*_BRANCH_MODELS, features=_BOTH_SCALERS)}),
 }
 
 
@@ -397,16 +400,3 @@ def test_multi_target_residual_corrects_each_column(tmp_path, monkeypatch) -> No
     operator = _operator()
     with _run([_FOLDS, {"model": operator}], _dataset(y=targets), tmp_path) as result:
         _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query, y=targets), y=targets)
-
-
-@pytest.mark.xfail(strict=True, reason=(
-    "Defect, also in the published 1.10.0 package: merge='all' before a ResidualModel lowers to DuplicationBranchMergeTransformer (run_paths.py), which fits the branch "
-    "models and predicts the same rows, and refits them on residuals for the learner. Training rows need OOF prediction columns."
-))
-def test_residual_after_merge_all_uses_oof_prediction_columns(tmp_path, monkeypatch) -> None:
-    """Branch predictions of a training row must come from models that did not learn that row."""
-    _transport("in_process", monkeypatch)
-    operator = _operator()
-    prepare = _joined_predictions(*_BRANCH_MODELS, features=_BOTH_SCALERS)
-    with _run([_FOLDS, *_model_branches("all"), {"model": operator}], _dataset(), tmp_path) as result:
-        _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query, prepare=prepare))

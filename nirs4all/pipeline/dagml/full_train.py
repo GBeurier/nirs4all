@@ -72,7 +72,9 @@ def run_full_train(
     duplication = _detect_duplication_branch(steps)
     if duplication is not None:
         branches, merge_mode = duplication
-        if merge_mode in ("features", "all"):
+        if merge_mode == "all":
+            raise DagMlUnsupported("merge='all' needs a cross-validation splitter: the model after the merge must learn from out-of-fold predictions")
+        if merge_mode == "features":
             from .run_paths import _branch_merge_transformer_step
 
             model_step = next(step for step in steps if isinstance(step, dict) and "model" in step)

@@ -261,3 +261,12 @@ def test_prediction_feature_cv_only_does_not_fit_full_training_pool(spectra, tmp
         assert not result.cv_best["branch_name"]
     finally:
         result.close()
+
+
+def test_merge_of_predictions_needs_a_splitter(spectra, tmp_path):
+    """Without folds, the last model could only learn from predictions of rows that the branch models know."""
+    X, y = spectra
+    branches = {"branch": [[transform, {"model": model}] for transform, model in _branch_operators()]}
+    with pytest.raises(Exception, match="out-of-fold predictions"):
+        nirs4all.run([branches, {"merge": "all"}, {"model": Ridge()}], (X, y, {"train": _TRAIN_ROWS}), engine="dag-ml",
+                     save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path)

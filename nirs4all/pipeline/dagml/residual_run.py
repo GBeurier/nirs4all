@@ -100,6 +100,7 @@ def run_residual_model(
     distinct_source_steps: dict[str, list[Any]] | None = None
     metadata_branch_body: tuple[str, list[Any]] | None = None
     prediction_branch_bodies: list[list[Any]] | None = None
+    join_features: list[dict[str, Any]] = []
     if branch_positions:
         from .detect import _duplication_branch_bodies, _selected_duplication_feature_branches, _simple_duplication_merge_mode
         from .run_paths import _branch_merge_transformer_step
@@ -131,7 +132,7 @@ def run_residual_model(
             branch_index = branch_positions[0]
             merge_step = prefix[branch_index + 1]
             merge_mode = "predictions" if merge_step == {"merge": "predictions"} else _simple_duplication_merge_mode(merge_step)
-            if merge_mode == "predictions":
+            if merge_mode in {"predictions", "all"}:
                 if branch_index + 2 != len(prefix):
                     raise DagMlUnsupported("residual prediction-feature merge must end its prefix")
                 prediction_branch_bodies = _duplication_branch_bodies(prefix[branch_index])
@@ -141,16 +142,21 @@ def run_residual_model(
                 ):
                     raise DagMlUnsupported("residual prediction-feature branches must end in models")
                 prefix = prefix[:branch_index]
+                if merge_mode == "all":
+                    # DAG-ML builds the out-of-fold prediction columns. The host adds the features of each
+                    # branch, fitted again on the training rows of every base and learner fit.
+                    shared = [step for step in _supported_body_steps(prefix) if not (isinstance(step, dict) and "y_processing" in step)]
+                    chains = [[*shared, *_supported_body_steps(body)[:-1]] for body in prediction_branch_bodies]
+                    join_features = _branch_merge_transformer_step(chains, "features").branches
             else:
-                if merge_mode not in {"features", "all"}:
+                if merge_mode != "features":
                     raise DagMlUnsupported("residual branch prefix requires merge='features', merge='all', or merge='predictions'")
                 branches = _duplication_branch_bodies(prefix[branch_index])
                 if branches is None:
                     raise DagMlUnsupported("residual feature merge requires duplication branch bodies")
-                if merge_mode == "features":
-                    branches = _selected_duplication_feature_branches(branches, merge_step)
-                    if branches is None:
-                        raise DagMlUnsupported("residual feature merge has an invalid branch selection")
+                branches = _selected_duplication_feature_branches(branches, merge_step)
+                if branches is None:
+                    raise DagMlUnsupported("residual feature merge has an invalid branch selection")
                 prefix = [*prefix[:branch_index], _branch_merge_transformer_step(branches, merge_mode), *prefix[branch_index + 2:]]
     prefix = _supported_body_steps(prefix)
     prefix_steps = [_canonical_branch_step(step, f"residual.prefix:{index}") for index, step in enumerate(prefix)]
@@ -211,7 +217,8 @@ def run_residual_model(
             {"kind": "merge", "id": "merge:prediction.features", "merge_mode": "predictions",
              "output_as": "features", "include_original_data": False,
              "metadata": {"controller_id": _PREDICTION_FEATURE_CONTROLLER_ID,
-                          "prediction_feature_execution": "native_oof_v1"}},
+                          "prediction_feature_execution": "native_oof_v1",
+                          **({"nirs4all_branch_features": join_features} if join_features else {})}},
         ]
     if metadata_branch_body is not None:
         metadata_steps = _metadata_feature_steps(*metadata_branch_body)

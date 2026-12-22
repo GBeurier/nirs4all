@@ -458,7 +458,8 @@ class _PredictionFeatureChain:
     features_first = False
 
     def __init__(self, primary: dict[str, Any], off_fold: dict[str, Any] | None = None) -> None:
-        self.branches: list[_FittedXChain | _FixedWidthBranch] = []
+        self.branches: list[Any] = []
+        self.feature_steps: list[dict[str, Any]] = []
         self.columns = tuple(primary["columns"])
         self.rows: dict[str, np.ndarray] = {}
         for matrix in (primary, off_fold):
@@ -474,6 +475,18 @@ class _PredictionFeatureChain:
                 if sample_id in self.rows:
                     raise ValueError(f"prediction feature join repeated sample {sample_id!r}")
                 self.rows[sample_id] = row
+
+    def with_features(self, branches: list[Any]) -> _PredictionFeatureChain:
+        """Return the same prediction columns after the columns of these fitted branches."""
+        joined = copy.copy(self)
+        joined.branches, joined.features_first = branches, True
+        return joined
+
+    def fit_features(self, X: np.ndarray, y: np.ndarray) -> _PredictionFeatureChain:
+        """Learn the declared branch features on the training rows of one model fit."""
+        from .run_paths import DuplicationBranchMergeTransformer
+
+        return self.with_features([DuplicationBranchMergeTransformer(self.feature_steps).fit(X, y)])
 
     def transform_ids(
         self, X: np.ndarray, sample_ids: list[str], sample_metadata: dict[str, dict[str, Any]] | None = None,
@@ -1237,6 +1250,7 @@ def _run_prediction_feature_join_node(
     joined = _PredictionFeatureChain(primary, task.get("prediction_feature_off_fold_matrix"))
     if metadata.get("nirs4all_features_first"):
         joined.features_first = True
+    joined.feature_steps = metadata.get("nirs4all_branch_features", [])
     for port in metadata.get("branch_data_inputs", []):
         name = port["input_name"]
         reference = task["input_handles"].get(f"data:{name}")
@@ -2036,6 +2050,8 @@ def run_model_node(
             validate_late_partial_refit_origin(bundle)
         incoming_chain = _fitted_input_chain(task, model_store)
         joined_chain = incoming_chain if isinstance(incoming_chain, _PredictionFeatureChain) else None
+        if joined_chain is not None and joined_chain.feature_steps:
+            joined_chain = joined_chain.with_features(estimator._nirs4all_mixed_branches)
         multi_block = isinstance(estimator, _MultiBlockEstimator)
         source_concat = isinstance(estimator, _SourceConcatEstimator)
     else:
@@ -2296,6 +2312,8 @@ def run_model_node(
                 raise ValueError("joined prediction/feature data requires one feature source")
             if isinstance(joined_chain, _PartitionedXChain) and sample_metadata is None:
                 raise ValueError("partition feature join requires sample metadata")
+            if isinstance(joined_chain, _PredictionFeatureChain) and joined_chain.feature_steps:
+                joined_chain = joined_chain.fit_features(x_train, np.asarray(resolver.resolve_targets(resolver.target_sample_ids(fit_ids))["values"], dtype=float))
             x_train = joined_chain.transform_ids(x_train, fit_ids, cast(dict[str, dict[str, Any]], sample_metadata))
         target_block = resolver.resolve_targets(resolver.target_sample_ids(fit_ids))
         y_train = np.asarray(target_block["values"], dtype=float)

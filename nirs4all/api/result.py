@@ -1309,6 +1309,12 @@ class _DagmlNativeResidualModel:
         self.weight = float(weight)
         self.feature_members = feature_members or []
 
+    def _stage_inputs(self, X: Any, metadata: Mapping[str, Any] | None = None) -> list[Any]:
+        """Give each stage its own fitted branch features, then the shared prediction columns."""
+        predictions = self._features(X, metadata)
+        fitted = [getattr(member.estimator, "_nirs4all_mixed_branches", ()) for member in (self.base, self.learner)]
+        return [np.column_stack([*(chain.transform(X) for chain in chains), predictions]) if chains else predictions for chains in fitted]
+
     def _features(self, X: Any, metadata: Mapping[str, Any] | None = None) -> Any:
         if not self.feature_members:
             return X
@@ -1329,9 +1335,9 @@ class _DagmlNativeResidualModel:
         return next(iter(keys)) if len(keys) == 1 else None
 
     def predict_numeric(self, X: Any) -> np.ndarray:
-        X = self._features(X)
-        base = np.asarray(self.base.predict_numeric(X), dtype=float)
-        learner = np.asarray(self.learner.predict_numeric(X), dtype=float)
+        base_x, learner_x = self._stage_inputs(X)
+        base = np.asarray(self.base.predict_numeric(base_x), dtype=float)
+        learner = np.asarray(self.learner.predict_numeric(learner_x), dtype=float)
         base = base.reshape(len(base), -1)
         learner = learner.reshape(len(learner), -1)
         if base.shape != learner.shape:
@@ -1345,9 +1351,9 @@ class _DagmlNativeResidualModel:
         return self.predict_numeric(X)
 
     def predict_with_metadata(self, X: Any, metadata: Mapping[str, Any]) -> np.ndarray:
-        X = self._features(X, metadata)
-        base = np.asarray(self.base.predict_numeric_with_metadata(X, metadata), dtype=float)
-        learner = np.asarray(self.learner.predict_numeric_with_metadata(X, metadata), dtype=float)
+        base_x, learner_x = self._stage_inputs(X, metadata)
+        base = np.asarray(self.base.predict_numeric_with_metadata(base_x, metadata), dtype=float)
+        learner = np.asarray(self.learner.predict_numeric_with_metadata(learner_x, metadata), dtype=float)
         base = base.reshape(len(base), -1)
         learner = learner.reshape(len(learner), -1)
         if base.shape != learner.shape:

@@ -51,8 +51,8 @@ class DuplicationBranchMergeTransformer:
     The native concrete path fits this transformer inside each dag-ml fold. Each branch transform chain is
     therefore fit only on that fold's training rows before the downstream estimator sees the concatenated
     branch feature matrix. For ``merge_mode="all"``, branch-local models are also fit after their branch
-    transforms and their prediction columns are appended after all branch feature blocks, matching legacy's
-    ``MergeController`` collection order (features first, predictions second).
+    transforms, for the mean fusion of :class:`DuplicationFusionEstimator`. ``transform`` returns features only:
+    predictions of the training rows must come from the out-of-fold joins of DAG-ML.
     """
 
     def __init__(self, branches: list[dict[str, Any]], merge_mode: str = "features") -> None:
@@ -78,15 +78,7 @@ class DuplicationBranchMergeTransformer:
 
     def transform(self, X: Any) -> np.ndarray:
         X_arr = np.asarray(X)
-        feature_parts: list[np.ndarray] = []
-        prediction_parts: list[np.ndarray] = []
-        for fitted in self._fitted_branches:
-            branch_features = self._transform_branch_features(X_arr, fitted["transforms"])
-            feature_parts.append(branch_features)
-            model = fitted.get("model")
-            if self.merge_mode == "all" and model is not None:
-                prediction_parts.append(self._as_2d(model.predict(branch_features)))
-        return np.concatenate([*feature_parts, *prediction_parts], axis=1)
+        return np.concatenate([self._transform_branch_features(X_arr, fitted["transforms"]) for fitted in self._fitted_branches], axis=1)
 
     def _validate(self) -> None:
         if self.merge_mode not in ("features", "all"):

@@ -22,8 +22,12 @@ The `merge` keyword combines outputs from branches created with `{"branch": [...
 # Simple string syntax
 {"merge": "features"}      # Concatenate X matrices from all branches
 {"merge": "predictions"}   # Collect OOF predictions (for stacking)
-{"merge": "all"}           # Collect both features and predictions
+{"merge": "all"}           # Collect both features and OOF predictions
 ```
+
+`"predictions"` and `"all"` need a cross-validation splitter. The model after
+the merge learns from predictions of samples that the branch models did not
+see. A `ResidualModel` without a splitter creates two folds of its own.
 
 ### Feature Merging
 
