@@ -550,7 +550,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   `predict`, `explain` and `retrain` therefore require
   `trust_host_state=True` for a project that you or someone you trust
   wrote. A result that is still open does not need it, nor does a file
-  written with `result.export("model.n4a")`.
+  written with `result.export("model.n4a")`. For example,
+  `nirs4all.retrain(result.best, (X, y))` works before `result.close()`.
 - `predict`, `explain` and `retrain` accept
   `{"chain_id": ..., "workspace_path": ...}` for a retained model.
 - A cross-validation fold row is refused as a prediction source. SDK 1.10.0

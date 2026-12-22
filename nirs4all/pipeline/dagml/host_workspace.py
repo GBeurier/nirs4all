@@ -1109,9 +1109,10 @@ def _attach_receipt(
             row["result_metadata"]["dagml_projection"]["output_binding_id"] = chain["output_binding_id"]
 
 
-def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any], output: str | None) -> bool:
+def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any], output: str | None, *, retrain: bool = False) -> bool:
     refit = entry.get("host_refit")
-    if not refit or projection.get("role") != "refit" or projection.get("output_binding_id") != output:
+    # A CV row of the winner names the recipe of the REFIT, which is all that a retrain needs.
+    if not refit or projection.get("role") not in (("refit", "crossval") if retrain else ("refit",)) or projection.get("output_binding_id") != output:
         return False
     sources = projection.get("score_provenance") or {}
     if output is not None:
@@ -1119,12 +1120,15 @@ def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any], o
     return projection.get("variant_id") == refit.get("variant_id", entry["winner_variant_id"]) and any(
         link.get("producer_node") == refit["requirement"]["node"]
         and (output is None or link.get("producer_port") == refit["producer_port"])
-        for link in (sources.get("train") or {}, sources.get("test") or {})
+        for link in (sources.get(partition) or {} for partition in (("train", "test", "val") if retrain else ("train", "test")))
     )
 
 
-def workspace_selection(source: Any) -> bool:
-    """Identify a Core-backed SDK selection without granting permission to load it."""
+def workspace_selection(source: Any, *, retrain: bool = False) -> bool:
+    """Identify a Core-backed SDK selection without granting permission to load it.
+
+    A prediction needs the final row. A ``retrain`` also accepts a CV row of the winner.
+    """
     if not isinstance(source, dict):
         return False
     metadata = source.get("result_metadata")
@@ -1132,7 +1136,7 @@ def workspace_selection(source: Any) -> bool:
         return False
     locator = metadata["workspace_run"]
     named = (metadata.get("dagml_projection") or {}).get("output_binding_id")
-    if (not isinstance(locator, dict) or source.get("fold_id") != "final"
+    if (not isinstance(locator, dict) or not retrain and source.get("fold_id") != "final"
             or not source.get("chain_id") or (not named and source["chain_id"] != locator.get("run_id"))):
         raise ValueError("Selected prediction has no retained workspace REFIT")
     return True
@@ -1225,8 +1229,8 @@ def verified_host_refit(
         locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
         if selection is not None:
             metadata = selection["result_metadata"]
-            if (metadata["workspace_run"] != locator or selection.get("fold_id") != "final" or selection.get("chain_id") != chain_id
-                    or (named and not binding) or not _is_retained_projection(entry, metadata.get("dagml_projection") or {}, output)):
+            if (metadata["workspace_run"] != locator or not retrain and selection.get("fold_id") != "final" or selection.get("chain_id") != chain_id
+                    or (named and not binding) or not _is_retained_projection(entry, metadata.get("dagml_projection") or {}, output, retrain=retrain)):
                 raise ValueError("Selected prediction does not identify this retained workspace REFIT and experiment digest")
         experiment = open_experiment(root)
         if experiment.view["manifest"]["host_refit"] != refit:
@@ -1255,17 +1259,17 @@ def verified_host_refit(
 def open_host_refit(
     path: Path, run_id: str, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
     expected_workspace_id: str | None = None, expected_revision: int | None = None, output: str | None = None,
-    for_prediction: bool = False,
+    for_prediction: bool = False, retrain: bool = False,
 ) -> Iterator[dict[str, Any]]:
-    """Resolve one verified predictor for prediction or explanation without a refit."""
+    """Resolve one verified predictor to predict, to explain, or to take its recipe for a ``retrain``."""
     from .general_archive import _read_general_archive
 
     if type(trust_host_state) is not bool:
         raise ValueError("trust_host_state must be a boolean")
     live = None if trust_host_state else _live.get((os.getpid(), path.resolve(), run_id))
     if not trust_host_state and live is None:
-        raise ValueError("Reopening a Python workspace REFIT requires trust_host_state=True")
-    with verified_host_refit(path, run_id, selection, live=live, output=output, expected_workspace_id=expected_workspace_id,
+        raise ValueError(f"{'Retraining a Python workspace selection' if retrain else 'Reopening a Python workspace REFIT'} requires trust_host_state=True")
+    with verified_host_refit(path, run_id, selection, live=live, output=output, retrain=retrain, expected_workspace_id=expected_workspace_id,
                              expected_revision=expected_revision) as (archive, fingerprint, experiment):
         if experiment.output_binding_id is not None and not for_prediction:
             raise ValueError("A named workspace output supports prediction only")

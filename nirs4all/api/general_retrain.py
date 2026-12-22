@@ -25,21 +25,19 @@ def captured_training_spec(
     chains; caller-provided model objects or parameters are not authoritative.
     """
     from nirs4all.pipeline.dagml.general_archive import general_archive_manifest, load_general_archive
-    from nirs4all.pipeline.dagml.host_workspace import chain_locator, verified_host_refit, workspace_selection
+    from nirs4all.pipeline.dagml.host_workspace import chain_locator, open_host_refit, workspace_selection
 
     locator = chain_locator(source) and bool(source.get("workspace_path"))
-    if trust_host_state and not locator and not workspace_selection(source):
+    if trust_host_state and not locator and not workspace_selection(source, retrain=True):
         raise ValueError("trust_host_state requires a Python workspace selection")
     if isinstance(source, dict):
         workspace, chain_id = source.get("workspace_path"), source.get("chain_id")
-        if locator or workspace_selection(source):
+        if locator or workspace_selection(source, retrain=True):
             if not isinstance(workspace, (str, Path)) or not isinstance(chain_id, str) or not chain_id:
                 raise ValueError("Selected prediction has no retained workspace REFIT")
-            if trust_host_state is not True:
-                raise ValueError("Retraining a Python workspace selection requires trust_host_state=True")
-            with verified_host_refit(Path(workspace), chain_id, None if locator else source, retrain=True) as (archive, fingerprint, experiment):
-                loaded = load_general_archive(archive, expected_archive_fingerprint=fingerprint)
-            estimator, target_transform = _training_components(loaded, mode)
+            with open_host_refit(Path(workspace), chain_id, selection=None if locator else source, trust_host_state=trust_host_state, retrain=True) as loaded:
+                estimator, target_transform = _training_components(loaded, mode)
+                experiment = loaded["workspace_source"]
             identity = {
                 "source_kind": "workspace_chain", "source_chain_id": chain_id,
                 "source_workspace_id": experiment.workspace_id, "source_run_sha256": experiment.sha256,
