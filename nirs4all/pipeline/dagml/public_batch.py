@@ -431,6 +431,7 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
                     child_options["workdir"] = scratch_root / f"pipeline-{index}-dataset-{dataset_index}"
                 results.append(run_child(single_pipeline, single_dataset, child_options))
         aggregate = DagMLBatchResult(results)
+        _warn_about_unsplit(results)
         if residual_choice_campaign and len(pipelines) == len(datasets) == 1 and len(results) > 1:
             import dag_ml
 
