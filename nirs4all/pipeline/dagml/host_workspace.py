@@ -843,7 +843,8 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
     try:
         with tempfile.TemporaryDirectory(prefix="n4a-report-") as directory:
             experiment = Path(directory) / "experiment"
-            run_id = write_workspace_experiment(result, experiment, independent_units=header.pop("independent_units", None))
+            run_id = write_workspace_experiment(result, experiment, independent_units=header.pop("independent_units", None),
+                                                class_vocabulary=header.get("class_vocabulary"))
             entry = _entry_identity(experiment)
             fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
             check_cancellation()
@@ -890,7 +891,8 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
                 descriptor.update(controller_id=controller_id, controller_version=__version__,
                                   requirement={"node": node, "runtime": "python", "lock_sha256": lock})
             experiment = root / "experiment"
-            run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay, independent_units=header.pop("independent_units", None))
+            run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay, independent_units=header.pop("independent_units", None),
+                                                class_vocabulary=header.get("class_vocabulary"))
             entry = _entry_identity(experiment, descriptor)
             providers = measured["python_providers"]
             if providers:

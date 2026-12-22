@@ -556,6 +556,10 @@ class WorkspaceStore:
             self.workspace_path, run_id, expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
         ).view
         units = unit_validation_reports(view["score_set"]) if "independent_units" in view["manifest"] else {}
+        axes = {
+            (axis["variant_id"], axis["producer_node"], axis.get("producer_port")): axis
+            for axis in view["manifest"].get("classification_axes", ())
+        }
         blocks = {}
         for row in view["predictions"]:
             role = row["partition"]
@@ -564,6 +568,8 @@ class WorkspaceStore:
             key = output, role, row["fold_id"]
             if key in blocks:
                 raise ValueError("Ambiguous native prediction scope")
+            if output in axes:
+                row["classification_axis"] = axes[output]
             if units:
                 link = row["score_links"].get("val")
                 row.update(unit_validation_projection(units, link["report"] if link else None))
@@ -576,6 +582,7 @@ class WorkspaceStore:
 
     def _unscored_block(
         self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any], item: dict[str, Any],
+        final: dict[str, Any],
     ) -> dict[str, Any]:
         """Join inference to the verified experiment digest and exact output."""
         record = self._project.read_prediction(item["prediction_id"])
@@ -586,19 +593,35 @@ class WorkspaceStore:
         if record.get("experiment_output") != expected:
             raise ValueError("Unscored prediction does not belong to this experiment output")
         prediction = record["prediction"]
-        labels, targets = prediction["sample_labels"], prediction["target_names"]
+        labels = prediction["sample_labels"]
+        extra: dict[str, Any] = {}
+        probabilities = np.empty(0)
+        if final["task_type"] == "classification":
+            targets = [prediction["target_name"]]
+            points = prediction["predicted_class_ids"]
+            if "target_domain" in record:
+                extra["target_domain"] = record["target_domain"]
+            else:
+                extra["classification_axis"] = final["classification_axis"]
+            distribution = prediction.get("probabilities")
+            if distribution is not None:
+                probabilities = np.asarray(distribution["values"])[:, np.argsort(distribution["class_ids"])]
+        else:
+            targets = prediction["target_names"]
+            points = [value for point in prediction["points"] for value in point]
         shape = [len(labels), len(targets)]
         if item["point_rank"] == 1 and len(targets) == 1:
             shape.pop()
         if len(item["sample_indices"]) != len(labels) or item["point_rank"] != len(shape):
             raise ValueError("Unscored prediction axes disagree with the run descriptor")
         return {
-            "dataset": run["dataset"]["name"], "task_type": "regression", "metric": item["metric"],
+            "dataset": run["dataset"]["name"], "task_type": final["task_type"], "metric": item["metric"], **extra,
             **{key: chain[key] for key in ("config_name", "model_name", "variant_id")},
             "partition": "prediction", "refit_context": "unscored_prediction", "fold_id": "final",
             "sample_ids": labels, "sample_indices": item["sample_indices"], "target_names": targets,
-            "y_pred": [value for point in prediction["points"] for value in point], "y_pred_shape": shape, "y_true": [], "y_true_shape": [],
-            "y_proba": [], "y_proba_shape": [], "weights": [], "scores": {}, "score_links": {},
+            "y_pred": points, "y_pred_shape": shape, "y_true": [], "y_true_shape": [],
+            "y_proba": probabilities.ravel().tolist(), "y_proba_shape": list(probabilities.shape) if probabilities.size else [],
+            "weights": [], "scores": {}, "score_links": {},
         }
 
     def _predictions(
@@ -625,7 +648,7 @@ class WorkspaceStore:
                     current = entry["run_id"]
                     blocks = self._blocks(current)
                 if native_role == "prediction":
-                    block = self._unscored_block(entry, run, chain, item)
+                    block = self._unscored_block(entry, run, chain, item, blocks[_output(chain), "train", "final"])
                 else:
                     block = blocks[_output(chain), native_role, item["fold_id"]]
                 if role != native_role and (role, native_role, block["refit_context"]) != ("val", "test", "full_train"):
@@ -673,8 +696,15 @@ class WorkspaceStore:
                     }
                     if "output_role" in run["provenance"]:
                         row["result_metadata"]["output_role"] = run["provenance"]["output_role"]
+                    if "classification_axis" in block:
+                        axis = block["classification_axis"]
+                        projection["classification_axis"] = axis
+                        projection["class_labels"] = row["result_metadata"]["class_labels"] = axis["class_labels"]
                     if native_role == "prediction":
-                        row["result_metadata"]["target_missing_prediction"] = item["target_missing_prediction"]
+                        origin = dict(item["target_missing_prediction"])
+                        if "target_domain" in block:
+                            origin["target_domain"] = block["target_domain"]
+                        row["result_metadata"]["target_missing_prediction"] = origin
                     if alias:
                         row["result_metadata"]["evaluation"] = run["provenance"].get("evaluation")
                     if "aggregate_view" in item:

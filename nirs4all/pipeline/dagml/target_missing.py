@@ -203,6 +203,7 @@ def attach_target_missing_predictions(result: Any, spectro: Any, missing: Target
     identity = mint_identity(spectro)
     row_of = {sample.sample_int: row for row, sample in enumerate(identity.identities)}
     samples = list(missing.samples)
+    sample_ids = [identity.to_wire(sample) for sample in samples]
     finals = result.predictions.filter_predictions(fold_id="final", load_arrays=False)
     for item, prediction in predictions:
         # Label each row with its refit entry (the output's source branch for
@@ -210,11 +211,43 @@ def attach_target_missing_predictions(result: Any, spectro: Any, missing: Target
         # stacking) that project no refit rows.
         branch = None if item is None else item.get("source_id")
         source = next((row for row in finals if branch is not None and row.get("branch_name") == branch), None) or result.final or result.best
-        values = np.asarray(prediction.y_pred)[[row_of[sample] for sample in samples]]
-        if "classif" in str(source.get("task_type", "")):
-            # Replay decodes the user's labels; the run's rows hold class ids.
-            values = np.asarray(spectro._targets.transform_predictions(values, "raw", "numeric"), dtype=float)
-            values = values.ravel() if values.ndim == 2 and values.shape[1] == 1 else values
+        domain = prediction.metadata.get("target_domain")
+        probabilities = None
+        if domain is not None:
+            # Use the verified DAG block before replay decodes its class IDs.
+            blocks = [
+                block
+                for node in prediction.metadata["node_results"]
+                for block in node["predictions"]
+                if block["prediction_id"] == prediction.metadata["native_prediction_id"]
+            ]
+            if len(blocks) != 1:
+                raise ValueError("Target-free learned-bin inference requires one native prediction block")
+            block = blocks[0]
+            replay_ids = block["sample_ids"]
+            positions = {sample_id: index for index, sample_id in enumerate(replay_ids)}
+            codes = np.asarray(block["values"])
+            if (
+                len(positions) != len(replay_ids)
+                or not set(sample_ids).issubset(positions)
+                or codes.shape != (len(replay_ids), 1)
+                or not np.isin(codes, domain["class_labels"]).all()
+            ):
+                raise ValueError("Target-free learned-bin inference disagrees with its sample identities or fitted class IDs")
+            values = codes[[positions[sample_id] for sample_id in sample_ids], 0].astype(np.int64)
+        else:
+            values = np.asarray(prediction.y_pred)[[row_of[sample] for sample in samples]]
+            if "classif" in str(source.get("task_type", "")):
+                from .prediction_targets import prediction_probabilities
+
+                # Ordinary classification replay returns the original labels.
+                values = np.asarray(spectro._targets.transform_predictions(values, "raw", "numeric"), dtype=float)
+                values = values.ravel() if values.ndim == 2 and values.shape[1] == 1 else values
+                distribution = prediction_probabilities(prediction)
+                if distribution is not None:
+                    positions = {key: index for index, key in enumerate(prediction.sample_ids)}
+                    columns = np.argsort(distribution["class_ids"])
+                    probabilities = np.asarray(distribution["values"])[[positions[key] for key in sample_ids]][:, columns]
         result.predictions.add_prediction(
             dataset_name=spectro.name,
             config_name=source.get("config_name", ""),
@@ -223,8 +256,9 @@ def attach_target_missing_predictions(result: Any, spectro: Any, missing: Target
             fold_id="final",
             partition=PREDICTION_PARTITION,
             sample_indices=samples,
-            metadata={"physical_sample_id": [identity.to_wire(sample) for sample in samples]},
+            metadata={"physical_sample_id": sample_ids},
             y_pred=values,
+            y_proba=probabilities,
             metric=source.get("metric", ""),
             task_type=source.get("task_type", "regression"),
             n_samples=len(samples),
@@ -238,5 +272,6 @@ def attach_target_missing_predictions(result: Any, spectro: Any, missing: Target
                 "output_binding_id": None if item is None else item["output_binding_id"],
                 "train_sample_indices": list(missing.train),
                 "test_sample_indices": list(missing.test),
+                **({"target_domain": domain} if domain is not None else {}),
             }},
         )

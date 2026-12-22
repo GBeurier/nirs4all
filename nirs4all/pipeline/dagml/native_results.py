@@ -440,8 +440,16 @@ def _check_workspace_block(
         raise ValueError("Workspace predictions require sample-level target IDs")
     if row["task_type"] != task:
         raise ValueError("Workspace results must match the fitted task")
-    if task == "classification" and (row["target_width"] != 1 or row["y_proba"] or row["y_proba_shape"]):
-        raise ValueError("Workspace classification requires a single target with labels only")
+    if task == "classification" and row["target_width"] != 1:
+        raise ValueError("Workspace classification requires a single target")
+    if "y_proba" in block:
+        if (task != "classification" or source.get("class_labels") != block["class_labels"]
+                or block["class_labels"] != list(range(len(block["class_labels"])))
+                or row["y_proba_shape"] != list(block["y_proba"].shape)
+                or not np.array_equal(row["y_proba"], block["y_proba"].ravel())):
+            raise ValueError("Workspace class probability values or columns disagree with the DAG")
+    elif row["y_proba"] or row["y_proba_shape"]:
+        raise ValueError("Workspace probabilities require the native distribution")
     if any(row["target_names"] != owner.get("target_names") for owner in (source, block, target, report)):
         raise ValueError("Workspace target labels disagree with the DAG")
     count = report["row_count"]
@@ -680,9 +688,32 @@ def _captured_refit_lineage(result: RunResult, producer: str, variant: str) -> d
     }
 
 
+def _classification_axes(rows: list[dict[str, Any]], vocabulary: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bind the training vocabulary once per measured producer, port and variant."""
+    data = vocabulary["label_names"]
+    axes: dict[tuple[str, str | None, str], dict[str, Any]] = {}
+    for row in rows:
+        if row["task_type"] != "classification":
+            continue
+        report = row["score_links"][row["partition"]]["report"]
+        node, port, variant = report["producer_node"], report["producer_port"], row["variant_id"]
+        key = (node, port, variant)
+        rule = "mean_probability" if row["y_proba"] else "hard_vote"
+        if key in axes:
+            if axes[key]["ensemble"] != rule:
+                raise ValueError("Incomplete probability evidence for a fixed class output")
+            continue
+        axes[key] = {
+            "schema_version": 1, "producer_node": node, "producer_port": port, "variant_id": variant,
+            "label_type": "str" if isinstance(data[0], str) else "int64", "label_names": [str(label) for label in data],
+            "class_labels": vocabulary["class_labels"], "ensemble": rule,
+        }
+    return list(axes.values())
+
+
 def write_workspace_experiment(
     result: RunResult, destination: Path, host_refit: dict[str, Any] | None = None, *, replay: dict[str, Any] | None = None,
-    independent_units: dict[str, Any] | None = None,
+    independent_units: dict[str, Any] | None = None, class_vocabulary: dict[str, Any] | None = None,
 ) -> str:
     """Save the scientific result of a run for Core workspace import.
 
@@ -765,6 +796,10 @@ def write_workspace_experiment(
     }
     if independent_units is not None:
         header.update(score_links="dag-ml.score-links.v3", independent_units=independent_units)
+    if class_vocabulary is not None:
+        header["classification_axes"] = _classification_axes(rows, class_vocabulary)
+    elif any(row["y_proba"] for row in rows):
+        raise ValueError("Workspace probabilities require their training vocabulary")
     if host_refit is not None:
         header["host_refit"] = host_refit
     if refit_lineage is not None:

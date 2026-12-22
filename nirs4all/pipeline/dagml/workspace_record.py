@@ -33,6 +33,26 @@ def describe_run(
     if tuning is not None:
         provenance["tuning"] = tuning.to_dict()
     extra: dict[str, Any] = {}
+    if dataset.is_classification and any(row["task_type"] == "classification" for row in data._buffer):
+        from .methods_classification import classification_vocabulary, encode_labels
+        from .target_missing import missing_target_rows
+
+        raw = np.asarray(dataset.y({"partition": "train", "y": "raw"}, include_augmented=False))
+        numeric = np.asarray(dataset.y({"partition": "train"}, include_augmented=False))
+        observed = ~missing_target_rows(raw)
+        raw, numeric = raw[observed], numeric[observed]
+        # File readers can deliver nominal integer codes in a floating matrix.
+        # Keep the source representation and admit only an exact conversion.
+        if raw.dtype.kind == "f":
+            if (not np.isfinite(raw).all() or (raw < -(1 << 63)).any()
+                    or (raw >= 1 << 63).any() or not np.array_equal(raw, np.trunc(raw))):
+                raise ValueError("A fixed numeric classification axis requires exact signed int64 labels")
+            provenance["class_label_source_dtype"] = raw.dtype.name
+            raw = raw.astype(np.int64)
+        vocabulary = classification_vocabulary(raw, list(range(len(raw))))
+        if not np.array_equal(encode_labels(raw, vocabulary).ravel(), numeric.ravel()):
+            raise ValueError("Training labels do not match the fixed classification vocabulary")
+        extra["class_vocabulary"] = vocabulary
     if any(report.get("grouping_key") is not None for report in (result._dagml_score_set or {}).get("reports", ())):
         from .experimental_units import unit_policy
 
@@ -110,13 +130,15 @@ def _record_group_labels(
                 raise ValueError(f"Conflicting {column!r} labels for observation {key!r}")
 
 
-def _unscored_prediction(row: dict[str, Any], source: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
+def _unscored_prediction(
+    row: dict[str, Any], source: dict[str, Any], chain: dict[str, Any], vocabulary: dict[str, Any] | None,
+) -> dict[str, Any]:
     """Keep the PREDICT block separate from measured folds of the same REFIT."""
     origin = row["result_metadata"].get("target_missing_prediction")
     if (not origin or origin.get("phase") != "PREDICT" or origin.get("predict_cohort_role") != "inference"
-            or row["fold_id"] != "final" or row["task_type"] != "regression" or row["scores"] or source["score_provenance"]
+            or row["fold_id"] != "final" or row["scores"] or source["score_provenance"]
             or any(row.get(key) is not None for key in ("val_score", "test_score", "train_score"))
-            or any(np.size(row[key]) for key in ("y_true", "y_proba", "weights"))):
+            or any(np.size(row[key]) for key in ("y_true", "weights"))):
         raise ValueError("An unscored workspace output requires target-free REFIT inference")
     ids = row["metadata"]["physical_sample_id"]
     indices = [int(i) for i in row["sample_indices"]]
@@ -124,17 +146,37 @@ def _unscored_prediction(row: dict[str, Any], source: dict[str, Any], chain: dic
     if (len(ids) != len(indices) or len(set(indices)) != len(indices) or min(indices, default=-1) < 0
             or points.ndim not in (1, 2) or len(points) != len(ids)):
         raise ValueError("Unscored prediction rows must match original sample identities")
+    domain = origin.get("target_domain")
+    output = {"prediction_id": row["id"], "producer_node": chain["producer_node"], "producer_port": chain["producer_port"]}
+    if row["task_type"] == "classification":
+        if domain is not None:
+            ids_in_domain = list(range(len(domain["class_labels"])))
+            vocabulary = {"schema_version": 1, "class_labels": ids_in_domain, "label_names": ids_in_domain}
+            output["target_domain"] = domain
+        if (not vocabulary or len(source["target_names"]) != 1 or points.size != len(ids)
+                or not np.isin(points, vocabulary["class_labels"]).all()):
+            raise ValueError("An unscored classification output requires one fitted class axis")
+        prediction = {
+            "schema_version": 1, "sample_labels": ids, "target_name": source["target_names"][0],
+            "vocabulary": vocabulary, "predicted_class_ids": points.ravel().astype(np.int64).tolist(),
+        }
+        if np.size(row["y_proba"]):
+            prediction["probabilities"] = {"class_ids": vocabulary["class_labels"], "values": np.asarray(row["y_proba"]).tolist()}
+        output.update(profile="dag-ml.standalone-classification-prediction.v1", prediction=prediction)
+    elif row["task_type"] == "regression" and domain is None and not np.size(row["y_proba"]):
+        output["prediction"] = {
+            "schema_version": 1, "sample_labels": ids, "target_names": source["target_names"],
+            "points": points.reshape(len(ids), -1).tolist(),
+        }
+    else:
+        raise ValueError("Unsupported target-free prediction task or evidence")
     chain["predictions"].append({
         "prediction_id": row["id"], "partition": "prediction", "native_partition": "prediction",
         "fold_id": "final", "created_at": row["created_at"], "step_idx": row["step_idx"],
         "projection": source, "aggregations": {}, "sample_indices": indices, "point_rank": points.ndim,
-        "target_missing_prediction": origin, "metric": row["metric"],
+        "target_missing_prediction": {key: value for key, value in origin.items() if key != "target_domain"}, "metric": row["metric"],
     })
-    return {
-        "prediction_id": row["id"], "producer_node": chain["producer_node"], "producer_port": chain["producer_port"],
-        "prediction": {"schema_version": 1, "sample_labels": ids, "target_names": source["target_names"],
-                       "points": points.reshape(len(ids), -1).tolist()},
-    }
+    return output
 
 
 def run_companion(
@@ -191,12 +233,13 @@ def run_companion(
     if observations:
         header["observation_groups"] = observations
     fields: dict[str, Any] = {}
+    vocabulary = header.pop("class_vocabulary", None)
     if unscored is not None:
         row, source = unscored
         key = (source["variant_id"], source["producer_node"], source.get("producer_port"))
         if key not in outputs or key[0] != entry["winner_variant_id"]:
             raise ValueError("Unscored prediction must identify a selected REFIT output")
-        fields["unscored_prediction"] = _unscored_prediction(row, source, outputs[key])
+        fields["unscored_prediction"] = _unscored_prediction(row, source, outputs[key], vocabulary)
     text = json.dumps({**header, "chains": chains}, sort_keys=True, separators=(",", ":"), allow_nan=False)
     fields["companion"] = {
         "profile": PROFILE, "record_id": run_id, "payload_json": text, "fingerprint": hashlib.sha256(text.encode()).hexdigest(),
