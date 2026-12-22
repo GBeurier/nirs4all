@@ -129,7 +129,8 @@ def _output_chain(
                     and item["requirement"]["node"] == producer and item["producer_port"] == primary["producer_port"]), None)
     model_class = row.get("model_classname", "")
     preprocessing = row.get("preprocessings", "")
-    estimator = fitted.get(_artifact_id(producer, variant))
+    artifact = fitted.get(_artifact_id(producer, variant), {})
+    estimator = artifact.get("estimator")
     if estimator is not None:
         steps = getattr(estimator, "steps", None)
         operator = type(steps[-1][1] if steps else estimator)
@@ -145,7 +146,8 @@ def _output_chain(
         "variant_id": variant, "producer_node": producer, "producer_port": primary["producer_port"],
         "config_name": source["config_name"], "model_class": model_class, "preprocessings": preprocessing,
         "model_name": row["model_name"], "model_step_idx": row["step_idx"],
-        **{field: row[field] for field in ("best_params", "branch_id", "branch_name", "branch_path", "target_processing") if row.get(field) is not None},
+        "best_params": artifact.get("best_params", {}),
+        **{field: row[field] for field in ("branch_id", "branch_name", "branch_path", "target_processing") if row.get(field) is not None},
         **{field: source[field] for field in ("target_domain_context",) if field in source},
         "predictions": [],
     }
@@ -230,7 +232,7 @@ def run_companion(
     observations: dict[str, dict[str, Any]] = {}
     presentations: dict[str, dict[str, Any]] = {}
     unscored = None
-    fitted = {item["artifact_id"]: item["estimator"] for item in result._dagml_refit_artifacts}
+    fitted = {item["artifact_id"]: item for item in result._dagml_refit_artifacts}
     for row in result.predictions._buffer:
         evidence = row["result_metadata"].get("aggregate_evidence")
         if evidence is not None:

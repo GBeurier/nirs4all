@@ -19,12 +19,14 @@ import polars as pl
 import pytest
 from nirs4all_core import native_workspace, open_workspace
 from sklearn.base import clone
+from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.core.metrics import infer_ascending as _infer_metric_ascending
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 # =========================================================================
@@ -310,36 +312,38 @@ class TestViewCreation:
 class TestAggregation:
     """Verify chain summary contains correct data."""
 
-    def test_one_row_per_chain(self, tmp_path):
-        """VIEW returns one row per chain."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-        df = store.query_aggregated_predictions()
-        assert len(df) == 1  # One chain
-        store.close()
+    def test_one_row_per_chain(self, native_chain):
+        """One aggregate attaches the OOF output of exactly one measured chain."""
+        path, run_id, chain_id, predictions, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_aggregated_predictions().to_dicts()
+        assert (row["run_id"], row["chain_id"], row["prediction_id"]) == (run_id, chain_id, predictions["val", "avg"])
+        assert row["point_prediction"]["partition"] == "val" and row["point_prediction"]["fold_id"] == "avg"
 
     def test_cv_fold_count(self, tmp_path):
-        """cv_fold_count reflects number of distinct CV folds."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=4)
-        df = store.query_aggregated_predictions()
-        row = df.row(0, named=True)
+        """Four signed validation folds contribute to the CV count."""
+        path = tmp_path / "workspace"
+        _, run_id, chain_id, ids, *_ = _publish_native_chain(path, KFold(4))
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_aggregated_predictions(run_id=run_id).to_dicts()
+            folds = store.get_chain_predictions(chain_id, partition="val").to_dicts()
         assert row["cv_fold_count"] == 4
-        store.close()
+        assert {item["prediction_id"] for item in folds if str(item["fold_id"]).isdigit()} == {ids["val", str(i)] for i in range(4)}
 
-    def test_cv_val_score_average(self, tmp_path):
-        """cv_val_score is the average of val_score across CV folds."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-        df = store.query_aggregated_predictions()
-        row = df.row(0, named=True)
-
-        # val_score values: 0.10, 0.12, 0.14 (for val partition)
-        # and 0.10, 0.12, 0.14 (for test partition)
-        # CV averages are computed from ALL predictions (val + test partitions)
-        val_scores = [0.10, 0.12, 0.14, 0.10, 0.12, 0.14]
-        assert row["cv_val_score"] == pytest.approx(sum(val_scores) / len(val_scores))
-        store.close()
+    def test_cv_val_score_average(self, native_chain):
+        """The descriptive CV mean uses each measured validation fold once."""
+        path, _, chain_id, _, x, y, splitter = native_chain
+        losses = []
+        for fit, val in splitter.split(x[:21]):
+            prediction = Ridge(alpha=2.0).fit(x[fit], y[fit]).predict(x[val])
+            losses.append(np.square(prediction.astype(float) - y[val]))
+        fold_mean = np.mean(np.sqrt(np.mean(losses, axis=1)))
+        pooled = np.sqrt(np.mean(losses))
+        assert abs(fold_mean - pooled) > 1e-3
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_aggregated_predictions(chain_id=chain_id).to_dicts()
+        assert row["cv_val_score"] == pytest.approx(fold_mean, abs=1e-6)
+        assert row["selection_val_score"] == pytest.approx(pooled, abs=1e-6)
 
     def test_cv_test_score_average(self, native_chain):
         """Keep mean fold test loss distinct from the test ensemble losses."""
@@ -379,21 +383,20 @@ class TestAggregation:
                 score = np.sqrt(np.mean((values - test_y) ** 2))
                 assert stored["test_score"] == pytest.approx(score, abs=1e-6)
 
-    def test_chain_metadata(self, tmp_path):
-        """VIEW includes chain metadata columns."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=2)
-        df = store.query_aggregated_predictions()
-        row = df.row(0, named=True)
-        assert row["model_class"] == "sklearn.cross_decomposition.PLSRegression"
-        assert row["preprocessings"] == "SNV"
+    def test_chain_metadata(self, native_pls):
+        """The summary retains the actual model, preprocessing and linked identities."""
+        path, run_id, chain_id, _ = native_pls
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_aggregated_predictions().to_dicts()
+            (pipeline,) = store.list_pipelines(run_id=run_id).to_dicts()
+        assert row["model_class"] == f"{PLSRegression.__module__}.{PLSRegression.__name__}"
+        assert row["preprocessings"] == "StandardNormalVariate"
         assert row["model_name"] == "PLSRegression"
         assert row["metric"] == "rmse"
         assert row["dataset_name"] == "wheat"
-        assert row["run_id"] == ids["run_id"]
-        assert row["pipeline_id"] == ids["pipeline_id"]
-        assert row["chain_id"] == ids["chain_id"]
-        store.close()
+        assert row["run_id"] == pipeline["run_id"] == run_id
+        assert row["pipeline_id"] == pipeline["pipeline_id"]
+        assert row["chain_id"] == chain_id
 
     def test_multiple_chains_produce_multiple_rows(self, native_ranked_chains):
         """One aggregate belongs to each measured native chain."""
@@ -405,116 +408,99 @@ class TestAggregation:
             (entry["chain_id"], entry["oof_id"]) for entry in entries if entry["dataset"] == "corn"
         }
 
-    def test_cv_scores_json(self, tmp_path):
-        """cv_scores contains averaged multi-metric JSON."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-        df = store.query_aggregated_predictions()
-        row = df.row(0, named=True)
-        cv_scores = row.get("cv_scores")
-        # cv_scores should be a dict (or JSON string)
-        import json
-        if isinstance(cv_scores, str):
-            cv_scores = json.loads(cv_scores)
+    def test_cv_scores_json(self, native_chain):
+        """CV scores retain validation and test loss for the correct linked scopes."""
+        path, run_id, chain_id, _, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store, open_workspace(path) as workspace:
+            (row,) = store.query_aggregated_predictions(chain_id=chain_id).to_dicts()
+            (score,) = workspace.score_summaries(run_id)
+        cv_scores = json.loads(row["cv_scores"])
         assert isinstance(cv_scores, dict)
-        # Should have "val" and "test" partitions
-        assert "val" in cv_scores or "test" in cv_scores
-        store.close()
+        assert score["cv_basis"] == "fold_mean"
+        assert {"val", "test"} <= cv_scores.keys()
+        assert cv_scores == score["cv_scores"]
+        assert cv_scores["val"]["rmse"] == row["cv_val_score"]
+        assert cv_scores["test"]["rmse"] == row["cv_test_score"]
+
+    def test_fixed_params_on_chain(self, native_pls):
+        """Fixed constructor settings persist without claiming an HPO winner."""
+        path, _, chain_id, (x, y) = native_pls
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_aggregated_predictions(chain_id=chain_id).to_dicts()
+            chain = store.get_chain(chain_id)
+            pipeline = store.get_pipeline(chain["pipeline_id"])
+            assert pipeline["original_template"][-1]["params"] == {"n_components": 10}
+            assert not json.loads(row["best_params"]) and not chain["best_params"]
+            (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
+            arrays = store.get_prediction(final["prediction_id"], load_arrays=True)
+        transformer = StandardNormalVariate().fit(x[:30])
+        expected = PLSRegression(n_components=10).fit(transformer.transform(x[:30]), y[:30]).predict(transformer.transform(x[30:]))
+        actual = np.ravel(arrays["y_pred"])
+        by_id = dict(zip(arrays["sample_indices"], actual, strict=True))
+        assert set(by_id) == set(range(30, 38))
+        np.testing.assert_allclose([by_id[i] for i in range(30, 38)], np.ravel(expected), atol=1e-5, rtol=0)
 
     def test_best_params_on_chain(self, tmp_path):
-        """best_params is stored on the chain summary."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=2)
-        df = store.query_aggregated_predictions()
-        row = df.row(0, named=True)
-        best_params = row.get("best_params")
-        import json
-        if isinstance(best_params, str):
-            best_params = json.loads(best_params)
-        assert best_params == {"n_components": 10}
-        store.close()
+        """A search winner is tied to the exact refit even for a one-value grid."""
+        rng = np.random.default_rng(42)
+        x = rng.normal(size=(68, 15)).astype(np.float32)
+        y = x[:, 0] + x[:, 1] ** 2
+        path = tmp_path / "tuned"
+        search = {"model_params": {"n_components": [10]}, "n_trials": 1, "sampler": "grid"}
+        pipeline = [KFold(3), {"model": PLSRegression(), "finetune_params": search}]
+        with nirs4all.run(
+            pipeline, (x, y, {"train": 60}), workspace_path=path, save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            chain_id = result.best_final["chain_id"]
+        expected = PLSRegression(n_components=10).fit(x[:60], y[:60]).predict(x[60:])
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_aggregated_predictions(chain_id=chain_id).to_dicts()
+            chain = store.get_chain(chain_id)
+            assert json.loads(row["best_params"]) == chain["best_params"] == {"n_components": 10}
+            (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
+            arrays = store.get_prediction(final["prediction_id"], load_arrays=True)
+            np.testing.assert_array_equal(arrays["sample_indices"], np.arange(60, 68))
+            np.testing.assert_allclose(np.ravel(arrays["y_pred"]), np.ravel(expected), atol=1e-5, rtol=0)
 
-    def test_best_params_uses_first_prediction_not_lexical_min(self, tmp_path):
-        """Chain summaries keep the earliest prediction params deterministically."""
-        store = _make_store(tmp_path)
-        run_id = store.begin_run("test_run", config={"metric": "rmse"}, datasets=[{"name": "wheat"}])
-        pipeline_id = store.begin_pipeline(
-            run_id=run_id,
-            name="0001_pls",
-            expanded_config=[],
-            generator_choices=[],
-            dataset_name="wheat",
-            dataset_hash="abc123",
-        )
-        chain_id = store.save_chain(
-            pipeline_id=pipeline_id,
-            steps=[{"step_idx": 0, "operator_class": "PLSRegression", "params": {}, "artifact_id": None, "stateless": False}],
-            model_step_idx=0,
-            model_class="sklearn.cross_decomposition.PLSRegression",
-            preprocessings="",
-            fold_strategy="per_fold",
-            fold_artifacts={},
-            shared_artifacts={},
-        )
-
-        store.save_prediction(
-            pipeline_id=pipeline_id,
-            chain_id=chain_id,
-            dataset_name="wheat",
-            model_name="PLSRegression",
-            model_class="sklearn.cross_decomposition.PLSRegression",
-            fold_id="fold_0",
-            partition="val",
-            val_score=0.10,
-            test_score=0.12,
-            train_score=0.08,
-            metric="rmse",
-            task_type="regression",
-            n_samples=100,
-            n_features=200,
-            scores={"val": {"rmse": 0.10}},
-            best_params={"alpha": 2},
-            branch_id=None,
-            branch_name=None,
-            exclusion_count=0,
-            exclusion_rate=0.0,
-            prediction_id="pred_0001",
-        )
-        store.save_prediction(
-            pipeline_id=pipeline_id,
-            chain_id=chain_id,
-            dataset_name="wheat",
-            model_name="PLSRegression",
-            model_class="sklearn.cross_decomposition.PLSRegression",
-            fold_id="fold_1",
-            partition="val",
-            val_score=0.11,
-            test_score=0.13,
-            train_score=0.09,
-            metric="rmse",
-            task_type="regression",
-            n_samples=100,
-            n_features=200,
-            scores={"val": {"rmse": 0.11}},
-            best_params={"alpha": 10},
-            branch_id=None,
-            branch_name=None,
-            exclusion_count=0,
-            exclusion_rate=0.0,
-            prediction_id="pred_0002",
-        )
-
-        store.update_chain_summary(chain_id)
-        row = store.get_chain(chain_id)
-        assert row is not None
-
-        import json
-        best_params = row.get("best_params")
-        if isinstance(best_params, str):
-            best_params = json.loads(best_params)
-        assert best_params == {"alpha": 2}
-
-        store.close()
+    def test_best_params_match_each_selected_refit(self, tmp_path):
+        """Every retained grid output carries its own selected value and validation evidence."""
+        rng = np.random.default_rng(42)
+        x = rng.normal(size=(38, 15)).astype(np.float32)
+        y = (5 * x[:, 0] + 0.1 * x[:, 1] ** 2 + 0.01 * rng.normal(size=len(x))).astype(np.float32)
+        splitter = KFold(3)
+        scores, final_predictions = {}, {}
+        for alpha in (2, 10):
+            residuals = [Ridge(alpha=alpha).fit(x[fit], y[fit]).predict(x[val]).astype(float) - y[val]
+                         for fit, val in splitter.split(x[:30])]
+            scores[alpha] = np.sqrt(np.mean(np.concatenate(residuals) ** 2))
+            final_predictions[alpha] = Ridge(alpha=alpha).fit(x[:30], y[:30]).predict(x[30:])
+        assert scores[2] < scores[10]
+        assert json.dumps({"alpha": 10}) < json.dumps({"alpha": 2})
+        path = tmp_path / "project"
+        with nirs4all.run(
+            [splitter, {"model": Ridge, "_grid_": {"alpha": [2, 10]}}], (x, y, {"train": 30}),
+            engine="dag-ml", workspace_path=path, refit={"top_k": 2},
+            save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            (run,) = result.per_dataset.values()
+            run_id = run["run_id"]
+            selected = run["selected_refit_variant_ids"]
+        with WorkspaceStore.open_readonly(path) as store:
+            ranked = store.query_top_aggregated_predictions(run_id=run_id, metric="rmse").to_dicts()
+            assert [row["variant_id"] for row in ranked] == selected
+            selected_params = []
+            for row, alpha in zip(ranked, (2, 10), strict=True):
+                chain = store.get_chain(row["chain_id"])
+                assert chain["fold_artifacts"].get("final")
+                assert row["selection_val_score"] == pytest.approx(scores[alpha], abs=2e-6)
+                (final,) = store.get_chain_predictions(row["chain_id"], partition="test", fold_id="final").to_dicts()
+                arrays = store.get_prediction(final["prediction_id"], load_arrays=True)
+                positions = np.asarray(arrays["sample_indices"])
+                np.testing.assert_array_equal(np.sort(positions), np.arange(30, 38))
+                np.testing.assert_allclose(np.ravel(arrays["y_pred"]), final_predictions[alpha][positions - 30], atol=2e-6, rtol=0)
+                assert json.loads(row["best_params"]) == chain["best_params"]
+                selected_params.append(chain["best_params"])
+            assert selected_params == [{"alpha": 2}, {"alpha": 10}]
 
 # =========================================================================
 # Filtering
@@ -671,6 +657,10 @@ def native_ranked_chains(tmp_path_factory):
 @pytest.fixture(scope="module")
 def native_chain(tmp_path_factory):
     path = tmp_path_factory.mktemp("aggregate-chain") / "project"
+    return _publish_native_chain(path, KFold(3))
+
+
+def _publish_native_chain(path, splitter):
     native_workspace(path, "create", project_id="aggregate-chain")
     rng = np.random.default_rng(42)
     x = rng.normal(size=(28, 4)).astype(np.float32)
@@ -680,7 +670,6 @@ def native_chain(tmp_path_factory):
     dataset.add_samples(x[:21], indexes={"partition": "train"})
     dataset.add_samples(x[21:], indexes={"partition": "test"})
     dataset.add_targets(y)
-    splitter = KFold(3)
     with nirs4all.run(
         [splitter, Ridge(alpha=2.0)], dataset, engine="dag-ml", workspace_path=path,
         save_artifacts=False, save_charts=False, verbose=0,
@@ -691,9 +680,28 @@ def native_chain(tmp_path_factory):
     with WorkspaceStore.open_readonly(path) as store:
         (summary,) = store.query_chain_summaries(run_id=run_id).to_dicts()
     assert summary["dataset_name"] == "wheat"
-    assert summary["cv_fold_count"] == 3
+    assert summary["cv_fold_count"] == splitter.n_splits
     assert not (path / "store.sqlite").exists()
     return path, run_id, summary["chain_id"], ids, x, y, splitter
+
+
+@pytest.fixture(scope="module")
+def native_pls(tmp_path_factory):
+    path = tmp_path_factory.mktemp("aggregate-pls") / "project"
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(38, 15)).astype(np.float32)
+    y = (x[:, 0] + x[:, 1] ** 2 + 0.05 * rng.normal(size=len(x))).astype(np.float32)
+    dataset = SpectroDataset("wheat")
+    dataset.set_task_type("regression")
+    dataset.add_samples(x[:30], indexes={"partition": "train"})
+    dataset.add_samples(x[30:], indexes={"partition": "test"})
+    dataset.add_targets(y)
+    with nirs4all.run(
+        [StandardNormalVariate(), KFold(2), PLSRegression(n_components=10)], dataset,
+        engine="dag-ml", workspace_path=path, refit=True, save_artifacts=True, save_charts=False, verbose=0,
+    ) as result:
+        (run,) = result.per_dataset.values()
+        return path, run["run_id"], result.best_final["chain_id"], (x, y)
 
 
 class TestDrillDown:
@@ -784,22 +792,28 @@ class TestDrillDown:
 # Deletion cascade
 # =========================================================================
 
+
+def _retire_run(path, run_id):
+    pin = native_workspace(path, "identity", read_only=True)
+    receipt = native_workspace(path, "remove_run", workspace_id=pin["workspace_id"], run_id=run_id, expected_revision=pin["revision"])
+    assert receipt["revision"] == pin["revision"] + 1
+
+
 class TestDeletionCascade:
     """Verify VIEW reflects deletions immediately."""
 
-    def test_delete_run_removes_from_view(self, tmp_path):
-        """Deleting a run empties the VIEW for that run."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=2)
-        # Verify data exists
-        df = store.query_aggregated_predictions()
-        assert len(df) == 1
-        # Delete the run
-        store.delete_run(ids["run_id"])
-        # VIEW should be empty
-        df = store.query_aggregated_predictions()
-        assert len(df) == 0
-        store.close()
+    def test_delete_run_removes_from_view(self, native_chain, tmp_path):
+        """Core retirement removes the aggregate from the next opened revision."""
+        source, run_id, chain_id, *_ = native_chain
+        path = tmp_path / "copy"
+        native_workspace(source, "backup", destination=str(path), read_only=True)
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_aggregated_predictions().to_dicts()
+        assert (row["run_id"], row["chain_id"]) == (run_id, chain_id)
+        _retire_run(path, run_id)
+        with WorkspaceStore.open_readonly(path) as store:
+            assert store.query_aggregated_predictions().is_empty()
+            assert store.get_run(run_id) is None
 
     def test_delete_one_run_preserves_others(self, native_ranked_chains, tmp_path):
         """Retiring one run removes only its summary and OOF evidence."""
@@ -822,25 +836,21 @@ class TestDeletionCascade:
             assert store.query_chain_summaries(chain_id=removed["chain_id"]).is_empty()
         assert after == {entry["chain_id"]: before[entry["chain_id"]] for entry in remaining}
 
-    def test_delete_run_clears_chain_summary(self, tmp_path):
-        """Deleting a run removes chains and their summary data from the view."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-
-        # Verify summary exists
-        df = store.query_aggregated_predictions()
-        assert len(df) == 1
-        row = df.row(0, named=True)
-        assert row["cv_fold_count"] > 0
-
-        # Delete the run
-        store.delete_run(ids["run_id"])
-
-        # Chain summary should be gone
-        df = store.query_aggregated_predictions()
-        assert len(df) == 0
-        store.close()
-
+    def test_delete_run_clears_chain_summary(self, native_chain, tmp_path):
+        """A retired run leaves no owner-backed chain summary or selected prediction."""
+        source, run_id, chain_id, ids, *_ = native_chain
+        path = tmp_path / "copy"
+        native_workspace(source, "backup", destination=str(path), read_only=True)
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_chain_summaries(chain_id=chain_id).to_dicts()
+            assert row["cv_fold_count"] == 3
+            assert store.get_prediction(ids["val", "avg"], load_arrays=True) is not None
+        _retire_run(path, run_id)
+        with WorkspaceStore.open_readonly(path) as store:
+            assert store.query_chain_summaries(chain_id=chain_id).is_empty()
+            assert store.query_aggregated_predictions(run_id=run_id).is_empty()
+            assert store.get_chain(chain_id) is None
+            assert store.get_prediction(ids["val", "avg"], load_arrays=True) is None
 
 # =========================================================================
 # Pagination & count surface (studio boundary: paginated rankings)

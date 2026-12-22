@@ -955,6 +955,17 @@ def _variant_overrides(task: dict[str, Any], node_id: str) -> dict[str, Any]:
     return overrides
 
 
+def _refit_model_params(task: dict[str, Any], node_id: str, selected: dict[str, Any]) -> dict[str, Any]:
+    """Keep the variant and model choices applied to this specific REFIT."""
+    from .host_finetune import split_trial_fit_overrides
+    from .operator_parameters import encode_constructor_value
+
+    variant, _ = split_trial_fit_overrides(_variant_overrides(task, node_id))
+    # Variant values are already encoded by the compiler adapter. The
+    # optimizer returns constructor values, including NumPy scalar types.
+    return {**variant, **{key: encode_constructor_value(value) for key, value in selected.items()}}
+
+
 def _train_predict_ids(task: dict[str, Any], sample_metadata: dict[str, dict[str, Any]] | None = None) -> tuple[list[str], list[str]]:
     """(train_sample_ids, predict_sample_ids) for the task's phase, by partition.
 
@@ -2070,7 +2081,9 @@ def run_model_node(
         from .host_finetune import split_trial_fit_overrides
 
         selected_model_params, _ = split_trial_fit_overrides(best_params)
-        if selected_model_params and hasattr(model, "set_params"):
+        if selected_model_params:
+            if not hasattr(model, "set_params"):
+                raise ValueError("Selected hyperparameters require an estimator with set_params")
             model = clone(model)
             model.set_params(**selected_model_params)
         training_controls = (
@@ -2652,6 +2665,7 @@ def run_model_node(
             "y_transform": y_transform,
             "target_decoder": resolver.target_decoder(),
             "target_names": fitted_names,
+            "best_params": _refit_model_params(task, node_id, selected_model_params),
         }
         if (graph_node.get("metadata") or {}).get("nirs4all_stack_fold_capture"):
             model_store[artifact_handle]["fold_estimators"] = {
@@ -2976,6 +2990,7 @@ def run_meta_model_node(
     fit_estimator: Any = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
     from .training_controls import apply_model_training_controls, report_model_training_controls
 
+    selected: dict[str, Any] = {}
     if metadata.get("nirs4all_stack_search_steps"):
         selected = _resolve_finetune_best_params(
             graph_node=node_lookup(node_id), node_id=node_id, variant_label=variant_label, model=fit_estimator,
@@ -3059,6 +3074,7 @@ def run_meta_model_node(
         _attach_search_evidence(fit_estimator, model_store, node_id, variant_label, task)
         model_store[artifact_handle] = {
             "estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder(),
+            "best_params": _refit_model_params(task, node_id, selected),
             "target_names": train_target.get("target_names", ["y"] if y_meta.ndim == 1 or y_meta.shape[1] == 1 else [f"y{i}" for i in range(y_meta.shape[1])]),
         }
         model_store[artifact_handle]["stacking_schema"] = _stacking_schema(task, "oof")
