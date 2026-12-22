@@ -10,7 +10,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -38,13 +37,6 @@ def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=gate,
                                 rli_threshold=1.0 if gate == "auto" else 0.0)},
     ]
-    legacy = _legacy_oracle.run(
-        pipeline, source, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
@@ -84,15 +76,6 @@ def test_residual_prediction_feature_join_without_splitter_uses_training_only_oo
         {"merge": "predictions"},
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
-    # The legacy safe merge has neither declared folds nor an in-sample opt-in.
-    # It must refuse absent OOF features before a downstream model can fit zeros.
-    with pytest.raises(RuntimeError, match="eligible OOF training predictions.*CV splitter"):
-        _legacy_oracle.run(
-            pipeline, source, engine="legacy", refit=False,
-            workspace_path=tmp_path / "legacy", save_artifacts=False,
-            save_charts=False, verbose=0,
-        )
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False,
@@ -101,6 +84,18 @@ def test_residual_prediction_feature_join_without_splitter_uses_training_only_oo
     assert np.isfinite(native.cv_best_score)
     assert np.isfinite(native.best_rmse)
     dataset = DatasetConfigs(source).get_dataset_at(0)
+    replay_contract = native.per_dataset[dataset.name]["residual_replay"]
+    assert replay_contract["implicit_training_cv"] is True
+    assert len(set(replay_contract["feature_producer_nodes"])) == 2
+    val_rows = native.predictions.filter_predictions(partition="val", load_arrays=True)
+    fold_rows = [row for row in val_rows if str(row["fold_id"]).isdigit()]
+    assert len(fold_rows) == 2
+    left, right = (set(row["sample_indices"]) for row in fold_rows)
+    train = set(dataset.index_column("sample", {"partition": "train"}))
+    assert left and right and left.isdisjoint(right) and left | right == train
+    for row in fold_rows:
+        points = np.asarray(row["y_pred"])
+        assert points.size == len(row["sample_indices"]) and np.isfinite(points).all()
     features = dataset.x({"partition": "test"}, layout="2d")
     targets = np.asarray(dataset.y({"partition": "test"})).ravel()
     replay = nirs4all.predict(native.export(tmp_path / "unsplit_prediction_features.n4a"), features)

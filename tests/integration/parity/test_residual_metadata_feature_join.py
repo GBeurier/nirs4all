@@ -10,7 +10,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -33,13 +32,6 @@ def test_residual_after_metadata_feature_join_refits_and_replays(tmp_path, monke
         {"merge": "concat"},
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
-    legacy = _legacy_oracle.run(
-        pipeline, source, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,

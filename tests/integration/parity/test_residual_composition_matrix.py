@@ -11,7 +11,6 @@ import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
@@ -56,22 +55,19 @@ def test_residual_choices_after_prefix_refit_and_replay(tmp_path, monkeypatch, m
             }},
         ]
 
-    legacy = _legacy_oracle.run(pipeline(), dataset(), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy_names = {
-        row["config_name"] for row in legacy.predictions.filter_predictions(load_arrays=False)
-        if row.get("config_name")
-    }
-    assert len(legacy_names) == 4
-    legacy.close()
+    # Released SDK 1.10.0 configuration names for the identical recipes.
+    expected_names = {
+        'feature_merge': {'config_1171da41', 'config_17c4cfbb', 'config_23c90f74', 'config_3bde83d3'},
+        'target_processing': {'config_16391815', 'config_18b7e74f', 'config_c2a0a9c0', 'config_ccb77807'},
+    }[prefix]
 
     native = nirs4all.run(pipeline(), dataset(), engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
         assert len(native.runs) == 4
-        assert {run.cv_best["config_name"] for run in native.runs} == legacy_names
+        assert all(np.isfinite(run.cv_best_score) for run in native.runs)
+        assert {run.cv_best["config_name"] for run in native.runs} == expected_names
         assert np.isfinite(native.best_rmse)
         archive = native.export(tmp_path / "residual_composition.n4a")
         predicted = np.asarray(nirs4all.predict(archive, features[30:]).y_pred).ravel()
@@ -83,7 +79,7 @@ def test_residual_choices_after_prefix_refit_and_replay(tmp_path, monkeypatch, m
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 def test_residual_after_target_and_prediction_feature_join_keeps_pls_fit_scope(tmp_path, monkeypatch, mechanism: str) -> None:
-    """Both engines fit and replay a residual model after prediction features."""
+    """Native OOF features compose with target preprocessing and residual replay."""
     if mechanism == "subprocess":
         cli = dagml_cli_path()
         if not cli.exists():
@@ -110,11 +106,6 @@ def test_residual_after_target_and_prediction_feature_join_keeps_pls_fit_scope(t
             {"merge": "predictions"},
             {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate="auto")},
         ]
-
-    legacy = _legacy_oracle.run(pipeline(), dataset(), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy_join", save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
 
     native = nirs4all.run(pipeline(), dataset(), engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native_join", save_artifacts=False, save_charts=False, verbose=0)
@@ -152,15 +143,11 @@ def test_residual_learner_search_and_training_controls_after_target_prefix(tmp_p
             )},
         ]
 
-    legacy = _legacy_oracle.run(pipeline(), source, engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy_search", save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(pipeline(), source, engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native_search", save_artifacts=False, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
+        assert np.isfinite(native.cv_best_score)
         learner = next(artifact["estimator"] for artifact in native._dagml_refit_artifacts if artifact["controller_id"] == "controller:nirs4all.residual_learner")
         assert learner.fit_intercept is False
         assert {trial["params"]["alpha"] for trial in learner._nirs4all_host_hpo["trials"]} == {0.01, 1.0}
