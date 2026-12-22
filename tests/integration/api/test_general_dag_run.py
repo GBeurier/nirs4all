@@ -70,7 +70,7 @@ def test_general_session_preserves_workspace_predictions_and_captured_export(tmp
             for run_id in run_ids:
                 stored = store.get_run(run_id)
                 assert stored["status"] == "completed"
-                assert stored["project_id"] == store.get_project_by_name("acceptance")["project_id"]
+                assert stored["project_id"] == "acceptance"
             assert store.query_predictions().height == first.num_predictions + second.num_predictions
         persisted = Predictions(tmp_path, load_arrays=True)
         assert persisted.num_predictions == first.num_predictions + second.num_predictions

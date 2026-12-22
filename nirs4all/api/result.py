@@ -2521,8 +2521,8 @@ class RunResult:
                     return store.export_run_archive(retained.key[2], output_path, expected_experiment_sha256=retained.experiment_sha256)
             if chain_id is not None and source is None and self._workspace_path is not None:
                 locator = next((row["result_metadata"]["workspace_run"] for row in self.predictions._buffer
-                                if row.get("chain_id") == chain_id and row.get("fold_id") == "final"), None)
-                if locator is None or locator["run_id"] != chain_id:
+                                if row.get("chain_id") == chain_id), None)
+                if locator is None:
                     raise ValueError("The selected chain does not belong to this result")
                 with self._open_store_for_export() as store:
                     store.check_identity(locator["workspace_id"], None)

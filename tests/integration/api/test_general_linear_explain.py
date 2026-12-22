@@ -15,21 +15,27 @@ def _chain(tmp_path, preprocessing):
     rng = np.random.default_rng(3)
     X = rng.normal(size=(40, 24)).cumsum(axis=1)
     y = X[:, 4] - 0.5 * X[:, 15] + rng.normal(scale=0.1, size=40)
-    nirs4all.run([*preprocessing, KFold(3), PLSRegression(3)], {"X": X, "y": y}, engine="dag-ml",
-                 allow_fallback=False, workspace_path=str(tmp_path), save_artifacts=True, verbose=0)
-    with WorkspaceStore(tmp_path) as store:
-        chain = store.query_predictions()["chain_id"][0]
-    return {"chain_id": chain, "workspace_path": str(tmp_path)}, X
+    with nirs4all.run([*preprocessing, KFold(3), PLSRegression(3)], {"X": X, "y": y}, engine="dag-ml",
+                      allow_fallback=False, workspace_path=str(tmp_path), save_artifacts=True, verbose=0) as result:
+        model = result.best
+        assert model["fold_id"] == "final"
+        with WorkspaceStore.open_readonly(tmp_path) as store:
+            chain = store.get_chain(model["chain_id"])
+            assert chain is not None
+            assert "final" in chain["fold_artifacts"]
+    return model, X
 
 
-def _explain(model, X, explainer_type, tmp_path):
+def _explain(model, X, explainer_type, tmp_path, *, trust_host_state=True):
     return nirs4all.explain(model=model, data=X, engine="dag-ml", verbose=0, plots_visible=False,
                             explainer_type=explainer_type, background_samples=40, workspace_path=str(tmp_path),
-                            visualizations=[], sample_indices=list(range(8)))
+                            visualizations=[], sample_indices=list(range(8)), trust_host_state=trust_host_state)
 
 
 def test_linear_explainer_is_exact_for_a_linear_chain(tmp_path):
     model, X = _chain(tmp_path, [StandardScaler(), SavitzkyGolay(window_length=7, polyorder=2)])
+    with pytest.raises(ValueError, match="Reopening a Python workspace REFIT requires trust_host_state=True"):
+        _explain(model, X, "linear", tmp_path, trust_host_state=False)
     linear = _explain(model, X, "linear", tmp_path)
     assert linear.explainer_type == "LinearExplainer"
     assert linear.explanation["exactness"] == "exact"
@@ -41,7 +47,8 @@ def test_linear_explainer_is_exact_for_a_linear_chain(tmp_path):
     replaced = np.repeat(rows, X.shape[1], axis=0)
     columns = np.tile(np.arange(X.shape[1]), len(rows))
     replaced[np.arange(len(replaced)), columns] = reference[columns]
-    predict = nirs4all.predict(model=model, data=np.vstack([rows, replaced, reference[None]]), engine="dag-ml", verbose=0)
+    predict = nirs4all.predict(model=model, data=np.vstack([rows, replaced, reference[None]]), engine="dag-ml",
+                               verbose=0, trust_host_state=True)
     predicted = np.asarray(predict.y_pred).reshape(-1)
     expected = predicted[:8, None] - predicted[8:-1].reshape(8, X.shape[1])
     np.testing.assert_allclose(linear.shap_values, expected, atol=1e-6 * scale)
@@ -51,7 +58,7 @@ def test_linear_explainer_is_exact_for_a_linear_chain(tmp_path):
 def test_linear_explainer_is_reproducible_with_a_subsampled_background(tmp_path):
     model, X = _chain(tmp_path, [StandardScaler(), SavitzkyGolay(window_length=7, polyorder=2)])
     runs = [nirs4all.explain(model=model, data=X, engine="dag-ml", verbose=0, plots_visible=False, explainer_type="linear",
-                             background_samples=10, workspace_path=str(tmp_path), visualizations=[], sample_indices=list(range(8)))
+                             background_samples=10, workspace_path=str(tmp_path), visualizations=[], sample_indices=list(range(8)), trust_host_state=True)
             for _ in range(2)]
     np.testing.assert_array_equal(runs[0].shap_values, runs[1].shap_values)
     assert runs[0].base_value == runs[1].base_value

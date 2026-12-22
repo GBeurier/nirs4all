@@ -92,13 +92,23 @@ def test_batch_refuses_a_non_winner_variant_without_substituting_its_artifact(tm
         batch.export_model(tmp_path / "must-not-be-ridge.joblib", source=loser_rows[0])
     assert not (tmp_path / "must-not-be-ridge.joblib").exists()
 
-    loser_ids = {row["id"] for row in loser_rows}
-    for row in child.predictions._buffer:  # noqa: SLF001 - attach the persisted chain selector to exact real rows.
-        if row["id"] in loser_ids:
-            row["chain_id"] = "loser-chain"
-    with pytest.raises(DagMlExportRefusal, match="does not own the leaf's captured refit artifact"):
-        batch.export(tmp_path / "must-not-be-ridge.n4a", chain_id="loser-chain")
+    loser_chain, = {row["chain_id"] for row in loser_rows}
+    winner_chain = child.best["chain_id"]
+    assert loser_chain != winner_chain
+    from nirs4all.workspace.store import WorkspaceStore
+
+    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
+        assert store.get_chain(loser_chain)["fold_artifacts"] == {}
+        assert "final" in store.get_chain(winner_chain)["fold_artifacts"]
+
+    with pytest.raises(ValueError, match="Chain has no retained Python host REFIT"):
+        batch.export(tmp_path / "must-not-be-ridge.n4a", chain_id=loser_chain)
     assert not (tmp_path / "must-not-be-ridge.n4a").exists()
+
+    winner = batch.export(tmp_path / "selected-ridge.n4a", chain_id=winner_chain)
+    prediction = nirs4all.predict(winner, X[:5], verbose=0)
+    expected = Ridge(alpha=0.1).fit(X.astype(np.float32), y).predict(X[:5].astype(np.float32))
+    np.testing.assert_allclose(np.asarray(prediction.y_pred).ravel(), expected, rtol=2e-6, atol=2e-6)
 
 
 @pytest.mark.parametrize("pipeline_count,dataset_count", [(1, 2), (2, 1), (2, 2)])
