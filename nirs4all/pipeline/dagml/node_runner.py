@@ -1873,7 +1873,7 @@ def _probability_matrix(estimator: Any, features: Any, count: int, **options: An
         raise ValueError("A probability output requires a fitted classifier with predict_proba")
     classes = np.asarray(getattr(estimator, "classes_", None))
     values = np.asarray(predict(features, **options), dtype=float)
-    if classes.ndim != 1 or len(classes) < 2 or values.shape != (count, len(classes)):
+    if classes.ndim != 1 or not len(classes) or values.shape != (count, len(classes)):
         raise ValueError("Classifier probabilities must match the fitted class axis and sample count")
     return values
 
@@ -2722,7 +2722,8 @@ def run_model_node(
                 if isinstance(y_transform, CategoricalTargetTransform):
                     # A bin without any training sample keeps its column, with zero mass.
                     classes = tuple(map(float, range(_bin_count(y_transform))))
-                elif phase == "FIT_CV" and resolver._dataset.is_classification:
+                elif resolver._dataset.is_classification and (phase == "FIT_CV" or _branch_selector(task) is not None):
+                    # A fold or a group may lack a class. Its column stays, with zero mass.
                     classes = resolver.training_class_ids
                 classification_probabilities.append(_probability_block(point, estimator, distribution, training_classes=classes))
         if phase != "PREDICT" and not residual_mode and not proba_output:

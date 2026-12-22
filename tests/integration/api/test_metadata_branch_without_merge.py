@@ -7,7 +7,9 @@ import numpy as np
 import pytest
 from sklearn.base import clone
 from sklearn.linear_model import Ridge
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -175,3 +177,24 @@ def test_a_group_that_no_fold_can_score_keeps_its_final_model(tmp_path: Path) ->
         scored = np.isfinite(held_out)
         assert scored.sum() == 64
         assert result.cv_best_score == pytest.approx(_rmse(held_out[scored], y[train][scored]), abs=2e-6)
+
+
+@pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
+@pytest.mark.filterwarnings("ignore:The workspace keeps the scores")
+def test_a_group_with_a_single_class_is_classified(tmp_path: Path, merge: list[Any]) -> None:
+    """All rows of ``west`` have class 1. Its probability of class 0 is zero, as with scikit-learn."""
+    _, x, y, site = _three_sites()
+    label = np.where(site == "west", 1, y > 0).astype(int)
+    train, test = np.arange(80), np.arange(80, 105)
+    model = KNeighborsClassifier(3)
+    held_out = np.concatenate([_by_group(model, x, label, site, fit, rows) for fit, rows in KFold(4).split(train)])
+    tested = _by_group(model, x, label, site, train, test)
+    recipe = [KFold(4), {"branch": {"by_metadata": "site", "steps": [{"model": model}]}}, *merge]
+    data = _sites_dataset(x, label, site, "binary_classification")
+    with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        expected = balanced_accuracy_score(label[train], held_out), balanced_accuracy_score(label[test], tested)
+        assert (result.cv_best_score, result.best_score) == pytest.approx(expected, abs=1e-12)
+        rows = result.predictions.filter_predictions(partition="test", fold_id="final")
+    if not merge:
+        west, = [row for row in rows if row["branch_name"] == "west"]
+        np.testing.assert_array_equal(np.reshape(west["y_proba"], (-1, 2)), np.tile([0.0, 1.0], (5, 1)))
