@@ -59,6 +59,37 @@ def test_inputs_are_linked_to_the_experiment_in_one_revision(tmp_path, spectra, 
         assert [source.sample_ids[i] for i in row["sample_indices"]] == list(row["sample_ids"])
 
 
+def test_input_receipts_are_bound_to_the_current_result_without_loading_models(tmp_path, spectra, monkeypatch):
+    import joblib
+
+    _, dataset = spectra
+    root = tmp_path / "project"
+
+    def run(project, retain):
+        return nirs4all.run(
+            [KFold(3), StandardScaler(), Ridge()], dataset=dataset, workspace_path=project, retain_inputs=retain,
+            save_charts=False, verbose=0,
+        )
+
+    with run(root, False) as private, run(root, True) as retained, run(tmp_path / "other", True) as other:
+        monkeypatch.setattr(joblib, "load", lambda *a, **k: pytest.fail("inspection loaded a model"))
+        with WorkspaceStore.open_readonly(root) as store:
+            with pytest.raises(ValueError, match="retained inputs"):
+                store.retained_input_evidence(private.predictions)
+            with pytest.raises(ValueError, match="published workspace runs"):
+                store.retained_input_evidence(other.predictions)
+            receipts = store.retained_input_evidence(retained.predictions)
+            assert len(receipts) == len({row["prediction_id"] for row in receipts}) == 17
+            assert len({row["workspace_run"]["run_id"] for row in receipts}) == 1
+            assert all(row["has_executable_X_or_spectra"] and "X" not in row for row in receipts)
+            assert all(not row["has_predictor_bundle"] and row["input_dataset"]["kind"] == "dataset" for row in receipts)
+            ready = [row for row in receipts if row["status"] == "ready_for_spectral_replay"]
+            assert len(ready) == 2
+            assert all(row["trust_host_state_required"] for row in ready)
+            assert ready[0]["predictor_refit"] == ready[1]["predictor_refit"]
+            assert len(ready[0]["predictor_refit"]["sha256"]) == 64
+
+
 def test_inputs_are_private_by_default_and_require_boolean_consent(tmp_path, spectra, monkeypatch):
     root = tmp_path / "project"
     _, dataset = spectra

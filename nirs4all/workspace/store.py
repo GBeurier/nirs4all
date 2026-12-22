@@ -822,6 +822,55 @@ class WorkspaceStore:
             measurements_only=measurements_only, include_display_aliases=False, include_inputs=include_inputs,
         )
 
+    def retained_input_evidence(self, predictions: Predictions) -> list[dict[str, Any]]:
+        """Verify retained rows and replay capabilities for the supplied published runs.
+
+        Resolve the result's workspace and run digests at this handle's revision.
+        Return one receipt per physical prediction without exposing the matrix
+        or deserializing fitted objects. A retained REFIT belongs only to its
+        own measured final outputs and still requires explicit trust for replay.
+        """
+        from nirs4all_core import native_workspace
+
+        from nirs4all.api._native_prediction import _evaluation_result
+
+        refs: dict[str, dict[str, str]] = {}
+        active = self._runs()
+        for item in predictions.to_dicts(load_arrays=False):
+            locator = (item.get("result_metadata") or {}).get("workspace_run")
+            if not isinstance(locator, dict):
+                raise ValueError("A prediction has no published workspace reference")
+            run_id = locator["run_id"]
+            if (locator["workspace_id"] != self._workspace_id or run_id not in active
+                    or locator["sha256"] != active[run_id][0]["sha256"]):
+                raise ValueError("The result does not match the published workspace runs")
+            refs[run_id] = locator
+        if not refs:
+            raise ValueError("The result has no published workspace references")
+
+        receipts: list[dict[str, Any]] = []
+        for run_id, locator in refs.items():
+            before = len(receipts)
+            for row in self.iter_prediction_records(run_id=run_id, measurements_only=False, include_inputs=True):
+                metadata = row["result_metadata"]
+                if metadata["workspace_run"] != locator:
+                    raise ValueError("The prediction does not match the published workspace run")
+                evidence = metadata.get("robustness_evidence") or {}
+                if row.get("X") is None or evidence.get("X") != "prediction_arrays.X":
+                    raise ValueError("The run has no retained inputs for this prediction")
+                status = _evaluation_result(row).spectral_replay_evidence_status
+                receipts.append({
+                    "prediction_id": row["prediction_id"], "workspace_run": locator,
+                    "input_dataset": evidence["input_dataset"], **status,
+                })
+            if len(receipts) == before:
+                raise ValueError("The run has no published prediction records")
+        native_workspace(
+            self.workspace_path, "identity", read_only=True,
+            expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
+        )
+        return receipts
+
     def get_prediction(self, prediction_id: str, load_arrays: bool = False, *, include_inputs: bool = False) -> dict[str, Any] | None:
         """Read one identified output with optional native-shaped arrays."""
         return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, include_inputs=include_inputs), None)
