@@ -338,7 +338,9 @@ def prediction_scores(
 
     The controller may return decisions that differ from a probability argmax.
     Keep those decisions for label metrics. Missing probability evidence makes
-    probability scores unavailable even for numeric binary labels.
+    probability scores unavailable even for numeric binary labels. A class
+    observed only in test truth contributes errors to label metrics. Such a
+    cohort has no complete probability axis for a probability-based metric.
     """
     from nirs4all_core import classification_diagnostics
 
@@ -348,15 +350,29 @@ def prediction_scores(
         canonical = _METRIC_NAMES.get(name.lower())
         if canonical is not None and (operand := _OPERANDS[canonical]) is not None:
             groups.setdefault(operand, {})[name] = canonical
+    evaluation_labels = class_labels
+    has_unseen_truth = False
+    if class_labels is not None and groups.keys() - {"target_cells"}:
+        # Map public labels to Core operands. The order and width of fitted
+        # probability columns stay fixed when the evaluation truth is wider.
+        fitted = np.asarray(class_labels)
+        unseen = np.setdiff1d(y_true, fitted)
+        if unseen.size:
+            has_unseen_truth = True
+            if not np.isin(y_pred, fitted).all():
+                raise ValueError("Predicted labels must belong to the fitted class axis")
+            evaluation_labels = [*class_labels, *unseen.tolist()]
     for operand, names in groups.items():
         if operand == "target_cells":
             results.update(zip(names, eval_list(y_true, y_pred, list(names)), strict=True))
+            continue
+        if operand == "probabilities" and has_unseen_truth:
             continue
         data = probabilities if operand == "probabilities" else y_pred
         if data is None or not np.size(data):
             continue
         values = classification_diagnostics(
-            y_true, data, class_labels=class_labels, multiclass=multiclass,
+            y_true, data, class_labels=evaluation_labels, multiclass=multiclass,
             prediction_kind="probabilities" if operand == "probabilities" else "labels",
         )
         results.update({name: values[canonical] for name, canonical in names.items()})

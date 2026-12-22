@@ -19,6 +19,45 @@ if TYPE_CHECKING:
 PROFILE = "nirs4all.python.run.v1"
 
 
+def _observed_labels(dataset: Any, partition: str) -> tuple[np.ndarray, np.ndarray]:
+    """Keep the original-to-encoded mapping of observed rows in one physical partition."""
+    from .target_missing import missing_target_rows
+
+    raw = np.asarray(dataset.y({"partition": partition, "y": "raw"}, include_augmented=False))
+    numeric = np.asarray(dataset.y({"partition": partition}, include_augmented=False))
+    observed = ~missing_target_rows(raw)
+    return raw[observed], numeric[observed]
+
+
+def _class_names(raw: np.ndarray) -> np.ndarray:
+    # File readers can deliver nominal integer codes in a floating matrix.
+    if raw.dtype.kind != "f":
+        return raw
+    if (not np.isfinite(raw).all() or (raw < -(1 << 63)).any()
+            or (raw >= 1 << 63).any() or not np.array_equal(raw, np.trunc(raw))):
+        raise ValueError("A fixed numeric classification axis requires exact signed int64 labels")
+    return raw.astype(np.int64)
+
+
+def _held_out_labels(dataset: Any, vocabulary: dict[str, Any]) -> list[str]:
+    """Decode test-only truth IDs without extending the fitted class vocabulary."""
+    from .methods_classification import _typed_labels
+
+    raw, numeric = _observed_labels(dataset, "test")
+    if not len(raw):
+        return []
+    names = _typed_labels(_class_names(raw))
+    learned = vocabulary["label_names"]
+    mapping = dict(enumerate(learned))
+    for label, code in zip(names, numeric.ravel(), strict=True):
+        if (type(label) is not type(learned[0]) or not np.isfinite(code) or code < 0 or int(code) != code
+                or mapping.setdefault(int(code), label) != label):
+            raise ValueError("Test labels have an ambiguous class ID mapping")
+    if set(mapping) != set(range(len(mapping))) or len(set(mapping.values())) != len(mapping):
+        raise ValueError("Test-only class IDs must extend the training vocabulary without gaps or aliases")
+    return [str(mapping[index]) for index in range(len(learned), len(mapping))]
+
+
 def describe_run(
     result: RunResult, pipeline: Any, dataset: Any, *, name: str, project: str | None,
     report_naming: str, parent_run_id: str | None, random_state: int | None, tuning: TuningResult | None = None,
@@ -35,24 +74,16 @@ def describe_run(
     extra: dict[str, Any] = {}
     if dataset.is_classification and any(row["task_type"] == "classification" for row in data._buffer):
         from .methods_classification import classification_vocabulary, encode_labels
-        from .target_missing import missing_target_rows
-
-        raw = np.asarray(dataset.y({"partition": "train", "y": "raw"}, include_augmented=False))
-        numeric = np.asarray(dataset.y({"partition": "train"}, include_augmented=False))
-        observed = ~missing_target_rows(raw)
-        raw, numeric = raw[observed], numeric[observed]
-        # File readers can deliver nominal integer codes in a floating matrix.
-        # Keep the source representation and admit only an exact conversion.
+        raw, numeric = _observed_labels(dataset, "train")
         if raw.dtype.kind == "f":
-            if (not np.isfinite(raw).all() or (raw < -(1 << 63)).any()
-                    or (raw >= 1 << 63).any() or not np.array_equal(raw, np.trunc(raw))):
-                raise ValueError("A fixed numeric classification axis requires exact signed int64 labels")
             provenance["class_label_source_dtype"] = raw.dtype.name
-            raw = raw.astype(np.int64)
+        raw = _class_names(raw)
         vocabulary = classification_vocabulary(raw, list(range(len(raw))))
         if not np.array_equal(encode_labels(raw, vocabulary).ravel(), numeric.ravel()):
             raise ValueError("Training labels do not match the fixed classification vocabulary")
         extra["class_vocabulary"] = vocabulary
+        if any(row["partition"] == "test" and row["task_type"] == "classification" for row in data._buffer):
+            extra["held_out_label_names"] = _held_out_labels(dataset, vocabulary)
     if any(report.get("grouping_key") is not None for report in (result._dagml_score_set or {}).get("reports", ())):
         from .experimental_units import unit_policy
 

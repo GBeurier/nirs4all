@@ -126,3 +126,54 @@ def test_fixed_training_vocabulary_survives_grouped_classifier_folds(tmp_path: P
             assert record["scores"] == row["scores"]
             for field in ("sample_indices", "y_true", "y_pred", "y_proba"):
                 np.testing.assert_array_equal(np.asarray(record[field]).reshape(np.shape(row[field])), row[field])
+
+
+@pytest.mark.sklearn
+@pytest.mark.parametrize("retain", [False, True])
+def test_unseen_test_labels_are_measurements_only(tmp_path: Path, retain: bool) -> None:
+    from sklearn.metrics import accuracy_score, f1_score
+
+    from nirs4all.core.metrics import prediction_scores
+
+    x = np.random.default_rng(128).normal(size=(30, 5)).astype(np.float32)
+    train = np.tile([11, 13, 16], 8)
+    test = np.array([17, 13, 11, 7, 17, 16])
+    dataset = SpectroDataset("test-only-labels")
+    dataset.add_samples(x[:24], {"partition": "train"})
+    dataset.add_targets(train)
+    dataset.add_samples(x[24:], {"partition": "test"})
+    dataset.add_targets(test)
+    dataset.set_task_type("classification")
+    project = tmp_path / "workspace"
+    expected = KNeighborsClassifier(3).fit(x[:24], train)
+    decision = expected.predict(x[24:])
+    with nirs4all.run(
+        [KFold(3), KNeighborsClassifier(3)], dataset, workspace_path=project, engine="dag-ml",
+        save_artifacts=retain, save_charts=False, verbose=0,
+    ) as result:
+        (run,) = result.per_dataset.values()
+        (row,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        np.testing.assert_array_equal(row["y_true"], [3, 1, 0, 4, 3, 2])
+        np.testing.assert_array_equal(expected.classes_[np.asarray(row["y_pred"], dtype=int)], decision)
+        np.testing.assert_array_equal(row["y_proba"], expected.predict_proba(x[24:]))
+        scores = prediction_scores(row["y_true"], row["y_pred"], ["accuracy", "balanced_accuracy", "f1", "roc_auc"],
+                                   probabilities=row["y_proba"], class_labels=[0, 1, 2], multiclass=True)
+        assert scores["roc_auc"] is None
+        for key, value in {
+            "accuracy": accuracy_score(test, decision),
+            "balanced_accuracy": balanced_accuracy_score(test, decision),
+            "f1": f1_score(test, decision, average="weighted"),
+        }.items():
+            assert row["scores"]["test"][key] == pytest.approx(value, rel=0, abs=1e-14)
+            assert scores[key] == pytest.approx(value, rel=0, abs=1e-14)
+    with WorkspaceStore.open_readonly(project) as store:
+        records = list(store.iter_prediction_records(run_id=run["run_id"]))
+    (test_row,) = [item for item in records if item["partition"] == "test" and item["fold_id"] == "final"]
+    axis = test_row["result_metadata"]["dagml_projection"]["classification_axis"]
+    assert axis["schema_version"] == 2
+    assert axis["label_names"] == ["11", "13", "16"]
+    assert axis["held_out_label_names"] == ["17", "7"]
+    assert axis["class_labels"] == [0, 1, 2]
+    np.testing.assert_array_equal(np.asarray(test_row["y_true"]).ravel(), row["y_true"])
+    np.testing.assert_array_equal(np.asarray(test_row["y_proba"]).reshape(6, 3), row["y_proba"])
+    assert all(np.max(item["y_pred"]) < 3 for item in records)

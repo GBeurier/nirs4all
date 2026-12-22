@@ -689,7 +689,9 @@ def _captured_refit_lineage(result: RunResult, producer: str, variant: str) -> d
     }
 
 
-def _classification_axes(rows: list[dict[str, Any]], vocabulary: dict[str, Any]) -> list[dict[str, Any]]:
+def _classification_axes(
+    rows: list[dict[str, Any]], vocabulary: dict[str, Any], held_out_label_names: list[str] | None = None,
+) -> list[dict[str, Any]]:
     """Bind the training vocabulary once per measured producer, port and variant."""
     data = vocabulary["label_names"]
     axes: dict[tuple[str, str | None, str], dict[str, Any]] = {}
@@ -703,18 +705,21 @@ def _classification_axes(rows: list[dict[str, Any]], vocabulary: dict[str, Any])
         if key in axes:
             if axes[key]["ensemble"] != rule:
                 raise ValueError("Incomplete probability evidence for a fixed class output")
-            continue
-        axes[key] = {
-            "schema_version": 1, "producer_node": node, "producer_port": port, "variant_id": variant,
-            "label_type": "str" if isinstance(data[0], str) else "int64", "label_names": [str(label) for label in data],
-            "class_labels": vocabulary["class_labels"], "ensemble": rule,
-        }
+        else:
+            axes[key] = {
+                "schema_version": 1, "producer_node": node, "producer_port": port, "variant_id": variant,
+                "label_type": "str" if isinstance(data[0], str) else "int64", "label_names": [str(label) for label in data],
+                "class_labels": vocabulary["class_labels"], "ensemble": rule,
+            }
+        if held_out_label_names and report["partition"] == "test":
+            axes[key].update(schema_version=2, held_out_label_names=held_out_label_names)
     return list(axes.values())
 
 
 def write_workspace_experiment(
     result: RunResult, destination: Path, host_refit: dict[str, Any] | None = None, *, replay: dict[str, Any] | None = None,
     independent_units: dict[str, Any] | None = None, class_vocabulary: dict[str, Any] | None = None,
+    held_out_label_names: list[str] | None = None,
 ) -> str:
     """Save the scientific result of a run for Core workspace import.
 
@@ -798,7 +803,7 @@ def write_workspace_experiment(
     if independent_units is not None:
         header.update(score_links="dag-ml.score-links.v3", independent_units=independent_units)
     if class_vocabulary is not None:
-        header["classification_axes"] = _classification_axes(rows, class_vocabulary)
+        header["classification_axes"] = _classification_axes(rows, class_vocabulary, held_out_label_names)
     elif any(row["y_proba"] for row in rows):
         raise ValueError("Workspace probabilities require their training vocabulary")
     if host_refit is not None:
