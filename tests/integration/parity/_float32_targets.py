@@ -64,8 +64,7 @@ def assert_float64_targets(result: Any, path: str | Path, **dataset_kwargs: Any)
     checked = 0
     for row in result.predictions.filter_predictions(load_arrays=True):
         samples = [int(sample) for sample in row["sample_indices"]]
-        if not samples:  # rows without sample identities cannot be aligned
-            continue
+        assert samples, f"{row['partition']} fold {row['fold_id']} has no sample identities"
         y_true = np.asarray(row["y_true"]).reshape(len(samples), -1)
         for sample, value in zip(samples, y_true, strict=True):
             if sample in by_id:

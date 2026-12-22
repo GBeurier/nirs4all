@@ -12,11 +12,11 @@ from nirs4all.operators.transforms import StandardNormalVariate
 from ._datasets import dataset_path
 
 
-def _specimens(partition: str) -> tuple[set[str], np.ndarray, np.ndarray]:
+def _specimens(partition: str, target_dtype: type) -> tuple[set[str], np.ndarray, np.ndarray]:
     folder = Path(dataset_path("aggregate_mean"))
     labels = np.loadtxt(folder / f"M{partition}.csv", delimiter=";", dtype=str, skiprows=1)[:, 0]
     spectra = np.loadtxt(folder / f"X{partition}.csv", delimiter=";", dtype=np.float32, skiprows=1)
-    targets = np.loadtxt(folder / f"Y{partition}.csv", delimiter=";", dtype=np.float32, skiprows=1)
+    targets = np.loadtxt(folder / f"Y{partition}.csv", delimiter=";", dtype=target_dtype, skiprows=1)
     names = list(dict.fromkeys(labels))
     rows = np.stack([np.flatnonzero(labels == label) for label in names])
     assert rows.shape[1] == 3 and np.all(np.ptp(targets[rows], axis=1) == 0)
@@ -42,10 +42,12 @@ def assert_repetition_measurement(
 
     Public SNV acts on the full early-fusion vector. Historically the sources
     profile normalized only the first block and the processing profile fed
-    raw values to both candidates.
+    raw values to both candidates. The historical executor also stored its
+    targets as float32; the current run keeps the float64 source values.
     """
-    calibration, x, y = _specimens("cal")
-    test, x_test, y_test = _specimens("val")
+    target_dtype = np.float64 if profile == "joined" else np.float32
+    calibration, x, y = _specimens("cal", target_dtype)
+    test, x_test, y_test = _specimens("val", target_dtype)
     assert calibration.isdisjoint(test) and (len(y), len(y_test)) == (16, 4)
 
     def predict(train: np.ndarray, query: np.ndarray) -> np.ndarray:
