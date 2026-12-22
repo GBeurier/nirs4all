@@ -43,7 +43,7 @@ end
 if ~isfield(view, 'predictions') || ~isfield(scores, 'reports')
     error('nirs4all:resultView:Native', 'native result rows are missing');
 end
-rows = view.predictions;
+rows = nirs4all.predictionRows(view.predictions);
 reports = scores.reports;
 variants = {};
 for k = 1:numel(rows)

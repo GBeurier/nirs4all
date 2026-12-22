@@ -20,7 +20,7 @@ end
 if ~isfield(view.manifest, 'run_id') || ~strcmp(view.manifest.run_id, fields.run_id)
     error('nirs4all:WorkspaceExperiment', 'Workspace experiment run identity does not match the query');
 end
-rows = view.predictions;
+rows = nirs4all.predictionRows(view.predictions);
 reports = view.score_set.reports;
 variants = arrayfun(@(row) row.variant_id, rows(:), 'UniformOutput', false);
 for k = 1:numel(reports)
