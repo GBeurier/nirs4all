@@ -99,10 +99,11 @@ pub fn project_training_predictions(
         .ok_or("model prediction closure requires a native fold cohort")?
         .sample_ids
         .iter()
-        .map(|id| id.as_str().to_owned())
+        .map(|id| id.as_str())
         .collect::<BTreeSet<_>>();
-    if positions.keys().cloned().collect::<BTreeSet<_>>() != cohort {
-        return Err("signed input sample IDs differ from the native fold cohort".into());
+    // The caller's rows also include the ones held out of every fold.
+    if cohort.iter().any(|id| !positions.contains_key(*id)) {
+        return Err("signed input sample IDs omit a row of the native fold cohort".into());
     }
     let selected = outcome.selected_variant_id.as_str();
     let mut rows = Vec::new();

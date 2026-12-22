@@ -2,8 +2,9 @@
 //! assembled before the move, on real IO packages and the live catalog.
 //!
 //! `legacy_native_pipeline_training_request` is the pre-move Core source, kept
-//! here for this comparison only. Its one edit takes the manifests as an
-//! argument, so both paths see the same catalog. Delete this file with the
+//! here for this comparison only. It has two edits. It takes the manifests as an
+//! argument, so both paths see the same catalog, and it signs the caller's row
+//! order, which 0.11 corrected. Delete this file with the
 //! transition; it is not a second production compiler.
 use std::collections::BTreeMap;
 
@@ -202,12 +203,7 @@ fn legacy_native_pipeline_training_request(
             request["campaign"]["leakage_policy"].clone();
     }
     request["campaign"]["metadata"]["native_pipeline_recipe"] = json!(recipe);
-    request["campaign"]["metadata"]["input_sample_ids"] = json!(provider
-        .relations()
-        .records
-        .iter()
-        .map(|r| r.sample_id.to_string())
-        .collect::<Vec<_>>());
+    request["campaign"]["metadata"]["input_sample_ids"] = json!(sample_ids);
     for candidate in &recipe.candidates {
         if candidate.contains_key("method_id")
             || candidate.contains_key("unsafe_flags")
@@ -329,7 +325,12 @@ fn mixed_training_facts_preserve_io_order_masks_and_fold_provenance() {
     let expected = data::training_cohort(&record);
     let expected_ids: Vec<String> =
         serde_json::from_value(expected["dataset"]["sample_ids"].clone()).unwrap();
-    assert_eq!(facts.input_sample_ids.as_ref().unwrap(), &expected_ids);
+    let caller_ids = facts.input_sample_ids.as_ref().unwrap();
+    assert_eq!(json!(caller_ids), record["dataset"]["sample_ids"]);
+    assert!(caller_ids
+        .iter()
+        .filter(|id| expected_ids.contains(id))
+        .eq(&expected_ids));
     assert_eq!(expected_ids.len(), 32);
     assert_eq!(expected_ids[5], "sample-002");
     assert_eq!(record["dataset"]["sample_ids"][5], "sample-035");
@@ -395,13 +396,26 @@ fn mixed_training_facts_preserve_io_order_masks_and_fold_provenance() {
     let legacy = DatasetPackageMethodsProvider::new(&all_train, "spectra").unwrap();
     let scoped =
         DatasetPackageMethodsProvider::for_product_pipeline(&all_train, "spectra", false).unwrap();
+    // The product route holds the same relations in the caller's row order.
+    assert_eq!(
+        json!(scoped
+            .relations()
+            .records
+            .iter()
+            .map(|r| r.sample_id.to_string())
+            .collect::<Vec<_>>()),
+        all_train.audits[0]["input_sample_ids"]
+    );
+    let mut envelope = scoped.external_envelope().clone();
+    let relations = envelope.coordinator_relations.as_mut().unwrap();
+    relations.records.sort_by_key(|r| r.sample_id.clone());
     assert_eq!(
         serde_json::to_vec(legacy.relations()).unwrap(),
-        serde_json::to_vec(scoped.relations()).unwrap()
+        serde_json::to_vec(relations).unwrap()
     );
     assert_eq!(
         serde_json::to_vec(legacy.external_envelope()).unwrap(),
-        serde_json::to_vec(scoped.external_envelope()).unwrap()
+        serde_json::to_vec(&envelope).unwrap()
     );
 
     let mut prediction_rows = record.clone();
@@ -473,7 +487,16 @@ fn mixed_training_execution_views_and_influence_exclude_heldout() {
     )
     .unwrap();
     let facts = native_linear_facts(&dataset, "nir", &recipe).unwrap();
-    let expected = facts.input_sample_ids.unwrap();
+    let expected: Vec<String> = facts
+        .relations
+        .records
+        .iter()
+        .map(|r| r.sample_id.to_string())
+        .collect();
+    assert_eq!(
+        json!(expected),
+        data::training_cohort(&data::interleaved_record())["dataset"]["sample_ids"]
+    );
     let projection = request.project().unwrap();
     let folds = projection.plan.fold_set.as_ref().unwrap();
     assert_eq!(

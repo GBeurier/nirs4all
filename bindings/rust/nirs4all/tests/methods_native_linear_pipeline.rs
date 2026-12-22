@@ -427,12 +427,12 @@ const LEGACY_REQUEST: &str = r#"
         "moisture"
       ],
       "input_sample_ids": [
-        "train-06",
-        "train-05",
         "train-04",
+        "train-01",
+        "train-06",
         "train-03",
-        "train-02",
-        "train-01"
+        "train-05",
+        "train-02"
       ]
     }
   },
@@ -546,7 +546,7 @@ fn request_fingerprint_matches_frozen_core_request_fields() {
 }
 
 #[test]
-fn default_folds_use_provider_order_and_audit_order_is_only_for_declared_folds() {
+fn default_folds_use_provider_order_and_the_caller_order_is_signed() {
     let mut facts = facts();
     facts.declared_folds.clear();
     let actual = native_pipeline_training_request(&facts, &recipe(), &manifests()).unwrap();
@@ -558,12 +558,21 @@ fn default_folds_use_provider_order_and_audit_order_is_only_for_declared_folds()
             "validation_sample_ids":["train-06","train-04","train-02"], "metadata":{}
         })
     );
-    facts.input_sample_ids = None;
+    let caller = facts.input_sample_ids.take();
     assert_eq!(
-        actual.request_fingerprint,
-        native_pipeline_training_request(&facts, &recipe(), &manifests())
-            .unwrap()
-            .request_fingerprint
+        value["campaign"]["metadata"]["input_sample_ids"],
+        json!(caller.unwrap())
+    );
+    // Without an audited order the rows are numbered as the provider serves
+    // them. The folds are the same.
+    let unordered = json!(native_pipeline_training_request(&facts, &recipe(), &manifests()).unwrap());
+    assert_eq!(
+        unordered["campaign"]["metadata"]["input_sample_ids"],
+        json!(["train-06", "train-05", "train-04", "train-03", "train-02", "train-01"])
+    );
+    assert_eq!(
+        unordered["campaign"]["split_invocation"],
+        value["campaign"]["split_invocation"]
     );
 }
 

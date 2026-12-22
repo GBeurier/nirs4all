@@ -115,6 +115,83 @@ impl NativePipelineRecipe {
         Ok(())
     }
 
+    /// Refuse host operands that no step or candidate reads: a fit that drops
+    /// the caller's weights or groups looks like one that used them.
+    pub(crate) fn refuse_unused_operands(
+        &self,
+        supplied: &super::MethodsDatasetOperands,
+    ) -> Result<(), String> {
+        use super::{AxisRef, Columns, FitDeclarations, RowOperand};
+        fn column<T>(operand: &Option<RowOperand<T>>) -> Option<&str> {
+            match operand {
+                Some(RowOperand::Metadata(name)) => Some(name),
+                _ => None,
+            }
+        }
+        let mut used = BTreeSet::new();
+        for fit_inputs in self
+            .steps
+            .iter()
+            .filter(|step| !step.fit_inputs.is_empty())
+            .map(|step| json!(step.fit_inputs))
+            .chain(
+                self.steps
+                    .iter()
+                    .map(|step| &step.params)
+                    .chain(&self.candidates)
+                    .filter_map(|params| {
+                        params
+                            .get(super::METHODS_ESTIMATOR_FIT_INPUTS_PARAM)
+                            .cloned()
+                    }),
+            )
+        {
+            let read: FitDeclarations =
+                serde_json::from_value(fit_inputs).map_err(|e| e.to_string())?;
+            for name in [
+                column(&read.sample_weight),
+                column(&read.groups),
+                column(&read.fold_ids),
+                column(&read.external_parameter),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                used.insert(format!("metadata.{name}"));
+            }
+            if let Some(name) = &read.target_domain {
+                used.insert(format!("domains.{name}"));
+            }
+            if matches!(read.feature_groups, Some(Columns::Source { source: true })) {
+                used.insert("feature_groups".into());
+            }
+            if matches!(read.axis, Some(AxisRef::Source { source: true, .. })) {
+                used.insert("axis".into());
+            }
+        }
+        let unused = supplied
+            .metadata
+            .keys()
+            .map(|name| format!("metadata.{name}"))
+            .chain(
+                supplied
+                    .domains
+                    .keys()
+                    .map(|name| format!("domains.{name}")),
+            )
+            .chain((!supplied.feature_groups.is_empty()).then(|| "feature_groups".into()))
+            .chain(supplied.axis.is_some().then(|| "axis".into()))
+            .filter(|name| !used.contains(name))
+            .collect::<Vec<_>>();
+        if !unused.is_empty() {
+            return Err(format!(
+                "no pipeline step reads the supplied operands {}; reference them in a step's fit_inputs or remove them",
+                unused.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
     /// Resolve every effective candidate before DAG scheduling or any native fit.
     pub fn admit(&self, manifest: &super::N4mManifest, targets: &[String]) -> Result<(), String> {
         for (index, step) in self.steps.iter().enumerate() {
@@ -213,7 +290,7 @@ impl NativePipelineRecipe {
 ///
 /// The caller must supply the exact converted provider envelope and relations,
 /// including any target-mask content identity. The caller retains IO task/role,
-/// source and target-mask validation. Relation order is provider order;
+/// source and target-mask validation. Relation order is the caller's row order;
 /// target order is IO order. No feature or target buffers are carried here.
 #[derive(Clone, Debug)]
 pub struct NativeLinearPipelineFacts {
@@ -222,8 +299,9 @@ pub struct NativeLinearPipelineFacts {
     pub feature_set_id: String,
     pub source_id: String,
     pub target_names: Vec<String>,
-    /// The first `input_sample_ids` audit, or `None` when absent. Declared fold
-    /// indices address this order; absence uses relation order, as in Core.
+    /// Every row of the caller's dataset in its order, from the first
+    /// `input_sample_ids` audit; `None` uses relation order. Declared fold
+    /// indices address the training rows among them.
     pub input_sample_ids: Option<Vec<String>>,
     /// IO-declared (train, validation) indices; retain their exact order.
     pub declared_folds: Vec<(Vec<i64>, Vec<i64>)>,
@@ -466,7 +544,7 @@ pub(crate) fn lower_native_pipeline(
                     .map_err(|e| e.to_string())?
             ]);
     }
-    let sample_ids: Vec<String> = facts.input_sample_ids.clone().unwrap_or_else(|| {
+    let input_sample_ids: Vec<String> = facts.input_sample_ids.clone().unwrap_or_else(|| {
         facts
             .relations
             .records
@@ -505,6 +583,11 @@ pub(crate) fn lower_native_pipeline(
         if facts.declared_folds.len() < 2 {
             return Err("at least two declared CV folds required".into());
         }
+        let sample_ids: Vec<_> = input_sample_ids
+            .iter()
+            .filter(|id| groups.contains_key(*id))
+            .cloned()
+            .collect();
         let fold_set = json!({"id":"native:declared-folds","sample_ids":sample_ids,
             "sample_groups":if dependent {json!(groups)} else {json!({})},
             "folds":facts.declared_folds.iter().enumerate().map(|(i,(train,validation))|{
@@ -523,12 +606,12 @@ pub(crate) fn lower_native_pipeline(
             request["campaign"]["leakage_policy"].clone();
     }
     request["campaign"]["metadata"]["native_pipeline_recipe"] = json!(recipe);
-    request["campaign"]["metadata"]["input_sample_ids"] = json!(facts
-        .relations
-        .records
-        .iter()
-        .map(|r| r.sample_id.to_string())
-        .collect::<Vec<_>>());
+    // Result rows are numbered by this order, so it must be the caller's.
+    request["campaign"]["metadata"]["input_sample_ids"] = json!(input_sample_ids);
+    if let Some(cohort) = &facts.envelope.predict_cohort {
+        request["campaign"]["metadata"]["external_test_cohort_fingerprint"] =
+            json!(cohort.cohort_fingerprint);
+    }
     for candidate in &recipe.candidates {
         if candidate.contains_key("method_id")
             || candidate.contains_key("unsafe_flags")
@@ -611,7 +694,7 @@ pub(crate) fn base_regression_training_request(
         .relation_fingerprint
         .clone()
         .ok_or("canonical PLS requires a relation fingerprint")?;
-    let binding: DataBinding = serde_json::from_value(serde_json::json!({
+    let mut binding: DataBinding = serde_json::from_value(serde_json::json!({
         "node_id": "model:pls",
         "input_name": "x",
         "request_id": "io:canonical-raw-pls",
@@ -633,6 +716,7 @@ pub(crate) fn base_regression_training_request(
         "metadata": {}
     }))
     .map_err(|error| error.to_string())?;
+    binding.view_policy.include_refit_test_view = envelope.predict_cohort.is_some();
     let data_identities = if facts.target_names.is_empty() {
         Vec::new()
     } else {

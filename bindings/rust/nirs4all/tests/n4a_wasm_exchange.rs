@@ -540,8 +540,8 @@ fn mixed_record() -> (Vec<u8>, Vec<String>, String) {
 }
 
 /// The training cohort of one outcome is exactly the train rows: the FoldSet
-/// universe, every fold, the signed input IDs and the selected OOF units. The
-/// held-out row appears nowhere in it.
+/// universe, every fold and the selected OOF units. The held-out row appears
+/// nowhere in it, only among the signed caller rows that number the results.
 fn assert_train_only_cohort(label: &str, outcome: &Value, train_ids: &[String], heldout: &str) {
     let expected: BTreeSet<String> = train_ids.iter().cloned().collect();
     let ids = |value: &Value| -> BTreeSet<String> {
@@ -558,7 +558,11 @@ fn assert_train_only_cohort(label: &str, outcome: &Value, train_ids: &[String], 
     );
     assert_eq!(
         ids(&plan["campaign"]["metadata"]["input_sample_ids"]),
-        expected,
+        expected
+            .iter()
+            .cloned()
+            .chain([heldout.to_string()])
+            .collect(),
         "{label}: signed input IDs"
     );
     for fold in plan["fold_set"]["folds"].as_array().unwrap() {

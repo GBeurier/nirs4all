@@ -354,6 +354,104 @@ class NativePipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no observed training target"):
             run_pipeline(bad, selected)
 
+    def test_splitters_get_the_dataset_row_order(self):
+        """Every splitter must return the folds of a direct Methods call.
+
+        Sample IDs sort differently from the rows, so any reordering shows.
+        """
+        from n4m import roles
+
+        rng = np.random.default_rng(3)
+        rows = 24
+        x, y = rng.normal(size=(rows, 5)), rng.normal(size=rows)
+        ids = [f"s{i}" for i in rng.permutation(rows)]
+        groups = rng.permutation(np.repeat(np.arange(8), 3))
+        position = {name: i for i, name in enumerate(ids)}
+        splitters = [m for m in roles.manifest()["methods"] if "splitter" in m["roles"]]
+        self.assertGreaterEqual(len(splitters), 9)
+        for method in splitters:
+            names = {parameter["name"] for parameter in method["params"]}
+            wanted = {"n_splits": 3, "seed": 5, "n_bins": 3, "test_size": 0.25}
+            if "n_splits" in names:
+                del wanted["test_size"]
+            params = {name: value for name, value in wanted.items() if name in names}
+            grouped = method["inputs"]["groups"] == "required"
+            step = {"method_id": method["method_id"], "role": "splitter", "params": params}
+            data = fixture()
+            data["origin_ids"], data["fold_ids"] = ids, [None] * rows
+            data["dataset"].update(
+                sample_ids=ids,
+                y={"dtype": "float64", "shape": [rows], "values": y.tolist()},
+                partitions={"dtype": "<U5", "shape": [rows], "values": ["train"] * rows},
+            )
+            data["dataset"]["sources"][0].update(
+                sample_ids=ids, array={"dtype": "float64", "shape": [rows, 5], "values": x.tolist()}
+            )
+            if grouped:
+                step["fit_inputs"] = {"groups": {"relations": True}}
+                data["dataset"]["groups"] = {
+                    "dtype": "<U2", "shape": [rows], "values": [f"g{group}" for group in groups]
+                }
+            with self.subTest(method["method_id"]):
+                fitted = run_pipeline(data, {"steps": [step, *recipe()["steps"]], "candidates": [{}]})
+                direct = roles.method_class(method["method_id"])(**params)
+                target = y if method["inputs"]["y"] != "none" else None
+                expected = [
+                    (set(train.tolist()), set(test.tolist()))
+                    for train, test in direct.split(x, target, groups if grouped else None)
+                ]
+                actual = [
+                    tuple({position[name] for name in fold[key]} for key in ("train_sample_ids", "validation_sample_ids"))
+                    for fold in fitted.outcome["effective_plan"]["fold_set"]["folds"]
+                ]
+                self.assertEqual(actual, expected)
+
+    def test_declared_test_rows_are_predicted_scored_and_never_fitted(self):
+        data = fixture()
+        held_out = [1, 7]
+        for row in held_out:
+            data["dataset"]["partitions"]["values"][row] = "test"
+        ids = data["dataset"]["sample_ids"]
+        x = np.asarray(data["dataset"]["sources"][0]["array"]["values"])
+        y = np.asarray(data["dataset"]["y"]["values"])
+        outcome = run_pipeline(data, recipe()).outcome
+        plan = outcome["effective_plan"]
+        self.assertEqual(plan["campaign"]["metadata"]["input_sample_ids"], ids)
+
+        def oracle(rows):
+            alpha = [0.1, 1.0][next(
+                i for i, variant in enumerate(plan["variants"])
+                if variant["variant_id"] == outcome["selected_variant_id"]
+            )]
+            return make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(x[rows], y[rows]).predict(x[held_out])
+
+        rows = {None: [i for i in range(len(ids)) if i not in held_out]}
+        for fold in plan["fold_set"]["folds"]:
+            rows[fold["fold_id"]] = [ids.index(name) for name in fold["train_sample_ids"]]
+        scores = {
+            report["fold_id"]: report["metrics"]["rmse"]
+            for report in outcome["score_set"]["reports"] if report["partition"] == "test"
+        }
+        for fold, fitted in rows.items():
+            self.assertFalse(set(fitted) & set(held_out))
+            self.assertAlmostEqual(scores[fold], np.sqrt(np.mean((oracle(fitted) - y[held_out]) ** 2)), places=10)
+        average, = [
+            block for block in outcome["ensemble_averages"]
+            if block["predictions"]["partition"] == "test" and block["predictions"]["fold_id"] == "avg"
+        ]
+        self.assertEqual([unit["id"] for unit in average["predictions"]["unit_ids"]], [ids[i] for i in held_out])
+        np.testing.assert_allclose(
+            np.ravel(average["predictions"]["values"]),
+            np.mean([oracle(fitted) for fold, fitted in rows.items() if fold is not None], axis=0),
+            atol=1e-10,
+        )
+
+    def test_an_operand_that_no_step_reads_is_refused(self):
+        data = fixture()
+        weights = {name: 1.0 for name in data["dataset"]["sample_ids"]}
+        with self.assertRaisesRegex(RuntimeError, r"operands metadata\.reliability; reference them"):
+            run_pipeline(data, recipe(), operands={"metadata": {"reliability": weights}})
+
 
 if __name__ == "__main__":
     unittest.main()

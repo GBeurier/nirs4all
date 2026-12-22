@@ -172,6 +172,13 @@ pub fn run_stack(
 ) -> Result<Value, String> {
     let mut input: Input =
         serde::Deserialize::deserialize(record).map_err(|e: serde_json::Error| e.to_string())?;
+    if let Some(supplied) = &input.operands {
+        NativePipelineRecipe {
+            steps: input.stack.bases.clone(),
+            candidates: Vec::new(),
+        }
+        .refuse_unused_operands(supplied)?;
+    }
     let (dataset, _) =
         nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&input.dataset, source_id)?;
     let provider = DatasetPackageMethodsProvider::for_operation(
@@ -180,7 +187,8 @@ pub fn run_stack(
         Some(false),
         true,
         input.operands,
-    )?;
+    )?
+    .with_test_cohort()?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
     let request = input.stack.request(&facts, library)?;
     let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;

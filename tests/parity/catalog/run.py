@@ -158,13 +158,23 @@ def materialize(steps):
         "group": [i // 4 for i in range(n)],
     }
     assignments = [0, 0, 1, 1, 2, 2, 3, 3]
+    # Core refuses an operand that no step reads, so supply only the named ones.
+    references = [
+        value
+        for step in steps
+        for value in step.get("fit_inputs", {}).items()
+        if isinstance(value[1], dict)
+    ]
     aux = {
-        "feature_groups": dict(zip(keys, assignments)),
         "metadata": {
-            name: {ids[i]: v[i] for i in reversed(range(n))}
-            for name, v in numbers.items()
-        },
+            name: {ids[i]: numbers[name][i] for i in reversed(range(n))}
+            for name in sorted(
+                {ref["metadata"] for _, ref in references if "metadata" in ref}
+            )
+        }
     }
+    if ("feature_groups", {"source": True}) in references:
+        aux["feature_groups"] = dict(zip(keys, assignments))
     mapping = first.get("fit_inputs", {})
     domain = mapping.get("target_domain", mapping.get("X_target"))
     paired = [

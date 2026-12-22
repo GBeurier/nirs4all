@@ -314,11 +314,14 @@ fn execute_native(
         &record["dataset"],
         source_id,
     )?;
-    let supplied = record
+    let supplied: Option<crate::methods::MethodsDatasetOperands> = record
         .get("operands")
         .map(serde::Deserialize::deserialize)
         .transpose()
         .map_err(|e: serde_json::Error| e.to_string())?;
+    if let Some(supplied) = &supplied {
+        recipe.refuse_unused_operands(supplied)?;
+    }
     let provider = DatasetPackageMethodsProvider::for_operation(
         &dataset,
         source_id,
@@ -328,6 +331,11 @@ fn execute_native(
         true,
         supplied,
     )?;
+    let provider = if recipe.has_model() && record.get("prediction_names").is_none() {
+        provider.with_test_cohort()?
+    } else {
+        provider
+    };
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, &recipe, &manifests)?;
@@ -603,6 +611,221 @@ mod operand_tests {
             failure.contains("missing requested operand for sample s3"),
             "{failure}"
         );
+    }
+
+    fn ridge() -> Value {
+        json!([{"method_id":"preprocessing.scaling.standard_scale","role":"transformer"},
+            {"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":0.5}}])
+    }
+
+    #[test]
+    fn an_operand_no_step_reads_is_refused_before_any_fit() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let data = crate::test_fixture::dense_training_record();
+        let weights = (0..12)
+            .map(|i| (format!("s{i}"), json!(1 + i)))
+            .collect::<BTreeMap<_, _>>();
+        let axis =
+            json!({"unit":"nm","coordinates":{"f0":1,"f1":2,"f2":3,"f3":4,"f4":5,"f5":6,"f6":7}});
+        let failure = run(
+            ridge(),
+            json!({"metadata":{"weight":weights,"batch":weights},"feature_groups":{"f0":1},"axis":axis}),
+            data.clone(),
+        )
+        .unwrap_err();
+        assert!(
+            failure.contains(
+                "operands metadata.batch, metadata.weight, feature_groups, axis; reference them"
+            ),
+            "{failure}"
+        );
+        // A column that one candidate alone reads is in use.
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        run_pipeline(
+            &json!({"dataset":data,"operands":{"metadata":{"w":weights}},"pipeline":{
+                "steps":[{"method_id":"models.regularized.weighted_pls","role":"regressor"}],
+                "candidates":[{"fit_inputs_v1":{"sample_weight":{"metadata":"w"}}}]}}),
+            "spectra",
+            Path::new(&library),
+            "candidate-operand",
+        )
+        .unwrap();
+        let base = json!({"method_id":"models.regularized.ridge","role":"regressor"});
+        let failure = run_pipeline(
+            &json!({"dataset":data,"operands":{"metadata":{"weight":weights}},
+                "stack":{"method_id":"aom_pop.linear_ridge_stack","bases":[base,base],
+                    "inner_folds":2,"ridge_lambda":1}}),
+            "spectra",
+            Path::new(&library),
+            "stack-operand",
+        )
+        .unwrap_err();
+        assert!(failure.contains("operands metadata.weight;"), "{failure}");
+    }
+
+    /// Rows 1 and 7 are the declared test rows, row 4 waits for a prediction.
+    /// Lexicographic order (s0, s1, s10, s11, s2...) differs from row order.
+    #[test]
+    fn results_name_the_caller_rows_and_score_the_declared_test_rows() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let mut data = crate::test_fixture::dense_training_record();
+        let mut partitions = ["train"; 12];
+        (partitions[1], partitions[7], partitions[4]) = ("test", "test", "predict");
+        data["dataset"]["partitions"]["values"] = json!(partitions);
+        data["dataset"]["partitions"]["dtype"] = json!("<U7");
+        let outcome = |data: &Value| {
+            let record = run(ridge(), json!({}), data.clone()).unwrap();
+            validate_pipeline(&record).unwrap();
+            record
+        };
+        let record = outcome(&data);
+        let training: TrainingOutcome =
+            serde_json::from_value(record["training_outcome"].clone()).unwrap();
+        assert_eq!(
+            training.warnings,
+            ["not predicted during training: 1 rows of the `predict` partition"]
+        );
+        let truth = data["dataset"]["y"]["values"].as_array().unwrap();
+        let rows =
+            crate::result_projection::project_training_predictions(&training, "d", "regression")
+                .unwrap();
+        assert!(rows.iter().any(|row| row["partition"] == "test"));
+        for row in &rows {
+            let ids = row["sample_ids"].as_array().unwrap();
+            for (i, id) in ids.iter().enumerate() {
+                let position = row["sample_indices"][i].as_u64().unwrap() as usize;
+                assert_eq!(data["dataset"]["sample_ids"][position], *id);
+                assert_eq!(row["partition"] == "test", partitions[position] == "test");
+                if row["y_true_shape"] != json!([]) {
+                    assert_eq!(row["y_true"][i].as_f64(), truth[position].as_f64());
+                }
+            }
+        }
+
+        // The refit's test score is the error of its own predictions.
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let x = &data["dataset"]["sources"][0]["array"]["values"];
+        let replay = predict_pipeline(
+            &json!({"model":record,"sample_ids":["a","b"],"x":[x[1],x[7]]}),
+            Path::new(&library),
+            "test-rows",
+        )
+        .unwrap();
+        let predicted = &replay["outputs"][0]["predictions"][0]["values"];
+        let error =
+            |i: usize, row: usize| predicted[i][0].as_f64().unwrap() - truth[row].as_f64().unwrap();
+        let rmse = ((error(0, 1).powi(2) + error(1, 7).powi(2)) / 2.).sqrt();
+        let report = training
+            .score_set
+            .reports
+            .iter()
+            .find(|r| r.partition == dag_ml_core::PredictionPartition::Test && r.fold_id.is_none())
+            .unwrap();
+        assert_eq!(report.row_count, 2);
+        assert!((report.metrics["rmse"] - rmse).abs() < 1e-12 * rmse.max(1.));
+
+        // Test rows reach no fit, fold or selection.
+        data["dataset"]["y"]["values"][7] = json!(4096);
+        data["dataset"]["sources"][0]["array"]["values"][1][0] = json!(-512);
+        let changed = outcome(&data);
+        for path in [
+            "/training_outcome/oof_averages",
+            "/training_outcome/selected_variant_id",
+            "/package/execution_bundle/raw_artifact_payloads",
+        ] {
+            assert!(record.pointer(path).is_some());
+            assert_eq!(record.pointer(path), changed.pointer(path), "{path}");
+        }
+    }
+
+    /// IO lists relations by sorted ID. A split depends on the caller's row
+    /// order alone, so renaming the samples must not move a row.
+    #[test]
+    fn every_splitter_and_the_default_folds_see_the_caller_row_order() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let folds = |splitter: Option<&str>, names: &[String], grouped: bool| {
+            let mut data = crate::test_fixture::dense_training_record();
+            data["origin_ids"] = json!(names);
+            data["dataset"]["sample_ids"] = json!(names);
+            data["dataset"]["sources"][0]["sample_ids"] = json!(names);
+            // Rows are not already sorted along an axis or by target.
+            let order = [7, 2, 10, 0, 5, 11, 3, 8, 1, 9, 6, 4];
+            for path in ["/dataset/y/values", "/dataset/sources/0/array/values"] {
+                let values = data.pointer_mut(path).unwrap();
+                *values = json!(order.map(|i| values[i].clone()));
+            }
+            if grouped {
+                data["dataset"]["groups"] = json!({"dtype":"<U2","shape":[12],
+                    "values":(0..12).map(|i| format!("g{}", (i * 5 % 12) / 2)).collect::<Vec<_>>()});
+            }
+            let mut steps = ridge();
+            if let Some(method) = splitter {
+                let mut split = json!({"method_id":method,"role":"splitter"});
+                if method.contains("fold") {
+                    split["params"]["n_splits"] = json!(3);
+                }
+                if method.contains("bin") {
+                    split["params"]["n_bins"] = json!(2);
+                }
+                if grouped {
+                    split["fit_inputs"] = json!({"groups":{"relations":true}});
+                }
+                steps.as_array_mut().unwrap().insert(0, split);
+            }
+            let record = run(steps, json!({}), data).unwrap();
+            let folds = &record["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+            let rows = |ids: &Value| {
+                ids.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| names.iter().position(|name| id == name).unwrap())
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            folds
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|fold| {
+                    (
+                        rows(&fold["train_sample_ids"]),
+                        rows(&fold["validation_sample_ids"]),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let sorted = (0..12).map(|i| format!("s{i:02}")).collect::<Vec<_>>();
+        let shuffled = (0..12)
+            .map(|i| format!("s{:02}", (i * 5 + 3) % 12))
+            .collect::<Vec<_>>();
+        let json = {
+            let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+            let _runtime =
+                crate::methods::configure_methods_runtime_for_source(Path::new(&library)).unwrap();
+            n4m::roles::manifest_json().unwrap()
+        };
+        let manifest = crate::methods::N4mManifest::from_json(&json).unwrap();
+        let splitters = manifest
+            .methods
+            .iter()
+            .filter(|method| method.roles.contains(&crate::methods::N4mRole::Splitter))
+            .collect::<Vec<_>>();
+        assert!(splitters.len() >= 9);
+        for method in splitters {
+            let grouped = method.inputs["groups"] == "required";
+            assert_eq!(
+                folds(Some(&method.method_id), &sorted, grouped),
+                folds(Some(&method.method_id), &shuffled, grouped),
+                "{}",
+                method.method_id
+            );
+        }
+        assert_eq!(folds(None, &sorted, false), folds(None, &shuffled, false));
     }
 
     #[test]

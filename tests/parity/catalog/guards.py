@@ -49,6 +49,7 @@ def main():
     case["pipeline"]["steps"][0]["fit_inputs"]["fold_ids"] = {
         "folds": {"3": partition_ids[::2], "7": partition_ids[1::2]}
     }
+    case["operands"]["metadata"].pop("inner", None)
     check("restricted outer split", case, "restricted partition lost an internal fold")
     case = request("di_pls")
     case["operands"]["domains"]["reference"]["origins"] = {"ref07": ids[7]}
@@ -102,6 +103,7 @@ def main():
     step["fit_inputs"] = {"groups": {"relations": True}}
     relations = check("relation groups", case)
     step["fit_inputs"] = {"groups": {"metadata": "group"}}
+    case["operands"] = {"metadata": {"group": {ids[i]: i // 4 for i in range(len(ids))}}}
     if check("explicit groups", case) != relations:
         raise AssertionError("group codes disagree with relation identities")
 

@@ -14,8 +14,9 @@ use dag_ml_core::{
     data_binding_requirement_key, BundleDataRequirement, ConformalCalibrationTruth, ControllerId,
     DataBinding, DataMaterializationRequest, DataProviderViewSpec, DataViewRequest,
     EntityUnitLevel, ExternalDataPlanEnvelope, HandleKind, HandleRef, NumericMatrix, NumericView,
-    NumericViewData, NumericViewRequest, Phase, RuntimeDataProvider, SampleRelation,
-    SampleRelationSet, TrainingDataIdentity, TrainingReplayOutcome,
+    NumericViewData, NumericViewRequest, Phase, PredictCohort, PredictCohortRole,
+    RuntimeDataProvider, SampleRelation, SampleRelationSet, TrainingDataIdentity,
+    TrainingReplayOutcome,
 };
 use dag_ml_data_crate::{
     CoordinatorDataMaterializationRequest, CoordinatorHandleKind, DataView, SampleId as IoSampleId,
@@ -58,6 +59,10 @@ pub struct DatasetPackageMethodsProvider {
     pub(crate) operands: Arc<MethodsDatasetOperands>,
     external_envelope: ExternalDataPlanEnvelope,
     pub(crate) relations: SampleRelationSet,
+    /// Rows of the declared test partition, outside every training view.
+    held_out: SampleRelationSet,
+    /// Number of rows declared for later prediction.
+    to_predict: usize,
     source_id: String,
     target_masks: Option<BTreeMap<String, Vec<bool>>>,
     handles: Mutex<ProviderHandles>,
@@ -75,7 +80,14 @@ impl DatasetPackageMethodsProvider {
     }
 
     pub(crate) fn require_complete_targets(&self) -> Result<(), String> {
-        if self.partial_target_masks().is_some() {
+        let partial = |masks: &BTreeMap<String, Vec<bool>>| {
+            self.relations.records.iter().any(|record| {
+                masks
+                    .get(record.sample_id.as_str())
+                    .is_some_and(|row| row.contains(&false))
+            })
+        };
+        if self.target_masks.as_ref().is_some_and(partial) {
             return Err("Legacy complete-target workflow refuses partial target masks".into());
         }
         Ok(())
@@ -196,6 +208,8 @@ impl DatasetPackageMethodsProvider {
         }
         operands.prepare(&relations).map_err(|e| e.to_string())?;
         let mut target_masks = None;
+        let mut held_out = Vec::new();
+        let mut to_predict = 0;
         for audit in &package.audits {
             if let Some(mask) = audit.get("target_mask").filter(|mask| !mask.is_null()) {
                 let ids: Vec<String> = serde_json::from_value(audit["input_sample_ids"].clone())
@@ -251,21 +265,46 @@ impl DatasetPackageMethodsProvider {
             }
             // IO keeps the complete record. Only the external training contract
             // is scoped; mask identities were validated against all rows above.
-            relations
-                .records
-                .retain(|record| record.tags.iter().any(|tag| tag == "partition:train"));
+            let mut training = Vec::new();
+            for record in std::mem::take(&mut relations.records) {
+                if record.tags.iter().any(|tag| tag == "partition:train") {
+                    training.push(record);
+                } else if record.tags.iter().any(|tag| tag == "partition:test") {
+                    held_out.push(record);
+                } else {
+                    to_predict += 1;
+                }
+            }
+            // Splitters, default folds and fits see the rows as the caller
+            // ordered them. IO lists relations by sorted sample ID.
+            if let Some(ids) = package
+                .audits
+                .iter()
+                .find_map(|audit| audit.get("input_sample_ids")?.as_array())
+            {
+                let positions = ids
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, id)| Some((id.as_str()?, position)))
+                    .collect::<BTreeMap<_, _>>();
+                training.sort_by_key(|record| positions.get(record.sample_id.as_str()).copied());
+            }
+            relations.records = training;
             if relations.records.is_empty() {
                 return Err("Native training requires at least one train relation".into());
             }
-            if let Some(masks) = &mut target_masks {
-                let train_ids: BTreeSet<_> = relations
-                    .records
-                    .iter()
-                    .map(|record| record.sample_id.as_str())
-                    .collect();
-                masks.retain(|id, _| train_ids.contains(id.as_str()));
-            }
         }
+        let train_masks = target_masks.as_ref().map(|masks| {
+            relations
+                .records
+                .iter()
+                .filter_map(|record| {
+                    masks
+                        .get_key_value(record.sample_id.as_str())
+                        .map(|(id, mask)| (id.clone(), mask.clone()))
+                })
+                .collect::<BTreeMap<_, _>>()
+        });
         let relation_fingerprint = relations.fingerprint().map_err(|error| error.to_string())?;
         let mut external_envelope = ExternalDataPlanEnvelope {
             schema_version: 1,
@@ -277,7 +316,7 @@ impl DatasetPackageMethodsProvider {
             coordinator_relations: Some(relations.clone()),
             predict_cohort: None,
         };
-        if let Some(masks) = &target_masks {
+        if let Some(masks) = &train_masks {
             use sha2::{Digest, Sha256};
             let identity = serde_json::to_vec(&serde_json::json!({"target_content_fingerprint":external_envelope.target_content_fingerprint,"target_names":provider.target_names(),"observed_by_sample":masks})).map_err(|e|e.to_string())?;
             external_envelope.target_content_fingerprint =
@@ -291,12 +330,56 @@ impl DatasetPackageMethodsProvider {
             operands: Arc::new(operands),
             external_envelope,
             relations,
+            held_out: SampleRelationSet { records: held_out },
+            to_predict,
             source_id: source_id.to_string(),
             target_masks,
             handles: Mutex::new(ProviderHandles::default()),
             #[cfg(test)]
             training_views: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Attest the declared test rows to DAG-ML, which predicts and scores them
+    /// with every fold model and the refit. They never reach a fit, a fold or
+    /// the selection. Without test rows the envelope is unchanged.
+    pub(crate) fn with_test_cohort(mut self) -> Result<Self, String> {
+        if self.held_out.records.is_empty() {
+            return Ok(self);
+        }
+        let envelope = &mut self.external_envelope;
+        envelope.predict_cohort = Some(
+            PredictCohort::from_relations(
+                PredictCohortRole::ExternalTest,
+                self.held_out.clone(),
+                self.provider.target_names().to_vec(),
+                envelope
+                    .data_content_fingerprint
+                    .clone()
+                    .ok_or("test rows require an IO data content identity")?,
+                envelope.target_content_fingerprint.clone(),
+            )
+            .map_err(|error| error.to_string())?,
+        );
+        envelope.schema_version = 2;
+        envelope.validate().map_err(|error| error.to_string())?;
+        Ok(self)
+    }
+
+    /// Name the declared rows a training outcome says nothing about.
+    pub(crate) fn unused_row_warnings(&self) -> Vec<String> {
+        let test = if self.external_envelope.predict_cohort.is_some() {
+            0
+        } else {
+            self.held_out.records.len()
+        };
+        [("test", test), ("predict", self.to_predict)]
+            .into_iter()
+            .filter(|(_, rows)| *rows > 0)
+            .map(|(partition, rows)| {
+                format!("not predicted during training: {rows} rows of the `{partition}` partition")
+            })
+            .collect()
     }
 
     pub fn external_envelope(&self) -> &ExternalDataPlanEnvelope {
@@ -973,9 +1056,11 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
             source_ids: vec![IoSourceId::new(&self.source_id)
                 .map_err(|error| dag_ml_core::DagMlError::RuntimeValidation(error.to_string()))?],
             require_relations: request.binding.require_relations,
+            // IO serves the declared test rows from its own complete record.
             predict_cohort: request
                 .predict_cohort
                 .as_ref()
+                .filter(|_| request.phase == Phase::Predict)
                 .map(|cohort| {
                     serde_json::to_value(cohort)
                         .and_then(serde_json::from_value)
@@ -1118,6 +1203,12 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
         self.validate_binding(binding)
             .map_err(dag_ml_core::DagMlError::RuntimeValidation)?;
         Ok(Some(self.relations.clone()))
+    }
+
+    fn cv_test_cohort(&self, binding: &DataBinding) -> dag_ml_core::Result<Option<PredictCohort>> {
+        self.validate_binding(binding)
+            .map_err(dag_ml_core::DagMlError::RuntimeValidation)?;
+        Ok(self.external_envelope.predict_cohort.clone())
     }
 
     fn numeric_view_capability(&self) -> dag_ml_core::Result<()> {

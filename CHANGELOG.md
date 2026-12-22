@@ -11,6 +11,24 @@
   Rust integrations must update `FeatureStore::invoke_host` and
   `HostTransform` for the separate validation and test matrices.
   [Methods runtime](docs/METHODS_RUNTIME.md) describes the callback contract.
+- Native pipelines and stacks use the rows in the order of your dataset.
+  Splitters, default folds and fits received them sorted by sample
+  ID, so `kmeans`, `split_splitter`, `kbins_stratified` and
+  `binned_strat_group_kfold` could draw other folds than a direct Methods
+  call, and `sample_indices` named the wrong row. When the IDs are not in
+  sorted order, folds, scores and request fingerprints change. Run those
+  pipelines again. Declared `fold_ids` keep the same folds.
+- Native pipelines and stacks predict and score rows of the `test`
+  partition with each fold model and with the refitted model. For a stack,
+  the fold scores cover the base models only. These rows never enter a fit,
+  a fold or the selection. Results list them as `test` scores and test
+  averages. Rows of the `predict` partition are not used during training.
+  A warning in the result counts them.
+- Native pipelines and stacks refuse an operand that no step reads, such as
+  a weight column without `fit_inputs`. The model was fitted without it and
+  the result did not say so.
+- Python `validation_diagnostics` aligns fold probabilities by class label
+  when folds saw different classes. It paired them by position before.
 - The JavaScript training workflow now fits Savitzky–Golay with `interp`
   edges, like the native hosts and as documented. It used the Methods default,
   `mirror`, so its predictions could differ from the other hosts. Existing
