@@ -164,11 +164,9 @@ def data_bindings_for_fitted_x_chain(
     return bindings
 
 
-def split_invocation_for(identity: IdentityMap, folds: list[tuple[list[int], list[int]]], *, n_splits: int, shuffle: bool = True) -> dict[str, Any]:
+def split_invocation_for(identity: IdentityMap, folds: list[tuple[list[int], list[int]]], *, n_splits: int, shuffle: bool = True, holdout_train: bool = False) -> dict[str, Any]:
     """A split_invocation with an embedded, materialized FoldSet (params alone are inert)."""
-    from .folds import DeclaredHoldout
-
-    if isinstance(folds, DeclaredHoldout):
+    if holdout_train:
         return {
             "id": "split:outer",
             "controller_id": None,
@@ -196,10 +194,10 @@ def needs_dynamic_feature_axis(pipeline: list[Any]) -> bool:
     )
 
 
-def assemble_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap, envelope: dict[str, Any], folds: list[tuple[list[int], list[int]]], *, dsl_id: str = "nirs4all-pipeline", n_splits: int, source_id: str = _SOURCE_ID, force_fitted_x_chain: bool = False) -> dict[str, Any]:
+def assemble_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap, envelope: dict[str, Any], folds: list[tuple[list[int], list[int]]], *, dsl_id: str = "nirs4all-pipeline", n_splits: int, source_id: str = _SOURCE_ID, force_fitted_x_chain: bool = False, holdout_train: bool = False) -> dict[str, Any]:
     """The executable compat DSL: lowered pipeline + embedded fold_set + model data binding."""
     dsl = pipeline_to_dsl(pipeline, dsl_id)
-    dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=n_splits)
+    dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=n_splits, holdout_train=holdout_train)
     from .target_capture import pipeline_task_type
     from .target_domains import bin_domain_policy, fold_local_domains_available, learned_bin_transform
 
@@ -230,7 +228,7 @@ def assemble_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap, envelope: 
     return dsl
 
 
-def assemble_constrained_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap, envelope: dict[str, Any], folds: list[tuple[list[int], list[int]]], *, dsl_id: str = "nirs4all-pipeline", n_splits: int) -> dict[str, Any]:
+def assemble_constrained_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap, envelope: dict[str, Any], folds: list[tuple[list[int], list[int]]], *, dsl_id: str = "nirs4all-pipeline", n_splits: int, holdout_train: bool = False) -> dict[str, Any]:
     """The executable DSL for a CONSTRAINED operator generator: survivor-branch Generator + fold_set (ADR-17 1a + 1b).
 
     Lowers the constrained ``_or_``-pick / ``_cartesian_`` pipeline into ONE canonical Generator step whose
@@ -245,7 +243,7 @@ def assemble_constrained_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap
     from nirs4all.pipeline.dagml_bridge import lower_constrained_operator_pipeline
 
     dsl = lower_constrained_operator_pipeline(pipeline, dsl_id)
-    dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=n_splits)
+    dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=n_splits, holdout_train=holdout_train)
     dsl["data_bindings"] = []
     return dsl
 

@@ -10,6 +10,9 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.operators.models.meta import MetaModel
+from nirs4all.operators.models.residual import ResidualModel
+from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.workspace.store import WorkspaceStore
 
 
@@ -74,6 +77,31 @@ def test_tuple_with_validation_alone_does_not_infer_test_or_force_refit(tmp_path
     assert sorted(original) == sorted(validation)
     np.testing.assert_array_equal(np.ravel(row["y_true"]), y[original])
     np.testing.assert_allclose(np.ravel(row["y_pred"]), Ridge().fit(x[:24], y[:24]).predict(x[original]), atol=2e-6, rtol=0)
+
+
+@pytest.mark.parametrize("model", [Ridge(), {"model": Ridge, "alpha": {"_or_": [1., 100.]}}], ids=["concrete", "deferred"])
+def test_refit_envelope_excludes_validation_even_when_selected_in_a_separate_phase(tmp_path: Path, model):
+    x, y = _measurements()
+    data = x, y, {"train": 24, "val": [*range(24, 30)], "test": [*range(30, 36)]}
+    expected = _fit(x, y, 1.).predict(x)
+    with nirs4all.run([StandardScaler(), model], data, workspace_path=tmp_path, verbose=0) as result:
+        rows = result.predictions.to_dicts()
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((expected[24:30] - y[24:30]) ** 2)), abs=2e-6)
+        assert len([row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == "0"]) == (2 if isinstance(model, dict) else 1)
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        final = [row for row in store.iter_prediction_records() if row["fold_id"] == "final"]
+    assert sorted(row["partition"] for row in final) == ["test", "train"]
+    for row in final:
+        ids = np.asarray(row["sample_indices"])
+        assert sorted(ids) == list(range(24) if row["partition"] == "train" else range(30, 36))
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[ids], atol=2e-6, rtol=0)
+
+
+@pytest.mark.parametrize("model", [MetaModel(Ridge()), ResidualModel(base=Ridge(), learner=Ridge())])
+def test_declared_validation_cannot_be_consumed_as_stacking_input(tmp_path, model):
+    x, y = _measurements()
+    with pytest.raises(RtError, match=r"run/unsupported_shape.*inner folds independent"):
+        nirs4all.run([{"model": model}], (x, y, {"train": 24, "val": [24, 25]}), workspace_path=tmp_path, verbose=0)
 
 
 @pytest.mark.parametrize(("split", "steps", "reason"), [

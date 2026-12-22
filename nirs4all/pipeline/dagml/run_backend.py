@@ -471,10 +471,18 @@ def run_via_dagml(
     spectro = _materialize_dataset(dataset)
     declared_validation = spectro.index_column("sample", {"partition": "val"})
     if declared_validation:
+        from nirs4all.operators.models.meta import MetaModel
+        from nirs4all.operators.models.residual import ResidualModel
+
         from .target_missing import missing_target_rows
 
         if any(_is_split_step(step) for step in pipeline):
             raise ValueError("A declared validation partition cannot be combined with a second outer splitter")
+        if any(
+            isinstance(step.get("model") if isinstance(step, dict) else step, (MetaModel, ResidualModel))
+            or isinstance(step, dict) and "residual" in step for step in pipeline
+        ):
+            raise DagMlUnsupported("Stacking and residual models require inner folds independent of the declared validation partition")
         val_targets = spectro.y({"partition": "val"})
         if len(val_targets) != len(declared_validation) or missing_target_rows(val_targets).any():
             raise ValueError("A declared validation partition requires measured targets for every validation row")
@@ -1321,7 +1329,7 @@ def _dispatch_run(
             metric, task_type, host_pickle, config_name, random_state, refit,
         )
     source_auto = _detect_by_source_auto_models(pipeline, spectro.features_sources())
-    if source_auto is not None and not any(_is_split_step(step) for step in pipeline):
+    if source_auto is not None and not declared_validation and not any(_is_split_step(step) for step in pipeline):
         if _is_repetition_dataset(spectro):
             raise DagMlUnsupported("by_source model comparison on repetition datasets requires grouped folds")
         from .full_train import run_by_source_auto_full_train

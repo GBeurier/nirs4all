@@ -462,15 +462,6 @@ def _build_group_folds(splitter: Any, spectro: Any, pool: list[int]) -> list[tup
     ]
 
 
-class DeclaredHoldout(list[tuple[list[int], list[int]]]):
-    """One validation fold with a separate training-only REFIT scope."""
-
-    def __init__(self, train: list[int], validation: list[int]) -> None:
-        if not train or not validation:
-            raise DagMlUnsupported("A declared validation holdout requires nonempty training and validation partitions")
-        super().__init__([(train, validation)])
-
-
 class FoldLocalFolds(list[tuple[list[int], list[int]]]):
     """Folds whose train lists already carry a fold-local exclusion.
 

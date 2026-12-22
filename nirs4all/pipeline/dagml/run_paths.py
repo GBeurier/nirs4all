@@ -232,12 +232,12 @@ def _cv_materialization(
     """Bind the owner FoldSet and its relations to the same calibration population."""
     pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
     if splitter is None:
-        from .folds import DeclaredHoldout
-
         validation = spectro.index_column("sample", {"partition": "val"})
         if not validation:
             raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-        folds: list[tuple[list[int], list[int]]] = DeclaredHoldout(pool, validation)
+        if not pool:
+            raise ValueError("A declared validation holdout requires nonempty training data")
+        folds = [(pool, validation)]
         pool = [*pool, *validation]
     elif grouped:
         folds = _build_group_folds(splitter, spectro, pool)
@@ -298,7 +298,7 @@ def _run_native_generation(
 
     identity = mint_identity(spectro)
     pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
-    dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
+    dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds), holdout_train=splitter is None)
 
     def run_callback() -> dict[str, Any]:
         import dag_ml
@@ -493,12 +493,12 @@ def _run_native_operator_generation(
             generator, config_by_label, model_by_label = _submitted_candidates(submitted, variant_config_names or [], splitter)
             dsl: dict[str, Any] = {
                 "id": "nirs4all-pipeline", "pipeline": [generator], "data_bindings": [],
-                "split_invocation": split_invocation_for(identity, folds, n_splits=len(folds)),
+                "split_invocation": split_invocation_for(identity, folds, n_splits=len(folds), holdout_train=splitter is None),
             }
         else:
             assemble = (assemble_constrained_cv_refit_dsl if _is_constrained_operator_generator(pipeline)
                         or _is_unconstrained_operator_generator(pipeline) else assemble_cv_refit_dsl)
-            dsl = assemble(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
+            dsl = assemble(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds), holdout_train=splitter is None)
             config_by_label = _native_operator_config_by_label(steps, variant_config_names or [])
     except (DagMlUnsupported, NotImplementedError) as exc:
         if submitted is not None:
@@ -622,12 +622,16 @@ def _run_concrete_scores(
 
     identity = mint_identity(spectro)
     pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, grouped=grouped)
-    dsl = assemble_cv_refit_dsl(
-        steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds),
-        force_fitted_x_chain=getattr(spectro, "_generated_view_store", None) is not None and len(steps) == 2,
-    )
+    def recipe(bound_envelope: dict[str, Any]) -> dict[str, Any]:
+        compiled = assemble_cv_refit_dsl(
+            steps, identity, bound_envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds),
+            holdout_train=splitter is None,
+            force_fitted_x_chain=getattr(spectro, "_generated_view_store", None) is not None and len(steps) == 2,
+        )
+        compiled["root_seed"] = random_state if random_state is not None else 0
+        return compiled
 
-    dsl["root_seed"] = random_state if random_state is not None else 0
+    dsl = recipe(envelope)
 
     from .training_controls import _requests_cv_weight_transfer
 
@@ -636,15 +640,23 @@ def _run_concrete_scores(
     combined_refit = refit and (candidate is None or not candidate.defer_refit or _requests_cv_weight_transfer(pipeline))
 
     def execute(training_ids: list[str] | None = None) -> dict[str, Any]:
-        # A selected REFIT uses the same bindings and cohort, without invoking the splitter again.
-        phase_dsl = dsl.copy()
-        phase_envelope = envelope.copy()
+        if training_ids is not None and splitter is None:
+            # A separate FullTrain request must attest exactly the selected train
+            # IDs. The validation rows belong only to the selection envelope.
+            phase_pool = folds[0][0]
+            phase_envelope = build_envelope(
+                spectro, identity, sample_ints=phase_pool, tags_by_sample=tags_by_sample,
+                group_by_sample=_split_group_grain(splitter, spectro, phase_pool),
+            )
+            phase_dsl = recipe(phase_envelope)
+        else:
+            phase_pool, phase_dsl, phase_envelope = pool, dsl.copy(), envelope.copy()
         fit = training_ids is not None or combined_refit
 
         def run_callback() -> dict[str, Any]:
             import dag_ml
 
-            _bind_experimental_unit_design(phase_dsl, spectro, identity, pool)
+            _bind_experimental_unit_design(phase_dsl, spectro, identity, phase_pool)
             manifests = controller_manifests(phase_dsl)
             graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(phase_dsl, manifests).graph.to_dict()
             return run_cv_refit_bundle(
