@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import warnings
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -43,6 +44,22 @@ def _public_class_labels(classes: Any, inverses: Sequence[Any]) -> list[str]:
         if inverse is not None:
             labels = np.asarray(inverse.inverse_transform(labels)).reshape(-1, 1)
     return [str(label) for label in labels[:, 0].tolist()]
+
+
+def _predicts_classes(model: Any) -> bool:
+    """Whether a captured model is a fitted classifier, a mean of classifiers or a stack that ends with one."""
+    if hasattr(model, "meta_member"):
+        return _predicts_classes(model.meta_member.estimator)
+    if hasattr(model, "members"):
+        return all(_predicts_classes(member.estimator) for member in model.members)
+    return getattr(model, "classes_", None) is not None
+
+
+_NO_CLASS_PROBABILITIES = (
+    "This model gives SHAP no class probabilities, so the values can only explain the number of the predicted class "
+    "and depend on how the classes are numbered. Use one classifier with predict_proba, or wrap a classifier without it "
+    "in scikit-learn's CalibratedClassifierCV."
+)
 
 
 def _is_affine_transform(operator: Any) -> bool:
@@ -281,6 +298,11 @@ def explain_general(
         restored = target_inverse.inverse_transform(predicted.reshape(len(values), -1))
         return np.asarray(restored)
 
+    if not probabilities and _predicts_classes(estimator):
+        labels = np.asarray(function(X[:1])).ravel()
+        if any(isinstance(label, str) for label in labels.tolist()):
+            raise ValueError(_NO_CLASS_PROBABILITIES)
+        warnings.warn(_NO_CLASS_PROBABILITIES, UserWarning, stacklevel=2)
     predictor = _CapturedPredictor(function, output_index)
     predictor.predict(X[:1])  # Validate output selection before lengthy SHAP work.
     output_label = None

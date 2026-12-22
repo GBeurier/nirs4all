@@ -394,6 +394,10 @@ output (`output.index` 0) and records the model column as
 For a classifier with `predict_proba`, `output_index` selects a class in the
 order of the sorted labels: with classes 10, 20 and 40, `output_index=1`
 explains the probability of class 20.
+A classifier without `predict_proba` (`SVC`, `RidgeClassifier`), a stack of
+classifiers or a mean of classifier branches gives a warning: its values explain
+the number of the predicted class. With text labels it is refused. Wrap such a
+classifier in scikit-learn's `CalibratedClassifierCV` to explain probabilities.
 
 ### Performance notes
 

@@ -4,7 +4,8 @@ import json
 
 import numpy as np
 import pytest
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -110,6 +111,32 @@ def test_classifier_shap_sums_to_the_probability_of_the_selected_class(labels, b
             assert float(output["label"]) == label
     with pytest.raises(ValueError, match="output_index"):
         explain(archive, X[:6], n_samples=20, output_index=3, **options)
+
+
+@pytest.mark.parametrize("backend", ["shap", "methods"])
+def test_classifier_without_probabilities_warns_about_class_numbers(backend, tmp_path):
+    """The same model gives other values under another numbering, so nothing but a warning is right."""
+    if backend == "methods":
+        pytest.importorskip("n4m.explain")
+    rng = np.random.default_rng(61)
+    codes = np.arange(36) % 3
+    X = (np.eye(3, 4)[codes] * 2 + rng.normal(size=(36, 4))).astype(np.float32)
+    options = {"verbose": 0, "plots_visible": False, "visualizations": [], "explainer_backend": backend, "n_samples": 20,
+               "explainer_type": "kernel" if backend == "shap" else "permutation"}
+    archive, _ = _capture_archive(tmp_path / "numbers", [RidgeClassifier()], X, np.array([10, 20, 40])[codes])
+    with pytest.warns(UserWarning, match="number of the predicted class"):
+        explained = explain(archive, X[:6], **options)
+    predicted = RidgeClassifier().fit(X, np.array([10, 20, 40])[codes]).predict(X[:6])
+    np.testing.assert_allclose(explained.values.sum(axis=1) + explained.base_value, predicted, atol=1e-5)
+
+    labels = np.array(["barley", "oat", "wheat"])[codes]
+    archive, _ = _capture_archive(tmp_path / "text", [RidgeClassifier()], X, labels)
+    with pytest.raises(ValueError, match="CalibratedClassifierCV"):
+        explain(archive, X[:6], **options)
+    archive, _ = _capture_archive(tmp_path / "calibrated", [CalibratedClassifierCV(RidgeClassifier(), cv=3)], X, labels)
+    explained = explain(archive, X[:6], output_index=2, **options)
+    expected = CalibratedClassifierCV(RidgeClassifier(), cv=3).fit(X, labels).predict_proba(X[:6])[:, 2]
+    np.testing.assert_allclose(explained.values.sum(axis=1) + explained.base_value, expected, atol=1e-5)
 
 
 @pytest.mark.parametrize("kind", ["regression", "multi_target", "classification"])
