@@ -631,8 +631,13 @@ SDK 1.10.0 refused these recipes before the first fit.
   A row read from the workspace, or a `chain_id`, needs it.
 - `predict`, `explain` and `retrain` accept
   `{"chain_id": ..., "workspace_path": ...}` for a retained model.
-- A cross-validation fold row is refused as a prediction source. SDK 1.10.0
-  silently answered with the final model. Select the `final` row instead.
+- `predict` looks for a `chain_id` or a result row in the given
+  `workspace_path`, then in the workspace of the `session`, then in the one
+  that the row names, then in `./workspace`, as SDK 1.10.0 did.
+  `all_predictions=True` gives a warning for these models, because a workspace
+  keeps the final model only.
+- A cross-validation row of the winning configuration still predicts with the
+  final model. A warning now says so. A row of another configuration is refused.
 - The `n4a.py` script export format is removed. `export` refuses other formats
   with a message that names `.n4a`.
 - Runs without a splitter now report `n_features`.

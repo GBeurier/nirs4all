@@ -102,3 +102,44 @@ def test_a_reopened_workspace_needs_the_option(tmp_path: Path) -> None:
     scale = StandardScaler().fit(X[NEW])
     expected = _rmse(Ridge(alpha=2.0).fit(scale.transform(X[NEW]), Y[NEW]).predict(scale.transform(X[OLD])))
     assert _retrained_rmse(tmp_path, row, trust_host_state=True) == pytest.approx(expected, abs=1e-5)
+
+
+def test_predict_uses_the_workspace_of_the_session(tmp_path: Path) -> None:
+    """SDK 1.10.0 took the workspace of the argument, then of the session, then of the row."""
+    expected = Ridge(alpha=2.0).fit(X[OLD], Y[OLD]).predict(X[NEW])
+    pipeline = [KFold(4), Ridge(alpha=2.0)]
+    with nirs4all.session(workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as session:
+        with nirs4all.run(pipeline, (X[OLD], Y[OLD]), session=session) as result:
+            best = result.best
+            chain = {"chain_id": best["chain_id"]}
+            calls = [{"model": best}, chain, {"model": chain}, {"model": {**chain, "workspace_path": str(tmp_path / "workspace")}}]
+            for call in calls:
+                np.testing.assert_allclose(np.ravel(nirs4all.predict(**call, data=X[NEW], session=session).y_pred), expected, atol=1e-5)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(best, X[NEW], session=session).y_pred), expected, atol=1e-5)
+        with pytest.raises(ValueError, match="trust_host_state=True"):
+            nirs4all.predict(**chain, data=X[NEW], session=session)
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(**chain, data=X[NEW], session=session, trust_host_state=True).y_pred), expected, atol=1e-5)
+    with nirs4all.session(workspace_path=tmp_path / "other", verbose=0) as other:
+        kept = nirs4all.predict(best, X[NEW], session=other, workspace_path=tmp_path / "workspace")
+        np.testing.assert_allclose(np.ravel(kept.y_pred), expected, atol=1e-5)
+
+
+def test_predict_finds_a_chain_in_the_default_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first example of ``predict`` gives a chain ID and the data, nothing else."""
+    monkeypatch.chdir(tmp_path)
+    expected = Ridge(alpha=2.0).fit(X[OLD], Y[OLD]).predict(X[NEW])
+    with _run(tmp_path, [KFold(4), Ridge(alpha=2.0)]) as result:
+        chain = result.best["chain_id"]
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(chain_id=chain, data=X[NEW]).y_pred), expected, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(chain_id=chain, data=X[NEW], trust_host_state=True).y_pred), expected, atol=1e-5)
+
+
+def test_predict_options_of_a_workspace_model(tmp_path: Path) -> None:
+    with _run(tmp_path, [KFold(4), Ridge(alpha=2.0)]) as result:
+        expected = nirs4all.predict(result.best, X[NEW]).y_pred
+        with pytest.warns(UserWarning, match="all_predictions has no effect"):
+            np.testing.assert_array_equal(nirs4all.predict(result.best, X[NEW], all_predictions=True).y_pred, expected)
+        with pytest.raises(TypeError, match="save_charts"):
+            nirs4all.predict(result.best, X[NEW], save_charts=False)
+        with pytest.raises(NotImplementedError, match="calibrated"):
+            nirs4all.predict(result.best, X[NEW], coverage=0.9)

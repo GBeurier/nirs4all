@@ -33,6 +33,7 @@ Example:
 from __future__ import annotations
 
 import os
+import warnings
 from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
@@ -146,13 +147,14 @@ def predict(
 
         trust_host_state: Explicitly allow Python code execution from a trusted native
             project's fitted host archive. Requires a retained result dictionary
-            or a chain_id and workspace_path. A result dictionary of a run
+            or a chain_id. A result dictionary of a run
             of this process does not need it, also after the result is closed.
             A row read from a workspace does.
 
-        workspace_path: Workspace root directory.  Required when using
-            ``chain_id`` outside a session.  Ignored when a ``session``
-            is provided (the session's workspace is used instead).
+        workspace_path: Workspace root directory that holds the model of a
+            ``chain_id`` or of a row. Without it, the workspace of the
+            ``session``, then the one that the row names, then ``"workspace"``
+            in the current folder.
 
         name: Name for the prediction dataset (for logging).
             Default: "prediction_dataset"
@@ -268,37 +270,44 @@ def predict(
             data = {"X": data, "sample_ids": explicit_sample_ids}
 
     selection = None
+    native_session = isinstance(session, (NativeArchiveSession, NativeMethodsSession, CatalogSession))
+    chain_workspace = workspace_path or (session.workspace_path if session is not None and not native_session else None)
     if isinstance(model, dict):
         from nirs4all.pipeline.dagml.host_workspace import chain_locator, workspace_selection
 
         if workspace_selection(model):
             selection = model
             chain_id = model.get("chain_id")
-            workspace_path = workspace_path or model.get("workspace_path")
+            chain_workspace = chain_workspace or model.get("workspace_path")
             if not chain_id:
                 raise ValueError("Selected prediction has no retained workspace REFIT")
         elif chain_locator(model):
-            chain_id, workspace_path, model = model["chain_id"], workspace_path or model.get("workspace_path"), None
-        elif model.get("chain_id") and (workspace_path is not None or model.get("workspace_path")):
+            chain_id, chain_workspace, model = model["chain_id"], chain_workspace or model.get("workspace_path"), None
+        elif model.get("chain_id") and (chain_workspace is not None or model.get("workspace_path")):
             raise ValueError("Replay requires an intact Core workspace selection and trust_host_state=True after reopening")
-    native_chain = chain_id and workspace_path is not None and (Path(workspace_path) / "catalog.sqlite").exists()
+    native_chain = chain_id and (Path(chain_workspace or "workspace") / "catalog.sqlite").exists()
     if trust_host_state or selection is not None or native_chain:
-        if type(trust_host_state) is not bool or not chain_id or workspace_path is None or session is not None:
-            raise ValueError("Trusted host replay requires an explicit chain_id and workspace_path without a session")
+        if type(trust_host_state) is not bool or not chain_id or native_session or not (chain_workspace or native_chain):
+            raise ValueError("Trusted host replay requires a chain_id or a row of a result, its workspace_path, and no native session")
+        chain_workspace = Path(chain_workspace or "workspace")
         if (requested_engine is not None or os.environ.get("N4A_ENGINE")) and engine != "dag-ml":
             if not trust_host_state:
                 raise RtError("predict", "unsupported_capability", "Python workspace REFIT requires the dag-ml engine")
             raise ValueError("Python host state requires the dag-ml engine")
-        if any((all_predictions, coverage is not None, runner_kwargs)):
-            raise ValueError("Native project host replay supports only the final prediction")
+        if coverage is not None:
+            raise NotImplementedError("A workspace model has no calibrated intervals: use a calibrated result or a .n4a file with a conformal sidecar")
+        if runner_kwargs:
+            raise TypeError(f"Workspace prediction does not accept options: {sorted(runner_kwargs)}")
+        if all_predictions:
+            warnings.warn("all_predictions has no effect here: a workspace keeps the final model only, and its prediction is returned.", UserWarning, stacklevel=2)
         if not save_to_workspace and (workspace_metadata or workspace_result_metadata):
             raise ValueError("Workspace metadata requires save_to_workspace=True")
         from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
 
-        prediction, experiment = predict_host_refit(Path(workspace_path), chain_id, data, selection=selection,
+        prediction, experiment = predict_host_refit(chain_workspace, chain_id, data, selection=selection,
                                                      trust_host_state=trust_host_state, output=output)
         return _maybe_publish_predict_result(
-            prediction, data=data, name=name, save_to_workspace=save_to_workspace, workspace_path=workspace_path,
+            prediction, data=data, name=name, save_to_workspace=save_to_workspace, workspace_path=chain_workspace,
             session=None, workspace_metadata=workspace_metadata, workspace_result_metadata=workspace_result_metadata,
             source=experiment,
         )
