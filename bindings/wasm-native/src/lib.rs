@@ -95,7 +95,7 @@ pub fn project_training_predictions_json(
     task_type_label: &str,
 ) -> Result<String, JsValue> {
     public_results::project_training_predictions_json(outcome_json, dataset_label, task_type_label)
-        .map_err(|error| JsValue::from_str(&error))
+        .map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -104,13 +104,12 @@ pub fn validate_training_predictions_json(
     predictions_json: &str,
 ) -> Result<(), JsValue> {
     public_results::validate_training_predictions_json(outcome_json, predictions_json)
-        .map_err(|error| JsValue::from_str(&error))
+        .map_err(refusal)
 }
 
 #[wasm_bindgen]
 pub fn validate_robustness_scenarios_json(scenarios: &str) -> Result<String, JsValue> {
-    public_robustness::validate_robustness_scenarios_json(scenarios)
-        .map_err(|error| JsValue::from_str(&error))
+    public_robustness::validate_robustness_scenarios_json(scenarios).map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -120,8 +119,7 @@ pub fn robustness_report_json(
     replays: &str,
     truth: &str,
 ) -> Result<String, JsValue> {
-    public_robustness::robustness_report_json(package, scenarios, replays, truth)
-        .map_err(|error| JsValue::from_str(&error))
+    public_robustness::robustness_report_json(package, scenarios, replays, truth).map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -141,7 +139,7 @@ pub fn calibrate_workflow_replay_json(
         coverages,
         small_sample_policy,
     )
-    .map_err(|error| JsValue::from_str(&error))
+    .map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -150,8 +148,7 @@ pub fn calibrated_prediction_json(
     request: &str,
     replay: &str,
 ) -> Result<String, JsValue> {
-    public_conformal::calibrated_prediction_json(package, request, replay)
-        .map_err(|error| JsValue::from_str(&error))
+    public_conformal::calibrated_prediction_json(package, request, replay).map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -160,8 +157,7 @@ pub fn conformal_metrics_json(
     intervals: &str,
     truth: &str,
 ) -> Result<String, JsValue> {
-    public_conformal::conformal_metrics_json(calibration, intervals, truth)
-        .map_err(|error| JsValue::from_str(&error))
+    public_conformal::conformal_metrics_json(calibration, intervals, truth).map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -179,7 +175,7 @@ pub fn calibrated_methods_points_json(
         values,
         descriptor,
     )
-    .map_err(|error| JsValue::from_str(&error))
+    .map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -197,7 +193,7 @@ pub fn frozen_methods_points_json(
         values,
         descriptor,
     )
-    .map_err(|error| JsValue::from_str(&error))
+    .map_err(refusal)
 }
 
 #[wasm_bindgen]
@@ -208,7 +204,7 @@ pub fn robustness_methods_points_json(
     truth: &str,
 ) -> Result<String, JsValue> {
     public_robustness::robustness_methods_points_json(package, scenarios, points, truth)
-        .map_err(|error| JsValue::from_str(&error))
+        .map_err(refusal)
 }
 
 /// Validate the complete native portable payload closure for any supported
@@ -434,7 +430,7 @@ impl ValidatedMethodsArchiveV2 {
     #[wasm_bindgen(constructor)]
     pub fn new(archive_bytes: &[u8]) -> Result<ValidatedMethodsArchiveV2, JsValue> {
         project_archive(archive_bytes)
-            .map_err(|error| JsValue::from_str(&format!("Core Archive V2 refusal: {error}")))
+            .map_err(|error| refusal(format!("Core Archive V2 refusal: {error}")))
     }
 
     pub fn with_entrypoint(
@@ -448,7 +444,7 @@ impl ValidatedMethodsArchiveV2 {
             memory(memory_budget_bytes),
         )
         .map_err(refusal)?;
-        project_native_archive(&archive).map_err(|error| JsValue::from_str(&error))
+        project_native_archive(&archive).map_err(refusal)
     }
 
     #[wasm_bindgen(getter)]
@@ -546,12 +542,12 @@ impl ValidatedMethodsArchiveV2 {
         savgol_cval: f64,
     ) -> Result<String, JsValue> {
         if inspection_schema_version != 1 {
-            return Err(JsValue::from_str(
+            return Err(refusal(
                 "Methods returned an unsupported serialized-model inspection schema",
             ));
         }
         if format_version != self.format_version {
-            return Err(JsValue::from_str(
+            return Err(refusal(
                 "Methods inspection does not match the Archive V2 N4MM format declaration",
             ));
         }
@@ -571,7 +567,7 @@ impl ValidatedMethodsArchiveV2 {
                 || savgol_mode != 4
                 || savgol_cval.to_bits() != 0.0f64.to_bits()
             {
-                return Err(JsValue::from_str(
+                return Err(refusal(
                     "Methods returned an unsupported native predictor pipeline",
                 ));
             }
@@ -612,23 +608,19 @@ impl ValidatedMethodsArchiveV2 {
             pipeline,
             descriptor_fingerprint: String::new(),
         };
-        descriptor.descriptor_fingerprint = descriptor
-            .compute_fingerprint()
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        descriptor
-            .validate()
-            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        descriptor.descriptor_fingerprint = descriptor.compute_fingerprint().map_err(refusal)?;
+        descriptor.validate().map_err(refusal)?;
         if self
             .embedded_descriptor
             .as_ref()
             .is_some_and(|embedded| embedded != &descriptor)
         {
-            return Err(JsValue::from_str(
+            return Err(refusal(
                 "Archive V2 native predictor descriptor does not match Methods inspection",
             ));
         }
         serde_json::to_string(&descriptor)
-            .map_err(|error| JsValue::from_str(&format!("cannot serialize descriptor: {error}")))
+            .map_err(|error| refusal(format!("cannot serialize descriptor: {error}")))
     }
 }
 
@@ -923,18 +915,18 @@ mod native_transport_tests {
 /// JSON fragments stay strings so JavaScript never rounds native uint64 seeds.
 #[wasm_bindgen]
 pub fn native_pipeline_fragments_json(input: &str) -> Result<String, JsValue> {
-    let record = native_pipeline_contract::parse_native_pipeline_record(input)
-        .map_err(|error| JsValue::from_str(&error))?;
+    let record = native_pipeline_contract::parse_native_pipeline_record(input).map_err(refusal)?;
     let fragments = serde_json::json!({
-        "config_json": serde_json::to_string(&record["config"]).map_err(|error| JsValue::from_str(&error.to_string()))?,
-        "package_json": serde_json::to_string(&record["package"]).map_err(|error| JsValue::from_str(&error.to_string()))?,
-        "training_outcome_json": serde_json::to_string(&record["training_outcome"]).map_err(|error| JsValue::from_str(&error.to_string()))?
+        "config_json": serde_json::to_string(&record["config"]).map_err(refusal)?,
+        "package_json": serde_json::to_string(&record["package"]).map_err(refusal)?,
+        "training_outcome_json": serde_json::to_string(&record["training_outcome"]).map_err(refusal)?
     });
-    serde_json::to_string(&fragments).map_err(|error| JsValue::from_str(&error.to_string()))
+    serde_json::to_string(&fragments).map_err(refusal)
 }
 
-fn refusal(error: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&error.to_string())
+/// A refusal reaches JavaScript as an `Error` with the owner's message.
+pub(crate) fn refusal(error: impl std::fmt::Display) -> JsValue {
+    JsError::new(&error.to_string()).into()
 }
 
 /// Open externally supplied `.n4a` bytes at the owner boundary and return the
@@ -1068,12 +1060,17 @@ impl N4aRetrainFacts {
     pub fn plan(
         &self,
         record: &[u8],
-        manifests_json: &str,
+        controllers_json: &str,
+        methods_manifest_json: &str,
         run_id: &str,
         memory_budget: Option<u64>,
     ) -> Result<N4aTrainPlan, JsValue> {
+        let host = n4a_owner_portable::PortableHostCatalog {
+            controllers_json,
+            methods_manifest_json,
+        };
         self.facts
-            .plan(record, manifests_json, run_id, memory(memory_budget))
+            .plan(record, host, run_id, memory(memory_budget))
             .map(|plan| N4aTrainPlan { plan })
             .map_err(refusal)
     }
@@ -1090,14 +1087,16 @@ pub struct N4aTrainPlan {
 
 #[wasm_bindgen]
 impl N4aTrainPlan {
-    /// `manifests_json` are the trusted controller manifests of the executing
-    /// host; the request embeds exactly these.
+    /// `controllers_json` are the trusted controller manifests of the executing
+    /// host; the request embeds exactly these. `methods_manifest_json` is the
+    /// manifest of its loaded Methods and gives the parameter types.
     #[wasm_bindgen(constructor)]
     pub fn new(
         record: &[u8],
         source_id: &str,
         recipe_json: &str,
-        manifests_json: &str,
+        controllers_json: &str,
+        methods_manifest_json: &str,
         run_id: &str,
         memory_budget: Option<u64>,
     ) -> Result<N4aTrainPlan, JsValue> {
@@ -1105,7 +1104,10 @@ impl N4aTrainPlan {
             record,
             source_id,
             recipe_json,
-            manifests_json,
+            n4a_owner_portable::PortableHostCatalog {
+                controllers_json,
+                methods_manifest_json,
+            },
             run_id,
             memory(memory_budget),
         )
@@ -1208,10 +1210,6 @@ impl N4aSealed {
     }
 }
 
-fn host_refusal(message: &str) -> JsValue {
-    JsValue::from_str(message)
-}
-
 /// `usize` is the real addressing limit of in-memory routes on wasm32.
 fn addressable(value: u64) -> Result<usize, JsValue> {
     usize::try_from(value).map_err(|_| {
@@ -1227,7 +1225,7 @@ fn window(bytes: &[u8], offset: u64, length: u64) -> Result<&[u8], JsValue> {
     let end = start
         .checked_add(addressable(length)?)
         .filter(|end| *end <= bytes.len())
-        .ok_or_else(|| host_refusal("n4a read window lies outside the stored bytes"))?;
+        .ok_or_else(|| refusal("n4a read window lies outside the stored bytes"))?;
     Ok(&bytes[start..end])
 }
 
@@ -1373,7 +1371,7 @@ impl N4aStreamVerifier {
     pub fn update(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
         self.hasher
             .as_mut()
-            .ok_or_else(|| host_refusal("n4a stream verifier was already used"))?
+            .ok_or_else(|| refusal("n4a stream verifier was already used"))?
             .update(bytes);
         Ok(())
     }
@@ -1390,7 +1388,7 @@ impl N4aStreamVerifier {
         self.hasher
             .take()
             .map(n4a::N4aMemberHasher::finish)
-            .ok_or_else(|| host_refusal("n4a stream verifier was already used"))
+            .ok_or_else(|| refusal("n4a stream verifier was already used"))
     }
 }
 
@@ -1429,7 +1427,7 @@ impl N4aSourceScan {
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
         self.scanner
             .as_mut()
-            .ok_or_else(|| host_refusal("n4a source scan is already finished"))?
+            .ok_or_else(|| refusal("n4a source scan is already finished"))?
             .feed(bytes)
             .map_err(refusal)
     }
@@ -1439,7 +1437,7 @@ impl N4aSourceScan {
         let scanner = self
             .scanner
             .take()
-            .ok_or_else(|| host_refusal("n4a source scan is already finished"))?;
+            .ok_or_else(|| refusal("n4a source scan is already finished"))?;
         let scanned = scanner.finish().map_err(refusal)?;
         Ok(N4aSourceHandle {
             metadata: scanned.metadata,
@@ -1452,7 +1450,7 @@ impl N4aSourceScan {
     fn scanner(&self) -> Result<&n4a::N4aScanner, JsValue> {
         self.scanner
             .as_ref()
-            .ok_or_else(|| host_refusal("n4a source scan is already finished"))
+            .ok_or_else(|| refusal("n4a source scan is already finished"))
     }
 }
 
@@ -1524,7 +1522,7 @@ impl NativePackageMemberReader {
             .resident
             .checked_add(byte_length)
             .and_then(|total| total.checked_add(self.metadata.retained_bytes()))
-            .ok_or_else(|| host_refusal("native member working set overflow"))?;
+            .ok_or_else(|| refusal("native member working set overflow"))?;
         self.budget.admit(total).map_err(refusal)
     }
     pub fn add_member(&mut self, path: String, bytes: Box<[u8]>) -> Result<(), JsValue> {
@@ -1532,9 +1530,9 @@ impl NativePackageMemberReader {
         let members = self
             .members
             .as_mut()
-            .ok_or_else(|| host_refusal("native package reader already finished"))?;
+            .ok_or_else(|| refusal("native package reader already finished"))?;
         if members.contains_key(&path) {
-            return Err(host_refusal("duplicate native member"));
+            return Err(refusal("duplicate native member"));
         }
         let mut hasher = n4a::N4aMemberHasher::new();
         hasher.update(&bytes);
@@ -1553,7 +1551,7 @@ impl NativePackageMemberReader {
         operation: &str,
     ) -> Result<ValidatedPortableArchiveV2, JsValue> {
         if self.members.is_none() {
-            return Err(host_refusal("native package reader already finished"));
+            return Err(refusal("native package reader already finished"));
         }
         let archive = n4a_native_package::read_native_package_for_operation(
             self,
@@ -1794,7 +1792,7 @@ impl N4aStreamWriter {
         let plan = self
             .plan
             .as_mut()
-            .ok_or_else(|| host_refusal("n4a stream writer has no plan yet"))?;
+            .ok_or_else(|| refusal("n4a stream writer has no plan yet"))?;
         self.step = plan.next_step().map_err(refusal)?;
         Ok(match &self.step {
             None => 0,
@@ -1809,7 +1807,7 @@ impl N4aStreamWriter {
             Some(n4a::N4aWriteStep::Frame(bytes)) => Ok(bytes),
             other => {
                 self.step = other;
-                Err(host_refusal("the current n4a write step is not a frame"))
+                Err(refusal("the current n4a write step is not a frame"))
             }
         }
     }
@@ -1817,14 +1815,14 @@ impl N4aStreamWriter {
     pub fn member_path(&self) -> Result<String, JsValue> {
         match &self.step {
             Some(n4a::N4aWriteStep::Member { path, .. }) => Ok(path.clone()),
-            _ => Err(host_refusal("the current n4a write step is not a member")),
+            _ => Err(refusal("the current n4a write step is not a member")),
         }
     }
 
     pub fn member_length(&self) -> Result<u64, JsValue> {
         match &self.step {
             Some(n4a::N4aWriteStep::Member { byte_length, .. }) => Ok(*byte_length),
-            _ => Err(host_refusal("the current n4a write step is not a member")),
+            _ => Err(refusal("the current n4a write step is not a member")),
         }
     }
 
@@ -1833,7 +1831,7 @@ impl N4aStreamWriter {
     pub fn update_member(&mut self, chunk: &[u8]) -> Result<(), JsValue> {
         self.plan
             .as_mut()
-            .ok_or_else(|| host_refusal("n4a stream writer has no plan yet"))?
+            .ok_or_else(|| refusal("n4a stream writer has no plan yet"))?
             .update_member(chunk)
             .map_err(refusal)
     }
@@ -1844,7 +1842,7 @@ impl N4aStreamWriter {
         let plan = self
             .plan
             .take()
-            .ok_or_else(|| host_refusal("n4a stream writer has no plan yet"))?;
+            .ok_or_else(|| refusal("n4a stream writer has no plan yet"))?;
         receipt_to_json(&plan.finish().map_err(refusal)?)
     }
 }
@@ -1853,7 +1851,7 @@ impl N4aStreamWriter {
     fn plan_ref(&self) -> Result<&n4a::N4aWritePlan, JsValue> {
         self.plan
             .as_ref()
-            .ok_or_else(|| host_refusal("n4a stream writer has no plan yet"))
+            .ok_or_else(|| refusal("n4a stream writer has no plan yet"))
     }
 
     fn plan_with(
@@ -1863,7 +1861,7 @@ impl N4aStreamWriter {
         let manifest = self
             .manifest
             .take()
-            .ok_or_else(|| host_refusal("n4a stream writer was already planned"))?;
+            .ok_or_else(|| refusal("n4a stream writer was already planned"))?;
         let mut planned = std::mem::take(&mut self.planned);
         let supplied: std::collections::BTreeSet<String> =
             planned.iter().map(|member| member.path.clone()).collect();

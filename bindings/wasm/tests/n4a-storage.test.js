@@ -365,7 +365,7 @@ test('public retrainN4aNative refuses the opaque host container before loading M
 
 // The fixture holds no native model, so a plan or facts object can never be built from it.
 // Cleanup and ordering are therefore checked on the real n4a.js source loaded over a fake
-// Core bridge (its two imports are replaced by data: modules; nothing else is changed).
+// Core bridge (its two runtime imports are replaced by data: modules; nothing else is changed).
 const dataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 async function loadWithFakeBridge() {
   const original = fs.readFileSync(new URL('../src/n4a.js', import.meta.url), 'utf8');
@@ -373,7 +373,8 @@ async function loadWithFakeBridge() {
   assert.ok(original.includes(bridge) && original.includes(index), 'n4a.js imports changed; update this harness');
   const source = original
     .replace(bridge, `from '${dataUrl('export const loadArchiveV2Native = async () => globalThis.__n4aFake.native;')}'`)
-    .replace(index, `from '${dataUrl('export const loadDagMlWasm = async () => globalThis.__n4aFake.dag; export const loadMethodsWasm = async () => globalThis.__n4aFake.methods;')}'`);
+    .replace(index, `from '${dataUrl('export const loadDagMlWasm = async () => globalThis.__n4aFake.dag; export const loadMethodsWasm = async () => globalThis.__n4aFake.methods;')}'`)
+    .replace('./host-options.js', new URL('../src/host-options.js', import.meta.url).href);
   return import(dataUrl(source));
 }
 

@@ -7,15 +7,6 @@ function snapshot(values, Type, name) {
   return new Type(values);
 }
 
-// wasm-bindgen throws bare strings for typed owner refusals.
-function owner(call) {
-  try {
-    return call();
-  } catch (error) {
-    throw typeof error === 'string' ? new Error(error) : error;
-  }
-}
-
 export async function writeOnnxLinear(graph, { featureNames, targetNames, inputRepresentation, outputRepresentation }) {
   const bytes = snapshot(graph, Uint8Array, 'ONNX graph');
   const axes = JSON.stringify({
@@ -23,13 +14,13 @@ export async function writeOnnxLinear(graph, { featureNames, targetNames, inputR
     input_representation: inputRepresentation, output_representation: outputRepresentation,
   });
   const native = await loadArchiveV2Native();
-  return owner(() => native.write_onnx_linear(bytes, axes));
+  return native.write_onnx_linear(bytes, axes);
 }
 
 export async function inspectOnnxLinear(archive) {
   const bytes = snapshot(archive, Uint8Array, 'ONNX archive');
   const native = await loadArchiveV2Native();
-  return JSON.parse(owner(() => native.inspect_onnx_linear(bytes)));
+  return JSON.parse(native.inspect_onnx_linear(bytes));
 }
 
 export async function predictOnnxLinear(archive, { values, shape, featureNames, inputRepresentation, sampleIds }, { ort } = {}) {
@@ -44,10 +35,10 @@ export async function predictOnnxLinear(archive, { values, shape, featureNames, 
     feature_names: featureNames, input_representation: inputRepresentation, sample_ids: sampleIds, shape,
   });
   const native = await loadArchiveV2Native();
-  const plan = owner(() => native.prepare_onnx_linear(bytes, request, input));
+  const plan = native.prepare_onnx_linear(bytes, request, input);
   try {
-    const { input_name: inputName, output_name: outputName } = JSON.parse(owner(() => plan.info()));
-    const model = owner(() => plan.model());
+    const { input_name: inputName, output_name: outputName } = JSON.parse(plan.info());
+    const model = plan.model();
     const session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'] });
     try {
       for (const [ports, name] of [[session.inputMetadata, inputName], [session.outputMetadata, outputName]]) {
@@ -65,7 +56,7 @@ export async function predictOnnxLinear(archive, { values, shape, featureNames, 
         throw new TypeError('Expected a non-shared Float32Array from the ONNX session.');
       }
       const outputShape = output.dims;
-      const receipt = JSON.parse(owner(() => plan.seal(returnedName, JSON.stringify(outputShape), result)));
+      const receipt = JSON.parse(plan.seal(returnedName, JSON.stringify(outputShape), result));
       return { values: result, ...receipt, runtime: { version: runtime, provider: 'wasm' } };
     } finally {
       await session.release();

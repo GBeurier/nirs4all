@@ -17,18 +17,11 @@ import { exactJson } from './methods/browser-operations.mjs';
 import { loadArchiveV2Native } from './archive-v2.js';
 import { loadDagMlWasm, loadMethodsWasm } from './index.js';
 import { openN4aContainer, writeN4aContainer } from './n4a.js';
+import { owner } from './host-options.js';
 
 const json = JSON.stringify;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const requireValue = (ok, message) => { if (!ok) throw new TypeError(message); };
-// wasm-bindgen throws bare strings; surface the owner's refusal text as an Error.
-function owner(call) {
-  try {
-    return call();
-  } catch (error) {
-    throw typeof error === 'string' ? new Error(error) : error;
-  }
-}
 const ordered = (value) => (Array.isArray(value) ? value.map(ordered) : isObject(value)
   ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered(value[key])])) : value);
 

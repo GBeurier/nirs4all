@@ -38,6 +38,21 @@ fn native_manifests(record: &Value, selected: bool) -> String {
     serde_json::to_string(&request.controller_manifests).unwrap()
 }
 
+fn methods_manifest() -> String {
+    nirs4all::methods::configure_methods_runtime_for_source(&library()).unwrap();
+    n4m::roles::manifest_json().unwrap()
+}
+
+fn catalog<'a>(
+    controllers_json: &'a str,
+    methods_manifest_json: &'a str,
+) -> PortableHostCatalog<'a> {
+    PortableHostCatalog {
+        controllers_json,
+        methods_manifest_json,
+    }
+}
+
 fn close_to_record(actual: &[f64], rows: &Value, cols: usize) {
     let rows = rows.as_array().unwrap();
     assert_eq!(actual.len(), rows.len() * cols);
@@ -98,7 +113,7 @@ fn portable_profile_narrows_only_the_portable_entrypoints() {
     let plan = prepare_retrain_portable(
         &bytes,
         &serde_json::to_vec(&training).unwrap(),
-        &manifests,
+        catalog(&manifests, &methods_manifest()),
         "portable:refused",
         N4aMemoryBudget::default(),
     );
@@ -172,7 +187,7 @@ fn train_plan_matches_native_identity_and_seal_binds_its_request() {
     let plan = prepare_retrain_portable(
         &copy_n4a_bytes(&native),
         &bytes,
-        &manifests,
+        catalog(&manifests, &methods_manifest()),
         "portable:train",
         N4aMemoryBudget::default(),
     )
@@ -181,7 +196,7 @@ fn train_plan_matches_native_identity_and_seal_binds_its_request() {
         &bytes,
         "spectra",
         &recipe_value(false).to_string(),
-        &manifests,
+        catalog(&manifests, &methods_manifest()),
         "portable:train",
         N4aMemoryBudget::default(),
     )
@@ -230,7 +245,7 @@ fn train_plan_matches_native_identity_and_seal_binds_its_request() {
         &bytes,
         "spectra",
         &other.to_string(),
-        &manifests,
+        catalog(&manifests, &methods_manifest()),
         "portable:foreign",
         N4aMemoryBudget::default(),
     )
@@ -248,6 +263,42 @@ fn train_plan_matches_native_identity_and_seal_binds_its_request() {
 }
 
 #[test]
+fn portable_plans_type_whole_doubles_like_the_native_routes() {
+    let training = record("train", 18, true, true);
+    let bytes = serde_json::to_vec(&training).unwrap();
+    let mut recipe = recipe_value(false);
+    let mut native_identity = None;
+    // JavaScript writes the double 4.0 as `4`. Ridge declares alpha a double.
+    for alpha in [json!(4), json!(4.0)] {
+        recipe["candidates"] = json!([{"alpha": 0.25}, {"alpha": alpha}]);
+        let parsed = serde_json::from_value(recipe.clone()).unwrap();
+        let (_, native) =
+            native_pipeline_export_training_request(&training, "spectra", &parsed, &library())
+                .unwrap();
+        let expected = json!(native.request_fingerprint);
+        assert_eq!(*native_identity.get_or_insert(expected.clone()), expected);
+        let plan = prepare_train_portable(
+            &bytes,
+            "spectra",
+            &recipe.to_string(),
+            catalog(
+                &serde_json::to_string(&native.controller_manifests).unwrap(),
+                &methods_manifest(),
+            ),
+            "portable:typed",
+            N4aMemoryBudget::default(),
+        )
+        .unwrap();
+        let request: Value = serde_json::from_str(plan.request_json()).unwrap();
+        assert_eq!(request["request_fingerprint"], expected);
+        assert!(
+            request["campaign"]["metadata"]["native_pipeline_recipe"]["candidates"][1]["alpha"]
+                .is_f64()
+        );
+    }
+}
+
+#[test]
 fn mixed_training_plan_exports_only_train_rows_and_relations() {
     let record = interleaved_record();
     let train = training_cohort(&record);
@@ -260,7 +311,7 @@ fn mixed_training_plan_exports_only_train_rows_and_relations() {
             &serde_json::to_vec(record).unwrap(),
             "nir",
             &recipe_value(false).to_string(),
-            &manifests,
+            catalog(&manifests, &methods_manifest()),
             "portable:mixed",
             N4aMemoryBudget::default(),
         )

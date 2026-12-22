@@ -1,11 +1,8 @@
 //! JavaScript typed-array handoff to the common Core validation code.
 
 use crate::n4a_onnx_linear as linear;
+use crate::refusal as refused;
 use wasm_bindgen::prelude::*;
-
-fn refused(error: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&error.to_string())
-}
 
 #[wasm_bindgen]
 pub fn write_onnx_linear(graph: &[u8], axes_json: &str) -> Result<Vec<u8>, JsValue> {

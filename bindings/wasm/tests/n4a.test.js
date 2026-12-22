@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 
 import { inspectN4aBytes, predictN4aNative, produceN4aNative, retrainN4aNative } from '../src/n4a.js';
+import { requireMethodsArtifact } from './methods-artifact.js';
 
 // Boundary checks run before any WASM module is loaded. Exchange behaviour is
 // qualified by tests/n4a-exchange-driver.mjs under the Rust exchange gate.
@@ -23,4 +25,29 @@ test('n4a actions refuse missing identifiers and recipes explicitly', async () =
   await assert.rejects(predictN4aNative(bytes, { sourceId: 'spectra' }), /entrypoint/);
   await assert.rejects(predictN4aNative(bytes, { entrypoint: 'predict' }), /sourceId/);
   await assert.rejects(predictN4aNative(bytes, null), /Options must be an object/);
+});
+
+test('train and retrain plans type whole doubles by their Methods declarations', async t => {
+  const artifact = requireMethodsArtifact(t);
+  if (!artifact) return;
+  const methods = await import(artifact.indexUrl.href), dagMl = await import('dag-ml-wasm');
+  dagMl.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
+  const X = Array.from({ length: 12 }, (_, row) => Array.from({ length: 5 }, (_, col) => Math.sin((row + 1) * (col + 1) * 0.3)));
+  const ids = X.map((_, row) => `s${row}`);
+  const record = new TextEncoder().encode(JSON.stringify({ schema: 'nirs4all.dataset.v1', schema_version: 1, origin_ids: ids, fold_ids: ids.map(() => null),
+    dataset: { schema: 'nirs4all.multimodal-dataset', schema_version: 1, name: 'typed', sample_ids: ids,
+      sources: [{ name: 'spectra', sample_ids: ids, representation_id: 'tabular_numeric', axes: ['sample', 'feature'],
+        feature_names: null, axis_units: {}, axis_coordinates: {}, array: { dtype: 'float64', shape: [12, 5], values: X } }],
+      y: { dtype: 'float64', shape: [12], values: X.map(row => row[0] - 2 * row[3]) }, groups: null,
+      partitions: { dtype: '<U5', shape: [12], values: ids.map(() => 'train') } } }));
+  // Ridge declares `alpha` as a double. JSON.stringify writes 4.0 as `4`.
+  const text = alpha => `{"steps":[{"method_id":"models.regularized.ridge","role":"regressor","params":{}}],"candidates":[{"alpha":0.25},{"alpha":${alpha}}]}`;
+  const options = { dagMl, methods, runId: 'run:typed', containerId: 'container:typed' };
+  const identity = archive => archive.view.training.outcome.training_request_fingerprint;
+  const produced = [];
+  for (const alpha of ['4', '4.0']) produced.push(await produceN4aNative(record, { ...options, sourceId: 'spectra', recipe: text(alpha) }));
+  assert.ok(identity(produced[0]));
+  assert.equal(identity(produced[0]), identity(produced[1]));
+  const retrained = await retrainN4aNative(produced[0].archiveBytes, record, options);
+  assert.equal(identity(retrained), identity(produced[1]));
 });

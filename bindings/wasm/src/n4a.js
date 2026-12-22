@@ -11,6 +11,7 @@
 // accepts an envelope, matrix, request or package.
 import { loadArchiveV2Native } from './archive-v2.js';
 import { loadDagMlWasm, loadMethodsWasm } from './index.js';
+import { owner } from './host-options.js';
 
 const requireValue = (ok, message) => { if (!ok) throw new TypeError(message); };
 
@@ -28,14 +29,6 @@ const objectOf = (value) => {
   requireValue(value !== null && typeof value === 'object' && !Array.isArray(value), 'Options must be an object.');
   return value;
 };
-// wasm-bindgen throws bare strings; surface the owner's refusal text as an Error.
-function owner(call) {
-  try {
-    return call();
-  } catch (error) {
-    throw typeof error === 'string' ? new Error(error) : error;
-  }
-}
 
 // The optional working-memory budget, as BigInt for Core's `Option<u64>`: a safe
 // integer, a BigInt or exact decimal text, never rounded. `undefined` declares
@@ -152,7 +145,7 @@ export async function produceN4aNative(record, options) {
   const runId = runIdOf(settings), budget = budgetOf(settings);
   return train(settings, (deps, manifests) => {
     admit(deps.native, budget, bytes.byteLength);
-    return new deps.native.N4aTrainPlan(bytes, sourceId, recipe, manifests, runId, budget);
+    return new deps.native.N4aTrainPlan(bytes, sourceId, recipe, manifests, JSON.stringify(deps.methods.manifest()), runId, budget);
   });
 }
 
@@ -171,7 +164,7 @@ export async function retrainN4aNative(archiveBytes, record, options = {}) {
   const facts = owner(() => new native.N4aRetrainFacts(archive, budget));
   return train(settings, (deps, manifests, held) => {
     admit(deps.native, budget, bytes.byteLength);
-    return held.plan(bytes, manifests, runId, budget);
+    return held.plan(bytes, manifests, JSON.stringify(deps.methods.manifest()), runId, budget);
   }, facts);
 }
 
