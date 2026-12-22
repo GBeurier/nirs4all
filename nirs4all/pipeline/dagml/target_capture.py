@@ -381,7 +381,7 @@ def with_measured_targets(spectro: Any, pipeline: Any = None) -> Any:
         values = raw
     else:
         return spectro
-    if np.array_equal(values.astype(numeric.dtype), numeric, equal_nan=True):
+    if np.array_equal(values, numeric, equal_nan=True):
         return spectro
     binned = any(_contains_target_binning(step["y_processing"]) for step in _executable_steps(pipeline or []) if "y_processing" in step)
     if not binned and (spectro._targets.task_type_forced or pipeline is not None and pipeline_task_type(pipeline, fallback) != "regression"):
