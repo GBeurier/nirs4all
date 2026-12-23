@@ -321,7 +321,7 @@ Solution:
 2. Or lower min_coverage_ratio
 ```
 
-**"sequential MetaModel requires a supported native OOF feature contract"**
+**"This MetaModel over earlier models does not run"**
 ```
 Solution: Place all preprocessing steps before the last base model, and use
 existing model names in source_models. The message lists these names
