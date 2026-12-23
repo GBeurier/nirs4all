@@ -1,4 +1,5 @@
 from collections import Counter
+from numbers import Integral
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np  # noqa: F401
@@ -224,6 +225,11 @@ class SampleAugmentationController(OperatorController):
 
         # Determine mode
         is_balanced = "balance" in config
+        selection, count = config.get("selection", "random"), config.get("count", 1)
+        if selection not in ("random", "all"):
+            raise ValueError(f"sample_augmentation: 'selection' must be 'random' or 'all', got {selection!r}")
+        if not is_balanced and (isinstance(count, bool) or not isinstance(count, Integral) or count < 0):
+            raise ValueError(f"sample_augmentation: 'count' must be a whole number of at least 0, got {count!r}")
 
         if is_balanced:
             return self._execute_balanced(config, transformers, variation_scopes, dataset, context, runtime_context, loaded_binaries)

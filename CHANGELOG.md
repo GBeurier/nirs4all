@@ -609,6 +609,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{"exclude": filter}`. A transform or a `tag` after the last model still has
   no effect, and now gives a warning.
 - `{"y_processing": [A, B]}` is accepted and applies `A`, then `B`.
+- `sample_augmentation` refuses a `count` that is not a whole number of at least
+  0, and a `selection` other than `"random"` or `"all"`. A negative count
+  gave no augmentation, and an unknown selection acted as `"all"`.
 
 ### Recipes that now run
 

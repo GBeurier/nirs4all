@@ -166,3 +166,14 @@ def test_a_list_of_target_transforms_is_the_steps_in_order(tmp_path: Path, data:
             predictions.append(_predictions(result))
     np.testing.assert_array_equal(predictions[0], predictions[1])
     assert np.abs(predictions[0] - predictions[2]).max() > 1e-2
+
+
+@pytest.mark.parametrize(("options", "message"), [
+    ({"selection": "every"}, "'selection' must be 'random' or 'all', got 'every'"),
+    ({"count": -1}, "'count' must be a whole number of at least 0, got -1"),
+    ({"count": 1.5}, "'count' must be a whole number of at least 0, got 1.5"),
+    ({"count": "2"}, "'count' must be a whole number of at least 0, got '2'"),
+])
+def test_unknown_augmentation_settings_are_refused(tmp_path: Path, data: Any, options: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        _run(tmp_path, data, [{"sample_augmentation": {"transformers": [roles.GaussianNoise()], **options}}, {"model": Ridge()}])
