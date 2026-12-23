@@ -78,7 +78,7 @@ def main() -> None:
         anchor = {
             "provenance": {
                 "kind": "owner-composition",
-                "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit per fold and one on all rows",
+                "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit per fold and one on the rows that a fold names",
                 "nirs4all_methods": version("nirs4all-methods"),
                 "scikit_learn": version("scikit-learn"),
             },
@@ -92,16 +92,13 @@ def main() -> None:
                     rmse([records[f"fold{k}"][ids[i]] - y[i] for i in held[k]]) for k in range(len(held))
                 ])),
             },
-            "replay": dict(zip(query["sample_ids"], map(float, fit_predict(range(ROWS), asked)), strict=True)),
+            "replay": dict(zip(query["sample_ids"], map(float, fit_predict([i for i in range(ROWS) if i not in OUTSIDE.get(name, [])], asked)), strict=True)),
         }
         anchor["provenance"]["scikit_learn_max_abs"] = worst
-        (root / f"anchors/repeated_cv.{name}.json").write_text(json.dumps(anchor, indent=1) + "\n")
         if name in OUTSIDE:
-            # The Python SDK refits on the rows that a fold names.
-            named = [i for i in range(ROWS) if i not in OUTSIDE[name]]
-            anchor["provenance"]["source"] = "tools/derive_repeated_cv.py: the same folds, the refit on the rows that a fold names"
-            anchor["replay"] = dict(zip(query["sample_ids"], map(float, fit_predict(named, asked)), strict=True))
-            (root / f"anchors/repeated_cv.{name}.named_rows.json").write_text(json.dumps(anchor, indent=1) + "\n")
+            # A wrong final model, stored to show that the scenario tells it apart.
+            anchor["other_replays"] = {"every_row": dict(zip(query["sample_ids"], map(float, fit_predict(range(ROWS), asked)), strict=True))}
+        (root / f"anchors/repeated_cv.{name}.json").write_text(json.dumps(anchor, indent=1) + "\n")
         print(name, anchor["rmse"], anchor["other_scores"], "sklearn", worst)
 
     # A fold that trains on one of its own validation rows.

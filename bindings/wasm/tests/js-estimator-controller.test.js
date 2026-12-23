@@ -224,3 +224,34 @@ test('shared NodeResult helper leaves the seed for native DAG-ML injection', () 
   assert.equal(result.lineage.seed, null);
   assert.deepEqual(result.predictions[0].sample_ids, ['s1']);
 });
+
+test('the final model learns the rows that the folds name, and a warning counts the others', async (t) => {
+  const { foldSet } = fixture();
+  const dropped = new Set(['s3', 's7']);
+  for (const fold of foldSet.folds) {
+    fold.train_sample_ids = fold.train_sample_ids.filter((id) => !dropped.has(id));
+    fold.validation_sample_ids = fold.validation_sample_ids.filter((id) => !dropped.has(id));
+  }
+  const named = foldSet.sample_ids.filter((id) => !dropped.has(id)).map((id) => ids.indexOf(id));
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const create of [createJsEstimatorController, createAsyncJsEstimatorController]) {
+    warn.mock.resetCalls();
+    const cohorts = [];
+    const controller = create({
+      dagMl, controllerId: 'controller:js.named', foldSet, dataset: { sampleIds: ids, X, y },
+      createEstimator: () => ({
+        fit(rows) { cohorts.push(rows.map((row) => row[0])); },
+        predict: (rows) => rows.map(() => 0),
+      }),
+    });
+    await controller.fitFull();
+    assert.deepEqual(cohorts, [named]);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(warn.mock.calls[0].arguments[0], /^2 of 12 training rows are in no fold/);
+  }
+  const complete = fixture().foldSet;
+  warn.mock.resetCalls();
+  createJsEstimatorController({ dagMl, controllerId: 'controller:js.named', foldSet: complete,
+    dataset: { sampleIds: ids, X, y }, createEstimator: () => ({}) });
+  assert.equal(warn.mock.callCount(), 0);
+});

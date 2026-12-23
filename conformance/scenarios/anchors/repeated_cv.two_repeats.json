@@ -1,7 +1,7 @@
 {
  "provenance": {
   "kind": "owner-composition",
-  "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit per fold and one on all rows",
+  "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit per fold and one on the rows that a fold names",
   "nirs4all_methods": "1.10.1",
   "scikit_learn": "1.9.1",
   "scikit_learn_max_abs": 6.217248937900877e-15

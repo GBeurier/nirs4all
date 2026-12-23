@@ -217,9 +217,10 @@ once or never:
 - a row without a visit has no out-of-fold value, and is not in the score;
 - the score is computed on these means, so each row counts once. It differs from the
   mean of the fold scores and from the score of all visits together;
-- a row that no fold names is in the refit of Node and out of the refit of Python, which gives
-  a warning. Both rules are valid, so `repeated_cv.row_outside_folds` declares the difference.
-  The native route refuses such a fold set (`native.structural.fold_gap_refused`);
+- a row that no fold names is out of the final model too, and a warning gives the number of
+  such rows (`repeated_cv.row_outside_folds`). The user chose the split, so no SDK adds the
+  rows back. The `native` route holds one fold label per row. A missing label there is not
+  a choice, and is refused (`native.structural.fold_gap_refused`);
 - a fold that trains on one of its validation rows is refused.
 
 Python runs these cases. Node runs the folds and the refit but returns no average. R

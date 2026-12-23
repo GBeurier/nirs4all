@@ -1,7 +1,7 @@
 {
  "provenance": {
   "kind": "owner-composition",
-  "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit per fold and one on all rows",
+  "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit per fold and one on the rows that a fold names",
   "nirs4all_methods": "1.10.1",
   "scikit_learn": "1.9.1",
   "scikit_learn_max_abs": 6.217248937900877e-15
@@ -51,8 +51,15 @@
   "mean_of_folds": 3.084755111283248
  },
  "replay": {
-  "s07": -9.944183985166195,
-  "unseen": 3.2527161495890704,
-  "s13": 0.3581128685964363
+  "s07": -10.31718069712978,
+  "unseen": 3.618181249016704,
+  "s13": 0.9547365241953559
+ },
+ "other_replays": {
+  "every_row": {
+   "s07": -9.944183985166195,
+   "unseen": 3.2527161495890704,
+   "s13": 0.3581128685964363
+  }
  }
 }

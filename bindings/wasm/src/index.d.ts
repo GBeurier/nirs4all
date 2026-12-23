@@ -173,6 +173,7 @@ export interface JsEstimatorControllerOptions {
   createEstimator(context: { params: Record<string, unknown>; seed: number; exactSeed: string | null }): JsEstimator;
   restoreEstimator?: (model: unknown) => JsEstimator;
   dataset: JsEstimatorDataset & { y: Float64Array | number[] };
+  /** The final model learns the rows that a fold names. A warning counts the other rows. */
   foldSet: {
     sample_ids: string[];
     folds: { fold_id: string; train_sample_ids: string[]; validation_sample_ids: string[] }[];

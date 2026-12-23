@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
 id: repeated_cv.row_outside_folds
-title: "A training row that no fold names: in the refit of Node, out of the refit of Python"
+title: "The final model does not learn a training row that no fold names"
 families: [T05]
 origin:
   kind: new
@@ -29,8 +29,3 @@ hosts:
     pending:
       failing: [average., score.]
       gap: "The JavaScript controller route returns the predictions of each fold; no public function averages them over the visits"
-  # The two rules are valid, and the published one stays. The common rule is a question for the maintainer.
-  python:
-    difference:
-      anchor: anchors/repeated_cv.row_outside_folds.named_rows.json
-      reason: "The final model learns only from the rows that a fold names, as in nirs4all 1.10.0, and a warning gives the number of the other rows"

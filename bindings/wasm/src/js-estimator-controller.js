@@ -211,10 +211,18 @@ function controllerSetup({
       throw new TypeError('DAG-ML fold train and validation cohorts overlap.');
     }
   }
+  // The split decides the rows: the final model learns no row that every fold leaves out.
+  const named = new Set([...folds.values()].flatMap((fold) => [...fold.train_sample_ids, ...fold.validation_sample_ids]));
+  const refitIds = foldSet.sample_ids.filter((id) => named.has(id));
+  const leftOut = foldSet.sample_ids.length - refitIds.length;
+  if (leftOut > 0) {
+    console.warn(`${leftOut} of ${foldSet.sample_ids.length} training rows are in no fold, so the final model does not ` +
+      'learn from them either. To keep them, use folds that name every training row.');
+  }
   const manifest = createDagMlModelManifest({
     dagMl, controllerId, controllerVersion, operatorSelectors,
   });
-  return { training, folds, manifest };
+  return { training, folds, manifest, refitIds };
 }
 
 /**
@@ -233,7 +241,7 @@ export function createJsEstimatorController({
   operatorSelectors = [],
   paramsForTask = (params) => params,
 }) {
-  const { training, folds, manifest } = controllerSetup({
+  const { training, folds, manifest, refitIds } = controllerSetup({
     dagMl, controllerId, controllerVersion, createEstimator,
     dataset, foldSet, operatorSelectors, paramsForTask,
   });
@@ -275,7 +283,7 @@ export function createJsEstimatorController({
       }));
     }
     if (task.phase === 'REFIT') {
-      fitOn(foldSet.sample_ids ?? training.sampleIds, params, exactSeed, variantId);
+      fitOn(refitIds, params, exactSeed, variantId);
       selectedVariant = variantId;
       return JSON.stringify(createDagMlNodeResult(task));
     }
@@ -301,7 +309,7 @@ export function createJsEstimatorController({
       predictionData = next;
     },
     fitFull(params = {}, seed = '0') {
-      const estimator = fitOn(foldSet.sample_ids, paramsForTask(params), seed);
+      const estimator = fitOn(refitIds, paramsForTask(params), seed);
       selectedVariant = 'base';
       return estimator;
     },
@@ -381,7 +389,7 @@ export function createAsyncJsEstimatorController({
   operatorSelectors = [],
   paramsForTask = (params) => params,
 }) {
-  const { training, folds, manifest } = controllerSetup({
+  const { training, folds, manifest, refitIds } = controllerSetup({
     dagMl, controllerId, controllerVersion, createEstimator,
     dataset, foldSet, operatorSelectors, paramsForTask,
   });
@@ -432,7 +440,7 @@ export function createAsyncJsEstimatorController({
         }));
       }
       if (task.phase === 'REFIT') {
-        await fitOn(foldSet.sample_ids, params, exactSeed, variantId);
+        await fitOn(refitIds, params, exactSeed, variantId);
         selectedVariant = variantId;
         return JSON.stringify(createDagMlNodeResult(task));
       }
@@ -454,7 +462,7 @@ export function createAsyncJsEstimatorController({
       predictionData = next;
     },
     async fitFull(params = {}, seed = '0') {
-      const estimator = await fitOn(foldSet.sample_ids, paramsForTask(params), seed);
+      const estimator = await fitOn(refitIds, paramsForTask(params), seed);
       selectedVariant = 'base';
       return estimator;
     },

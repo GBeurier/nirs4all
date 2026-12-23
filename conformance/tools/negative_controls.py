@@ -500,10 +500,6 @@ def c_other_replay(name):
     return apply
 
 
-def c_refit_on_all_rows(o):
-    o["replay"]["values"] = list(stored(o)["replay"].values())
-
-
 def c_refit_value_single(o):
     o["replay"]["values"][0] += 1e-4
 
@@ -633,7 +629,7 @@ CONTROLS = [
     ("repeated_cv.unequal_visits", "Refit prediction + 1e-9", c_refit_value, ["replay.refit_on_every_row"]),
     ("repeated_cv.overlap", "Fold that trains on a validation row accepted", c_empty_run, ["refusal.message"]),
     ("repeated_cv.two_repeats@node", "Node average appears without updating the scenario", c_average_appears, ["host.pending"]),
-    ("repeated_cv.row_outside_folds", "Python refit on the row that no fold names", c_refit_on_all_rows, ["replay.refit_on_every_row"]),
+    ("repeated_cv.row_outside_folds", "Refit on the row that no fold names", c_other_replay("every_row"), ["replay.refit_on_every_row"]),
     ("host.residual.oof", "Learner fitted on residuals of fitted rows", c_other_score("residuals_of_the_fitted_rows"), ["score.rmse_of_averages"]),
     ("host.residual.oof@r", "Host gap closed without updating the scenario", c_empty_run, ["host.pending"]),
     ("host.transfer.frozen", "Scaler fitted again on the new data", c_other_replay("scaler_fitted_again"), ["replay.refit_on_every_row"]),
