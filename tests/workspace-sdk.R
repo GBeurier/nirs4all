@@ -56,18 +56,22 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
     append(record_id, "test.other.v1")
     append("third", profile)
 
+    # Each answer also holds the exact owner text of its own call (nirs4all_native_json()).
+    values <- function(answer) { attr(answer, "native_json") <- NULL; answer }
     workspace <- nirs4all_open_workspace(root)
     record <- nirs4all_workspace_record(workspace, profile, record_id)
     page <- nirs4all_workspace_records(workspace, profile)
+    stopifnot(identical(jsonlite::fromJSON(nirs4all_native_json(record))$result$payload_json, payload),
+              length(jsonlite::fromJSON(nirs4all_native_json(page), simplifyVector = FALSE)$result) == 3L)
     stopifnot(identical(record$record_id, record_id), identical(record$payload_json, payload),
               identical(record$fingerprint, "test-fingerprint"),
               identical(vapply(page, `[[`, character(1), "record_id"), c("third", "second", record_id)),
-              identical(page[[3L]], record),
-              identical(nirs4all_workspace_records(workspace, profile, offset = 1L, limit = 1L), page[2L]),
-              identical(nirs4all_workspace_records(workspace, profile, offset = 1L), page[2:3]),
-              identical(nirs4all_workspace_records(workspace, profile, limit = 0L), list()),
-              identical(nirs4all_workspace_records(workspace, profile, offset = 10L), list()),
-              identical(nirs4all_workspace_records(workspace, "test.absent.v1"), list()),
+              identical(page[[3L]], values(record)),
+              identical(values(nirs4all_workspace_records(workspace, profile, offset = 1L, limit = 1L)), page[2L]),
+              identical(values(nirs4all_workspace_records(workspace, profile, offset = 1L)), page[2:3]),
+              identical(values(nirs4all_workspace_records(workspace, profile, limit = 0L)), list()),
+              identical(values(nirs4all_workspace_records(workspace, profile, offset = 10L)), list()),
+              identical(values(nirs4all_workspace_records(workspace, "test.absent.v1")), list()),
               identical(nirs4all_workspace_record(workspace, "test.other.v1", record_id)$payload_json, "{}"),
               is.null(nirs4all_workspace_record(workspace, profile, "missing")))
     if (length(references)) {
