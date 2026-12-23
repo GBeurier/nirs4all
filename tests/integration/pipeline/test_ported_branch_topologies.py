@@ -16,11 +16,12 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
+from sklearn.pipeline import Pipeline, make_pipeline, make_union
 from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
+from nirs4all.data.predictions import Predictions
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.dagml.rt import RtError
 
@@ -285,3 +286,47 @@ def test_every_final_model_of_a_named_stack_replays_from_its_archive(cohort: Any
         spectra, expected = x[row["sample_indices"]], np.ravel(row["y_pred"])
         for batch in (slice(None), slice(0, 1), slice(1, None), slice(None, None, -1)):
             np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, spectra[batch]).y_pred), expected[batch], rtol=1e-6)
+
+
+# id: (steps, base models, whether the last model also reads the scaled spectra). Two models of "homonyms" share a name.
+_LAST = {"model": Ridge(alpha=0.1), "name": "Last"}
+STACKS: dict[str, tuple[list[Any], list[Any], bool]] = {
+    "original-features": ([StandardScaler(), {"branch": {"z": [MinMaxScaler(), {"model": Ridge(alpha=0.5)}], "a": [{"model": Ridge(alpha=20.0)}]}},
+                           {"merge": {"predictions": [0, 1], "include_original": True}}, _LAST],
+                          [make_pipeline(StandardScaler(), MinMaxScaler(), Ridge(alpha=0.5)), make_pipeline(StandardScaler(), Ridge(alpha=20.0))], True),
+    "homonyms": ([StandardScaler(), {"branch": {
+        "z": [{"concat_transform": [PCA(2), PCA(1)]}, {"model": Ridge(alpha=0.5), "name": "Base"}],
+        "a": [{"model": Ridge(alpha=2.0), "name": "Same"}, {"model": Ridge(alpha=200.0), "name": "Same"}]}}, {"merge": "predictions"}, _LAST],
+        [make_pipeline(StandardScaler(), make_union(PCA(2), PCA(1)), Ridge(alpha=0.5)), *(make_pipeline(StandardScaler(), Ridge(alpha=a)) for a in (2.0, 200.0))], False),
+    "scaled-target": ([{"y_processing": StandardScaler()}, {"branch": [[{"model": Ridge(alpha=0.5)}], [{"model": Ridge(alpha=20.0)}]]}, {"merge": "predictions"}, _LAST],
+                      [Ridge(alpha=0.5), Ridge(alpha=20.0)], False),
+    "sequential": ([MinMaxScaler(), {"model": PLSRegression(3), "name": "Base"}, {"model": MetaModel(Ridge(alpha=0.1)), "name": "Last"}],
+                   [make_pipeline(MinMaxScaler(), PLSRegression(3))], False),
+}
+
+
+@pytest.mark.parametrize("name", STACKS)
+def test_a_stack_read_back_from_its_workspace_equals_scikit_learn(name: str, cohort: Any, tmp_path: Path, monkeypatch: Any) -> None:
+    """The final stack learns from out-of-fold columns; after the run is closed, its stored copy predicts new rows without a fit."""
+    x, y, _ = cohort
+    steps, bases, original = STACKS[name]
+    splitter, project = KFold(3, shuffle=True, random_state=42), tmp_path / "workspace"
+    shifted = x.copy()
+    shifted[TRAIN:] += 5  # A step fitted on the test rows would change every prediction.
+    nirs4all.run([splitter, *steps], (shifted, y, {"train": TRAIN}), workspace_path=project, save_charts=False, verbose=0).close()
+
+    fit, query = np.arange(TRAIN), np.arange(TRAIN, len(x))
+    columns = np.column_stack([cross_val_predict(base, shifted[fit], y[fit], cv=splitter) for base in bases])
+    future = np.column_stack([base.fit(shifted[fit], y[fit]).predict(shifted[query]) for base in bases])
+    if original:
+        scaler = StandardScaler().fit(shifted[fit])
+        columns, future = np.hstack([scaler.transform(shifted[fit]), columns]), np.hstack([scaler.transform(shifted[query]), future])
+    expected = Ridge(alpha=0.1).fit(columns, y[fit]).predict(future)  # Always in the units of the target.
+
+    (row,) = [row for row in Predictions.from_workspace(project).filter_predictions(partition="test", fold_id="final", load_arrays=True) if row["model_name"] == "Last"]
+    np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[np.asarray(row["sample_indices"]) - TRAIN], rtol=2e-5, atol=2e-5)
+    for model in (Ridge, PLSRegression, PCA, StandardScaler, MinMaxScaler):
+        monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
+    for batch in (slice(None, None, -1), slice(0, 1)):
+        replay = nirs4all.predict(data=shifted[query][batch], chain_id=row["chain_id"], workspace_path=project, trust_host_state=True, verbose=0)
+        np.testing.assert_allclose(np.ravel(replay.y_pred), expected[batch], rtol=2e-5, atol=2e-5)

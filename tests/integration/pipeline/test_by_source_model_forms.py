@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
+from sklearn.decomposition import PCA
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import Normalizer, StandardScaler
 
@@ -144,3 +147,68 @@ def test_ranked_refits_follow_the_own_order_of_every_source(in_process, blocks, 
         np.testing.assert_allclose(values, np.ravel(row["y_pred"]), rtol=2e-6, atol=2e-6)
     for own in outputs.values():
         assert sum(np.allclose(values, np.ravel(own), rtol=2e-6, atol=2e-6) for values in replayed) == 1
+
+
+def _shifted(blocks: tuple[list[np.ndarray], np.ndarray]) -> tuple[list[np.ndarray], np.ndarray]:
+    """Move the test rows away: a step fitted on them would change every prediction."""
+    sources = [block.copy() for block in blocks[0]]
+    for block in sources:
+        block[TRAIN:] += 50
+    return sources, blocks[1]
+
+
+def _forbid_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    for model in (Ridge, PCA, StandardScaler):
+        monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
+
+
+def test_a_stack_of_sources_with_their_own_steps_replays_like_scikit_learn(blocks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each source keeps its own steps and columns, in the run, in its archive and in the reopened workspace."""
+    sources, y = _shifted(blocks)
+    cv, project = KFold(3, shuffle=True, random_state=42), tmp_path / "workspace"
+    steps = {"source_0": [StandardScaler(), {"model": Ridge(alpha=0.5), "name": "A"}], "source_1": [PCA(3), {"model": Ridge(alpha=0.8), "name": "B"}]}
+    with nirs4all.run([StandardScaler(), cv, _by_source(steps), {"merge": "predictions"}, {"model": Ridge(alpha=0.1), "name": "Last"}], _dataset(sources, y),
+                      workspace_path=project, save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "stack.n4a")
+
+    models = [make_pipeline(StandardScaler(), StandardScaler(), Ridge(alpha=0.5)), make_pipeline(StandardScaler(), PCA(3), Ridge(alpha=0.8))]
+    columns = np.column_stack([cross_val_predict(model, block[:TRAIN], y[:TRAIN], cv=cv) for model, block in zip(models, sources, strict=True)])
+    future = np.column_stack([model.fit(block[:TRAIN], y[:TRAIN]).predict(block[TRAIN:]) for model, block in zip(models, sources, strict=True)])
+    expected = {"A": future[:, 0], "B": future[:, 1], "Last": Ridge(alpha=0.1).fit(columns, y[:TRAIN]).predict(future)}
+
+    rows = {row["model_name"]: row for row in Predictions.from_workspace(project).filter_predictions(partition="test", fold_id="final", load_arrays=True)}
+    assert {name: (row["branch_name"], row["n_features"]) for name, row in rows.items()} == {"A": ("source_0", 14), "B": ("source_1", 3), "Last": ("", 2)}
+    for name, row in rows.items():
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[name][np.asarray(row["sample_indices"]) - TRAIN], rtol=2e-5, atol=2e-5)
+    _forbid_fits(monkeypatch)
+    spectra = np.hstack(sources)[TRAIN:][::-1]
+    reopened = nirs4all.predict(data=spectra, chain_id=rows["Last"]["chain_id"], workspace_path=project, trust_host_state=True, verbose=0)
+    for replay in (reopened, nirs4all.predict(archive, spectra, verbose=0)):
+        np.testing.assert_allclose(np.ravel(replay.y_pred), expected["Last"][::-1], rtol=2e-5, atol=2e-5)
+
+
+def test_the_folds_of_every_source_come_back_from_the_workspace(blocks, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each fold model of a source fits its scaler on its own rows; the average and the final model belong to that source only."""
+    sources, y = _shifted(blocks)
+    cv, project = KFold(2), tmp_path / "workspace"
+    with nirs4all.run([cv, _by_source([StandardScaler(), {"model": Ridge(alpha=0.5)}]), {"merge": "auto"}], _dataset(sources, y),
+                      workspace_path=project, save_charts=False, verbose=0) as result:
+        finals = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=False)
+        archives = {row["branch_name"]: result.export(tmp_path / f"{row['branch_name']}.n4a", source=row) for row in finals}
+    stored = Predictions.from_workspace(project)
+    models = {}
+    for name, block in zip(("source_0", "source_1"), sources, strict=True):
+        folds = {str(fold): make_pipeline(StandardScaler(), Ridge(alpha=0.5)).fit(block[fit], y[fit]) for fold, (fit, _) in enumerate(cv.split(block[:TRAIN]))}
+        models[name] = make_pipeline(StandardScaler(), Ridge(alpha=0.5)).fit(block[:TRAIN], y[:TRAIN])
+        for fold, (_, held_out) in enumerate(cv.split(block[:TRAIN])):
+            (row,) = stored.filter_predictions(partition="val", fold_id=str(fold), branch_name=name, load_arrays=True)
+            np.testing.assert_array_equal(np.sort(row["sample_indices"]), held_out)
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), folds[str(fold)].predict(block[row["sample_indices"]]), rtol=2e-5, atol=2e-5)
+        points = {fold: model.predict(block) for fold, model in folds.items()}
+        for fold, values in {**points, "avg": np.mean(list(points.values()), axis=0), "final": models[name].predict(block)}.items():
+            (row,) = stored.filter_predictions(partition="test", fold_id=fold, branch_name=name, load_arrays=True)
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), values[row["sample_indices"]], rtol=2e-5, atol=2e-5)
+    expected = {name: model.predict(block[TRAIN:]) for (name, model), block in zip(models.items(), sources, strict=True)}
+    _forbid_fits(monkeypatch)
+    for (name, archive), block in zip(sorted(archives.items()), sources, strict=True):
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, block[TRAIN:], verbose=0).y_pred), expected[name], rtol=2e-5, atol=2e-5)

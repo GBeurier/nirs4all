@@ -96,6 +96,38 @@ def test_a_late_failure_keeps_only_the_completed_model(failing: Any, tmp_path: P
     np.testing.assert_allclose(np.ravel(replay.y_pred), make_pipeline(StandardScaler(), Ridge()).fit(x, y).predict(x), rtol=1e-5, atol=1e-5)
 
 
+@pytest.mark.parametrize("options", [{"refit": False}, {}], ids=["folds-only", "no-splitter"])
+def test_the_results_before_a_late_failure_come_back_exact(options: dict[str, bool], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model that finished keeps its predictions, its scores and, when it was refitted, a file that predicts."""
+    x = np.random.default_rng(832).normal(size=(25, 4)).astype(np.float32)
+    y = 2 * x[:, 0] - x[:, 1]
+    model, folds = make_pipeline(StandardScaler(), Ridge()), list(KFold(2).split(x))
+    splitter = [KFold(2)] if options else []
+    with pytest.raises(dag_ml.DagMlRuntimeError, match="n_components"):
+        nirs4all.run([StandardScaler(), *splitter, Ridge(), PLSRegression(n_components=99)], (x, y), workspace_path=tmp_path / "workspace",
+                     save_charts=False, verbose=0, **options)
+    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
+        assert store.list_runs()["status"].to_list() == ["incomplete"]
+        chain, = store.query_chain_summaries().to_dicts()
+        rows = {(row["partition"], row["fold_id"]): row for row in store.iter_prediction_records()}
+        assert {row["chain_id"] for row in rows.values()} == {chain["chain_id"]}
+        if splitter:
+            expected = {str(fold): model.fit(x[fit], y[fit]).predict(x) for fold, (fit, _) in enumerate(folds)}
+            assert {fold for part, fold in rows if part == "val"} == {"0", "1", "avg", "w_avg"} and ("train", "final") not in rows
+            for fold, (_, held_out) in enumerate(folds):
+                row = rows["val", str(fold)]
+                assert sorted(row["sample_indices"]) == list(held_out)
+                np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[str(fold)][row["sample_indices"]], rtol=1e-5, atol=1e-5)
+                error = np.sqrt(np.mean((expected[str(fold)][held_out] - y[held_out]) ** 2))
+                assert row["val_score"] == pytest.approx(error, abs=1e-5)
+            return
+        expected_final = model.fit(x, y).predict(x)
+        assert set(rows) == {("train", "final")}
+        archive = store.export_chain(chain["chain_id"], tmp_path / "ridge.n4a")
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), expected_final, rtol=1e-5, atol=1e-5)
+
+
 def test_a_run_with_a_failed_model_is_not_listed_as_completed(tmp_path: Path) -> None:
     _, _, runs, _ = _fail_after_a_completed_model(PLSRegression(n_components=99), tmp_path)
     assert [run["status"] for run in runs] == ["incomplete"]

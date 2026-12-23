@@ -10,8 +10,10 @@ import pytest
 from sklearn.ensemble import StackingClassifier
 from sklearn.linear_model import LogisticRegression, RidgeClassifier
 from sklearn.metrics import balanced_accuracy_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.naive_bayes import GaussianNB
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
@@ -115,3 +117,27 @@ def test_weighted_fold_models_do_not_depend_on_the_class_names(names: list[int],
         codes = np.argsort(order)[np.ravel(final["y_pred"]).astype(int)]
         predictions.append(dict(zip(final["sample_indices"], codes, strict=True)))
     assert predictions[0] == predictions[1]
+
+
+def test_branch_probabilities_and_labels_come_back_from_the_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Classifiers in branches, read as probabilities: the stored rows and the stored model give the classes of scikit-learn."""
+    x, y, dataset = _cohort(["b", "c", "a"])
+    project = tmp_path / "workspace"
+    branches = [[{"model": model}] for model in _bases()]
+    merge = {"predictions": [{"branch": 0, "proba": True}, {"branch": 1, "proba": True}]}
+    nirs4all.run([StandardScaler(), _splitter(), {"branch": branches}, {"merge": merge}, {"model": _last(), "name": "Last"}], dataset,
+                 workspace_path=project, save_charts=False, verbose=0).close()
+    fit, bases = slice(0, TRAIN), [make_pipeline(StandardScaler(), model) for model in _bases()]
+    columns = np.hstack([cross_val_predict(base, x[fit], y[fit], cv=_splitter(), method="predict_proba") for base in bases])
+    reference = _last().fit(columns, y[fit])
+    probabilities = reference.predict_proba(np.hstack([base.fit(x[fit], y[fit]).predict_proba(x) for base in bases]))
+    labels = reference.classes_[probabilities.argmax(axis=1)]
+
+    (row,) = [row for row in Predictions.from_workspace(project).filter_predictions(partition="test", fold_id="final", load_arrays=True) if row["model_name"] == "Last"]
+    ids = np.asarray(row["sample_indices"])
+    np.testing.assert_array_equal(Predictions.classification_labels(row), labels[ids])
+    np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(len(ids), -1), probabilities[ids], rtol=0, atol=1e-5)
+    for model in (GaussianNB, LogisticRegression, StandardScaler):
+        monkeypatch.setattr(model, "fit", lambda *args, **kwargs: pytest.fail("a replay must not fit"))
+    replay = nirs4all.predict(data=x[TRAIN:][::-1], chain_id=row["chain_id"], workspace_path=project, trust_host_state=True, verbose=0)
+    np.testing.assert_array_equal(np.ravel(replay.y_pred), labels[TRAIN:][::-1])
