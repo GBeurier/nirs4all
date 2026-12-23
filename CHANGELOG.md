@@ -752,7 +752,15 @@ SDK 1.10.0 refused these recipes before the first fit.
   numbers.
 - `patience` for a PyTorch or JAX model now gives a warning. It never had an
   effect: no training row is held out to monitor, so every declared epoch runs.
-  Results stay the same.
+  The warning gives their number. Results stay the same.
+- A PyTorch network that was trained before the run now gives a warning. Every
+  fold starts from its weights, as in SDK 1.10.0, so the score is too good if it
+  saw rows of the dataset: in one example an RMSE of 0.19 where a new network
+  had 1.42. Give a new network or its factory. The page *Deep Learning* says
+  which networks the run can recognize.
+- The rows of a classifier store the class probabilities in `y_proba`, for each
+  fold and for the final model. In SDK 1.10.0 this array was empty for a
+  classifier without other steps. The scores are the same.
 
 ### Workspaces
 
@@ -809,8 +817,17 @@ SDK 1.10.0 refused these recipes before the first fit.
 - A run without folds has no `avg_val_score` in
   `query_aggregated_predictions(score_scope="final")` or `"all"`. SDK 1.10.0
   gave the test score there: in one example 0.718, the RMSE of the test rows.
-- `nirs4all workspace query-best` ranks on validation scores. It still ranks on
-  a test or training score when you ask for it.
+- `nirs4all workspace query-best` ranks on validation scores and prints one line
+  for each chain. SDK 1.10.0 printed one line for each stored prediction, ranked
+  on the test score. It still does so for a test or training score when you ask
+  for it.
+- `result.export("model.n4a", chain_id=...)` for a configuration that lost the
+  search raises a `ValueError`, because only the winner keeps its model. SDK
+  1.10.0 raised a `NotImplementedError`.
+- A prediction saved with `save_workspace_predict_result` is listed by
+  `Predictions.from_workspace` and `WorkspaceStore.query_predictions`, as in SDK
+  1.10.0. Its row has `refit_context="standalone_prediction"` and no run, chain
+  or score, so no ranking returns it. SDK 1.10.0 made a run and a chain for it.
 - A list with several datasets gives a warning, because their raw errors are
   not comparable. Filter the query to one dataset before you choose a model.
 - `Predictions.merge_stores` copies each run with its name, scores and final
