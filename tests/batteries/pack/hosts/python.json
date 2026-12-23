@@ -21,12 +21,6 @@
       "kind": "defect",
       "reason": "The dag-ml engine selects by a score and a survival risk has none. A Core recipe works: `nirs4all.run(recipe, record, engine='native', prediction_names=['risk'])` returns the risk per fold and the fitted model."
     },
-    "models.multiblock.on_pls#multi_source.transform@sources": {
-      "stage": "pipeline",
-      "message": "output representation `feature_block_set` is not accepted by controller `controller:n4m.transformer`",
-      "kind": "defect",
-      "reason": "The SDK sends the joined table with a declaration of separate source blocks, which the transformer does not accept. One table with declared `blocks` works."
-    },
     "models.ensembles.componentwise_boosting#regressor.multitarget": {
       "stage": "pipeline",
       "message": "libn4m ShapeMismatch (3)",

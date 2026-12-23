@@ -276,7 +276,9 @@ def run_cv_refit_lane(
     # Route those declarations through the same source-local DAG tasks as
     # multi-source prefixes. Each task gives Core the raw columns and axis.
     local_axis_search = local_search and any(_needs_wavelength_injection(role) for role in roles)
-    if ((multi_source or local_axis_search) and any(role is not None for role in roles)
+    # A leading block transformer reads all sources together: the native lane gives it their widths.
+    joins_sources = isinstance(roles[0], NativeTransformer) and roles[0].input_requirements()["blocks"] != "none"
+    if ((multi_source or local_axis_search) and not joins_sources and any(role is not None for role in roles)
             and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) or requires_blocks(role) for role in roles)):
         if any(declarations):
             raise ValueError("Source-local axes come from the individual source headers")
@@ -351,7 +353,14 @@ def _run_native_methods(
         "target_content_fingerprint": _array_content_fingerprint("y", y),
     }
     operands, bindings = dataset_operands(spectro, identity, sample_ids, x.shape[1], steps, declarations)
-    native_dsl, graph, heads = _native_dsl(dsl, steps, envelope, hosts, bindings)
+    joined = envelope["plan"]["output_representation"] == "feature_block_set" and "blocks" in bindings[0]
+    if joined:
+        native_envelope["plan"] = {**envelope["plan"], "output_representation": "tabular_numeric"}
+    native_dsl, graph, heads = _native_dsl(dsl, steps, native_envelope, hosts, bindings)
+    if joined:
+        for binding in native_dsl["data_bindings"]:
+            binding["source_ids"] = []
+            binding["metadata"] = {}
     if training_sample_ids is not None:
         native_dsl.pop("split_invocation", None)
     test_ids = resolver.partition_wire_ids("test")
