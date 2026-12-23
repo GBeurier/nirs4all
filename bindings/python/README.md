@@ -137,6 +137,13 @@ Savitzky-Golay defaults to `mode="interp"` for full Python nirs4all parity and
 preserves explicit methods-backed modes (`mirror`, `constant`, `nearest`,
 `wrap`, `interp`) plus `cval`.
 
+`random_state` sets the `seed` of the models `n4m.BaggingPLS` and
+`n4m.RandomSubspacePLS` when they declare none; without both, the seed is 0. The
+seed used is in the parameters of the result. `random_state` has no effect on the
+other steps: a train augmentation always declares its own `seed`, and an
+`n4m.Selector` that draws random numbers, such as `selection.cars`, reads only
+the seed in its `method_params` (without it, the fixed default of the method).
+
 The aggregate does not implement numerical kernels. Install the optional
 methods extra, or make `n4m` and `pls4all` importable, before calling it:
 

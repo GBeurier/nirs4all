@@ -432,6 +432,13 @@ fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAd
         .or_else(|| root.get("steps"))
         .and_then(Value::as_array)
         .ok_or_else(|| refuse("$.pipeline", "step array required"))?;
+    let root_seed = root
+        .get("random_state")
+        .map(|v| {
+            v.as_u64()
+                .ok_or_else(|| refuse("$.random_state", "nonnegative integer required"))
+        })
+        .transpose()?;
     let mut splitter = None;
     let mut recipe = Vec::new();
     let mut preprocessing = Vec::new();
@@ -852,6 +859,13 @@ fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAd
         }
         if terminal {
             model_seen = true;
+            // The two models that draw random numbers; a seed of their own wins.
+            if matches!(
+                id.as_str(),
+                "models.ensembles.bagging_pls" | "models.ensembles.random_subspace_pls"
+            ) {
+                defaults(&mut params, json!({"seed": root_seed.unwrap_or(0)}));
+            }
             if id != "models.regularized.ridge" {
                 defaults(&mut params, json!({"n_components":2}));
                 let base = integer(
@@ -910,13 +924,6 @@ fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAd
     if !model_seen {
         return Err(refuse("$.pipeline", "one terminal regressor required"));
     }
-    let root_seed = root
-        .get("random_state")
-        .map(|v| {
-            v.as_u64()
-                .ok_or_else(|| refuse("$.random_state", "nonnegative integer required"))
-        })
-        .transpose()?;
     let scope = if splitter.is_some() {
         "selection_validation"
     } else {
@@ -1034,6 +1041,32 @@ mod portable_tests {
         assert!(!admitted.candidates[0].contains_key("solver"));
         definition["pipeline"][0]["model"]["params"]["solver"] = json!("nipals");
         assert!(admit_portable_linear(&definition).is_err());
+    }
+    #[test]
+    fn random_state_seeds_the_models_that_draw_unless_they_have_a_seed() {
+        for class in ["n4m.BaggingPLS", "n4m.RandomSubspacePLS"] {
+            for (random_state, seed, expected) in [
+                (None, None, 0),
+                (Some(7), None, 7),
+                (Some(7), Some(5), 5),
+                (None, Some(5), 5),
+            ] {
+                let mut definition = json!({"pipeline":[{"model":{"class":class,"params":{}},
+                    "_range_":[1,2,1],"param":"n_components"}]});
+                if let Some(value) = random_state {
+                    definition["random_state"] = json!(value);
+                }
+                if let Some(value) = seed {
+                    definition["pipeline"][0]["model"]["params"]["seed"] = json!(value);
+                }
+                let admitted = admit_portable_linear(&definition).unwrap();
+                assert_eq!(admitted.recipe[0]["params"]["seed"], expected);
+                assert!(admitted.candidates.iter().all(|c| c["seed"] == expected));
+            }
+        }
+        let pls = json!({"random_state":7,"pipeline":[{"model":{"class":"n4m.PLS"}}]});
+        let admitted = admit_portable_linear(&pls).unwrap();
+        assert!(!admitted.candidates[0].contains_key("seed"));
     }
     #[test]
     fn sparse_pls_da_derives_classification_and_keeps_linear_admission_unchanged() {
