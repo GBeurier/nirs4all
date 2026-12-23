@@ -13,6 +13,8 @@ import warnings
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
+
 from .errors import DagMlUnsupported
 
 if TYPE_CHECKING:
@@ -395,9 +397,13 @@ def _split_pipeline(pipeline: list[Any]) -> tuple[list[Any], Any]:
 
 
 def _one_transform_per_target_step(node: Any) -> Any:
-    """Write ``{"y_processing": [A, B]}`` as two steps, in every step list of a recipe."""
+    """Write ``{"y_processing": [A, B]}`` as two steps, in every step list of a recipe. They stay one choice of a generator."""
     if isinstance(node, dict):
-        return {key: _one_transform_per_target_step(value) for key, value in node.items()}
+        return {
+            key: [steps[0] if len(steps) == 1 else steps for steps in (_one_transform_per_target_step([item]) for item in value)]
+            if key in GENERATION_KEYWORDS and isinstance(value, list) else _one_transform_per_target_step(value)
+            for key, value in node.items()
+        }
     if not isinstance(node, list):
         return node
     steps = []

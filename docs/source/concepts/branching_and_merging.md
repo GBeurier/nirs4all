@@ -85,8 +85,9 @@ PLSRegression(10),
 ```
 
 Each scaler learns from the training rows of its group. If a fold has no
-training row in a group and rows to predict go to it, the run stops and gives
-the counts. The filter must not need the target, because new samples have none.
+training row in a group, the scaler of that group learns from all training rows
+and a warning says so: its predictions are extrapolations. The filter must not
+need the target, because new samples have none.
 
 `run` refuses a model inside a `by_tag` or `by_filter` branch, and
 `by_metadata` without `steps`. To remove flagged samples from training, use

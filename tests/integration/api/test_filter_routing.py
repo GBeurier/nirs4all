@@ -1,5 +1,6 @@
 """Fold-local filter and tag routing, including target-free archive replay."""
 
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -131,8 +132,8 @@ class _Below(SampleFilter):
         return np.asarray(X[:, 0] < self.limit)
 
 
-def test_a_branch_without_training_rows_refuses_the_rows_that_go_to_it(tmp_path: Path) -> None:
-    """The only flagged training row is a validation row of one fold: no model of that fold knows its branch."""
+def test_a_branch_without_training_rows_learns_from_all_of_them(tmp_path: Path) -> None:
+    """The only flagged training row is a validation row of one fold: in that fold, its branch has nothing to learn from."""
     X = np.random.default_rng(42).normal(size=(30, 5))
     X[3, 0] = 50.0
     options: dict[str, Any] = {"workspace_path": tmp_path, "save_charts": False, "verbose": 0}
@@ -141,18 +142,37 @@ def test_a_branch_without_training_rows_refuses_the_rows_that_go_to_it(tmp_path:
         steps = {"clean": [StandardScaler()], "outlier": [failing]}
         return [KFold(3), {"branch": {"by_filter": _Below(10.0), "names": ["clean", "outlier"], "steps": steps}}, {"merge": "concat"}, {"model": Ridge()}]
 
-    with pytest.raises(DagMlRuntimeError, match="Branch 'outlier' has 0 of the 16 training rows, but 1 of the 8 rows to predict"):
-        nirs4all.run(recipe(MinMaxScaler()), (X, X[:, 1], {"train": 24}), **options)
-    # A step that learns nothing needs no training row.
-    with nirs4all.run(recipe(roles.SNV()), (X, X[:, 1], {"train": 24}), **options) as result:
-        assert np.isfinite(result.best_score)
+    y = X @ np.arange(1, 6)
+
+    def reference(train: np.ndarray, query: np.ndarray) -> np.ndarray:
+        clean = X[train, 0] < 10
+        scalers = StandardScaler().fit(X[train][clean]), MinMaxScaler().fit(X[train] if clean.all() else X[train][~clean])
+
+        def features(rows: np.ndarray) -> np.ndarray:
+            return np.asarray(np.where(rows[:, :1] < 10, scalers[0].transform(rows), scalers[1].transform(rows)))
+
+        return np.asarray(Ridge().fit(features(X[train]), y[train]).predict(features(X[query])))
+
+    folds = [(train, validation, reference(train, validation)) for train, validation in KFold(3).split(X[:24])]
+    assert sum(not (X[train, 0] > 10).any() for train, _, _ in folds) == 1
+    expected = np.sqrt(np.mean(np.concatenate([predicted - y[validation] for _, validation, predicted in folds]) ** 2))
+    with pytest.warns(UserWarning, match="branch 'outlier' learn from .* all training rows"):
+        result = nirs4all.run(recipe(MinMaxScaler()), (X, y, {"train": 24}), **options)
+    with result:
+        assert result.cv_best_score == pytest.approx(expected, rel=1e-5)
+        prediction = nirs4all.predict(result.export(tmp_path / "model.n4a"), X[24:], verbose=0)
+        np.testing.assert_allclose(prediction.y_pred.ravel(), reference(np.arange(24), np.arange(24, 30)), rtol=1e-4)
+    # A step that learns nothing gives no warning.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="The steps of branch")
+        nirs4all.run(recipe(roles.SNV()), (X, y, {"train": 24}), **options).close()
 
 
 def test_a_router_of_an_archive_of_sdk_1_10_still_predicts() -> None:
     X = np.random.default_rng(42).normal(size=(12, 3))
     router = make_filter_router(_Below(0.0), [StandardScaler()], [MinMaxScaler()], ("clean", "outlier")).fit(X)
     expected = router.transform(X)
-    state = {key: value for key, value in vars(router).items() if key not in ("names", "fitted_", "n_training_rows_")}
+    state = {key: value for key, value in vars(router).items() if key != "names"}
     restored = FilterRouter.__new__(FilterRouter)
     restored.__setstate__(state)
     np.testing.assert_array_equal(restored.transform(X), expected)

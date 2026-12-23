@@ -617,8 +617,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the training rows of its branch, as in `by_metadata`. RMSE of an example:
   7.609 out of fold and 3.749 on the test rows, now 24.535 and 2.958, the
   values of scikit-learn. Row-wise steps such as SNV do not change. If a branch
-  has no training row in a fold and rows to predict go to it, the run is
-  refused with the name of the branch and the counts.
+  has no training row in a fold, its steps learn from all training rows, with a
+  warning.
 - `by_tag` accepts `values`, for example `{"clean": False, "flagged": True}`, to
   name its two groups.
 - `y_processing` and `exclude` after the last model are refused, with the

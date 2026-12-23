@@ -197,6 +197,16 @@ def test_a_list_of_target_transforms_is_the_steps_in_order(tmp_path: Path, data:
     assert np.abs(predictions[0] - predictions[2]).max() > 1e-2
 
 
+def test_a_list_of_target_transforms_is_one_choice(tmp_path: Path, data: Any) -> None:
+    lists = [{"y_processing": [PowerTransformer(), MinMaxScaler()]}, {"y_processing": MinMaxScaler()}]
+    scores = []
+    for steps in ([lists[0]], [lists[1]], [{"_or_": lists}]):
+        with _run(tmp_path, data, [*steps, {"model": Ridge()}]) as result:
+            scores.append({row["val_score"] for row in result.predictions.to_dicts() if row["fold_id"] == "avg"})
+    assert len(scores[0] | scores[1]) == 2
+    assert scores[2] == scores[0] | scores[1]
+
+
 @pytest.mark.parametrize(("options", "message"), [
     ({"selection": "every"}, "'selection' must be 'random' or 'all', got 'every'"),
     ({"count": -1}, "'count' must be a whole number of at least 0, got -1"),
