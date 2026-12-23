@@ -2904,8 +2904,12 @@ def _lower_filter_preprocessing(pipeline: list[Any], branch: dict[str, Any], bod
         if len(matches) != 1:
             raise DagMlUnsupported("by_tag preprocessing concat requires exactly one matching tag")
         predicate = matches[0]
-        # A tag denotes a row flagged by the filter, i.e. a false keep mask.
-        passing, failing = "False", "True"
+        # A tag denotes a row flagged by the filter, i.e. a false keep mask. `values` gives the two groups their names.
+        values = criterion.get("values") or {"False": False, "True": True}
+        if not isinstance(values, dict) or sorted(map(repr, values.values())) != ["False", "True"]:
+            raise DagMlUnsupported("by_tag preprocessing concat requires 'values' with one name for False (row not flagged) and one for True (flagged)")
+        names = {flag: str(name) for name, flag in values.items()}
+        passing, failing = names[False], names[True]
 
     if isinstance(body, list):
         # The same chain applies to every row. The filter only supplies training annotations.
@@ -2916,7 +2920,7 @@ def _lower_filter_preprocessing(pipeline: list[Any], branch: dict[str, Any], bod
         if isinstance(predicate, NativeRoleFilter) and predicate.role.input_requirements()["y"] == "required":
             raise DagMlUnsupported("Distinct filter branches require an inference routing mask independent of the target")
         replacement = [make_filter_router(
-            predicate, _separation_preproc_steps_for_branch(body, passing), _separation_preproc_steps_for_branch(body, failing),
+            predicate, _separation_preproc_steps_for_branch(body, passing), _separation_preproc_steps_for_branch(body, failing), (passing, failing),
         )]
 
     lowered = []

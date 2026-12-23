@@ -854,7 +854,7 @@ def _is_concat_merge_step(step: Any) -> bool:
 # (cardinality drop) and per-branch selectors are NOT honored, so a branch carrying them must fall
 # through to the loud bridge error rather than be silently run with default behavior.
 _HANDLED_BRANCH_KEYS = frozenset({"by_metadata", "by_tag", "steps"})
-_HANDLED_PREPROC_BRANCH_KEYS = frozenset({"by_metadata", "by_tag", "by_filter", "steps", "names"})
+_HANDLED_PREPROC_BRANCH_KEYS = frozenset({"by_metadata", "by_tag", "by_filter", "steps", "names", "values"})
 
 
 def _branch_body_lists(body: Any) -> list[list[Any]] | None:
@@ -948,7 +948,7 @@ def _detect_separation_preproc_concat(pipeline: list[Any]) -> tuple[dict[str, An
     criterion_keys = {"by_metadata", "by_tag", "by_filter"} & set(criterion)
     if len(criterion_keys) != 1 or set(criterion) - _HANDLED_PREPROC_BRANCH_KEYS:
         return None
-    if "names" in criterion and "by_filter" not in criterion:
+    if "names" in criterion and "by_filter" not in criterion or "values" in criterion and "by_tag" not in criterion:
         return None
 
     is_by_tag = "by_tag" in criterion

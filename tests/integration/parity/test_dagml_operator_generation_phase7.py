@@ -1233,8 +1233,10 @@ def test_model_sweep_uses_the_lowered_filter_branch(route: str) -> None:
 
     def oracle(alpha: float) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
         def predict(train: np.ndarray, query: np.ndarray) -> np.ndarray:
-            kept = make_pipeline(StandardScaler(), roles.SNV()).fit(x[train])
-            bounded = MinMaxScaler().fit(x[train])
+            # Two chains learn from the training rows of their own branch, a shared chain from all of them.
+            above = x[train, 0] > x[train, 0].mean()
+            kept = make_pipeline(StandardScaler(), roles.SNV()).fit(x[train] if route == "shared_body" else x[train][above])
+            bounded = MinMaxScaler().fit(x[train][~above])
 
             def features(rows: np.ndarray) -> np.ndarray:
                 if route == "shared_body":

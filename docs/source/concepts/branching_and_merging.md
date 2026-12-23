@@ -69,8 +69,27 @@ fitted once per value, and `concat` puts the predictions back together:
 {"merge": "concat"},
 ```
 
-`run` refuses branches written with `by_tag` or `by_filter`, and `by_metadata`
-without `steps`. To remove tagged samples from training, use
+**By filter or tag** -- two groups, the rows that a filter keeps and the rows
+that it flags. Each group has its own preprocessing, `concat` joins the rows
+again, and one model follows:
+
+```python
+{"tag": {"noisy": SpectralQualityFilter(max_value=2.0)}},
+{"branch": {
+    "by_tag": "noisy",
+    "values": {"clean": False, "flagged": True},
+    "steps": {"clean": [SNV()], "flagged": [StandardScaler()]},
+}},
+{"merge": "concat"},
+PLSRegression(10),
+```
+
+Each scaler learns from the training rows of its group. If a fold has no
+training row in a group and rows to predict go to it, the run stops and gives
+the counts. The filter must not need the target, because new samples have none.
+
+`run` refuses a model inside a `by_tag` or `by_filter` branch, and
+`by_metadata` without `steps`. To remove flagged samples from training, use
 {doc}`/reference/nodes/exclude`.
 
 ### Source branches

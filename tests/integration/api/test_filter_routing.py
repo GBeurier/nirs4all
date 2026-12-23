@@ -34,11 +34,14 @@ class _UsesResponse(SampleFilter):
         return y > 0
 
 
-def _pipeline(predicate: SampleFilter, by_tag: bool) -> list[Any]:
+def _pipeline(predicate: SampleFilter, by_tag: bool, values: dict[str, bool] | None = None) -> list[Any]:
     # A true tag denotes a rejected row, the inverse of a true keep mask.
     passing = [StandardScaler(), roles.SNV()]
     failing = [MinMaxScaler()]
-    if by_tag:
+    if values is not None:
+        by_flag = {flag: name for name, flag in values.items()}
+        branch = {"by_tag": "flag", "values": values, "steps": {by_flag[False]: passing, by_flag[True]: failing}}
+    elif by_tag:
         branch = {"by_tag": "flag", "steps": {False: passing, True: failing}}
     else:
         branch = {"by_filter": predicate, "names": ["high", "low"], "steps": {"high": passing, "low": failing}}
@@ -46,10 +49,10 @@ def _pipeline(predicate: SampleFilter, by_tag: bool) -> list[Any]:
     return [*tags, KFold(3), {"branch": branch}, {"merge": "concat"}, {"model": Ridge()}]
 
 
-@pytest.mark.parametrize("by_tag", [False, True])
+@pytest.mark.parametrize(("by_tag", "values"), [(False, None), (True, None), (True, {"flagged": True, "ordinary": False})])
 @pytest.mark.parametrize("native", [False, True])
-def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool, native: bool) -> None:
-    """Both fitted scalers see all rows of the fold's training population."""
+def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool, values: dict[str, bool] | None, native: bool) -> None:
+    """Each scaler learns from the training rows of its branch, in every fold."""
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     rng = np.random.default_rng(42)
     X = rng.normal(size=(30, 5)).astype("f")
@@ -58,18 +61,23 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
     predicate = NativeRoleFilter(roles.SpectralQualityFilter(max_value=1.5), tag_name="flag") if native else _AboveMean(tag_name="flag")
 
     def oracle(train: np.ndarray, query: np.ndarray) -> np.ndarray:
-        scaled = StandardScaler().fit(X[train])
-        snv = roles.SNV().fit(scaled.transform(X[train]))
-        bounded = MinMaxScaler().fit(X[train])
+        def passes(rows: np.ndarray) -> np.ndarray:
+            return np.asarray(rows.max(axis=1) <= 1.5 if native else rows[:, 0] > X[train, 0].mean())
+
+        first, second = X[train][passes(X[train])], X[train][~passes(X[train])]
+        assert len(first) and len(second)
+        scaled = StandardScaler().fit(first)
+        snv = roles.SNV().fit(scaled.transform(first))
+        bounded = MinMaxScaler().fit(second)
 
         def features(rows: np.ndarray) -> np.ndarray:
-            mask = rows.max(axis=1) <= 1.5 if native else rows[:, 0] > X[train, 0].mean()
+            mask = passes(rows)
             return np.asarray(np.where(mask[:, None], snv.transform(scaled.transform(rows)), bounded.transform(rows)))
 
         return np.asarray(Ridge().fit(features(X[train]), y[train]).predict(features(query)))
 
     archive = tmp_path / "routed.n4a"
-    result = nirs4all.run(_pipeline(predicate, by_tag), (X, y, {"train": 24}), workspace_path=tmp_path, save_charts=False, verbose=0)
+    result = nirs4all.run(_pipeline(predicate, by_tag, values), (X, y, {"train": 24}), workspace_path=tmp_path, save_charts=False, verbose=0)
     assert isinstance(result, RunResult)
     with result:
         assert result._dagml_score_set
@@ -111,3 +119,29 @@ def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, mon
     X = np.random.default_rng(42).normal(size=(30, 5))
     with pytest.raises(DagMlRuntimeError, match="without targets"):
         nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
+
+
+class _Below(SampleFilter):
+    def __init__(self, limit: float) -> None:
+        super().__init__()
+        self.limit = limit
+
+    def get_mask(self, X: np.ndarray, y: np.ndarray | None = None) -> np.ndarray:
+        return np.asarray(X[:, 0] < self.limit)
+
+
+def test_a_branch_without_training_rows_refuses_the_rows_that_go_to_it(tmp_path: Path) -> None:
+    """The only flagged training row is a validation row of one fold: no model of that fold knows its branch."""
+    X = np.random.default_rng(42).normal(size=(30, 5))
+    X[3, 0] = 50.0
+    options: dict[str, Any] = {"workspace_path": tmp_path, "save_charts": False, "verbose": 0}
+
+    def recipe(failing: Any) -> list[Any]:
+        steps = {"clean": [StandardScaler()], "outlier": [failing]}
+        return [KFold(3), {"branch": {"by_filter": _Below(10.0), "names": ["clean", "outlier"], "steps": steps}}, {"merge": "concat"}, {"model": Ridge()}]
+
+    with pytest.raises(DagMlRuntimeError, match="Branch 'outlier' has 0 of the 16 training rows, but 1 of the 8 rows to predict"):
+        nirs4all.run(recipe(MinMaxScaler()), (X, X[:, 1], {"train": 24}), **options)
+    # A step that learns nothing needs no training row.
+    with nirs4all.run(recipe(roles.SNV()), (X, X[:, 1], {"train": 24}), **options) as result:
+        assert np.isfinite(result.best_score)

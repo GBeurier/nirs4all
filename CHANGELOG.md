@@ -594,6 +594,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{"exclude": filter}` was: place `exclude` first, as a list. Several filters
   in one step and Python filters still judge the original spectra. A warning
   now says so.
+- **Train again after `by_filter` or `by_tag` with a step that learns.** A
+  scaler in such a branch learned from all training rows. It now learns from
+  the training rows of its branch, as in `by_metadata`. RMSE of an example:
+  7.609 out of fold and 3.749 on the test rows, now 24.535 and 2.958, the
+  values of scikit-learn. Row-wise steps such as SNV do not change. If a branch
+  has no training row in a fold and rows to predict go to it, the run is
+  refused with the name of the branch and the counts.
+- `by_tag` accepts `values`, for example `{"clean": False, "flagged": True}`, to
+  name its two groups.
 
 ### Recipes that now run
 
