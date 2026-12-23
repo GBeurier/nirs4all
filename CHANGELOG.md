@@ -274,16 +274,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     descending axis in one file, two instruments, and an export with other
     columns.
   - *What changes.* The same bands in another order are put in the order of the
-    training data, with their headers. Other bands are refused, and the message
-    names the first ones. nm and cm-1 are compared when both files declare
-    their `header_unit`. `DatasetConfigs.from_io` already worked in this way.
+    training data, with their headers. Other bands are refused when all names
+    are plain numbers in the same `header_unit` and one lies half a band step
+    or more from the training band. nm and cm-1 are not converted.
   - *What to do.* Load the data and predict again. Keep the same bands in every
     file. Declare `has_header: false` for a file without a row of band names:
     if its first sample is read as names, the data can now be refused.
-  - *What stays.* Data without band names on one side, or with counted columns
-    such as `V1`, `V2`, is matched by position. The same bands written
-    differently (`1000`, `1000.0`, `X1000`, `1000 nm`, or rounded) are accepted.
-    A model file made by SDK 1.10.0 does not hold its bands, so new data for it
+  - *What stays.* Data without band names on one side is matched by position. So
+    are names written differently (`X1000`, `1000 nm`, rounded, `V1`) or in
+    another unit, with a warning: check these columns. `1000` and `1000.0` are
+    one name. A model file made by SDK 1.10.0 does not hold its bands, so new data for it
     is not compared.
 - **Check every result obtained with `na_policy: remove_feature` when training
   and new data had gaps in different bands.** The policy removes a band on the
@@ -294,19 +294,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *Who is affected.* Train, validation and test files, one source of several,
     the score data of a tuning, and `predict`, `explain`, `calibrate` and
     `retrain(mode="transfer")` on a file with a gap in another band.
-  - *What changes.* These cases are refused, and the message names the bands
-    removed on each side. Models and `.n4a` files now record their training
+  - *What changes.* The training file decides which bands remain, and the same
+    bands are dropped from the other data. A gap in a band that the training
+    data keeps is refused, and the message names the band. Models and `.n4a` files now record their training
     bands. A file made before does not have them: the first gap in new data
     gives a warning that nothing can be checked.
   - *What to do.* Remove the same bands from every file, or use another policy
     such as `remove_sample`.
   - *What stays.* The same gap in every file, a file that never held the removed
-    band, and files without gaps give the same results. A gap in only one of the
-    train and test files is still refused. There are two exceptions among the
-    files that never held the band. A file without a header row, whose first
-    sample is read as names, can be refused: declare `has_header: false`.
-    Columns that were numbered again (`V1` to `V4` after a gap in `V1` to `V5`)
-    are refused, because `V3` is then another column.
+    band, and files without gaps give the same results. A gap in the training
+    file only is now accepted. Columns numbered again after a gap are read by
+    position, with a warning.
 - **Check every result on a file that holds spectra and target, when the target
   was chosen with `train_y_filter`, `val_y_filter` or `test_y_filter` and the
   policy was `remove_feature` or `replace`.** SDK 1.10.0 applied the policy
