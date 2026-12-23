@@ -77,7 +77,12 @@ def fixture(name: str) -> Fixture:
 
 
 def explicit_parameters(node_id: str, given: dict[str, Any]) -> dict[str, Any]:
-    """Every declared default, passed explicitly, plus the values of the case."""
+    """Every declared default, passed explicitly, plus the values of the case.
+
+    A preset chooses the other values itself, so nothing is added to it.
+    """
+    if "preset" in given:
+        return dict(given)
     declared = {p["name"]: p for p in nodes()[node_id]["parameters"]}
     values = {name: p["default"] for name, p in declared.items() if p["default"] is not None} | given
     return {
