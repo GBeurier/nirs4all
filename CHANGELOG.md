@@ -19,6 +19,10 @@
   `n4m.BaggingPLS` and `n4m.RandomSubspacePLS` when the model has no `seed`. It
   was recorded without effect, and the seed was 0. Declare `seed: 0` in the model
   to keep the earlier result. The seed used is written in the model parameters.
+- **Changed results in JavaScript.** With `createJsEstimatorController` and the
+  controllers built on it, the final model no longer learns training rows that no
+  fold names, and a warning gives their number. The Python SDK already did this.
+  Use folds that name every training row to keep them.
 - Workspace reads accept the new request field `at_revision` (`atRevision` in
   JavaScript). They return the project as it was at that revision, also after
   later writes, and fail with `revision_conflict` once a run was removed since.
