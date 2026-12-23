@@ -725,6 +725,37 @@ fn listed_folds_of_one_visit_equal_the_fold_labels() {
 }
 
 #[test]
+fn one_listed_fold_scores_its_validation_rows_and_refits_on_every_row() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = no_labels(data());
+    let folds = listed(&[&[1, 4, 7], &[0, 2, 3, 5, 6, 8, 9, 10, 11]], &[]);
+    let both = run_listed(&folds, &data).map(Result::unwrap);
+    let single = run_listed(&json!([folds[0]]), &data).map(Result::unwrap);
+    for (run, both) in single.iter().zip(&both) {
+        let outcome = &run["training_outcome"];
+        let set = &outcome["effective_plan"]["fold_set"];
+        assert_eq!(set["folds"][0]["fold_id"], "visit0");
+        assert_eq!(set["partition_mode"], "resampled");
+        let (values, rmse) = average(run);
+        assert!(values.keys().eq(&BTreeSet::from([1, 4, 7].map(row))));
+        let mut squares = 0.0;
+        for i in [1, 4, 7] {
+            // The same fold beside another one gives the same predictions.
+            assert_eq!(values[&row(i)], average(both).0[&row(i)]);
+            let truth = data["dataset"]["y"]["values"][i].as_f64().unwrap();
+            squares += (values[&row(i)][0] - truth).powi(2);
+        }
+        assert!((rmse - (squares / 3.0).sqrt()).abs() < 1e-12);
+        let reports = outcome["score_set"]["reports"].as_array().unwrap();
+        assert!(reports.iter().any(|report| report["fold_id"] == "visit0"));
+    }
+    assert_eq!(oof(&single[0]), oof(&single[1]));
+    assert_eq!(predict(&single[0]), predict(&single[1]));
+}
+
+#[test]
 fn listed_folds_that_break_a_rule_are_refused() {
     if !crate::methods::test_runtime::available() {
         return;
@@ -747,8 +778,10 @@ fn listed_folds_that_break_a_rule_are_refused() {
     refused(&edited(train, &row(5)), &clean, "duplicate");
     refused(&edited(train, "s99"), &clean, "a fold names `s99`");
     refused(&folds, &data(), "given twice");
-    refused(&json!([]), &clean, "at least two folds");
-    refused(&json!([folds[0]]), &clean, "at least two folds");
+    refused(&json!([]), &clean, "no folds");
+    let mut untrained = json!([folds[0]]);
+    untrained[0][train] = json!([]);
+    refused(&untrained, &clean, "has no training");
     refused(&json!([folds[0], folds[0]]), &clean, "duplicate fold id");
     refused(&json!([{"fold_id": "a"}]), &clean, "train_sample_ids");
 
@@ -804,6 +837,20 @@ fn listed_folds_that_break_a_rule_are_refused() {
     ] {
         let record = json!({"dataset": clean, key: recipe, "folds": folds});
         let error = run_pipeline(&record, "spectra", &library(), "folds-refused").unwrap_err();
+        assert!(error.contains(expected), "{error} lacks {expected}");
+    }
+
+    // One fold label validates every row and trains on none.
+    let mut label = clean;
+    label["fold_ids"] = json!(vec!["only"; 12]);
+    let stack = json!({"method_id": "aom_pop.linear_ridge_stack", "bases": [model, model], "inner_folds": 2, "ridge_lambda": 1});
+    let steps = json!({"steps": [model], "candidates": [{}]});
+    for (key, recipe, expected) in [
+        ("pipeline", steps, "has no training rows"),
+        ("stack", stack, "a stack needs at least two folds"),
+    ] {
+        let record = json!({"dataset": label, key: recipe});
+        let error = run_pipeline(&record, "spectra", &library(), "label-refused").unwrap_err();
         assert!(error.contains(expected), "{error} lacks {expected}");
     }
 }

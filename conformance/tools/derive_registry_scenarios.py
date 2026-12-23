@@ -28,6 +28,7 @@ from scipy.signal import savgol_filter
 from sklearn.cross_decomposition import PLSSVD, PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
+from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
 
 PACK = Path(__file__).resolve().parents[1]
@@ -466,6 +467,12 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
         for k, valid in enumerate(twice)
     ]})
     anchor("native.structural.repeated_visits", *scale_ridge, [{"alpha": 0.25}, {"alpha": 4.0}], "task item 3 (two visits of each row)", rec=rec, q=q3, held=twice, alone=True)
+    # One fold: the names of the rows are in the shuffled order of the split.
+    fitted, valid = ([pool[i] for i in side] for side in next(ShuffleSplit(n_splits=1, test_size=0.25, random_state=0).split(pool)))
+    write(data / "native_dense_14x3.single_split.folds.json", {"id": "single_split", "sample_ids": [names[i] for i in pool], "partition_mode": "resampled", "folds": [
+        {"fold_id": "holdout", "train_sample_ids": [names[i] for i in fitted], "validation_sample_ids": [names[i] for i in valid]}
+    ]})
+    anchor("native.structural.single_fold", *scale_ridge, [{"alpha": 0.25}, {"alpha": 4.0}], "scikit-learn ShuffleSplit(n_splits=1, test_size=0.25, random_state=0)", rec=rec, q=q3, held=[valid], alone=True)
     # A host that sorts the names, as text or by number, deals other folds.
     case = json.loads((PACK / "scenarios/data/text_order_8x5.json").read_text())
     names, cx = case["sample_ids"], np.array(case["x"])

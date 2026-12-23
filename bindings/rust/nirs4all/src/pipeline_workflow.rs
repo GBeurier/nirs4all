@@ -438,7 +438,6 @@ fn execute_native(
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, &recipe, &manifests)?;
-    provider.write_folds(&mut request)?;
     #[cfg(target_arch = "wasm32")]
     crate::bridge::browser_options(&mut request, facts.declared_folds.is_empty())?;
     let names: Option<Vec<String>> = record

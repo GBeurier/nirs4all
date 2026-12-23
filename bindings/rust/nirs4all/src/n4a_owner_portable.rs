@@ -1797,7 +1797,8 @@ pub(crate) fn provider_linear_facts(
             }
         }
     }
-    let mut declared_folds = provider.provisional_folds()?;
+    let (mut declared_folds, declared_fold_ids) =
+        provider.listed_folds(input_sample_ids.as_deref());
     declared_folds.extend(dataset.folds.iter().cloned());
     Ok(NativeLinearPipelineFacts {
         envelope: provider.external_envelope().clone(),
@@ -1807,6 +1808,7 @@ pub(crate) fn provider_linear_facts(
         target_names: provider.provider.target_names().to_vec(),
         input_sample_ids,
         declared_folds,
+        declared_fold_ids,
     })
 }
 

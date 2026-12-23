@@ -78,9 +78,14 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
   is computed on these means. A row without a visit has no value and no score.
 - A training row that no fold names is left out of the final model as well. A
   warning of the outcome gives the number of these rows.
-- Core refuses fewer than two folds, a fold that trains on one of its validation
-  rows, a repeated ID, an ID that is not a training row of the dataset, and a fold
-  that separates rows of one group, independent unit or origin.
+- One fold is accepted, for example a single shuffle split. Its validation rows
+  rank the candidates, and the final model learns every row that the fold names.
+- The result names each fold with its `fold_id`.
+- Core refuses an empty list, a fold without training or validation rows, a fold
+  that trains on one of its validation rows, a repeated ID, an ID that is not a
+  training row of the dataset, and a fold that separates rows of one group,
+  independent unit or origin.
+- A stack takes its folds from `fold_ids` and needs at least two.
 - The folds have one source. Core refuses `folds` together with `fold_ids`, with a
   splitter or with a stack.
 - `retrain` does not take or repeat a fold list. Call `run_pipeline` with the new

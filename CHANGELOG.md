@@ -15,8 +15,8 @@
   Kennard–Stone, the final model is refitted on the training rows of that fold,
   and a recipe that declares `refit_scope: full_train` is refused. See the
   [native pipeline contract](docs/native_pipeline_contract.md).
-- Native pipelines accept `folds`, a list of folds by sample ID, for repeated
-  K-folds and shuffle splits. See the
+- Native pipelines accept `folds`, a list of one or more folds by sample ID, for
+  repeated K-folds and shuffle splits. See the
   [native pipeline contract](docs/native_pipeline_contract.md#folds-as-a-list).
 - A `.n4a` archive can hold a model whose response is not what it predicts, such
   as `models.heads.pls_cox`: the response is (time, event) and the prediction is

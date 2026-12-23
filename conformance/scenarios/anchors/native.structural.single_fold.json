@@ -1,0 +1,50 @@
+{
+ "provenance": {
+  "method": "independent-reference",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "numpy": "2.4.6",
+   "scikit-learn": "1.9.1"
+  },
+  "origin": "scikit-learn ShuffleSplit(n_splits=1, test_size=0.25, random_state=0)",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 3.552713678800501e-15,
+   "max_abs_replay": 5.329070518200751e-15
+  },
+  "reason": "values of scikit-learn alone"
+ },
+ "selection": {
+  "ranked_scores": [
+   1.886804527076192,
+   2.1293981153489043
+  ],
+  "selected_patch": {
+   "alpha": 0.25
+  }
+ },
+ "oof": {
+  "s15": -5.021919517295794,
+  "s02": 11.280141998883028,
+  "s10": -5.479826926570105
+ },
+ "replay": {
+  "sample_ids": [
+   "s07",
+   "unseen",
+   "s13"
+  ],
+  "values": [
+   -9.821300662937952,
+   3.3512524836322486,
+   0.6269781651843492
+  ]
+ },
+ "folds": [
+  [
+   "s02",
+   "s10",
+   "s15"
+  ]
+ ]
+}

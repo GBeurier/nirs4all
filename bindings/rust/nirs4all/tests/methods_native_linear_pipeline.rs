@@ -71,6 +71,7 @@ fn facts() -> NativeLinearPipelineFacts {
             (vec![1, 3, 5], vec![0, 2, 4]),
             (vec![0, 2, 4], vec![1, 3, 5]),
         ],
+        declared_fold_ids: Vec::new(),
     }
 }
 
@@ -696,11 +697,11 @@ fn invalid_training_cohorts_and_declared_indexes_are_refused() {
         );
     }
     let mut facts = facts();
-    facts.declared_folds.truncate(1);
+    facts.declared_folds = vec![(vec![], (0..6).collect())];
     assert!(
         native_pipeline_training_request(&facts, &recipe(), &manifests())
             .unwrap_err()
-            .contains("at least two declared CV folds")
+            .contains("declared fold `native.fold.0` has no training rows")
     );
 }
 

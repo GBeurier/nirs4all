@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use dag_ml_core::{
-    admit_fold_set, ControllerManifest, DataBinding, ExternalDataPlanEnvelope, FoldSet, GraphSpec,
-    LeakageUnitPolicy, NodeId, Phase, SampleRelationSet, SplitUnit, TrainingDataIdentity,
-    TrainingRequest, TRAINING_REQUEST_SCHEMA_VERSION,
+    admit_fold_set, ControllerManifest, DataBinding, ExternalDataPlanEnvelope, FoldId,
+    FoldPartitionMode, FoldSet, GraphSpec, LeakageUnitPolicy, NodeId, Phase, SampleRelationSet,
+    SplitUnit, TrainingDataIdentity, TrainingRequest, TRAINING_REQUEST_SCHEMA_VERSION,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -323,6 +323,9 @@ pub struct NativeLinearPipelineFacts {
     pub input_sample_ids: Option<Vec<String>>,
     /// IO-declared (train, validation) indices; retain their exact order.
     pub declared_folds: Vec<(Vec<i64>, Vec<i64>)>,
+    /// One name per declared fold when the caller lists the folds. These folds
+    /// may validate a row several times or never. Empty for IO-declared folds.
+    pub declared_fold_ids: Vec<FoldId>,
 }
 
 /// Construct the existing fingerprint-bound linear training request.
@@ -583,8 +586,13 @@ pub(crate) fn lower_native_pipeline(
         return Err("dependent/grouped samples require explicit leakage-safe fold_ids".into());
     }
     if !facts.declared_folds.is_empty() {
-        if facts.declared_folds.len() < 2 {
-            return Err("at least two declared CV folds required".into());
+        let name = |i: usize| match facts.declared_fold_ids.get(i) {
+            Some(id) => id.to_string(),
+            None => format!("native.fold.{i}"),
+        };
+        let mut trains = facts.declared_folds.iter().map(|(train, _)| train);
+        if let Some(i) = trains.position(Vec::is_empty) {
+            return Err(format!("declared fold `{}` has no training rows", name(i)));
         }
         let sample_ids: Vec<_> = input_sample_ids
             .iter()
@@ -596,15 +604,19 @@ pub(crate) fn lower_native_pipeline(
                 let select = |indexes:&Vec<i64>| -> Result<Vec<String>,String> {
                     indexes.iter().map(|index| usize::try_from(*index).ok().and_then(|position|sample_ids.get(position)).cloned().ok_or("declared fold index outside native training cohort".into())).collect()
                 };
-                Ok(json!({"fold_id":format!("native.fold.{i}"),"train_sample_ids":select(train)?,"validation_sample_ids":select(validation)?,"metadata":{}}))
+                Ok(json!({"fold_id":name(i),"train_sample_ids":select(train)?,"validation_sample_ids":select(validation)?,"metadata":{}}))
             }).collect::<Result<Vec<_>,String>>()?});
+        let mut folds: FoldSet =
+            serde_json::from_value(fold_set.clone()).map_err(|e| e.to_string())?;
+        if !facts.declared_fold_ids.is_empty() && folds.validate().is_err() {
+            folds.partition_mode = FoldPartitionMode::Resampled;
+            fold_set["partition_mode"] = json!(folds.partition_mode);
+        }
         if dependent {
             let policy = LeakageUnitPolicy {
                 split_unit: SplitUnit::Group,
                 ..Default::default()
             };
-            let folds: FoldSet =
-                serde_json::from_value(fold_set.clone()).map_err(|e| e.to_string())?;
             // DAG-ML refuses folds that separate a block when it admits them.
             // They keep the declared groups, so that it names the relation.
             fold_set["sample_groups"] =

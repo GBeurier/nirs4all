@@ -228,6 +228,7 @@ fn data_facts(
                 })
             })
             .collect::<Result<_, String>>()?,
+        declared_fold_ids: facts.declared_fold_ids.clone(),
     })
 }
 
@@ -309,7 +310,6 @@ pub(super) fn run_dsl_pipeline(
             &targets,
         )?;
     }
-    provider.write_folds(&mut request)?;
     check_terminal_role(&request, task)?;
     request
         .campaign

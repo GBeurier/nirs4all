@@ -46,6 +46,9 @@ impl StackRecipe {
         {
             return Err("a stack requires two or more bases and folds, one response and a nonnegative Ridge penalty".into());
         }
+        if facts.declared_folds.len() == 1 {
+            return Err("a stack needs at least two folds: its final model learns from the out-of-fold predictions of every row".into());
+        }
         let mut recipe = NativePipelineRecipe {
             steps: self.bases.clone(),
             candidates: vec![BTreeMap::new()],

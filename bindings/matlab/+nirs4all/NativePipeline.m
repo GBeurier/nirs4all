@@ -38,7 +38,9 @@ classdef NativePipeline
                 record = [record ',"prediction_names":' jsonencode(options.predictionNames)];
             end
             if ~any(strcmp(p.UsingDefaults, 'folds'))
-                record = [record ',"folds":' jsonencode(options.folds)];
+                folds = options.folds;
+                if isstruct(folds), folds = num2cell(folds); end % one fold is still a list
+                record = [record ',"folds":' jsonencode(folds)];
             end
             record = [record '}'];
             [~, id] = fileparts(tempname());
