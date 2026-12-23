@@ -72,6 +72,34 @@ nirs4all_portable_allowed_params <- function(params, allowed, label) {
   params
 }
 
+# Core also reads `scale`, for both scaling flags, and `solver`, the name of
+# `algo` without its prefix. It refuses two values for one setting.
+nirs4all_portable_pls_params <- function(params) {
+  if ("scale" %in% names(params)) {
+    scale <- params[["scale"]]
+    if (!is.logical(scale) || length(scale) != 1L || is.na(scale))
+      stop("PLS scale must be TRUE or FALSE", call. = FALSE)
+    for (flag in c("scale_x", "scale_y")) {
+      if (flag %in% names(params) && !identical(params[[flag]], scale))
+        stop("conflicting PLS scale and native scale flag", call. = FALSE)
+      params[[flag]] <- scale
+    }
+    params[["scale"]] <- NULL
+  }
+  if ("solver" %in% names(params)) {
+    if ("algo" %in% names(params))
+      stop("PLS algo and solver conflict", call. = FALSE)
+    solver <- params[["solver"]]
+    if (!is.character(solver) || length(solver) != 1L ||
+        !solver %in% c("nipals", "simpls", "orthogonal_scores", "kernel_algorithm",
+                       "wide_kernel", "svd", "power", "randomized_svd"))
+      stop("unsupported PLS solver", call. = FALSE)
+    params[["solver"]] <- NULL
+    params[["algo"]] <- paste0("pls_", solver)
+  }
+  params
+}
+
 nirs4all_portable_selector <- function(method, method_params, n_components = NULL) {
   nirs4all_n4m_selector(method, n_components, method_params)
 }
@@ -717,7 +745,8 @@ nirs4all_portable_parse_source <- function(source) {
       model <- step
       model$params <- nirs4all_portable_allowed_params(
         nirs4all_portable_or(step$model$params, list()),
-        c("n_components", "algo", "center_x", "scale_x", "center_y", "scale_y"),
+        c("n_components", "algo", "center_x", "scale_x", "center_y", "scale_y",
+          if (step$model$class != "models.pls.pls_fit_simple") c("scale", "solver")),
         "PLS")
       if (step$model$class %in% c("n4m.PLS", "n4m.PLSRegression", "models.pls.pls_fit_simple") &&
           identical(model$params$algo, "pls_simpls"))
@@ -725,6 +754,7 @@ nirs4all_portable_parse_source <- function(source) {
           "models.pls.pls_regression with n_components and explicit centering and scaling flags.",
           "The canonical ID defaults to the SIMPLS solver."),
           call. = FALSE)
+      model$params <- nirs4all_portable_pls_params(model$params)
     } else if (is.list(step$model) &&
                is.character(step$model$class) &&
                length(step$model$class) == 1L &&

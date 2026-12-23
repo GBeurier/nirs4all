@@ -12,6 +12,8 @@
 - `nirs4all_run_portable_pipeline()` and `nirs4all_parse_execution_plan()`
   accept the Methods sample filters (`n4m:filters.*`), which Core already ran
   for the other hosts. A local fitted pipeline still refuses them.
+- Portable recipes accept the PLS parameters `scale` and `solver`, which Core
+  already ran for the other hosts. Contradictory values are refused.
 - Sample IDs may be strings, factors or integers on every native prediction,
   calibration and workspace route. An integer of 2^53 or more, which R rounds,
   is refused and must be given as a string. Names of `X`, or of the targets
