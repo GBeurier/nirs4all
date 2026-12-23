@@ -513,6 +513,17 @@ def c_removed_pair_ranked(o):
     ranked.append({**ranked[-1], "candidate_id": "removed", "score": 15.773, "rank": len(ranked) + 1})
 
 
+def c_pipeline_not_expanded(o):
+    selection(outcome(o["fit"]))["ranked_candidates"].pop()
+
+
+def c_other_pipeline(o):
+    fit = outcome(o["fit"])
+    other = next(b for b in fit["variant_oof_averages"][0]["oof_averages"] if b["predictions"]["fold_id"] == "avg")
+    mine = next(b for b in fit["oof_averages"] if b["predictions"]["fold_id"] == "avg")
+    mine["predictions"]["values"] = other["predictions"]["values"]
+
+
 def c_rows_without_source_dropped(o):
     block = o["replay"]["target_results"][0]["replay"]["outputs"][0]["predictions"][0]
     block["values"] = [[v] for v in stored(o)["other_replays"]["rows_without_the_source_dropped"]]
@@ -536,7 +547,7 @@ CONTROLS = [
     ("native.ridge.candidates", "Unexpected refusal", c_refusal, ["outcome.run"]),
     ("portable.pls.range_sweep", "Portable split order changed", c_split_order, ["split.train"]),
     ("portable.pls.range_sweep", "Wrong winner, prediction + 1e-6", c_winner, ["selection.winner", "variants[2].values"]),
-    ("native.generator.or_preprocessing", "Pending gap silently closed", c_gap_closed, ["pending.refusal"]),
+    ("native.pending.y_processing", "Pending gap silently closed", c_gap_closed, ["pending.refusal"]),
     ("portable.ks.snv_ks_scaler_pls3", "Declared IDs rotated", c_rotate_ids, ["identities.sample_ids", "split.train"]),
     ("portable.ks.snv_ks_scaler_pls3_validation_labels", "Validation target + 1e-6", c_targets, ["split.targets"]),
     ("portable.ks.snv_ks_pls10", "Split geometry prefix dropped", c_splitter, ["portable.splitter"]),
@@ -629,6 +640,8 @@ CONTROLS = [
     ("host.transfer.frozen", "First model kept", c_other_replay("first_model_kept"), ["replay.refit_on_every_row"]),
     ("host.tune.topology", "Refit prediction + 1e-4", c_refit_value_single, ["replay.refit_on_every_row"]),
     ("native.generator.constraints", "A pair that a constraint removes is ranked", c_removed_pair_ranked, ["selection.ranked_scores"]),
+    ("native.generator.grid", "One generated pipeline missing", c_pipeline_not_expanded, ["selection.ranked_scores"]),
+    ("native.generator.range_dict", "OOF of a pipeline that was not selected", c_other_pipeline, ["oof.values_by_id"]),
     ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 

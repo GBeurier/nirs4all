@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.pending.by_tag
+title: "Separation branch by a tag"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_branches_merges.py::branch_separation_by_tag"
+route: native
+data: data/native_spectra_no_folds.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - branch: {by_tag: outlier, steps: {yes: [{class: "n4m:preprocessing.scatter.msc"}], no: [{class: "n4m:preprocessing.scatter.snv"}]}}
+    - {merge: features}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome:
+    pending:
+      refused: "`by_tag` is an nirs4all branch option, not a branch name; the structural lowering does not expand it"
+      gap: "DAG-ML does not train a branch that sends samples or sources to different steps"

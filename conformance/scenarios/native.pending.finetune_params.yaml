@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.pending.finetune_params
+title: "`finetune_params` on the model step"
+families: [T03]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_generators.py::generator_finetune_params_optuna"
+route: native
+data: data/native_spectra_no_folds.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}
+      finetune_params: {n_trials: 4, sampler: tpe, metric: rmse}
+expect:
+  outcome:
+    pending:
+      refused: "key `tuning`: the training request carries no tuning search"
+      gap: "A training request carries no parameter search; the shared route for it is `tune` (native.tune.*)"

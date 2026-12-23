@@ -1,0 +1,25 @@
+schema: nirs4all.test-scenario.v0
+id: native.pending.merge_predictions
+title: "Branch models stacked by `merge: predictions`"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_branches_merges.py::branch_dup_three_way_merge_predictions"
+route: native
+data: data/native_spectra_no_folds.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - branch:
+        snv: [{class: "n4m:preprocessing.scatter.snv"}, {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 3, solver: nipals, scale_x: true, scale_y: true}}}]
+        msc: [{class: "n4m:preprocessing.scatter.msc"}, {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 3, solver: nipals, scale_x: true, scale_y: true}}}]
+    - {merge: predictions}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome:
+    pending:
+      refused: "input port `snv_oof` is not supported by controller `controller:n4m.regressor`"
+      gap: "No Methods controller reads the out-of-fold predictions of the branch models; a stack of native models needs the `stack` recipe (native.stack.*)"

@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.pending.tag
+title: "`tag` with a Methods filter"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_tags_exclude.py::tag_only_no_removal"
+  adaptation: "The splitter comes first."
+route: native
+data: data/native_spectra_no_folds.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - {tag: {class: "n4m:filters.y_outlier"}}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome:
+    pending:
+      refused: "filters.y_outlier cannot be used as a Tag step"
+      gap: "The Methods catalog declares no operator role for this step"

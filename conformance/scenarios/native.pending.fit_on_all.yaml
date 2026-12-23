@@ -1,0 +1,22 @@
+schema: nirs4all.test-scenario.v0
+id: native.pending.fit_on_all
+title: "`preprocessing` with `fit_on_all`"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_tags_exclude.py::preprocessing_fit_on_all"
+route: native
+data: data/native_spectra_no_folds.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - {preprocessing: {class: "n4m:preprocessing.scatter.snv"}, fit_on_all: true}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome:
+    pending:
+      refused: "key `fit_on_all`: the key has no effect"
+      gap: "DAG-ML refuses this option: a training request cannot represent it"

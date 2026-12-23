@@ -9,13 +9,12 @@ route: native
 data: data/native_spectra_text_classes.json
 operations: [fit]
 recipe:
-  steps:
-    - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.classification.pls_logistic, role: classifier, params: {n_components: 3}}
-  candidates:
-    - {}
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.classification.pls_logistic", params: {n_components: 3}}}
 expect:
   outcome:
     pending:
       refused: "Matrix classification requires one int64 target vector"
-      gap: "The native route accepts int64 class vectors only; the DAG-ML class vocabulary for text labels is not reachable from Core run_pipeline"
+      gap: "The native route accepts int64 class vectors only, with `steps` as with the DAG-ML DSL; the class vocabulary for text labels is not reachable from Core run_pipeline"
