@@ -912,7 +912,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
         # Storage never names a model or a numerical method.
         self.assertNotIn("methods_library", json.dumps(storage))
 
-    def test_web_snapshot_agrees_when_the_web_checkout_is_present(self) -> None:
+    def test_web_snapshot_is_intact_and_agrees_with_a_declared_web_checkout(self) -> None:
         target = WEB_SIBLING / GENERATOR.WEB_TARGET
         if not target.exists() and "NIRS4ALL_PROFILE_WEB_ROOT" not in os.environ:
             self.skipTest(f"unavailable: no Web snapshot at {target}")
@@ -924,8 +924,11 @@ class ExecutionProfileContentTests(unittest.TestCase):
         import hashlib
 
         self.assertEqual(hashlib.sha256(embedded.encode("utf-8")).hexdigest(), digest)
-        self.assertEqual(json.loads(embedded), payload)
-        self.assertEqual(text, GENERATOR.render_web(GENERATOR.canonical_text(payload)))
+        self.assertEqual(text, GENERATOR.render_web(GENERATOR.canonical_text(json.loads(embedded))))
+        # Web holds the registry of the Core release it uses, and a sibling checkout may lag behind this source.
+        # The joint qualification names its Web checkout, which must have this registry.
+        if "NIRS4ALL_PROFILE_WEB_ROOT" in os.environ:
+            self.assertEqual(json.loads(embedded), payload)
 
     def test_external_r_checkout_agrees_when_present(self) -> None:
         if not (R_SIBLING / "DESCRIPTION").exists() and "NIRS4ALL_PROFILE_R_ROOT" not in os.environ:
