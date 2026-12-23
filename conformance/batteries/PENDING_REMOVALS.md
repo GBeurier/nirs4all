@@ -11,10 +11,10 @@ new binary. "Fails" says whether a test reports a forgotten entry.
 | DAG-ML c6caa6e3 and Core 7b66294 | `nirs4all/tests/integration/api/test_structural_hpo_classification.py`, `test_native_archive_returns_class_probabilities_on_new_rows` | the `xfail` mark | yes |
 | Methods 4b797b6a9 (ABI 2.32) | `nirs4all/nirs4all/operators/augmentation/native.py`, `_BATCH_DEPENDENT` | the constant and the `or` that reads it | no |
 
-The R and Octave authors have already taken out the entries that Core a27f176,
-7c0a74e and 2c58379 closed; these edits of `hosts/r.json` and
-`hosts/octave.json` were not committed when this list was written. Copy
-`hosts/r.json` to `nirs4all-r/tests/fixtures/node_battery_r.json` with them.
+The entries that Core a27f176, 7c0a74e and 2c58379 closed are already out of
+`hosts/r.json` and `hosts/octave.json`.
+`nirs4all-r/tests/fixtures/node_battery_r.json` is a copy of `hosts/r.json`:
+change both together.
 
 ## To regenerate, not to remove
 
