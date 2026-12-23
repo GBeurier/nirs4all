@@ -22,6 +22,7 @@ import re
 import warnings
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
+from functools import cached_property
 from numbers import Integral, Real
 from typing import TYPE_CHECKING
 
@@ -78,6 +79,19 @@ class IdentityMap:
             return self._to_wire[sample_int]
         except KeyError as exc:
             raise KeyError(f"unknown sample int {sample_int!r}") from exc
+
+    def sample_metadata(self, observation_ids: Sequence[str]) -> dict[str, list[str]]:
+        """Name the rows of a prediction, and the origin of each row if one of them is augmented.
+
+        An observed row is its own origin, as in the relation tables.
+        """
+        ids = list(observation_ids)
+        origins = [self._origins.get(name, name) for name in ids]
+        return {"physical_sample_id": ids} if origins == ids else {"physical_sample_id": ids, "origin_sample_id": origins}
+
+    @cached_property
+    def _origins(self) -> dict[str, str]:
+        return {row.observation_id: row.sample_id for row in self.identities if row.augmented}
 
     def observation_ids(self) -> list[str]:
         """All wire observation ids, in dataset order."""

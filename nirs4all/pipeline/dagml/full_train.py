@@ -630,7 +630,7 @@ def _project_full_train(
                 train_score=blocks["final"].get(metric), val_score=blocks.get("test", {}).get(metric),
                 test_score=blocks.get("test", {}).get(metric),
                 sample_indices=[identity.to_int(sample_id) for sample_id in ids],
-                metadata={"physical_sample_id": list(ids)},
+                metadata=identity.sample_metadata(ids),
                 result_metadata={"evaluation": dict(evaluation), "native_partition": native_partition, "dagml_projection": {
                     "schema": "nirs4all.dagml-result-projection.v1", "config_name": config_name,
                     "producer_node": current_id, "role": "refit", "variant_id": report.get("variant_id"),

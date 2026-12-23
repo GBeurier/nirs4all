@@ -257,6 +257,7 @@ The tables below show the **store** field names. When using `result.top()` or `r
 | `y_pred` | numpy array | Predicted values |
 | `y_proba` | numpy array or None | Class probabilities (classification) |
 | `sample_indices` | numpy array or None | Original dataset indices |
+| `metadata` | dict | Columns with one value per sample. `physical_sample_id` holds the ID of each row. If the entry has augmented rows, `origin_sample_id` holds the ID of the original sample. An original row has its own ID there |
 | `weights` | numpy array or None | Per-sample weights |
 
 Test rows are in the order of your test data. The `val` and `train` rows of an

@@ -310,6 +310,7 @@ def run_companion(
     """Pair SDK presentation IDs with native scopes, never with row offsets."""
     outputs: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     observations: dict[str, dict[str, Any]] = {}
+    origins: dict[str, str] = {}
     presentations: dict[str, dict[str, Any]] = {}
     unscored = None
     fitted = {item["artifact_id"]: item for item in result._dagml_refit_artifacts}
@@ -331,6 +332,9 @@ def run_companion(
             unscored = row, source
             continue
         _record_group_labels(observations, row, header["dataset"])
+        labels = row["metadata"]
+        if "origin_sample_id" in labels:
+            origins.update((name, origin) for name, origin in zip(labels["physical_sample_id"], labels["origin_sample_id"], strict=True) if origin != name)
         primary = source["score_provenance"][role]
         key = (source["variant_id"], primary["producer_node"], primary["producer_port"])
         if key not in outputs:
@@ -363,6 +367,8 @@ def run_companion(
         raise ValueError("A retained workspace REFIT must identify exactly one SDK output")
     if observations:
         header["observation_groups"] = observations
+    if origins:
+        header["sample_origins"] = origins
     fields: dict[str, Any] = {}
     vocabulary = header.pop("class_vocabulary", None)
     if unscored is not None:

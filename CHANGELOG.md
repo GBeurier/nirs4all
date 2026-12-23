@@ -122,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   splitter. Synthetic rows stay in the training side of their original
   sample and are never validated. The run refuses synthetic rows outside
   the training partition, and a processing that only they have.
+- A training prediction with augmented rows names the original sample of each
+  row in `metadata["origin_sample_id"]`, also in the workspace.
 - **Recheck runs that used an `n4m` augmenter without a seed**, if it has no
   `variation_scope` parameter (27 augmenters, for example linear drift). Every
   row of the step got the same draw: 24 equal spectra gave 24 equal copies.

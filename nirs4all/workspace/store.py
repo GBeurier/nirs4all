@@ -1361,6 +1361,9 @@ class WorkspaceStore:
                     row.update({name: _restore_array(block[name], block[name + "_shape"]) for name in ("y_true", "y_pred", "y_proba")})
                     row.update(sample_indices=np.asarray(block["sample_indices"]), sample_metadata={"physical_sample_id": block["sample_ids"]},
                                weights=np.asarray(block["weights"]) if block["weights"] else None)
+                    origins = run.get("sample_origins", {})
+                    if not origins.keys().isdisjoint(block["sample_ids"]):
+                        row["sample_metadata"]["origin_sample_id"] = [origins.get(key, key) for key in block["sample_ids"]]
                     if presentation and block["sample_ids"] and native_role != "prediction":
                         for column, labels in run.get("observation_groups", {}).items():
                             destination = row["sample_metadata"]

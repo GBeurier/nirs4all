@@ -1,15 +1,20 @@
 """Synthetic rows added before a run train with their origin and are never evaluated."""
 
+import base64
+
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
+from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 
 pytestmark = pytest.mark.sklearn
 
@@ -119,6 +124,31 @@ def test_the_prediction_of_a_synthetic_row_keeps_its_own_id_and_the_target_of_it
             ids = np.asarray(row["sample_indices"])
             np.testing.assert_array_equal(np.sort(ids), np.flatnonzero(np.isin(origins, fit)))
             assert len(set(row["metadata"]["physical_sample_id"])) == len(ids)
+            names = dict(zip(ids.tolist(), row["metadata"]["physical_sample_id"], strict=True))
+            assert row["metadata"]["origin_sample_id"] == [names[origin] for origin in origins[ids]]
             np.testing.assert_allclose(np.ravel(row["y_true"]), Y[origins[ids]], rtol=1e-6)
             expected = Ridge().fit(spectra[ids], Y[origins[ids]]).predict(spectra[ids])
             np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=0, atol=2e-6)
+
+
+def test_the_workspace_keeps_the_origin_of_each_augmented_row(tmp_path) -> None:
+    augment = {"sample_augmentation": {"transformers": [FunctionTransformer(np.negative)], "count": 1, "selection": "all"}}
+    workspace, exported = tmp_path / "workspace", tmp_path / "train.parquet"
+    with nirs4all.run([augment, KFold(3), {"model": Ridge()}], (X, Y), workspace_path=workspace, save_charts=False, verbose=0) as result:
+        measured = {row["id"]: row for row in result.predictions.filter_predictions(load_arrays=True)}
+    for row in measured.values():
+        names, made = row["metadata"]["physical_sample_id"], np.asarray(row["sample_indices"]) >= TOTAL
+        assert ("origin_sample_id" in row["metadata"]) == made.any() == (row["partition"] == "train" and row["fold_id"] in {"0", "1", "2"})
+        if made.any():
+            values = [int(np.argmin(np.abs(Y - value))) for value in np.ravel(row["y_true"])]  # Every target is unique.
+            position = {index: name for index, name in zip(row["sample_indices"], names, strict=True) if index < TOTAL}
+            assert row["metadata"]["origin_sample_id"] == [position[index] for index in values]
+    with WorkspaceStore.open_readonly(workspace) as store:
+        assert {row["prediction_id"]: row["sample_metadata"] for row in store.iter_prediction_records()} == {key: row["metadata"] for key, row in measured.items()}
+    exported.write_bytes(base64.b64decode(export_prediction_arrays(str(workspace), {"format": "parquet", "partition": "train"})["content_base64"]))
+    for opened in (Predictions.from_workspace(workspace), Predictions.from_parquet(exported)):
+        with opened as predictions:
+            rows = predictions.filter_predictions(partition="train", load_arrays=True)
+            assert len(rows) == 6
+            for row in rows:
+                assert row["metadata"] == measured[row["id"]]["metadata"]

@@ -637,13 +637,13 @@ def _scores_to_run_result(
                 domain_metadata[part] = deepcopy(domains_by_key[source])
         target_metadata: dict[str, Any] = {}
         if arrays is not None:
-            sample_indices, sample_ids, y_true, y_pred, target_metadata, y_proba = arrays
+            sample_indices, sample_metadata, y_true, y_pred, target_metadata, y_proba = arrays
             kwargs["sample_indices"] = sample_indices
-            kwargs["n_samples"] = len(sample_ids)
+            kwargs["n_samples"] = len(sample_indices)
             # Native wire IDs are authoritative; positional indices are not.
             # Preserve them in the legacy-shaped buffer for native archive
             # persistence and later conformal presentation attachment.
-            kwargs["metadata"] = {"physical_sample_id": sample_ids}
+            kwargs["metadata"] = sample_metadata
             kwargs["y_true"] = y_true
             kwargs["y_pred"] = y_pred
             if y_proba is not None:
@@ -692,8 +692,8 @@ def _scores_to_run_result(
         variant_id: Any,
         partition: str,
         fold_id: str | None,
-    ) -> tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any], np.ndarray | None] | None:
-        """Return aligned sample indices, IDs, truth, predictions and target metadata.
+    ) -> tuple[list[int], dict[str, list[str]], np.ndarray, np.ndarray, dict[str, Any], np.ndarray | None] | None:
+        """Return aligned sample indices, ID columns, truth, predictions and target metadata.
 
         Looks up the ``(partition, fold_id)`` prediction block + its paired y_true block from
         ``variant_id``'s OWN frames (never another variant's — no cross-variant y_pred leakage), maps each
@@ -725,7 +725,7 @@ def _scores_to_run_result(
                                                  if classification_vocabulary is not None else block["class_labels"])
             if "host_probabilities" in block:
                 target_metadata["host_probabilities"] = True
-        return sample_indices, list(block["sample_ids"]), y_true, y_pred, target_metadata, block.get("y_proba")
+        return sample_indices, variant_identity.sample_metadata(block["sample_ids"]), y_true, y_pred, target_metadata, block.get("y_proba")
 
     # The refit-train / held-out test blocks are looked up PER-VARIANT below (`(variant_id, final/test,
     # None)`), NOT once globally — a LOSER must NOT borrow the winner's test/train under its own
