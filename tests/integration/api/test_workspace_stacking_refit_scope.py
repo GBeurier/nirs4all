@@ -186,7 +186,7 @@ def test_sequential_stack_without_cv_refuses_before_fit(tmp_path: Path, monkeypa
     x = np.random.default_rng(42).normal(size=(30, 4))
     y = x[:, 0] + x[:, 1]
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("stack with no held-out fold must not fit"))
-    with pytest.raises(RtError, match=r"(?i)fold|cv|oof"):
+    with pytest.raises(RtError, match="A MetaModel needs a splitter"):
         nirs4all.run(
             [Ridge(0.5), {"model": MetaModel(Ridge(0.1))}],
             (x, y, {"train": 24}),
