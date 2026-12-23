@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -20,7 +21,12 @@ func TestWorkspaceExperimentRevision(t *testing.T) {
 			HostRefit json.RawMessage `json:"host_refit"`
 		}
 	}
-	original, err := os.ReadFile(filepath.Join(fixture, "result_view.json"))
+	opened := filepath.Join(t.TempDir(), "results.json")
+	err := exec.Command(os.Getenv("NIRS4ALL_CORE_CLI"), "experiment-open", "--input", fixture, "--output", opened).Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(opened)
 	if err != nil {
 		t.Fatal(err)
 	}

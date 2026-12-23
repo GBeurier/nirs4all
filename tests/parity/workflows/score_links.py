@@ -262,7 +262,7 @@ def refuse_wrong_target(root, backup, env):
     """Refuse a linked report with a different target axis, even with correct hashes."""
     from unittest import TestCase
 
-    from dag_ml import DagMlValidationError
+    from dag_ml import DagMlValidationError, read_native_results_v2
     from nirs4all_core import native_workspace, open_experiment
 
     original, changed = root / "experiment", root / "wrong-target"
@@ -292,7 +292,7 @@ def refuse_wrong_target(root, backup, env):
         (changed / relative).write_bytes(payload)
         return hashlib.sha256(payload).hexdigest()
 
-    view = json.loads((changed / "result_view.json").read_bytes())
+    view = read_native_results_v2(changed / "results")
     (row,) = [
         row
         for row in view["predictions"]
@@ -314,7 +314,6 @@ def refuse_wrong_target(root, backup, env):
     index["results"]["manifest.json"] = store_json(
         "results/manifest.json", view["manifest"]
     )
-    index["result_view_sha256"] = store_json("result_view.json", view)
     store_json("experiment.json", index)
     assert (changed / "results/predictions.parquet").read_bytes() == (
         original / "results/predictions.parquet"
@@ -370,10 +369,11 @@ def refuse_wrong_target(root, backup, env):
             stdout=subprocess.PIPE,
         ).stdout
     )
-    assert projection == {
+    assert reason in projection["message"], projection
+    assert projection | {"message": ""} == {
         "validation_level": "hashed_native_projection",
         "model_prediction_closure": False,
-        "message": "Projected score target axis differs from prediction row",
+        "message": "",
     }
     return [
         {
@@ -389,7 +389,7 @@ def refuse_wrong_target(root, backup, env):
             "host": "js",
             "operation": "open_experiment",
             "case": "wrong-score-target",
-            "outcome": "inconsistent_projection_target",
+            "outcome": "invalid_score_target",
             **projection,
         }
     ]
