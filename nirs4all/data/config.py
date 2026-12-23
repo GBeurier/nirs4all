@@ -535,6 +535,10 @@ class DatasetConfigs:
                 f"warnings: {plan.warnings}"
             )
 
+        # The plan names the files that it leaves out, such as an ambiguous test set.
+        for message in plan.warnings:
+            warnings.warn(message, UserWarning, stacklevel=2)
+
         # The plan's resolved_spec carries absolute input paths, so from_io needs
         # no base_dir to re-load it. Reuse the from_io override-threading path so
         # io-side inference can still be overridden identically.

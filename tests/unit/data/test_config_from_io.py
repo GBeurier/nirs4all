@@ -687,3 +687,16 @@ def test_from_io_native_mapping_plan_keeps_resolved_metadata_and_task_override(t
         np.testing.assert_array_equal(dataset.y({"partition": "train"}).ravel(), y)
     else:
         assert dataset.task_type.value == "binary_classification"
+
+
+def test_from_io_infer_warns_about_the_files_that_it_leaves_out(tmp_path):
+    """Validation and test files leave the test set undecided: the loaded rows must not hide it."""
+    pytest.importorskip("nirs4all_io")
+    for part, rows in (("train", 8), ("val", 4), ("test", 5)):
+        x = np.random.default_rng(rows).random((rows, 4))
+        np.savetxt(tmp_path / f"X{part}.csv", x, delimiter=";", header="1000;1010;1020;1030", comments="")
+        np.savetxt(tmp_path / f"Y{part}.csv", x[:, :1], delimiter=";", header="y", comments="")
+    with pytest.warns(UserWarning, match=r"validation and test files found .*Xval\.csv.*none is used"):
+        configs, plan = DatasetConfigs.from_io_infer(str(tmp_path))
+    assert configs.get_dataset_at(0).num_samples == 8
+    assert any("none is used" in message for message in plan.warnings)

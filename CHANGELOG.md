@@ -173,6 +173,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     also given as `final_score`, because these rows made the choice.
   - *Tuples.* A tuple that declares `val` needs an explicit `test` selector to
     keep other rows for testing.
+- `DatasetConfigs.from_io_infer` now shows the warnings of its plan, for example
+  when a folder holds both validation and test files and neither is loaded.
 - `DatasetConfigs.from_io` and the dataset preview read `val_x`, `val_y` and
   `val_group` as the validation partition, as `DatasetConfigs` does. They read
   them as test data before.
