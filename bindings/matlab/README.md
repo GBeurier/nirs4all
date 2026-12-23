@@ -322,7 +322,7 @@ reports = nirs4all.resultCompare(experiment);
 predictions = nirs4all.resultPredictions(experiment);
 ```
 
-`experiment.view` holds the Core projection, and a stale revision raises
+`experiment.view` holds the results that Core read, and a stale revision raises
 Core's `revision_conflict`. Keep `raw` when you need the exact receipt or
 integer precision beyond MATLAB or Octave's decoded numeric range.
 

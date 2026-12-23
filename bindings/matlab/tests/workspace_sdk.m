@@ -34,7 +34,7 @@ assert(strcmp(otherRecord.payload_json, '{}'));
 
 runs = workspace.runs(); run = runs(1).run_id;
 rows = workspace.predictions(run); assert(numel(rows) == 5);
-expected = nirs4all.fromNativeJSON(fileread(fullfile(fixture, 'result_view.json')));
+expected = nirs4all.fromNativeJSON(native_results(fixture));
 assert(isequaln(rows, expected.predictions));
 
 data = struct('x', X, 'sample_ids', {sampleIds});

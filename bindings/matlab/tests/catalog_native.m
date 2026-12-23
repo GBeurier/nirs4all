@@ -17,7 +17,8 @@ X = data.sources(1).array.values;
 assert(strcmp(jsondecode(out).outputs(1).predictions(1).sample_ids{1}, ids{1}));
 fresh = model.retrain(dataset, "operands", operands);
 again = fresh.predict(X(1,:), "sampleIds", ids(1));
-assert(isequal(again.outputs(1).predictions.values, jsondecode(out).outputs(1).predictions.values));
+first = nirs4all.fromNativeJSON(out);   % jsondecode of Octave changes the last digit
+assert(isequal(again.outputs(1).predictions.values, first.outputs(1).predictions.values));
 operands.metadata.weight = rmfield(operands.metadata.weight,ids{1});
 refused = false;
 try

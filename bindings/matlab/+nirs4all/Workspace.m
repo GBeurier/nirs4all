@@ -20,7 +20,7 @@ classdef Workspace < handle
             obj.workspaceId = receipt.workspace_id;
             obj.revision = receipt.revision;
             if isfield(receipt.result, 'unsupported')
-                warning('nirs4all:workspace', ['The workspace holds entries of a later version ' ...
+                warning('nirs4all:workspace', ['The workspace holds entries of another version ' ...
                     'of nirs4all that cannot be read: %s'], jsonencode(receipt.result.unsupported));
             end
         end
