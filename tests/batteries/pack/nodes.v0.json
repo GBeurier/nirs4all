@@ -3,8 +3,8 @@
  "generated_by": "generate_nodes.py",
  "methods": {
   "package": "1.10.1",
-  "abi": "2.31.0",
-  "library_sha256": "ef5412942c8588a5384ea260b0ffd16579a7eb7979ab823cb7c09d897d55da0a"
+  "abi": "2.32.0",
+  "library_sha256": "61909c2e96cab999b2e04ebec44206cde884930b29cf1b8eede619c3a2b6d2ad"
  },
  "downstream": {
   "regression": {
@@ -16,13 +16,13 @@
  },
  "counts": {
   "nodes": 220,
-  "cases": 297,
+  "cases": 342,
   "cases_by_role": {
-   "transform": 121,
+   "transform": 149,
    "filter": 5,
-   "augmenter": 43,
-   "splitter": 11,
-   "regressor": 99,
+   "augmenter": 45,
+   "splitter": 19,
+   "regressor": 106,
    "classifier": 12,
    "multi_source": 6
   },
@@ -4489,7 +4489,9 @@
    "node_kinds": [
     "augmentation"
    ],
-   "capabilities": [],
+   "capabilities": [
+    "batch_dependent"
+   ],
    "state_format": "",
    "inputs": {
     "y": "required"
@@ -4558,7 +4560,9 @@
    "node_kinds": [
     "augmentation"
    ],
-   "capabilities": [],
+   "capabilities": [
+    "batch_dependent"
+   ],
    "state_format": "",
    "inputs": {
     "y": "required",
@@ -4673,6 +4677,22 @@
      "role": "augmenter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {},
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.noise.gaussian_noise#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "sigma": 0.03,
+      "seed": 42
+     },
      "inputs": {},
      "compare": [
       "augmented_x"
@@ -4798,6 +4818,22 @@
      "role": "augmenter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {},
+     "compare": [
+      "augmented_x"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "augmentation.noise.multiplicative_noise#augmenter.options",
+     "role": "augmenter",
+     "fixture": "regression",
+     "parameters": {
+      "sigma_gain": 0.03,
+      "seed": 42
+     },
      "inputs": {},
      "compare": [
       "augmented_x"
@@ -6233,7 +6269,9 @@
    "node_kinds": [
     "augmentation"
    ],
-   "capabilities": [],
+   "capabilities": [
+    "batch_dependent"
+   ],
    "state_format": "",
    "inputs": {},
    "required_when": [],
@@ -7805,6 +7843,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "models.ensembles.bagging_pls#regressor.options",
+     "role": "regressor",
+     "fixture": "regression",
+     "parameters": {
+      "n_estimators": 7,
+      "seed": 13
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -7878,6 +7934,24 @@
      "role": "regressor",
      "fixture": "regression_multitarget",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "models.ensembles.boosting_pls#regressor.options",
+     "role": "regressor",
+     "fixture": "regression",
+     "parameters": {
+      "n_estimators": 7,
+      "learning_rate": 0.3
+     },
      "inputs": {
       "y": "y"
      },
@@ -8086,6 +8160,25 @@
      "role": "regressor",
      "fixture": "regression_multitarget",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "models.ensembles.random_subspace_pls#regressor.options",
+     "role": "regressor",
+     "fixture": "regression",
+     "parameters": {
+      "n_estimators": 7,
+      "features_per_subspace": 5,
+      "seed": 13
+     },
      "inputs": {
       "y": "y"
      },
@@ -8443,6 +8536,12 @@
      "default": false
     },
     {
+     "name": "scale_y",
+     "type": "bool",
+     "required": false,
+     "default": false
+    },
+    {
      "name": "preset",
      "type": "enum",
      "required": false,
@@ -8511,6 +8610,12 @@
      "required": false,
      "default": 2,
      "min": 1
+    },
+    {
+     "name": "scale_y",
+     "type": "bool",
+     "required": false,
+     "default": false
     },
     {
      "name": "preset",
@@ -10235,6 +10340,23 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "models.regularized.ridge#regressor.options",
+     "role": "regressor",
+     "fixture": "regression",
+     "parameters": {
+      "alpha": 0.5
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -10681,6 +10803,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "models.sparse.fused_sparse_pls#regressor.options",
+     "role": "regressor",
+     "fixture": "regression",
+     "parameters": {
+      "l1_lambda": 0.05,
+      "fusion_lambda": 0.5
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -10769,6 +10909,26 @@
      "role": "regressor",
      "fixture": "regression_sources",
      "parameters": {},
+     "inputs": {
+      "y": "y",
+      "feature_groups": "feature_groups"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "models.sparse.group_sparse_pls#regressor.options",
+     "role": "regressor",
+     "fixture": "regression_sources",
+     "parameters": {
+      "keep_groups": [
+       1
+      ]
+     },
      "inputs": {
       "y": "y",
       "feature_groups": "feature_groups"
@@ -11628,6 +11788,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "models.transfer.di_pls#regressor.options",
+     "role": "regressor",
+     "fixture": "regression_target_domain",
+     "parameters": {
+      "di_lambda": 0.7
+     },
+     "inputs": {
+      "y": "y",
+      "target_domain": "x_target"
+     },
+     "compare": [
+      "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -12470,6 +12648,23 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "preprocessing.baselines.detrend#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "polyorder": 2
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -13239,6 +13434,26 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "preprocessing.derivatives.savitzky_golay#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "window_length": 7,
+      "polyorder": 2,
+      "deriv": 1,
+      "mode": "interp"
+     },
      "inputs": {
       "y": "y"
      },
@@ -14557,6 +14772,23 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "preprocessing.scatter.area_normalization#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "method": "trapz"
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -14787,6 +15019,25 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "preprocessing.scatter.local_snv#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "window": 5,
+      "pad_mode": "constant",
+      "constant_value": 0.25
+     },
      "inputs": {
       "y": "y"
      },
@@ -15161,6 +15412,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "preprocessing.scatter.robust_snv#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "with_center": false,
+      "k": 1.7
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -15220,6 +15489,23 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "preprocessing.scatter.snv#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "ddof": 1
+     },
      "inputs": {
       "y": "y"
      },
@@ -17041,6 +17327,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.bipls#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_intervals": 3
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -17107,6 +17411,25 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.bve#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_components": 2,
+      "seed": 7
+     },
      "inputs": {
       "y": "y"
      },
@@ -17380,6 +17703,25 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.cars#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_runs": 8,
+      "seed": 7
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -17495,6 +17837,26 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.emcuve#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "noise_features": 12,
+      "noise_seed": 7,
+      "n_ensembles": 3
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -17593,6 +17955,25 @@
      "fixture": "regression",
      "parameters": {
       "top_k": 5
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.enpls_fs#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "top_k": 3,
+      "n_runs": 12
      },
      "inputs": {
       "y": "y"
@@ -17867,6 +18248,26 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.ga#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "preset": "plsvarsel",
+      "generations": 3,
+      "binary_population_size": 8
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -18107,6 +18508,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.interval_select#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "interval_width": 3
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -18180,6 +18599,25 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.ipw#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_components": 2,
+      "n_iterations": 3
+     },
      "inputs": {
       "y": "y"
      },
@@ -18350,6 +18788,27 @@
       "window_size": 3,
       "initial_intervals": 5,
       "n_iterations": 100
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.irf#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_components": 2,
+      "window_size": 3,
+      "initial_intervals": 3,
+      "n_iterations": 8
      },
      "inputs": {
       "y": "y"
@@ -18559,6 +19018,25 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.pso#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_swarm": 8,
+      "n_iterations": 5
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -18709,6 +19187,28 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.random_frog#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "top_k": 5,
+      "n_components": 2,
+      "n_iterations": 12,
+      "initial_size": 3,
+      "seed": 7
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -18775,6 +19275,25 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.randomization#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_permutations": 20,
+      "alpha": 0.5
+     },
      "inputs": {
       "y": "y"
      },
@@ -18858,6 +19377,24 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.rep#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_components": 2
+     },
      "inputs": {
       "y": "y"
      },
@@ -18980,6 +19517,25 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.scars#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_loops": 5,
+      "n_monte_carlo": 8
+     },
      "inputs": {
       "y": "y"
      },
@@ -19392,6 +19948,25 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.spa#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "preset": "auswahl_0_9",
+      "top_k": 5
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -19600,6 +20175,26 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.stability#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "top_k": 5,
+      "n_runs": 12,
+      "seed": 7
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -19728,6 +20323,26 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.swpa_pls#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_runs": 44,
+      "window_size": 3,
+      "alpha": 0.1
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -19800,6 +20415,29 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.t2#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_components": 2,
+      "alpha_thresholds": [
+       0.1,
+       0.3,
+       0.5
+      ]
+     },
      "inputs": {
       "y": "y"
      },
@@ -19983,6 +20621,25 @@
      "role": "transform",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.uve#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "noise_features": 12,
+      "noise_seed": 7
+     },
      "inputs": {
       "y": "y"
      },
@@ -20256,6 +20913,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.vip_spa#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "vip_threshold": 0.3
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -20397,6 +21072,26 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "selection.vissa#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "n_components": 2,
+      "n_submodels": 12,
+      "ratio": 0.5
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -20461,6 +21156,25 @@
      "fixture": "regression",
      "parameters": {
       "top_k": 5
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "transform",
+      "selected_indices"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "selection.wvc#transform.options",
+     "role": "transform",
+     "fixture": "regression",
+     "parameters": {
+      "top_k": 3,
+      "normalize": false
      },
      "inputs": {
       "y": "y"
@@ -20640,6 +21354,26 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "splitters.binned_strat_group_kfold#splitter.options",
+     "role": "splitter",
+     "fixture": "regression_groups",
+     "parameters": {
+      "n_splits": 3,
+      "n_bins": 2,
+      "seed": 42
+     },
+     "inputs": {
+      "y": "y",
+      "groups": "groups"
+     },
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -20715,6 +21449,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "splitters.kbins_stratified#splitter.options",
+     "role": "splitter",
+     "fixture": "regression",
+     "parameters": {
+      "n_bins": 2,
+      "seed": 42
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -20772,6 +21524,21 @@
      "role": "splitter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {},
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "splitters.kennard_stone#splitter.options",
+     "role": "splitter",
+     "fixture": "regression",
+     "parameters": {
+      "test_size": 0.3
+     },
      "inputs": {},
      "compare": [
       "folds"
@@ -20850,6 +21617,21 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "splitters.kmeans#splitter.options",
+     "role": "splitter",
+     "fixture": "regression",
+     "parameters": {
+      "seed": 42
+     },
+     "inputs": {},
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -20891,6 +21673,21 @@
      "role": "splitter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {},
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "splitters.split_splitter#splitter.options",
+     "role": "splitter",
+     "fixture": "regression",
+     "parameters": {
+      "seed": 42
+     },
      "inputs": {},
      "compare": [
       "folds"
@@ -21042,6 +21839,23 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "splitters.spxy_fold#splitter.options",
+     "role": "splitter",
+     "fixture": "regression",
+     "parameters": {
+      "n_splits": 3
+     },
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -21159,6 +21973,24 @@
      "direct": {
       "outcome": "run"
      }
+    },
+    {
+     "id": "splitters.spxy_g_fold#splitter.options",
+     "role": "splitter",
+     "fixture": "regression_groups",
+     "parameters": {
+      "n_splits": 3
+     },
+     "inputs": {
+      "y": "y",
+      "groups": "groups"
+     },
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
     }
    ]
   },
@@ -21206,6 +22038,23 @@
      "role": "splitter",
      "fixture": "regression",
      "parameters": {},
+     "inputs": {
+      "y": "y"
+     },
+     "compare": [
+      "folds"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "splitters.systematic_circular#splitter.options",
+     "role": "splitter",
+     "fixture": "regression",
+     "parameters": {
+      "seed": 42
+     },
      "inputs": {
       "y": "y"
      },
