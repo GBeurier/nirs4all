@@ -30,7 +30,7 @@ _AUGMENTATION_OPTIONS = frozenset({
 
 
 def warn_unused_step_keys(steps: Any) -> None:
-    """Warn about every key of a recipe that has no effect, with the keys that have one.
+    """Warn about every key and every constraint member of a recipe that has no effect, with those that have one.
 
     The recipe runs as if the key were absent. Other keys beside ``model`` are
     parameters of the estimator, which refuses the unknown ones.
@@ -38,9 +38,56 @@ def warn_unused_step_keys(steps: Any) -> None:
     Raises:
         NotImplementedError: If a step has no known step keyword.
     """
+    _warn_step_keys(steps)
+    _warn_constraint_members(steps)
+
+
+def _warn_constraint_members(node: Any) -> None:
+    """Warn about a member of ``_mutex_``, ``_requires_`` or ``_exclude_`` that is no choice of the generator."""
+    from ._generator.constraints import parse_constraints, validate_constraints
+    from .component_serialization import deserialize_component, serialize_component
+    from .pipeline_config import PipelineConfigs
+
+    for child in node.values() if isinstance(node, dict) else node if isinstance(node, (list, tuple)) else ():
+        _warn_constraint_members(child)
+    if not isinstance(node, dict) or not any(parse_constraints(node).values()):
+        return
+    # A run compares the operators that it creates, so a class, its import path and its default parameters are equal.
+    node = deserialize_component({key: value for key, value in node.items() if str(key).startswith("_")})
+    node = serialize_component(PipelineConfigs._preprocess_steps(node))
+    choices = _constraint_choices(node.get("_or_", node.get("_cartesian_")))
+    if choices is None:
+        return
+    unknown = [error for error in validate_constraints(parse_constraints(node), choices) if error.endswith("not in choices")]
+    if unknown:
+        listed = [choice for index, choice in enumerate(choices) if choice not in choices[:index]]
+        _warn(f"Constraint members without effect, because they match no choice of the generator: {'; '.join(unknown)}. Possible members: {listed}.")
+
+
+def _constraint_choices(options: Any) -> list[Any] | None:
+    """List every value that a constraint can name, or return None if a choice is itself computed."""
+    from ._generator.keywords import has_nested_generator_keywords
+
+    if not isinstance(options, (list, tuple)):
+        return None
+    choices: list[Any] = []
+    for option in options:
+        if isinstance(option, dict) and "_or_" in option:
+            nested = _constraint_choices(option["_or_"])
+        elif has_nested_generator_keywords(option):
+            nested = None
+        else:
+            nested = [option, *option] if isinstance(option, (list, tuple)) else [option]
+        if nested is None:
+            return None
+        choices.extend(nested)
+    return choices
+
+
+def _warn_step_keys(steps: Any) -> None:
     if isinstance(steps, list):
         for step in steps:
-            warn_unused_step_keys(step)
+            _warn_step_keys(step)
         return
     if not isinstance(steps, dict):
         return
@@ -51,7 +98,7 @@ def warn_unused_step_keys(steps: Any) -> None:
         for key, value in steps.items():
             # The alternatives and stages of a generator are steps; the mapping of a grid holds parameters.
             if str(key).startswith("_") and isinstance(value, list):
-                warn_unused_step_keys(value)
+                _warn_step_keys(value)
         return
     if len(keywords) > 1:
         _warn(f"One step holds several step keywords: {keywords}. Only one of them runs. Write one step for each, in the order they must run.")
@@ -83,7 +130,7 @@ def warn_unused_step_keys(steps: Any) -> None:
         if isinstance(value, dict):
             bodies = value.get("steps") if any(key in value for key in _BRANCH_CRITERIA) else value
             value = list(bodies.values()) if isinstance(bodies, dict) else bodies
-        warn_unused_step_keys(value)
+        _warn_step_keys(value)
 
 
 def _refuse_unknown_keyword(step: dict[str, Any]) -> None:

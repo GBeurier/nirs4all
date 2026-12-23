@@ -623,6 +623,8 @@ SDK 1.10.0 refused these recipes before the first fit.
 - It accepts steps that are a class path, a chart name, a list or `null`, as
   `run` does.
 - `run` names an unknown step keyword and lists the known ones.
+- `run` and `config validate` warn when a member of `_mutex_`, `_requires_` or
+  `_exclude_` matches no choice of its generator, and list the choices.
 
 ### Calibration and prediction
 

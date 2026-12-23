@@ -46,3 +46,11 @@ def test_sweep_without_splitter(keywords, data, tmp_path):
     step = {"model": {"class": RIDGE, "params": {"positive": True}}, **keywords}
     result = nirs4all.run([step], data, workspace_path=tmp_path, verbose=0, save_charts=False)
     assert len({row["config_name"] for row in result.predictions.filter_predictions()}) == 2
+
+
+def test_run_warns_about_an_unknown_constraint_member(data, tmp_path):
+    scaler = "sklearn.preprocessing.MinMaxScaler"
+    generator = {"_or_": [scaler, "sklearn.preprocessing.StandardScaler", None], "pick": 2, "_mutex_": [["MinMaxScalr", None]]}
+    with pytest.warns(UserWarning, match="'MinMaxScalr' not in choices.*Possible members: .*MinMaxScaler"):
+        result = nirs4all.run([FOLDS, generator, {"model": RIDGE}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
+    assert len({row["config_name"] for row in result.predictions.filter_predictions(partition="val")}) == 3

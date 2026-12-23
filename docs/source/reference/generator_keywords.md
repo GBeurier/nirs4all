@@ -963,7 +963,7 @@ print(expand_spec(spec))
 
 **Expanded result:** five pairs: AC, AD, BC, BD, CD. AB is removed.
 
-Constraints match the actual selected items. In a real operator specification, use the corresponding complete item descriptions rather than unrelated labels. Inspect filtered expansion before fitting.
+Constraints match the actual selected items. In a real operator specification, use the corresponding complete item descriptions rather than unrelated labels. A run warns about a member that matches no choice, and lists the possible ones. Inspect filtered expansion before fitting.
 
 (generator-keyword-requires)=
 ### `_requires_`

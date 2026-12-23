@@ -218,6 +218,29 @@ pipeline:
         (warning,) = warnings
         assert warning.startswith("Step 1: Keys without effect beside 'y_processing': ['scale']")
 
+    @pytest.mark.parametrize("keyword", ["_mutex_", "_requires_", "_exclude_"])
+    def test_constraint_member_that_matches_no_choice(self, keyword):
+        """A constraint with a typing error removes nothing, so a warning names the value and the choices."""
+        generator = {"_or_": [{"class": SCALER}, None, {"_or_": [{"class": PLS}]}], "pick": 2, keyword: [["StandardScalr", None]]}
+        for step in (generator, {"feature_augmentation": generator}):
+            is_valid, errors, warnings = validate_pipeline_config([step])
+            assert (is_valid, errors) == (True, [])
+            (warning,) = warnings
+            assert f"{keyword}[0][0]: 'StandardScalr' not in choices" in warning
+            assert "StandardScaler', None, 'sklearn.cross_decomposition._pls.PLSRegression']" in warning
+
+    def test_constraint_members_that_match_a_choice(self):
+        """A class, its path and its default parameters are one operator, as in a run. Computed choices are not listed."""
+        from sklearn.preprocessing import StandardScaler
+
+        for member in (SCALER, {"class": SCALER}, {"class": SCALER, "params": {"with_mean": True}}, StandardScaler, StandardScaler()):
+            for generator in (
+                {"_or_": [{"class": SCALER}, None], "pick": 2, "_mutex_": [[member, None]]},
+                {"_cartesian_": [{"_or_": [{"class": SCALER}, {"class": PLS}]}, {"_or_": [None]}], "_mutex_": [[member, None]]},
+            ):
+                assert validate_pipeline_config([generator])[2] == []
+        assert validate_pipeline_config([{"_or_": [{"_range_": [1, 3]}, 5], "pick": 2, "_mutex_": [[2, 5]]}])[2] == []
+
 
 class TestValidateDatasetConfig:
     """Test suite for dataset configuration validation."""
