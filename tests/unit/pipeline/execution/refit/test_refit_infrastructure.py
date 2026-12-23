@@ -491,7 +491,8 @@ class TestPredictionsRefitContext:
             native = workspace.query_predictions(run["run_id"])
             cv_context = {row["fold_id"]: row["refit_context"] for row in native if row["partition"] == "val"}
             assert set(cv_context.values()) == {""}
-            assert {row["fold_id"]: row["refit_context"] for row in cv} == cv_context
+            # As in SDK 1.10.0, a row that belongs to no refit has no context.
+            assert {row["fold_id"]: row["refit_context"] for row in cv} == dict.fromkeys(cv_context)
             (block,) = [row for row in native if row["partition"] == "train" and row["fold_id"] == "final"]
             assert block["refit_context"] == REFIT_CONTEXT_STANDALONE
             arrays = store.get_prediction(stored["prediction_id"], load_arrays=True)
