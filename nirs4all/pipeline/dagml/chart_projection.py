@@ -9,6 +9,7 @@ import copy
 import csv
 import html
 import json
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -212,6 +213,12 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
             elif (isinstance(step, dict) and set(step) == {"preprocessing"}) or (not isinstance(step, dict) and hasattr(step, "transform") and not hasattr(step, "predict")):
                 prefix += 1
             continue
+        if exclusion_count and len(exclusion_stages) != sum(isinstance(item, dict) and "exclude" in item for item in pipeline):
+            name = next(iter(step)) if isinstance(step, dict) else step
+            warnings.warn(f"{name} is not drawn: the rows that this exclude removes are not known to the chart. "
+                          "Give the filters of a first exclude step as a list, or place the chart before exclude.",
+                          UserWarning, stacklevel=2)
+            continue
         materialized_stage = transform_snapshots.get((augmentation_count, prefix)) if augmentation_count else None
         snapshot_source = materialized_stage if materialized_stage is not None else (
             cast(list[Any], augmentation_snapshots)[augmentation_count - 1] if augmentation_count else (
@@ -220,15 +227,13 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
         )
         snapshot = copy.deepcopy(snapshot_source)
         if exclusion_count:
-            if len(exclusion_stages) < exclusion_count:
-                raise RuntimeError("Chart exclusion stages are missing from the scored training pass.")
             for sample_ids, reason, cascade in exclusion_stages[:exclusion_count]:
                 if sample_ids:
                     snapshot._indexer.mark_excluded(sample_ids, reason=reason, cascade_to_augmented=cascade)  # noqa: SLF001
         snapshot.set_folds(_folds_from_scores(result) if after_split else [])
         pending_prefix = 0 if materialized_stage is not None else (prefix - prefix_at_last_augmentation if augmentation_count else prefix)
         if pending_prefix:
-            values = _apply_refit_prefix(np.asarray(snapshot.x({}, layout="2d")), fitted_steps, pending_prefix)
+            values = _apply_refit_prefix(np.asarray(snapshot.x({}, layout="2d", include_excluded=True)), fitted_steps, pending_prefix)
             snapshot.add_merged_features(values, processing_name=f"refit_stage_{pending_prefix}")
             if result.execution_lane == "mixed" and values.dtype == np.float64:
                 # The standard SpectroDataset reset stores float32. Retain the
