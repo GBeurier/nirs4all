@@ -110,7 +110,7 @@ def _frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
 
 
 def _prediction_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
-    return _frame([{**row, "created_at": datetime.fromisoformat(row["created_at"])} for row in rows])
+    return _frame([{**row, "created_at": datetime.fromisoformat(row["created_at"]) if row["created_at"] else None} for row in rows])
 
 
 def _aggregate_fields(row: dict[str, Any], view: dict[str, Any]) -> dict[str, Any]:
@@ -1027,8 +1027,7 @@ class WorkspaceStore:
 
         if self.get_chain(chain_id) is None:
             raise KeyError(f"Chain not found: {chain_id}")
-        return replay_chain(self, chain_id, X, wavelengths, trust_host_state=trust_host_state,
-                            expected_workspace_id=self._workspace_id, expected_revision=self._project.revision)
+        return replay_chain(self, chain_id, X, wavelengths, trust_host_state=trust_host_state)
 
     def export_pipeline_config(self, pipeline_id: str, output_path: str | Path) -> Path:
         """Write the steps of a pipeline as JSON, after the expansion of its generators."""
@@ -1391,6 +1390,35 @@ class WorkspaceStore:
                                 destination = projection.setdefault("group_labels", {})
                             destination[column] = [labels[key] for key in block["sample_ids"]]
                 yield row
+        if (measurements_only or not include_display_aliases or not self._project.index.get("predictions")
+                or any(value is not None for value in (run_id, pipeline_id, chain_id, fold_id)) or not _matches("prediction", partition)):
+            return
+        from nirs4all.api._native_prediction import _sdk_payload, _to_predict_result, standalone_records
+
+        # A prediction saved without a run has no chain, fold or score: a ranking or a model export cannot select it.
+        for record in standalone_records(self):
+            saved = _sdk_payload(record) or {}
+            if not _matches(saved.get("dataset_name"), dataset_name) or not _matches(record["prediction_id"], prediction_id):
+                continue
+            result, points = _to_predict_result(record), record["prediction"]
+            row = {
+                **dict.fromkeys((*PREDICTION_COLUMNS, "run_id", "native_run_id", "branch_path")),
+                "prediction_id": record["prediction_id"], "dataset_name": saved.get("dataset_name"), "created_at": saved.get("created_at", ""),
+                "model_name": saved.get("model_name"), "model_class": saved.get("model_classname"), "metric": saved.get("metric"),
+                "partition": "prediction", "native_partition": "prediction", "refit_context": "standalone_prediction",
+                "task_type": "classification" if "vocabulary" in points else "regression", "n_samples": len(result), "step_idx": 0,
+                "n_features": saved.get("n_features") or 0, "scores": "{}", "preprocessings": _json(saved.get("preprocessings")),
+                "exclusion_count": 0, "exclusion_rate": 0.0,
+            }
+            if presentation:
+                row.update(config_name="", result_metadata=saved.get("result_metadata") or {})
+            if load_arrays:
+                chances, ids = points.get("probabilities"), result.sample_ids
+                row.update(y_true=np.empty(0), y_pred=result.y_pred, weights=None, sample_indices=np.asarray(() if result.sample_indices is None else result.sample_indices),
+                           y_proba=np.asarray(chances["values"])[:, np.argsort(chances["class_ids"])] if chances else np.empty(0),
+                           sample_metadata={**(saved.get("metadata") or {}), **({} if ids is None else {"physical_sample_id": ids})},
+                           **{name: result.metadata[name] for name in ("X", "spectra") if name in result.metadata})
+            yield row
 
     def get_chain_predictions(self, chain_id: str, partition: str | None = None, fold_id: str | int | None = None) -> pl.DataFrame:
         """Read individual fold or terminal descriptors without loading fitted state."""
@@ -1404,6 +1432,8 @@ class WorkspaceStore:
     ) -> pl.DataFrame:
         """List evaluation outputs, display aliases and unscored predictions, the newest run first.
 
+        A prediction saved with ``save_workspace_predict_result`` is one row with
+        ``refit_context="standalone_prediction"``, without a run, chain, fold or score.
         Use ``partition="prediction"`` for the target-free outputs of a fitted
         model or :meth:`iter_prediction_records` to enumerate measurements.
         """
@@ -1417,8 +1447,8 @@ class WorkspaceStore:
         rows.sort(key=lambda row: row["created_at"])
         started: dict[str, str] = {}
         for row in rows:
-            started.setdefault(row["run_id"], row["created_at"])
-        rows.sort(key=lambda row: started[row["run_id"]], reverse=True)
+            started.setdefault(row["run_id"] or row["prediction_id"], row["created_at"])
+        rows.sort(key=lambda row: started[row["run_id"] or row["prediction_id"]], reverse=True)
         return _prediction_frame(_slice(rows, limit, offset))
 
     def top_predictions(
@@ -1440,7 +1470,7 @@ class WorkspaceStore:
                 "Cannot rank individual fold predictions across fitted target domains; use native macro chain summaries.")
         dataset = None if dataset_name is None else _only(dataset_name)
         rows = [row for row in self._predictions(dataset_name=dataset, partition=partition)
-                if task_type is None or matches_task_type(row["task_type"], task_type)]
+                if row["chain_id"] is not None and (task_type is None or matches_task_type(row["task_type"], task_type))]
         if not rows:
             return pl.DataFrame()
         # Equal scores keep the order of writing: the plain average of the folds comes before the weighted one.
@@ -1472,7 +1502,7 @@ class WorkspaceStore:
                 yield _aggregate_record(row, *row.pop("aggregate_view"), load_arrays=load_arrays)
                 continue
             if load_arrays:
-                row["sample_ids"] = row["sample_metadata"]["physical_sample_id"]
+                row["sample_ids"] = row["sample_metadata"].get("physical_sample_id")
             if include_inputs and current != row["native_run_id"]:
                 current = row["native_run_id"]
                 inputs = RetainedInputs.open(self._project, current)
@@ -1566,7 +1596,7 @@ class WorkspaceStore:
         """Read one identified output with optional native-shaped arrays."""
         row = next(self._prediction_records(prediction_id=_only(prediction_id), load_arrays=load_arrays, include_inputs=include_inputs), None)
         if row is not None:
-            row["created_at"] = datetime.fromisoformat(row["created_at"])
+            row["created_at"] = datetime.fromisoformat(row["created_at"]) if row["created_at"] else None
         return {"X": None, "spectra": None, **row} if row is not None and load_arrays else row
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
@@ -1587,6 +1617,7 @@ class WorkspaceStore:
                 branch_id=row["branch_id"], branch_name=row["branch_name"],
                 y_true=row.get("y_true"), y_pred=row.get("y_pred"), y_proba=row.get("y_proba"),
                 sample_indices=row.get("sample_indices"), metadata=row.get("sample_metadata"), weights=row.get("weights"),
+                X=row.get("X"), spectra=row.get("spectra"),
             )
             holder._buffer[-1].update(
                 id=row["prediction_id"], prediction_id=row["prediction_id"], created_at=row["created_at"],

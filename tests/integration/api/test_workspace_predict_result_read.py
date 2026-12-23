@@ -123,3 +123,56 @@ def test_public_predict_result_bulk_keeps_only_point_bearing_macro_evaluations(p
     }
     assert all(row.interval_coverages == () and row.conformal_guarantee_status is None for row in rows)
     assert not (project / "store.sqlite").exists()
+
+
+def test_saved_prediction_is_listed_with_the_runs_but_never_ranked(project, tmp_path):
+    """A prediction made elsewhere has a dataset, a model name and arrays, but no trained model and no score."""
+    from nirs4all.data.predictions import Predictions
+    from nirs4all.workspace.store import WorkspaceStore
+
+    x = np.random.default_rng(4).normal(size=(24, 3))
+    nirs4all.run([KFold(3), Ridge()], (x, x[:, 0]), workspace_path=project, verbose=0, save_charts=False)
+    trained = Predictions.from_workspace(project)
+    ranking = [row["id"] for row in trained.top(99, score_scope="all")]
+    result = nirs4all.PredictResult(y_pred=np.array([1.5, 2.5]), sample_ids=["b", "a"], preprocessing_steps=["SNV"])
+    saved = nirs4all.save_workspace_predict_result(project, result, dataset_name="wheat", model_name="PLS", metric="rmse", X=x[:2])
+    unlabeled = nirs4all.save_workspace_predict_result(
+        project, nirs4all.PredictResult(y_pred=np.array(["low", "high"])), dataset_name="grade", task_type="classification",
+        class_vocabulary={"schema_version": 1, "class_labels": [0, 1], "label_names": ["high", "low"]},
+        probabilities={"class_ids": [1, 0], "values": [[0.2, 0.8], [0.6, 0.4]]},
+    )
+
+    merged = tmp_path / "merged"
+    assert not Predictions.merge_stores([project], merged).errors
+    for path in (project, merged):
+        rows = Predictions.from_workspace(path)
+        assert rows.num_predictions == trained.num_predictions + 2
+        assert rows.get_datasets() == ["array_dataset", "grade", "wheat"]
+        row, = Predictions.from_workspace(path, dataset_name="wheat").filter_predictions()
+        assert (row["id"], row["model_name"], row["partition"], row["refit_context"]) == (saved, "PLS", "prediction", "standalone_prediction")
+        np.testing.assert_array_equal(row["y_pred"], result.y_pred)
+        np.testing.assert_array_equal(row["X"], x[:2])
+        restored = rows.get_predict_result_by_id(saved)
+        assert (restored.sample_ids, restored.preprocessing_steps) == (["b", "a"], ["SNV"])
+        for scope in ("all", "mix", "refit", "folds"):
+            for partition in ("val", "prediction", None):
+                assert not {row["dataset_name"] for row in rows.top(99, score_scope=scope, rank_partition=partition)} & {"wheat", "grade"}
+        assert [row["id"] for row in rows.top(99, score_scope="all")] == ranking
+        assert rows.get_best(dataset_name="wheat") is None
+        with WorkspaceStore.open_readonly(path) as store:
+            listed, = store.query_predictions(dataset_name="wheat").to_dicts()
+            assert [listed[key] for key in ("prediction_id", "run_id", "chain_id", "val_score", "scores")] == [saved, None, None, None, "{}"]
+            assert store.query_predictions().height == rows.num_predictions
+            assert store.query_predictions(partition="val").height == len(trained.filter_predictions(partition="val"))
+            found = store.get_prediction(saved, load_arrays=True)
+            np.testing.assert_array_equal(found["y_pred"], result.y_pred)
+            assert found["sample_ids"] == ["b", "a"] and found["created_at"].tzinfo is not None
+            category = store.get_prediction(unlabeled, load_arrays=True)
+            assert category["y_pred"].tolist() == ["low", "high"] and category["sample_ids"] is None
+            np.testing.assert_array_equal(category["y_proba"], [[0.8, 0.2], [0.4, 0.6]])  # Columns in the order of the vocabulary.
+            assert set(store.query_top_chains(n=99)["dataset_name"]) == {"array_dataset"}
+            assert {row["dataset_name"] for row in store.top_predictions(-1, partition=None).to_dicts()} == {"array_dataset"}
+            assert store.list_runs().height == 1
+        assert len(nirs4all.load_workspace_predict_results(path, dataset_name="wheat")) == 1
+        with pytest.raises(ValueError, match="chain_id"):
+            nirs4all.predict(row, x, workspace_path=path, trust_host_state=True)

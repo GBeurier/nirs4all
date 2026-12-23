@@ -9,6 +9,7 @@ guarantee. A fresh destination initializes a Core project.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -51,6 +52,7 @@ _CALIBRATION_ROUTE = "provided_arrays"
 _PHYSICAL_ROLE = "physical_sample_ids"
 _PAYLOAD_KEYS = frozenset(
     {
+        "created_at",
         "dataset_name",
         "metadata",
         "metric",
@@ -177,6 +179,7 @@ def save_native_prediction(
         sample_metadata.pop("native_prediction", None)
         stored_metadata.pop("native_prediction", None)
     payload = {
+        "created_at": datetime.now(UTC).isoformat(),
         "dataset_name": provenance.get("dataset_name", "prediction_dataset") if dataset_name is None else dataset_name,
         "metadata": sample_metadata,
         "metric": provenance.get("metric", "") if metric is None else metric,
@@ -345,7 +348,7 @@ def native_prediction_records(
             rows = list(store.iter_prediction_records(dataset_name=dataset_name, measurements_only=False, include_inputs=True))
         else:
             selected = store.get_prediction(prediction_id, load_arrays=True, include_inputs=True)
-            rows = [selected] if selected is not None and (dataset_name is None or selected["dataset_name"] == dataset_name) else []
+            rows = [selected] if selected is not None and selected["chain_id"] is not None and (dataset_name is None or selected["dataset_name"] == dataset_name) else []
     # A same-run prediction has both a typed Core block and an SDK
     # descriptor. Present it once, using the descriptor when available.
     linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}
@@ -564,7 +567,7 @@ def _sdk_result(record: Mapping[str, Any], payload: Mapping[str, Any]) -> Predic
     prediction = record["prediction"]
     points, category, inputs = _result_arrays(record)
     labels = prediction.get("sample_labels")
-    if set(payload) != _PAYLOAD_KEYS or payload["sample_label_role"] != (None if labels is None else _PHYSICAL_ROLE):
+    if set(payload) | {"created_at"} != _PAYLOAD_KEYS or payload["sample_label_role"] != (None if labels is None else _PHYSICAL_ROLE):
         raise ValueError(f"Prediction {record['prediction_id']} has an invalid {_ANNOTATION_PROFILE} annotation")
     indices = payload["sample_indices"]
     if payload["point_ndim"] not in (1, 2) or (payload["point_ndim"] == 1 and points.shape[1] != 1) or (indices is not None and len(indices) != len(points)):

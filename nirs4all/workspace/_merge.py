@@ -26,7 +26,7 @@ def _rows(store: WorkspaceStore) -> list[dict[str, Any]]:
         specifications[entry["run_id"], chain["chain_id"]] = [
             pipeline["expanded_config"] or [], pipeline["generator_choices"], chain.get("model_step_idx"), chain.get("branch_path"),
         ]
-    rows = store.query_predictions().to_dicts()
+    rows = [row for row in store.query_predictions().to_dicts() if row["chain_id"] is not None]
     for row in rows:
         specification = [*specifications[row["native_run_id"], row["chain_id"]], json.loads(row["best_params"] or "{}")]
         row["specification"] = (*(row[key] for key in _ROW_KEYS), json.dumps(specification, sort_keys=True))

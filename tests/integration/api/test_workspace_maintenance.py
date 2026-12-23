@@ -348,7 +348,7 @@ def test_merge_copies_class_labels_without_a_known_truth(tmp_path):
 
     assert Predictions.merge_stores([source], target).datasets_merged == ["open", "saved"]
     assert nirs4all.load_workspace_predict_result(target, key).y_pred.tolist() == [["ripe"], ["dry"]]
-    (row,) = Predictions(target).filter_predictions(partition="prediction")
+    (row,) = Predictions(target).filter_predictions(dataset_name="open", partition="prediction")
     assert [["dry", "ripe", "wet"][int(code)] for code in np.ravel(row["y_pred"])] == expected.tolist()
 
 
@@ -360,9 +360,9 @@ def test_a_removed_dataset_leaves_the_other_runs_and_can_be_merged_again(workspa
     with WorkspaceStore(copy) as store:
         table = Predictions(store=store)
         wheat = store.query_predictions(dataset_name="wheat").height
-        corn = store.query_predictions(dataset_name="corn").height + 1
+        corn = store.query_predictions(dataset_name="corn").height
         assert table.remove_dataset("corn", dry_run=True) == {"predictions_removed": corn, "parquet_deleted": True}
-        assert store.query_predictions(dataset_name="corn").height == corn - 1
+        assert store.query_predictions(dataset_name="corn").height == corn
         assert table.remove_dataset("corn") == {"predictions_removed": corn, "parquet_deleted": True}
         assert table.remove_dataset("corn") == {"predictions_removed": 0, "parquet_deleted": False}
         assert store.query_predictions().height == wheat

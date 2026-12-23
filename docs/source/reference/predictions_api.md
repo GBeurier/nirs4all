@@ -239,6 +239,12 @@ standalone predictions and point-bearing evaluations. To publish at prediction
 time, use `predict(..., save_to_workspace=True, workspace_result_metadata=...)`.
 The returned metadata carries the new `workspace_prediction_id`.
 
+`Predictions.from_workspace`, `store.query_predictions` and `store.get_prediction`
+list this prediction with the rows of the runs. Its row has
+`partition="prediction"` and `refit_context="standalone_prediction"`, and no run,
+chain, fold or score. `top`, `get_best` and `store.top_predictions` never return
+it, and it has no model to export.
+
 For a supported workspace run created with `retain_inputs=True`, pass the
 prediction ID of the measured final train or held-out test block to
 `nirs4all.robustness_from_workspace_prediction(..., trust_host_state=True)`.

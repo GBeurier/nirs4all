@@ -928,6 +928,8 @@ class Predictions:
                 continue
             is_final = fold_id_str == "final"
             refit_context = r.get("refit_context")
+            if refit_context == "standalone_prediction":  # Saved without a run: no model of this workspace to rank.
+                continue
 
             # Apply score_scope filtering
             if effective_scope == "refit" and not is_final:

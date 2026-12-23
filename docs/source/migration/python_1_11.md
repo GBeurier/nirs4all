@@ -584,14 +584,14 @@ with WorkspaceStore.open_readonly("project") as store:
 | `store.begin_pipeline`, `complete_pipeline`, `fail_pipeline`, `save_chain`, `save_prediction`, `Predictions.flush` | Removed. `nirs4all.run` writes the project. Use `nirs4all.save_workspace_predict_result` for a prediction made elsewhere, and `nirs4all.load_workspace_predict_result` to read it. |
 | `store.save_artifact`, `save_artifact_with_cache_key`, `register_existing_artifact` | Removed. `nirs4all.run` stores the fitted model. Save another object with `joblib`. |
 | `store.load_artifact`, `get_raw_input_predictor` | Removed. Use `nirs4all.predict(data=X, chain_id=..., workspace_path=..., trust_host_state=True)`, or `store.export_chain(chain_id, "model.n4a")`. |
-| `store.get_prediction(id)` for a prediction saved with `predict(..., save_to_workspace=True)` | `None`. Use `nirs4all.load_workspace_predict_result(path, id)`. |
+| A prediction saved with `save_workspace_predict_result` or `predict(..., save_to_workspace=True)` | `Predictions.from_workspace`, `store.query_predictions` and `store.get_prediction(id)` give it as before. It has `partition="prediction"` and now `refit_context="standalone_prediction"`, and `run_id`, `chain_id` and `fold_id` are empty: 1.10.0 made a run and a chain for it. No ranking lists it. |
 | `store.get_artifact_path` | Removed. `Predictions(store=store).query("SELECT artifact_id, artifact_path FROM artifacts")` lists the files. |
 | `store.array_store` | Removed. `store.get_prediction(prediction_id, load_arrays=True)` gives the arrays of a row. |
 | `store.gc_artifacts`, `vacuum`, `compact_arrays`, `AUTO_COMPACT_TOMBSTONE_THRESHOLD`, `Predictions.compact` | Removed. To free disk space, copy the project without its unused files: `nirs4all_core.native_workspace("project", "backup", read_only=True, destination="smaller")`. |
 | `store.transaction`, `cleanup_transient_artifacts`, `Predictions.clean_dead_links` | Removed, with nothing to do instead. A run is stored complete or not at all. |
 | `store.find_cached_artifact`, `update_artifact_cache_key`, `invalidate_dataset_cache`, `log_step` | Removed, without an equivalent. |
 | `Predictions.register_store_backend(store)` | Removed. Write `Predictions(store=store)`. |
-| `store.replay_chain(chain_id, X)` | `store.replay_chain(chain_id, X, trust_host_state=True)`, or `nirs4all.predict` with the same argument. |
+| `store.replay_chain(chain_id, X)`, `replay_chain(store, chain_id, X)` | `store.replay_chain(chain_id, X, trust_host_state=True)`, `replay_chain(store, chain_id, X, trust_host_state=True)`, or `nirs4all.predict` with the same argument. |
 | `store.create_project`, `get_or_create_project`, `update_project`, `delete_project`, `set_run_project` | Removed. Give a text label with `run(..., project="wheat")`. A label cannot be renamed or removed. `list_projects`, `get_project` and `get_project_by_name` read these labels. |
 | `store.delete_prediction`, `Predictions.remove_bottom` | The same calls. The scores of the chain do not change when one of its rows is removed. |
 | `Predictions.merge_stores` | The same call. A merged run keeps its name, date, scores and model. A run that you removed from the target cannot be merged into it again. |
