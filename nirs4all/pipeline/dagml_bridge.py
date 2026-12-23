@@ -1195,10 +1195,9 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
         if "merge_sources" in step:
             raise NotImplementedError("merge_sources requires a supported full source concatenation: feature steps, the merge, a splitter and one model")
         offending = sorted(set(step) & _UNSUPPORTED_STEP_KEYS) or sorted(step)
-        raise NotImplementedError(
-            f"dag-ml bridge spike does not yet serialize step keyword(s) {offending}; "
-            f"see dag-ml/docs/design/DSL_NIRS4ALL_PARITY.md"
-        )
+        from .dagml.errors import BRANCH_FORMS
+
+        raise NotImplementedError(BRANCH_FORMS if offending[0] in {"branch", "merge"} else f"{offending} does not run in this recipe. Remove it and prepare the dataset before the run")
     # Bare operator instance: transform or splitter. dag-ml infers the kind from
     # the class (splitters lower to campaign controller calls, not graph nodes).
     return {"class": _qualname(step), "params": _json_safe_params(step)}

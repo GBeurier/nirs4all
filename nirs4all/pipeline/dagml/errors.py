@@ -74,15 +74,20 @@ def _cli_child_error(stdout: str) -> str:
     return f"{detail[:8000]}\n... {omitted} CLI output characters omitted ...\n{detail[-8000:]}"
 
 
+ONE_RECIPE_EACH = "Give one recipe for each branch, model or choice: nirs4all.run([recipe_1, recipe_2], dataset)"
+BRANCH_FORMS = (
+    "This branch does not run with these steps. After a splitter, without `exclude`, `sample_augmentation` or choices, these recipes run: branches that each have a model, then {'merge': 'mean'}, or {'merge': 'predictions'} and one model; "
+    "branches without a model, then {'merge': 'features'} and one model; by_metadata with the same steps for all groups, then {'merge': 'concat'}; "
+    f"by_source with the same steps for all sources, then {{'merge': 'mean'}}, or {{'merge': {{'sources': 'concat'}}}} and one model. {ONE_RECIPE_EACH}"
+)
+
+
 def _reject_multi_model(steps: list[Any]) -> None:
     """Refuse ambiguous model fan-out before binding the training views."""
     model_steps = [step for step in steps if isinstance(step, dict) and "model" in step]
     if len(model_steps) > 1:
         raise DagMlUnsupported(
-            f"engine='dag-ml' runs ONE model per pipeline, but this pipeline has {len(model_steps)} "
-            "top-level {'model': ...} steps; the dag-ml CV+refit binds data to a single model node, so "
-            "multiple model nodes crash mid-run (data view is missing). Use a model sweep "
-            "({'model': {'_or_': [...]}}) to run one model per variant."
+            f"These steps run with one model, and this recipe has {len(model_steps)}. {ONE_RECIPE_EACH}. A MetaModel needs a splitter"
         )
 
 

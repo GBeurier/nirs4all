@@ -687,6 +687,12 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Preprocessing or `y_processing` before the branches of a feature merge, and
   preprocessing between the merge and the model.
 - `y_processing` before branches that share a later model.
+- Preprocessing, `feature_augmentation` or `y_processing` before the branches of
+  a mean merge.
+- `_grid_`, `_cartesian_`, `_or_` between models, and choices in the `params` of a
+  model, after `sample_augmentation`.
+- `_or_` before a PyTorch network with `train_params`. The network keeps its
+  layers and its initial weights for each choice.
 - `by_source` with one model per source: no merge, one list of steps for every
   source, and `_cartesian_`, `_chain_` or model parameters in a source.
 - A model after branches, without a merge, is trained once per branch. Each of
@@ -701,6 +707,9 @@ SDK 1.10.0 refused these recipes before the first fit.
 - `nirs4all config validate` refuses an unknown step keyword, a class that does
   not exist and an unknown parameter, with the number of the step. SDK 1.10.0
   called all three valid. It now imports the classes by default:
+The recipes with branches, `sample_augmentation` or choices that are still
+refused now get a message that says what to write instead.
+
   `--no-check-imports` checks the keywords only. A value that a model refuses
   during its fit is still found by the run only.
 - It accepts steps that are a class path, a chart name, a list or `null`, as

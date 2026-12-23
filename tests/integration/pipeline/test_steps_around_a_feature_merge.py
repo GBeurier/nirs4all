@@ -1,6 +1,6 @@
-"""Merged branch features are one feature step: other steps may stand before and after it.
+"""Merged branch features are one feature step: other steps may stand before and after it. The mean of the branch models may follow such steps too.
 
-Published 1.10.0 refused these recipes. scikit-learn builds the same matrix with a FeatureUnion.
+Published 1.10.0 refused these recipes. scikit-learn builds the same matrix with a FeatureUnion, and the same mean with a VotingRegressor.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import pytest
 from sklearn.base import clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.decomposition import PCA
+from sklearn.ensemble import VotingRegressor
 from sklearn.linear_model import Lasso, Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
@@ -20,6 +21,7 @@ from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, QuantileTransformer, StandardScaler
 
 import nirs4all
+from nirs4all.pipeline.dagml.rt import UnsupportedShapeError
 
 pytestmark = pytest.mark.sklearn
 
@@ -28,6 +30,8 @@ QUANTILE = QuantileTransformer(n_quantiles=15)
 BRANCHES = {"branch": [[StandardScaler()], [PCA(3)]]}
 UNION = make_union(StandardScaler(), PCA(3))
 WITH_ORIGINAL = {"merge": {"features": "all", "include_original": True}}
+MODELS = {"branch": [[{"model": Ridge()}], [PCA(3), {"model": Lasso(0.05)}]]}
+BOTH = VotingRegressor([("a", Ridge()), ("b", make_pipeline(PCA(3), Lasso(0.05)))])
 
 
 def _on_transformed_target(*steps: Any) -> TransformedTargetRegressor:
@@ -40,6 +44,10 @@ CASES: dict[str, tuple[list[Any], Any]] = {
     "step-after": ([BRANCHES, {"merge": "features"}, PCA(4), Ridge()], make_pipeline(UNION, PCA(4), Ridge())),
     "original-after-a-scaler": ([MinMaxScaler(), {"branch": {"scores": [PCA(3)]}}, WITH_ORIGINAL, Lasso(0.05)],
                                 make_pipeline(MinMaxScaler(), make_union(FunctionTransformer(), PCA(3)), Lasso(0.05))),
+    "steps-before-a-mean": ([MinMaxScaler(), {"y_processing": StandardScaler()}, MODELS, {"merge": "mean"}],
+                            TransformedTargetRegressor(make_pipeline(MinMaxScaler(), BOTH), transformer=StandardScaler())),
+    "added-features-before-a-mean": ([{"feature_augmentation": [StandardScaler, MinMaxScaler], "action": "add"}, MODELS, {"merge": "mean"}],
+                                     make_pipeline(make_union(FunctionTransformer(), StandardScaler(), MinMaxScaler()), BOTH)),
 }
 
 
@@ -94,3 +102,16 @@ def test_model_choices_after_a_feature_merge_are_applied(model: dict[str, Any], 
         final = result.best_final
     expected = make_pipeline(clone(UNION), Ridge(best)).fit(x[:TRAIN], y[:TRAIN]).predict(x[final["sample_indices"]])
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=5e-6)
+
+
+@pytest.mark.parametrize(("steps", "message"), [
+    ([{"branch": [[{"_or_": [PCA(1), PCA(4)]}, {"model": Ridge()}], [{"model": Lasso()}]]}, {"merge": "mean"}], "`_or_` does not run in a branch before this merge. Give one recipe"),
+    ([{"_or_": [PCA(1), PCA(4)]}, MODELS, {"merge": "mean"}], "This branch does not run with these steps. .* or choices, these recipes run"),
+    ([MODELS, {"merge": "predictions"}, StandardScaler(), {"model": Ridge()}], "these recipes run.* comes directly after it"),
+])
+def test_a_refused_merge_says_what_to_write(steps: list[Any], message: str, cohort: Any, tmp_path: Path) -> None:
+    x, y = cohort
+    with pytest.raises(UnsupportedShapeError, match=message):
+        nirs4all.run([KFold(3), *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)
+    with pytest.raises(UnsupportedShapeError, match="After a splitter"):
+        nirs4all.run([MODELS, {"merge": "mean"}], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)

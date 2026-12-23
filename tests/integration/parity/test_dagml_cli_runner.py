@@ -2823,7 +2823,7 @@ def test_repetition_unsupported_composition_fails_loud() -> None:
         {"merge": "concat"},
     ]
     assert _detect_separation_branch(branch_pipeline) is not None, "branch step must reach the dispatch for this to be a real lock"
-    with pytest.raises(NotImplementedError, match=r"repetition.*#21"):
+    with pytest.raises(NotImplementedError, match="repetitions does not run with a branch"):
         run_via_dagml(branch_pipeline, configs, dagml_cli=str(_DAGML_CLI))
 
 def test_repetition_classification_vote_aggregation_executes_without_fallback() -> None:
@@ -3148,8 +3148,10 @@ def test_duplication_branch_detection() -> None:
     assert _detect_duplication_branch([splitter, {"branch": [[{"model": PLSRegression()}]]}, {"merge": "mean"}]) is None
     # a modelless branch (fusion averages model predictions).
     assert _detect_duplication_branch([splitter, {"branch": [[StandardNormalVariate()], [{"model": Ridge()}]]}, {"merge": "mean"}]) is None
-    # a top-level transform beside the branch (would be silently dropped).
-    assert _detect_duplication_branch([StandardNormalVariate(), splitter, branch, {"merge": "mean"}]) is None
+    # a top-level transform before the branch belongs to every branch; one after it would be silently dropped.
+    shared, _ = _detect_duplication_branch([StandardNormalVariate(), splitter, branch, {"merge": "mean"}])
+    assert [len(body) for body in shared] == [2, 2] and shared[0][0] is shared[1][0]
+    assert _detect_duplication_branch([splitter, branch, {"merge": "mean"}, StandardNormalVariate()]) is None
     # merge=all requires branch-local models, because its prediction columns are part of the output.
     assert _detect_duplication_branch([splitter, {"branch": [[StandardNormalVariate()], [StandardNormalVariate()]]}, {"merge": "all"}, {"model": Ridge()}]) is None
     # no merge / no branch at all.
@@ -3255,7 +3257,7 @@ def test_duplication_branch_unsupported_merge_fails_loud() -> None:
         {"branch": [[{"model": PLSRegression(n_components=5)}], [{"model": Ridge(alpha=1.0)}]]},
         {"merge": "predictions"},
     ]
-    with pytest.raises(NotImplementedError, match="#10"):
+    with pytest.raises(NotImplementedError, match="these recipes run"):
         run_via_dagml(stacking, dataset_path("regression"))
 
     proba = [
@@ -3558,7 +3560,7 @@ def test_public_run_engine_dagml_stacking_unsupported_config_fails_loud() -> Non
         {"merge": "predictions"},
         {"model": MetaModel(model=Ridge(), stacking_config=StackingConfig(test_aggregation=TestAggregation.WEIGHTED_MEAN))},
     ]
-    with pytest.raises(NotImplementedError, match="#10"):
+    with pytest.raises(NotImplementedError, match="these recipes run"):
         run_via_dagml(ignored_config, dataset_path("regression"))
 
     sibling_param = [
@@ -3582,7 +3584,7 @@ def test_public_run_engine_dagml_stacking_unsupported_config_fails_loud() -> Non
         {"merge": "predictions"},
         {"model": Ridge(), "alpha": {"_range_": [0.1, 1.0, 3]}},
     ]
-    with pytest.raises(NotImplementedError, match="#10"):
+    with pytest.raises(NotImplementedError, match="these recipes run"):
         run_via_dagml(swept_meta, dataset_path("regression"))
 
 
@@ -4541,7 +4543,7 @@ def test_multiple_models_fails_loud() -> None:
         {"model": PLSRegression(n_components=5)},
         {"model": Ridge(alpha=1.0)},
     ]
-    with pytest.raises(NotImplementedError, match="ONE model"):
+    with pytest.raises(NotImplementedError, match="run with one model"):
         run_via_dagml(plain, dataset_path("regression"))
 
     # The U02_basic_regression shape: a feature_augmentation generator + three PLS model steps. The
@@ -4556,7 +4558,7 @@ def test_multiple_models_fails_loud() -> None:
         {"name": "PLS-10", "model": PLSRegression(n_components=10)},
         {"name": "PLS-15", "model": PLSRegression(n_components=15)},
     ]
-    with pytest.raises(NotImplementedError, match="ONE model"):
+    with pytest.raises(NotImplementedError, match="run with one model"):
         run_via_dagml(u02, dataset_path("regression"))
 
 

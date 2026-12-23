@@ -85,7 +85,7 @@ def test_all_previous_selector_fails_closed_and_default_lowers(tmp_path, monkeyp
         {"model": MetaModel(Ridge(alpha=1), selector=AllPreviousModelsSelector())},
     ]
     assert _detect_sequential_metamodel(pipeline) is None
-    with pytest.raises(RtError, match="sequential MetaModel requires a supported native OOF feature contract") as rejected:
+    with pytest.raises(RtError, match="This MetaModel over earlier models does not run") as rejected:
         nirs4all.run(pipeline, _data(), allow_fallback=False, refit=False,
                     workspace_path=tmp_path / "unsupported", save_artifacts=False, save_charts=False, verbose=0)
     assert rejected.value.cause == "unsupported_shape"

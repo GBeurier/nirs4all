@@ -1401,11 +1401,10 @@ def _detect_duplication_branch(pipeline: list[Any]) -> tuple[list[list[Any]], st
 
     if merge_aggregates:
         merge_step, aggregate = merge_aggregates[0]
-        # The pipeline must be EXACTLY {splitter, branch, merge} — no other top-level steps. A top-level
-        # transform / tag / y_processing / exclude / model would be silently ignored (each branch body is
-        # lowered, not the top level), so its presence rejects the match → fail-loud.
+        # Only the branch bodies are lowered: each one gets the shared steps before the branch, and any other step rejects the match.
+        shared = [step for step in pipeline[:next(index for index, step in enumerate(pipeline) if step is branch_step)] if _is_shared_step(step)]
         for step in pipeline:
-            if step is branch_step or step is merge_step or _is_split_step(step):
+            if step is branch_step or step is merge_step or _is_split_step(step) or any(step is known for known in shared):
                 continue
             return None
 
@@ -1413,7 +1412,7 @@ def _detect_duplication_branch(pipeline: list[Any]) -> tuple[list[list[Any]], st
         # (features only) is not the supported shape.
         if not all(any(isinstance(sub, dict) and "model" in sub for sub in branch) for branch in branches):
             return None
-        return branches, aggregate
+        return [[*shared, *branch] for branch in branches], aggregate
 
     merge_step, merge_mode = simple_merges[0]
     model_steps = [step for step in pipeline if isinstance(step, dict) and "model" in step]
@@ -1553,7 +1552,7 @@ def _meta_learner(model_step: dict[str, Any], *, allow_finetune: bool = False, a
 def _is_shared_step(step: Any) -> bool:
     """True for a feature step or a target step that every following model fits on its own training rows."""
     if isinstance(step, dict):
-        return set(step) in ({"y_processing"}, {"preprocessing"}, {"concat_transform"}, {"feature_augmentation"})
+        return set(step) in ({"y_processing"}, {"preprocessing"}, {"concat_transform"}, {"feature_augmentation"}, {"feature_augmentation", "action"})
     return hasattr(step, "fit") and hasattr(step, "transform") and not hasattr(step, "predict")
 
 

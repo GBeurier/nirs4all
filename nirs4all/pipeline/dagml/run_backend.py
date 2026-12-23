@@ -70,7 +70,7 @@ from .detect import (
     model_step_name,
     with_prepared_rows,
 )
-from .errors import DagMlUnavailable, DagMlUnsupported, _OperatorLoweringUnsupported
+from .errors import BRANCH_FORMS, ONE_RECIPE_EACH, DagMlUnavailable, DagMlUnsupported, _OperatorLoweringUnsupported
 from .exclude import _excluded_from_pool, _resolve_exclude, _resolve_tags
 from .finetune_lowering import (
     PUBLIC_DAGML_SELECTION_METRICS,
@@ -122,7 +122,7 @@ from .run_paths import (
     _run_source_concat_merge,
     _run_stacking_branch,
 )
-from .steps import _expand_operator_generators, _is_split_step
+from .steps import _expand_operator_generators, _is_split_step, _restore_networks
 
 if TYPE_CHECKING:
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -1112,11 +1112,7 @@ def _unsupported_fallback_reason(pipeline: list[Any]) -> str | None:
 
     for step in pipeline:
         if isinstance(step, dict) and "branch" in step:
-            return (
-                "engine='dag-ml' does not yet support this raw branch/merge composition: it did not match "
-                "the native separation, by_source-fusion, duplication-fusion, or stacking detectors, so "
-                "running the generic concrete path would drop branch semantics."
-            )
+            return BRANCH_FORMS
 
     for step in pipeline:
         if not (isinstance(step, dict) and "merge" in step):
@@ -1522,7 +1518,7 @@ def _dispatch_run(
                 raise DagMlUnsupported("A MetaModel over earlier models does not support an exclude step. Remove these samples from the dataset before the run")
             names = [model_step_name(step) for step in pipeline if isinstance(step, dict) and "model" in step]
             raise DagMlUnsupported(
-                "sequential MetaModel requires a supported native OOF feature contract; "
+                "This MetaModel over earlier models does not run. Remove sample_augmentation and choices, "
                 "place feature steps, `y_processing` and base models before it, with a base model last, "
                 f"and name existing models in `source_models` (here: {', '.join(names[:-1])})"
             )
@@ -1547,17 +1543,26 @@ def _dispatch_run(
     # otherwise the prefix is mistaken for one sklearn transformer. Every choice
     # still runs and is scored by DAG-ML, with its own content-derived sample IDs.
     if augmentation_steps:
+        from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
+
         last_augmentation = max(index for index, step in enumerate(pipeline) if _is_augmentation_step(step))
         has_early_generator = any(
             isinstance(step, dict) and ("_or_" in step or "_cartesian_" in step)
             for step in pipeline[:last_augmentation]
         )
-        if has_early_generator:
-            if _generation_kind(list(pipeline)) != "operator":
+        if any(isinstance(step, dict) and step.get("finetune_params") for step in pipeline):
+            raise DagMlUnsupported("finetune_params does not run together with sample_augmentation. Give the values to try instead, for example {'model': Ridge(), '_grid_': {'alpha': [0.1, 1.0]}}")
+        if has_nested_generator_keywords(pipeline) and sum(isinstance(step, dict) and "model" in step for step in pipeline) > 1:
+            raise DagMlUnsupported(f"Several models and choices do not run together with sample_augmentation. {ONE_RECIPE_EACH}")
+        # The native sweep of the augmented rows reads one list of operators or parameter ranges. Other choices are expanded too.
+        has_other_choices = any(isinstance(step, dict) and "_grid_" in step for step in pipeline) or (
+            _generation_kind(list(pipeline)) == "operator" and not _is_flat_single_operator_generator(list(pipeline)))
+        if has_early_generator or (has_other_choices and not any(isinstance(step, dict) and "branch" in step for step in pipeline)):
+            if has_early_generator and _generation_kind(list(pipeline)) != "operator":
                 raise DagMlUnsupported("generator before sample augmentation requires finite operator choices")
             if not any(_is_split_step(step) for step in pipeline):
                 raise DagMlUnsupported("generator before sample augmentation requires a cross-validator")
-            variants = _expand_operator_generators(configurations or list(pipeline))
+            variants = _restore_networks(_expand_operator_generators(configurations or list(pipeline)), pipeline)
             variant_labels = variant_config_names or [config_name]
             captures: list[dict[str, Any]] = []
             draws = FoldDraws()  # Candidates are compared on the same rows: an unseeded splitter is drawn once.
@@ -1654,8 +1659,7 @@ def _dispatch_run(
             or detected_source_concat is not None
         ):
             raise NotImplementedError(
-                "engine='dag-ml' does not yet support a repetition dataset combined with "
-                "a branch or source merge (the group constraint would be lost); backlog #21."
+                f"A dataset with repetitions does not run with a branch or a merge. {ONE_RECIPE_EACH}"
             )
         if augmentation_steps:
             return _run_augmentation(
@@ -1871,12 +1875,7 @@ def _dispatch_run(
     # mis-ordered meta-model, a MetaModel carrying unhandled options) must fail LOUD here, naming #10,
     # rather than reach the bridge's generic raw-merge error — so the deferral stays explicit.
     if any(_is_stacking_merge_step(step) for step in pipeline) and any(_is_duplication_branch_step(step) for step in pipeline):
-        raise NotImplementedError(
-            "engine='dag-ml' supports STACKING only as a duplication branch + {'merge': 'predictions'} + "
-            "a downstream meta-model ({'model': MetaModel(Ridge())} or {'model': Ridge()}) with default "
-            "options; this richer stacking shape is not yet wired (backlog #10). Use {'merge': 'mean'} for "
-            "an averaging (fusion) ensemble instead."
-        )
+        raise NotImplementedError(f"{BRANCH_FORMS}. The model after {{'merge': 'predictions'}} comes directly after it, without choices and with the default options of a MetaModel")
 
     # `sample_augmentation` → run nirs4all's REAL augmentation machinery to create the synthetic TRAIN
     # rows in the dataset, then run ONE native dag-ml CV+refit: base-grain folds (the synthetic children
@@ -1996,7 +1995,7 @@ def _dispatch_run(
     if refit_top_k > 1:
         raise DagMlUnsupported("refit top_k>1 requires a natively lowered operator sweep")
 
-    variants = _expand_operator_generators(configurations or list(pipeline))
+    variants = _restore_networks(_expand_operator_generators(configurations or list(pipeline)), pipeline)
     return _run_operator_variants(
         variants, spectro, dataset_arg, cli, venv_python or sys.executable,
         base_dir, metric, task_type, config_name, variant_config_names or [], is_classification,

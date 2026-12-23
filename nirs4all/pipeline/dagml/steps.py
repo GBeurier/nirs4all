@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
 
-from .errors import DagMlUnsupported
+from .errors import ONE_RECIPE_EACH, DagMlUnsupported
 
 if TYPE_CHECKING:
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -608,6 +608,21 @@ def _expand_operator_generators(
     from .public_normalization import normalize_model_steps
 
     return [normalize_model_steps(_flatten_steps(deserialize_component(steps))) for steps in configs.steps]
+
+
+def _restore_networks(variants: list[list[Any]], pipeline: list[Any]) -> list[list[Any]]:
+    """Give each variant the networks of the user: an expanded configuration holds only their class name."""
+    from .torch_estimator import torch_model_params
+
+    models = [step["model"] for step in pipeline if isinstance(step, dict) and "model" in step]
+    for variant in variants:
+        steps = [step for step in variant if isinstance(step, dict) and "model" in step]
+        for index, step in enumerate(steps):
+            if "template_blob" in (torch_model_params(step["model"]) or {}):
+                if len(models) != len(steps) or isinstance(models[index], dict):
+                    raise DagMlUnsupported(f"Networks do not run as choices. {ONE_RECIPE_EACH}")
+                step["model"] = models[index]
+    return variants
 
 
 def _model_name(steps: list[Any]) -> str:

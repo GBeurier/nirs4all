@@ -5,11 +5,14 @@ import warnings
 
 import numpy as np
 import pytest
+from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 
 torch = pytest.importorskip("torch")
+from nirs4all.pipeline.dagml.rt import UnsupportedShapeError  # noqa: E402
 from nirs4all.utils.backend import framework  # noqa: E402
 
 pytestmark = pytest.mark.torch
@@ -88,3 +91,25 @@ def test_a_trained_network_gives_a_warning_and_given_initial_weights_do_not(tmp_
     normalized(torch.from_numpy(X))
     for trained in (stepped, normalized):
         assert len(run(trained, KFold(3))[1]) == 1
+
+
+def test_choices_before_a_network_keep_its_layers_and_weights(tmp_path):
+    """With a learning rate of zero, each choice gives the output of the given network on its own scaled rows."""
+    rng = np.random.default_rng(1)
+    X = (3 * rng.normal(size=(40, 5)) + 2).astype(np.float32)
+    y = X[:, 0] / 3 + 1
+    line = LinearRegression().fit(StandardScaler().fit_transform(X[:30]), y[:30])
+    network = torch.nn.Sequential(torch.nn.Linear(5, 1))
+    with torch.no_grad():  # A network that is right for standardized rows, so that choice wins.
+        network[0].weight.copy_(torch.tensor(line.coef_[None], dtype=torch.float32))
+        network[0].bias.fill_(float(line.intercept_))
+    model = {"model": network, "train_params": {"epochs": 1, "lr": 0.0}}
+
+    def run(steps, name):
+        return nirs4all.run([KFold(3), *steps], (X, y, {"train": 30}), verbose=0, save_charts=False, random_state=0, gpu_devices=[], workspace_path=tmp_path / name)
+
+    final = run([{"_or_": [MinMaxScaler(), StandardScaler()]}, model], "scalers").best_final
+    expected = line.predict(StandardScaler().fit(X[:30]).transform(X[final["sample_indices"]]))
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, atol=1e-5)
+    with pytest.raises(UnsupportedShapeError, match="Networks do not run as choices. Give one recipe"):
+        run([{"_or_": [model, {**model, "model": copy.deepcopy(network)}]}], "networks")

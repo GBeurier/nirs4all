@@ -31,7 +31,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl, model_node_id
 from .detect import PREPARED_ROWS, _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
 from .envelope import attach_test_cohort, build_envelope, build_fold_set, expand_data_branches
-from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
+from .errors import ONE_RECIPE_EACH, DagMlUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
 from .folds import FoldDraws, FoldLocalFolds, _build_folds, _is_repetition_dataset, _split_base_samples, _split_group_grain, fold_population, plan_folds
 from .identity import mint_identity
@@ -2389,6 +2389,7 @@ def _branch_metadata(spectro: Any, identity: Any, mode: str, key: str, *, blank:
 _FUSION_MERGE_NODE_ID = "merge:fusion"
 
 
+MEAN_OF_CLASS_PROBABILITIES = "'proba_mean' does not run as the last merge. Use one scikit-learn VotingClassifier: voting='soft' averages the class probabilities of its models."
 MEAN_OF_CLASS_NUMBERS = (
     "{'merge': 'mean'} averages class numbers for classifiers, which can name a class that no branch chose. "
     "Use {'merge': 'predictions'} followed by a classifier, or one scikit-learn VotingClassifier: voting='soft' averages "
@@ -2460,6 +2461,8 @@ def _canonical_branch_step(step: Any, node_id: str) -> dict[str, Any]:
     component = bind_branch_transform(step)
     if component is not step:
         compat = _step_to_dsl(component)
+    if "_or_" in compat:
+        raise DagMlUnsupported(f"`_or_` does not run in a branch before this merge. {ONE_RECIPE_EACH}")
     # Bare transform: compat is {"class": FQN, "params": {...}}.
     return {"kind": "transform", "id": node_id, "operator": {"class": compat["class"]}, "params": compat.get("params", {})}
 
@@ -2679,6 +2682,8 @@ def _branch_fusion_model_step(branches: list[list[Any]], aggregate: str, task_ty
     """Represent legacy mean-fusion branches as one cloneable native model task."""
     if aggregate != "mean" or task_type != "regression":
         raise DagMlUnsupported("augmentation with branch model fusion currently supports regression mean only")
+    if any(isinstance(step, dict) and "model" in step for branch in branches for step in branch[:-1]):
+        raise DagMlUnsupported("With sample_augmentation, each branch before {'merge': 'mean'} has one model, as its last step. Put each model in its own branch")
     lowered = _branch_merge_transformer_step(branches, "all")
     return {"model": DuplicationFusionEstimator(lowered.branches)}
 
@@ -3185,10 +3190,7 @@ def _run_by_source_branch(pipeline: list[Any], branch_body: list[Any], aggregate
     from nirs4all.pipeline.dagml.cli_runner import data_bindings_for_nodes, split_invocation_for
 
     if aggregate == "proba_mean":
-        raise DagMlUnsupported(
-            "engine='dag-ml' does not yet support proba-mean fusion (classification) for a by_source branch: "
-            "the process adapter emits class-label predictions, not per-class probability rows; backlog #20-avg (proba)."
-        )
+        raise DagMlUnsupported(MEAN_OF_CLASS_PROBABILITIES)
     if task_type != "regression":
         raise DagMlUnsupported(MEAN_OF_CLASS_NUMBERS)
 
@@ -3515,10 +3517,7 @@ def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggr
     from nirs4all.pipeline.dagml.cli_runner import data_bindings_for_nodes, split_invocation_for
 
     if aggregate == "proba_mean":
-        raise NotImplementedError(
-            "engine='dag-ml' does not yet support proba-mean fusion (classification): the process adapter "
-            "emits class-label predictions, not per-class probability rows; backlog #20-avg (proba)."
-        )
+        raise DagMlUnsupported(MEAN_OF_CLASS_PROBABILITIES)
     if task_type != "regression":
         raise DagMlUnsupported(MEAN_OF_CLASS_NUMBERS)
 
@@ -3713,6 +3712,7 @@ def _assemble_stacking_dsl(
     outer_partition_mode = outer_fold_set.get("partition_mode")
     refit_oof = {"stacking_refit_oof": "partitioned_inner_v1"} if outer_partition_mode == "resampled" else {}
     refit_policy = "require_full_coverage"
+    _refuse_native_branch_model({"model": _qualname(meta_learner), "params": _json_safe_params(meta_learner)})
     # Canonical DSL: one duplication branch with N base sub-pipelines (each on the FULL data) + a
     # merge_model meta-node. The meta-node carries the bare sklearn meta-learner (FQN + params) and the
     # _META_MODEL_REF (so its dedicated manifest is not a generic model-kind catch-all) and binds to the

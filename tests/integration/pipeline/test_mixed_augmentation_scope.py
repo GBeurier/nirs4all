@@ -8,7 +8,9 @@ import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Ridge
+from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -174,3 +176,44 @@ def test_fitted_augmenter_never_learns_from_its_own_children(monkeypatch: pytest
         parents, children = rows[known], rows[~known]
         expected = (parents + parents.mean(axis=0)) / 2
         np.testing.assert_allclose(children[np.lexsort(children.T)], expected[np.lexsort(expected.T)], atol=1e-6)
+
+
+class _Shift(TransformerMixin, BaseEstimator):
+    """An augmenter without randomness: scikit-learn can fit on the same rows."""
+
+    def fit(self, X: np.ndarray, y: Any = None) -> "_Shift":
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        return np.asarray(X) * 1.1 + 0.3
+
+
+@pytest.mark.parametrize("step", [
+    {"model": {"class": "sklearn.neighbors.KNeighborsRegressor", "params": {"n_neighbors": {"_or_": [2, 5]}}}},
+    {"_grid_": {"n_neighbors": [2, 5]}, "model": KNeighborsRegressor},
+    {"_or_": [{"model": KNeighborsRegressor(2)}, {"model": KNeighborsRegressor(5)}]},
+], ids=["parameter", "grid", "models"])
+def test_choices_after_an_augmentation_are_compared_on_the_measured_rows(step: dict[str, Any], tmp_path: Path) -> None:
+    """Each choice learns from the training rows and their children. The one with the lowest validation error is kept."""
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(48, 4)).astype(np.float32)
+    y = x[:, 0] - x[:, 1] + rng.normal(scale=2, size=48)
+    splitter = KFold(3, shuffle=True, random_state=1)
+
+    def predict(neighbors: int, fit: np.ndarray, query: np.ndarray) -> np.ndarray:
+        rows = np.concatenate([x[fit], _Shift().transform(x[fit])])
+        return np.asarray(KNeighborsRegressor(neighbors).fit(rows, np.tile(y[fit], 2)).predict(x[query]))
+
+    errors = {}
+    for neighbors in (2, 5):
+        pooled = np.empty(36)
+        for fit, held_out in splitter.split(pooled):
+            pooled[held_out] = predict(neighbors, fit, held_out)
+        errors[neighbors] = root_mean_squared_error(y[:36], pooled)
+    best = min(errors, key=errors.__getitem__)
+    assert best == 5  # The last choice: a run that reads the first one only is wrong.
+    pipeline = [splitter, {"sample_augmentation": {"transformers": [_Shift()], "count": 1, "selection": "all"}}, step]
+    with nirs4all.run(pipeline, (x, y, {"train": 36}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        final = result.best_final
+        assert result.cv_best_score == pytest.approx(errors[best], rel=1e-6)
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(best, np.arange(36), np.asarray(final["sample_indices"])), rtol=1e-6)
