@@ -75,13 +75,26 @@ by its bytes and loads a private snapshot, through `n4m::configure_library()` or
 `N4M_LIBRARY_PATH`) or `methods-linked` (the loader maps libn4m, and Core opens
 and copies no file and accepts only the mapped image). Both expose this one
 `N4mRolePipeline`; see `docs/METHODS_RUNTIME.md` in the repository.
-This requires Methods ABI 2.28 or later (`n4m` 0.6, Methods 1.6.1).
+This requires Methods ABI 2.31 or later in the 2.x series (`n4m` 0.7).
+The example also uses the `serde_json` crate.
 
 ```rust
-let fitted = nirs4all::N4mRolePipeline::fit_recipe(&recipe, &x, rows, cols, Some(&names), &y)?;
+use nirs4all::{N4mRolePipeline, RoleTarget};
+
+let recipe = serde_json::json!({"pipeline": [
+    "n4m:preprocessing.scatter.snv",
+    {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 1}}
+]});
+let names = ["1100", "1110", "1120"];
+let x = [0.1, 0.2, 0.4, 0.2, 0.5, 0.6, 0.3, 0.3, 0.7, 0.4, 0.9, 1.1];
+let y = RoleTarget::Values {
+    data: vec![1.0, 2.0, 1.5, 3.0],
+    cols: 1,
+};
+let fitted = N4mRolePipeline::fit_recipe(&recipe, &x, 4, 3, Some(&names), &y)?;
 let envelope = fitted.to_json(false)?;
-let replayed = nirs4all::N4mRolePipeline::from_json(&envelope)?;
-let predictions = replayed.predict(&x_new, new_rows, Some(&names))?;
+let replayed = N4mRolePipeline::from_json(&envelope)?;
+let predictions = replayed.predict(&x[..6], 2, Some(&names))?;
 ```
 
 For a recipe with named calibration inputs, build an `n4m::roles::FitInputs`

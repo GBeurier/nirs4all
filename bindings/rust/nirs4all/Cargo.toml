@@ -32,6 +32,7 @@ include = [
     "tests/n4a_wasm_exchange.rs",
     "tests/n4a_exchange.rs",
     "tests/later_files.rs",
+    "tests/readme_examples.rs",
     "tests/n4a_cli.rs",
     "tests/n4a_unbounded.rs",
     "tests/procedure_charts.rs",
