@@ -243,7 +243,7 @@ battery_run <- function(node, case, directory, methods_sha256) {
          validation = sort(unlist(fold$validation_sample_ids), method = "radix")))
   out$n4a <- battery_try(nirs4all_n4a_produce(record_path,
     battery_recipe(node, case, data, archive = TRUE)$pipeline, file_in("model.n4a"),
-    methods_library_sha256 = methods_sha256))
+    methods_library_sha256 = methods_sha256, prediction_names = recipe$prediction_names))
   out
 }
 

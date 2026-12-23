@@ -4,16 +4,10 @@
  "refusals": {
   "models.heads.pls_cox#regressor": [
    {
-    "stage": "n4a",
-    "message": "predicted 1 targets for 2 target names",
-    "kind": "defect",
-    "reason": "A survival response has two columns (time, event) and one risk output; n4a-produce requires one output per target column."
-   },
-   {
     "stage": "json",
     "message": null,
     "kind": "owner limit",
-    "reason": "Core runs survival models as a terminal operation: out-of-fold blocks and no model to save."
+    "reason": "A survival risk has no score, so the pipeline returns its blocks and no pipeline package. The .n4a archive holds the model."
    }
   ]
  }

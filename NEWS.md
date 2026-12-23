@@ -12,6 +12,9 @@
 - `nirs4all_run_pipeline()` accepts `folds`, a list of folds by sample ID. A row
   may be validated several times or never, as in a repeated K-fold or a shuffle
   split.
+- `nirs4all_n4a_produce()` accepts `prediction_names`, to archive a survival
+  model such as `models.heads.pls_cox`. Its response is (time, event) and its
+  prediction is one risk, so the archive holds no score.
 - `nirs4all_run_portable_pipeline()` uses the `sample_ids` of a plain-list
   dataset (it ignored them and reported positional identities) and forwards
   `axis`, `metadata` and `provenance`. A field that has no effect is

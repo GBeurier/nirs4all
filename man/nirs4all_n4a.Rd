@@ -19,7 +19,7 @@ nirs4all_n4a_produce(record_path, recipe, archive, source_id = "spectra",
   container_id = paste0("r-n4a-", basename(tempfile())),
   embed_training_record = FALSE,
   core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
-  memory_budget_bytes = NULL)
+  memory_budget_bytes = NULL, prediction_names = NULL)
 
 nirs4all_n4a_predict(object, record_path = NULL, partition = NULL,
   methods_library = Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")),
@@ -50,6 +50,7 @@ nirs4all_n4a_read(path, directory, expected_sha256 = NULL, member = NULL,
   \item{path}{Existing canonical V1 \code{.n4a} file.}
   \item{core_cli}{\code{nirs4all-core-archive} executable that provides the \code{n4a-*} commands. Objects remember the executable they were created with.}
   \item{memory_budget_bytes}{Optional allocation budget in bytes, forwarded to the CLI as the exact decimal text of \code{--memory-budget-bytes}; Core decides admission. \code{NULL} or \code{""} (the default) sends no flag and this package adds no cap, default or memory detection. Accepted: a nonnegative whole number up to \eqn{2^{53}-1}, or decimal digits (no sign or spaces; leading zeros are valid and forwarded as given) with a value up to \code{"18446744073709551615"}. A larger number may already have been rounded and is refused: pass such budgets as text. Malformed values are refused before any CLI is resolved.}
+  \item{prediction_names}{Optional names of the outputs, when the target columns are not what the model predicts: \code{"risk"} for a survival model, whose targets are time and event. The recipe is one fixed regressor. It is fitted on every training row and saved without a score.}
   \item{expected_sha256}{Optional lowercase SHA-256 of the archive bytes to verify while inspecting or reading.}
   \item{manifest_path}{Existing file holding the exact manifest JSON. Lists are refused so that no array is re-encoded.}
   \item{members_path}{Existing JSON file holding an array of \code{{path, file}} objects: the path of each member inside the container and the binary file with its exact bytes. Relative \code{file} values resolve against the directory containing this list.}

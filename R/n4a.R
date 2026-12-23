@@ -139,7 +139,7 @@ nirs4all_n4a_produce <- function(record_path, recipe, archive, source_id = "spec
     container_id = paste0("r-n4a-", basename(tempfile())),
     embed_training_record = FALSE,
     core_cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
-    memory_budget_bytes = NULL) {
+    memory_budget_bytes = NULL, prediction_names = NULL) {
   budget <- .nirs4all_n4a_budget(memory_budget_bytes)
   runtime <- .nirs4all_n4a_runtime(methods_library, methods_library_sha256)
   record_path <- .nirs4all_n4a_record(record_path)
@@ -162,7 +162,8 @@ nirs4all_n4a_produce <- function(record_path, recipe, archive, source_id = "spec
     input = record_path, recipe = recipe_path, source_id = source_id,
     methods_library = runtime$library, methods_library_sha256 = runtime$sha256,
     run_id = run_id, container_id = container_id, archive = archive,
-    embed_training_record = embed, memory_budget_bytes = budget))
+    embed_training_record = embed, memory_budget_bytes = budget,
+    prediction_names = if (!is.null(prediction_names)) .nirs4all_json(as.list(prediction_names))))
   structure(list(path = archive, archive_sha256 = report$archive_sha256,
                  core_cli = .nirs4all_native_cli(core_cli), source_id = source_id,
                  training_outcome = report$training_outcome, report = report,
