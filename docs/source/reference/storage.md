@@ -17,6 +17,26 @@ status `incomplete` belongs to a pipeline in which a later model failed, and
 its `error` gives the reason. Its own scores and model are complete. Inspection keeps retained model
 bytes inert.
 
+A run is stored when its training ends. A run that fails before that is not in
+the workspace: the exception is its only report. To keep a record of failures,
+open a group and close it yourself:
+
+```python
+import nirs4all
+from nirs4all.workspace.store import WorkspaceStore
+
+with WorkspaceStore("trial") as workspace:
+    group = workspace.begin_run("wheat", config={}, datasets=[])
+try:
+    nirs4all.run(pipeline, dataset, workspace_path="trial", store_run_id=group)
+except Exception as error:
+    with WorkspaceStore("trial") as workspace:
+        workspace.fail_run(group, str(error))  # list_runs() shows it as "failed".
+    raise
+with WorkspaceStore("trial") as workspace:
+    workspace.complete_run(group, {})
+```
+
 ```python
 from nirs4all.workspace.store import WorkspaceStore
 
@@ -38,7 +58,7 @@ with WorkspaceStore.open_readonly("trial") as workspace:
 | `iter_prediction_records(...)` | Stored measurements. Use `measurements_only=False` to include linked unscored outputs. Display aliases are excluded. |
 | `get_prediction(prediction_id, load_arrays=True)` | One prediction with its ordered sample IDs and arrays, or `None` if absent. |
 | `list_projects()`, `get_project(name)` | Project labels of the runs. |
-| `get_pipeline_log(pipeline_id)`, `get_run_log_summary(run_id)` | Recorded events and their counts. |
+| `get_pipeline_log(pipeline_id)`, `get_run_log_summary(run_id)` | Recorded events and their counts. `nirs4all.run` records no event, so the log of its pipelines is empty. |
 | `replay_chain(chain_id, X, trust_host_state=True)` | Predictions of the retained final model for new rows. |
 
 In a text filter, `%` stands for any text: `query_predictions(model_class="%Ridge")`.
