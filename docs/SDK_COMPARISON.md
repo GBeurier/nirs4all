@@ -54,22 +54,6 @@ most cases comes first. The reasons are those of the conformance files.
 
 <p>Affected: <code>models.heads.pls_cox#regressor</code></p>
 
-### Methods: `models.multiblock.on_pls`
-
-<span class="sd-badge sd-outline-danger sd-text-danger">defect</span> No entry for: R, Octave, Node/WASM.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>Python (1)</td><td>Pipeline, defect: The SDK sends the joined table with a declaration of separate source blocks, which the transformer does not accept. One table with declared <code>blocks</code> works.</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <code>models.multiblock.on_pls#multi_source.transform@sources</code></p>
-<p><strong>Note on Python.</strong> Only the Python battery runs this form of the case. No entry for another host means that it was not run there. Source: <code>nirs4all/tests/batteries/test_methods_nodes.py</code>.</p>
-
 ### Shared scenarios: `repeated_cv`
 
 <span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python.
@@ -910,8 +894,7 @@ that the host file declares a tolerance and its cause.
 <tr><td><code>multiblock.mb_pls_standardized_simpls</code><br><small>1 case</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>multiblock.mir_pls</code><br><small>2 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>multiblock.o2pls</code><br><small>1 case</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
-<tr><td><code>multiblock.on_pls</code><br><small>multi_source.transform</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
-<tr><td><code>multiblock.on_pls</code><br><small>multi_source.transform@sources</small></td><td><span class="sd-badge sd-outline-danger sd-text-danger">pipeline: defect</span></td><td>form not run</td><td>form not run</td><td>form not run</td></tr>
+<tr><td><code>multiblock.on_pls</code><br><small>1 case</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>multiblock.rosa</code><br><small>1 case</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>multiblock.so_pls</code><br><small>1 case</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>neural.multibranch_regressor</code><br><small>4 cases</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
