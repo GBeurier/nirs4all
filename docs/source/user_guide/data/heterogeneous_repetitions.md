@@ -118,10 +118,9 @@ bundles. The manifest records staging, representation, reducer, missingness,
 stacking, and fit-influence contracts with fingerprints. `BundleLoader` exposes
 the loaded manifest as `loader.relation_replay_manifest`.
 
-The high-level API also surfaces the same provenance. `RunResult` exposes
-`relation_replay_manifest`, `relation_replay_manifests`,
-`relation_materialization_manifest`, and `get_feature_lineage(...)` for the
-best or selected relation-aware chain. `PredictResult` carries relation
+`RunResult` has the properties `relation_replay_manifest`,
+`relation_replay_manifests` and `relation_materialization_manifest`, but a run
+does not fill them yet: they are `None` or empty. `PredictResult` carries relation
 metadata in `metadata` and exposes the same `relation_replay_manifest`,
 `relation_materialization_manifest`, `feature_lineage`, `lineage_warning`, and
 `get_feature_lineage(...)` accessors after workspace-chain, bundle, or session
