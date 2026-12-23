@@ -12,6 +12,8 @@
 - `nirs4all_run_pipeline()` accepts `folds`, a list of folds by sample ID. A row
   may be validated several times or never, as in a repeated K-fold or a shuffle
   split.
+- `nirs4all_run_pipeline()` and `nirs4all_pipeline_retrain()` say what to pass
+  when `dataset` is a file path or comes from `nirs4all_from_formats()`.
 - `nirs4all_n4a_produce()` accepts `prediction_names`, to archive a survival
   model such as `models.heads.pls_cox`. Its response is (time, event) and its
   prediction is one risk, so the archive holds no score.

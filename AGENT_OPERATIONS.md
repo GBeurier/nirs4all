@@ -23,6 +23,7 @@ an R package, or a stored value with its origin. Run from the package root.
 ```sh
 R CMD INSTALL .
 Rscript tests/catalog-native.R
+Rscript tests/page-examples.R  # runs the examples of README, docs and man
 Rscript tests/native-cross-language.R
 Rscript tests/testthat.R
 Rscript tests/trained-spa-cross-language.R

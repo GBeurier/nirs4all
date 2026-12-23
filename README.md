@@ -29,8 +29,7 @@ steps before the splitter. Put the splitter first to keep raw distances.
 See [portable holdouts](docs/PORTABLE_RUNNER_PROFILES.md) for split order
 and SPXY. Check the separate [Core executable and workspace
 commands](docs/README.md#find-core-and-inspect-a-project) before opening a
-project. See [SDK Store v5](docs/README.md#copy-an-sdk-store-v5) to compare
-a closed history and [mixed R roles](docs/README.md#prepare-a-mixed-r-role)
+project. See [mixed R roles](docs/README.md#prepare-a-mixed-r-role)
 to prepare a worker. For regression DAG adapters, REFIT returns
 full-training truth and a distinct test block when an external view is present.
 
@@ -513,7 +512,9 @@ mlr3_learner <- nirs4all_mlr3_classifier(
 )
 ```
 
-For repeated samples, batches or sites, pass aligned `group_ids`. The R
+For repeated samples, batches or sites, pass aligned `group_ids`, as text or
+as a factor. Sample and group IDs use only ASCII letters, digits, `_`, `-`,
+`.` and `:`, without spaces. The R
 frontend assigns whole groups to folds deterministically; DAG-ML validates
 group boundaries before fitting. Named group IDs must match `sample_ids`
 exactly, and there must be at least one distinct group per fold:
@@ -821,10 +822,11 @@ ABI, DAG-ML validates and schedules PREDICT, and Methods owns the numerical stat
 
 Set `NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH` to matching builds of the
 Core archive executable and Methods. The installed R SDK uses the Core
-manifest for catalog discovery. For example, given a public dataset record
-and a named list of weights indexed by sample ID, run
+manifest for catalog discovery. For example, given an IO dataset record in the
+file `train.json` and a named list of weights indexed by sample ID, run
 
 ```r
+dataset <- nirs4all_dataset("train.json")
 step <- list(method_id = "models.regularized.weighted_pls", role = "regressor",
              params = list(n_components = 2L),
              fit_inputs = list(sample_weight = list(metadata = "weight")))

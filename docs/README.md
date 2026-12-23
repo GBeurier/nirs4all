@@ -81,12 +81,13 @@ dispatch. A project receipt alone gives no authority to run code.
 
 ## Catalog workflows
 
-Set `NIRS4ALL_CORE_CLI` to the Core 0.10 executable and `N4M_LIBRARY_PATH`
+Set `NIRS4ALL_CORE_CLI` to the Core 0.11 executable and `N4M_LIBRARY_PATH`
 to a Methods 1.10 library. For chart requests supply its SHA-256 in
 `N4M_EXPECTED_LIBRARY_SHA256`. Full catalog builds enable RFR and MIXEFF.
-With a regression IO dataset package in `dataset`, run
+With an IO dataset record in the file `train.json`, run
 
 ```r
+dataset <- nirs4all_dataset("train.json")
 recipe <- list(
   steps = list(list(method_id = "models.regularized.ridge",
                     role = "regressor", params = list(alpha = 0.1))),

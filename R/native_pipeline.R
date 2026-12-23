@@ -31,6 +31,14 @@
   .nirs4all_json(pipeline)
 }
 
+.nirs4all_pipeline_dataset <- function(value) {
+  if (inherits(value, "nirs4all_dataset")) value <- value$record
+  if (is.null(value) || is.character(value) && !startsWith(trimws(value[[1L]]), "{"))
+    stop("dataset must be an IO dataset record: use nirs4all_dataset(\"train.json\") or its JSON text. ",
+         "nirs4all_from_formats() gives data for nirs4all_fit()", call. = FALSE)
+  value
+}
+
 # Product transport over native DAG pipeline recipes; no numerical operations.
 .nirs4all_pipeline_record <- function(value) structure(value, class = "nirs4all_native_json")
 
@@ -40,7 +48,7 @@ nirs4all_run_pipeline <- function(dataset, pipeline, source_id = "spectra",
     run_id = paste0("run:r:pipeline:", basename(tempfile())),
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
     operands = NULL, prediction_names = NULL, folds = NULL) {
-  if (inherits(dataset, "nirs4all_dataset")) dataset <- dataset$record
+  dataset <- .nirs4all_pipeline_dataset(dataset)
   recipe <- .nirs4all_pipeline_recipe_json(pipeline)
   stack <- !is.null(if (is.character(pipeline))
     jsonlite::fromJSON(recipe, simplifyVector = FALSE)$bases else pipeline$bases)
@@ -141,7 +149,7 @@ nirs4all_pipeline_retrain <- function(object, dataset,
     run_id = paste0("run:r:retrain:", basename(tempfile())), cli = object$cli, operands = NULL) {
   if (is.null(methods_library)) methods_library <- .nirs4all_pipeline_runtime(object)
   stopifnot(inherits(object, "nirs4all_native_pipeline"))
-  if (inherits(dataset, "nirs4all_dataset")) dataset <- dataset$record
+  dataset <- .nirs4all_pipeline_dataset(dataset)
   payload <- paste0('{"model":', object$native_json, ',"dataset":', .nirs4all_json(dataset),
     if (!is.null(operands)) paste0(',"operands":', .nirs4all_json(operands)), '}')
   result <- .nirs4all_workflow_native_call("pipeline-retrain",

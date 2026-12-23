@@ -10,7 +10,7 @@ Use a POSIX shell and run the following command from this directory. Put R, Rscr
 sh qualify.sh
 ```
 
-The script builds and installs the example in a temporary library. It removes the library and experiment when it exits. The tested Linux combination is R 4.3.3, nirs4all 0.11.1, Core 0.10.0, dagml and dag-ml-cli 0.12.1, n4m 1.10.0, mlr3 1.8.0 and R6 2.6.1.
+The script builds and installs the example in a temporary library. It removes the library and experiment when it exits. The tested Linux combination is R 4.3.3, nirs4all 0.12.0, Core 0.11.0, dagml and dag-ml-cli 0.13.0, n4m 1.10.1, mlr3 1.8.0 and R6 2.6.1.
 
 [Training](train.R) compares the calibration with a mean predictor on twelve synthetic samples. DAG-ML assigns every third row to each validation fold. The check computes held-out predictions independently from covariance and variance. It verifies both candidates' fold RMSEs, the selected predictions by ID and the single full-data refit. Expect an out-of-fold RMSE near 0.268 for the calibration and 1.322 for the baseline. The predictions that DAG-ML returns on the refit rows only check the saved model.
 
