@@ -122,8 +122,19 @@ Control the training process:
 
 PyTorch and JAX models train for every declared epoch. They are fitted on all
 training rows and hold out none to monitor, so `patience` has no effect and
-gives a warning. TensorFlow models hold out the last 20 % of the training rows
-(`validation_split`) to monitor their loss.
+gives a warning with the number of epochs. TensorFlow models hold out the last
+20 % of the training rows (`validation_split`) to monitor their loss.
+
+A PyTorch network given as an object keeps its weights: every fold and the final
+fit start from a copy of them. Use this for initial weights of your choice. Do
+not give a network that already saw rows of the dataset, because the validation
+rows of each fold are then known to it and the score is too good: in one example
+an RMSE of 0.19 where a new network had 1.42. A run gives a warning when it can
+see that the network was trained: it comes from a nirs4all result or `.n4a`
+file, it still has the gradients of your own training loop, or its batch
+normalization counted batches. It cannot see this for a copy of a network that
+your own code trained, or for weights loaded with `load_state_dict`. For an
+honest score, give a new network or its factory.
 
 For TensorFlow pipelines, `custom_callbacks` and `cyclic_lr` are not currently
 portable training controls. A public legacy run serializes custom callback

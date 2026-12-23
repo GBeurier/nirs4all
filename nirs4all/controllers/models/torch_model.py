@@ -347,6 +347,8 @@ class PyTorchModelController(BaseModelController):
         if best_model_state is not None:
             model.load_state_dict(best_model_state)
 
+        # Stays with a copied or stored network, so that a later run can say that its weights saw data.
+        model._nirs4all_trained = True
         return model
 
     def _predict_model(self, model: Any, X: Any) -> np.ndarray:

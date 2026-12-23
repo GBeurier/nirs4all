@@ -9,6 +9,7 @@ owner; setting an estimator's warm_start parameter alone cannot transfer weights
 from __future__ import annotations
 
 import json
+import sys
 import warnings
 from collections.abc import Mapping
 from typing import Any
@@ -44,15 +45,27 @@ def _warn_patience_without_validation_rows(model: Any, metadata: Mapping[str, An
     if getattr(model, "framework", None) not in {"pytorch", "jax"}:
         return
     if any("patience" in controls for controls in metadata.values()):
+        epochs, final = (effective_training_controls(metadata, phase).get("epochs", model.epochs) for phase in ("FIT_CV", "REFIT"))
         warnings.warn(
             "'patience' has no effect: PyTorch and JAX models are fitted on all training rows, without validation rows "
-            "to monitor, so every declared epoch runs. Choose 'epochs' by cross-validation.",
+            f"to monitor, so all {epochs} epochs run{'' if final == epochs else f' ({final} in the final fit)'}. Choose 'epochs' by cross-validation.",
             UserWarning, stacklevel=2,
         )
 
 
 def validate_training_control_declarations(value: Any) -> None:
     """Validate configuration shape before public dispatch, without fitting."""
+    torch = sys.modules.get("torch")
+    network = value if torch is None or isinstance(value, torch.nn.Module) else getattr(value, "model", None)
+    if torch is not None and isinstance(network, torch.nn.Module) and (
+            any(hasattr(part, "_nirs4all_trained") for part in network.modules())
+            or any(weight.grad is not None for weight in network.parameters())
+            or any(key.endswith("num_batches_tracked") and count > 0 for key, count in network.named_buffers())):
+        warnings.warn(
+            f"The network {type(network).__name__} was trained before this run, and every fit starts from its weights. If it saw rows "
+            "of this dataset, the validation and test scores are too good. For an honest score, pass a new network or its factory.",
+            UserWarning, stacklevel=2,
+        )
     if isinstance(value, list):
         if _requests_cv_weight_transfer(value):
             for step in value:
