@@ -210,8 +210,8 @@ def predict(
 
     Raises:
         ValueError: If neither ``model`` nor ``chain_id`` is provided,
-            or if both are provided.
-        FileNotFoundError: If model bundle or data path doesn't exist.
+            or if both are provided. Also if a stored model is damaged.
+        FileNotFoundError: If model bundle, stored model or data path doesn't exist.
 
     Examples:
         Predict from a stored chain (preferred):
@@ -304,8 +304,16 @@ def predict(
             raise ValueError("Workspace metadata requires save_to_workspace=True")
         from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
 
-        prediction, experiment = predict_host_refit(chain_workspace, chain_id, data, selection=selection,
-                                                     trust_host_state=trust_host_state, output=output)
+        try:
+            prediction, experiment = predict_host_refit(chain_workspace, chain_id, data, selection=selection,
+                                                         trust_host_state=trust_host_state, output=output)
+        except RuntimeError as exc:
+            # Core reports a missing and a damaged file of the workspace as text only.
+            if str(exc).startswith("Core archive refusal") and "(os error 2)" in str(exc):
+                raise FileNotFoundError(str(exc)) from exc
+            if "Core archive refusal: object_integrity" in str(exc):
+                raise ValueError(str(exc)) from exc
+            raise
         return _maybe_publish_predict_result(
             prediction, data=data, name=name, save_to_workspace=save_to_workspace, workspace_path=chain_workspace,
             session=None, workspace_metadata=workspace_metadata, workspace_result_metadata=workspace_result_metadata,

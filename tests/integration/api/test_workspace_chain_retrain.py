@@ -137,7 +137,7 @@ def test_selected_workspace_row_retrains_only_the_intended_state(
     assert fitted_bytes.is_file()
     fitted_bytes.write_bytes(b"corrupted fitted archive")
     with patch("joblib.load", side_effect=AssertionError("corrupted state was hydrated")):
-        with pytest.raises(RuntimeError, match="object_integrity"):
+        with pytest.raises(ValueError, match="object_integrity"):
             nirs4all.predict(selected, held_out, trust_host_state=True, engine="dag-ml")
         with pytest.raises(RuntimeError, match="object_integrity"):
             nirs4all.retrain(selected, new_data, trust_host_state=True, **retrain_args)

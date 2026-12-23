@@ -59,5 +59,5 @@ def test_live_replay_checks_published_host_bytes(tmp_path):
         blob, = [path for path in (tmp_path / "objects").rglob("*") if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest]
         blob.write_bytes(b"corrupt")
         with patch("joblib.load", side_effect=AssertionError("unexpected deserialization")):
-            with pytest.raises(RuntimeError, match="object_integrity"):
+            with pytest.raises(ValueError, match="object_integrity"):
                 nirs4all.predict(result.best, x[:4])

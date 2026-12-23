@@ -134,9 +134,12 @@ def test_corrupted_workspace_artifact_is_rejected_before_deserialization(tmp_pat
     path.write_bytes(b"corrupted fitted payload")
     monkeypatch.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("unverified pickle loaded"))
     before = _workspace_files(tmp_path)
-    with pytest.raises(RuntimeError, match=r"\bobject_integrity\b"):
+    with pytest.raises(ValueError, match=r"\bobject_integrity\b"):
         nirs4all.predict(selected, X, trust_host_state=True)
     assert _workspace_files(tmp_path) == before
+    path.unlink()
+    with pytest.raises(FileNotFoundError, match=digest):
+        nirs4all.predict(selected, X, trust_host_state=True)
 
 
 def test_portable_native_selection_never_deserializes_general_workspace(tmp_path, monkeypatch):
