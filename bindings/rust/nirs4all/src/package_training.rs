@@ -35,8 +35,15 @@ pub(crate) fn execute_dataset_package_methods_training(
             )
         })
         .collect();
-    crate::methods::register_estimators_with_operands(&mut controllers, runtime.clone(), operands)
-        .map_err(|error| error.to_string())?;
+    crate::methods::register_host_feature_store(
+        &mut controllers,
+        runtime.clone(),
+        operands,
+        None,
+        None,
+        Some(&projection.plan.graph_plan.graph),
+    )
+    .map_err(|error| error.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
     controllers
         .register(Box::new(MethodsPlsController::new(runtime.clone())))

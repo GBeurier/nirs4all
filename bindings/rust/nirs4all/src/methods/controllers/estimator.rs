@@ -7018,7 +7018,7 @@ pub fn preflight_methods_feature_graph_for(
 }
 
 struct MethodsFeatureJoinController {
-    // DAG's concat_transform declares its order through the compiled input ports.
+    // A join of the signed graph has its columns in the order of its input ports.
     // Portable graphs separately carry their own branch_inputs_v1 contract.
     host_ports: BTreeMap<dag_ml_core::NodeId, Vec<String>>,
     id: ControllerId,
@@ -7103,8 +7103,8 @@ impl RuntimeController for MethodsFeatureJoinController {
                 "native feature join requires FeatureJoin with only branch_inputs_v1".into(),
             ));
         }
-        if !matches!(task.phase, Phase::FitCv | Phase::Refit) {
-            return Err(DagMlError::RuntimeValidation("native feature join supports evaluation only; portable deployment/replay is unavailable".into()));
+        if !matches!(task.phase, Phase::FitCv | Phase::Refit | Phase::Predict) {
+            return Err(unsupported_phase(task, task.phase));
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]

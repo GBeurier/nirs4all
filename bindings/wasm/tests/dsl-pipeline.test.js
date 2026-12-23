@@ -1,0 +1,51 @@
+// A DAG-ML DSL recipe passes through JavaScript unchanged and trains as its written-out candidates.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { NativePipeline, loadBrowserPipeline, runBrowserPipeline, runPipeline } from '../src/index.js';
+import { batteryRuntime } from './node-battery-runtime.mjs';
+
+const fixture = async () => JSON.parse(await readFile(new URL('../../../tests/parity/fixtures/native_stack.json', import.meta.url), 'utf8'));
+const scale = 'preprocessing.scaling.standard_scale', ridge = 'models.regularized.ridge', alphas = [10, 0.1, 1];
+const dsl = { schema: 'dag-ml.pipeline-dsl.v1',
+  dsl: [{ class: `n4m:${scale}` }, { model: { class: `n4m:${ridge}`, params: { alpha: { _or_: alphas } } } }] };
+const recipe = { steps: [{ method_id: scale, role: 'transformer', params: {} }, { method_id: ridge, role: 'regressor', params: {} }],
+  candidates: alphas.map((alpha) => ({ alpha })) };
+const values = (replay) => replay.outputs[0].predictions[0].values;
+
+async function sameModel({ train, load, predict }) {
+  const written = await train(recipe), model = await train(dsl);
+  // Core adds the defaults of the other keys.
+  assert.deepEqual(model.config.pipeline.dsl, dsl.dsl);
+  assert.equal(model.outcome.score_set.reports.length, written.outcome.score_set.reports.length);
+  const expected = values(await predict(written));
+  assert.deepEqual(values(await predict(model)), expected);
+  const text = await load.text(model);
+  assert.equal(JSON.parse(text).schema, 'nirs4all.native-pipeline.v2');
+  const loaded = await load.open(text);
+  assert.deepEqual(values(await predict(loaded)), expected);
+  return { loaded, expected };
+}
+
+test('a DSL recipe trains, loads and retrains in the browser', {
+  skip: !(process.env.NIRS4ALL_METHODS_JS && process.env.NIRS4ALL_IO_JS) && 'the Methods and IO packages are required',
+}, async () => {
+  const runtime = await batteryRuntime(), { dataset, query } = await fixture();
+  const input = runtime.io.dataset(dataset).toJSON();
+  const rows = runtime.io.Dataset.fromSources({ spectra: query.x }, { sampleIds: query.sample_ids,
+    targetNames: input.dataset.target_names, partitions: query.sample_ids.map(() => 'predict') }).toJSON();
+  const predict = (model) => model.predict(rows, runtime);
+  const { loaded, expected } = await sameModel({ predict, train: (pipeline) => runBrowserPipeline(input, { ...runtime, pipeline }),
+    load: { text: (model) => model.export(), open: loadBrowserPipeline } });
+  assert.deepEqual(values(await predict(await loaded.retrain(input, runtime))), expected);
+  await assert.rejects(runBrowserPipeline(input, { ...runtime, pipeline: { ...dsl, dsl: [{ model: { class: 'sklearn.linear_model.Ridge' } }] } }), /n4m/);
+});
+
+test('a DSL recipe trains, loads and retrains with the native host', {
+  skip: !(process.env.NIRS4ALL_CORE_CLI && process.env.N4M_LIBRARY_PATH) && 'the native CLI and the Methods library are required',
+}, async () => {
+  const { dataset, query } = await fixture(), predict = (model) => model.predict(query.x, { sampleIds: query.sample_ids });
+  const { loaded, expected } = await sameModel({ predict, train: (pipeline) => runPipeline(dataset, pipeline),
+    load: { text: (model) => model.toNativeJSON(), open: (text) => NativePipeline.load(text) } });
+  assert.deepEqual(values(await predict(await loaded.retrain(dataset))), expected);
+});

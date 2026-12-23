@@ -1,6 +1,8 @@
 //! Product recipes compose the live native Methods catalog into DAG nodes.
 //! Numerics, execution, leakage validation and portable state belong upstream.
 //! DAG assembles the request; this module supplies the native manifests.
+#[path = "dsl_pipeline.rs"]
+mod dsl_pipeline;
 #[path = "pipeline_result.rs"]
 mod pipeline_result;
 #[path = "stack_recipe.rs"]
@@ -86,12 +88,20 @@ fn native_controller_manifests(
         .map_err(|e| e.to_string())
 }
 
+/// The request names a split controller that has not dealt the folds yet.
+fn needs_split(request: &TrainingRequest) -> bool {
+    request
+        .campaign
+        .split_invocation
+        .as_ref()
+        .is_some_and(|split| split.controller_id.is_some() && split.fold_set.is_none())
+}
+
 /// PLAN resolves the native splitter once, before request fingerprinting.
 /// The returned controller registry owns the handles used by data operations.
 fn prepare_operation(
     request: &mut TrainingRequest,
     provider: &DatasetPackageMethodsProvider,
-    recipe: &NativePipelineRecipe,
     library: &Path,
     names: Option<Vec<String>>,
 ) -> Result<
@@ -119,7 +129,7 @@ fn prepare_operation(
         .collect();
     let store = crate::methods::register_feature_store(&mut controllers, runtime, operands, names)
         .map_err(|e| e.to_string())?;
-    if recipe.splitter().is_some() {
+    if needs_split(request) {
         *request =
             dag::materialize_training_split(request, provider.relations(), provider, &controllers)
                 .map_err(|e| e.to_string())?;
@@ -165,7 +175,7 @@ fn provider_training_request(
     let recipe = &recipe;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, recipe, &manifests)?;
     if recipe.splitter().is_some() {
-        prepare_operation(&mut request, provider, recipe, library, None)?;
+        prepare_operation(&mut request, provider, library, None)?;
     }
     crate::methods_contracts::validate_model_request(request, recipe)
 }
@@ -258,6 +268,9 @@ pub fn run_pipeline(
 ) -> Result<Value, String> {
     if record.get("stack").is_some() {
         return run_stack(record, source_id, library, run_id);
+    }
+    if dsl_pipeline::is_dsl_recipe(record) {
+        return dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id);
     }
     run_pipeline_with_contract(record, source_id, library, run_id, None)
 }
@@ -360,8 +373,7 @@ fn execute_native(
     }
     let standalone = !recipe.has_model() || names.is_some();
     if recipe.splitter().is_some() || standalone {
-        let (controllers, store) =
-            prepare_operation(&mut request, &provider, &recipe, library, names)?;
+        let (controllers, store) = prepare_operation(&mut request, &provider, library, names)?;
         if standalone {
             let blocks = store
                 .run_data(&request, &controllers, &provider, run_id, &recipe)

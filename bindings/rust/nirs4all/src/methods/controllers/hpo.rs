@@ -819,6 +819,16 @@ pub fn register_methods_with_operands(
     runtime: MethodsRuntime,
     operands: crate::methods::MethodsOperandBindings,
 ) -> dag_ml_core::Result<()> {
+    register_methods_for_graph(registry, runtime, operands, None)
+}
+
+/// Register the same controller set for the joins of one signed graph.
+pub(crate) fn register_methods_for_graph(
+    registry: &mut dag_ml_core::runtime::RuntimeControllerRegistry,
+    runtime: MethodsRuntime,
+    operands: crate::methods::MethodsOperandBindings,
+    graph: Option<&dag_ml_core::GraphSpec>,
+) -> dag_ml_core::Result<()> {
     for controller_id in methods_native_controller_ids() {
         if registry.get(&controller_id).is_some() {
             return Err(dag_ml_core::DagMlError::RuntimeValidation(format!(
@@ -831,9 +841,8 @@ pub fn register_methods_with_operands(
     registry.register(Box::new(
         crate::methods::MethodsNativeRegressionController::new(runtime.clone()),
     ))?;
-    crate::methods::controllers::estimator::register_estimators_with_operands(
-        registry, runtime, operands,
-    )
+    crate::methods::register_host_feature_store(registry, runtime, operands, None, None, graph)
+        .map(drop)
 }
 
 /// Register the complete native Methods controller set for one process.

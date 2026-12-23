@@ -50,4 +50,10 @@ for idx = 1:numel(texts)
     assert(isequal(fromFile.pipeline, definition.pipeline));
 end
 
+% DAG-ML reads a DSL recipe: the client only writes the struct as JSON.
+dsl = struct('schema', 'dag-ml.pipeline-dsl.v1', 'dsl', {{struct('model', ...
+    struct('class', 'n4m:models.regularized.ridge', 'params', struct('alpha', struct('_or_', {{0.5}}))))}});
+assert(strcmp(nirs4all.nativeRecipeJSON(dsl), ['{"schema":"dag-ml.pipeline-dsl.v1","dsl":[{"model":' ...
+    '{"class":"n4m:models.regularized.ridge","params":{"alpha":{"_or_":[0.5]}}}}]}']));
+
 fprintf('pipeline_document: original documents retained; no fits.\n');

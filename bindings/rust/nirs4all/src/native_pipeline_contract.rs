@@ -3,9 +3,16 @@ use serde_json::Value;
 
 pub use crate::methods_contracts::{NativePipelineRecipe, NativePipelineStep};
 
+#[path = "dsl_pipeline_contract.rs"]
+mod dsl;
+
+/// Envelope of a pipeline trained from a DAG-ML DSL recipe.
+pub const DSL_PIPELINE_SCHEMA: &str = "nirs4all.native-pipeline.v2";
+
 /// Validate the product envelope and its signed upstream package/outcome closure.
 pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredictorPackage, String> {
     let stack = record["schema"] == "nirs4all.native-stack.v1";
+    let dsl = record["schema"] == DSL_PIPELINE_SCHEMA;
     let keys = [
         "schema",
         "schema_version",
@@ -16,7 +23,7 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
     if record
         .as_object()
         .is_none_or(|o| o.len() != keys.len() || keys.iter().any(|k| !o.contains_key(*k)))
-        || (!stack && record["schema"] != "nirs4all.native-pipeline.v1")
+        || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")
         || record["schema_version"] != 1
     {
         return Err("unsupported native pipeline envelope".into());
@@ -38,6 +45,10 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
         return Err("pipeline package differs from its native training outcome".into());
     }
     let config = &record["config"];
+    if dsl {
+        dsl::validate(config, &package)?;
+        return Ok(package);
+    }
     if stack {
         let campaign = &package.template.campaign;
         if config

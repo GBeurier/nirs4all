@@ -6,6 +6,13 @@
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for
   revision checks and the requirements for prediction.
+- Native pipelines accept a recipe written in the DAG-ML DSL, with branches,
+  feature merges, choices and ranges. Send it to the same functions in the place
+  of `steps` and `candidates`. The trained model is saved with the new schema
+  `nirs4all.native-pipeline.v2`, which older versions cannot read. Recipes with
+  `steps` still give `nirs4all.native-pipeline.v1`. A `.n4a` archive cannot be
+  written from a DSL recipe yet. See the
+  [native pipeline contract](docs/native_pipeline_contract.md).
 - Workspace reads accept the new request field `at_revision` (`atRevision` in
   JavaScript). They return the project as it was at that revision, also after
   later writes, and fail with `revision_conflict` once a run was removed since.

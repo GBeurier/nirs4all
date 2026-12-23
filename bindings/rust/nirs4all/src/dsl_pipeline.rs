@@ -1,0 +1,381 @@
+//! Native pipelines written in the DAG-ML DSL. DAG-ML expands the recipe,
+//! assembles the graph and signs the request. This module supplies the Methods
+//! catalog, the dataset facts and the native parameters of each operator.
+use super::*;
+use dag_ml_core::{
+    compile_training_request_with, ControllerId, DagMlError, DslOperatorBinding, DslTrainingRecipe,
+    NodeKind, SampleId, SplitFoldIndices, TrainingDataFacts, TrainingTargetFacts, TrainingTask,
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::BTreeSet;
+
+use crate::methods_contracts::{N4mManifest, NativeLinearPipelineFacts};
+use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
+
+/// Fit inputs of one operator, under `params`, as `NativePipelineStep` names them.
+const FIT_INPUTS: &str = "fit_inputs";
+const ALLOW_TRAINING_ROWS: &str = "allow_training_rows_in_artifact";
+
+/// A DSL recipe names its schema. `steps` with `candidates` has none.
+pub(super) fn is_dsl_recipe(record: &Value) -> bool {
+    record["pipeline"].get("schema").is_some()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    dataset: Value,
+    pipeline: DslTrainingRecipe,
+    operands: Option<crate::methods::MethodsDatasetOperands>,
+}
+
+struct Catalog {
+    manifest: N4mManifest,
+    controllers: Vec<ControllerManifest>,
+}
+
+impl Catalog {
+    fn live(library: &Path) -> Result<Self, String> {
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
+        let manifest = N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
+        let controllers = manifest
+            .host_controller_specs()
+            .and_then(|specs| specs.iter().map(|spec| spec.derive()).collect())
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            manifest,
+            controllers,
+        })
+    }
+
+    /// The role of a method where the DSL places it. A method has at most one
+    /// role for each kind of node.
+    fn role(&self, method_id: &str, kind: &NodeKind) -> Result<&'static str, String> {
+        self.manifest
+            .methods
+            .iter()
+            .find(|method| method.method_id == method_id)
+            .ok_or_else(|| format!("unknown native method {method_id}"))?
+            .roles
+            .iter()
+            .find(|role| role.node_kind().as_ref() == Some(kind))
+            .map(|role| role.as_str())
+            .ok_or_else(|| format!("{method_id} cannot be used as a {kind:?} step"))
+    }
+}
+
+/// The Methods view of the recipe's operators, filled while DAG-ML compiles it.
+struct Operators<'a> {
+    catalog: &'a Catalog,
+    target_names: &'a [String],
+    /// The one target that the models predict, when the recipe names it.
+    predicted: Option<String>,
+    /// Every operator of every generated pipeline. The recipe type checks
+    /// parameters, retained rows, fit inputs and operands.
+    seen: NativePipelineRecipe,
+}
+
+impl<'a> Operators<'a> {
+    fn new(catalog: &'a Catalog, target_names: &'a [String], predicted: Option<String>) -> Self {
+        Self {
+            catalog,
+            target_names,
+            predicted,
+            seen: NativePipelineRecipe {
+                steps: Vec::new(),
+                candidates: Vec::new(),
+            },
+        }
+    }
+
+    fn admit(&mut self, operator: DslOperatorBinding<'_>) -> dag_ml_core::Result<()> {
+        let path = operator.path.to_string();
+        self.bind(operator)
+            .map_err(|detail| DagMlError::ControllerValidation(format!("{path}: {detail}")))
+    }
+
+    /// Replace the DSL parameters by the controller parameters of the step.
+    fn bind(&mut self, operator: DslOperatorBinding<'_>) -> Result<(), String> {
+        let params = operator.params;
+        let method_id = operator
+            .operator
+            .as_str()
+            .and_then(|reference| reference.strip_prefix("n4m:"))
+            .ok_or_else(|| {
+                format!(
+                    "{} is not a Methods operator `n4m:<method_id>`",
+                    operator.operator
+                )
+            })?;
+        for reserved in [
+            "unsafe_flags",
+            "native_target_index",
+            crate::methods_contracts::METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
+        ] {
+            if params.contains_key(reserved) {
+                return Err(format!(
+                    "`{reserved}` is written by Core; use `{FIT_INPUTS}`"
+                ));
+            }
+        }
+        let role = self.catalog.role(method_id, &operator.kind)?;
+        let mut step = NativePipelineStep {
+            method_id: method_id.into(),
+            role: role.into(),
+            fit_inputs: take(params, FIT_INPUTS)?.unwrap_or_default(),
+            allow_training_rows_in_artifact: take(params, ALLOW_TRAINING_ROWS)?.unwrap_or_default(),
+            augmentation_policy: operator.augmentation_policy.cloned(),
+            params: std::mem::take(params),
+        };
+        step.params.remove("method_id");
+        let mut single = NativePipelineRecipe {
+            steps: vec![step],
+            candidates: vec![BTreeMap::new()],
+        };
+        single.type_params(&self.catalog.manifest)?;
+        single.admit(&self.catalog.manifest, self.target_names)?;
+        let step = single.steps.remove(0);
+        *params = step.bound_params(self.target_names)?;
+        if operator.kind == NodeKind::Model && self.target_names.len() > 1 {
+            if let Some(name) = &self.predicted {
+                let index = self.target_names.iter().position(|other| other == name);
+                params
+                    .entry("native_target_index".into())
+                    .or_insert(json!(index));
+            }
+        }
+        self.seen.steps.push(step);
+        Ok(())
+    }
+
+    /// The target named by the models. One recipe predicts all targets or one.
+    fn named_target(&self) -> Result<Option<String>, String> {
+        let mut named = BTreeSet::new();
+        for step in &self.seen.steps {
+            if matches!(step.role.as_str(), "regressor" | "classifier") {
+                for input in ["y", "labels"] {
+                    if let Some(name) = step
+                        .fit_inputs
+                        .get(input)
+                        .and_then(|v| v["target"].as_str())
+                    {
+                        named.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        if named.len() > 1 {
+            return Err("the models of one recipe must predict the same target".into());
+        }
+        Ok(named.pop_first())
+    }
+}
+
+fn take<T: serde::de::DeserializeOwned>(
+    params: &mut BTreeMap<String, Value>,
+    key: &str,
+) -> Result<Option<T>, String> {
+    params
+        .remove(key)
+        .map(|value| serde_json::from_value(value).map_err(|e| format!("{key}: {e}")))
+        .transpose()
+}
+
+fn data_facts(
+    facts: &NativeLinearPipelineFacts,
+    task: TrainingTask,
+    targets: &[String],
+) -> Result<TrainingDataFacts, String> {
+    let indices = |rows: &[i64]| -> Result<Vec<usize>, String> {
+        rows.iter()
+            .map(|row| {
+                usize::try_from(*row).map_err(|_| format!("declared fold index {row} is negative"))
+            })
+            .collect()
+    };
+    Ok(TrainingDataFacts {
+        envelope: facts.envelope.clone(),
+        relations: facts.relations.clone(),
+        feature_set_id: facts.feature_set_id.clone(),
+        source_ids: vec![facts.source_id.clone()],
+        targets: targets
+            .iter()
+            .map(|name| TrainingTargetFacts {
+                name: name.clone(),
+                unit: None,
+                class_labels: Vec::new(),
+            })
+            .collect(),
+        task,
+        input_sample_ids: facts
+            .input_sample_ids
+            .as_ref()
+            .map(|ids| ids.iter().map(SampleId::new).collect())
+            .transpose()
+            .map_err(|e: DagMlError| e.to_string())?,
+        declared_folds: facts
+            .declared_folds
+            .iter()
+            .map(|(train, validation)| {
+                Ok(SplitFoldIndices {
+                    train: indices(train)?,
+                    validation: indices(validation)?,
+                })
+            })
+            .collect::<Result<_, String>>()?,
+    })
+}
+
+/// Train a DSL recipe with CV/OOF selection and refit. Variant `i` of the
+/// outcome is pipeline `i` of the ordered expansion.
+pub(super) fn run_dsl_pipeline(
+    record: &Value,
+    source_id: &str,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    let input: Input = Deserialize::deserialize(record)
+        .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
+    if !input.pipeline.refit {
+        return Err("a native pipeline exports its refitted model; `refit` must be true".into());
+    }
+    let (dataset, _) =
+        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&input.dataset, source_id)?;
+    let task = match dataset.task_type.as_str() {
+        "classification" => TrainingTask::Classification,
+        _ => TrainingTask::Regression,
+    };
+    let open = |operands| {
+        let provider = DatasetPackageMethodsProvider::for_operation(
+            &dataset,
+            source_id,
+            Some(task == TrainingTask::Classification),
+            true,
+            operands,
+        )?;
+        let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
+        Ok::<_, String>((provider, facts))
+    };
+    let catalog = Catalog::live(library)?;
+    let compile = |operators: &mut Operators<'_>, facts: &_, targets: &[String]| {
+        compile_training_request_with(
+            &input.pipeline,
+            &catalog.controllers,
+            &data_facts(facts, task, targets)?,
+            &mut |operator| operators.admit(operator),
+        )
+        .map_err(|e| e.to_string())
+    };
+
+    // The operators name the target that they predict and the operands that
+    // they read. Both are part of the signed data identity, so a recipe that
+    // uses them is compiled again with them.
+    let (mut provider, mut facts) = open(None)?;
+    let names = facts.target_names.clone();
+    let first = &names[..1.min(names.len())];
+    let mut operators = Operators::new(&catalog, &names, None);
+    let mut request = compile(&mut operators, &facts, first)?;
+    if let Some(supplied) = &input.operands {
+        let unused = operators.seen.unused_operands(supplied)?;
+        if !unused.is_empty() {
+            return Err(format!(
+                "no pipeline step reads the operands {}",
+                unused.join(", ")
+            ));
+        }
+    }
+    let operands = bind_reference_source(
+        &dataset,
+        &input.dataset,
+        source_id,
+        &operators.seen,
+        input.operands,
+    )?;
+    if operands.is_some() || names.len() > 1 {
+        let predicted = operators.named_target()?;
+        let targets = predicted
+            .clone()
+            .map_or_else(|| names.clone(), |name| vec![name]);
+        (provider, facts) = open(operands)?;
+        request = compile(
+            &mut Operators::new(&catalog, &names, predicted),
+            &facts,
+            &targets,
+        )?;
+    }
+    check_terminal_role(&request, task)?;
+    request
+        .campaign
+        .metadata
+        .insert("native_pipeline_target_names".into(), json!(names));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let automatic = facts.declared_folds.is_empty() && !needs_split(&request);
+        crate::bridge::browser_options(&mut request, automatic)?;
+    }
+    if needs_split(&request) {
+        prepare_operation(&mut request, &provider, library, None)?;
+    }
+    request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
+    request.validate().map_err(|e| e.to_string())?;
+    let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;
+    Ok(json!({
+        "schema": DSL_PIPELINE_SCHEMA,
+        "schema_version": 1,
+        "config": {"source_id": source_id, "pipeline": input.pipeline},
+        "training_outcome": training,
+        "package": package,
+    }))
+}
+
+/// Every generated pipeline ends in a model of the dataset's task.
+fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<(), String> {
+    let expected = ControllerId::new(match task {
+        TrainingTask::Classification => "controller:n4m.classifier",
+        TrainingTask::Regression => "controller:n4m.regressor",
+    })
+    .map_err(|e| e.to_string())?;
+    let read = request
+        .graph
+        .edges
+        .iter()
+        .map(|edge| &edge.source.node_id)
+        .collect::<BTreeSet<_>>();
+    let manifest = request
+        .controller_manifests
+        .iter()
+        .find(|manifest| manifest.controller_id == expected)
+        .ok_or("the Methods catalog has no model for this task")?;
+    for node in &request.graph.nodes {
+        let declared = |reference: &str| {
+            manifest
+                .operator_selectors
+                .iter()
+                .any(|selector| selector.refs.contains(reference))
+        };
+        if !read.contains(&node.id)
+            && !node
+                .operator
+                .as_ref()
+                .and_then(Value::as_str)
+                .is_some_and(declared)
+        {
+            return Err(format!(
+                "`{}` ends a pipeline, but it is not a model for the {} task of the dataset",
+                node.id,
+                match task {
+                    TrainingTask::Classification => "classification",
+                    TrainingTask::Regression => "regression",
+                }
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "dsl_pipeline_tests.rs"]
+mod tests;

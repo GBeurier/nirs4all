@@ -172,16 +172,15 @@ pub(crate) fn compose_methods_matrix_predict(
         })?;
 
     let requirements = &package.execution_bundle.data_requirements;
+    // A stack, and a DSL recipe with branches, read one feature source at several nodes.
+    let metadata = &package.template.campaign.metadata;
     if product_pipeline
-        && package
-            .template
-            .campaign
-            .metadata
-            .contains_key("native_stack_recipe")
+        && (metadata.contains_key("native_stack_recipe")
+            || metadata.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY))
     {
         let first = requirements
             .first()
-            .ok_or_else(|| replay_error("stack lacks data requirements"))?;
+            .ok_or_else(|| replay_error("pipeline lacks data requirements"))?;
         if requirements.iter().any(|r| {
             r.schema_fingerprint != first.schema_fingerprint
                 || r.plan_fingerprint != first.plan_fingerprint
@@ -189,7 +188,7 @@ pub(crate) fn compose_methods_matrix_predict(
                 || r.output_representation != first.output_representation
         }) {
             return Err(replay_error(
-                "stack requires one shared numeric feature source",
+                "pipeline requires one shared numeric feature source",
             ));
         }
     } else {

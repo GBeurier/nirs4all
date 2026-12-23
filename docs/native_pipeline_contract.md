@@ -4,6 +4,49 @@ Python `run_pipeline`, R `nirs4all_run_pipeline`, Node `runPipeline`, and MATLAB
 
 The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Classification labels outside exact f32 integer representation are refused by IO rather than rounded.
 
+## Recipes in the DAG-ML DSL
+
+Branches, merges, choices and ranges need the DAG-ML DSL. Send this recipe in the
+place of `steps` and `candidates`, through the same functions:
+
+```json
+{
+  "schema": "dag-ml.pipeline-dsl.v1",
+  "dsl": [
+    {"branch": {
+      "scatter": [{"class": "n4m:preprocessing.scatter.snv"}],
+      "scale": [{"class": "n4m:preprocessing.scaling.standard_scale"}]
+    }},
+    {"merge": "features"},
+    {"model": {
+      "class": "n4m:models.pls.pls_regression",
+      "params": {"n_components": {"_range_": [2, 6]}}
+    }}
+  ]
+}
+```
+
+DAG-ML reads the recipe, and the bindings do not interpret it. See
+[its rules and refusals](https://github.com/GBeurier/dag-ml/blob/main/docs/TRAINING_CONTRACTS.md#from-a-dsl-recipe-to-a-training-request).
+Core adds these rules:
+
+- Every operator is a Methods operator, written `n4m:<method_id>`. Another
+  operator is refused.
+- A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
+  "params": {"test_size": 0.25}}}`, before every other step.
+- `fit_inputs` and `allow_training_rows_in_artifact` go in the `params` of the
+  operator. An operand that no step reads is refused.
+- Every generated pipeline ends in a model for the task of the dataset. The
+  dataset has one source.
+- Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
+  first one.
+
+The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
+retrain are the same functions as below. A `.n4a` archive cannot be written from
+this recipe yet.
+
+## Stacks
+
 For a single-response stack, use `run_pipeline(dataset, stack=recipe)` in
 Python or `runPipeline(dataset, { stack: recipe })` in Node. The stack recipe
 contains `method_id`, ordered `bases`, `inner_folds` and `ridge_lambda`.
@@ -30,6 +73,8 @@ recipe-specific fit inputs as `operands=` in Python or `{ operands }` in
 Node's options. Retraining takes fresh operands when the recipe needs them.
 Both façades refuse requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
+
+## Data rules and export
 
 Dependent origins and groups require explicitly declared folds. Native IO/DAG validate identity and reject group or origin overlap. Prediction provides explicit fresh sample IDs and executes PREDICT from captured N4ME states without fitting.
 
