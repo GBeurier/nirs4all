@@ -86,6 +86,13 @@ fn expected_revision<'de, D: serde::Deserializer<'de>>(
     Ok(Some(revision))
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RunIds {
+    One(String),
+    Several(Vec<String>),
+}
+
 // Keep the wire name and catalog access mode with the request fields.
 // Both the parser and discovery use the same declaration for every operation.
 macro_rules! workspace_operations {
@@ -218,7 +225,7 @@ workspace_operations! {
         verify_objects: bool,
     },
     read "query" => Query {
-        run_id: String,
+        run_id: RunIds,
         // Only an experiment has arrays. `false` leaves them out of its rows.
         arrays: Option<bool>,
     },
@@ -478,6 +485,21 @@ fn export_object(root: &Path, entry: &Value, destination: &Path) -> Result<()> {
     copy_verified(&root.join("objects").join(hash), destination, hash, false)?;
     crate::durability::sync_directory(parent_directory(destination))?;
     Ok(())
+}
+
+/// The stored results of one run. `summaries` adds the score summaries, from the same reading.
+fn query_run(root: &Path, entry: &Value, arrays: bool, summaries: bool) -> Result<Value> {
+    if is_experiment(entry)? {
+        experiment::query(root, entry, arrays, summaries)
+    } else if entry["profile"] == training::PROFILE {
+        let score_set = read_json_object(root, &entry["members"]["score_set"])?;
+        Ok(json!({"run_id":entry["run_id"], "score_set":score_set,
+            "outcome_fingerprint":entry["outcome_fingerprint"],
+            "selection_output_id":entry["selection_output_id"],
+            "selected_variant_id":entry["selected_variant_id"]}))
+    } else {
+        history(&read_json_object(root, entry)?)
+    }
 }
 
 fn is_experiment(run: &Value) -> Result<bool> {
@@ -1316,18 +1338,22 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             serde_json::to_value(view.linked_score_summaries()?)?
         }
         Query { run_id, arrays } => {
-            let entry = lookup(&db, &run_id, "run")?;
+            let entries = match &run_id {
+                RunIds::One(run_id) => std::slice::from_ref(run_id),
+                RunIds::Several(run_ids) => run_ids,
+            }
+            .iter()
+            .map(|run_id| lookup(&db, run_id, "run"))
+            .collect::<Result<Vec<_>>>()?;
             drop(db);
-            if is_experiment(&entry)? {
-                experiment::query(root, &entry, arrays.unwrap_or(true))?
-            } else if entry["profile"] == training::PROFILE {
-                let score_set = read_json_object(root, &entry["members"]["score_set"])?;
-                json!({"run_id":run_id, "score_set":score_set,
-                    "outcome_fingerprint":entry["outcome_fingerprint"],
-                    "selection_output_id":entry["selection_output_id"],
-                    "selected_variant_id":entry["selected_variant_id"]})
-            } else {
-                history(&read_json_object(root, &entry)?)?
+            let arrays = arrays.unwrap_or(true);
+            match run_id {
+                RunIds::One(_) => query_run(root, &entries[0], arrays, false)?,
+                RunIds::Several(_) => entries
+                    .iter()
+                    .map(|entry| query_run(root, entry, arrays, true))
+                    .collect::<Result<Vec<_>>>()?
+                    .into(),
             }
         }
         PredictMatrix {

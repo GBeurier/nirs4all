@@ -104,6 +104,9 @@ fn a_workspace_answers_with_the_rows_of_the_owner_and_refuses_a_changed_byte() {
         assert_eq!(row["y_pred_shape"].as_array().unwrap().len(), 2);
     }
     assert_eq!(query(false).unwrap(), expected);
+    let several = json!({"name": "query", "run_id": [run, run], "arrays": false});
+    assert_eq!(call(several).unwrap(), json!([expected, expected]));
+    assert!(call(json!({"name": "query", "run_id": [run, "absent"]})).is_err());
 
     let members = call(json!({"name": "list"})).unwrap()["runs"][0]["members"].clone();
     assert_eq!(members.as_object().unwrap().len(), 5);

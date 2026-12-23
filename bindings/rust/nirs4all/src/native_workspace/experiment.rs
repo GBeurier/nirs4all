@@ -425,8 +425,11 @@ pub(super) fn admit_snapshot(
 
 /// Answer with the owner's rows. Without arrays each row keeps its scores,
 /// scope and array shapes.
-pub(super) fn query(root: &Path, entry: &Value, arrays: bool) -> Result<Value> {
+pub(super) fn query(root: &Path, entry: &Value, arrays: bool, summaries: bool) -> Result<Value> {
     let mut native = native_results(root, entry)?;
+    let summaries = (summaries && native.manifest.get("score_links").is_some())
+        .then(|| native.linked_score_summaries())
+        .transpose()?;
     let mut rows = Vec::with_capacity(native.predictions.len());
     for row in std::mem::take(&mut native.predictions) {
         let mut row = serde_json::to_value(row)?;
@@ -437,6 +440,9 @@ pub(super) fn query(root: &Path, entry: &Value, arrays: bool) -> Result<Value> {
     }
     let mut view = serde_json::to_value(native)?;
     view["predictions"] = rows.into();
+    if let Some(summaries) = summaries {
+        view["score_summaries"] = serde_json::to_value(summaries)?;
+    }
     Ok(view)
 }
 
