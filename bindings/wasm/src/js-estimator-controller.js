@@ -512,7 +512,8 @@ export async function createRandomForestController(options) {
       const { n_estimators, ...rest } = params;
       return { ...rest, ...(n_estimators == null ? {} : { nEstimators: n_estimators }) };
     },
-    createEstimator: ({ params, seed }) => new Constructor({ ...params, seed }),
+    // Out-of-bag scores are not read here, and they fail when every tree uses some row.
+    createEstimator: ({ params, seed }) => new Constructor({ noOOB: true, ...params, seed }),
     restoreEstimator: (model) => Constructor.load(model),
   });
 }

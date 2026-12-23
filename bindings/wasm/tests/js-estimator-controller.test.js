@@ -154,6 +154,13 @@ test('random forest regression is reproducible and its model reloads', async () 
   assert.throws(() => second.predict({ sampleIds: ['f'], X: [[1]] }), /feature count/);
 });
 
+test('a random forest of few trees fits when every tree uses some row', async () => {
+  const { foldSet } = fixture();
+  const controller = await createRandomForestController({ dagMl, foldSet, dataset: { sampleIds: ids, X, y } });
+  controller.fitFull({ n_estimators: 1 }, '42');
+  assert.ok(controller.predict({ sampleIds: ['f0'], X: [[3, 0]] }).every(Number.isFinite));
+});
+
 test('random forest classification yields numeric class predictions', async () => {
   const { foldSet } = fixture();
   const controller = await createRandomForestController({
