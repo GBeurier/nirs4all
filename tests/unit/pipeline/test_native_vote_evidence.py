@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin
 
+from nirs4all.pipeline.dagml.identity import IdentityMap
 from nirs4all.pipeline.dagml.node_runner import _probability_block, _probability_matrix
 from nirs4all.pipeline.dagml.result import _scores_to_run_result, _with_class_probabilities
 
@@ -415,7 +416,8 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
 
 
 def test_vote_projection_preserves_native_score_aliases_and_their_population():
-    identity = SimpleNamespace(to_int={"a": 4, "b": 7, "c": 2}.__getitem__)
+    rows = {"a": 4, "b": 7, "c": 2}
+    identity = IdentityMap("test", (), rows, {row: name for name, row in rows.items()})
     labels = [2.0, 0.0]
     scores = {"accuracy": 0.5, "accuracy:y": 0.5, "balanced_accuracy": 0.5, "balanced_accuracy:y": 0.5}
     def report(partition, fold, metrics):
