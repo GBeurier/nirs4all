@@ -127,7 +127,13 @@ def test_real_meta_state_preserves_class_order_refit_partition_and_target_free_r
         assert all(block["partition"] == "final" for block in blocks.values())
         np.testing.assert_array_equal(np.asarray(blocks["y_hat"]["values"])[:, 0], expected_labels)
         np.testing.assert_array_equal(blocks["probabilities"]["values"], expected_probabilities)
-        assert actual["regression_targets"] == [] and actual["classification_probabilities"] == []
+        assert actual["regression_targets"] == []
+        evidence, = actual["classification_probabilities"]
+        assert evidence["producer_port"] == "y_hat" and evidence["point_is_class_label"] is True
+        assert evidence["partition"] == "final" and evidence["fold_id"] is None
+        assert evidence["sample_ids"] == blocks["y_hat"]["sample_ids"]
+        assert evidence["class_labels"] == list(range(classes))
+        np.testing.assert_array_equal(evidence["values"], expected_probabilities)
         consumer.artifact({"operation": "release", "handle": handle})
         assert not consumer.meta.models
 
