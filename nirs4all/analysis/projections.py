@@ -45,7 +45,7 @@ def compute_pca_projection(
         raise ValueError("PCA requires at least 1 feature")
 
     n_comp = min(max_components, n_samples, n_features)
-    pca = PCA(n_components=n_comp)
+    pca = PCA(n_components=n_comp, random_state=0)
     X_pca = pca.fit_transform(X)
 
     cumulative_variance = np.cumsum(pca.explained_variance_ratio_)

@@ -882,7 +882,7 @@ def compute_spectral_properties(
         from sklearn.decomposition import PCA
 
         n_comp = min(n_pca_components, n_samples, n_wavelengths)
-        pca = PCA(n_components=n_comp)
+        pca = PCA(n_components=n_comp, random_state=0)
         pca.fit(X)
         props.pca_explained_variance = pca.explained_variance_ratio_
 
@@ -4619,7 +4619,7 @@ class VarianceFitter:
         n_samples = X.shape[0]
         n_comp = min(self.n_pca_components, n_samples - 1, X.shape[1])
 
-        pca = PCA(n_components=n_comp)
+        pca = PCA(n_components=n_comp, random_state=0)
         scores = pca.fit_transform(X)
 
         return PCAVarianceParams(

@@ -240,7 +240,7 @@ class ExclusionChartController(OperatorController):
 
         # Apply PCA
         n_components = min(n_components, X_all.shape[1], X_all.shape[0])
-        pca = PCA(n_components=n_components)
+        pca = PCA(n_components=n_components, random_state=0)
         X_reduced = pca.fit_transform(X_all)
 
         # Create figure

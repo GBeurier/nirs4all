@@ -82,7 +82,7 @@ def paired_spectral_distances(
         from sklearn.decomposition import PCA
 
         components = min(10, left.shape[1], left.shape[0] - 1)
-        projection = PCA(n_components=components).fit(np.vstack([left, right]))
+        projection = PCA(n_components=components, random_state=0).fit(np.vstack([left, right]))
         distances = np.linalg.norm(projection.transform(left) - projection.transform(right), axis=1)
     else:
         distances = _paired_values(left, right, effective)

@@ -14,13 +14,13 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 
-def random_sample(n_total: int, n_select: int, seed: int | None = None) -> NDArray[np.intp]:
+def random_sample(n_total: int, n_select: int, seed: int | None = 0) -> NDArray[np.intp]:
     """Pick ``n_select`` distinct sample indices uniformly at random.
 
     Args:
         n_total: Total number of samples to choose from.
         n_select: Number of indices to return.
-        seed: Optional seed for reproducible selection.
+        seed: Random seed. None gives another selection at each call.
 
     Returns:
         Sorted array of distinct indices in ``[0, n_total)``.
@@ -36,7 +36,7 @@ def random_sample(n_total: int, n_select: int, seed: int | None = None) -> NDArr
     return np.sort(rng.choice(n_total, size=n_select, replace=False)).astype(np.intp)
 
 
-def stratified_sample(X: ArrayLike, y: ArrayLike, n_select: int, seed: int | None = None) -> NDArray[np.intp]:
+def stratified_sample(X: ArrayLike, y: ArrayLike, n_select: int, seed: int | None = 0) -> NDArray[np.intp]:
     """Pick ``n_select`` indices spread evenly across the distribution of ``y``.
 
     The target is split into up to ten rank-based strata (equal-count bins,
@@ -50,7 +50,7 @@ def stratified_sample(X: ArrayLike, y: ArrayLike, n_select: int, seed: int | Non
             share a uniform signature; stratification is on the target.
         y: Target values, one per sample.
         n_select: Number of indices to return.
-        seed: Optional seed for reproducible selection.
+        seed: Random seed. None gives another selection at each call.
 
     Returns:
         Sorted array of distinct sample indices.
@@ -91,7 +91,7 @@ def stratified_sample(X: ArrayLike, y: ArrayLike, n_select: int, seed: int | Non
     return np.sort(out).astype(np.intp)
 
 
-def kmeans_sample(X: ArrayLike, n_select: int, seed: int | None = None) -> NDArray[np.intp]:
+def kmeans_sample(X: ArrayLike, n_select: int, seed: int | None = 0) -> NDArray[np.intp]:
     """Pick ``n_select`` indices that are representative of the feature space.
 
     Clusters the samples into ``n_select`` groups with k-means and returns, for
@@ -102,7 +102,7 @@ def kmeans_sample(X: ArrayLike, n_select: int, seed: int | None = None) -> NDArr
     Args:
         X: Feature matrix of shape ``(n_samples, n_features)``; must be finite.
         n_select: Number of indices to return.
-        seed: Optional seed for reproducible clustering and top-up.
+        seed: Random seed of the clustering and the top-up. None gives another selection at each call.
 
     Returns:
         Sorted array of distinct sample indices.
