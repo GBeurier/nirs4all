@@ -862,6 +862,8 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Several processes can train in one workspace at the same time, and every
   run is stored. A reader keeps the revision that it opened while another
   process writes.
+- A workspace that also holds runs of a later version of nirs4all opens. A
+  warning names these runs, and the lists leave them out.
 - When a later model of a pipeline fails, the runs of its earlier models have
   the status `incomplete`, and `error` gives the reason. SDK 1.10.0 listed
   them as `completed`.
