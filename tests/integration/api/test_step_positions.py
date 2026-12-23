@@ -8,11 +8,13 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import MinMaxScaler, PowerTransformer, StandardScaler
+from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, PowerTransformer, StandardScaler
 
 import nirs4all
+from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters.base import SampleFilter
 from nirs4all.pipeline.dagml.steps import settle_steps
 
@@ -106,6 +108,33 @@ def test_other_filters_judge_the_original_spectra_with_a_warning(tmp_path: Path,
         result = _run(tmp_path, data, [StandardScaler(), step(), {"model": Ridge()}])
     with result:
         np.testing.assert_allclose(_predictions(result), _reference(X, y, "original"), rtol=0, atol=1e-4)
+
+
+# RMSE out of fold and on the test rows, from the published nirs4all 1.10.0.
+SAME_AS_1_10: dict[str, tuple[Any, float, float]] = {
+    "feature_augmentation": (lambda step: [{"feature_augmentation": [StandardScaler(), MaxAbsScaler()]}, step, {"model": Ridge()}], 4.756443064, 3.872192524),
+    "concat_transform": (lambda step: [{"concat_transform": [StandardScaler(), MaxAbsScaler()]}, step, {"model": Ridge()}], 4.682522685, 3.809151624),
+    "combined transforms": (lambda step: [{"_cartesian_": [{"_or_": [StandardScaler(), MaxAbsScaler()]}, {"_or_": [PCA(3), PCA(4)]}]}, step, {"model": Ridge()}], 9.560928944, 9.214090218),
+    "finetune_params": (lambda step: [StandardScaler(), step, {"model": Ridge(), "finetune_params": {"n_trials": 2, "sampler": "grid", "model_params": {"alpha": [1.0, 5.0]}}}], 4.678987649, 4.266810050),
+    "several sources": (lambda step: [StandardScaler(), step, {"model": Ridge()}], 4.678987649, 3.803376426),
+}
+
+
+@pytest.mark.parametrize("step", [lambda: {"exclude": [_quality()]}, lambda: {"exclude": _quality(), "mode": "any"}], ids=["list", "mode"])
+@pytest.mark.parametrize("kind", list(SAME_AS_1_10))
+def test_a_recipe_that_cannot_judge_the_transformed_spectra_runs_as_in_1_10(tmp_path: Path, data: Any, kind: str, step: Any) -> None:
+    X, y = data
+    recipe, out_of_fold, test = SAME_AS_1_10[kind]
+    dataset: Any = (X, y, {"train": N_TRAIN})
+    if kind == "several sources":
+        dataset = SpectroDataset("two")
+        for rows, partition in ((slice(N_TRAIN), "train"), (slice(N_TRAIN, None), "test")):
+            dataset.add_samples([X[rows, :3], X[rows, 3:]], {"partition": partition})
+            dataset.add_targets(y[rows])
+    with pytest.warns(UserWarning, match=f"No form of exclude judges the transformed spectra with {kind}: place this step before"):
+        result = nirs4all.run([KFold(3), *recipe(step())], dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
+    with result:
+        np.testing.assert_allclose([result.cv_best_score, result.best_rmse], [out_of_fold, test], rtol=0, atol=1e-6)
 
 
 def test_a_target_filter_and_a_first_filter_give_no_warning(tmp_path: Path, data: Any) -> None:

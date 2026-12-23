@@ -111,9 +111,16 @@ A step sees the data as the earlier steps left it. The target is the exception: 
 | `exclude` after a transform such as SNV | Judged | Rows that the transform learns from |
 |---|---|---|
 | One `n4m` filter, alone or as a list of one | The transformed spectra | All training rows of the fold |
+| A list of one `n4m` filter, or one with `mode`, in a recipe of the list below | The original spectra, with a warning | The kept rows only |
 | Several filters in one step, or a filter written in Python | The original spectra, with a warning | The kept rows only |
 
-To judge the transformed spectra with several filters, write one `exclude` step per `n4m` filter. A filter on the target or on metadata gives the same rows in every form.
+These recipes cannot judge the transformed spectra, and refuse `{"exclude": filter}` without a list:
+
+- a dataset with several sources;
+- a recipe with `feature_augmentation`, `concat_transform` or `finetune_params`;
+- combined transforms: `_cartesian_`, or `_or_` with `pick` or `arrange`. If one choice is `None`, DAG-ML runs each combination as its own recipe, and the first line of the table applies.
+
+In other recipes, to judge the transformed spectra with several filters, write one `exclude` step per `n4m` filter. A filter on the target or on metadata gives the same rows in every form.
 
 `exclude` after the last model is refused, because that model has already learned from every row. Place it before the model.
 

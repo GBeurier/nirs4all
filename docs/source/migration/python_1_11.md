@@ -432,7 +432,7 @@ column says so when something else is needed.
 | Your recipe | In 1.10.0 | In 1.11 | What to do |
 | --- | --- | --- | --- |
 | `{"exclude": [filter]}` with one `n4m` filter, or `exclude` with `mode`, after a transform such as SNV | The filter judged the spectra before the transform. RMSE of an example: 4.514 out of fold, 1.499 on the test rows. | It judges the transformed spectra, as `{"exclude": filter}` already did: 4.812 and 2.995. | Place `exclude` before the transform to keep the result of 1.10.0. |
-| The same step after `feature_augmentation`, `concat_transform` or `_cartesian_`, on several sources, or with `finetune_params` | The filter judged the original spectra. | The run is refused, as `{"exclude": filter}` already was. | Place `exclude` before the transform, as a list. |
+| The same step in a recipe with `feature_augmentation`, `concat_transform`, combined transforms (`_cartesian_`, or `_or_` with `pick` or `arrange`) or `finetune_params`, or on several sources | The filter judged the original spectra. | The result is the same. A warning says so. | Nothing. Place `exclude` before the transform, as a list, to have no warning. |
 | Several filters in one step, or a filter written in Python, after a transform | They judged the original spectra. | The result is the same. A warning says so. | Write one `exclude` step per `n4m` filter to judge the transformed spectra. |
 
 ### Tuning with `run(tuning=...)`

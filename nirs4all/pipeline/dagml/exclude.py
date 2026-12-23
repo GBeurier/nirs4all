@@ -220,6 +220,14 @@ def _step_before(steps: list[Any]) -> str | None:
     return None
 
 
+def _keeps_filters_out(step: Any) -> str | None:
+    """The keyword in ``step`` that no run combines with a filter inside the graph, or None."""
+    if isinstance(step, dict):
+        found = next((key for key in ("feature_augmentation", "concat_transform", "finetune_params") if key in step), None)
+        return found or _keeps_filters_out(list(step.values()))
+    return next(filter(None, map(_keeps_filters_out, step)), None) if isinstance(step, (list, tuple)) else None
+
+
 def _reads_spectra(item: Any) -> bool:
     from nirs4all.operators.filters.native import NativeRoleFilter
 
@@ -257,23 +265,30 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
     from nirs4all.controllers.data.exclude import ExcludeController
     from nirs4all.operators.filters.native import NativeRoleFilter, as_sample_filter
 
+    from .detect import _is_constrained_operator_generator, _is_unconstrained_operator_generator
+
+    others = [step for step in pipeline if not _is_exclude_step(step)]
+    combined = _is_constrained_operator_generator(others) or _is_unconstrained_operator_generator(others)
+    blocker = "several sources" if spectro.n_sources > 1 else _keeps_filters_out(others) or ("combined transforms" if combined else None)
+
     def lift(index: int, step: Any) -> Any:
         if not _is_exclude_step(step):
             return step
         before = _step_before(pipeline[:index])
         filters = ExcludeController()._parse_config(step)[0]  # noqa: SLF001 - reuse the public parsing
         operator = as_sample_filter(step["exclude"]) if set(step) <= {"exclude", "keep_in_oof"} else None
-        if before is not None and len(filters) == 1:
+        if before is not None and len(filters) == 1 and blocker is None:
             operator = filters[0]  # A list of one filter, or its mode, changes nothing.
         # A pre-existing child inherits its origin's exclusion. Only
         # base rows may fit the filter, including at full-train refit.
         if isinstance(operator, NativeRoleFilter) and _base_pool_ints(spectro, train_ints) == train_ints:
             return operator.role
         if before is not None and any(_reads_spectra(item) for item in filters):
-            warnings.warn(
-                f"exclude after {before} judges the spectra before {before}. To judge the transformed spectra, "
-                "write one n4m filter per exclude step.", UserWarning, stacklevel=2,
+            advice = (
+                "To judge the transformed spectra, write one n4m filter per exclude step." if blocker is None
+                else f"No form of exclude judges the transformed spectra with {blocker}: place this step before {before}, as a list, for the same result."
             )
+            warnings.warn(f"exclude after {before} judges the spectra before {before}. {advice}", UserWarning, stacklevel=2)
         return step
 
     pipeline = [lift(index, step) for index, step in enumerate(pipeline)]

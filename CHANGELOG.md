@@ -588,12 +588,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spectra in every form.** `{"exclude": filter}` did so already, but
   `{"exclude": [filter]}` and a filter with `mode` judged the spectra before the
   transform. RMSE of an example after SNV: 4.514 out of fold and 1.499 on the
-  test rows, now 4.812 and 2.995, the values of scikit-learn. After
-  `feature_augmentation`, `concat_transform` or `_cartesian_`, on several
-  sources, or with `finetune_params`, these forms are now refused, as
-  `{"exclude": filter}` was: place `exclude` first, as a list. Several filters
-  in one step and Python filters still judge the original spectra. A warning
-  now says so.
+  test rows, now 4.812 and 2.995, the values of scikit-learn. Four cases keep
+  the result of 1.10.0, where the filter judges the original spectra: recipes
+  with `feature_augmentation` or `concat_transform`, with a `_cartesian_` or an
+  `_or_` with `pick` or `arrange` that DAG-ML expands, on several sources, or
+  with `finetune_params`. `{"exclude": filter}` is still refused there. Several
+  filters in one step and Python filters also judge the original spectra. In
+  all these cases a warning now says so.
 - **Train again after `by_filter` or `by_tag` with a step that learns.** A
   scaler in such a branch learned from all training rows. It now learns from
   the training rows of its branch, as in `by_metadata`. RMSE of an example:
