@@ -1006,6 +1006,7 @@ def _aggregate_entry_payload(
         return None
     values = prediction_scores(
         agg_y_true, agg_y_pred, metric_names, probabilities=aggregate_result.get("y_proba"), class_labels=classes,
+        task_type=entry.get("task_type"),
     )
     scores = {name: value for name, value in values.items() if value is not None}
     primary_metric = entry.get("metric") or "rmse"

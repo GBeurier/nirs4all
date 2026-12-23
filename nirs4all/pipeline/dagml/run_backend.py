@@ -742,7 +742,9 @@ def run_via_dagml(
             from .run_paths import _add_explicit_aggregate_twins, _attach_repetition_prediction_context
 
             _attach_repetition_prediction_context(result, spectro)
-            _add_explicit_aggregate_twins(result, spectro)
+            # As in SDK 1.10.0, a run without folds has no aggregated rows.
+            if any(str(row.get("fold_id")) != "final" for row in result.predictions.iter_entries()):
+                _add_explicit_aggregate_twins(result, spectro)
         if output is not None:
             output.describe(result)
             pipeline = output.steps
