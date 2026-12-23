@@ -25,7 +25,7 @@ generic manifests and schedules execution.
 ## Native assembled records
 
 `loadIoAssembledWire()` lazily imports IO's `assembled-wire` entry from the
-optional `@nirs4all/io-wasm` 0.3.8+ peer. Its `decodeAssembledFull(value)` function
+optional `@nirs4all/io-wasm` peer. Its `decodeAssembledFull(value)` function
 converts the owner's native assembled schema 3 JSON into the logical arrays
 returned by IO's `assembleDataset`, preserving identity, masks, axes, metadata
 and packet precision. IO performs every decode and refusal; Core does not parse
@@ -35,7 +35,7 @@ the record, initialize WASM, assemble data or run scientific computation.
 import { loadIoAssembledWire } from 'nirs4all';
 
 const { decodeAssembledFull } = await loadIoAssembledWire();
-const dataset = decodeAssembledFull(JSON.parse(nativeRecordText));
+const dataset = decodeAssembledFull(nativeRecordText);
 ```
 
 The owner refuses unsupported schema versions or malformed packets. The optional
@@ -169,12 +169,12 @@ try {
   for await (const chunk of external.memberStream('payloads/model.bin')) consume(chunk);
   // The last chunk arrives only after Core matched every byte read against the receipt.
   const whole = await external.readMember('payloads/small.json'); // allocates the whole member
-} finally {
-  external.close();
-}
 
-// Write without assembling the archive; sources are read twice (hash, then payload).
-await writeN4aStream(manifestJson, [{ path: 'payloads/model.bin', source: file }], sink, { base: external });
+  // Write without assembling the archive; sources are read twice (hash, then payload).
+  await writeN4aStream(manifestJson, [{ path: 'payloads/model.bin', source: modelFile }], sink, { base: external });
+} finally {
+  external.close(); // after the write, which reads its base
+}
 ```
 
 **Sources.** Exact bytes are copied into WASM memory once and keep Core's full owner
@@ -226,8 +226,7 @@ and wasm32 linear memory, where an allocation that fails inside WASM traps inste
 returning a refusal. Archive paths are names inside the container, never
 operating-system paths.
 
-**Not qualified.** This source has not been compiled or run against a built bridge.
-Not claimed: execution or scientific equivalence of host payloads, browser behaviour,
+**Not claimed:** execution or scientific equivalence of host payloads, browser behaviour,
 or behaviour at multi-gigabyte sizes. Native actions (`produce`, `retrain`, `predict`)
 remain byte-based and bounded by WASM linear memory.
 
@@ -520,18 +519,14 @@ integer equal to the native width, a column name holding NUL, and a
 numbers labelling every fitted class id (index = id). `recipe` is a copy of
 the recipe the states attest, which is also the one exported. A state that
 embeds training rows (kernel PLS, LW-PLS, ...) is exported only with
-`toJSON({ allowTrainingRows: true })`. This path requires `@nirs4all/methods`
-1.5.x (`~1.5.0`); the role-pipeline native format remains ABI 2.14.
+`toJSON({ allowTrainingRows: true })`.
 
 Custom app hosts can inspect `executionProfiles()` (also embedded in
 `capabilityManifest()` with `runtimeSurfaces`) before selecting a runtime. The
-registry (`nirs4all-core.execution-profiles.v1`) declares exactly two supported
-profiles, `native-workflow@1` and `native-conformal@1`, with per-operation
-`supported`/`unsupported` entries (compile, fit, predict, import, export) and
-the content types they carry (`nirs4all.native-pipeline.v1`;
-`nirs4all.calibrated.v1`, a Core wrapper schema that JS/WASM itself never emits:
-its calibrated import/export move the native archive V2 bytes). It is a metadata contract, not numerical certification. See
-`docs/EXECUTION_PROFILES.md`.
+registry (`nirs4all-core.execution-profiles.v1`) declares six profiles, with
+`supported`/`unsupported` entries for each operation and the content types they
+carry. It is a metadata contract, not numerical certification. See
+[Execution profiles](../../docs/EXECUTION_PROFILES.md).
 
 ## Model-free procedures on raw input (DAG-ML procedure charts)
 
@@ -565,7 +560,8 @@ await reproduceProcedureChartResults(archiveBytes, { sampleIds, X, cols }); // c
 - **Results-only `.n4a`.** `sealProcedureChartResults` stores the record, DSL,
   signed controller manifests, training envelope and training IDs, plus a
   reference to each raw input by its `sha256.raw.v1` owner identity. It stores
-  no package, state or input value. DAG-ML declares the content type, facet
+  no package, state or input value. Each `identity.fingerprint` is the
+  `data_content_fingerprint` of the training envelope. DAG-ML declares the content type, facet
   kind and identity of each member (`dag-ml-wasm/procedure-results`, contract
   "Results-only archive content types"): the record is the `result`, and the
   four recipe parts are `recipe` artifacts linked `recipe_of` it. The training

@@ -21,12 +21,12 @@ const restored = await loadBrowserPipeline(exportedText);
 const prediction = await restored.predict(targetFreePredictionDataset);
 ```
 
-IO's public dataset owns row alignment and target shape. Numeric feature/target buffers use float32 storage at the Core boundary, matching CPU DatasetPackage storage; native Methods owns the subsequent matrix arithmetic. This profile accepts one
+IO's public dataset owns row alignment and target shape. Measurements stay binary64. This profile accepts one
 complete numeric source, one or more fully observed regression targets, or one
 integer classification target. The last step is a native regressor/classifier;
 preceding steps are catalog-native transformers/selectors. Parameters are checked
-against the live Methods manifest before any FIT. Browser integer parameters must be exactly representable safe JavaScript integers; CPU recipes with larger int64 parameters are refused by this profile. Training-row retention and
-additional fit inputs (weights, blocks, domain, groups as model inputs) are refused.
+against the live Methods manifest before any FIT. Use BigInt for integer parameters outside the safe Number range. The
+[package README](../bindings/wasm/README.md#browser-methods-workflows) shows how to pass sample weights.
 
 Groups require explicit fold IDs. Native leakage validation checks their split;
 repetition and independent-unit overrides require a different qualified profile.
@@ -34,32 +34,27 @@ The browser qualification covers StandardScale → Ridge with multiple targets a
 grouped folds, and binary PLS-LDA label prediction. It does not establish parity
 for every method in the catalog or every classifier probability surface.
 
-A regression model can include a Methods `train_augmentation` parameter:
+Augmentation of the training rows is a step before the model:
 
 ```javascript
 const model = await runBrowserPipeline(trainingDataset, {
   pipeline: {
     steps: [{
-      method_id: 'models.regularized.ridge',
-      role: 'regressor',
-      params: {
-        train_augmentation: {
-          method_id: 'augmentation.mixup.local_mixup',
-          params: { alpha: 0.65, k_neighbors: 2, seed: 3 },
-        },
-      },
-    }],
+      method_id: 'augmentation.mixup.local_mixup',
+      role: 'augmenter',
+      params: { alpha: 0.65, k_neighbors: 2, seed: 3 },
+      augmentation_policy: { sample_scope: 'train_only', feature_scope: 'none' },
+    }, { method_id: 'models.regularized.ridge', role: 'regressor', params: {} }],
     candidates: [{}],
   },
   onTrainingAugmentation: (receipt) => recordCalibration(receipt),
 });
 ```
 
-DAG selects the rows for each fold and refit. Core supplies the IO
-`wavelength` coordinates of the source as the axis, which augmenters that
-require an axis refuse to run without. The Core Methods controller appends
-the generated spectra and targets when fitting the learner after any preceding
-transforms. The receipt carries parent sample IDs and weights. Validation and
+DAG selects the rows for each fold and refit. An augmenter that requires an
+axis takes the `wavelength` coordinates of the source with
+`fit_inputs: { axis: { source: true, unit: 'nm' } }`. The generated spectra and
+targets are appended to the training rows. The receipt carries parent sample IDs and weights. Validation and
 prediction use the original rows.
 
 Every refitted node retains its own opaque N4ME state and native descriptor in

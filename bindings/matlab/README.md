@@ -24,9 +24,8 @@ MATLAB/Octave execution support.
 - `nirs4all.runPortablePipeline(source, dataset)` executes the portable
   Kennard-Stone/SNV/Savitzky-Golay/PLS subset through the Core executable.
 - `nirs4all.executionProfiles()` and `nirs4all.capabilityManifest()` publish
-  the native `native-workflow@1`, `native-conformal@1` and `native-n4a-canonical@1`
-  profiles with
-  per-operation supported/unsupported entries (see `docs/EXECUTION_PROFILES.md`).
+  the six execution profiles with per-operation supported/unsupported entries
+  (see `docs/EXECUTION_PROFILES.md`).
 - `nirs4all.upstreams()` and `nirs4all.requireUpstream(key)` expose the
   aggregate upstream registry.
 - `nirs4all.localImplementationRegistry()` delegates to the upstream DAG-ML
