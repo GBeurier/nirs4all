@@ -34,6 +34,9 @@ Core adds these rules:
   operator is refused.
 - A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
   "params": {"test_size": 0.25}}}`, before every other step.
+- With a splitter that gives one fold, the final model is refitted on the training
+  rows of that fold. `refit_scope: full_train` in `split_invocation` is refused
+  with such a splitter. It is accepted with several folds, where it is the default.
 - `fit_inputs` and `allow_training_rows_in_artifact` go in the `params` of the
   operator. An operand that no step reads is refused.
 - Every generated pipeline ends in a model for the task of the dataset. The

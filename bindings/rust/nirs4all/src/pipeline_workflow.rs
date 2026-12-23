@@ -134,6 +134,8 @@ fn prepare_operation(
             dag::materialize_training_split(request, provider.relations(), provider, &controllers)
                 .map_err(|e| e.to_string())?;
         if let Some(split) = &mut request.campaign.split_invocation {
+            // DAG-ML ranks the pipelines of a single fold only with this scope, so
+            // it is the default. A DSL recipe that declares another one is refused.
             if split
                 .fold_set
                 .as_ref()

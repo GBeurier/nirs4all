@@ -184,6 +184,82 @@ fn a_dsl_recipe_gives_the_numbers_of_the_same_steps_and_candidates() {
     }
 }
 
+/// With one fold, the refit reads the training rows of that fold. A recipe that
+/// asks for all rows is refused, and keeps them when the splitter gives several folds.
+#[test]
+fn a_declared_refit_scope_is_followed_or_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    let holdout = json!({"class": "n4m:splitters.kennard_stone", "test_size": 0.25});
+    let several = json!({"class": "n4m:splitters.spxy_fold", "n_splits": 3});
+    let split = |params: &Value, scope: Value| {
+        let mut split = json!({"id": "split:rows", "params": params});
+        if !scope.is_null() {
+            split["refit_scope"] = scope;
+        }
+        split
+    };
+    let train = |split: Value| {
+        run(
+            json!({"split_invocation": split,
+                "pipeline": [{"model": {"class": RIDGE, "params": {"alpha": 0.5}}}]}),
+            &data,
+        )
+    };
+    // The number of folds, the rows of the only refit and the training rows of the first fold.
+    let refit = |record: &Value| {
+        let outcome = &record["training_outcome"];
+        let rows =
+            |rows: &Value| -> BTreeSet<String> { serde_json::from_value(rows.clone()).unwrap() };
+        let refits = outcome["training_influence"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["scope_id"].as_str().unwrap().starts_with("refit"))
+            .map(|entry| rows(&entry["physical_sample_ids"]))
+            .collect::<Vec<_>>();
+        assert_eq!(refits.len(), 1);
+        let folds = &outcome["effective_plan"]["campaign"]["split_invocation"]["fold_set"]["folds"];
+        (
+            folds.as_array().unwrap().len(),
+            refits[0].clone(),
+            rows(&folds[0]["train_sample_ids"]),
+        )
+    };
+
+    let undeclared = train(split(&holdout, Value::Null)).unwrap();
+    let (folds, fitted, fold_train) = refit(&undeclared);
+    assert_eq!((folds, fitted.len()), (1, 9));
+    assert_eq!(fitted, fold_train);
+    let declared = train(split(&holdout, json!("holdout_train"))).unwrap();
+    assert_eq!(refit(&declared), (folds, fitted, fold_train));
+    assert_eq!(predict(&declared), predict(&undeclared));
+
+    let full = split(&holdout, json!("full_train"));
+    for refused in [
+        full.clone(),
+        split(&holdout, json!({"_or_": ["full_train"]})),
+        json!({"_or_": [full, split(&holdout, Value::Null)]}),
+    ] {
+        let error = train(refused.clone()).unwrap_err();
+        assert!(
+            error.contains("declares `refit_scope: full_train`") && error.contains("one fold"),
+            "{refused}: {error}"
+        );
+    }
+
+    let undeclared = train(split(&several, Value::Null)).unwrap();
+    let declared = train(split(&several, json!("full_train"))).unwrap();
+    for record in [&undeclared, &declared] {
+        let (folds, fitted, _) = refit(record);
+        assert_eq!((folds, fitted.len()), (3, 12));
+    }
+    assert_eq!(predict(&declared), predict(&undeclared));
+}
+
 #[test]
 fn generated_preprocessing_equals_one_run_for_each_choice() {
     if !crate::methods::test_runtime::available() {
