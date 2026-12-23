@@ -136,6 +136,11 @@ normalization counted batches. It cannot see this for a copy of a network that
 your own code trained, or for weights loaded with `load_state_dict`. For an
 honest score, give a new network or its factory.
 
+The same holds for a Keras network. The run sees that it was trained when its
+optimizer counted steps, also after `keras.models.load_model`. It cannot see
+this for a network that has only received weights (`set_weights`,
+`load_weights`).
+
 For TensorFlow pipelines, `custom_callbacks` and `cyclic_lr` are not currently
 portable training controls. A public legacy run serializes custom callback
 instances as strings, so Keras rejects them before fitting. With current Keras

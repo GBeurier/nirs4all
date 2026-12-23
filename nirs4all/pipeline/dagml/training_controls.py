@@ -17,6 +17,7 @@ from typing import Any
 from nirs4all.core.logging import get_logger
 
 from .cv_weight_transfer import WarmStartRequest, parse_warm_start_request, validate_sgd_profile
+from .framework_templates import template_framework
 from .operator_parameters import decode_constructor_value, encode_constructor_value
 
 logger = get_logger(__name__)
@@ -53,14 +54,23 @@ def _warn_patience_without_validation_rows(model: Any, metadata: Mapping[str, An
         )
 
 
-def validate_training_control_declarations(value: Any) -> None:
-    """Validate configuration shape before public dispatch, without fitting."""
+def _trained_network(value: Any) -> Any:
+    """Return the PyTorch or Keras network of ``value`` if an earlier training left a trace in it."""
+    if template_framework(value) == "tensorflow" and int(getattr(getattr(value, "optimizer", None), "iterations", 0)) > 0:
+        return value
     torch = sys.modules.get("torch")
     network = value if torch is None or isinstance(value, torch.nn.Module) else getattr(value, "model", None)
-    if torch is not None and isinstance(network, torch.nn.Module) and (
-            any(hasattr(part, "_nirs4all_trained") for part in network.modules())
-            or any(weight.grad is not None for weight in network.parameters())
-            or any(key.endswith("num_batches_tracked") and count > 0 for key, count in network.named_buffers())):
+    trained = torch is not None and isinstance(network, torch.nn.Module) and (
+        any(hasattr(part, "_nirs4all_trained") for part in network.modules())
+        or any(weight.grad is not None for weight in network.parameters())
+        or any(key.endswith("num_batches_tracked") and count > 0 for key, count in network.named_buffers()))
+    return network if trained else None
+
+
+def validate_training_control_declarations(value: Any) -> None:
+    """Validate configuration shape before public dispatch, without fitting."""
+    network = _trained_network(value)
+    if network is not None:
         warnings.warn(
             f"The network {type(network).__name__} was trained before this run, and every fit starts from its weights. If it saw rows "
             "of this dataset, the validation and test scores are too good. For an honest score, pass a new network or its factory.",

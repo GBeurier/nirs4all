@@ -810,6 +810,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   saw rows of the dataset: in one example an RMSE of 0.19 where a new network
   had 1.42. Give a new network or its factory. The page *Deep Learning* says
   which networks the run can recognize.
+- A Keras network that was trained before the run gives the same warning. In one
+  example the RMSE was 0.02 where a new network had 1.56.
 - The rows of a classifier store the class probabilities in `y_proba`, for each
   fold and for the final model. In SDK 1.10.0 this array was empty for a
   classifier without other steps. The scores are the same.
