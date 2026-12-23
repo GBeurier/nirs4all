@@ -73,7 +73,9 @@ non-contiguous integers 1, 2, 5), `groups`, `physical_sample`, `repetition`,
 
 Call the lowest public Methods API of the language with **every declared
 default given explicitly**, plus `parameters`. Skip `null` defaults and
-parameters whose `active_when` does not hold. Build the pipeline node with
+defaults whose `active_when` does not hold. Never skip a value of the case: a
+preset can read a parameter that `active_when` names for `procedure` only
+(`selection.ga`, `selection.spa`). Build the pipeline node with
 `parameters` only. The two then agree only if the SDK applies the declared
 defaults.
 

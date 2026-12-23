@@ -26,12 +26,12 @@ export function fixture(name) {
   return fixtures.get(name);
 }
 
-/** Every declared default, given explicitly, plus the values of the case. */
+/** Every declared default that is active, given explicitly, plus the values of the case. */
 export function explicitParameters(node, given) {
   const values = { ...Object.fromEntries(node.parameters.filter((p) => p.default !== null).map((p) => [p.name, p.default])), ...given };
   return Object.fromEntries(Object.entries(values).filter(([name]) => {
     const rule = node.parameters.find((p) => p.name === name).active_when;
-    return !rule || rule.values.includes(values[rule.parameter]);
+    return name in given || !rule || rule.values.includes(values[rule.parameter]);
   }));
 }
 

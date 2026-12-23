@@ -9,6 +9,12 @@
       "kind": "defect",
       "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
     },
+    "splitters.binned_strat_group_kfold#splitter.options": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
     "splitters.binned_strat_group_kfold#splitter.repetitions": {
       "stage": "pipeline",
       "message": "the folds differ from the direct folds",
@@ -21,13 +27,31 @@
       "kind": "defect",
       "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
     },
+    "splitters.kbins_stratified#splitter.options": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
     "splitters.kmeans#splitter": {
       "stage": "pipeline",
       "message": "the folds differ from the direct folds",
       "kind": "defect",
       "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
     },
+    "splitters.kmeans#splitter.options": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
     "splitters.split_splitter#splitter": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.split_splitter#splitter.options": {
       "stage": "pipeline",
       "message": "the folds differ from the direct folds",
       "kind": "defect",
@@ -50,7 +74,7 @@
     },
     {
       "message": "missing target domain",
-      "cases": 8,
+      "cases": 9,
       "kind": "owner limit",
       "reason": "The .n4a actions take one IO record and no separate operands, so this recipe cannot be archived. The native pipeline package replays it."
     },
@@ -62,7 +86,7 @@
     },
     {
       "message": "missing feature assignment",
-      "cases": 1,
+      "cases": 2,
       "kind": "owner limit",
       "reason": "The .n4a actions take one IO record and no separate operands, so this recipe cannot be archived. The native pipeline package replays it."
     }
