@@ -523,8 +523,10 @@ SDK 1.10.0 refused these recipes before the first fit.
   that of its own samples. Files written by the SDK load as before.
   Recalibrate from the original observations if this check fails.
 - DAG-ML now computes split conformal scores, ranks, intervals and
-  diagnostics for aligned regression arrays. Half-infinite intervals and
-  overflow in finite arithmetic raise errors. A rank above the sample
+  diagnostics for aligned regression arrays. An endpoint, a width or a
+  penalty beyond the float range is infinite, as in 1.10.0. The mean width
+  and the interval score are now finite when only their sum leaves that
+  range. The last digit of a mean can change. A rank above the sample
   count still gives a fully unbounded interval. The standalone quantile
   function continues to accept signed scores.
 - Stacking archives store the fitted input columns, members and weights of

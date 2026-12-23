@@ -12,6 +12,7 @@ tests/integration/api/test_branch_merge_fold_scope.py
 tests/integration/api/test_calibrate_measured_targets.py
 tests/integration/api/test_calibration_edited_groups.py
 tests/integration/api/test_calibration_identities.py
+tests/integration/api/test_calibration_overflow.py
 tests/integration/api/test_calibration_overlap.py
 tests/integration/api/test_checkpoint_selection.py
 tests/integration/api/test_class_absent_from_a_fold.py

@@ -80,21 +80,16 @@ def test_score_quantile_accepts_signed_values_but_absolute_residual_radii_cannot
         SplitConformalCalibrator(scores=scores, coverages=(0.5,), qhat_by_coverage={0.5: 1.0})
 
 
-def test_finite_overflow_does_not_create_an_unbounded_interval() -> None:
+def test_an_absolute_residual_beyond_the_float_range_is_refused() -> None:
     with pytest.raises(ValueError, match="overflow.*absolute residual"):
         fit_split_absolute_residual_calibrator([1e308], [-1e308], coverage=0.5)
-    calibrator = fit_split_absolute_residual_calibrator([1e308], [0.0], coverage=0.5)
-    with pytest.raises(ValueError, match="overflow.*upper endpoint"):
-        calibrator.apply_block([1e308])
-    with pytest.raises(ValueError, match="overflow.*width"):
-        evaluate_conformal_prediction(y_true=[0.0], prediction=calibrator.apply_block([0.0]))
 
 
-def test_conformal_metrics_refuse_a_half_infinite_interval() -> None:
+def test_conformal_metrics_of_a_half_infinite_interval() -> None:
     interval = ConformalIntervalBlock(coverage=0.5, qhat=math.inf, lower=np.asarray([-math.inf]), upper=np.asarray([1.0]))
     block = CalibratedPredictionBlock(y_pred=np.asarray([0.0]), intervals={0.5: interval})
-    with pytest.raises(ValueError, match="finite"):
-        evaluate_conformal_prediction(y_true=[0.0], prediction=block)
+    metrics = evaluate_conformal_prediction(y_true=[0.0], prediction=block)[0.5]
+    assert (metrics.observed_coverage, metrics.mean_width, metrics.mean_interval_score) == (1.0, math.inf, math.inf)
 
 
 def test_parse_conformal_calibration_spec_normalizes_contract_and_fingerprint() -> None:
