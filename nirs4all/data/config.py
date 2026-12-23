@@ -18,6 +18,7 @@ from nirs4all.core.logging import get_logger
 from nirs4all.data.dataset import SpectroDataset
 
 logger = get_logger(__name__)
+from nirs4all.data.bands import SourceBands, check_partition_bands
 from nirs4all.data.config_parser import _load_config_from_file, parse_config
 from nirs4all.data.loaders.loader import _reject_unloadable_relation_config, _reject_unsupported_positional_options, handle_data, refuses_missing_targets
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
@@ -690,14 +691,16 @@ class DatasetConfigs:
         holdout = config.get("val_x") is not None and config.get("train_x") is not None
         if holdout and not val_targets or val_targets and config.get("val_x") is None:
             raise ValueError("A declared validation partition requires both val_x and val_y (or val_y_filter for embedded targets)")
-        partitions = self.cache.get(cache_key)
-        if partitions is None:
-            partitions = {
-                part: handle_data(config, part)
-                for part in ("train", "val", "test")
-                if config.get(f"{part}_x") is not None
-            }
-            self._cache_set(cache_key, partitions)
+        cached = self.cache.get(cache_key)
+        if cached is None:
+            bands: dict[str, list[SourceBands]] = {part: [] for part in ("train", "val", "test") if config.get(f"{part}_x") is not None}
+            partitions = {part: handle_data(config, part, bands=bands[part]) for part in bands}
+            check_partition_bands(bands)
+            # The partitions now hold the same bands, so those of the first one describe the dataset.
+            first_bands = next(iter(bands.values()), [])
+            cached = partitions, first_bands if any(source["removed"] for source in first_bands) else None
+            self._cache_set(cache_key, cached)
+        partitions, dataset._removed_bands = cached
 
         # Sample indices and target/metadata rows must refer to the same observations.
         metadata_schema = next(((block[2].columns, block[4]) for block in partitions.values() if block[2] is not None), None)

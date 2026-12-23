@@ -215,6 +215,7 @@ tests/integration/api/test_ported_prediction_reuse.py
 tests/integration/api/test_predict_probabilities.py
 tests/integration/api/test_ranking_of_lists_and_metrics.py
 tests/integration/api/test_related_rows_stay_together.py
+tests/integration/api/test_removed_bands.py
 tests/integration/api/test_repeated_classification_selection.py
 tests/integration/api/test_repeated_feature_augmentation.py
 tests/integration/api/test_repeated_rows_without_folds.py

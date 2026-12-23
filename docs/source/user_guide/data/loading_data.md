@@ -562,6 +562,11 @@ are refused, with or without missing values: loading would compute their statist
 whole file before the train/test partitions and cross-validation folds exist. Keep missing
 values (`"ignore"`) and impute inside a fit-scoped pipeline step instead.
 
+`"remove_feature"` drops the bands with a missing value from each file. The files of
+a dataset, and the new data of a trained model, must keep the same bands: a file that
+lost another band is refused with the names of the bands. Remove the band from every
+file yourself, or use `"remove_sample"`.
+
 Missing targets are loaded losslessly: every policy except `"abort"` (refuse)
 and `"remove_sample"` (drop the row everywhere) keeps the sample with a missing
 target. Training excludes such a sample from fitting and scoring only, per

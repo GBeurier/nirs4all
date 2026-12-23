@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from nirs4all.data.bands import SourceBands, check_prediction_bands
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 
 from .dataset import _materialize_dataset
@@ -55,11 +56,13 @@ def _replay_sources(model: Any, data: Any) -> tuple[Any, list[np.ndarray]]:
 def predict_initial_refit_output(
     package: dict[str, Any], model: Any, data: Any, topology: Mapping[str, Any],
     output_binding_id: str, target_names: list[str], *, sample_ids: list[str] | None = None,
+    training_bands: list[SourceBands] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Run a fresh PREDICT cohort against a no-splitter REFIT package and its host sidecars."""
     import dag_ml
 
     spectro, blocks = _replay_sources(model, data)
+    check_prediction_bands(training_bands, spectro)
     identity = mint_replay_identity(spectro, sample_ids)
     storage_ids = identity.observation_ids()
     if not storage_ids:

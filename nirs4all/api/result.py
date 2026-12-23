@@ -1539,6 +1539,8 @@ def _dagml_native_bundle_provenance(
         provenance["dagml_native_export_shape"] = export_shape
     if retrain_lineage is not None:
         provenance["retrain_lineage"] = dict(retrain_lineage)
+    if native_manifest.get("training_bands"):
+        provenance["training_bands"] = native_manifest["training_bands"]
     if native_manifest.get("evaluation"):
         provenance["evaluation"] = native_manifest["evaluation"]
     for key in (
@@ -1731,6 +1733,8 @@ class RunResult:
     _dagml_selected_variant_id: str | None = field(default=None, init=False, repr=False)
     _dagml_ranked_variants: tuple[str, ...] = field(default=(), init=False, repr=False)
     _dagml_target_names: list[str] = field(default_factory=lambda: ["y"], repr=False)
+    # The spectral bands that the model reads by position (see ``nirs4all.data.bands``).
+    _dagml_training_bands: list[dict[str, Any]] | None = field(default=None, repr=False)
 
     # The fitted REFIT estimators the dag-ml run produced (P3 Slice 2c-i), captured host-side from the
     # in-process model store at projection time so the native-results writer can joblib-persist them as

@@ -500,6 +500,11 @@ def run_via_dagml(
     from .target_capture import with_measured_targets
 
     materialized = _materialize_dataset(dataset)
+    from nirs4all.data.bands import check_transfer_bands, dataset_bands
+
+    # The run can add or join sources: describe the bands as the user supplied them.
+    training_bands = dataset_bands(materialized)
+    check_transfer_bands(materialized)
     spectro = with_measured_targets(materialized, pipeline)
     declared_validation = spectro.index_column("sample", {"partition": "val"})
     if declared_validation:
@@ -728,6 +733,8 @@ def run_via_dagml(
 
         result._dagml_target_names = target_names(spectro)
         views = [result, *result.runs] if isinstance(result, DagMLBatchResult) else [result]
+        for view in views:
+            view._dagml_training_bands = training_bands
         for key in ("relation_replay_manifest", "relation_materialization_manifest", "data_provider_evidence"):
             relation = getattr(spectro, "_" + key, None)
             if isinstance(relation, dict):

@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 import numpy as np
 
 from nirs4all.data import DatasetConfigs
+from nirs4all.data.bands import SourceBands, frozen_bands
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle.loader import BundleLoader as HeldBundleLoader
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
@@ -205,8 +206,9 @@ def _native_full_retrain(
     from .general_retrain import captured_training_spec
 
     captured = captured_training_spec(source, mode=mode, new_model=new_model, opened_source=opened_source, trust_host_state=trust_host_state)
+    training_bands: list[SourceBands] | None = None
     if captured is not None:
-        steps, lineage = captured
+        steps, lineage, training_bands = captured
     else:
         if mode == "transfer":
             raise _native_retrain_request_error(
@@ -223,19 +225,21 @@ def _native_full_retrain(
 
     from .run import run
 
-    result = cast(
-        RunResult,
-        run(
-            pipeline=steps,
-            dataset=data,
-            name=name,
-            verbose=verbose,
-            save_artifacts=save_artifacts,
-            engine="dag-ml",
-            allow_fallback=False,
-            **options,
-        ),
-    )
+    # A transfer keeps the preprocessing that was fitted on the bands of the source model.
+    with frozen_bands(training_bands) if mode == "transfer" else nullcontext():
+        result = cast(
+            RunResult,
+            run(
+                pipeline=steps,
+                dataset=data,
+                name=name,
+                verbose=verbose,
+                save_artifacts=save_artifacts,
+                engine="dag-ml",
+                allow_fallback=False,
+                **options,
+            ),
+        )
     # Branches without a merge are separate outputs. Each one holds its own fitted model.
     artifacts = [artifact for output in getattr(result, "runs", [result]) for artifact in getattr(output, "_dagml_refit_artifacts", None) or []]
     if not artifacts:

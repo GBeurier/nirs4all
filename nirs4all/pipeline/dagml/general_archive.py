@@ -350,6 +350,8 @@ def predict_general_archive(
     output: str | None = None,
 ) -> PredictResult:
     """Replay a captured aggregate model; no old executor or retraining is used."""
+    from nirs4all.data.bands import check_prediction_bands
+
     from .dataset import _materialize_dataset
     from .general_replay import predict_captured_artifact
 
@@ -459,11 +461,13 @@ def predict_general_archive(
         values, metadata = predict_initial_refit_output(
             initial_package, loaded["artifact"]["estimator"].model,
             data, topology, output,
-            loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,
+            loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids, training_bands=loaded["manifest"].get("training_bands"),
         )
     else:
+        spectro = _materialize_dataset(data)
+        check_prediction_bands(loaded["manifest"].get("training_bands"), spectro)
         values, metadata = predict_captured_artifact(
-            loaded["artifact"], _materialize_dataset(data), pipeline=loaded["pipeline"],
+            loaded["artifact"], spectro, pipeline=loaded["pipeline"],
             target_names=loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,
         )
     metadata.update({
@@ -480,6 +484,8 @@ def predict_general_archive(
 
 def predict_general_result(result: Any, data: Any) -> PredictResult:
     """Use the live fitted artifact of a general Session without requiring disk."""
+    from nirs4all.data.bands import check_prediction_bands
+
     from .dataset import _materialize_dataset
     from .general_replay import predict_captured_artifact
 
@@ -494,8 +500,10 @@ def predict_general_result(result: Any, data: Any) -> PredictResult:
     if len(artifacts) != 1:
         raise NotImplementedError("live Session replay for a multi-artifact composition requires its captured aggregate model")
     artifact = artifacts[0]
+    spectro = _materialize_dataset(data)
+    check_prediction_bands(result._dagml_training_bands, spectro)
     values, metadata = predict_captured_artifact(
-        artifact, _materialize_dataset(data), pipeline=[{"model": artifact["estimator"]}], target_names=result._dagml_target_names,
+        artifact, spectro, pipeline=[{"model": artifact["estimator"]}], target_names=result._dagml_target_names,
     )
     metadata["portable"] = False
     metadata["training_evaluation"] = {name: item["evaluation"] for name, item in result.per_dataset.items() if "evaluation" in item}

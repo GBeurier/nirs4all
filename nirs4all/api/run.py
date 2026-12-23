@@ -866,6 +866,7 @@ def _run_single_estimator_tuning_subset(
     tuning_spec_payload = _tuning_spec_payload(tuning)
     tuning_spec = parse_tuning_spec(tuning_spec_payload)
     execution_tuning_spec = tuning_spec
+    dataset, tuning = _load_tuning_sources(dataset, tuning)
     (
         X_score,
         y_score,
@@ -993,6 +994,29 @@ def _mapping_value(payload: Any, key: str, label: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
         raise ValueError(f"{label} must be a mapping")
     return value
+
+
+def _load_tuning_sources(dataset: Any, tuning: Any) -> tuple[Any, Any]:
+    """Load the datasets of the training, score and winner data once, and refuse score or winner data with other bands."""
+    from nirs4all.data.bands import check_prediction_bands, dataset_bands
+
+    def loaded(holder: Any, label: str) -> tuple[Any, SpectroDataset | None]:
+        key = next((key for key in ("dataset", "spectro_dataset") if key in holder), None) if isinstance(holder, Mapping) else None
+        if key is None:
+            return holder, None
+        spectro = _coerce_tuning_dataset_source(holder[key], label=label)
+        return {**holder, key: spectro}, spectro
+
+    dataset, training = loaded(dataset, "run(tuning=...) SpectroDataset")
+    training_bands = None if training is None else dataset_bands(training)
+    if isinstance(tuning, Mapping):
+        tuning = dict(tuning)
+        for key in ("score_data", "winner"):
+            holder, spectro = loaded(tuning.get(key), f"run(tuning=...).{key}")
+            if spectro is not None:
+                tuning[key] = holder
+                check_prediction_bands(training_bands, spectro)
+    return dataset, tuning
 
 
 def _score_data_for_run(tuning: Any, pipeline: Any) -> tuple[Any, Any, Any, Any, Any, Any, Any]:

@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from nirs4all.data._features.feature_constants import AssumedUnit
+from nirs4all.data.bands import loaded_bands
 from nirs4all.data.config_parser import parse_config
 
 # Import the new loader system
@@ -285,7 +286,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
     - m_path (str): Path to metadata file (can be None).
     - m_filter: Filter to apply to metadata (not implemented yet).
     - m_params (dict): Parameters for loading metadata.
-    - row_info (dict): Optional output for original row count and retained indices.
+    - row_info (dict): Optional output for original row count, retained indices and spectral bands.
     - with_targets (bool): False for a further source: its ``target_column`` is only left out of X.
 
     A ``target_column`` in the parameters names the target. It is read from ``y_path``,
@@ -359,6 +360,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
     except Exception as e:
         raise ValueError(f"Error loading X data from {x_path}: {str(e)}") from e
 
+    loaded_columns = x_df.columns.tolist()
     if target_column is not None and target_column in x_df.columns:
         x_df = x_df.drop(columns=target_column)
 
@@ -458,7 +460,9 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
     x_df = x_df.loc[common_rows]
     y_df = y_df.loc[common_rows]
     if row_info is not None:
-        row_info.update(initial_rows=initial_rows, indices=common_rows, frame=x_df)
+        targets = [name for name in loaded_columns if name not in x_df.columns] + ([] if target_column is None else [target_column])
+        bands = loaded_bands(loaded_columns, x_report.get("na_handling") or {}, x_header_unit, targets)
+        row_info.update(initial_rows=initial_rows, indices=common_rows, frame=x_df, bands=bands)
 
     # Update x_headers after potential column removal (if Y was extracted from X)
     x_headers = x_df.columns.tolist()
@@ -657,7 +661,7 @@ def _reject_unsupported_positional_options(config: dict[str, Any]) -> None:
                         if item.get(option) is not None:
                             raise ValueError(f"{key}.{option} is not supported by the positional dataset loader. Use the relation materialization API for key joins.")
 
-def handle_data(config, t_set):
+def handle_data(config, t_set, *, bands=None):
     """
     Handle data loading for a given dataset type (train, test).
     Supports both single-source and multi-source datasets.
@@ -665,6 +669,7 @@ def handle_data(config, t_set):
     Parameters:
     - config (dict): Data configuration dictionary.
     - t_set (str): The dataset type ('train', 'test').
+    - bands (list[SourceBands]): Optional output for the spectral bands of each source, with those that a missing-value policy removed.
 
     Returns:
     - tuple: (x, y, m, x_headers, m_headers, x_header_unit, x_signal_type) where:
@@ -795,6 +800,8 @@ def handle_data(config, t_set):
                 if m_data is not None:
                     m_data = m_data.iloc[positions]
         _warn_about_source_identities([rows["frame"].loc[common_rows] for rows in source_rows], x_path)
+        if bands is not None:
+            bands.extend(rows["bands"] for rows in source_rows)
 
         return x_arrays, y_array, m_data, headers_arrays, m_headers, header_units, signal_types
     else:
@@ -802,4 +809,8 @@ def handle_data(config, t_set):
         x_params = _feature_params(config, x_path, _merge_params(config.get(f'{t_set}_x_params'), config.get(f'{t_set}_params'), effective_global_params))
         y_params = _merge_params(config.get(f'{t_set}_y_params'), config.get(f'{t_set}_params'), effective_global_params)
         m_params = _merge_params(config.get(f'{t_set}_group_params'), config.get(f'{t_set}_params'), effective_global_params)
-        return load_XY(x_path, x_filter, x_params, y_path, y_filter, y_params, m_path, m_filter, m_params)
+        single_row_info = {}
+        loaded = load_XY(x_path, x_filter, x_params, y_path, y_filter, y_params, m_path, m_filter, m_params, row_info=single_row_info)
+        if bands is not None:
+            bands.append(single_row_info["bands"])
+        return loaded

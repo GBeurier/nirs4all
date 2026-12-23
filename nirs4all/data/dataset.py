@@ -100,6 +100,8 @@ class SpectroDataset:
         self._may_contain_nan: bool = False
         # A configuration with ``val_x`` and no ``test_x``: these rows measure the model, as in SDK 1.10.0.
         self._validation_measures: bool = False
+        # What ``na_policy="remove_feature"`` removed from each source (see ``nirs4all.data.bands``).
+        self._removed_bands: list[dict[str, Any]] | None = None
         # Two classes, and a step that chooses between a regressor and a classifier.
         self._regressors_choose_class: bool = False
 
@@ -120,7 +122,7 @@ class SpectroDataset:
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Load a dataset that an earlier version pickled without the attributes added since 1.10.0."""
-        added: dict[str, Any] = {"_identity_columns": {}, "_groups_column": None, "_validation_measures": False, "_regressors_choose_class": False}
+        added: dict[str, Any] = {"_identity_columns": {}, "_groups_column": None, "_validation_measures": False, "_removed_bands": None, "_regressors_choose_class": False}
         self.__dict__.update({**added, **state})
 
     # ========== PRIMARY API: Feature Methods ==========

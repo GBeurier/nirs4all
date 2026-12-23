@@ -153,6 +153,7 @@ tests/unit/data/loaders/test_na_policy.py
 tests/unit/data/loaders/test_numpy_loader.py
 tests/unit/data/loaders/test_parquet_loader.py
 tests/unit/data/loaders/test_relation_materialization.py
+tests/unit/data/test_band_alignment.py
 tests/unit/data/test_binning.py
 tests/unit/data/test_binning_cache_audit.py::test_binning_boundaries_and_constant_values
 tests/unit/data/test_binning_cache_audit.py::test_binning_uses_exactly_requested_number_of_intervals

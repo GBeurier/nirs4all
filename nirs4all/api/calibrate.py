@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import numpy as np
 
 from nirs4all.api.result import PredictResult, _matching_sample_ids, _metadata_sample_ids, _prediction_row_ids
+from nirs4all.data.bands import matrix_bands
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.dagml.conformal_contracts import (
@@ -784,13 +785,14 @@ def _extract_dataset_backed_calibration_data(
         )
         if isinstance(X, list):
             raise ValueError("Dataset-backed calibration_data predictor replay requires a single 2D feature matrix")
-        calibration_predictions = _predict_with_saved_predictor(
-            predictor_bundle,
-            X,
-            sample_ids=sample_ids,
-            groups=groups,
-            metadata=metadata,
-        )
+        with matrix_bands(spectro):
+            calibration_predictions = _predict_with_saved_predictor(
+                predictor_bundle,
+                X,
+                sample_ids=sample_ids,
+                groups=groups,
+                metadata=metadata,
+            )
         replay_source = _calibration_replay_source(
             "dataset_predictor_bundle",
             dataset_backed=True,
@@ -805,14 +807,15 @@ def _extract_dataset_backed_calibration_data(
         )
         if isinstance(X, list):
             raise ValueError("Dataset-backed calibration_data predictor replay requires a single 2D feature matrix")
-        calibration_predictions = _predict_with_result_predictor(
-            predictor_result,
-            X,
-            sample_ids=sample_ids,
-            groups=groups,
-            metadata=metadata,
-            workspace_path=calibration_data.get("workspace_path"),
-        )
+        with matrix_bands(spectro):
+            calibration_predictions = _predict_with_result_predictor(
+                predictor_result,
+                X,
+                sample_ids=sample_ids,
+                groups=groups,
+                metadata=metadata,
+                workspace_path=calibration_data.get("workspace_path"),
+            )
         replay_source = _calibration_replay_source(
             "dataset_predictor_result",
             dataset_backed=True,
@@ -828,14 +831,15 @@ def _extract_dataset_backed_calibration_data(
         )
         if isinstance(X, list):
             raise ValueError("Dataset-backed calibration_data predictor replay requires a single 2D feature matrix")
-        calibration_predictions = _predict_with_workspace_chain(
-            predictor_chain_id,
-            X,
-            sample_ids=sample_ids,
-            groups=groups,
-            metadata=metadata,
-            workspace_path=calibration_data.get("workspace_path"),
-        )
+        with matrix_bands(spectro):
+            calibration_predictions = _predict_with_workspace_chain(
+                predictor_chain_id,
+                X,
+                sample_ids=sample_ids,
+                groups=groups,
+                metadata=metadata,
+                workspace_path=calibration_data.get("workspace_path"),
+            )
         replay_source = _calibration_replay_source(
             "dataset_predictor_chain_id",
             dataset_backed=True,

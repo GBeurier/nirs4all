@@ -11,14 +11,17 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from nirs4all.data.bands import SourceBands
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
 
 
 def captured_training_spec(
     source: Any, *, mode: str = "full", new_model: Any = None, opened_source: N4aSource | None = None, trust_host_state: bool = False,
-) -> tuple[list[Any], dict[str, Any]] | None:
+) -> tuple[list[Any], dict[str, Any], list[SourceBands] | None] | None:
     """Select a recorded host winner before execution, without a retry fallback.
+
+    Return its steps, its lineage and the spectral bands that it was trained on.
 
     Existing bundles with a training specification retain their published
     replay behavior. Prediction dictionaries resolve only recorded workspace
@@ -78,6 +81,7 @@ def captured_training_spec(
 
     from .general_transfer import fresh_training_estimator, transfer_training_steps
 
+    training_bands = loaded["manifest"].get("training_bands")
     if mode == "transfer":
         try:
             steps = transfer_training_steps(estimator, target_transform, new_model)
@@ -89,7 +93,7 @@ def captured_training_spec(
             "learned_state_reused": True, "preprocessing_frozen": True,
             "model_learned_state_reused": False, "parameter_search_repeated": False,
             "model_replaced": new_model is not None,
-        }
+        }, training_bands
 
     if not callable(getattr(estimator, "fit", None)):
         raise _unsupported("the captured predictor has no training interface")
@@ -109,7 +113,7 @@ def captured_training_spec(
         "schema_version": 1, "operation": "retrain", "mode": "full", "engine": "dag-ml",
         **identity, "training_contract": "captured_estimator_parameters.v1",
         "learned_state_reused": False, "parameter_search_repeated": False,
-    }
+    }, training_bands
 
 
 def _training_components(loaded: dict[str, Any], mode: str) -> tuple[Any, Any]:

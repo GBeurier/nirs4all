@@ -233,6 +233,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     so scores change.
   - *What stays.* A real header is still read as a header, and `has_header`
     still decides when it is declared.
+- **Check every result obtained with `na_policy: remove_feature` when training
+  and new data had gaps in different bands.** The policy removes a band on the
+  evidence of one file. When the training file lost 1300 nm and the test file
+  1100 nm, both kept the same number of columns, and SDK 1.10.0 read 1200 nm as
+  1100 nm without a message. The RMSE was 19.01 in one example, where the same
+  bands give 0.0001.
+  - *Who is affected.* Train, validation and test files, one source of several,
+    the score data of a tuning, and `predict`, `explain`, `calibrate` and
+    `retrain(mode="transfer")` on a file with a gap in another band.
+  - *What changes.* These cases are refused, and the message names the bands
+    removed on each side. Models and `.n4a` files now record their training
+    bands. A file made before does not have them: the first gap in new data
+    gives a warning that nothing can be checked.
+  - *What to do.* Remove the same bands from every file, or use another policy
+    such as `remove_sample`.
+  - *What stays.* The same gap in every file, a file that never held the removed
+    band, and files without gaps give the same results. A gap in only one of the
+    train and test files is still refused.
 - **The loader now says what it guesses.** Values and results stay the same.
   Each case below was silent in SDK 1.10.0 and gives a warning:
   - The first row holds only numbers and is read as column names, so the first

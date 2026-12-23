@@ -116,6 +116,7 @@ def apply_na_policy(
         "na_features": int(na_any_col.sum()),
         "removed_samples": [],
         "removed_features": [],
+        "removed_columns": [],
         "fill_method": None,
         "na_preserved": False,
     }
@@ -144,6 +145,8 @@ def apply_na_policy(
     if na_policy == "remove_feature":
         removed_cols = data.columns[na_any_col].tolist()
         report["removed_features"] = removed_cols
+        removed_names = set(removed_cols)
+        report["removed_columns"] = [[position, name] for position, name in enumerate(data.columns) if name in removed_names]
         total_cols = len(data.columns)
         data = data.drop(columns=removed_cols)
         # Warn if more than 10% of features removed

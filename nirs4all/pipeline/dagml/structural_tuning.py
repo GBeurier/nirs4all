@@ -16,6 +16,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
+from nirs4all.data.bands import dataset_bands
 from nirs4all.operators.transforms.nirs import SavitzkyGolay
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml_bridge import controller_manifests, lower_structural_hpo_pipeline
@@ -660,6 +661,7 @@ def _train_selected_structure(
                                  ("structural_tuning_training_outcome", document)):
             setattr(result, attribute, copy.deepcopy(value))
         result._dagml_target_names = names
+        result._dagml_training_bands = dataset_bands(dataset)
         for metadata in result.per_dataset.values():
             metadata.update(engine="dag-ml", refit_enabled=True,
                             tuning_profile="structural_torch_cpu_v1" if prepared.get("torch_topology") else "structural_ridge_pls_v1")
