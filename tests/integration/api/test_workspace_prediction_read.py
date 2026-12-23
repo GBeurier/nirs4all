@@ -80,14 +80,19 @@ def test_native_prediction_ids_restore_fold_and_final_arrays_at_the_pinned_revis
             assert _snapshot(project) == before
             assert not (project / "store.sqlite").exists()
 
-            native_workspace(
-                project, "remove_run", workspace_id=dataset["workspace_id"],
-                expected_revision=dataset["workspace_revision"], run_id=dataset["run_id"],
-            )
-            with pytest.raises(RuntimeError, match="revision_conflict"):
-                store.get_prediction(final["id"], load_arrays=True)
-            with pytest.raises(RuntimeError, match="revision_conflict"):
-                store.get_chain_predictions(chain_id)
+            with WorkspaceStore.open_readonly(project) as unread:
+                native_workspace(
+                    project, "remove_run", workspace_id=dataset["workspace_id"],
+                    expected_revision=dataset["workspace_revision"], run_id=dataset["run_id"],
+                )
+                # The run that a store has read stays that of its revision. Another read is refused.
+                kept = store.get_prediction(final["id"], load_arrays=True)
+                assert kept is not None
+                _assert_arrays(kept, final)
+                with pytest.raises(RuntimeError, match="revision_conflict"):
+                    unread.get_prediction(final["id"], load_arrays=True)
+                with pytest.raises(RuntimeError, match="revision_conflict"):
+                    unread.get_chain_predictions(chain_id)
 
         with WorkspaceStore.open_readonly(project) as reopened:
             assert reopened.get_prediction(final["id"], load_arrays=True) is None
