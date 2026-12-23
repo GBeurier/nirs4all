@@ -138,7 +138,7 @@ class TestModeDetection:
 
     def test_list_syntax_detected_as_duplication(self):
         """Verify list syntax triggers duplication mode."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         ctrl = BranchController()
 
@@ -148,35 +148,35 @@ class TestModeDetection:
 
     def test_by_tag_detected_as_separation(self):
         """Verify by_tag syntax triggers separation mode."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         ctrl = BranchController()
         assert ctrl._detect_branch_mode({"by_tag": "outlier"}) == "separation"
 
     def test_by_metadata_detected_as_separation(self):
         """Verify by_metadata syntax triggers separation mode."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         ctrl = BranchController()
         assert ctrl._detect_branch_mode({"by_metadata": "site"}) == "separation"
 
     def test_by_filter_detected_as_separation(self):
         """Verify by_filter syntax triggers separation mode."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         ctrl = BranchController()
         assert ctrl._detect_branch_mode({"by_filter": "some_filter"}) == "separation"
 
     def test_by_source_detected_as_separation(self):
         """Verify by_source syntax triggers separation mode."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         ctrl = BranchController()
         assert ctrl._detect_branch_mode({"by_source": True}) == "separation"
 
     def test_named_dict_detected_as_duplication(self):
         """Verify named dict (without by_*) is duplication."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         ctrl = BranchController()
         assert ctrl._detect_branch_mode({"snv": [], "msc": []}) == "duplication"
@@ -243,14 +243,14 @@ class TestBranchControllerMatches:
 
     def test_matches_branch_keyword(self):
         """Controller should match 'branch' keyword."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         step = {"branch": [[StandardScaler()], [MinMaxScaler()]]}
         assert BranchController.matches(step, None, "branch") is True
 
     def test_not_matches_other_keywords(self):
         """Controller should not match other keywords."""
-        from nirs4all.controllers.data.branch import BranchController
+        from tests._legacy_controllers.branch import BranchController
 
         assert BranchController.matches({}, None, "model") is False
         assert BranchController.matches({}, None, "preprocessing") is False

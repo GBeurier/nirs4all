@@ -13,6 +13,7 @@ from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.trace.recorder import TraceRecorder
 from tests._legacy_executor import PipelineExecutor
+from tests._legacy_router import LegacyControllerRouter
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -32,7 +33,7 @@ def test_filter_parent_artifact_precedes_children_and_has_single_trace_owner(tmp
     step = {"branch": [[filter_step]]} if nested else filter_step
     registry = ArtifactRegistry(workspace=tmp_path, dataset=dataset.name, pipeline_id="trace_pipeline")
     recorder = TraceRecorder(pipeline_uid="trace_pipeline")
-    runner = StepRunner(verbose=0, show_spinner=False)
+    runner = StepRunner(router=LegacyControllerRouter(), verbose=0, show_spinner=False)
     runtime = RuntimeContext(step_runner=runner, artifact_registry=registry, trace_recorder=recorder,
                              pipeline_name="trace_pipeline", pipeline_uid="trace_pipeline", step_number=2)
     context = ExecutionContext()

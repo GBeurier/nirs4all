@@ -15,12 +15,12 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.data.branch import BranchController
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
 from nirs4all.pipeline.execution.result import StepOutput, StepResult
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
+from tests._legacy_controllers.branch import BranchController
 
 
 class TestDataSelectorBranchFields:

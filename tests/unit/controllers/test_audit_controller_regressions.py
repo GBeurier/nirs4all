@@ -12,8 +12,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.controllers.data.branch import BranchController
-from nirs4all.controllers.data.merge import MergeController, detect_disjoint_branches
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
@@ -23,7 +21,10 @@ from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.workspace.store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_controllers.branch import BranchController
+from tests._legacy_controllers.merge import MergeController, detect_disjoint_branches
 from tests._legacy_executor import PipelineExecutor
+from tests._legacy_router import LegacyControllerRouter
 
 
 def _context():
@@ -89,9 +90,9 @@ def test_separation_models_keep_test_membership(mode):
         spec = {"by_filter": roles.XOutlierFilter(method="isolation_forest", contamination=0.3, seed=19), "steps": []}
     else:
         spec = {mode: "site" if mode == "by_metadata" else "audit_group", "steps": []}
-    runtime = RuntimeContext(step_runner=StepRunner(), step_number=1)
+    runtime = RuntimeContext(step_runner=StepRunner(router=LegacyControllerRouter()), step_number=1)
     context = _context()
-    result = StepRunner().execute({"branch": spec}, dataset, context, runtime)
+    result = StepRunner(router=LegacyControllerRouter()).execute({"branch": spec}, dataset, context, runtime)
     for branch in result.updated_context.custom["branch_contexts"]:
         partition = branch["context"].custom["sample_partition"]
         assert partition["sample_indices"] == partition["all_sample_indices"]
@@ -158,7 +159,7 @@ def test_feature_merge_includes_actual_pre_branch_features():
     from sklearn.preprocessing import MinMaxScaler
     dataset = _dataset(n_train=8, n_test=0)
     original = dataset.x({}).copy()
-    runner = StepRunner()
+    runner = StepRunner(router=LegacyControllerRouter())
     executor = PipelineExecutor(runner)
     runtime = RuntimeContext(step_runner=runner)
     _, merged_dataset = executor._execute_steps(

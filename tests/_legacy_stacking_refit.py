@@ -520,8 +520,8 @@ def _prepare_stacking_refit(
     branch_value = branch_step.get("branch", [])
     merge_step = _find_merge_step(steps, branch_idx)
 
-    from nirs4all.controllers.data.branch import BranchController
     from nirs4all.pipeline.steps.parser import StepParser
+    from tests._legacy_controllers.branch import BranchController
 
     controller = BranchController()
     source_branches = isinstance(branch_value, dict) and "by_source" in branch_value

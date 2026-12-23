@@ -22,8 +22,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.data.merge import MergeController
 from nirs4all.data.dataset import SpectroDataset
+from tests._legacy_controllers.merge import MergeController
 
 
 class TestBuildMergedProcessingName:

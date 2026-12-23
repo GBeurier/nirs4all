@@ -5,6 +5,7 @@ from typing import Any
 
 from nirs4all.controllers.controller import OperatorController
 from nirs4all.controllers.data.branch import BranchController as RegisteredBranch
+from nirs4all.controllers.data.merge import MergeController as RegisteredMerge
 from nirs4all.controllers.models.base_model import BaseModelController
 from nirs4all.controllers.models.meta_model import MetaModelController as RegisteredMeta
 from nirs4all.controllers.models.residual_model import ResidualModelController as RegisteredResidual
@@ -12,12 +13,14 @@ from nirs4all.controllers.models.sklearn_model import SklearnModelController as 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 from nirs4all.pipeline.steps.router import ControllerRouter
+from tests._legacy_controllers.branch import BranchController as SeparationBranchController
+from tests._legacy_controllers.merge import MergeController
 from tests._legacy_model import LegacyBaseModelController, MetaModelController, SklearnModelController
 from tests._legacy_residual import ResidualModelController
 from tests._legacy_splitters import legacy_splitter
 
 
-class BranchController(RegisteredBranch):
+class BranchController(SeparationBranchController):
     """Preserve each source projection, including passthroughs with no child steps."""
 
     def _execute_single_source(
@@ -61,6 +64,8 @@ class BranchController(RegisteredBranch):
 def _witness(controller: type[OperatorController]) -> type[OperatorController]:
     if controller is RegisteredBranch:
         return BranchController
+    if controller is RegisteredMerge:
+        return MergeController
     if controller is RegisteredResidual:
         return ResidualModelController
     if controller is RegisteredMeta:

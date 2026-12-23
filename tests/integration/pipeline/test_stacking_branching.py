@@ -25,8 +25,15 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import KFold
 
+from nirs4all.operators.models.meta import (
+    BranchScope,
+    CoverageStrategy,
+    MetaModel,
+    StackingConfig,
+)
+
 # Stacking imports
-from nirs4all.controllers.models.stacking import (
+from tests._legacy_controllers.stacking import (
     BranchInfo,
     BranchType,
     BranchValidationResult,
@@ -39,12 +46,6 @@ from nirs4all.controllers.models.stacking import (
     StackingCompatibility,
     detect_branch_type,
     is_stacking_compatible,
-)
-from nirs4all.operators.models.meta import (
-    BranchScope,
-    CoverageStrategy,
-    MetaModel,
-    StackingConfig,
 )
 
 
@@ -581,7 +582,7 @@ class TestV2SeparationBranchDetection:
 
     def test_validate_by_metadata_separation(self):
         """Test validation with by_metadata separation branch."""
-        from nirs4all.controllers.models.stacking import (
+        from tests._legacy_controllers.stacking import (
             get_disjoint_branch_info,
             is_disjoint_branch,
         )
@@ -610,7 +611,7 @@ class TestV2SeparationBranchDetection:
 
     def test_validate_by_tag_separation(self):
         """Test validation with by_tag separation branch."""
-        from nirs4all.controllers.models.stacking import (
+        from tests._legacy_controllers.stacking import (
             get_disjoint_branch_info,
             is_disjoint_branch,
         )
@@ -639,7 +640,7 @@ class TestV2SeparationBranchDetection:
 
     def test_validate_by_filter_separation(self):
         """Test validation with by_filter separation branch."""
-        from nirs4all.controllers.models.stacking import (
+        from tests._legacy_controllers.stacking import (
             get_disjoint_branch_info,
             is_disjoint_branch,
         )
@@ -668,7 +669,7 @@ class TestV2SeparationBranchDetection:
 
     def test_validate_by_source_not_disjoint(self):
         """Test that by_source separation is NOT disjoint (all samples, different features)."""
-        from nirs4all.controllers.models.stacking import (
+        from tests._legacy_controllers.stacking import (
             get_disjoint_branch_info,
             is_disjoint_branch,
         )

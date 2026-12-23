@@ -409,7 +409,7 @@ class LegacyStepRunner(StepRunner):
     ) -> tuple[ExecutionContext, Any]:
         """Observe the complete output before StepRunner reduces it to a StepResult."""
         from nirs4all.controllers.models.base_model import BaseModelController
-        from nirs4all.controllers.models.meta_model import MetaModelController
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         fitted_input = prepare_fitted_input(dataset, context, runtime_context)
         updated_context, output = super()._execute_controller(

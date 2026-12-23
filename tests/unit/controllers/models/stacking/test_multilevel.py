@@ -17,19 +17,19 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.models.stacking.exceptions import (
+from nirs4all.operators.models.meta import StackingConfig, StackingLevel
+from tests._legacy_controllers.stacking.exceptions import (
     CircularDependencyError,
     InconsistentLevelError,
     MaxStackingLevelExceededError,
 )
-from nirs4all.controllers.models.stacking.multilevel import (
+from tests._legacy_controllers.stacking.multilevel import (
     LevelValidationResult,
     ModelLevelInfo,
     MultiLevelValidator,
     detect_stacking_level,
     validate_multi_level_stacking,
 )
-from nirs4all.operators.models.meta import StackingConfig, StackingLevel
 
 
 class TestStackingLevel:

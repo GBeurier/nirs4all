@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.models.stacking.branch_validator import (
+from tests._legacy_controllers.stacking.branch_validator import (
     BranchInfo,
     BranchType,
     BranchValidationResult,
@@ -24,7 +24,7 @@ from nirs4all.controllers.models.stacking.branch_validator import (
     detect_branch_type,
     is_stacking_compatible,
 )
-from nirs4all.controllers.models.stacking.exceptions import (
+from tests._legacy_controllers.stacking.exceptions import (
     CrossPartitionStackingError,
     DisjointSampleSetsError,
     FoldMismatchAcrossBranchesError,

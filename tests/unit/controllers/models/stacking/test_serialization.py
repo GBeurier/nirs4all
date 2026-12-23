@@ -15,16 +15,6 @@ from datetime import datetime
 
 import pytest
 
-from nirs4all.controllers.models.stacking.exceptions import (
-    InvalidMetaModelArtifactError,
-)
-from nirs4all.controllers.models.stacking.serialization import (
-    MetaModelArtifact,
-    MetaModelSerializer,
-    SourceModelReference,
-    stacking_config_from_dict,
-    stacking_config_to_dict,
-)
 from nirs4all.operators.models.meta import (
     BranchScope,
     CoverageStrategy,
@@ -33,6 +23,16 @@ from nirs4all.operators.models.meta import (
     TestAggregation,
 )
 from nirs4all.operators.models.selection import ModelCandidate
+from tests._legacy_controllers.stacking.exceptions import (
+    InvalidMetaModelArtifactError,
+)
+from tests._legacy_controllers.stacking.serialization import (
+    MetaModelArtifact,
+    MetaModelSerializer,
+    SourceModelReference,
+    stacking_config_from_dict,
+    stacking_config_to_dict,
+)
 
 # =============================================================================
 # SourceModelReference Tests

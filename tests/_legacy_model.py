@@ -9,7 +9,6 @@ import numpy as np
 from joblib import Parallel, delayed
 
 from nirs4all.controllers.models.components import IndexNormalizer, ModelIdentifierGenerator, PredictionDataAssembler, PredictionTransformer, ScoreCalculator
-from nirs4all.controllers.models.stacking.classification import validate_scalar_prediction_targets
 from nirs4all.controllers.models.utilities import ModelControllerUtils as ModelUtils
 from nirs4all.core.exceptions import NAError
 from nirs4all.core.logging import get_logger
@@ -19,6 +18,7 @@ from nirs4all.optimization.optuna import FinetuneResult, OptunaManager
 from nirs4all.pipeline.config.context import ExecutionContext, ExecutionPhase
 from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
+from tests._legacy_controllers.stacking.classification import validate_scalar_prediction_targets
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
@@ -27,9 +27,9 @@ if TYPE_CHECKING:
 
 
 from nirs4all.controllers.models.base_model import BaseModelController
-from nirs4all.controllers.models.meta_model import MetaModelController as RegisteredMetaModel
 from nirs4all.controllers.models.sklearn_model import SklearnModelController as RegisteredSklearn
 from nirs4all.operators.models.meta import MetaModel
+from tests._legacy_controllers.meta_model import MetaModelController as RegisteredMetaModel
 
 logger = get_logger(__name__)
 

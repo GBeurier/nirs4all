@@ -92,7 +92,7 @@ def _source_node(predictions: Any, runtime: Any, name: str, branch: int | None, 
         raise ValueError(f"Cannot capture fitted source {name!r} in branch {branch}: no exact fitted producer")
     nodes = tuple(runtime.fitted_predictors[artifact_id] for artifact_id in ids)
     if use_proba:
-        from nirs4all.controllers.models.stacking.classification import ClassificationFeatureExtractor, ClassificationInfo, StackingTaskType
+        from tests._legacy_controllers.stacking.classification import ClassificationFeatureExtractor, ClassificationInfo, StackingTaskType
 
         probability_nodes = []
         for node in nodes:
@@ -204,7 +204,7 @@ def capture_fitted_step(
             continue
         model_input = input_node
         if is_meta:
-            from nirs4all.controllers.models.meta_model import build_unique_source_names
+            from tests._legacy_controllers.meta_model import build_unique_source_names
 
             candidates = after.custom.get("_fitted_source_models")
             if not candidates:

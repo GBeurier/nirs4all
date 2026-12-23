@@ -5,9 +5,9 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from nirs4all.controllers.data.branch import BranchController
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext
+from tests._legacy_controllers.branch import BranchController
 
 GROUPS = np.array(["A", "B", "A", "C", "B", "C", "D", "D"])
 

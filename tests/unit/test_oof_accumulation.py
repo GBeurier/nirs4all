@@ -16,11 +16,11 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from nirs4all.controllers.models.stacking import (
+from nirs4all.operators.models.meta import StackingConfig
+from tests._legacy_controllers.stacking import (
     ReconstructorConfig,
     TrainingSetReconstructor,
 )
-from nirs4all.operators.models.meta import StackingConfig
 
 
 class MockPredictionStore:
@@ -73,7 +73,7 @@ class TestCollectOofPredictionsWithProba:
         )
 
     def _make_classification_info(self, task_type="regression", n_classes=None, has_probabilities=False):
-        from nirs4all.controllers.models.stacking.classification import ClassificationInfo, StackingTaskType
+        from tests._legacy_controllers.stacking.classification import ClassificationInfo, StackingTaskType
         type_map = {
             "regression": StackingTaskType.REGRESSION,
             "binary": StackingTaskType.BINARY_CLASSIFICATION,

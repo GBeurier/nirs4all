@@ -4,12 +4,12 @@ import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
 
-from nirs4all.controllers.models.stacking import TrainingSetReconstructor
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.models.meta import CoverageStrategy, MetaModel, StackingConfig
 from nirs4all.pipeline.config.context import ExecutionContext
 from tests import _legacy_oracle
+from tests._legacy_controllers.stacking import TrainingSetReconstructor
 
 
 def _cohort():

@@ -30,18 +30,36 @@ Example:
     >>> print(aggregated.shape)  # (3, 1)
 """
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from nirs4all.core.logging import get_logger
 from nirs4all.core.metrics import is_higher_better
+from nirs4all.data.ensemble_utils import EnsembleUtils
 from nirs4all.operators.data.merge import AggregationStrategy
+from nirs4all.operators.models.meta import TestAggregation
 
 if TYPE_CHECKING:
     pass
 
 logger = get_logger(__name__)
+
+def aggregate_test_fold_predictions(predictions: np.ndarray, scores: np.ndarray, aggregation: TestAggregation, metric: str) -> np.ndarray:
+    """Aggregate folds using finite validation scores in the stored metric direction."""
+    scores = np.asarray(scores, dtype=float)
+    finite = np.isfinite(scores)
+    higher_better = is_higher_better(metric)
+    if aggregation == TestAggregation.BEST_FOLD and finite.any():
+        ranked = np.where(finite, scores, -np.inf if higher_better else np.inf)
+        index = np.argmax(ranked) if higher_better else np.argmin(ranked)
+        return np.asarray(predictions[index])
+    if aggregation == TestAggregation.WEIGHTED_MEAN and finite.any():
+        weights = np.zeros(len(scores))
+        weights[finite] = EnsembleUtils._scores_to_weights(scores[finite], higher_is_better=higher_better)
+        return np.asarray(np.average(predictions, axis=0, weights=weights))
+    return np.asarray(np.mean(predictions, axis=0))
+
 
 class PredictionAggregator:
     """Utility class for aggregating predictions from multiple models.

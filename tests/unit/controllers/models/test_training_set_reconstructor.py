@@ -17,18 +17,18 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.models.stacking import (
-    FoldAlignmentValidator,
-    ReconstructionResult,
-    ReconstructorConfig,
-    TrainingSetReconstructor,
-    ValidationResult,
-)
 from nirs4all.operators.models.meta import (
     BranchScope,
     CoverageStrategy,
     StackingConfig,
     TestAggregation,
+)
+from tests._legacy_controllers.stacking import (
+    FoldAlignmentValidator,
+    ReconstructionResult,
+    ReconstructorConfig,
+    TrainingSetReconstructor,
+    ValidationResult,
 )
 
 # =============================================================================

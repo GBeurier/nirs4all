@@ -14,15 +14,6 @@ from .base_model import BaseModelController
 from .jax_model import JaxModelController
 from .meta_model import MetaModelController
 from .sklearn_model import SklearnModelController
-
-# Phase 2: Stacking subpackage
-from .stacking import (
-    FoldAlignmentValidator,
-    ReconstructionResult,
-    ReconstructorConfig,
-    TrainingSetReconstructor,
-    ValidationResult,
-)
 from .tensorflow_model import TensorFlowModelController
 from .torch_model import PyTorchModelController
 
@@ -34,10 +25,4 @@ __all__ = [
     'JaxModelController',
     'AutoGluonModelController',
     'MetaModelController',
-    # Stacking components
-    'TrainingSetReconstructor',
-    'FoldAlignmentValidator',
-    'ValidationResult',
-    'ReconstructionResult',
-    'ReconstructorConfig',
 ]

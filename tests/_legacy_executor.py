@@ -931,7 +931,7 @@ class PipelineExecutor:
         # feature data that was produced by that branch's preprocessing steps
         features_snapshot = branch_info.get("features_snapshot")
         if features_snapshot is not None:
-            from nirs4all.controllers.data.branch import BranchController
+            from tests._legacy_controllers.branch import BranchController
             BranchController()._restore_features(dataset, features_snapshot, use_cow=branch_info.get("use_cow", False))
 
         # V3: Restore chain state from branch snapshot if available
@@ -1094,7 +1094,7 @@ class PipelineExecutor:
                 is_model = operator_type in ("model", "meta_model")
                 runtime_context.record_step_end(is_model=is_model)
 
-            from nirs4all.controllers.data.branch import BranchController
+            from tests._legacy_controllers.branch import BranchController
 
             # Update branch context
             updated_branch_contexts.append({

@@ -220,7 +220,7 @@ class TestMetaModelControllerFinetuneExtraction:
         """_extract_model_config should extract finetune_params."""
         from sklearn.linear_model import Ridge
 
-        from nirs4all.controllers.models.meta_model import MetaModelController
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         finetune_space = {"model__alpha": (0.001, 100.0)}
 
@@ -241,7 +241,7 @@ class TestMetaModelControllerFinetuneExtraction:
         """_extract_model_config should not include finetune_params when None."""
         from sklearn.linear_model import Ridge
 
-        from nirs4all.controllers.models.meta_model import MetaModelController
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         meta = MetaModel(model=Ridge())
 
@@ -257,7 +257,7 @@ class TestMetaModelControllerFinetuneExtraction:
         """_extract_model_config should work with operator only."""
         from sklearn.linear_model import Ridge
 
-        from nirs4all.controllers.models.meta_model import MetaModelController
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         finetune_space = {"model__alpha": (0.001, 100.0)}
 

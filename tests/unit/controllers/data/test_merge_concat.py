@@ -9,8 +9,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.data.merge import MergeConfigParser, MergeController
 from nirs4all.operators.data.merge import MergeConfig, MetaFeaturePlan, SourceMergeConfig, StackingFitContract
+from tests._legacy_controllers.merge import MergeConfigParser, MergeController
 
 
 class TestMergeConfigParserConcatMode:

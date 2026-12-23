@@ -86,8 +86,8 @@ class TestMetaModelControllerModelPrefix:
 
     def test_model_prefix_stripped(self):
         """model__alpha should be stripped to alpha for the inner model."""
-        from nirs4all.controllers.models.meta_model import MetaModelController
         from nirs4all.operators.models.meta import MetaModel
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         controller = MetaModelController()
         meta_op = MetaModel(model=Ridge(alpha=1.0))
@@ -103,8 +103,8 @@ class TestMetaModelControllerModelPrefix:
 
     def test_plain_params_passed_through(self):
         """Params without model__ prefix should be passed directly."""
-        from nirs4all.controllers.models.meta_model import MetaModelController
         from nirs4all.operators.models.meta import MetaModel
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         controller = MetaModelController()
         meta_op = MetaModel(model=Ridge(alpha=1.0))
@@ -120,8 +120,8 @@ class TestMetaModelControllerModelPrefix:
 
     def test_mixed_prefixed_and_plain(self):
         """Mix of prefixed and plain params."""
-        from nirs4all.controllers.models.meta_model import MetaModelController
         from nirs4all.operators.models.meta import MetaModel
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         controller = MetaModelController()
         meta_op = MetaModel(model=Ridge(alpha=1.0, fit_intercept=True))
@@ -141,8 +141,8 @@ class TestMetaModelControllerModelPrefix:
 
     def test_no_force_params_returns_model_unchanged(self):
         """No force_params should return the original model."""
-        from nirs4all.controllers.models.meta_model import MetaModelController
         from nirs4all.operators.models.meta import MetaModel
+        from tests._legacy_controllers.meta_model import MetaModelController
 
         controller = MetaModelController()
         meta_op = MetaModel(model=Ridge(alpha=5.0))

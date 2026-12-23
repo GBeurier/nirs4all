@@ -22,14 +22,6 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.data.merge import (
-    DisjointBranchAnalysis,
-    DisjointMergeResult,
-    MergeConfigParser,
-    MergeController,
-    detect_disjoint_branches,
-    is_disjoint_branch,
-)
 from nirs4all.data._features.feature_source import FeatureSource
 from nirs4all.operators.data.merge import (
     BranchType,
@@ -37,6 +29,14 @@ from nirs4all.operators.data.merge import (
     DisjointMergeMetadata,
     DisjointSelectionCriterion,
     MergeConfig,
+)
+from tests._legacy_controllers.merge import (
+    DisjointBranchAnalysis,
+    DisjointMergeResult,
+    MergeConfigParser,
+    MergeController,
+    detect_disjoint_branches,
+    is_disjoint_branch,
 )
 
 # =============================================================================

@@ -13,11 +13,9 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.data.branch import (
-    SEPARATION_KEYWORDS,
-    BranchController,
-)
+from nirs4all.controllers.data.branch import SEPARATION_KEYWORDS
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
+from tests._legacy_controllers.branch import BranchController
 
 
 class TestBranchModeDetection:

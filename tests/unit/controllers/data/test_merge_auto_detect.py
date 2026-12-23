@@ -7,8 +7,8 @@ branch context flags.
 
 import pytest
 
-from nirs4all.controllers.data.merge import MergeController
 from nirs4all.pipeline.config.context import ExecutionContext
+from tests._legacy_controllers.merge import MergeController
 
 
 def _make_context(**custom_flags) -> ExecutionContext:

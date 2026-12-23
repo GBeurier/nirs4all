@@ -16,19 +16,19 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 import pytest
 
-from nirs4all.controllers.models.stacking.branch_validator import BranchType
-from nirs4all.controllers.models.stacking.crossbranch import (
+from nirs4all.operators.models.meta import BranchScope
+from tests._legacy_controllers.stacking.branch_validator import BranchType
+from tests._legacy_controllers.stacking.crossbranch import (
     BranchPredictionInfo,
     CrossBranchCompatibility,
     CrossBranchValidationResult,
     CrossBranchValidator,
     validate_all_branches_scope,
 )
-from nirs4all.controllers.models.stacking.exceptions import (
+from tests._legacy_controllers.stacking.exceptions import (
     BranchFeatureAlignmentError,
     IncompatibleBranchSamplesError,
 )
-from nirs4all.operators.models.meta import BranchScope
 
 
 class TestCrossBranchCompatibility:

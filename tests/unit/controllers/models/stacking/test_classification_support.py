@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, Mock
 import numpy as np
 import pytest
 
-from nirs4all.controllers.models.stacking.classification import (
+from tests._legacy_controllers.stacking.classification import (
     ClassificationFeatureExtractor,
     ClassificationInfo,
     FeatureNameGenerator,

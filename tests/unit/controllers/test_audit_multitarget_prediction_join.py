@@ -7,19 +7,19 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
-from nirs4all.controllers.data.merge import MergeController
-from nirs4all.controllers.models.stacking.classification import (
-    ClassificationFeatureExtractor,
-    ClassificationInfo,
-    StackingTaskType,
-)
-from nirs4all.controllers.models.stacking.reconstructor import TrainingSetReconstructor
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 from nirs4all.pipeline.steps.parser import StepParser
 from tests import _legacy_oracle
+from tests._legacy_controllers.merge import MergeController
+from tests._legacy_controllers.stacking.classification import (
+    ClassificationFeatureExtractor,
+    ClassificationInfo,
+    StackingTaskType,
+)
+from tests._legacy_controllers.stacking.reconstructor import TrainingSetReconstructor
 from tests._legacy_model import MetaModelController
 
 

@@ -16,12 +16,12 @@ import pytest
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.controllers.data.merge import MergeConfigParser, MergeController
 from nirs4all.data._features.feature_source import FeatureSource
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.data.merge import MergeConfig, MetaFeaturePlan
 from nirs4all.pipeline.config.context import ExecutionContext
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+from tests._legacy_controllers.merge import MergeConfigParser, MergeController
 
 
 def create_test_dataset(n_samples: int = 50, n_features: int = 30, seed: int = 42) -> SpectroDataset:
@@ -553,7 +553,7 @@ class TestMergeOutputMetadata:
 # Phase 6 Unit Tests: AsymmetricBranchAnalyzer
 # ============================================================================
 
-from nirs4all.controllers.data.merge import (
+from tests._legacy_controllers.merge import (
     AsymmetricBranchAnalyzer,
     AsymmetryReport,
     BranchAnalysisResult,
@@ -1181,15 +1181,15 @@ class TestMergeSourcesConfigParsing:
 # Phase 2: Disjoint Sample Branch Merging Tests
 # =============================================================================
 
-from nirs4all.controllers.data.merge import (
+from nirs4all.operators.data.merge import (
+    BranchType,
+    DisjointSelectionCriterion,
+)
+from tests._legacy_controllers.merge import (
     DisjointBranchAnalysis,
     DisjointMergeResult,
     detect_disjoint_branches,
     is_disjoint_branch,
-)
-from nirs4all.operators.data.merge import (
-    BranchType,
-    DisjointSelectionCriterion,
 )
 
 

@@ -55,7 +55,7 @@ class FittedNode:
             values = producer.state.predict_proba(producer.inputs[0].evaluate(X, cache))
             result = self.state.extract_features({"y_proba": values}, len(X))
         elif self.operation == "source_mean":
-            from nirs4all.controllers.models.stacking.reconstructor import aggregate_test_fold_predictions
+            from nirs4all.controllers.shared.prediction_aggregator import aggregate_test_fold_predictions
             from nirs4all.operators.models.meta import TestAggregation
 
             # Reconstructor source names may denote several same-named producers.
@@ -64,7 +64,7 @@ class FittedNode:
             values = np.asarray([node.evaluate(X, cache) for node in self.inputs], dtype=float)
             result = aggregate_test_fold_predictions(values, np.full(len(values), np.nan), TestAggregation.MEAN, "rmse")
         elif self.operation == "source_folds":
-            from nirs4all.controllers.models.stacking.reconstructor import aggregate_test_fold_predictions
+            from nirs4all.controllers.shared.prediction_aggregator import aggregate_test_fold_predictions
             from nirs4all.operators.models.meta import TestAggregation
 
             values = np.asarray([node.evaluate(X, cache) for node in self.inputs], dtype=float)
