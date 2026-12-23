@@ -233,6 +233,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     so scores change.
   - *What stays.* A real header is still read as a header, and `has_header`
     still decides when it is declared.
+- **Check every result whose training, test or new data name other bands, or the
+  same bands in another order.** SDK 1.10.0 matched the columns by position,
+  without a message. In one example the test RMSE was 60.48 when the test file
+  listed the bands from last to first, and 24.25 when the two files had each
+  lost another band. The right value is 0.0001.
+  - *Who is affected.* Train, validation and test files, each source of several,
+    the score data of a tuning, and `predict`, `Session.predict`, `explain`,
+    `calibrate` and `retrain(mode="transfer")` on new data. Typical causes are a
+    descending axis in one file, two instruments, and an export with other
+    columns.
+  - *What changes.* The same bands in another order are put in the order of the
+    training data, with their headers. Other bands are refused, and the message
+    names the first ones. nm and cm-1 are compared when both files declare
+    their `header_unit`. `DatasetConfigs.from_io` already worked in this way.
+  - *What to do.* Load the data and predict again. Keep the same bands in every
+    file. Declare `has_header: false` for a file without a row of band names:
+    if its first sample is read as names, the data can now be refused.
+  - *What stays.* Data without band names on one side, or with counted columns
+    such as `V1`, `V2`, is matched by position. The same bands written
+    differently (`1000`, `1000.0`, `X1000`, `1000 nm`, or rounded) are accepted.
+    A model file made by SDK 1.10.0 does not hold its bands, so new data for it
+    is not compared.
 - **Check every result obtained with `na_policy: remove_feature` when training
   and new data had gaps in different bands.** The policy removes a band on the
   evidence of one file. When the training file lost 1300 nm and the test file
@@ -250,8 +272,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     such as `remove_sample`.
   - *What stays.* The same gap in every file, a file that never held the removed
     band, and files without gaps give the same results. A gap in only one of the
-    train and test files is still refused. Names that differ without showing
-    another band, such as `1000` and `X1000`, give a warning.
+    train and test files is still refused. There are two exceptions among the
+    files that never held the band. A file without a header row, whose first
+    sample is read as names, can be refused: declare `has_header: false`.
+    Columns that were numbered again (`V1` to `V4` after a gap in `V1` to `V5`)
+    are refused, because `V3` is then another column.
 - **Check every result on a file that holds spectra and target, when the target
   was chosen with `train_y_filter`, `val_y_filter` or `test_y_filter` and the
   policy was `remove_feature` or `replace`.** SDK 1.10.0 applied the policy
@@ -268,8 +293,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What changes.* The positions count the columns of the file, and the policy
     changes only the bands. A missing target stays missing, as for a target in
     its own file. A last column, refused before as out of range, is now read.
-    A target of text, which `remove_feature` dropped, is now refused: it is
-    read as numbers here. Choose it with `target_column`.
+    A target of text is now refused: it is read as numbers here. With
+    `remove_feature` it was dropped, and with `replace` the model trained on
+    zeros. Choose it with `target_column`.
   - *What to do.* Train again.
   - *What stays.* A target chosen by `target_column` or in its own file, files
     without gaps, and the other policies.
@@ -293,9 +319,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     changes nothing; with `header_unit: "nm"` it changed test spectra by up
     to 0.09. Declare the unit. The configuration page wrongly gave `"auto"`
     as the default.
-  - The train, validation and test files, or the training data and the new data
-    of `predict`, `explain` and a transfer, name different bands. Columns are
-    matched by position, so the warning shows the first names that differ.
+  - Two files name the same bands differently, such as `1000` and `X1000`, or
+    one of them only counts its columns (`V1`, `V2`). They are matched by
+    position, and the warning shows the first names that differ.
 
 ### Folds, groups and tuning
 

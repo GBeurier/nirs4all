@@ -57,13 +57,15 @@ def test_array_sample_append_rejects_feature_mismatch_without_mutation(padding, 
     assert snapshot.refcount == 2
 
 
-def test_config_accepts_generated_and_different_inferred_headers(tmp_path):
-    """Schema validation compares widths, not unspecified/inferred metadata."""
+def test_config_accepts_generated_headers_and_refuses_different_ones(tmp_path):
+    """Columns without names are compared by their number. A first row that is read as names must name the same bands."""
     configs = DatasetConfigs({"train_x": np.ones((3, 2)), "test_x": np.ones((2, 2))})
     assert configs.get_dataset_at(0).x({"partition": "test"}).shape == (2, 2)
     train = _csv(tmp_path, "train_x.csv", "1.1;2.2\n3;4\n")
     test = _csv(tmp_path, "test_x.csv", "5.5;6.6\n7;8\n")
-    assert DatasetConfigs({"train_x": train, "test_x": test}).get_dataset_at(0).num_samples == 2
+    with pytest.raises(ValueError, match="different bands in the train and test data.*declare has_header: false"):
+        DatasetConfigs({"train_x": train, "test_x": test}).get_dataset_at(0)
+    assert DatasetConfigs({"train_x": train, "test_x": test, "global_params": {"has_header": False}}).get_dataset_at(0).num_samples == 4
 
 
 @pytest.mark.parametrize("numeric", [True, False])

@@ -997,8 +997,8 @@ def _mapping_value(payload: Any, key: str, label: str) -> Mapping[str, Any]:
 
 
 def _load_tuning_sources(dataset: Any, tuning: Any) -> tuple[Any, Any]:
-    """Load the datasets of the training, score and winner data once, and refuse score or winner data with other bands."""
-    from nirs4all.data.bands import check_prediction_bands, dataset_bands
+    """Load the datasets of the training, score and winner data once. Score and winner data must hold the training bands."""
+    from nirs4all.data.bands import align_new_data, dataset_bands
 
     def loaded(holder: Any, label: str) -> tuple[Any, SpectroDataset | None]:
         key = next((key for key in ("dataset", "spectro_dataset") if key in holder), None) if isinstance(holder, Mapping) else None
@@ -1014,8 +1014,7 @@ def _load_tuning_sources(dataset: Any, tuning: Any) -> tuple[Any, Any]:
         for key in ("score_data", "winner"):
             holder, spectro = loaded(tuning.get(key), f"run(tuning=...).{key}")
             if spectro is not None:
-                tuning[key] = holder
-                check_prediction_bands(training_bands, spectro)
+                tuning[key] = {name: align_new_data(training_bands, spectro) if value is spectro else value for name, value in holder.items()}
     return dataset, tuning
 
 

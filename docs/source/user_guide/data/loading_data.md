@@ -217,6 +217,24 @@ dataset = DatasetConfigs({
 | `"text"` | Text labels (ignored) | `V1, V2, V3, ...` |
 | `"index"` | Numeric indices | `1, 2, 3, ...` |
 
+### Bands of Several Files
+
+The training data sets the bands. The names of the columns are compared for the
+train, validation and test files, for each source, and for the new data of `predict`,
+`explain`, `calibrate` and `retrain(mode="transfer")`:
+
+| Column names of the other file | Result |
+|--------------------------------|--------|
+| The same bands in another order, for example a descending axis | The columns are put in the order of the training data |
+| Other bands | Refused, with the names of the first ones |
+| The same bands written differently: `1000.0`, `X1000`, `1000 nm`, or rounded | Accepted. If a name has other text, or was cut to fewer decimals, a warning shows the names |
+| No names, or only a count such as `V1, V2, V3` | Matched by position |
+
+Two names mean one band when they differ by less than a quarter of the distance
+between bands, and by no more than 0.5. An axis in nm is compared with one in cm⁻¹
+if both files declare their `header_unit`. If a file has no row of band names, declare
+`has_header: false`: otherwise its first sample is read as names.
+
 ## Signal Type
 
 Specify the type of spectral signal for proper handling:

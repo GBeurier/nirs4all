@@ -18,7 +18,7 @@ from nirs4all.core.logging import get_logger
 from nirs4all.data.dataset import SpectroDataset
 
 logger = get_logger(__name__)
-from nirs4all.data.bands import SourceBands, check_partition_bands
+from nirs4all.data.bands import SourceBands, partition_orders
 from nirs4all.data.config_parser import _load_config_from_file, parse_config
 from nirs4all.data.loaders.loader import _reject_unloadable_relation_config, _reject_unsupported_positional_options, handle_data, refuses_missing_targets
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
@@ -695,10 +695,17 @@ class DatasetConfigs:
         if cached is None:
             bands: dict[str, list[SourceBands]] = {part: [] for part in ("train", "val", "test") if config.get(f"{part}_x") is not None}
             partitions = {part: handle_data(config, part, bands=bands[part]) for part in bands}
-            check_partition_bands(bands)
+            for part, orders in partition_orders(bands).items():
+                x, y, metadata, headers, *others = partitions[part]
+                if isinstance(x, list):
+                    x = [values[:, orders[source]] if source in orders else values for source, values in enumerate(x)]
+                    headers = [[names[column] for column in orders[source]] if source in orders else names for source, names in enumerate(headers)]
+                else:
+                    x, headers = x[:, orders[0]], [headers[column] for column in orders[0]]
+                partitions[part] = (x, y, metadata, headers, *others)
             # The partitions now hold the same bands, so those of the first one describe the dataset.
             first_bands = next(iter(bands.values()), [])
-            cached = partitions, first_bands if any(source["removed"] for source in first_bands) else None
+            cached = partitions, first_bands if any(source["removed"] or not source["named"] for source in first_bands) else None
             self._cache_set(cache_key, cached)
         partitions, dataset._removed_bands = cached
 

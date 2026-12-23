@@ -1,4 +1,4 @@
-"""A model never reads other bands than those it was trained on after ``na_policy='remove_feature'``.
+"""A model reads the bands that it was trained on, whatever order the new data has, or refuses the data.
 
 The target is a known sum of band values, and the expected predictions come from scikit-learn on
 columns selected by band name.
@@ -375,7 +375,7 @@ def test_close_bands_are_different_bands(tmp_path, bands):
         nirs4all.predict(archive, _new(tmp_path, bands[1], new))
 
 
-def test_other_bands_without_a_recorded_removal_warn(tmp_path):
+def test_other_bands_without_a_recorded_removal_are_refused(tmp_path):
     """D5: ``from_io`` and files that never held a band record no removal. Only the names can show the difference."""
     pytest.importorskip("nirs4all_io")
     training = DatasetConfigs.from_io({**_data(tmp_path, "train", TRAIN, TRAIN_Y, "1300"), "global_params": REMOVE})
@@ -386,11 +386,11 @@ def test_other_bands_without_a_recorded_removal_warn(tmp_path):
         predicted = nirs4all.predict(archive, DatasetConfigs.from_io(_new(tmp_path, "1300")).get_dataset_at(0))
     np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected("1300"), atol=1e-3)
     assert not _position_warnings(caught)
-    shifted = "2 of 4 columns: 1100 / 1200, 1200 / 1300"
+    other = "Column 2 is 1100 in the training data and 1200 in the new data.*training: 1100; new: 1300"
     for data in (DatasetConfigs.from_io(_new(tmp_path, "1100")).get_dataset_at(0), _new(tmp_path, frame=NEW.drop(columns="1100"))):
-        with pytest.warns(UserWarning, match=f"The column names of the new data differ.*{shifted}"):
+        with pytest.raises(ValueError, match=other):
             nirs4all.predict(archive, data)
-        with pytest.warns(UserWarning, match=f"The column names of the new data differ.*{shifted}"):
+        with pytest.raises(ValueError, match=other):
             nirs4all.explain(archive, data, n_samples=4, verbose=0, visualizations=[])
 
 
@@ -422,3 +422,131 @@ def test_loaded_dataset_keeps_its_bands_through_predict(trained, tmp_path):
     assert isinstance(dataset, SpectroDataset)
     with pytest.raises(ValueError, match=REFUSED):
         nirs4all.predict(trained[1], dataset)
+
+
+REVERSED = NEW[NEW.columns[::-1]]
+OTHER = NEW.rename(columns={"1200": "1250"})
+OTHER_BANDS = r"Column 3 is 1200 in the training data and 1250 in the new data"
+
+
+@pytest.fixture(scope="module")
+def complete(tmp_path_factory):
+    """A model of complete files: the live result and its archive."""
+    folder = tmp_path_factory.mktemp("complete")
+    result = _run(_data(folder, "train", TRAIN, TRAIN_Y), folder)
+    yield result, str(result.export(folder / "model.n4a"))
+    result.close()
+
+
+def test_run_scores_a_reversed_test_file_by_band_name(tmp_path):
+    """nirs4all 1.10.0 gave an RMSE of 60.48 for the reversed file and 24.25 for four other bands."""
+    with _run({**_data(tmp_path, "train", TRAIN, TRAIN_Y), **_data(tmp_path, "test", REVERSED, NEW_Y)}, tmp_path) as result:
+        final = [row for row in result.predictions.filter_predictions(partition="test", load_arrays=True) if row["fold_id"] == "final"]
+        np.testing.assert_allclose(np.ravel(final[0]["y_pred"]), _expected(None), atol=1e-3)
+        assert final[0]["test_score"] == pytest.approx(np.sqrt(np.mean((_expected(None) - NEW_Y) ** 2)), abs=1e-3)
+    with pytest.raises(ValueError, match="different bands in the train and test data of source 0. Column 2 is 1100 in the train data and 1200 in the test data"):
+        _run({**_data(tmp_path, "train", TRAIN.drop(columns="1300"), TRAIN_Y), **_data(tmp_path, "test", NEW.drop(columns="1100"), NEW_Y)}, tmp_path)
+
+
+@pytest.mark.parametrize("source", ["archive", "row", "chain"])
+def test_predict_reads_a_reordered_file_by_band_name(complete, tmp_path, source):
+    result, archive = complete
+    model = {
+        "archive": {"model": archive}, "row": {"model": result.best},
+        "chain": {"chain_id": result.best["chain_id"], "workspace_path": Path(archive).parent / "workspace"},
+    }[source]
+    data = DatasetConfigs(_new(tmp_path, frame=REVERSED)).get_dataset_at(0)
+    for _ in range(2):  # The dataset of the caller keeps its own order.
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(data=data, **model).y_pred), _expected(None), atol=1e-3)
+        assert data.headers(0) == list(REVERSED.columns)
+        np.testing.assert_array_equal(data.x({}, layout="2d"), REVERSED.to_numpy(np.float32))
+    by_position = nirs4all.predict(data=REVERSED.to_numpy(), **model)
+    np.testing.assert_allclose(np.ravel(by_position.y_pred), LinearRegression().fit(TRAIN.to_numpy(), TRAIN_Y).predict(REVERSED.to_numpy()), atol=1e-3)
+    with pytest.raises(ValueError, match=OTHER_BANDS):
+        nirs4all.predict(data=_new(tmp_path, frame=OTHER), **model)
+
+
+def test_predict_orders_cm_1_against_nm(tmp_path):
+    """Both files rise, one in nm and the other one in cm-1."""
+    archive = _train(tmp_path / "train", TRAIN, None, train_x_params={"header_unit": "nm"})
+    data = {**_new(tmp_path, frame=_named(REVERSED, [f"{1e7 / float(band):.1f}" for band in REVERSED])), "test_x_params": {"header_unit": "cm-1"}}
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, data).y_pred), _expected(None), atol=1e-3)
+
+
+def test_predict_orders_removed_bands(trained, tmp_path):
+    predicted = nirs4all.predict(trained[1], _new(tmp_path, "1300", REVERSED))
+    np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected("1300"), atol=1e-3)
+
+
+def test_a_session_orders_the_bands(tmp_path):
+    with nirs4all.session(pipeline=[KFold(3), {"model": LinearRegression()}], name="order", workspace_path=tmp_path / "workspace", verbose=0) as session:
+        session.run(_data(tmp_path, "train", TRAIN, TRAIN_Y))
+        np.testing.assert_allclose(np.ravel(session.predict(_new(tmp_path, frame=REVERSED)).y_pred), _expected(None), atol=1e-3)
+        with pytest.raises(ValueError, match=OTHER_BANDS):
+            session.predict(_new(tmp_path, frame=OTHER))
+
+
+def test_explain_orders_the_bands_with_their_values(complete, tmp_path):
+    """The attributions of a linear model are coefficient times centred value, band by band."""
+    ordered, moved = (nirs4all.explain(complete[1], _new(tmp_path, frame=frame), n_samples=8, verbose=0, visualizations=[]) for frame in (NEW, REVERSED))
+    assert list(moved.feature_names) == list(ordered.feature_names) == list(COEFFICIENTS)
+    np.testing.assert_allclose(moved.shap_values, ordered.shap_values, atol=1e-3)
+    centred = NEW - NEW.mean()
+    np.testing.assert_allclose(moved.shap_values, centred.to_numpy() * list(COEFFICIENTS.values()), atol=0.05)
+    with pytest.raises(ValueError, match=OTHER_BANDS):
+        nirs4all.explain(complete[1], _new(tmp_path, frame=OTHER), n_samples=4, verbose=0)
+
+
+@pytest.mark.parametrize("source", ["predictor_bundle", "predictor_result"])
+def test_calibration_orders_the_bands(complete, tmp_path, source):
+    """The interval half-width is the largest residual, which is near 0 only for the right bands."""
+    result, archive = complete
+
+    def calibrate(frame):
+        dataset = _data(tmp_path, "train", frame, NEW_Y)
+        calibration = {"dataset": dataset, "selector": {}, "sample_ids": [f"s{row}" for row in range(8)], source: archive if source == "predictor_bundle" else result}
+        return nirs4all.calibrate(calibration, y_pred=[0.0], prediction_sample_ids=["new"], coverage=0.8)
+
+    np.testing.assert_allclose(calibrate(REVERSED).prediction.interval(0.8).upper, 0.0, atol=1e-2)
+    with pytest.raises(ValueError, match=OTHER_BANDS):
+        calibrate(OTHER)
+
+
+def test_transfer_orders_the_bands_of_the_new_training_data(complete, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with nirs4all.retrain(complete[1], _data(tmp_path, "train", REVERSED, NEW_Y), mode="transfer", engine="dag-ml") as result:
+        archive = str(result.export(tmp_path / "transferred.n4a"))
+    scaler = StandardScaler().fit(TRAIN.to_numpy())
+    model = LinearRegression().fit(scaler.transform(NEW.to_numpy()), NEW_Y)
+    for frame in (TRAIN, TRAIN[TRAIN.columns[::-1]]):
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, _new(tmp_path, frame=frame)).y_pred), model.predict(scaler.transform(TRAIN.to_numpy())), atol=1e-2)
+    with pytest.raises(ValueError, match=OTHER_BANDS):
+        nirs4all.retrain(complete[1], _data(tmp_path, "train", OTHER, NEW_Y), mode="transfer", engine="dag-ml")
+
+
+def test_tuning_orders_the_bands_of_the_score_data(tmp_path):
+    pytest.importorskip("optuna")
+
+    def tune(name, frame):
+        folder = tmp_path / name
+        folder.mkdir()
+        cohorts = [{"dataset": _data(folder, *cohort), "selector": {"partition": cohort[0]}} for cohort in (("train", TRAIN, TRAIN_Y), ("test", frame, NEW_Y))]
+        return nirs4all.run([{"model": Ridge()}], cohorts[0], engine="dag-ml", verbose=0, tuning={
+            "engine": "optuna", "space": {"alpha": [1e-6, 1.0]}, "sampler": "grid", "n_trials": 2, "metric": "rmse", "direction": "minimize", "score_data": cohorts[1],
+        })
+
+    expected = np.sqrt(np.mean((_expected(None, Ridge(alpha=1e-6)) - NEW_Y) ** 2))
+    assert tune("reversed", REVERSED).tuning_best_value == pytest.approx(expected, abs=1e-3)
+    with pytest.raises(ValueError, match=OTHER_BANDS):
+        tune("other", OTHER)
+
+
+@pytest.mark.parametrize("source", [0, 1])
+def test_a_model_of_one_source_reads_that_source_by_band_name(one_source_models, tmp_path, source):
+    archives, second_new, expected = one_source_models
+    kept = second_new.drop(columns="2300")
+    frames = [NEW[NEW.columns[::-1]], kept[["2400", "2000", "2200", "2100"]]]
+    paths = [_file(tmp_path / f"{index}.csv", frame) for index, frame in enumerate(frames)]
+    joined = _file(tmp_path / "joined.csv", pd.concat([kept, NEW], axis=1))
+    for data in (paths, paths[source], joined):
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(archives[source], {"test_x": data}).y_pred), expected[source], atol=1e-3)

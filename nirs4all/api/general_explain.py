@@ -14,7 +14,7 @@ from uuid import uuid4
 import numpy as np
 
 from nirs4all.data._features.axis import feature_index_axis, recorded_axis
-from nirs4all.data.bands import check_prediction_bands, source_read
+from nirs4all.data.bands import align_new_data, source_read
 from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.explain_lineage import derive_relation_explain_lineage
@@ -265,7 +265,7 @@ def explain_general(
     loaded = _load_captured_source(model, session, options.get("workspace_path"), trust_host_state=options.get("trust_host_state", False))
     dataset = _materialize_dataset(data)
     model_manifest = loaded.get("manifest", {})
-    check_prediction_bands(model_manifest.get("training_bands"), dataset, source_read(model_manifest))
+    dataset = align_new_data(model_manifest.get("training_bands"), dataset, source_read(model_manifest))
     X = np.asarray(dataset.x({}, layout="2d"))
     if X.ndim != 2 or not X.shape[0] or not X.shape[1] or not np.isfinite(X).all():
         raise ValueError("SHAP requires a nonempty finite 2D feature matrix")

@@ -500,11 +500,12 @@ def run_via_dagml(
     from .target_capture import with_measured_targets
 
     materialized = _materialize_dataset(dataset)
-    from nirs4all.data.bands import check_transfer_bands, dataset_bands
+    from nirs4all.data.bands import align_transfer_data, dataset_bands
 
+    if (aligned := align_transfer_data(materialized)) is not materialized:
+        dataset = materialized = aligned
     # The run can add or join sources: describe the bands as the user supplied them.
     training_bands = dataset_bands(materialized)
-    check_transfer_bands(materialized)
     spectro = with_measured_targets(materialized, pipeline)
     declared_validation = spectro.index_column("sample", {"partition": "val"})
     if declared_validation:

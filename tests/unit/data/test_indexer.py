@@ -95,7 +95,7 @@ class TestDatasetConfigHeaderUnit:
         assert dataset.header_unit(0) == "nm"
 
     def test_dataset_config_train_and_test_different_units(self, tmp_path):
-        """Test that train and test can have different header units"""
+        """The same bands can be named in cm-1 for train and in nm for test."""
         train_x_path = tmp_path / "train_x.csv"
         train_y_path = tmp_path / "train_y.csv"
         test_x_path = tmp_path / "test_x.csv"
@@ -103,7 +103,7 @@ class TestDatasetConfigHeaderUnit:
 
         write_csv(train_x_path, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], header='1000;1100;1200')
         write_csv(train_y_path, [0, 1])
-        write_csv(test_x_path, [[7.0, 8.0, 9.0]], header='780;850;1000')
+        write_csv(test_x_path, [[7.0, 8.0, 9.0]], header='10000;9090.909;8333.333')
         write_csv(test_y_path, [1])
 
         config = {
@@ -121,6 +121,7 @@ class TestDatasetConfigHeaderUnit:
         # Note: Since both train and test add to the same source,
         # the unit from the first add_samples call will be used
         # This test verifies the config system passes the correct unit
+        np.testing.assert_array_equal(dataset.x({"partition": "test"}, layout="2d"), [[7.0, 8.0, 9.0]])
         assert dataset.header_unit(0) in ["cm-1", "nm"]
 
     def test_dataset_config_multi_source_different_units(self, tmp_path):

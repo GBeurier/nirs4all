@@ -493,7 +493,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
     y_df = y_df.loc[common_rows]
     if row_info is not None:
         targets = [name for name in loaded_columns if name not in x_df.columns] + ([] if target_column is None else [target_column])
-        bands = loaded_bands(loaded_columns, x_report, x_header_unit, targets)
+        bands = loaded_bands(loaded_columns, x_report, x_header_unit, x_df, targets)
         row_info.update(initial_rows=initial_rows, indices=common_rows, frame=x_df, bands=bands)
 
     # Update x_headers after potential column removal (if Y was extracted from X)

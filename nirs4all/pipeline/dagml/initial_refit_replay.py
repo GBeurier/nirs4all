@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from nirs4all.data.bands import SourceBands, check_prediction_bands, source_read
+from nirs4all.data.bands import SourceBands, align_new_data, source_read
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 
 from .dataset import _materialize_dataset
@@ -62,7 +62,9 @@ def predict_initial_refit_output(
     import dag_ml
 
     spectro, blocks = _replay_sources(model, data)
-    check_prediction_bands(training_bands, spectro, source_read({"dagml_independent_output_topology": topology}, output_binding_id))
+    aligned = align_new_data(training_bands, spectro, source_read({"dagml_independent_output_topology": topology}, output_binding_id))
+    if aligned is not spectro:
+        spectro, blocks = aligned, model._source_blocks(np.asarray(aligned.x({}, layout="2d")))
     identity = mint_replay_identity(spectro, sample_ids)
     storage_ids = identity.observation_ids()
     if not storage_ids:

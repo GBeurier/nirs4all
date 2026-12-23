@@ -350,7 +350,7 @@ def predict_general_archive(
     output: str | None = None,
 ) -> PredictResult:
     """Replay a captured aggregate model; no old executor or retraining is used."""
-    from nirs4all.data.bands import check_prediction_bands, source_read
+    from nirs4all.data.bands import align_new_data, source_read
 
     from .dataset import _materialize_dataset
     from .general_replay import predict_captured_artifact
@@ -469,7 +469,7 @@ def predict_general_archive(
     else:
         spectro = _materialize_dataset(data)
         if not axis_checked:
-            check_prediction_bands(loaded["manifest"].get("training_bands"), spectro, source_read(loaded["manifest"], output))
+            spectro = align_new_data(loaded["manifest"].get("training_bands"), spectro, source_read(loaded["manifest"], output))
         values, metadata = predict_captured_artifact(
             loaded["artifact"], spectro, pipeline=loaded["pipeline"],
             target_names=loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,
@@ -488,7 +488,7 @@ def predict_general_archive(
 
 def predict_general_result(result: Any, data: Any) -> PredictResult:
     """Use the live fitted artifact of a general Session without requiring disk."""
-    from nirs4all.data.bands import check_prediction_bands
+    from nirs4all.data.bands import align_new_data
 
     from .dataset import _materialize_dataset
     from .general_replay import predict_captured_artifact
@@ -505,7 +505,7 @@ def predict_general_result(result: Any, data: Any) -> PredictResult:
         raise NotImplementedError("live Session replay for a multi-artifact composition requires its captured aggregate model")
     artifact = artifacts[0]
     spectro = _materialize_dataset(data)
-    check_prediction_bands(result._dagml_training_bands, spectro)
+    spectro = align_new_data(result._dagml_training_bands, spectro)
     values, metadata = predict_captured_artifact(
         artifact, spectro, pipeline=[{"model": artifact["estimator"]}], target_names=result._dagml_target_names,
     )
