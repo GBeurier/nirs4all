@@ -863,6 +863,29 @@ SDK 1.10.0 refused these recipes before the first fit.
 - See the [migration guide](docs/source/migration/python_1_11.md) for every
   retired call and its replacement.
 
+### Python classes of the former engine
+
+SDK 1.10.0 still contained the classes that ran `engine="legacy"`, an option that
+it already refused. They are removed. `nirs4all.run`, `predict` and the
+archives of earlier releases do not use them.
+
+- `nirs4all.controllers.models` no longer has `TrainingSetReconstructor`,
+  `FoldAlignmentValidator`, `ValidationResult`, `ReconstructionResult` and
+  `ReconstructorConfig`.
+- `nirs4all.controllers.models.stacking` keeps `ClassificationFeatureExtractor`,
+  `ClassificationInfo` and `StackingTaskType`, which files of SDK 1.6.1 contain.
+  Its validators, its exceptions, its serialization classes and its modules other
+  than `classification` are removed.
+- `nirs4all.controllers.data.merge` no longer has `AsymmetricBranchAnalyzer`,
+  `AsymmetryReport`, `BranchAnalysisResult`, `DisjointMergeResult` and
+  `is_disjoint_branch`. Import `ModelSelector` and `PredictionAggregator` from
+  `nirs4all.controllers.shared`, and `DisjointBranchInfo` and
+  `DisjointMergeMetadata` from `nirs4all.operators.data.merge`.
+- `BranchController`, `MergeController` and `MetaModelController` keep their names
+  and the steps that they recognize. Code that calls their `execute` itself gets a
+  `NotImplementedError` for separation branches, for merges of predictions and for
+  a `MetaModel`. Give these steps to `nirs4all.run`.
+
 ## [1.10.0] — 2026-12-19
 
 ### Prediction identities and calibration

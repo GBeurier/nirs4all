@@ -74,6 +74,11 @@ requested operation.
 | `BranchController` | 5 | `branch` keyword |
 | `MergeController` | 5 | `merge`, `merge_sources`, `merge_predictions` keywords |
 
+DAG-ML runs the branches, merges and `MetaModel` steps of `nirs4all.run`. When called
+directly, `BranchController` runs duplication branches, `MergeController` joins their
+features or the sources of a dataset, and both refuse the other forms with a
+`NotImplementedError`, as `MetaModelController` always does.
+
 ### Splitter Controllers
 
 | Controller | Priority | Keywords/Matches |
