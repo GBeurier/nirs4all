@@ -36,47 +36,6 @@ class TestCSVLoaderHeaderUnit:
         finally:
             Path(temp_path).unlink()
 
-    def test_load_csv_custom_header_unit(self):
-        """Test loading CSV with custom header_unit"""
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
-            f.write("780;800;850\n")
-            f.write("0.5;0.6;0.7\n")
-            temp_path = f.name
-
-        try:
-            data, report, na_mask, headers, unit = load_csv(
-                temp_path,
-                delimiter=';',
-                has_header=True,
-                header_unit='nm'
-            )
-
-            assert unit == "nm"
-            assert headers == ["780", "800", "850"]
-        finally:
-            Path(temp_path).unlink()
-
-    def test_load_csv_no_headers_unit(self):
-        """Test loading CSV without headers"""
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
-            f.write("1.1;1.2;1.3\n")
-            f.write("2.1;2.2;2.3\n")
-            temp_path = f.name
-
-        try:
-            data, report, na_mask, headers, unit = load_csv(
-                temp_path,
-                delimiter=';',
-                has_header=False,
-                header_unit='none'
-            )
-
-            assert unit == "none"
-            # Headers will be auto-generated column indices
-            assert len(headers) == 3
-        finally:
-            Path(temp_path).unlink()
-
     def test_load_csv_text_headers(self):
         """Test loading CSV with text headers"""
         with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:

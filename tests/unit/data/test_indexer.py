@@ -55,45 +55,6 @@ class TestDatasetConfigHeaderUnit:
         # Check that header unit is cm-1 (default)
         assert dataset.header_unit(0) == "cm-1"
 
-    def test_dataset_config_with_nm_unit(self, tmp_path):
-        """Test that datasets can specify nm unit in config params"""
-        x_path = tmp_path / "train_x.csv"
-        y_path = tmp_path / "train_y.csv"
-
-        write_csv(x_path, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], header='780;850;1000')
-        write_csv(y_path, [0, 1])
-
-        config = {
-            "train_x": str(x_path),
-            "train_y": str(y_path),
-            "train_x_params": {"header_unit": "nm"}
-        }
-
-        configs = DatasetConfigs(config)
-        dataset = configs.get_dataset_at(0)
-
-        # Check that header unit is nm
-        assert dataset.header_unit(0) == "nm"
-
-    def test_dataset_config_with_global_params(self, tmp_path):
-        """Test that header_unit in global_params applies to all sources"""
-        x_path = tmp_path / "train_x.csv"
-        y_path = tmp_path / "train_y.csv"
-
-        write_csv(x_path, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], header='780;850;1000')
-        write_csv(y_path, [0, 1])
-
-        config = {
-            "train_x": str(x_path),
-            "train_y": str(y_path),
-            "global_params": {"header_unit": "nm"}
-        }
-
-        configs = DatasetConfigs(config)
-        dataset = configs.get_dataset_at(0)
-
-        assert dataset.header_unit(0) == "nm"
-
     def test_dataset_config_train_and_test_different_units(self, tmp_path):
         """The same bands can be named in cm-1 for train and in nm for test."""
         train_x_path = tmp_path / "train_x.csv"

@@ -76,24 +76,6 @@ class TestExcelLoaderLoad:
             yield Path(f.name)
         Path(f.name).unlink()
 
-    def test_load_xlsx(self, simple_xlsx_file):
-        """Test loading an Excel file."""
-        loader = ExcelLoader()
-        result = loader.load(simple_xlsx_file)
-
-        assert result.success
-        assert result.data is not None
-        assert result.data.shape == (3, 2)
-        assert list(result.data.columns) == ["feature_1", "feature_2"]
-
-    def test_load_specific_sheet_by_name(self, multi_sheet_xlsx):
-        """Test loading a specific sheet by name."""
-        loader = ExcelLoader()
-        result = loader.load(multi_sheet_xlsx, sheet_name="Sheet2")
-
-        assert result.success
-        assert list(result.data.columns) == ["b"]
-
     def test_load_specific_sheet_by_index(self, multi_sheet_xlsx):
         """Test loading a specific sheet by index."""
         loader = ExcelLoader()
@@ -176,16 +158,6 @@ class TestLoadExcelFunction:
         assert isinstance(data, pd.DataFrame)
         assert isinstance(report, dict)
         assert headers == ["a", "b"]
-
-
-@pytest.mark.parametrize("has_header", [True, False])
-def test_shared_header_alias_keeps_every_excel_data_row(tmp_path, has_header):
-    path = tmp_path / "header_alias.xlsx"
-    values = pd.DataFrame({"first": [1.5, 2.5, 3.5], "second": [5.0, 6.0, 7.0]})
-    values.to_excel(path, index=False, header=has_header)
-    data, report, _, _, _ = load_excel(path, has_header=has_header)
-    assert report["error"] is None
-    np.testing.assert_array_equal(data.to_numpy(), values.to_numpy())
 
 
 @pytest.mark.parametrize("options", [

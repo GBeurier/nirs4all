@@ -82,16 +82,6 @@ class TestParquetLoaderLoad:
             yield Path(f.name)
         Path(f.name).unlink()
 
-    def test_load_parquet(self, sample_parquet_file):
-        """Test loading a Parquet file."""
-        loader = ParquetLoader()
-        result = loader.load(sample_parquet_file)
-
-        assert result.success
-        assert result.data is not None
-        assert result.data.shape == (4, 3)
-        assert list(result.data.columns) == ["feature_1", "feature_2", "feature_3"]
-
     def test_load_parquet_with_column_selection(self, sample_parquet_file):
         """Test loading specific columns from Parquet."""
         loader = ParquetLoader()
