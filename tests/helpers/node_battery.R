@@ -180,16 +180,14 @@ battery_write_json <- function(value, path) writeLines(jsonlite::toJSON(value, a
   null = "null", digits = I(17L)), path, useBytes = TRUE)
 
 # Reference folds, by position in the fixture. Core gives a splitter the rows in
-# the byte order of their sample IDs, so that a split does not depend on the
-# order of the file.
+# the order of the dataset.
 battery_folds <- function(node, case, data) {
   train <- data$train
   if (case$role != "splitter") return(lapply(sort(unique(data$fold[train])), function(k)
     list(train = train[data$fold[train] != k], validation = train[data$fold[train] == k])))
-  rows <- train[order(data$ids[train], method = "radix")]
-  inputs <- battery_inputs(case, data, rows)
-  parts <- n4m::n4m_split(battery_node(node, case), data$X[rows, , drop = FALSE], inputs$y, inputs$groups)
-  lapply(parts, function(part) list(train = rows[part[[1L]]], validation = rows[part[[2L]]]))
+  inputs <- battery_inputs(case, data, train)
+  parts <- n4m::n4m_split(battery_node(node, case), data$X[train, , drop = FALSE], inputs$y, inputs$groups)
+  lapply(parts, function(part) list(train = train[part[[1L]]], validation = train[part[[2L]]]))
 }
 
 battery_reference <- function(node, case, data) {
@@ -202,8 +200,7 @@ battery_reference <- function(node, case, data) {
   }
   folds <- battery_folds(node, case, data)
   # The refit takes every training row. A holdout stays held out.
-  refit <- if (case$role != "splitter") data$train else if (length(folds) == 1L) folds[[1L]]$train else
-    data$train[order(data$ids[data$train], method = "radix")]
+  refit <- if (case$role == "splitter" && length(folds) == 1L) folds[[1L]]$train else data$train
   list(folds = lapply(folds, lapply, function(rows) sort(data$ids[rows], method = "radix")),
        oof = do.call(rbind, lapply(folds, function(fold) predict_rows(fold$train, fold$validation))),
        refit = predict_rows(refit, data$test))
