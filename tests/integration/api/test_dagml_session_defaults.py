@@ -1,9 +1,13 @@
 """The direct run API respects Session configuration and explicit overrides."""
 
 import numpy as np
+import yaml
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+
+import nirs4all
+from nirs4all.pipeline import PipelineConfigs
 
 
 def test_direct_run_inherits_session_options_and_explicit_false_wins(tmp_path, capsys):
@@ -66,3 +70,22 @@ def test_explicit_dagml_session_preserves_selection_without_environment(monkeypa
     with nirs4all.Session(pipeline=pipeline, engine="dag-ml", save_artifacts=False) as session:
         assert select_run_engine(None, pipeline, dataset, session=session) == "dag-ml"
         assert session.run(dataset).execution_engine == "dag-ml"
+
+
+def test_the_seed_of_a_pipeline_definition_seeds_the_run(tmp_path):
+    features = np.random.default_rng(0).normal(size=(40, 6))
+    data = (features, features[:, 0])
+    steps = [KFold(3), {"model": {"class": "sklearn.ensemble.RandomForestRegressor", "params": {"n_estimators": 5}}}]
+    file = tmp_path / "pipeline.yaml"
+    serialized = [{"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}, steps[1]]
+    file.write_text(yaml.safe_dump({"pipeline": serialized, "random_state": 7}), encoding="utf-8")
+
+    def score(pipeline, **options):
+        with nirs4all.run(pipeline, data, save_charts=False, verbose=0, **options) as result:
+            return result.cv_best_score
+
+    seeded = score(steps, random_state=7)
+    assert seeded != score(steps)
+    for definition in ({"pipeline": steps, "random_state": 7}, PipelineConfigs(steps, random_state=7), file, str(file)):
+        assert score(definition) == seeded
+        assert score(definition, random_state=0) == score(steps)

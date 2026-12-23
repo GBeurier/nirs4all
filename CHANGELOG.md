@@ -214,7 +214,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What changes.* `np.random.seed(...)` before `nirs4all.run` no longer
     decides the run. In one example, a forest after `np.random.seed(7)` had an
     RMSECV of 1.179. It now has 1.062, whatever the caller did before.
-  - *What to do.* To choose the seed, pass `random_state`.
+  - *What to do.* To choose the seed, pass `random_state`, or write it at the
+    root of the pipeline definition. SDK 1.10.0 ignored the second one.
   - *What stays.* Runs with `random_state` and runs without a random step keep
     their results, except in the cases below. So do native PLS searches, Methods
     multimodal models and `tuning.seed`, which had a fixed seed already.

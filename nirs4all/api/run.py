@@ -362,9 +362,12 @@ def run(
 
         random_state: Random seed of the run. Pass it to choose the seed:
             ``np.random.seed(...)`` called before ``run`` has no effect on the run.
-            Default: None. The run uses seed 0, so it gives the same results each time,
-            and it leaves the global Python, NumPy and PyTorch generators of the caller unchanged.
+            Default: None. The run uses the ``random_state`` of the pipeline definition, or else
+            seed 0, so it gives the same results each time. With seed 0 by default, it leaves the
+            global Python, NumPy and PyTorch generators of the caller unchanged.
             The archive records the seed, and ``retrain`` uses it.
+            Runs in several threads of one process share these generators and are not
+            reproducible: start them in separate processes.
 
         refit: Refit configuration. After cross-validation selects the
             winning pipeline variant(s), retrain on the full training set.
@@ -576,6 +579,8 @@ def run(
     save_charts = _session_run_option(session, "save_charts", save_charts, None)
     plots_visible = _session_run_option(session, "plots_visible", plots_visible, False)
     random_state = _session_run_option(session, "random_state", random_state, None)
+    if random_state is None:
+        random_state = pipeline.random_state if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._extract_random_state(pipeline)
     refit = _session_run_option(session, "refit", refit, True)
     cache = _session_run_option(session, "cache", cache, None)
     report_naming = _session_run_option(session, "report_naming", report_naming, "nirs")

@@ -45,7 +45,8 @@ class PipelineConfigs:
             name: Optional name for the pipeline
             description: Optional description
             max_generation_count: Maximum number of configurations to generate
-            random_state: Optional seed for deterministic generator expansion
+            random_state: Seed of the generator expansion, and of a run that receives no other seed.
+                Without it, the ``random_state`` at the root of the definition applies, then the default seed.
 
         Attributes:
             original_template: The original definition before expansion (deep copy)
@@ -57,7 +58,7 @@ class PipelineConfigs:
 
         ## Parse / Format / Validate the configuration
         self.description = description
-        self.random_state = run_seed(
+        self.random_state = (
             random_state
             if random_state is not None
             else self._extract_random_state(definition)
@@ -85,7 +86,7 @@ class PipelineConfigs:
                 # Use expand_spec_with_choices to track generator choices
                 expanded_with_choices = expand_spec_with_choices(
                     self.steps,
-                    seed=self.random_state,
+                    seed=run_seed(self.random_state),
                 )
                 self.steps = [config for config, choices in expanded_with_choices]
                 self.generator_choices = [choices for config, choices in expanded_with_choices]
@@ -411,8 +412,14 @@ class PipelineConfigs:
         return [deserialize_component(step, strict_imports=True) for step in steps]
 
     @staticmethod
-    def _extract_random_state(definition: dict | list[Any] | str) -> int | None:
-        """Extract optional random_state from dict-style configuration root."""
+    def _extract_random_state(definition: Any) -> int | None:
+        """Extract the optional ``random_state`` at the root of a definition: a mapping, a file or its text."""
+        if isinstance(definition, (str, Path)):
+            try:
+                text = Path(definition).read_text(encoding="utf-8") if str(definition).endswith((".json", ".yaml", ".yml")) else str(definition)
+                definition = json.loads(text) if text.lstrip().startswith("{") else yaml.safe_load(text)
+            except (OSError, ValueError, yaml.YAMLError):
+                return None  # The loader of the steps reports the fault.
         if isinstance(definition, dict):
             value = definition.get("random_state")
             if isinstance(value, bool):
