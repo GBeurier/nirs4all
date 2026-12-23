@@ -163,18 +163,18 @@ def test_remove_bottom_groups_incomparable_metrics(tmp_path):
     np.testing.assert_allclose(sorted(_rows(path, partition="val")["val_score"]), np.repeat([0.9, 10.0], 4))
 
 
-@pytest.mark.parametrize("fraction", [0., 0.01, 1.])
+@pytest.mark.parametrize("fraction", [0., 0.01, 0.5, 1.])
 @pytest.mark.parametrize("dry_run", [True, False])
 def test_remove_bottom_fraction_and_dry_run_counts(tmp_path, fraction, dry_run):
-    """DT1-25: zero and rounding-to-zero cannot delete even one row."""
+    """DT1-25: zero and rounding-to-zero cannot delete even one row. A dry run reports the same counts and keeps every row."""
     path = tmp_path / "workspace"
     _publish(path)
     with WorkspaceStore(path) as store:
         result = Predictions(store=store).remove_bottom(fraction, dry_run=dry_run)
-    expected = 0 if dry_run else int(4 * fraction)
+    expected = {0.: 0, 0.01: 0, 0.5: 2, 1.: 4}[fraction]
     assert result["removed"] == expected
     assert result["remaining"] == 4 - expected
-    assert _rows(path, partition="val").height == 4 - expected
+    assert _rows(path, partition="val").height == (4 if dry_run else 4 - expected)
 
 
 @pytest.mark.parametrize("fraction", [-0.1, 1.1, float("nan"), float("inf")])
