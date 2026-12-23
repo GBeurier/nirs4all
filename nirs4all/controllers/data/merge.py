@@ -14,7 +14,6 @@ Phase 1 Implementation:
 
 Phase 3 Implementation:
 - Feature collection and concatenation
-- Shape mismatch handling
 
 Phase 4 Implementation:
 - Model discovery from prediction store
@@ -35,16 +34,10 @@ Phase 6 Implementation:
 - Different model counts per branch handling
 - Improved error messages with resolution suggestions (MERGE-E010, MERGE-E011)
 
-Phase 8 Implementation:
-- Prediction mode support for merge steps
-- Bundle export support
-- Full train/predict cycle
-
 Phase 9 Implementation:
 - Source merge (merge_sources keyword) for multi-source datasets
 - Source merge strategies: concat, stack, dict
 - Source incompatibility handling: error, flatten, pad, truncate
-- Prediction merge (merge_predictions keyword) for late fusion
 - Error codes: MERGE-E024, MERGE-E030, MERGE-E031
 
 Example:
@@ -68,24 +61,19 @@ Example:
     ...     {"merge_sources": "concat"},  # Combine NIR + markers
     ...     {"model": PLS()}
     ... ]
-    >>>
-    >>> # Late fusion without branches
-    >>> pipeline = [
-    ...     SNV(),
-    ...     {"model": PLS()},
-    ...     {"model": RF()},
-    ...     {"merge_predictions": "all"},  # Combine predictions
-    ...     {"model": Ridge()}
-    ... ]
 
-Keywords: "merge", "merge_sources", "merge_predictions"
+Keywords: "merge", "merge_sources". "merge_predictions" is matched and refused.
+
+DAG-ML runs the merges of a pipeline, including the predictions of separation
+branches and every branch merge at prediction time.
+
 Priority: 5 (same as BranchController)
 """
 
 import copy
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
 
@@ -101,12 +89,8 @@ from nirs4all.operators.data.merge import (
     BranchType,
     DisjointBranchInfo,
     DisjointMergeMetadata,
-    DisjointSelectionCriterion,
     MergeConfig,
-    MergeMode,
     MetaFeaturePlan,
-    SelectionStrategy,
-    ShapeMismatchStrategy,
     SourceIncompatibleStrategy,
     SourceMergeConfig,
     SourceMergeStrategy,
@@ -116,7 +100,6 @@ from nirs4all.pipeline.config.context import ExecutionPhase
 from nirs4all.pipeline.execution.result import StepOutput
 
 if TYPE_CHECKING:
-    from nirs4all.data._features.feature_source import FeatureSource
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
@@ -226,6 +209,7 @@ class DisjointMergeResult:
     branch_info: dict[str, Any]
     column_mapping: dict[int, dict[str, str]]
 
+
 def is_disjoint_branch(branch_context: dict[str, Any]) -> bool:
     """Check if a branch context indicates disjoint sample branching.
 
@@ -249,6 +233,7 @@ def is_disjoint_branch(branch_context: dict[str, Any]) -> bool:
     # Check for partition_info key (from both partitioners)
     partition_info = branch_context.get("partition_info")
     return bool(partition_info and "sample_indices" in partition_info)
+
 
 def detect_disjoint_branches(
     branch_contexts: list[dict[str, Any]]
@@ -891,7 +876,7 @@ class MergeController(OperatorController):
     Supported Keywords:
         - "merge": Branch merging (features/predictions/both)
         - "merge_sources": Source merging (multi-source datasets) [Phase 9]
-        - "merge_predictions": Prediction-only late fusion [Phase 9]
+        - "merge_predictions": refused
 
     OOF Safety:
         When predictions are merged, OOF reconstruction is MANDATORY by default.
@@ -952,8 +937,8 @@ class MergeController(OperatorController):
 
         Dispatches to appropriate handler based on the step keyword:
         - "merge": Branch merging (features/predictions/both)
-        - "merge_sources": Source merging (Phase 9, not yet implemented)
-        - "merge_predictions": Prediction-only late fusion (Phase 9, not yet implemented)
+        - "merge_sources": Source merging
+        - "merge_predictions": refused
 
         Phase 2 implementation provides:
         - Configuration parsing
@@ -982,7 +967,7 @@ class MergeController(OperatorController):
 
         Raises:
             ValueError: If not in branch mode or configuration is invalid.
-            NotImplementedError: If merge_sources or merge_predictions called (Phase 9).
+            NotImplementedError: For merge_predictions or the predictions of separated rows.
         """
         # Determine which keyword was used
         keyword = step_info.keyword
@@ -999,10 +984,7 @@ class MergeController(OperatorController):
                 source, mode, loaded_binaries, prediction_store
             )
         elif keyword == "merge_predictions":
-            return self._execute_prediction_merge(
-                step_info, dataset, context, runtime_context,
-                source, mode, loaded_binaries, prediction_store
-            )
+            raise NotImplementedError("merge_predictions has no controller implementation. Use a merge step with 'predictions' after a branch step.")
         else:
             raise ValueError(
                 f"Unknown merge keyword: '{keyword}'. "
@@ -1154,22 +1136,6 @@ class MergeController(OperatorController):
         branch_contexts = context.custom.get("branch_contexts", [])
         in_branch_mode = context.custom.get("in_branch_mode", False)
 
-        # Phase 8: Handle prediction mode without branch_contexts
-        # In predict mode, branches are processed but contexts may not be available
-        # because the executor has already iterated through branches. We handle this
-        # by checking if we're in predict mode and if branch_contexts are empty.
-        if mode in ("predict", "explain") and not branch_contexts and not in_branch_mode:
-            return self._execute_branch_merge_predict_mode(
-                step_info=step_info,
-                dataset=dataset,
-                context=context,
-                runtime_context=runtime_context,
-                source=source,
-                config=config,
-                loaded_binaries=loaded_binaries,
-                prediction_store=prediction_store,
-            )
-
         if not branch_contexts and not in_branch_mode:
             raise ValueError(
                 "merge requires active branch contexts. "
@@ -1191,46 +1157,17 @@ class MergeController(OperatorController):
             branch_contexts=branch_contexts,
         )
 
-        # Phase 2: Detect disjoint sample branches
-        # Disjoint branches (from metadata_partitioner or sample_partitioner) require
-        # special merge logic: row concatenation instead of horizontal concatenation
+        # Separated rows are joined in sample order instead of side by side.
         disjoint_analysis = detect_disjoint_branches(branch_contexts)
-
         if disjoint_analysis.is_disjoint:
-            logger.info(
-                f"  Disjoint sample branching detected: {disjoint_analysis.branch_type.value if disjoint_analysis.branch_type else 'unknown'}, "
-                f"{disjoint_analysis.total_samples} total samples across {n_branches} branches"
-            )
-
-            # Phase 4: In prediction mode, handle disjoint merge specially
-            # Samples were already routed to branches, we just need to
-            # collect results back in sample order
-            if mode in ("predict", "explain"):
-                return self._execute_disjoint_branch_merge_predict_mode(
-                    step_info=step_info,
-                    dataset=dataset,
-                    context=context,
-                    runtime_context=runtime_context,
-                    source=source,
-                    config=config,
-                    branch_contexts=branch_contexts,
-                    disjoint_analysis=disjoint_analysis,
-                    loaded_binaries=loaded_binaries,
-                    prediction_store=prediction_store,
-                )
-
+            if config.collect_predictions or mode in ("predict", "explain"):
+                raise NotImplementedError("MergeController joins only the training features of separation branches. DAG-ML joins their predictions.")
             return self._execute_disjoint_branch_merge(
-                step_info=step_info,
                 dataset=dataset,
                 context=context,
-                runtime_context=runtime_context,
-                source=source,
-                mode=mode,
                 config=config,
                 branch_contexts=branch_contexts,
                 disjoint_analysis=disjoint_analysis,
-                loaded_binaries=loaded_binaries,
-                prediction_store=prediction_store,
             )
 
         # Validate branch indices
@@ -1739,22 +1676,16 @@ class MergeController(OperatorController):
         return result_context, StepOutput(metadata=metadata)
 
     # =========================================================================
-    # Phase 2: Disjoint Sample Branch Merging
+    # Disjoint Sample Branch Merging
     # =========================================================================
 
     def _execute_disjoint_branch_merge(
         self,
-        step_info: "ParsedStep",
         dataset: "SpectroDataset",
         context: "ExecutionContext",
-        runtime_context: "RuntimeContext",
-        source: int,
-        mode: str,
         config: MergeConfig,
         branch_contexts: list[dict[str, Any]],
         disjoint_analysis: DisjointBranchAnalysis,
-        loaded_binaries: list[tuple[str, Any]] | None = None,
-        prediction_store: Any | None = None
     ) -> tuple["ExecutionContext", StepOutput]:
         """Execute merge for disjoint sample branches.
 
@@ -1764,29 +1695,18 @@ class MergeController(OperatorController):
         Feature merge: Validate equal feature dimensions, then concatenate rows
             by sample_id to reconstruct full dataset.
 
-        Prediction merge: Select top-N models per branch (where N is the minimum
-            model count or explicitly specified), then reconstruct OOF predictions
-            by sample_id.
-
         Args:
-            step_info: Parsed step containing merge configuration
             dataset: Dataset to operate on
             context: Pipeline execution context
-            runtime_context: Runtime infrastructure context
-            source: Data source index
-            mode: Execution mode ("train" or "predict")
-            config: Parsed merge configuration with n_columns and select_by
+            config: Parsed merge configuration
             branch_contexts: List of branch context dictionaries
             disjoint_analysis: Analysis result from detect_disjoint_branches()
-            loaded_binaries: Pre-loaded binary objects for prediction mode
-            prediction_store: External prediction store
 
         Returns:
             Tuple of (updated_context, StepOutput)
 
         Raises:
-            ValueError: If feature dimensions differ across branches (for features merge)
-            ValueError: If n_columns exceeds minimum model count across branches
+            ValueError: If feature dimensions differ across branches
         """
         n_branches = len(branch_contexts)
         n_total_samples = dataset.num_samples
@@ -1806,9 +1726,6 @@ class MergeController(OperatorController):
         }
 
         merged_features = None
-        merged_predictions = None
-
-        # ===== FEATURE MERGE =====
         if config.collect_features:
             merged_features, feature_info = self._collect_disjoint_features(
                 dataset=dataset,
@@ -1818,25 +1735,10 @@ class MergeController(OperatorController):
             )
             merge_info.update(feature_info)
 
-        # ===== PREDICTION MERGE =====
-        if config.collect_predictions:
-            merged_predictions, pred_info = self._collect_disjoint_predictions(
-                dataset=dataset,
-                context=context,
-                branch_contexts=branch_contexts,
-                disjoint_analysis=disjoint_analysis,
-                config=config,
-                prediction_store=prediction_store,
-                mode=mode,
-            )
-            merge_info.update(pred_info)
-
         # Combine merged parts
         merged_parts = []
         if merged_features is not None:
             merged_parts.append(merged_features)
-        if merged_predictions is not None:
-            merged_parts.append(merged_predictions)
 
         # Include original features if requested
         if config.include_original:
@@ -1849,7 +1751,7 @@ class MergeController(OperatorController):
         if not merged_parts:
             raise ValueError(
                 "Disjoint branch merge resulted in empty output. "
-                "Check that branches have features or predictions. "
+                "Check that branches have features. "
                 "[Error: MERGE-E040]"
             )
 
@@ -1934,265 +1836,6 @@ class MergeController(OperatorController):
                 source._header_mgr.set_headers(headers, unit=header_unit)
         else:
             dataset._features.sources = copy.deepcopy(snapshot)
-
-    def _execute_disjoint_branch_merge_predict_mode(
-        self,
-        step_info: "ParsedStep",
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        runtime_context: "RuntimeContext",
-        source: int,
-        config: MergeConfig,
-        branch_contexts: list[dict[str, Any]],
-        disjoint_analysis: DisjointBranchAnalysis,
-        loaded_binaries: list[tuple[str, Any]] | None = None,
-        prediction_store: Any | None = None
-    ) -> tuple["ExecutionContext", StepOutput]:
-        """Execute disjoint merge in prediction mode.
-
-        In prediction mode, samples have already been routed to their
-        respective branches and processed. This method reconstructs
-        the merged output by collecting features/predictions from each
-        branch in sample order.
-
-        For feature merge:
-            - Each branch has processed its subset of samples
-            - Collect features and reconstruct in original sample order
-
-        For prediction merge:
-            - Models have already generated predictions for their samples
-            - Collect predictions and reconstruct in original sample order
-
-        Args:
-            step_info: Parsed step info
-            dataset: Dataset with branch-processed samples
-            context: Execution context
-            runtime_context: Runtime context
-            source: Source index
-            config: Merge configuration
-            branch_contexts: List of branch context dicts
-            disjoint_analysis: Disjoint branch analysis
-            loaded_binaries: Not used (merge has no artifacts)
-            prediction_store: Prediction storage
-
-        Returns:
-            Tuple of (updated_context, StepOutput)
-        """
-        n_branches = len(branch_contexts)
-        n_total_samples = dataset.num_samples
-
-        logger.info(
-            f"Disjoint branch merge (predict mode): {n_branches} branches, "
-            f"{n_total_samples} samples"
-        )
-
-        merge_info: dict[str, Any] = {
-            "disjoint_merge": True,
-            "prediction_mode": True,
-            "branch_type": disjoint_analysis.branch_type.value if disjoint_analysis.branch_type is not None else None,
-            "n_branches": n_branches,
-            "n_total_samples": n_total_samples,
-        }
-
-        # For feature merge, reconstruct features from branch snapshots
-        if config.collect_features:
-            try:
-                merged_features, feature_info = self._collect_disjoint_features(
-                    dataset=dataset,
-                    branch_contexts=branch_contexts,
-                    disjoint_analysis=disjoint_analysis,
-                    config=config,
-                )
-                merge_info.update(feature_info)
-
-                # Store merged features
-                processing_name = self._build_merged_processing_name(
-                    branch_contexts, list(range(len(branch_contexts)))
-                )
-
-                dataset.add_merged_features(
-                    features=merged_features,
-                    processing_name=processing_name,
-                    source=0
-                )
-
-                logger.info(f"  Merged features (predict): shape={merged_features.shape}")
-
-            except Exception as e:
-                logger.warning(f"Could not merge disjoint features in predict mode: {e}")
-
-        # For prediction merge, collect predictions from prediction store
-        if config.collect_predictions and prediction_store is not None:
-            try:
-                # Get predictions from test partition (predict mode)
-                predictions_array = self._collect_disjoint_predictions_predict_mode(
-                    dataset=dataset,
-                    context=context,
-                    branch_contexts=branch_contexts,
-                    disjoint_analysis=disjoint_analysis,
-                    config=config,
-                    prediction_store=prediction_store,
-                )
-
-                if predictions_array is not None:
-                    merge_info["prediction_shape"] = predictions_array.shape
-
-                    # Add predictions to merged features if also collecting features
-                    if config.collect_features:
-                        merged_features = np.concatenate([merged_features, predictions_array], axis=1)
-                        dataset.add_merged_features(
-                            features=merged_features,
-                            processing_name=processing_name,
-                            source=0
-                        )
-                    else:
-                        dataset.add_merged_features(
-                            features=predictions_array,
-                            processing_name="merged_predictions",
-                            source=0
-                        )
-
-                    logger.info(f"  Merged predictions (predict): shape={predictions_array.shape}")
-
-            except Exception as e:
-                logger.warning(f"Could not collect predictions in predict mode: {e}")
-
-        if config.collect_features or config.collect_predictions:
-            self._attach_relation_meta_feature_plan(dataset, config.meta_feature_plan)
-
-        # Exit branch mode
-        result_context = context.copy()
-        result_context.custom["branch_contexts"] = []
-        result_context.custom["in_branch_mode"] = False
-        result_context.custom["sample_partitioner_active"] = False
-
-        # Update context processing
-        n_sources = dataset.features_sources()
-        new_processing = []
-        for sd_idx in range(n_sources):
-            src_processings = list(dataset.features_processings(sd_idx))
-            new_processing.append(src_processings)
-        result_context = result_context.with_processing(new_processing)
-
-        # Build metadata
-        metadata = {
-            "merge_mode": config.get_merge_mode().value,
-            "disjoint_merge": True,
-            "prediction_mode": True,
-            "branch_type": disjoint_analysis.branch_type.value if disjoint_analysis.branch_type is not None else None,
-            "partition_column": disjoint_analysis.partition_column,
-            "merge_config": config.to_dict(),
-            **merge_info,
-        }
-
-        logger.success(
-            f"Disjoint branch merge (predict mode) completed: {n_branches} branches"
-        )
-
-        return result_context, StepOutput(metadata=metadata)
-
-    def _collect_disjoint_predictions_predict_mode(
-        self,
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        branch_contexts: list[dict[str, Any]],
-        disjoint_analysis: DisjointBranchAnalysis,
-        config: MergeConfig,
-        prediction_store: Any,
-    ) -> np.ndarray | None:
-        """Collect predictions from disjoint branches in predict mode.
-
-        In predict mode, models have already generated predictions for
-        their respective sample subsets. This method collects those
-        predictions and reconstructs them in original sample order.
-
-        Args:
-            dataset: Dataset for sample info
-            context: Execution context
-            branch_contexts: List of branch contexts
-            disjoint_analysis: Disjoint branch analysis
-            config: Merge configuration
-            prediction_store: Prediction storage
-
-        Returns:
-            Merged predictions array or None
-        """
-        n_total_samples = disjoint_analysis.total_samples
-        branch_sample_indices = disjoint_analysis.branch_sample_indices
-
-        # Query prediction store for test partition predictions
-        filter_kwargs = {
-            'partition': 'test',
-            'load_arrays': True,
-        }
-
-        predictions = prediction_store.filter_predictions(**filter_kwargs)
-
-        if not predictions:
-            logger.debug("No test predictions found in prediction store")
-            return None
-
-        # Group predictions by branch
-        branch_predictions: dict[int, list[dict[str, Any]]] = {}
-        for pred in predictions:
-            branch_id = pred.get('branch_id', 0)
-            if branch_id not in branch_predictions:
-                branch_predictions[branch_id] = []
-            branch_predictions[branch_id].append(pred)
-
-        # Determine output shape
-        # Find number of models/columns from first branch with predictions
-        n_columns = 1
-        for preds in branch_predictions.values():
-            model_names = {p.get('model_name') for p in preds if p.get('model_name')}
-            if model_names:
-                n_columns = len(model_names)
-                break
-
-        # Initialize output array
-        merged = np.full((n_total_samples, n_columns), np.nan)
-
-        # Collect predictions from each branch
-        for branch_id, sample_indices in branch_sample_indices.items():
-            if branch_id not in branch_predictions:
-                logger.debug(f"Branch {branch_id} has no predictions")
-                continue
-
-            preds = branch_predictions[branch_id]
-
-            # Group by model
-            model_preds: dict[str, np.ndarray] = {}
-            for pred in preds:
-                model_name = pred.get('model_name', 'model')
-                y_pred = pred.get('y_pred')
-                if y_pred is not None:
-                    y_pred = np.asarray(y_pred).flatten()
-                    if model_name not in model_preds:
-                        model_preds[model_name] = y_pred
-                    else:
-                        # Average if multiple predictions for same model
-                        model_preds[model_name] = np.mean(
-                            [model_preds[model_name], y_pred], axis=0
-                        )
-
-            # Map predictions to output columns
-            for col_idx, (_model_name, y_pred) in enumerate(model_preds.items()):
-                if col_idx >= n_columns:
-                    break
-
-                # Map predictions to sample indices
-                for local_idx, global_idx in enumerate(sample_indices):
-                    if global_idx < n_total_samples and local_idx < len(y_pred):
-                        merged[global_idx, col_idx] = y_pred[local_idx]
-
-        # Check for unfilled samples
-        nan_count = np.sum(np.isnan(merged))
-        if nan_count > 0:
-            logger.warning(
-                f"Disjoint prediction merge (predict): {nan_count} values are NaN"
-            )
-
-        return merged
 
     def _collect_disjoint_features(
         self,
@@ -2367,575 +2010,6 @@ class MergeController(OperatorController):
         }
 
         return merged, info
-
-    def _collect_disjoint_predictions(
-        self,
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        branch_contexts: list[dict[str, Any]],
-        disjoint_analysis: DisjointBranchAnalysis,
-        config: MergeConfig,
-        prediction_store: Any | None,
-        mode: str,
-    ) -> tuple[np.ndarray, dict[str, Any]]:
-        """Collect predictions from disjoint sample branches.
-
-        For disjoint branches, predictions are collected per-branch and then
-        reconstructed by sample_id. When branches have different model counts,
-        we select top-N models from each branch based on the selection criterion.
-
-        Algorithm:
-        1. Determine N (output column count) from n_columns or min(model_counts)
-        2. Select top-N models per branch based on select_by criterion
-        3. Reconstruct OOF predictions by sample_id
-
-        Args:
-            dataset: Dataset for sample information
-            context: Execution context
-            branch_contexts: List of branch context dictionaries
-            disjoint_analysis: Analysis of disjoint branches
-            config: Merge configuration with n_columns and select_by
-            prediction_store: Prediction storage
-            mode: Execution mode
-
-        Returns:
-            Tuple of (merged_predictions, info_dict) where merged_predictions
-            has shape (n_total_samples, N).
-
-        Raises:
-            ValueError: If n_columns exceeds minimum model count
-            ValueError: If no predictions found in any branch
-        """
-        if prediction_store is None:
-            raise ValueError(
-                "prediction_store is required for disjoint prediction merge. "
-                "[Error: MERGE-E043]"
-            )
-
-        n_total_samples = dataset.num_samples
-        select_by = config.select_by
-        branch_sample_indices = disjoint_analysis.branch_sample_indices
-
-        # Step 1: Discover models in each branch and their scores
-        branch_models = self._discover_disjoint_branch_models(
-            branch_contexts=branch_contexts,
-            context=context,
-            config=config,
-            select_by=select_by,
-            prediction_store=prediction_store,
-        )
-
-        # Step 2: Determine N (output column count)
-        n_columns, model_counts, min_model_count, max_model_count = (
-            self._determine_disjoint_n_columns(
-                branch_models=branch_models,
-                config=config,
-                select_by=select_by,
-            )
-        )
-
-        # Step 3: Select top-N models per branch
-        selected_per_branch, dropped_per_branch, column_mapping = (
-            self._select_disjoint_top_models(
-                branch_models=branch_models,
-                n_columns=n_columns,
-                select_by=select_by,
-            )
-        )
-
-        # Step 4: Collect OOF predictions for selected models
-        merged = self._collect_disjoint_oof_predictions(
-            dataset=dataset,
-            context=context,
-            prediction_store=prediction_store,
-            mode=mode,
-            selected_per_branch=selected_per_branch,
-            branch_sample_indices=branch_sample_indices,
-            n_total_samples=n_total_samples,
-            n_columns=n_columns,
-        )
-
-        # Build comprehensive metadata + info dict
-        info = self._build_disjoint_prediction_info(
-            merged=merged,
-            selected_per_branch=selected_per_branch,
-            dropped_per_branch=dropped_per_branch,
-            branch_sample_indices=branch_sample_indices,
-            column_mapping=column_mapping,
-            model_counts=model_counts,
-            n_columns=n_columns,
-            min_model_count=min_model_count,
-            max_model_count=max_model_count,
-            select_by=select_by,
-        )
-
-        logger.info(
-            f"  Collected predictions: {len(selected_per_branch)} branches → "
-            f"shape={merged.shape}"
-        )
-
-        return merged, info
-
-    def _discover_disjoint_branch_models(
-        self,
-        branch_contexts: list[dict[str, Any]],
-        context: "ExecutionContext",
-        config: MergeConfig,
-        select_by: str,
-        prediction_store: Any,
-    ) -> dict[int, list[dict[str, Any]]]:
-        """Discover models and their ranking scores per disjoint branch (Step 1).
-
-        Shared state in: ``branch_contexts``, ``context``, ``config``,
-        ``select_by``, ``prediction_store``.
-        Shared state out: ``branch_models`` (branch_id -> list of model_info
-        dicts). Raises ValueError [MERGE-E043] when no branch yielded any model.
-        """
-        branch_models: dict[int, list[dict[str, Any]]] = {}
-
-        for bc in branch_contexts:
-            branch_id = bc["branch_id"]
-            branch_name = bc.get("name", f"branch_{branch_id}")
-
-            # Discover models in this branch
-            model_names = self._discover_branch_models(
-                prediction_store=prediction_store,
-                branch_id=branch_id,
-                context=context,
-                model_filter=config.model_filter,
-            )
-
-            if not model_names:
-                logger.warning(f"Branch '{branch_name}' has no models, skipping")
-                continue
-
-            # Get model scores for ranking
-            model_infos = []
-            for model_name in model_names:
-                score = self._get_model_score(
-                    prediction_store=prediction_store,
-                    model_name=model_name,
-                    branch_id=branch_id,
-                    metric=select_by,
-                    context=context,
-                )
-                model_infos.append({
-                    "name": model_name,
-                    "score": score,
-                    "branch_id": branch_id,
-                    "branch_name": branch_name,
-                })
-
-            branch_models[branch_id] = model_infos
-            logger.debug(
-                f"  Branch '{branch_name}': {len(model_infos)} models"
-            )
-
-        if not branch_models:
-            raise ValueError(
-                "No model predictions found in any disjoint branch. "
-                "[Error: MERGE-E043]"
-            )
-
-        return branch_models
-
-    def _determine_disjoint_n_columns(
-        self,
-        branch_models: dict[int, list[dict[str, Any]]],
-        config: MergeConfig,
-        select_by: str,
-    ) -> tuple[int, dict[int, int], int, int]:
-        """Determine output column count N for disjoint merge (Step 2).
-
-        Shared state in: ``branch_models``, ``config``, ``select_by``.
-        Shared state out: ``(n_columns, model_counts, min_model_count,
-        max_model_count)``. Raises ValueError [MERGE-E044] when a configured
-        ``n_columns`` exceeds the minimum per-branch model count.
-        """
-        model_counts = {bid: len(models) for bid, models in branch_models.items()}
-        min_model_count = min(model_counts.values())
-        max_model_count = max(model_counts.values())
-
-        if config.n_columns is not None:
-            n_columns = config.n_columns
-            if n_columns > min_model_count:
-                raise ValueError(
-                    f"n_columns={n_columns} exceeds minimum model count "
-                    f"({min_model_count}) across branches. "
-                    f"Model counts: {model_counts}. "
-                    f"[Error: MERGE-E044]"
-                )
-        else:
-            n_columns = min_model_count
-
-        logger.info(
-            f"  Disjoint prediction merge: N={n_columns} columns "
-            f"(model counts: {model_counts}, select_by='{select_by}')"
-        )
-
-        return n_columns, model_counts, min_model_count, max_model_count
-
-    def _select_disjoint_top_models(
-        self,
-        branch_models: dict[int, list[dict[str, Any]]],
-        n_columns: int,
-        select_by: str,
-    ) -> tuple[
-        dict[int, list[dict[str, Any]]],
-        dict[int, list[dict[str, Any]]],
-        dict[int, dict[str, str]],
-    ]:
-        """Select top-N models per branch and build column mapping (Step 3).
-
-        Shared state in: ``branch_models``, ``n_columns``, ``select_by``.
-        Shared state out: ``(selected_per_branch, dropped_per_branch,
-        column_mapping)``.
-        """
-        selected_per_branch: dict[int, list[dict[str, Any]]] = {}
-        dropped_per_branch: dict[int, list[dict[str, Any]]] = {}
-        column_mapping: dict[int, dict[str, str]] = {i: {} for i in range(n_columns)}
-
-        for branch_id, model_infos in branch_models.items():
-            branch_name = model_infos[0]["branch_name"] if model_infos else f"branch_{branch_id}"
-
-            if len(model_infos) == n_columns:
-                # No selection needed
-                selected = model_infos
-                dropped = []
-            else:
-                # Rank by score and select top-N
-                if select_by == "order":
-                    # First N in definition order
-                    selected = model_infos[:n_columns]
-                    dropped = model_infos[n_columns:]
-                elif select_by in ("r2",):
-                    # Higher is better
-                    sorted_models = sorted(
-                        model_infos,
-                        key=lambda m: m["score"] if m["score"] is not None else float('-inf'),
-                        reverse=True
-                    )
-                    selected = sorted_models[:n_columns]
-                    dropped = sorted_models[n_columns:]
-                else:
-                    # Lower is better (mse, rmse, mae)
-                    sorted_models = sorted(
-                        model_infos,
-                        key=lambda m: m["score"] if m["score"] is not None else float('inf'),
-                    )
-                    selected = sorted_models[:n_columns]
-                    dropped = sorted_models[n_columns:]
-
-            selected_per_branch[branch_id] = selected
-            dropped_per_branch[branch_id] = dropped
-
-            # Build column mapping
-            for col_idx, model_info in enumerate(selected):
-                column_mapping[col_idx][branch_name] = model_info["name"]
-
-        return selected_per_branch, dropped_per_branch, column_mapping
-
-    def _collect_disjoint_oof_predictions(
-        self,
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        prediction_store: Any,
-        mode: str,
-        selected_per_branch: dict[int, list[dict[str, Any]]],
-        branch_sample_indices: dict[int, list[int]],
-        n_total_samples: int,
-        n_columns: int,
-    ) -> np.ndarray:
-        """Collect OOF predictions for the selected models into a matrix (Step 4).
-
-        Shared state in: ``selected_per_branch``, ``branch_sample_indices``,
-        ``n_total_samples``, ``n_columns`` plus ``dataset``/``context``/
-        ``prediction_store``/``mode`` for OOF retrieval.
-        Shared state out: ``merged`` array of shape (n_total_samples, n_columns).
-        Emits the incomplete-coverage NaN warning.
-        """
-        merged = np.full((n_total_samples, n_columns), np.nan)
-
-        for branch_id, selected_models in selected_per_branch.items():
-            sample_indices = branch_sample_indices.get(branch_id, [])
-
-            for col_idx, model_info in enumerate(selected_models):
-                model_name = model_info["name"]
-
-                # Get OOF predictions for this model
-                oof_predictions = self._get_branch_oof_predictions(
-                    dataset=dataset,
-                    context=context,
-                    prediction_store=prediction_store,
-                    model_name=model_name,
-                    branch_id=branch_id,
-                    sample_indices=sample_indices,
-                    mode=mode,
-                )
-
-                if oof_predictions is not None:
-                    for local_idx, global_idx in enumerate(sample_indices):
-                        if global_idx < n_total_samples and local_idx < len(oof_predictions):
-                            merged[global_idx, col_idx] = oof_predictions[local_idx]
-
-        # Check for unfilled predictions
-        nan_count = np.sum(np.isnan(merged))
-        if nan_count > 0:
-            logger.warning(
-                f"Disjoint prediction merge: {nan_count} values are NaN "
-                f"({100 * nan_count / merged.size:.1f}% of total). "
-                f"This may indicate incomplete OOF coverage."
-            )
-
-        return merged
-
-    def _build_disjoint_prediction_info(
-        self,
-        merged: np.ndarray,
-        selected_per_branch: dict[int, list[dict[str, Any]]],
-        dropped_per_branch: dict[int, list[dict[str, Any]]],
-        branch_sample_indices: dict[int, list[int]],
-        column_mapping: dict[int, dict[str, str]],
-        model_counts: dict[int, int],
-        n_columns: int,
-        min_model_count: int,
-        max_model_count: int,
-        select_by: str,
-    ) -> dict[str, Any]:
-        """Build the DisjointMergeMetadata and the returned info dict.
-
-        Shared state in: all of the per-branch selection results plus ``merged``
-        (for shape), ``model_counts``, ``n_columns``, ``min_model_count``,
-        ``max_model_count`` and ``select_by``.
-        Shared state out: ``info`` dict. Emits the metadata summary log and, when
-        heterogeneous or model counts differ, the metadata warnings.
-        """
-        # Phase 3: Build comprehensive metadata using DisjointMergeMetadata
-        # Build per-branch info
-        branches_info: dict[str, DisjointBranchInfo] = {}
-        for branch_id, selected_models in selected_per_branch.items():
-            # Get branch name
-            branch_name = selected_models[0]["branch_name"] if selected_models else f"branch_{branch_id}"
-
-            # Get sample indices for this branch
-            sample_indices = branch_sample_indices.get(branch_id, [])
-
-            # Build selected model details with column mapping
-            selected_model_details = []
-            for col_idx, model_info in enumerate(selected_models):
-                selected_model_details.append({
-                    "name": model_info["name"],
-                    "score": model_info["score"],
-                    "column": col_idx,
-                })
-
-            # Build dropped model details
-            dropped_model_details = []
-            for model_info in dropped_per_branch.get(branch_id, []):
-                dropped_model_details.append({
-                    "name": model_info["name"],
-                    "score": model_info["score"],
-                })
-
-            branches_info[branch_name] = DisjointBranchInfo(
-                n_samples=len(sample_indices),
-                sample_ids=sample_indices,
-                n_models_original=model_counts.get(branch_id, 0),
-                n_models_selected=len(selected_models),
-                selected_models=selected_model_details,
-                dropped_models=dropped_model_details,
-            )
-
-        # Check if column mapping is heterogeneous (different models in same column for different branches)
-        is_heterogeneous = False
-        for _col_idx, mapping in column_mapping.items():
-            if len(set(mapping.values())) > 1:
-                is_heterogeneous = True
-                break
-
-        # Build the full metadata object
-        disjoint_metadata = DisjointMergeMetadata(
-            merge_type="disjoint_samples",
-            n_columns=n_columns,
-            select_by=select_by,
-            branches=branches_info,
-            column_mapping=column_mapping,
-            is_heterogeneous=is_heterogeneous,
-        )
-
-        # Phase 3: Use structured logging from metadata
-        disjoint_metadata.log_summary(logger.info)
-        if is_heterogeneous or max_model_count > min_model_count:
-            disjoint_metadata.log_warnings(logger.warning)
-
-        # Build info dict with both legacy fields and new metadata
-        info = {
-            "prediction_n_columns": n_columns,
-            "prediction_select_by": select_by,
-            "prediction_model_counts": model_counts,
-            "prediction_branches_used": list(selected_per_branch.keys()),
-            "prediction_column_mapping": column_mapping,
-            "prediction_merged_shape": merged.shape,
-            "selected_models": {
-                bid: [m["name"] for m in models]
-                for bid, models in selected_per_branch.items()
-            },
-            "dropped_models": {
-                bid: [m["name"] for m in models]
-                for bid, models in dropped_per_branch.items()
-                if models
-            },
-            # Phase 3: Add structured metadata
-            "disjoint_metadata": disjoint_metadata.to_dict(),
-        }
-
-        return info
-
-    def _get_model_score(
-        self,
-        prediction_store: Any,
-        model_name: str,
-        branch_id: int,
-        metric: str,
-        context: "ExecutionContext",
-    ) -> float | None:
-        """Get validation score for a model.
-
-        Args:
-            prediction_store: Prediction storage
-            model_name: Name of the model
-            branch_id: Branch ID
-            metric: Metric name (mse, rmse, mae, r2)
-            context: Execution context
-
-        Returns:
-            Score value, or None if not available
-        """
-        try:
-            current_step = getattr(context.state, 'step_number', float('inf'))
-
-            filter_kwargs = {
-                'model_name': model_name,
-                'branch_id': branch_id,
-                'partition': 'val',
-                'load_arrays': False,
-            }
-
-            predictions = prediction_store.filter_predictions(**filter_kwargs)
-            predictions = [
-                p for p in predictions
-                if p.get('step_idx', 0) < current_step
-            ]
-
-            if not predictions:
-                return None
-
-            # Aggregate scores across folds
-            scores = []
-            for pred in predictions:
-                metrics = pred.get('metrics', {})
-                if metric in metrics:
-                    scores.append(metrics[metric])
-                # Try uppercase/lowercase variants
-                elif metric.upper() in metrics:
-                    scores.append(metrics[metric.upper()])
-                elif metric.lower() in metrics:
-                    scores.append(metrics[metric.lower()])
-
-            if scores:
-                return float(np.mean(scores))
-
-            return None
-
-        except Exception as e:
-            logger.debug(f"Failed to get score for {model_name}: {e}")
-            return None
-
-    def _get_branch_oof_predictions(
-        self,
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        prediction_store: Any,
-        model_name: str,
-        branch_id: int,
-        sample_indices: list[int],
-        mode: str,
-    ) -> np.ndarray | None:
-        """Get OOF predictions for a model in a disjoint branch.
-
-        For disjoint branches, we need predictions only for the samples
-        in this branch's partition.
-
-        Args:
-            dataset: Dataset for sample info
-            context: Execution context
-            prediction_store: Prediction storage
-            model_name: Model name
-            branch_id: Branch ID
-            sample_indices: Sample indices for this branch
-            mode: Execution mode
-
-        Returns:
-            1D array of predictions for the branch's samples, or None
-        """
-        try:
-            current_step = getattr(context.state, 'step_number', float('inf'))
-            n_branch_samples = len(sample_indices)
-
-            # Get validation predictions (OOF)
-            filter_kwargs = {
-                'model_name': model_name,
-                'branch_id': branch_id,
-                'partition': 'val',
-                'load_arrays': True,
-            }
-
-            predictions = prediction_store.filter_predictions(**filter_kwargs)
-            filter_kwargs['partition'] = 'test'
-            test_predictions = prediction_store.filter_predictions(**filter_kwargs)
-            predictions.extend(p for p in test_predictions if p.get('fold_id') not in ('avg', 'w_avg', 'final'))
-            predictions = [
-                p for p in predictions
-                if p.get('step_idx', 0) < current_step
-            ]
-
-            if not predictions:
-                logger.debug(f"No OOF predictions for {model_name} in branch {branch_id}")
-                return None
-
-            # Build sample_id to prediction mapping
-            sample_to_pred: dict[int, list[float]] = {}
-
-            for pred in predictions:
-                y_pred = pred.get('y_pred')
-                pred_sample_indices = pred.get('sample_indices')
-
-                if y_pred is None:
-                    continue
-
-                y_pred = np.asarray(y_pred).flatten()
-
-                if pred_sample_indices is not None:
-                    if hasattr(pred_sample_indices, 'tolist'):
-                        pred_sample_indices = pred_sample_indices.tolist()
-                    for i, sid in enumerate(pred_sample_indices):
-                        if i < len(y_pred):
-                            if sid not in sample_to_pred:
-                                sample_to_pred[sid] = []
-                            sample_to_pred[sid].append(y_pred[i])
-
-            # Build output array aligned with branch sample indices
-            result = np.full(n_branch_samples, np.nan)
-            for local_idx, global_idx in enumerate(sample_indices):
-                if global_idx in sample_to_pred:
-                    # Average if multiple predictions (across folds)
-                    result[local_idx] = np.mean(sample_to_pred[global_idx])
-
-            return result
-
-        except Exception as e:
-            logger.warning(f"Failed to get OOF predictions for {model_name}: {e}")
-            return None
 
     def _validate_merged_trainability(
         self,
@@ -3549,85 +2623,6 @@ class MergeController(OperatorController):
                 if bc.get("name") == branch_ref:
                     return bc
         return None
-
-    def _handle_shape_mismatch(
-        self,
-        features_list: list[np.ndarray],
-        strategy: str,
-        branches_used: list[int]
-    ) -> list[np.ndarray]:
-        """Handle feature dimension mismatches across branches.
-
-        Args:
-            features_list: List of 2D feature arrays.
-            strategy: How to handle mismatches:
-                - "error": Raise ValueError
-                - "pad": Pad shorter with zeros
-                - "truncate": Truncate longer to shortest
-            branches_used: List of branch indices (for error messages).
-
-        Returns:
-            List of 2D feature arrays with consistent feature dimensions.
-
-        Raises:
-            ValueError: If strategy is "error" and dimensions differ.
-        """
-        if len(features_list) <= 1:
-            return features_list
-
-        feature_dims = [f.shape[1] for f in features_list]
-
-        # Check if all dimensions are the same
-        if len(set(feature_dims)) == 1:
-            return features_list
-
-        # Dimensions differ - apply strategy
-        if strategy == "error":
-            raise ValueError(
-                f"Feature dimension mismatch across branches. "
-                f"Branches {branches_used} have dimensions {feature_dims}. "
-                f"Set on_shape_mismatch='allow' to concatenate anyway, "
-                f"'pad' to zero-pad, or 'truncate' to truncate. "
-                f"[Error: MERGE-E002]"
-            )
-
-        elif strategy == "pad":
-            max_features = max(feature_dims)
-            padded_list = []
-            for i, features in enumerate(features_list):
-                if features.shape[1] < max_features:
-                    pad_width = max_features - features.shape[1]
-                    padded = np.pad(
-                        features,
-                        ((0, 0), (0, pad_width)),
-                        mode='constant',
-                        constant_values=0
-                    )
-                    logger.info(
-                        f"  Padded branch {branches_used[i]} from "
-                        f"{features.shape[1]} to {max_features} features"
-                    )
-                    padded_list.append(padded)
-                else:
-                    padded_list.append(features)
-            return padded_list
-
-        elif strategy == "truncate":
-            min_features = min(feature_dims)
-            truncated_list = []
-            for i, features in enumerate(features_list):
-                if features.shape[1] > min_features:
-                    logger.warning(
-                        f"  Truncating branch {branches_used[i]} from "
-                        f"{features.shape[1]} to {min_features} features"
-                    )
-                    truncated_list.append(features[:, :min_features])
-                else:
-                    truncated_list.append(features)
-            return truncated_list
-
-        # Default: allow (no modification)
-        return features_list
 
     def _get_original_features(
         self,
@@ -4451,227 +3446,6 @@ class MergeController(OperatorController):
         else:
             raise ValueError(f"Invalid branch reference type: {type(branch_ref)}")
 
-    # =========================================================================
-    # Phase 8: Prediction Mode Support
-    # =========================================================================
-
-    def _execute_branch_merge_predict_mode(
-        self,
-        step_info: "ParsedStep",
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        runtime_context: "RuntimeContext",
-        source: int,
-        config: MergeConfig,
-        loaded_binaries: list[tuple[str, Any]] | None = None,
-        prediction_store: Any | None = None,
-    ) -> tuple["ExecutionContext", StepOutput]:
-        """Execute merge in prediction mode without active branch contexts.
-
-        In prediction mode, branches have already been processed by the executor
-        which iterates through each branch and applies their transformers. The merge
-        step's job in predict mode is to:
-
-        1. For feature merge: The dataset already has the merged/transformed features
-           from branch processing. We just need to mark branch mode as exited.
-
-        2. For prediction merge: Collect predictions from the prediction store
-           using the same configuration that was used during training.
-
-        The key insight is that merge doesn't persist artifacts itself - it orchestrates
-        the combination of outputs from branches. In predict mode, this orchestration
-        has already happened through the branch iteration in the executor.
-
-        Args:
-            step_info: Parsed step info
-            dataset: Dataset with branch-transformed features
-            context: Execution context
-            runtime_context: Runtime context
-            source: Source index
-            config: Parsed merge configuration
-            loaded_binaries: Not used (merge has no artifacts)
-            prediction_store: For prediction collection
-
-        Returns:
-            Updated context and StepOutput with prediction mode metadata
-        """
-        logger.info(
-            f"Merge step (predict mode): mode={config.get_merge_mode().value}"
-        )
-
-        merged_parts: list[np.ndarray] = []
-        merge_info: dict[str, Any] = {"prediction_mode": True}
-
-        # In predict mode for feature merge:
-        # The features are already in the dataset from branch processing.
-        # The executor has iterated through branches and applied transformers.
-        # We just need to collect the current features as the "merged" output.
-        if config.collect_features:
-            # Get current features from dataset
-            # In predict mode, the branch iteration has already produced transformed features
-            try:
-                # Try to get existing merged features if already created
-                current_features = dataset.x(
-                    selector=context.selector,
-                    layout="2d",
-                    concat_source=True
-                )
-                if isinstance(current_features, list):
-                    current_features = np.concatenate(current_features, axis=1)
-
-                if current_features is not None and current_features.size > 0:
-                    merged_parts.append(current_features)
-                    merge_info["feature_shape"] = current_features.shape
-                    logger.info(
-                        f"  Collected features for prediction: shape={current_features.shape}"
-                    )
-            except Exception as e:
-                logger.warning(f"Could not extract features in predict mode: {e}")
-
-        # In predict mode for prediction merge:
-        # We need to collect predictions from models that ran during prediction
-        if config.collect_predictions and prediction_store is not None:
-            try:
-                predictions_array = self._collect_predictions_predict_mode(
-                    dataset=dataset,
-                    context=context,
-                    config=config,
-                    prediction_store=prediction_store,
-                )
-
-                if predictions_array is not None and predictions_array.size > 0:
-                    merged_parts.append(predictions_array)
-                    merge_info["prediction_shape"] = predictions_array.shape
-                    logger.info(
-                        f"  Collected predictions for prediction: shape={predictions_array.shape}"
-                    )
-            except Exception as e:
-                logger.warning(f"Could not collect predictions in predict mode: {e}")
-
-        # Include original features if configured
-        if config.include_original:
-            original = self._get_original_features(dataset, context)
-            if original is not None:
-                merged_parts.insert(0, original)
-                merge_info["original_shape"] = original.shape
-
-        # Combine all parts
-        if merged_parts:
-            merged_features = np.concatenate(merged_parts, axis=1)
-            merge_info["merged_shape"] = merged_features.shape
-            logger.info(f"  Final merged shape (predict): {merged_features.shape}")
-
-            # Store in dataset
-            processing_name = self._build_processing_name_from_dataset(dataset)
-
-            dataset.add_merged_features(
-                features=merged_features,
-                processing_name=processing_name,
-                source=0
-            )
-            self._attach_relation_meta_feature_plan(dataset, config.meta_feature_plan)
-
-        # Exit branch mode (if any residual state)
-        result_context = context.copy()
-        result_context.custom["branch_contexts"] = []
-        result_context.custom["in_branch_mode"] = False
-
-        # Build metadata
-        metadata = {
-            "merge_mode": config.get_merge_mode().value,
-            "prediction_mode": True,
-            "output_as": config.output_as,
-            **merge_info,
-        }
-
-        logger.success(
-            f"Merge step (predict mode) completed. "
-            f"Features={config.collect_features}, Predictions={config.collect_predictions}"
-        )
-
-        return result_context, StepOutput(metadata=metadata)
-
-    def _collect_predictions_predict_mode(
-        self,
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        config: MergeConfig,
-        prediction_store: "Predictions",
-    ) -> np.ndarray | None:
-        """Collect predictions in prediction mode.
-
-        In predict mode, models have already generated predictions which are
-        stored in the prediction store. We collect and aggregate them according
-        to the merge configuration.
-
-        Args:
-            dataset: Dataset for sample info
-            context: Execution context
-            config: Merge configuration
-            prediction_store: Prediction storage
-
-        Returns:
-            Aggregated predictions array or None
-        """
-        # Get model names from config
-        model_filter = config.model_filter
-
-        # Query prediction store for test partition predictions
-        test_filter_kwargs: dict[str, Any] = {
-            'partition': 'test',
-            'load_arrays': True,
-        }
-
-        predictions = prediction_store.filter_predictions(**test_filter_kwargs)
-
-        if not predictions:
-            logger.debug("No test predictions found in prediction store")
-            return None
-
-        # Group by model
-        model_predictions: dict[str, list[np.ndarray]] = {}
-        for pred in predictions:
-            model_name = pred.get('model_name')
-            if model_name is None:
-                continue
-
-            # Apply model filter if specified
-            if model_filter and model_name not in model_filter:
-                continue
-
-            y_pred = pred.get('y_pred')
-            if y_pred is not None:
-                y_pred = np.asarray(y_pred)
-                if model_name not in model_predictions:
-                    model_predictions[model_name] = []
-                model_predictions[model_name].append(y_pred)
-
-        if not model_predictions:
-            logger.debug("No matching predictions after filtering")
-            return None
-
-        # Aggregate predictions per model (average across folds)
-        aggregated = []
-        for _model_name, pred_list in model_predictions.items():
-            if len(pred_list) == 1:
-                model_pred = pred_list[0]
-            else:
-                # Average across folds
-                try:
-                    stacked = np.stack([p.flatten() for p in pred_list], axis=0)
-                    model_pred = np.mean(stacked, axis=0)
-                except Exception:
-                    model_pred = pred_list[0]
-
-            # Ensure 1D
-            model_pred = model_pred.flatten()
-            aggregated.append(model_pred.reshape(-1, 1))
-
-        if not aggregated:
-            return None
-
-        return np.hstack(aggregated)
-
     def _execute_source_merge(
         self,
         step_info: "ParsedStep",
@@ -5237,363 +4011,6 @@ class MergeController(OperatorController):
 
         return result, info
 
-    def _execute_prediction_merge(
-        self,
-        step_info: "ParsedStep",
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        runtime_context: "RuntimeContext",
-        source: int = -1,
-        mode: str = "train",
-        loaded_binaries: list[tuple[str, Any]] | None = None,
-        prediction_store: Any | None = None
-    ) -> tuple["ExecutionContext", StepOutput]:
-        """Execute prediction-only merge operation (late fusion).
-
-        Late fusion of predictions without branch context requirements.
-        Useful for combining predictions from multiple models without
-        requiring branch mode. Unlike `{"merge": "predictions"}` which
-        requires active branch contexts, this operates on the prediction
-        store directly.
-
-        Use cases:
-        - Combine predictions from sequential models (not in branches)
-        - Late fusion after separate model training phases
-        - Ensemble of predictions for final output
-
-        Args:
-            step_info: Parsed step containing merge configuration
-            dataset: Dataset to operate on
-            context: Pipeline execution context
-            runtime_context: Runtime infrastructure context
-            source: Data source index
-            mode: Execution mode ("train" or "predict")
-            loaded_binaries: Pre-loaded binary objects for prediction mode
-            prediction_store: External prediction store for model predictions
-
-        Returns:
-            Tuple of (updated_context, StepOutput)
-        """
-        if prediction_store is None:
-            raise ValueError(
-                "merge_predictions requires prediction_store. "
-                "Ensure models were trained before this step. "
-                "[Error: MERGE-E010]"
-            )
-
-        validate_scalar_prediction_targets(dataset)
-
-        # Parse configuration
-        model_filter, aggregation = self._parse_prediction_merge_config(step_info)
-
-        # Discover available models from prediction store + apply filter
-        selected_models = self._select_prediction_merge_models(
-            context=context,
-            prediction_store=prediction_store,
-            model_filter=model_filter,
-        )
-
-        # Collect predictions using OOF reconstruction
-        model_predictions = self._collect_prediction_merge_predictions(
-            dataset=dataset,
-            context=context,
-            prediction_store=prediction_store,
-            selected_models=selected_models,
-        )
-
-        # Aggregate predictions based on strategy
-        merged = self._aggregate_prediction_merge(
-            context=context,
-            prediction_store=prediction_store,
-            model_predictions=model_predictions,
-            selected_models=selected_models,
-            aggregation=aggregation,
-        )
-
-        # Store merged predictions as features
-        dataset.add_merged_features(
-            features=merged,
-            processing_name="merged_predictions",
-            source=0
-        )
-
-        # Build metadata
-        metadata = {
-            "merge_predictions": True,
-            "models_used": selected_models,
-            "aggregation": aggregation,
-            "n_features": merged.shape[1],
-            "merged_shape": merged.shape,
-        }
-
-        logger.success(
-            f"Prediction merge completed: {len(selected_models)} models, "
-            f"shape={merged.shape}"
-        )
-
-        return context.copy(), StepOutput(metadata=metadata)
-
-    def _parse_prediction_merge_config(
-        self,
-        step_info: "ParsedStep",
-    ) -> tuple[list[str] | None, str]:
-        """Parse the merge_predictions step config into model filter + aggregation.
-
-        Shared state in: ``step_info``.
-        Shared state out: ``(model_filter, aggregation)``. Emits the prediction
-        merge info log.
-        """
-        raw_config = step_info.original_step.get("merge_predictions", {})
-
-        # Handle simple string vs dict config
-        if isinstance(raw_config, str):
-            model_filter = None if raw_config == "all" else [raw_config]
-            aggregation = "separate"
-        elif isinstance(raw_config, dict):
-            model_filter = raw_config.get("models")
-            aggregation = raw_config.get("aggregate", "separate")
-        else:
-            model_filter = None
-            aggregation = "separate"
-
-        logger.info(
-            f"Prediction merge: models={model_filter or 'all'}, "
-            f"aggregate={aggregation}"
-        )
-
-        return model_filter, aggregation
-
-    def _select_prediction_merge_models(
-        self,
-        context: "ExecutionContext",
-        prediction_store: Any,
-        model_filter: list[str] | None,
-    ) -> list[str]:
-        """Discover available models from the store and apply the model filter.
-
-        Shared state in: ``context``, ``prediction_store``, ``model_filter``.
-        Shared state out: ``selected_models``. Raises ValueError [MERGE-E010]
-        when the store has no models; warns (but still returns) when a filter
-        matches nothing.
-        """
-        # Discover available models from prediction store
-        current_step = getattr(context.state, 'step_number', float('inf'))
-
-        filter_kwargs = {
-            'partition': 'val',
-            'load_arrays': False,
-        }
-
-        predictions = prediction_store.filter_predictions(**filter_kwargs)
-        predictions = [
-            p for p in predictions
-            if p.get('step_idx', 0) < current_step
-        ]
-
-        available_models = sorted({
-            p.get('model_name') for p in predictions if p.get('model_name')
-        })
-
-        if not available_models:
-            raise ValueError(
-                "No model predictions found in prediction store. "
-                "Ensure models were trained before merge_predictions. "
-                "[Error: MERGE-E010]"
-            )
-
-        # Apply model filter
-        if model_filter:
-            selected_models = [m for m in available_models if m in model_filter]
-            if not selected_models:
-                logger.warning(
-                    f"No models matched filter {model_filter}. "
-                    f"Available: {available_models}"
-                )
-        else:
-            selected_models = available_models
-
-        logger.info(f"  Selected {len(selected_models)} models for prediction merge")
-
-        return selected_models
-
-    def _collect_prediction_merge_predictions(
-        self,
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        prediction_store: Any,
-        selected_models: list[str],
-    ) -> dict[str, np.ndarray]:
-        """Reconstruct per-model OOF+test predictions for the prediction merge.
-
-        Shared state in: ``dataset``, ``context``, ``prediction_store``,
-        ``selected_models``.
-        Shared state out: ``model_predictions`` (model_name -> combined array).
-        Each model is handled inside its own try/except so a failure logs a
-        warning and continues. Raises ValueError [MERGE-E010] when no model
-        produced predictions.
-        """
-        # Collect predictions using OOF reconstruction
-        # Use empty branch_contexts since we're not in branch mode
-        config = MergeConfig(
-            collect_predictions=True,
-            prediction_branches="all",
-            model_filter=selected_models,
-            unsafe=False,  # Always use OOF for safety
-        )
-
-        # Create synthetic branch context for the reconstructor
-        # This allows reuse of existing prediction collection logic
-        n_samples = dataset.num_samples
-        model_predictions: dict[str, np.ndarray] = {}
-
-        for model_name in selected_models:
-            try:
-                from nirs4all.controllers.models.stacking import (
-                    ReconstructorConfig,
-                    TrainingSetReconstructor,
-                )
-                from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
-
-                relation_profile = config.meta_feature_plan is not None or config.stacking_fit_contract is not None
-
-                stacking_config = StackingConfig(
-                    coverage_strategy=CoverageStrategy.IMPUTE_MEAN,
-                    relation_profile=relation_profile,
-                )
-                reconstructor_config = ReconstructorConfig(
-                    log_warnings=True,
-                    validate_fold_alignment=False,
-                    relation_profile=relation_profile,
-                )
-
-                reconstructor = TrainingSetReconstructor(
-                    prediction_store=prediction_store,
-                    source_model_names=[model_name],
-                    stacking_config=stacking_config,
-                    reconstructor_config=reconstructor_config,
-                )
-
-                result = reconstructor.reconstruct(
-                    dataset=dataset,
-                    context=context,
-                    use_proba=False,
-                )
-
-                # Combine train (OOF) and test predictions
-                combined = np.full(n_samples, np.nan)
-
-                # Get partition indices
-                # IMPORTANT: Use include_augmented=False for train because OOF predictions
-                # are only available for original (non-augmented) samples
-                train_context = context.with_partition('train')
-                train_ids = dataset._indexer.x_indices(
-                    train_context.selector,
-                    include_augmented=False,
-                    include_excluded=False
-                )
-
-                test_context = context.with_partition('test')
-                test_ids = dataset._indexer.x_indices(
-                    test_context.selector,
-                    include_augmented=False,
-                    include_excluded=False
-                )
-
-                # Fill train (OOF) predictions
-                if result.X_train_meta.size > 0:
-                    train_preds = result.X_train_meta[:, 0] if result.X_train_meta.ndim > 1 else result.X_train_meta
-                    if len(train_preds) == len(train_ids):
-                        for i, sample_id in enumerate(train_ids):
-                            combined[sample_id] = train_preds[i]
-
-                # Fill test predictions
-                if result.X_test_meta.size > 0:
-                    test_preds = result.X_test_meta[:, 0] if result.X_test_meta.ndim > 1 else result.X_test_meta
-                    if len(test_preds) == len(test_ids):
-                        for i, sample_id in enumerate(test_ids):
-                            combined[sample_id] = test_preds[i]
-
-                # Propagate predictions from base samples to their augmented versions
-                # Augmented samples should have the same prediction as their origin
-                base_sample_ids = list(train_ids) + list(test_ids)
-                if base_sample_ids:
-                    augmented_ids = dataset._indexer._augmentation_tracker.get_augmented_for_origins(
-                        base_sample_ids
-                    )
-                    for aug_id in augmented_ids:
-                        origin_id = dataset._indexer._augmentation_tracker.get_origin_for_sample(aug_id)
-                        if origin_id is not None and not np.isnan(combined[origin_id]):
-                            combined[aug_id] = combined[origin_id]
-
-                model_predictions[model_name] = combined
-                logger.debug(f"  Collected predictions from model '{model_name}'")
-
-            except Exception as e:
-                logger.warning(
-                    f"Failed to collect predictions from model '{model_name}': {e}"
-                )
-                continue
-
-        if not model_predictions:
-            raise ValueError(
-                "Failed to collect predictions from any model. "
-                "[Error: MERGE-E010]"
-            )
-
-        return model_predictions
-
-    def _aggregate_prediction_merge(
-        self,
-        context: "ExecutionContext",
-        prediction_store: Any,
-        model_predictions: dict[str, np.ndarray],
-        selected_models: list[str],
-        aggregation: str,
-    ) -> np.ndarray:
-        """Aggregate per-model predictions according to the chosen strategy.
-
-        Shared state in: ``model_predictions``, ``aggregation`` plus
-        ``selected_models``/``prediction_store``/``context`` for weighted_mean
-        scoring.
-        Shared state out: ``merged`` array.
-        """
-        # Aggregate predictions based on strategy
-        if aggregation == "separate":
-            merged = PredictionAggregator.aggregate(
-                predictions=model_predictions,
-                strategy=AggregationStrategy.SEPARATE,
-            )
-        elif aggregation == "mean":
-            merged = PredictionAggregator.aggregate(
-                predictions=model_predictions,
-                strategy=AggregationStrategy.MEAN,
-            )
-        elif aggregation == "weighted_mean":
-            # Get model scores for weighting (use validation scores from store)
-            model_selector = ModelSelector(
-                prediction_store=prediction_store,
-                context=context,
-            )
-            model_scores = model_selector.get_model_scores(
-                model_names=selected_models,
-                metric="rmse",
-                branch_id=-1,  # No branch context
-            )
-            merged = PredictionAggregator.aggregate(
-                predictions=model_predictions,
-                strategy=AggregationStrategy.WEIGHTED_MEAN,
-                model_scores=model_scores,
-                metric="rmse",
-            )
-        else:
-            # Default to separate
-            merged = PredictionAggregator.aggregate(
-                predictions=model_predictions,
-                strategy=AggregationStrategy.SEPARATE,
-            )
-
-        return merged
-
     # =========================================================================
     # Phase 5: Branch Type Validation and Source Merge from Config
     # =========================================================================
@@ -5816,10 +4233,6 @@ class MergeController(OperatorController):
             self._merge_fold_plans(dataset, result_context, branches, parts, info, "features" if strategy == SourceMergeStrategy.CONCAT else strategy)
 
         return result_context, StepOutput(metadata=metadata)
-
-# =============================================================================
-# Phase 7: Static merge_branches method for MetaModel integration
-# =============================================================================
 
     @classmethod
     def merge_branches(

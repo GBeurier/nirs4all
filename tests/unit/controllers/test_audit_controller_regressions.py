@@ -78,27 +78,6 @@ def test_stacking_same_named_models_stay_in_their_own_branch():
         np.testing.assert_allclose(result["Ridge"], expected)
 
 
-def test_disjoint_prediction_merge_uses_ids_and_full_stored_row_count():
-    """CTD-02: excluded gaps and test rows retain their absolute addresses."""
-    dataset = _dataset(n_train=4, n_test=2)
-    dataset._indexer.mark_excluded([0])
-    predictions = Predictions()
-    predictions.add_prediction(dataset_name="audit", model_name="Ridge", branch_id=0, partition="val",
-                               sample_indices=[1, 3], y_pred=np.array([11., 13.]), fold_id=0, step_idx=1)
-    for fold_id, value in [(0, 40.), (1, 44.)]:
-        predictions.add_prediction(dataset_name="audit", model_name="Ridge", branch_id=0, partition="test",
-                                   sample_indices=[4], y_pred=np.array([value]), fold_id=fold_id, step_idx=1)
-    context = _context().with_step_number(3)
-    context.custom["sample_partition"] = {"sample_indices": [1, 3], "all_sample_indices": [1, 3, 4]}
-    analysis = detect_disjoint_branches([{"branch_id": 0, "context": context}])
-    assert analysis.branch_sample_indices == {0: [1, 3, 4]}
-    merged = MergeController()._collect_disjoint_oof_predictions(
-        dataset, context, predictions, "train", {0: [{"name": "Ridge"}]}, analysis.branch_sample_indices, dataset.num_samples, 1)
-    assert merged.shape == (6, 1)
-    np.testing.assert_allclose(merged[[1, 3, 4], 0], [11., 13., 42.])
-    assert np.isnan(merged[0, 0])
-
-
 @pytest.mark.parametrize("mode", ["by_metadata", "by_tag", "by_filter"])
 def test_separation_models_keep_test_membership(mode):
     """CTD-03: all separation modes expose test membership to model selection."""

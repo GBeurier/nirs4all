@@ -245,36 +245,14 @@ class TestMergeSourcesAndPredictionsKeywords:
         assert output.metadata.get("source_merge") == "no-op"
         assert output.metadata.get("reason") == "single_source_dataset"
 
-    def test_merge_predictions_requires_prediction_store(self):
-        """Test that merge_predictions requires prediction_store."""
-        controller = MergeController()
-
+    def test_merge_predictions_is_refused(self):
+        """The keyword still selects this controller, which has no implementation for it."""
         class MockStepInfo:
             keyword = "merge_predictions"
             original_step = {"merge_predictions": "all"}
 
-        class MockContext:
-            custom = {"branch_contexts": [], "in_branch_mode": False}
-            selector = {}
-            state = type('obj', (object,), {'step_number': 10})()
-            def copy(self):
-                return MockContext()
-            def with_partition(self, partition):
-                return self
-
-        step_info = MockStepInfo()
-        dataset = create_test_dataset()
-        context = MockContext()
-
-        # Without prediction_store, should raise ValueError
-        with pytest.raises(ValueError, match="merge_predictions requires prediction_store"):
-            controller.execute(
-                step_info=step_info,
-                dataset=dataset,
-                context=context,
-                runtime_context=None,
-                prediction_store=None,  # Explicitly None
-            )
+        with pytest.raises(NotImplementedError, match="after a branch step"):
+            MergeController().execute(MockStepInfo(), create_test_dataset(), None, None)
 
 class TestMergeControllerExitsBranchMode:
     """Test that merge properly exits branch mode."""
@@ -1696,6 +1674,20 @@ class TestMergeControllerDisjointDetection:
         # Check that disjoint merge was detected
         assert output.metadata.get("disjoint_merge") is True
         assert output.metadata.get("branch_type") == "sample_partitioner"
+
+    @pytest.mark.parametrize(("spec", "mode"), [("predictions", "train"), ("features", "predict")])
+    def test_predictions_of_separated_rows_are_refused(self, spec, mode):
+        """DAG-ML joins them; this controller refuses before it changes the dataset."""
+        class MockStepInfo:
+            keyword = "merge"
+            original_step = {"merge": spec}
+
+        dataset = create_test_dataset(n_samples=50, n_features=30)
+        before = dataset.x(None).copy()
+        context = self._make_mock_context_with_branches(self._make_disjoint_branch_contexts())
+        with pytest.raises(NotImplementedError, match="separation branches"):
+            MergeController().execute(MockStepInfo(), dataset, context, None, mode=mode)
+        np.testing.assert_array_equal(dataset.x(None), before)
 
     def test_non_disjoint_branches_use_standard_merge(self):
         """Test that non-disjoint branches use standard merge path."""

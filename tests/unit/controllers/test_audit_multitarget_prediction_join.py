@@ -36,7 +36,6 @@ def _dataset(n_targets):
 @pytest.mark.parametrize("step", [
     {"merge": "predictions"},
     {"merge": {"features": True, "predictions": True}},
-    {"merge_predictions": "all"},
     MetaModel(Ridge()),
 ])
 @pytest.mark.parametrize("n_targets", [2, 5])
