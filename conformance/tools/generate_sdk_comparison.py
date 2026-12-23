@@ -48,8 +48,6 @@ MISSING_ENTRIES = {
 }
 # How a battery is written can change what its host declares. Each note goes with the differences that contain `about`.
 NOTES = [
-    {"host": "r", "about": "splitters.", "source": "nirs4all-r/tests/helpers/node_battery.R",
-     "text": "R behaves in the same way, and its battery does not show it as a difference. The R pipeline also gives the splitter the rows sorted by sample ID, but the R battery sorts the rows before its direct call too. The Octave and Node batteries keep the dataset order in their direct call."},
     {"host": "octave", "about": "hosts/octave.json", "source": "bindings/matlab/tests/node_battery.m",
      "text": "The Octave battery prints a refused archive and does not fail, so its host file lists no archive refusal."},
     {"host": "node", "about": "no separate operands", "source": "bindings/wasm/tests/node-battery-cases.mjs",

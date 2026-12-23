@@ -2,62 +2,7 @@
   "schema": "nirs4all.node-battery-host.v0",
   "host": "node",
   "augmentation_scope": "training rows of each fold",
-  "refusals": {
-    "splitters.binned_strat_group_kfold#splitter": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.binned_strat_group_kfold#splitter.options": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.binned_strat_group_kfold#splitter.repetitions": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.kbins_stratified#splitter": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.kbins_stratified#splitter.options": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.kmeans#splitter": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.kmeans#splitter.options": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.split_splitter#splitter": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "splitters.split_splitter#splitter.options": {
-      "stage": "pipeline",
-      "message": "the folds differ from the direct folds",
-      "kind": "defect",
-      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    }
-  },
+  "refusals": {},
   "tolerances": {
     "role:splitter": {
       "rtol": 0,

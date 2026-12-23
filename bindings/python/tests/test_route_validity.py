@@ -238,9 +238,8 @@ def linear_errors(case, outcome, cold):
     ids, y, bad = case["ids"], case["y"], set()
     pos = {s: i for i, s in enumerate(ids)}
     train = [i for i, part in enumerate(case["parts"]) if part == "train"]
-    if case["folds"] is None:  # two folds interleaved on sorted identities
-        ordered = sorted(train, key=lambda i: ids[i])
-        held = [ordered[0::2], ordered[1::2]]
+    if case["folds"] is None:  # two folds interleaved in dataset order
+        held = [train[0::2], train[1::2]]
     else:
         held = [[i for i in train if case["folds"][i] == k] for k in sorted({k for k in case["folds"] if k})]
     fit = [[i for i in train if i not in h] for h in held]
@@ -420,13 +419,9 @@ def test_row_order_and_identity_names_do_not_change_declared_folds():
     np.testing.assert_allclose(moved_cold, cold[order], rtol=1e-11, atol=1e-11)
 
 
-@pytest.mark.parametrize("splitter, renamed_rmse, sorted_rmse", [
-    (None, 0.702538887154, 0.592908388039), ("kbins_stratified", 0.609457150269, 0.527644092194)])
-def test_undeclared_folds_follow_the_sorted_sample_names(splitter, renamed_rmse, sorted_rmse):
-    """The scores were computed with the published nirs4all-core 0.10.0.
-
-    Default folds and seeded splitters read the rows by sorted name, so renaming the rows gives other folds.
-    """
+@pytest.mark.parametrize("splitter, rmse_by_row", [(None, 0.592908388039), ("kbins_stratified", 0.527644092194)])
+def test_undeclared_folds_do_not_depend_on_the_sample_names(splitter, rmse_by_row):
+    """The published nirs4all-core 0.10.0 gives these scores when the names are already sorted."""
     r = np.random.default_rng(5)
     x = r.normal(size=(24, 6))
     y = x @ r.normal(size=6) + r.normal(size=24) * 0.5
@@ -435,12 +430,30 @@ def test_undeclared_folds_follow_the_sorted_sample_names(splitter, renamed_rmse,
         recipe["steps"].insert(0, {"method_id": f"splitters.{splitter}", "role": "splitter",
                                    "params": {"test_size": 0.25, "seed": 3}})
     names = [f"s{i:02d}" for i in range(24)]
-    for ids, expected in ((names, sorted_rmse), ([names[i] for i in r.permutation(24)], renamed_rmse)):
+    for ids in (names, [names[i] for i in r.permutation(24)]):
         outcome = core.run_pipeline(record(x, y, ids), recipe).outcome
-        assert close(cv_rmse(outcome), [expected], 1e-10)
+        assert close(cv_rmse(outcome), [rmse_by_row], 1e-10)
         if splitter is None:
-            ranked = sorted(ids)
-            assert [set(held) for _, held in fold_sides(outcome)] == [set(ranked[0::2]), set(ranked[1::2])]
+            assert [set(held) for _, held in fold_sides(outcome)] == [set(ids[0::2]), set(ids[1::2])]
+
+
+def test_default_folds_and_scores_equal_scikit_learn_on_the_rows_as_given():
+    """Names `s0` to `s29` sort as text in another order than the rows, which are dealt in turn."""
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import PredefinedSplit
+
+    r = np.random.default_rng(6)
+    x = r.normal(size=(30, 4))
+    y = x @ r.normal(size=4) + r.normal(size=30) * 0.3
+    recipe = {"steps": [ridge_step(alpha=0.5)], "candidates": [{}]}
+    folds = list(PredefinedSplit(np.arange(30) % 2).split())
+    oof = np.empty(30)
+    for fit, held in folds:
+        oof[held] = Ridge(alpha=0.5).fit(x[fit], y[fit]).predict(x[held])
+    for ids in ([f"s{i}" for i in range(30)], [f"s{i}" for i in r.permutation(30)], [f"s{i:02d}" for i in range(30)]):
+        outcome = core.run_pipeline(record(x, y, ids), recipe).outcome
+        assert fold_sides(outcome) == [({ids[i] for i in fit}, {ids[i] for i in held}) for fit, held in folds]
+        assert close(cv_rmse(outcome), [rmse(y, oof)], 1e-10)
 
 
 def test_equal_candidates_keep_the_best_score():
@@ -578,9 +591,7 @@ def test_native_holdout_split_and_documented_refit_rows():
     ((fit_ids, held_ids),) = fold_sides(model.outcome)
     held = [i for i, s in enumerate(ids) if s in held_ids]
     fit = [i for i, s in enumerate(ids) if s in fit_ids]
-    order = sorted(range(len(ids)), key=lambda i: ids[i])  # relation order only breaks distance ties
-    options = [kennard_stone(distances(x), len(fit)), sorted(order[i] for i in kennard_stone(distances(x[order]), len(fit)))]
-    assert fit in options and len(held) == math.ceil(0.25 * len(ids))
+    assert fit == kennard_stone(distances(x), len(fit)) and len(held) == math.ceil(0.25 * len(ids))
     z = standardize(x[fit])
     models = [ridge(z(x[fit]), y[fit], a) for a in (0.1, 10.0)]
     expected = [rmse(y[held], m(z(x[held]))) for m in models]
@@ -799,8 +810,7 @@ def dense_fit(x, y, components, preprocessing, scale=True):
 
 
 def interleaved(ids):
-    position = {s: k for k, s in enumerate(sorted(ids))}
-    return [f"f{position[s] % 2}" for s in ids]
+    return [f"f{k % 2}" for k in range(len(ids))]
 
 
 def dense_results(x, y, ids, settings, preprocessing):

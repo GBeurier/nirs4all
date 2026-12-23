@@ -153,3 +153,90 @@ fn model_closure_rejects_rewritten_native_prediction_arrays_and_identities() {
         eprintln!("native signed prediction closure rejects forged {field}");
     }
 }
+
+fn thirty_rows(ids: &[String]) -> serde_json::Value {
+    let x: Vec<[f64; 3]> = (0..30)
+        .map(|i| f64::from(i))
+        .map(|i| [(i * 1.7).sin(), (i * 0.9).cos(), (i * i).sin()])
+        .collect();
+    let y: Vec<f64> = (0..30)
+        .map(|i| 2.0 * x[i][0] - x[i][1] + 0.3 * (i as f64 * 3.1).cos())
+        .collect();
+    serde_json::json!({"schema":"nirs4all.dataset.v1","schema_version":1,"origin_ids":ids,"fold_ids":vec![None::<String>;30],
+        "dataset":{"schema":"nirs4all.multimodal-dataset","schema_version":1,"name":"rows","sample_ids":ids,
+            "sources":[{"name":"spectra","sample_ids":ids,"representation_id":"tabular_numeric","axes":["sample","feature"],
+                "feature_names":null,"axis_units":{},"axis_coordinates":{},"array":{"dtype":"float64","shape":[30,3],"values":x}}],
+            "y":{"dtype":"float64","shape":[30],"values":y},"groups":null,
+            "partitions":{"dtype":"<U5","shape":[30],"values":vec!["train";30]},"task_type":"regression"}})
+}
+
+/// Default folds and scores follow the rows of the dataset, whatever the names.
+#[test]
+fn sample_names_change_neither_the_default_folds_nor_the_scores() {
+    let library = std::path::PathBuf::from(
+        std::env::var_os("N4M_LIBRARY_PATH").expect("exact Methods library"),
+    )
+    .canonicalize()
+    .unwrap();
+    // `s10` sorts before `s2`; the last names are sorted.
+    let names: [Vec<String>; 3] = [
+        (0..30).map(|i| format!("s{i}")).collect(),
+        (0..30).map(|i| format!("s{}", i * 7 % 30)).collect(),
+        (0..30).map(|i| format!("s{i:02}")).collect(),
+    ];
+    let recipe = serde_json::json!({"steps":[{"method_id":"models.regularized.ridge","role":"regressor",
+        "params":{"alpha":0.5,"scale_x":false}}],"candidates":[{}]});
+    let mut scores = Vec::new();
+    for ids in &names {
+        let record = thirty_rows(ids);
+        let pipeline = nirs4all::pipeline_workflow::run_pipeline(
+            &serde_json::json!({"dataset":record,"pipeline":recipe}),
+            "spectra",
+            &library,
+            "run:rows:pipeline",
+        )
+        .unwrap()["training_outcome"]
+            .clone();
+        let dataset =
+            nirs4all_io_crate::core::public_dataset::dense_dataset_package(&record, "spectra")
+                .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let workflow =
+            nirs4all::run_dense_regression_workflow(nirs4all::DenseRegressionWorkflowRequest {
+                dataset: &dataset,
+                source_id: "spectra",
+                components: &[1, 2],
+                preprocessing: nirs4all::DenseRegressionPreprocessing::Raw,
+                methods_library_path: &library,
+                archive_path: &root.path().join("model.n4a"),
+                run_id: "run:rows:workflow",
+            })
+            .unwrap();
+        let outcomes = [pipeline, serde_json::to_value(&workflow.training).unwrap()];
+        for outcome in &outcomes {
+            for (fold, assignment) in outcome["effective_plan"]["fold_set"]["folds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
+                let held: Vec<_> = ids.iter().skip(fold).step_by(2).collect();
+                assert_eq!(assignment["validation_sample_ids"], serde_json::json!(held));
+            }
+        }
+        scores.push(outcomes.map(|outcome| {
+            outcome["score_set"]["reports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|report| report["metrics"]["rmse"].as_f64().unwrap())
+                .collect::<Vec<_>>()
+        }));
+    }
+    assert_eq!(scores[0], scores[1]);
+    assert_eq!(scores[0], scores[2]);
+    // scikit-learn: cross_val_predict(Ridge(0.5), x, y, cv=PredefinedSplit(arange(30) % 2)).
+    assert!(scores[0][0]
+        .iter()
+        .any(|rmse| (rmse - 0.4881710927281768).abs() < 1e-12));
+}

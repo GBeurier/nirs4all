@@ -437,18 +437,17 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     rec = variant("leave_one_out", lambda r: r.__setitem__("fold_ids", [None if f is None else f"leave{i:02}" for i, f in enumerate(r["fold_ids"])]))
     anchor("native.structural.leave_one_out", *scale_ridge, [{"alpha": 1.0}], "task item 3 (one row per fold)", rec=rec, q=q3)
     rec = variant("no_folds", lambda r: r.__setitem__("fold_ids", [None] * 14))
-    names = rec["dataset"]["sample_ids"]
-    pool = sorted((i for i, p in enumerate(rec["dataset"]["partitions"]["values"]) if p == "train"), key=names.__getitem__)
-    anchor("native.structural.default_folds", *scale_ridge, [{"alpha": 1.0}], "published default: two folds dealt in turn over the training rows sorted by ID", rec=rec, q=q3, held=[pool[0::2], pool[1::2]])
-    # As text, s10 sorts before s2: a host that sorts by number deals other folds.
+    pool = [i for i, p in enumerate(rec["dataset"]["partitions"]["values"]) if p == "train"]
+    anchor("native.structural.default_folds", *scale_ridge, [{"alpha": 1.0}], "default folds: two folds dealt in turn over the training rows in dataset order", rec=rec, q=q3, held=[pool[0::2], pool[1::2]])
+    # A host that sorts the names, as text or by number, deals other folds.
     case = json.loads((PACK / "scenarios/data/text_order_8x5.json").read_text())
     names, cx = case["sample_ids"], np.array(case["x"])
     rec = record(cx, case["y"], names, [None] * 8, ["train"] * 8, name="text-order-8x5")
     write(data / "native_text_order_8x5.no_folds.json", rec)
     q8 = {"sample_ids": ["new-b", "new-a"], "x": (cx[[4, 1]] + 0.05).tolist()}
     write(data / "native_text_order_8x5.query.json", q8)
-    pool = sorted(range(8), key=names.__getitem__)
-    anchor("native.structural.default_folds_text_order", [], ("pls", {}), [{"n_components": 1}, {"n_components": 2}], "published default: two folds dealt in turn over the training rows sorted by ID", rec=rec, q=q8, held=[pool[0::2], pool[1::2]])
+    pool = range(8)
+    anchor("native.structural.default_folds_text_order", [], ("pls", {}), [{"n_components": 1}, {"n_components": 2}], "default folds: two folds dealt in turn over the training rows in dataset order", rec=rec, q=q8, held=[pool[0::2], pool[1::2]])
     # NIPALS with one response converges in one step: `tol` changes the
     # candidate, not the result, so three different candidates tie exactly.
     ties = [{"n_components": 1, "tol": 1e-6}, {"n_components": 1, "tol": 1e-8}, {"n_components": 2, "tol": 1e-6}, {"n_components": 1, "tol": 1e-10}]

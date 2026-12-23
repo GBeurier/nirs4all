@@ -34,7 +34,21 @@
 - `sample_indices` in native pipeline and stack results number the training
   rows in the order of your dataset. They named the wrong row when the sample
   IDs were not in sorted order. The request fingerprint of such a dataset
-  changes. Folds, predictions and scores do not.
+  changes.
+- **Changed results.** Python, Rust, R, Octave and JavaScript now give the rows
+  to the default folds, to splitters and to fits in the order of your dataset,
+  as `nirs4all.run` does. They sorted the sample IDs as text first, so renaming
+  the samples changed the folds and the scores. You are affected when your IDs
+  are not in sorted order and you do not declare `fold_ids`. Example: with rows
+  named `s0, s1, s2, ..., s11`, a splitter read `s0, s1, s10, s11, s2, ...`. In
+  one test dataset of 24 rows, shuffling the names moved the default-fold RMSE
+  from 0.593 to 0.703; it now stays at 0.593. Sorted IDs keep every result.
+  Declared folds stay the same; with unsorted IDs, their scores can change in
+  the last digits, and more for a seeded augmenter, because fits read the rows
+  in another order. Saved models load and predict as before. `retrain` plans
+  new folds in dataset order, so it can select another candidate than 0.10.0. A
+  browser tuning checkpoint with unsorted IDs cannot be resumed. The inner folds
+  of a stack still follow the sorted IDs.
 - Rows of one independent unit or origin stay together in every fold, also when
   you declare `groups`. Only the groups were kept together, so replicates of
   one specimen in two groups could be in training and in validation, and the

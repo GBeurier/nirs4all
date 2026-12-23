@@ -105,8 +105,8 @@ test('Fold-local keyed weights preserve binary64 input and reject missing identi
   const direct=new (deps.methods.methodClass(method_id))({n_components:1});
   const dense=data=>({rows:data.length,cols:data[0].length,data:Float64Array.from(data.flat())});
   try {
-    // Match the DAG refit's canonical sample order (s10 precedes s2).
-    const order=[...ids].sort();
+    // The refit reads the rows in dataset order, although s10 sorts before s2.
+    const order=ids;
     const gather=data=>order.map(id=>data[ids.indexOf(id)]);
     const fitInputs={sampleWeight:gather(weights)};
     direct.fit(dense(gather(X)),dense(gather(y)),fitInputs);
@@ -198,10 +198,8 @@ test('a model fitted on a resampled axis predicts from its saved state', {skip:!
   const deps=await dependencies(), {methods,io}=deps, wavelengths=X[0].map((_,j)=>1000+10*j), y=X.map(row=>row[0]*2-row[2]+.7), query=X.slice(0,3).map(row=>row.map(value=>value+.05));
   const params={target_wavelengths:[1005,1015,1035,1055]}, matrix=rows=>({data:Float64Array.from(rows.flat()),rows:rows.length,cols:rows[0].length});
   const resampler=new (methods.methodClass('preprocessing.resampling.resampler'))(params), ridge=new (methods.methodClass('models.regularized.ridge'))({alpha:.1});
-  // The pipeline fits its rows in the order of their IDs, where id-10 comes before id-2.
-  const order=X.map((_,i)=>i).sort((a,b)=>(`id-${a}`<`id-${b}`?-1:1)), sorted=rows=>order.map(i=>rows[i]);
-  resampler.fit(matrix(sorted(X)),undefined,{axis:wavelengths});
-  ridge.fit(resampler.transform(matrix(sorted(X))),matrix(sorted(y).map(value=>[value])));
+  resampler.fit(matrix(X),undefined,{axis:wavelengths});
+  ridge.fit(resampler.transform(matrix(X)),matrix(y.map(value=>[value])));
   const expected=Array.from(ridge.predict(resampler.transform(matrix(query))).data);
   const input=io.Dataset.fromSources({spectra:X},{sampleIds:X.map((_,i)=>`id-${i}`),y,targetNames:['a']}).toJSON();
   const inference=io.Dataset.fromSources({spectra:query},{sampleIds:['q2','q10','q1'],targetNames:['a'],partitions:['predict','predict','predict']}).toJSON();
@@ -214,12 +212,29 @@ test('a model fitted on a resampled axis predicts from its saved state', {skip:!
   }
   resampler.dispose();ridge.dispose();
 });
-test('rows are dealt to the requested folds in the order of their IDs', {skip:!qualified}, async()=>{
-  const options={...await dependencies(),pipeline}, ids=X.map((_,i)=>`s${(i*5)%12}`), sorted=[...ids].sort();
+test('rows are dealt to the requested folds in dataset order', {skip:!qualified}, async()=>{
+  const options={...await dependencies(),pipeline}, ids=X.map((_,i)=>`s${(i*5)%12}`);
   const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:ids,y:X.map(row=>row[0]),targetNames:['a']}).toJSON();
   for(const folds of [2,3]) {
     const {fold_set}=(await runBrowserPipeline(input,{...options,folds})).outcome.effective_plan;
     assert.deepEqual(fold_set.folds.map(fold=>[...fold.validation_sample_ids].sort()),
-      Array.from({length:folds},(_,k)=>sorted.filter((_,i)=>i%folds===k)));
+      Array.from({length:folds},(_,k)=>ids.filter((_,i)=>i%folds===k).sort()));
   }
+});
+test('the names of the samples change neither the folds nor the scores', {skip:!qualified}, async()=>{
+  const options=await dependencies(), rows=30, x=Array.from({length:rows},(_,i)=>[Math.sin(i*1.7),Math.cos(i*.9),Math.sin(i*i)]);
+  const y=x.map((row,i)=>2*row[0]-row[1]+.3*Math.cos(i*3.1));
+  const ridge={steps:[{method_id:'models.regularized.ridge',role:'regressor',params:{alpha:.5,scale_x:false}}],candidates:[{}]};
+  const scores=[];
+  for(const ids of [x.map((_,i)=>`s${i}`),x.map((_,i)=>`s${(i*7)%rows}`),x.map((_,i)=>`s${String(i).padStart(2,'0')}`)]) {
+    const input=options.io.Dataset.fromSources({spectra:x},{sampleIds:ids,y,targetNames:['a']}).toJSON();
+    const {outcome}=await runBrowserPipeline(input,{...options,pipeline:ridge,folds:5});
+    assert.deepEqual(outcome.effective_plan.fold_set.folds.map(fold=>[...fold.validation_sample_ids].sort()),
+      Array.from({length:5},(_,k)=>ids.filter((_,i)=>i%5===k).sort()));
+    scores.push(outcome.score_set.reports.map(({partition,fold_id,metrics})=>[partition,fold_id,metrics]));
+  }
+  // scikit-learn: cross_val_predict(Ridge(0.5), x, y, cv=PredefinedSplit(arange(30) % 5)).
+  assert.ok(scores[0].some(([,,metrics])=>Math.abs(metrics.rmse-0.27030440716243087)<1e-12));
+  assert.deepEqual(scores[1],scores[0]);
+  assert.deepEqual(scores[2],scores[0]);
 });

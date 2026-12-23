@@ -137,7 +137,7 @@ def c_group_ids(o):
 
 
 def c_positional_folds(o):
-    # Positional instead of sorted-ID folds: swap one row between the two fold fits.
+    # Swap one row between the two fold fits.
     first, second = entries(o["fit"], "fit_cv:")[:2]
     a, b = first["physical_sample_ids"][0], second["physical_sample_ids"][0]
     first["physical_sample_ids"][0], second["physical_sample_ids"][0] = b, a
@@ -543,7 +543,7 @@ CONTROLS = [
     ("native.stack.moment_ridge.oof", "Meta-model OOF + 1e-9", c_meta_oof, ["oof_by_node.model:ridge"]),
     ("native.stack.retained_test_labels", "Final refit output + 1e-9", c_final, ["final.values_by_id"]),
     ("native.weighted_pls.origin_fallback", "Refit origin list truncated", c_group_ids, ["fit_scope.group_ids"]),
-    ("native.tune.pls_r2", "Positional instead of sorted-ID folds", c_positional_folds, ["fit_scope.fold_population"]),
+    ("native.tune.pls_r2", "One row in the other default fold", c_positional_folds, ["fit_scope.fold_population"]),
     ("native.tune.pls_r2", "Selected scale flipped", c_scale_patch, ["selection.selected_patch.scale"]),
     ("native.stack.retrain_excluded_rows", "Retrained OOF + 1e-12", c_retrain_oof, ["retrain.invariant.oof_averages"]),
     ("native.stack.retrain_excluded_rows", "Retrained fit record drops a row", c_retrain_influence, ["retrain.invariant.training_influence"]),

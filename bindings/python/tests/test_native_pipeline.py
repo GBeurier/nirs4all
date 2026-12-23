@@ -354,9 +354,10 @@ class NativePipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no observed training target"):
             run_pipeline(bad, selected)
 
-    def test_splitters_get_the_rows_sorted_by_sample_id(self):
-        """Every splitter returns the folds of a direct Methods call on the rows
-        sorted by sample ID, as in Core 0.10. The dataset has another order.
+    def test_splitters_get_the_dataset_row_order(self):
+        """Every splitter returns the folds of a direct Methods call.
+
+        Sample IDs sort differently from the rows, so any reordering shows.
         """
         from n4m import roles
 
@@ -365,8 +366,7 @@ class NativePipelineTest(unittest.TestCase):
         x, y = rng.normal(size=(rows, 5)), rng.normal(size=rows)
         ids = [f"s{i}" for i in rng.permutation(rows)]
         groups = rng.permutation(np.repeat(np.arange(8), 3))
-        order = np.argsort(ids)
-        position = {ids[row]: i for i, row in enumerate(order)}
+        position = {name: i for i, name in enumerate(ids)}
         splitters = [m for m in roles.manifest()["methods"] if "splitter" in m["roles"]]
         self.assertGreaterEqual(len(splitters), 9)
         for method in splitters:
@@ -395,10 +395,10 @@ class NativePipelineTest(unittest.TestCase):
             with self.subTest(method["method_id"]):
                 fitted = run_pipeline(data, {"steps": [step, *recipe()["steps"]], "candidates": [{}]})
                 direct = roles.method_class(method["method_id"])(**params)
-                target = y[order] if method["inputs"]["y"] != "none" else None
+                target = y if method["inputs"]["y"] != "none" else None
                 expected = [
                     (set(train.tolist()), set(test.tolist()))
-                    for train, test in direct.split(x[order], target, groups[order] if grouped else None)
+                    for train, test in direct.split(x, target, groups if grouped else None)
                 ]
                 actual = [
                     tuple({position[name] for name in fold[key]} for key in ("train_sample_ids", "validation_sample_ids"))

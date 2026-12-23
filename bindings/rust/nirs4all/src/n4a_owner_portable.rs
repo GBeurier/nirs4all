@@ -975,10 +975,12 @@ pub(crate) fn prepare_action(
         )?;
         validate_disjoint_calibration_relations(training, &relations)
             .map_err(NativeActionError::Identity)?;
-        if truth_provider
+        let truth = truth_provider
             .as_ref()
-            .is_none_or(|p| p.relations() != &relations)
-        {
+            .map(|p| p.relations().fingerprint())
+            .transpose()?;
+        // The provider lists the rows in dataset order; the fingerprint ignores the order.
+        if truth != Some(relations.fingerprint()?) {
             return Err(mismatch("truth provider and replay relations differ"));
         }
     }

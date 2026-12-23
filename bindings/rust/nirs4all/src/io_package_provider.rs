@@ -70,6 +70,25 @@ fn feature_matrix<'a>(
         })
 }
 
+/// Sample IDs in the row order of the dataset: the order that IO audited, or
+/// the training rows of a package read from files, which has no audit.
+fn input_row_order(package: &DatasetPackage, source_id: &str) -> Result<Vec<String>, String> {
+    let audited = package
+        .audits
+        .iter()
+        .find_map(|audit| audit.get("input_sample_ids"));
+    if let Some(ids) = audited {
+        return serde_json::from_value(ids.clone()).map_err(|error| error.to_string());
+    }
+    // IO refuses this cohort for rows without sample IDs or with weights. The
+    // relations then keep the order of IO.
+    Ok(
+        methods_pls_predict_cohort(&package.to_assembled(), "train", source_id)
+            .map(|cohort| cohort.sample_ids)
+            .unwrap_or_default(),
+    )
+}
+
 /// Add the source named by `fit_inputs.target_source` to the operands, as the
 /// training rows of a paired domain. The rows are joined by sample ID. Other
 /// recipes keep `operands` unchanged.
@@ -255,6 +274,12 @@ impl DatasetPackageMethodsProvider {
                 .as_ref()
                 .ok_or("Core Methods package training requires coordinator relations")?,
         )?;
+        // IO lists relations by sample ID. Folds and fits keep the dataset order.
+        let rows = input_row_order(package, source_id)?;
+        let positions: BTreeMap<_, _> = rows.iter().zip(0..).collect();
+        relations
+            .records
+            .sort_by_key(|record| positions.get(&record.sample_id.to_string()).copied());
         let mut content = provider.envelope().data_content_fingerprint.clone();
         if let Some(values) = &supplied {
             use sha2::{Digest, Sha256};

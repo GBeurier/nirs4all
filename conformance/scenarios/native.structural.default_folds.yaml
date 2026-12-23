@@ -1,10 +1,10 @@
 schema: nirs4all.test-scenario.v0
 id: native.structural.default_folds
-title: "Without declared folds, two folds dealt in turn over the rows sorted by ID"
+title: "Without declared folds, two folds dealt in turn over the rows in dataset order"
 families: [T05]
 origin:
   kind: new
-  ref: "Default folds of the published packages (Core 0.10.0, R 0.11.1, npm 0.10.0)"
+  ref: "Default folds of every host since Core 0.11.0; 0.10.0 sorted the sample IDs"
 route: native
 data: data/native_dense_14x3.no_folds.json
 query: data/native_dense_14x3.query.json

@@ -61,11 +61,11 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
   let workflow;
   try { workflow = await run(record(X, y, ids), options); }
   finally { methods.RolePipeline.prototype.fit = originalFit; }
-  // Rows are dealt to the folds in the order of their IDs, where s10 comes before s2.
+  // Rows are dealt to the folds in dataset order, although s10 sorts before s2.
   const { folds } = workflow.outcome.effective_plan.fold_set;
   assert.deepEqual(folds.map((fold) => [...fold.validation_sample_ids].sort()),
-    folds.map((_, k) => [...ids].sort().filter((_, i) => i % folds.length === k)));
-  // Row positions refer to the caller's rows, although s10 sorts before s2.
+    folds.map((_, k) => ids.filter((_, i) => i % folds.length === k).sort()));
+  // Row positions refer to the caller's rows.
   for (const row of workflow.predictions()) {
     assert.deepEqual(row.sample_indices, row.sample_ids.map((id) => ids.indexOf(id)));
     if (row.y_true.length > 0) assert.deepEqual(row.y_true, row.sample_ids.map((id) => y[ids.indexOf(id)]));

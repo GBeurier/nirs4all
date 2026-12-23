@@ -116,15 +116,14 @@ impl Partition {
 }
 
 /// The partition a scenario expects. Folds come from the data (`declared`),
-/// from the published default rule (`interleaved`: training rows sorted by ID as
-/// text, then dealt in turn), or from the anchor when a splitter chooses them (`anchor`).
+/// from the default rule (`interleaved`: training rows dealt in turn, in dataset
+/// order), or from the anchor when a splitter chooses them (`anchor`).
 fn expected_partition(data: &Value, spec: &Value, anchor: &Value) -> Partition {
     let mut part = partition(data);
     match spec["folds"].as_str() {
         Some("interleaved") => {
             let mut rows: Vec<String> = strings(&data["dataset"]["sample_ids"]);
             rows.retain(|id| part.train.contains(id));
-            rows.sort();
             generated_folds(&mut part, &rows, spec["count"].as_u64().unwrap_or(2) as usize)
         }
         Some("anchor") => {

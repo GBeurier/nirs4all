@@ -613,9 +613,8 @@ def conformal(root: Path, core: Path) -> None:
 
     train_x = features(spectra(record))
     train_y = np.asarray(record["dataset"]["y"]["values"], dtype=float).ravel()
-    # Two folds dealt in the order of the sorted sample IDs.
-    fold = np.empty(len(train_y), dtype=int)
-    fold[np.argsort(record["dataset"]["sample_ids"])] = np.arange(len(train_y)) % 2
+    # Two folds dealt in dataset order.
+    fold = np.arange(len(train_y)) % 2
     oof_rmse = {}
     for count in (1, 2):
         pooled = np.empty(len(train_y))

@@ -391,6 +391,16 @@ fn mixed_training_facts_preserve_io_order_masks_and_fold_provenance() {
     let legacy = DatasetPackageMethodsProvider::new(&all_train, "spectra").unwrap();
     let scoped =
         DatasetPackageMethodsProvider::for_product_pipeline(&all_train, "spectra", false).unwrap();
+    // Both hold the relations in the caller's row order.
+    assert_eq!(
+        json!(scoped
+            .relations()
+            .records
+            .iter()
+            .map(|r| r.sample_id.to_string())
+            .collect::<Vec<_>>()),
+        all_train.audits[0]["input_sample_ids"]
+    );
     assert_eq!(
         serde_json::to_vec(legacy.relations()).unwrap(),
         serde_json::to_vec(scoped.relations()).unwrap()

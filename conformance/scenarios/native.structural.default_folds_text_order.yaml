@@ -1,10 +1,10 @@
 schema: nirs4all.test-scenario.v0
 id: native.structural.default_folds_text_order
-title: "Without declared folds, sample names are sorted as text, so s10 comes before s2"
+title: "Without declared folds, the order of the sample names (s2, s10, s1) does not change the folds"
 families: [T05]
 origin:
   kind: new
-  ref: "Default folds of the published packages (Core 0.10.0, R 0.11.1, npm 0.10.0)"
+  ref: "Default folds of every host since Core 0.11.0; 0.10.0 sorted the sample IDs"
 route: native
 data: data/native_text_order_8x5.no_folds.json
 query: data/native_text_order_8x5.query.json
