@@ -1141,6 +1141,7 @@ tests/unit/pipeline/execution/refit/test_refit_p2c.py::TestRunResultRefitPropert
 tests/unit/pipeline/execution/refit/test_warm_start.py::TestApplyWarmStartBase
 tests/unit/pipeline/execution/refit/test_warm_start.py::TestResolveWarmStartFold
 tests/unit/pipeline/execution/refit/test_warm_start.py::TestSklearnApplyWarmStart
+tests/unit/pipeline/execution/test_source_merge_replay.py
 tests/unit/pipeline/steps/test_custom_extensibility.py
 tests/unit/pipeline/storage/test_aggregated_predictions.py::TestChainSummaryCountAndPagination
 tests/unit/pipeline/storage/test_aggregated_predictions.py::TestFiltering
