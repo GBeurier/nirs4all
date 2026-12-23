@@ -24,12 +24,12 @@ battery_fixture <- local({
   }
 })
 
-# Every declared default explicitly, then the values of the case.
+# Every declared default that is active explicitly, then the values of the case.
 battery_params <- function(node, case) {
   declared <- Filter(function(p) !is.null(p$default), node$parameters)
   params <- stats::setNames(lapply(declared, `[[`, "default"), vapply(declared, `[[`, "", "name"))
   params[names(case$parameters)] <- case$parameters
-  for (p in node$parameters) if (!is.null(p$active_when) &&
+  for (p in node$parameters) if (!is.null(p$active_when) && !p$name %in% names(case$parameters) &&
       !any(params[[p$active_when$parameter]] %in% unlist(p$active_when$values)))
     params[[p$name]] <- NULL
   types <- stats::setNames(vapply(node$parameters, `[[`, "", "type"),
@@ -99,11 +99,17 @@ battery_features <- function(data) sprintf("f%02d", seq_len(ncol(data$X)))
 battery_object <- function(values, names) stats::setNames(as.list(values), names)
 
 # IO record of some rows. Prediction records carry no target. Groups are declared
-# only for a node that reads them: declared groups may not cross the folds.
-battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE) {
+# only for a node that reads them: declared groups may not cross the folds. With
+# `reference`, a second source holds the paired reference spectra, in reverse order.
+battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE, reference = FALSE) {
   n <- length(rows)
   ids <- as.list(data$ids[rows])
-  matrix_rows <- function(M) lapply(rows, function(i) as.list(M[i, ]))
+  matrix_rows <- function(M, at = rows) lapply(at, function(i) as.list(M[i, ]))
+  source <- function(name, M, at) list(name = name, sample_ids = as.list(data$ids[at]),
+    representation_id = "signal_1d", axes = list("sample", "wavelength"),
+    feature_names = as.list(battery_features(data)), axis_units = list(wavelength = data$unit),
+    axis_coordinates = list(wavelength = as.list(data$axis)),
+    array = list(dtype = "float64", shape = list(n, ncol(M)), values = matrix_rows(M, at)))
   classification <- !is.null(data$codes)
   y <- if (partition != "train") NULL else
     if (classification) list(dtype = "int64", shape = list(n), values = as.list(data$codes[rows])) else
@@ -112,11 +118,8 @@ battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE) 
   list(schema = "nirs4all.dataset.v1", schema_version = 1L, origin_ids = ids,
     fold_ids = if (is.null(folds)) rep(list(NULL), n) else as.list(paste0("fold", folds)),
     dataset = list(schema = "nirs4all.multimodal-dataset", schema_version = 1L, name = "battery",
-      sample_ids = ids, sources = list(list(name = "spectra", sample_ids = ids,
-        representation_id = "signal_1d", axes = list("sample", "wavelength"),
-        feature_names = as.list(battery_features(data)), axis_units = list(wavelength = data$unit),
-        axis_coordinates = list(wavelength = as.list(data$axis)),
-        array = list(dtype = "float64", shape = list(n, ncol(data$X)), values = matrix_rows(data$X)))),
+      sample_ids = ids, sources = c(list(source("spectra", data$X, rows)),
+        if (reference) list(source("reference", data$X_target, rev(rows)))),
       y = y, groups = if (groups) list(dtype = "<U8", shape = list(n),
         values = as.list(sprintf("group%02d", data$groups[rows]))),
       partitions = list(dtype = "<U7", shape = list(n), values = rep(list(partition), n)),
@@ -125,8 +128,9 @@ battery_record <- function(data, rows, partition, folds = NULL, groups = FALSE) 
 }
 
 # The pipeline carries the parameters of the case only: the owners apply the
-# defaults. Only a target domain needs a table outside the recipe (operands).
-battery_recipe <- function(node, case, data) {
+# defaults. A target domain is a table outside the recipe (operands), or with
+# `archive`, where no operand can be given, the second source of the record.
+battery_recipe <- function(node, case, data, archive = FALSE) {
   empty <- structure(list(), names = character())
   role <- switch(case$role, filter = "sample_filter", case$role)
   if (role %in% c("transform", "multi_source"))
@@ -147,7 +151,8 @@ battery_recipe <- function(node, case, data) {
   if ("groups" %in% uses) inputs$groups <- list(relations = TRUE)
   if ("sample_weight" %in% uses)
     inputs$sample_weight <- list(values = battery_object(data$weight[data$train], data$ids[data$train]))
-  if ("target_domain" %in% uses) inputs$target_domain <- "reference"
+  if ("target_domain" %in% uses) inputs <- c(inputs,
+    if (archive) list(target_source = 1L) else list(target_domain = "reference"))
   if (length(inputs)) step$fit_inputs <- inputs
   steps <- if (role %in% c("regressor", "classifier")) list(step) else
     list(step, list(method_id = "models.regularized.ridge", role = "regressor", params = list(alpha = 0.01)))
@@ -210,13 +215,16 @@ battery_run <- function(node, case, directory, methods_sha256) {
   data <- battery_data(case)
   train <- data$train
   recipe <- battery_recipe(node, case, data)
-  record <- battery_record(data, train, "train", if (case$role != "splitter") data$fold[train],
-    groups = "groups" %in% names(case$inputs))
+  training_record <- function(reference) battery_record(data, train, "train",
+    if (case$role != "splitter") data$fold[train],
+    groups = "groups" %in% names(case$inputs), reference = reference)
+  record <- training_record(FALSE)
   dir.create(directory)
   file_in <- function(name) file.path(directory, name)
   test <- battery_record(data, data$test, "predict")
   battery_write_json(test, file_in("test.json"))
-  battery_write_json(record, record_path <- tempfile(fileext = ".json"))
+  battery_write_json(training_record("target_domain" %in% names(case$inputs)),
+                     record_path <- tempfile(fileext = ".json"))
   on.exit(unlink(record_path))
 
   out <- list(reference = battery_try(battery_reference(node, case, data)))
@@ -236,9 +244,9 @@ battery_run <- function(node, case, directory, methods_sha256) {
   out$folds <- lapply(out$folds, function(fold)
     list(train = sort(unlist(fold$train_sample_ids), method = "radix"),
          validation = sort(unlist(fold$validation_sample_ids), method = "radix")))
-  if (is.null(recipe$operands))
-    out$n4a <- battery_try(nirs4all_n4a_produce(record_path, recipe$pipeline, file_in("model.n4a"),
-                                                methods_library_sha256 = methods_sha256))
+  out$n4a <- battery_try(nirs4all_n4a_produce(record_path,
+    battery_recipe(node, case, data, archive = TRUE)$pipeline, file_in("model.n4a"),
+    methods_library_sha256 = methods_sha256))
   out
 }
 
