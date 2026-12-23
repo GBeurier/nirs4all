@@ -283,3 +283,23 @@ def test_full_training_without_splitter_applies_refit_controls_once(tmp_path, mo
     assert np.isnan(result.cv_best_score)
     assert result._dagml_refit_artifacts[0]["estimator"]._nirs4all_training_controls["model_params"] == {"alpha": 7}
     result.close()
+
+
+def test_a_step_of_methods_keeps_the_pipeline_folds_for_an_aom_model(tmp_path):
+    import nirs4all
+
+    roles = pytest.importorskip("n4m.roles")
+    aom_search = pytest.importorskip("n4m.model_selection.aom_search")
+    rng = np.random.default_rng(0)
+    X = np.cumsum(rng.normal(size=(60, 50)), axis=1) + 5
+    y = X[:, 10] - X[:, 30] + rng.normal(scale=3, size=60)
+
+    def score(steps, spectra, policy):
+        model = {"model": aom_search.AOMPLSRegressor(max_components=8, cv=5), "train_params": {"use_pipeline_folds_for_aom": policy}}
+        with nirs4all.run([*steps, KFold(4, shuffle=True, random_state=3), model], (spectra, y),
+                          workspace_path=tmp_path / f"{len(steps)}{policy}", save_charts=False, verbose=0) as result:
+            return result.cv_best_score
+
+    ready = roles.SNV().fit_transform(X)
+    assert score([roles.SNV()], X, "required") == pytest.approx(score([], ready, "required"), abs=1e-6)
+    assert score([roles.SNV()], X, "auto") != pytest.approx(score([roles.SNV()], X, False), abs=1e-3)

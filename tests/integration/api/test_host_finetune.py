@@ -1,11 +1,14 @@
 """Host optimizer proposals with true DAG evaluation and isolated outer folds."""
 
 import json
+import sys
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -756,3 +759,39 @@ def test_operator_choices_keep_their_own_conditional_parameters(tmp_path):
     key = "alpha" if isinstance(fitted.named_steps["est"], Ridge) else "n_components"
     assert fitted.get_params()[f"est__{key}"] == selected[f"est__{key}"]
     result.close()
+
+
+@pytest.mark.parametrize("before", [[], [StandardScaler()]])
+@pytest.mark.parametrize("name", ["SNV", "FirstDerivative"])
+def test_a_search_behind_a_methods_step_fits_that_step_in_each_inner_fold(tmp_path, monkeypatch, before, name):
+    """The search gets the rows of the final model, not the source, and no state of its validation rows."""
+    from sklearn.base import BaseEstimator, TransformerMixin
+
+    import nirs4all
+
+    roles = pytest.importorskip("n4m.roles")
+
+    class HostStep(TransformerMixin, BaseEstimator):
+        def fit(self, X, y=None):
+            self.role_ = getattr(roles, name)().fit(X, y)
+            return self
+
+        def transform(self, X):
+            return self.role_.transform(X)
+
+    module = ModuleType("host_step_of_methods")
+    HostStep.__module__, HostStep.__qualname__ = module.__name__, "HostStep"
+    module.HostStep = HostStep
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    rng = np.random.default_rng(0)
+    X = np.cumsum(rng.normal(size=(60, 50)), axis=1) + 5
+    y = X[:, 10] - X[:, 30]
+
+    def score(step):
+        search = {"n_trials": 3, "sampler": "tpe", "seed": 42, "model_params": {"alpha": ("float", 0.001, 5.0)}}
+        with nirs4all.run([*before, step, KFold(3), {"model": Ridge(), "finetune_params": search}], (X, y),
+                          workspace_path=tmp_path / type(step).__name__, save_charts=False, verbose=0) as result:
+            return result.cv_best_score
+
+    # The host route passes the output of StandardScaler on as float32.
+    assert score(getattr(roles, name)()) == pytest.approx(score(HostStep()), abs=1e-6)

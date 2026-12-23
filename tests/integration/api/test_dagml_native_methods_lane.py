@@ -488,8 +488,8 @@ def test_host_tuning_after_fixed_row_transforms(spectra, monkeypatch):
     result = run(steps, (x, y), monkeypatch, native_lane=True)
     assert result.execution_lane == "mixed"
     assert np.isfinite(result.cv_best_score)
-    with pytest.raises(ValueError, match="native nested training"):
-        run([StandardScaler(), *steps[1:]], (x, y), monkeypatch, native_lane=True)
+    scaled = run([StandardScaler(), *steps[1:]], (x, y), monkeypatch, native_lane=True)
+    assert scaled.execution_lane == "mixed" and np.isfinite(scaled.cv_best_score)
 
 
 @pytest.mark.parametrize("host", [False, True])

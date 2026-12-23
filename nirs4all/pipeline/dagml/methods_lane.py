@@ -444,9 +444,9 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
         declared = pipeline[position]
         controls = declared.get("metadata", {}) if isinstance(declared, dict) else {}
         if "nirs4all_finetune_params" in controls:
-            # Only a fixed, row-wise prefix whose entire fitted state is
-            # input width can be shared across the host's inner training folds.
-            prefix = [_methods_descriptor(role) for role in steps[:position]]
+            # The search fits the steps before the model again in each inner fold:
+            # Python steps, and fixed, row-wise Methods steps whose entire fitted state is the input width.
+            prefix = [_methods_descriptor(role) for role in steps[:position] if role is not None]
             if (estimator is not None or position != len(steps) - 1 or "steps" in native
                     or any(not item or item["state_format"] != "width" or item["roles"] != ["transformer"] for item in prefix)):
                 raise ValueError("Adaptive tuning with Methods nodes requires a native nested training profile")
@@ -622,7 +622,12 @@ def _host_refit_artifacts(
         for node_id, variant, bundle in host.refits:
             chain = _x_chain(graph, node_id, variant, states, host_transforms=host_transforms)
             if chain:
-                bundle["estimator"] = make_pipeline(*chain, bundle["estimator"])
+                model = bundle["estimator"]
+                bundle["estimator"] = make_pipeline(*chain, model)
+                # As on the host lane, the final estimator holds the record of its search and of its training controls.
+                for name in ("_nirs4all_host_hpo", "_nirs4all_host_hpo_history", "_nirs4all_training_controls"):
+                    if hasattr(model, name):
+                        setattr(bundle["estimator"], name, getattr(model, name))
             captured.append(bundle)
     return captured
 

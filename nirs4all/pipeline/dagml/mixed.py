@@ -10,6 +10,8 @@ from .resolver import MaterializationResolver
 
 
 class _EdgeResolver(MaterializationResolver):
+    search_edges: list[dict[str, Any]] = []
+
     def __init__(self, base: MaterializationResolver, partitions: list[Any]) -> None:
         super().__init__(base._dataset, base._identity)
         self.rows = {key: row for ids, values, width in partitions for key, row in zip(ids, np.asarray(values).reshape(-1, width), strict=True)}
@@ -26,8 +28,9 @@ class HostOperators:
     """Invoke only the scheduled host node. Upstream features are already fitted."""
 
     def __init__(self, graph: dict[str, Any], resolver: MaterializationResolver, fold_set: dict[str, Any] | None = None) -> None:
-        # Classifiers read the folds to know if they vote (`_votes_over_folds`).
-        self.nodes = {node["id"]: {**node, "metadata": {**(node.get("metadata") or {}), "nirs4all_vote_fold_set": fold_set}} for node in graph["nodes"]}
+        # As on the host lane: classifiers read the folds to know if they vote, AOM models use them when the step asks for it.
+        self.nodes = {node["id"]: {**node, "metadata": {**(node.get("metadata") or {}), "nirs4all_pipeline_fold_set": fold_set}} for node in graph["nodes"]}
+        self.edges = graph["edges"]
         self.resolver = resolver
         self.transforms: dict[tuple[str, str], Any] = {}
         self.refits: list[tuple[str, str, dict[str, Any]]] = []
@@ -55,6 +58,7 @@ class HostOperators:
                     key = next(iter(axes))
                     view["extra"]["feature_axes"] = {key: [axes[key][int(c[1:])] for c in columns]}
         resolver = _EdgeResolver(self.resolver, [rows for rows in (fit, validation, test) if rows is not None])
+        resolver.search_edges = self.edges
         target = self.nodes[node_id].get("metadata", {}).get("nirs4all_target_transform")
         result = run_node(task, resolver, self.nodes.__getitem__, self.store, [], target)
         if task["phase"] == "REFIT":

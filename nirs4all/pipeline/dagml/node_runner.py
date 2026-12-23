@@ -1547,6 +1547,17 @@ def _attach_search_evidence(estimator: Any, store: MutableMapping[Any, Any], nod
             ]
 
 
+def _declared_operator(node: dict[str, Any], overrides: dict[str, Any] | None) -> Any:
+    """Build the unfitted operator of a transform node, a Methods one included."""
+    reference = node["operator"].get("ref") if isinstance(node["operator"], dict) else None
+    if reference is None:
+        return route_graph_node(node, variant_overrides=overrides)
+    from nirs4all.pipeline.config.component_serialization import deserialize_component
+
+    params = {**(node.get("params") or {}), **(overrides or {})}
+    return deserialize_component({"class": reference, "params": {key: value for key, value in params.items() if key != "method_id"}})
+
+
 def _resolve_finetune_best_params(
     *,
     graph_node: dict[str, Any],
@@ -1572,7 +1583,8 @@ def _resolve_finetune_best_params(
 
     if resolver.expand_with_augmented_children(train_ids, task.get("fold_id") or "refit") != train_ids:
         raise ValueError("Local HPO does not support augmented training views")
-    ancestor_ids = _upstream_x_chain(node_id, edges)
+    # In a graph with Methods steps the model gets their rows. A search starts from the source and fits them again.
+    ancestor_ids = _upstream_x_chain(node_id, edges or getattr(resolver, "search_edges", None))
     ancestor_nodes = [node_lookup(identifier) for identifier in ancestor_ids]
     if any(node["kind"] != "transform" for node in ancestor_nodes):
         raise ValueError("Local HPO requires a linear preprocessing recipe without feature or prediction joins")
@@ -1600,7 +1612,7 @@ def _resolve_finetune_best_params(
         inner_nodes = ancestor_nodes[1:]
     # Reconstruct declarations, never a fitted outer handle. Native inner
     # transform tasks fit this recipe independently for each candidate/fold.
-    inner_upstream = [route_graph_node(node, variant_overrides=_variant_overrides(task, node["id"])) for node in inner_nodes]
+    inner_upstream = [_declared_operator(node, _variant_overrides(task, node["id"])) for node in inner_nodes]
     residual_targets = task.get("residual_targets")
     if isinstance(residual_targets, dict):
         by_sample = dict(zip(residual_targets["sample_ids"], residual_targets["values"], strict=True))
@@ -1890,8 +1902,7 @@ def _votes_over_folds(task: dict[str, Any], metadata: dict[str, Any]) -> bool:
     """
     if task["phase"] != "FIT_CV":
         return False
-    # A graph with Methods nodes has its own key: the other one also gives the folds to AOM models.
-    fold_set = metadata.get("nirs4all_pipeline_fold_set") or metadata.get("nirs4all_vote_fold_set") or {}
+    fold_set = metadata.get("nirs4all_pipeline_fold_set") or {}
     folds = fold_set.get("folds", [])
     validated = [sample_id for fold in folds for sample_id in fold["validation_sample_ids"]]
     return len(set(validated)) != len(validated)

@@ -505,6 +505,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Of two step keywords in one step, such as
     `{"y_processing": ..., "exclude": ...}`, only one runs. Write one step for
     each.
+- **Read again the results of `finetune_params` after an `n4m.roles` step, and
+  run these searches again.** The search scored its candidates on the spectra
+  before that step, so the final model could get the wrong parameters. In an
+  example with `SNV` and a `Ridge`, the search chose alpha 1.873, with an RMSECV
+  of 1.698. On the SNV rows it chooses 4.754, with an RMSECV of 1.583, the values
+  of scikit-learn. A search with a scikit-learn step before the `n4m` step was
+  refused and now runs.
+- After an `n4m.roles` step, `use_pipeline_folds_for_aom` uses the folds of the
+  pipeline: `"required"` failed, and `"auto"` used the folds of the model without
+  a message. The exported model also keeps the record of its search.
 - After `finetune_params`, `best_params` gives the selected values on the
   rows of the final model. It was empty. The other rows stay empty.
 - An `n4m.roles` model is refused before the run when a stack reads its
