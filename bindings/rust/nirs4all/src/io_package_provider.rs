@@ -361,6 +361,7 @@ impl DatasetPackageMethodsProvider {
                     ));
                 }
             }
+            warnings.sort();
             relations
                 .records
                 .retain(|record| record.tags.iter().any(|tag| tag == "partition:train"));

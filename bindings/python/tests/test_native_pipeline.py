@@ -447,6 +447,15 @@ class NativePipelineTest(unittest.TestCase):
                     self.assertNotIn("test", {row["partition"] for row in outcome["score_set"]["reports"]})
                 self.assertEqual(first["oof_averages"], second["oof_averages"])
                 self.assertEqual(first["selected_variant_id"], second["selected_variant_id"])
+        # The larger count comes first here; DAG-ML accepts only sorted warnings.
+        data["dataset"]["partitions"]["values"] = ["train"] * 9 + ["predict"] * 2 + ["test"]
+        self.assertEqual(
+            run_pipeline(data, pipeline=recipe()).outcome["warnings"],
+            [
+                "not predicted during training: 1 rows of the `test` partition",
+                "not predicted during training: 2 rows of the `predict` partition",
+            ],
+        )
 
     def test_an_operand_that_no_step_reads_is_reported(self):
         data = fixture()
