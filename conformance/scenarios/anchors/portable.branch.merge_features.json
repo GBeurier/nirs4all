@@ -4,6 +4,11 @@
   "tool": "tools/derive_anchors.py",
   "owners": {
    "nirs4all-methods": "1.10.1"
+  },
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_predictions": 4.218847493575595e-15,
+   "max_abs_rmse": 7.355227538141662e-16
   }
  },
  "split": {

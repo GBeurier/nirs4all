@@ -1,7 +1,12 @@
 {
  "provenance": {
   "method": "stored-catalogue-anchor",
-  "source": "nirs4all-core/tests/parity/fixtures/native_stack.json#cold_predictions"
+  "source": "nirs4all-core/tests/parity/fixtures/native_stack.json#cold_predictions",
+  "tool": "tools/derive_anchors.py",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_replay": 4.440892098500626e-15
+  }
  },
  "replay": {
   "sample_ids": [
