@@ -19,8 +19,7 @@ recipe:
 expect:
   outcome: run
   anchor: anchors/repeated_cv.unequal_visits.json
-  warnings:
-    - "not predicted during training: 2 rows of the `test` partition"
+  warnings: ["not predicted during training: 2 rows of the `test` partition"]
   selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
   oof: {atol: 1.0e-12}
   scores: {kind: regression, atol: 1.0e-12}
