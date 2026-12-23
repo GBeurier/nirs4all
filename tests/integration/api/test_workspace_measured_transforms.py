@@ -1,5 +1,6 @@
 """A reloaded SDK transform must still belong to the measured installation."""
 
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -39,9 +40,11 @@ def test_native_replay_measures_the_transform_adapters_used_in_concat(tmp_path, 
         files[StandardNormalVariate.__module__] = str(changed)
         return files
 
-    with patch.object(host_dependencies, "provider_files", replace_adapter), patch("joblib.load", side_effect=AssertionError("loaded changed state")):
-        with pytest.raises((RuntimeError, ValueError), match="inventory|installation|lock|runtime"):
-            nirs4all.predict(selected, x[24:], trust_host_state=True)
+    # Another build of the SDK opens the model and says so. Without the measured adapter there would be no warning.
+    with patch.object(host_dependencies, "provider_files", replace_adapter):
+        with pytest.warns(UserWarning, match=rf"other package versions: nirs4all {re.escape(nirs4all.__version__)} \(other files\)"):
+            changed_build = nirs4all.predict(selected, x[24:], trust_host_state=True)
+    np.testing.assert_array_equal(changed_build.y_pred, restored.y_pred)
 
 
 def test_transform_inventory_never_imports_a_module_requested_by_a_project():

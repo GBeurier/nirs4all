@@ -347,7 +347,8 @@ else:
     module.write_text(module.read_text().replace("pass", "alpha_scale = 2"))
     changed = execute("predict")
     assert changed.returncode != 0
-    assert "refusal" in changed.stderr and "lab_models" not in changed.stderr.splitlines()[-1]
+    refusal = changed.stderr.splitlines()[-1]
+    assert "module 'lab_models', and its source file changed after the training" in refusal and str(module) in refusal
 
 
 @pytest.mark.parametrize("classes", [2, 3])

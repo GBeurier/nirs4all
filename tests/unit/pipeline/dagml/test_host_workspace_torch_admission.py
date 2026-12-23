@@ -1,11 +1,14 @@
 """Verify that Torch runtime admission and cold measurement never load model state."""
 
-import json
+import importlib
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
+from sklearn.model_selection import KFold
 
+import nirs4all
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
 from nirs4all.pipeline.dagml.host_dependencies import provider_files, torch_factory_provider
 from nirs4all.pipeline.dagml.host_workspace import check_host_pipeline, open_host_refit
@@ -29,28 +32,37 @@ def test_factory_measurement_records_the_source_without_import(tmp_path, monkeyp
 
 
 def test_missing_factory_dependency_refuses_cold_replay_before_hydration(tmp_path, monkeypatch):
-    operations = []
+    torch = pytest.importorskip("torch")
+    if torch.version.cuda or torch.version.hip or getattr(torch.version, "xpu", None):
+        pytest.skip("a CPU build of torch is needed to measure the factory")
+    name = "missing_factory_models"
+    source = tmp_path / "code" / f"{name}.py"
+    source.parent.mkdir()
+    source.write_text(
+        "from torch import nn\nfrom nirs4all.utils.backend import framework\n\n\n"
+        "@framework('pytorch')\ndef make_model(input_shape, params=None):\n    return nn.Sequential(nn.Flatten(), nn.Linear(4, 1))\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(source.parent))
+    x = np.random.default_rng(3).normal(size=(12, 4)).astype(np.float32)
+    project = tmp_path / "project"
+    model = DagMLTorchEstimator(factory_path=f"{name}.make_model", epochs=1, device="cpu")
+    with nirs4all.run([KFold(2), {"model": model}], (x, x[:, 0], {"train": 10}), workspace_path=project, verbose=0, save_charts=False) as result:
+        chain_id = result.best_final["chain_id"]
+        expected = np.ravel(result.best_final["y_pred"])
+    replayed = nirs4all.predict(data=x[10:], chain_id=chain_id, workspace_path=project, trust_host_state=True)
+    np.testing.assert_allclose(np.ravel(replayed.y_pred), expected, atol=2e-6)
 
-    def native_workspace(path, operation, **kwargs):
-        operations.append(operation)
-        assert operation == "read_record"
-        return {
-            "workspace_id": "workspace:test",
-            "revision": 7,
-            "result": {"payload_json": json.dumps({"provenance": {"python_providers": ["torch-factory:no_such_package.factory"]}})},
-        }
+    source.unlink()
+    sys.modules.pop(name, None)
+    importlib.invalidate_caches()
 
     def forbid_hydration(*args, **kwargs):
         pytest.fail("unmeasured host state was hydrated")
 
-    monkeypatch.setattr("nirs4all_core.native_workspace", native_workspace)
     monkeypatch.setattr("nirs4all.pipeline.dagml.general_archive._read_general_archive", forbid_hydration)
-    with pytest.raises(ValueError, match="trust_host_state=True"), open_host_refit(tmp_path, "run:test"):
+    with pytest.raises(ValueError, match="trust_host_state=True"), open_host_refit(project, chain_id):
         pass
-    assert operations == []
-    with pytest.raises(ValueError, match="Unmeasured installed module"), open_host_refit(tmp_path, "run:test", trust_host_state=True):
+    with pytest.raises(ValueError, match=f"{name}.*was not found"), open_host_refit(project, chain_id, trust_host_state=True):
         pass
-    assert operations == ["read_record"]
 
 
 def test_concrete_torch_templates_are_inert_and_phase_controls_cannot_swap_dependencies(monkeypatch):

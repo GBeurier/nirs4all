@@ -92,5 +92,5 @@ def test_refusals_name_the_exporting_version() -> None:
         nirs4all.predict(ROOT / "1.6.1" / "former_features_and_predictions.n4a", rows, verbose=0)
     with pytest.raises(RtError, match=r"did not record its version \(2026-.*BundleLoader"):
         nirs4all.predict(ROOT / "1.6.1" / "former_single_model.n4a", rows, verbose=0)
-    with pytest.raises(ValueError, match=r"exported by nirs4all 1\.6\.1.*MultiplicativeScatterCorrection"):
+    with pytest.raises(ValueError, match=r"saved by nirs4all 1\.6\.1.*MultiplicativeScatterCorrection"):
         nirs4all.predict(ROOT / "1.6.1" / "removed_operator.n4a", rows, verbose=0)
