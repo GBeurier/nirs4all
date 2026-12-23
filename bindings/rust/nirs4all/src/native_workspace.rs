@@ -961,7 +961,9 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         Unpack { archive } => snapshot::unpack(archive, root)?,
         _ => {}
     }
-    let flags = if write {
+    // A writer killed during its commit leaves a journal, which SQLite cannot roll back read-only.
+    let interrupted = root.join(format!("{CATALOG}-journal")).exists();
+    let flags = if write || interrupted {
         OpenFlags::SQLITE_OPEN_READ_WRITE
     } else {
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -1561,6 +1563,32 @@ mod tests {
             && r["sha256"] == "a".repeat(64)
             && r["variant_sha256"] == "c".repeat(64)));
         assert_eq!(call(request).unwrap_err().to_string(), "revision_conflict");
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_restores_the_catalog_of_a_writer_killed_in_its_commit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let [live, killed] = ["live", "killed"].map(|name| temp.path().join(name));
+        let call = |root: &Path, operation: Value| {
+            let request = json!({"schema":SCHEMA,"read_only":operation["name"] == "list","operation":operation});
+            execute(root, &request.to_string(), None)
+        };
+        call(&live, json!({"name":"create","project_id":"test"}))?;
+        fs::create_dir_all(killed.join("objects"))?;
+        let db = Connection::open(live.join(CATALOG))?;
+        db.execute_batch("PRAGMA cache_size=1; BEGIN IMMEDIATE")?;
+        db.execute(
+            "INSERT INTO entries(revision,id,kind,metadata) VALUES(1,'half','record',?1)",
+            [" ".repeat(1 << 20)],
+        )?;
+        // Copied now, the two files are those of a process killed at this point.
+        for name in [CATALOG.to_string(), format!("{CATALOG}-journal")] {
+            fs::copy(live.join(&name), killed.join(&name))?;
+        }
+        let view = call(&killed, json!({"name":"list"}))?;
+        assert_eq!(view["revision"], 0);
+        assert_eq!(view["result"]["runs"], json!([]));
         Ok(())
     }
 
