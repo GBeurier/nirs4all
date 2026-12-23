@@ -4,6 +4,7 @@ Configuration validation CLI commands for nirs4all.
 Provides commands for validating pipeline and dataset configuration files.
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -96,9 +97,9 @@ def add_config_commands(subparsers):
     )
     validate_parser.add_argument(
         '--check-imports',
-        action='store_true',
-        default=False,
-        help='Verify that class paths can be imported'
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help='Import the classes of a pipeline and check their parameters (default: true)'
     )
     validate_parser.set_defaults(func=config_validate)
 

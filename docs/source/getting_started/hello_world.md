@@ -206,7 +206,7 @@ if (run.status !== 0) process.exit(run.status);
 :::{tab-item} Shell
 ```bash
 nirs4all dataset validate dataset.yaml
-nirs4all config validate pipeline.yaml --type pipeline --check-imports
+nirs4all config validate pipeline.yaml --type pipeline
 
 python - <<'PY'
 import nirs4all

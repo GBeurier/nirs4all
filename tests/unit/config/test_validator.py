@@ -20,6 +20,9 @@ from nirs4all.config.validator import (
     validate_pipeline_config,
 )
 
+PLS = "sklearn.cross_decomposition.PLSRegression"
+SCALER = "sklearn.preprocessing.StandardScaler"
+
 
 class TestValidatePipelineConfig:
     """Test suite for pipeline configuration validation."""
@@ -131,7 +134,7 @@ pipeline:
         assert any("json" in e.lower() or "line" in e.lower() for e in errors)
 
     def test_null_step_warning(self):
-        """Test that null steps generate warnings or are caught by validation."""
+        """A run skips a null step, so the recipe is valid and a warning names the step."""
         config = {
             "pipeline": [
                 {"class": "sklearn.preprocessing.MinMaxScaler"},
@@ -140,12 +143,76 @@ pipeline:
             ]
         }
 
-        is_valid, errors, warnings = validate_pipeline_config(config)
+        assert validate_pipeline_config(config) == (True, [], ["Step 2 is null (will be skipped)"])
 
-        # Null steps may be caught as errors by schema validation
-        # or as warnings - either is acceptable
-        has_feedback = len(warnings) > 0 or len(errors) > 0
-        assert has_feedback, "Null step should generate a warning or error"
+    @pytest.mark.parametrize("step", [
+        {"modell": {"class": PLS}},
+        {"branch": {"a": [{"modell": {"class": PLS}}]}},
+        {"_or_": [{"modell": {"class": PLS}}, {"class": SCALER}]},
+    ])
+    def test_unknown_keyword(self, step):
+        """The keyword is refused without any import, wherever the step is."""
+        is_valid, errors, _ = validate_pipeline_config([{"class": SCALER}, step])
+        assert is_valid is False
+        (error,) = errors
+        assert error.startswith("Step 2: Unknown step keyword(s) ['modell']")
+
+    @pytest.mark.parametrize("step", [
+        PLS + "X",
+        {"class": PLS + "X"},
+        {"model": PLS + "X"},
+        {"model": {"class": PLS + "X"}},
+        {"model": {"class": PLS + "X", "params": {"n_components": {"_or_": [1, 2]}}}},
+        {"branch": {"a": [PLS + "X"], "b": [{"class": SCALER}]}},
+        {"branch": {"by_metadata": "site.name", "steps": {"north": [{"class": PLS + "X"}]}}},
+        {"_or_": [{"class": SCALER}, {"class": PLS + "X"}]},
+        {"model": {"class": "sklearn.multioutput.MultiOutputRegressor", "params": {"estimator": {"class": PLS + "X"}}}},
+    ])
+    def test_missing_class(self, step):
+        """A class that does not exist is found in every place of a recipe that holds one."""
+        is_valid, errors, _ = validate_pipeline_config([step], check_class_paths=True)
+        assert is_valid is False
+        (error,) = errors
+        assert error.startswith("Step 1: ") and "no attribute 'PLSRegressionX'" in error
+
+    @pytest.mark.parametrize("step", [
+        {"class": PLS, "params": {"n_componentz": 3}},
+        {"model": {"class": PLS, "params": {"n_componentz": 3}}},
+        {"model": {"class": PLS, "params": {"n_componentz": {"_range_": [1, 3]}}}},
+        {"model": {"class": PLS}, "n_componentz": 3},
+        {"model": {"class": PLS}, "n_componentz": {"_range_": [1, 3]}},
+        {"model": {"class": PLS}, "model_params": {"n_componentz": 3}},
+        {"model": {"class": PLS, "params": {"scale": False}}, "_grid_": {"n_componentz": [1, 3]}},
+    ])
+    def test_unknown_parameter(self, step):
+        """An unknown parameter is refused with the accepted names, in each way to write it."""
+        is_valid, errors, _ = validate_pipeline_config([step], check_class_paths=True)
+        assert is_valid is False
+        (error,) = errors
+        assert "n_componentz" in error and "'n_components'" in error
+
+    def test_valid_forms(self):
+        """Nothing is reported for the forms that a run accepts."""
+        config = [
+            "chart_2d",
+            SCALER,
+            {"split": "folds.csv", "group": ["site.name"]},
+            [{"preprocessing": {"class": SCALER}}, {"y_processing": [SCALER]}],
+            {"_or_": [{"class": SCALER}, None]},
+            {"branch": {"by_metadata": "site.name", "steps": {"a.b": [{"class": SCALER}]}}},
+            {"merge": "concat"},
+            {"name": "my.model", "model": {"class": PLS, "params": {"scale": False}}, "_grid_": {"max_iter": [100, 500], "n_components": [1, 3]}},
+        ]
+        assert validate_pipeline_config(config, check_class_paths=True) == (True, [], [])
+
+    def test_key_without_effect(self):
+        """The warning of a run about an ignored key is a warning here."""
+        step = {"y_processing": {"class": SCALER}, "scale": True}
+        is_valid, errors, warnings = validate_pipeline_config([step])
+        assert (is_valid, errors) == (True, [])
+        (warning,) = warnings
+        assert warning.startswith("Step 1: Keys without effect beside 'y_processing': ['scale']")
+
 
 class TestValidateDatasetConfig:
     """Test suite for dataset configuration validation."""

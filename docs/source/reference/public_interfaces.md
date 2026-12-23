@@ -829,10 +829,15 @@ Example:
 ```bash
 nirs4all dataset validate dataset.yaml
 nirs4all dataset inspect dataset.yaml --detect
-nirs4all config validate pipeline.yaml --type pipeline --check-imports
+nirs4all config validate pipeline.yaml --type pipeline
 nirs4all workspace init workspace
 nirs4all workspace query-best --workspace workspace --metric test_score -n 5
 ```
+
+`config validate` checks the step keywords of a pipeline with the rules of
+`run`, imports each class and creates it with its parameters. It reads no data
+and trains nothing, so a value that a model refuses during its fit is not
+found. `--no-check-imports` checks the keywords only.
 
 ## Result Objects
 

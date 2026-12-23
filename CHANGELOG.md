@@ -611,6 +611,17 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Several models after a merge. Each one is trained and scored on the same
   folds.
 
+### Checking a recipe
+
+- `nirs4all config validate` refuses an unknown step keyword, a class that does
+  not exist and an unknown parameter, with the number of the step. SDK 1.10.0
+  called all three valid. It now imports the classes by default:
+  `--no-check-imports` checks the keywords only. A value that a model refuses
+  during its fit is still found by the run only.
+- It accepts steps that are a class path, a chart name, a list or `null`, as
+  `run` does.
+- `run` names an unknown step keyword and lists the known ones.
+
 ### Calibration and prediction
 
 - **Recheck conformal intervals calibrated on a dataset with integer or text

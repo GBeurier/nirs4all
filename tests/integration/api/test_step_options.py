@@ -14,6 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, PowerTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
 
@@ -129,6 +130,19 @@ def test_a_step_with_two_keywords_warns_and_runs_one(tmp_path: Path) -> None:
 def test_an_unknown_parameter_of_a_model_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="alhpa"):
         nirs4all.run([KFold(3), {"model": Ridge(), "alhpa": 2.0}], _dataset(), workspace_path=tmp_path / "workspace", verbose=0)
+
+
+@pytest.mark.parametrize("place", ["step", "branch", "alternative"])
+def test_an_unknown_step_keyword_is_refused_before_any_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str) -> None:
+    wrong = {"preprocesing": StandardScaler()}
+    steps: list[Any] = {
+        "step": [wrong, Ridge()],
+        "branch": [{"branch": {"a": [wrong, Ridge()], "b": [Ridge()]}}, {"merge": "predictions"}, Ridge()],
+        "alternative": [{"_or_": [wrong, MinMaxScaler()]}, Ridge()],
+    }[place]
+    monkeypatch.setattr(Ridge, "fit", lambda *_: pytest.fail("a model was trained"))
+    with pytest.raises(RtError, match=r"Unknown step keyword\(s\) \['preprocesing'\].*'preprocessing'"):
+        nirs4all.run([KFold(3), *steps], _dataset(), workspace_path=tmp_path / "workspace", verbose=0)
 
 
 def test_a_recipe_file_is_checked_too(tmp_path: Path) -> None:

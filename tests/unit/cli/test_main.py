@@ -539,6 +539,16 @@ class TestCLIConfigValidate:
         exit_code = invoke_cli(["config", "validate", str(config_file)])
         assert exit_code in (0, 1)
 
+    def test_validate_checks_classes_unless_told_otherwise(self, tmp_path, capsys):
+        """A missing class makes the file invalid, and --no-check-imports leaves the classes aside."""
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text("pipeline:\n  - model: {class: sklearn.linear_model.Rigde}\n")
+        assert invoke_cli(["config", "validate", str(config_file)]) == 1
+        assert "no attribute 'Rigde'" in capsys.readouterr().out
+        assert invoke_cli(["config", "validate", str(config_file), "--no-check-imports"]) == 0
+        config_file.write_text("pipeline:\n  - model: {class: sklearn.linear_model.Ridge}\n")
+        assert invoke_cli(["config", "validate", str(config_file)]) == 0
+
 
 class TestCLIConfigSchema:
     """Test 'nirs4all config schema' command."""

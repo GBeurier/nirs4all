@@ -16,6 +16,7 @@ _STEP_OPTIONS: dict[str, frozenset[str]] = {
     "exclude": frozenset({"name", "mode", "keep_in_oof", "cascade_to_augmented"}),
     "feature_augmentation": frozenset({"name", "action"}),
     "branch": frozenset({"name", "parallel", "n_jobs"}),
+    "auto_transfer_preproc": frozenset(),
     **dict.fromkeys(("y_processing", "tag", "sample_augmentation", "concat_transform", "merge", "merge_sources",
                      "rep_to_sources", "rep_to_pp", "residual"), frozenset({"name"})),
 }
@@ -33,6 +34,9 @@ def warn_unused_step_keys(steps: Any) -> None:
 
     The recipe runs as if the key were absent. Other keys beside ``model`` are
     parameters of the estimator, which refuses the unknown ones.
+
+    Raises:
+        NotImplementedError: If a step has no known step keyword.
     """
     if isinstance(steps, list):
         for step in steps:
@@ -42,6 +46,7 @@ def warn_unused_step_keys(steps: Any) -> None:
         return
     keywords = [key for key in steps if key in _STEP_OPTIONS]
     if not keywords:
+        _refuse_unknown_keyword(steps)
         _warn_component_keys(steps)
         for key, value in steps.items():
             # The alternatives and stages of a generator are steps; the mapping of a grid holds parameters.
@@ -79,6 +84,16 @@ def warn_unused_step_keys(steps: Any) -> None:
             bodies = value.get("steps") if any(key in value for key in _BRANCH_CRITERIA) else value
             value = list(bodies.values()) if isinstance(bodies, dict) else bodies
         warn_unused_step_keys(value)
+
+
+def _refuse_unknown_keyword(step: dict[str, Any]) -> None:
+    """Accept a component, a generator or a chart, and refuse any other step without a step keyword."""
+    from nirs4all.pipeline.dagml.run_backend import _is_chart_step
+
+    unknown = [key for key in step if key not in _DESCRIPTIVE]
+    known = {"class", "function", "instance"} & step.keys() or any(str(key).startswith("_") for key in unknown)
+    if unknown and not known and not _is_chart_step(step):
+        raise NotImplementedError(f"Unknown step keyword(s) {unknown}. Step keywords: {sorted(_STEP_OPTIONS)}.")
 
 
 def _warn(message: str) -> None:

@@ -6,8 +6,10 @@ with detailed error messages including line numbers and suggestions.
 """
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional, Union
+from warnings import catch_warnings, simplefilter
 
 import yaml
 
@@ -129,8 +131,8 @@ PIPELINE_SCHEMA = {
             "type": "array",
             "description": "List of pipeline steps",
             "items": {
-                "type": "object",
-                "description": "A pipeline step (preprocessing, model, splitter, etc.)"
+                "type": ["object", "array", "string", "null"],
+                "description": "A pipeline step (preprocessing, model, splitter, etc.), a list of steps, a class path, or null for no step"
             },
             "minItems": 1
         },
@@ -448,19 +450,65 @@ def _check_file_paths(config: dict[str, Any], base_path: Path | None = None) -> 
 
     return warnings
 
+def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
+    """Build every component of a step as a run does before its first fit, and describe those that fail.
+
+    A text with a dot is a class path where a step or its operator is expected (``is_step``), and a plain value elsewhere.
+    """
+    from nirs4all.pipeline.config import component_serialization as components
+    from nirs4all.pipeline.config.generator import expand_spec_iter
+    from nirs4all.pipeline.dagml.steps import _RESERVED_STEP_KEYS, _apply_model_params
+
+    children: list[tuple[Any, bool]] = []
+    if isinstance(node, list):
+        children = [(item, is_step) for item in node]
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("branch", "steps") and isinstance(value, dict) and components._SEPARATION_KEYS.isdisjoint(value):
+                value = list(value.values())  # The keys are the names of the branches.
+            if key not in components._DESCRIPTIVE_KEYS:
+                holds_steps = key in ("model", "preprocessing", "y_processing", "branch", "steps") or str(key).startswith("_")
+                children.append((value, is_step and holds_steps))
+    errors = [error for child, holds_steps in children for error in _component_errors(child, holds_steps)]
+    yield from errors
+    is_model = is_step and isinstance(node, dict) and "model" in node
+    is_component = components._declares_component(node) if isinstance(node, dict) else is_step and isinstance(node, str) and "." in node
+    if errors or not (is_model or is_component):
+        return
+    if is_model:
+        parameters = {key: value for key, value in node.items() if key not in _RESERVED_STEP_KEYS}
+        for generator in ("_grid_", "_zip_"):
+            parameters.update({name: {"_or_": values} for name, values in parameters.pop(generator, {}).items()})
+        node = {"model": node["model"], **(node.get("model_params") or {}), **parameters}
+    try:
+        # The alternatives of a generator are checked one by one above. Its first variant is enough for the names.
+        built = components.deserialize_component(next(iter(expand_spec_iter(node))), strict_imports=True)
+        if is_model:
+            _apply_model_params([built])
+    except Exception as exc:  # A constructor can raise anything.
+        yield str(exc)
+
+
 def validate_pipeline_config(
     config_source: str | dict[str, Any] | list[Any],
     check_class_paths: bool = False
 ) -> tuple[bool, list[str], list[str]]:
     """Validate a pipeline configuration.
 
+    The step keywords are checked with the rules of :func:`nirs4all.run`. The
+    warnings name the keys that a run would ignore. Nothing is trained and no
+    data is read, so a value that a model refuses in its fit is not found.
+
     Args:
         config_source: Path to config file, or config dictionary.
-        check_class_paths: If True, verify that class paths are importable.
+        check_class_paths: If True, import each class and create it with its
+            parameters. This finds missing classes and unknown parameters.
 
     Returns:
         Tuple of (is_valid, errors, warnings).
     """
+    from nirs4all.pipeline.config.step_options import warn_unused_step_keys
+
     errors: list[str] = []
     warnings: list[str] = []
 
@@ -490,23 +538,15 @@ def validate_pipeline_config(
             if step is None:
                 warnings.append(f"Step {i+1} is null (will be skipped)")
 
-            if isinstance(step, dict) and 'class' in step:
-                class_path = step['class']
-
-                if check_class_paths:
-                    # Try to import the class
-                    try:
-                        module_path, class_name = class_path.rsplit('.', 1)
-                        import importlib
-                        module = importlib.import_module(module_path)
-                        if not hasattr(module, class_name):
-                            errors.append(
-                                f"Step {i+1}: Class '{class_name}' not found in module '{module_path}'"
-                            )
-                    except (ValueError, ImportError) as exc:
-                        errors.append(
-                            f"Step {i+1}: Cannot import class '{class_path}': {exc}"
-                        )
+            with catch_warnings(record=True) as ignored_keys:
+                simplefilter("always")
+                try:
+                    warn_unused_step_keys(step)
+                except NotImplementedError as exc:
+                    errors.append(f"Step {i+1}: {exc}")
+            warnings.extend(f"Step {i+1}: {item.message}" for item in ignored_keys)
+            if check_class_paths:
+                errors.extend(f"Step {i+1}: {error}" for error in _component_errors(step))
 
     return len(errors) == 0, errors, warnings
 
@@ -560,7 +600,7 @@ def validate_config_file(
         config_path: Path to the configuration file.
         config_type: 'pipeline', 'dataset', or None for auto-detection.
         check_files: For dataset configs, check if data files exist.
-        check_class_paths: For pipeline configs, verify class imports.
+        check_class_paths: For pipeline configs, import each class and create it with its parameters.
 
     Returns:
         Tuple of (is_valid, errors, warnings).
