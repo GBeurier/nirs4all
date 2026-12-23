@@ -115,6 +115,16 @@ def test_a_fold_is_found_by_its_number_or_its_text(built, tmp_path):
         assert pl.read_parquet(path).height == 6
 
 
+def test_the_newest_run_comes_first_with_its_rows_in_the_order_of_writing(built):
+    with WorkspaceStore.open_readonly(built) as store:
+        rows = store.query_predictions()
+        written = [(partition, fold) for fold in ("0", "1", "2", "avg", "w_avg") for partition in ("train", "val", "test")]
+        written += [("train", "final"), ("test", "final")]
+        assert rows.select("dataset_name", "partition", "fold_id").rows() == [(name, *row) for name in ("corn", "wheat") for row in written]
+        assert store.query_predictions(limit=1)["prediction_id"][0] == rows["prediction_id"][0]
+        assert store.query_predictions(limit=3, offset=16).equals(rows[16:19])
+
+
 def test_a_row_without_a_branch_or_a_refit_says_none(built):
     with WorkspaceStore.open_readonly(built) as store:
         rows = store.query_predictions(dataset_name="wheat")

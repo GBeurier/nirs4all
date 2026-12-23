@@ -1374,7 +1374,7 @@ class WorkspaceStore:
         fold_id: str | int | None = None, branch_id: int | None = None, pipeline_id: str | None = None,
         run_id: str | None = None, task_type: str | None = None, limit: int | None = None, offset: int = 0,
     ) -> pl.DataFrame:
-        """List evaluation outputs, display aliases and unscored predictions by partition.
+        """List evaluation outputs, display aliases and unscored predictions, the newest run first.
 
         Use ``partition="prediction"`` for the target-free outputs of a fitted
         model or :meth:`iter_prediction_records` to enumerate measurements.
@@ -1385,7 +1385,13 @@ class WorkspaceStore:
             if _matches(row["model_class"], model_class) and _matches(row["branch_id"], branch_id)
             and (task_type is None or matches_task_type(row["task_type"], task_type))
         ]
-        return _prediction_frame(_page(rows, limit, offset))
+        # The newest run comes first. Its rows keep the order of writing.
+        rows.sort(key=lambda row: row["created_at"])
+        started: dict[str, str] = {}
+        for row in rows:
+            started.setdefault(row["run_id"], row["created_at"])
+        rows.sort(key=lambda row: started[row["run_id"]], reverse=True)
+        return _prediction_frame(_slice(rows, limit, offset))
 
     def top_predictions(
         self, n: int, metric: str = "val_score", ascending: bool = True, partition: str = "val",
