@@ -13,6 +13,7 @@ import pytest
 from nirs4all_core import (
     native_workspace,
     native_workspace_capabilities,
+    open_workspace,
     run_multimodal,
 )
 from test_native_multimodal import ragged_fixture
@@ -538,6 +539,8 @@ def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
         )
     db.close()
     assert native_workspace(root, "list")["result"]["runs"] == [future]
+    with pytest.warns(UserWarning, match="later version of nirs4all.*future.v1"), open_workspace(root) as opened:
+        assert opened.runs() == [future]
     with pytest.raises(RuntimeError, match="unsupported_run_profile"):
         native_workspace(root, "verify_objects", read_only=True)
     with pytest.raises(RuntimeError, match="unsupported_run_profile"):

@@ -19,6 +19,10 @@ classdef Workspace < handle
                 'cli', obj.cli, 'readOnly', true);
             obj.workspaceId = receipt.workspace_id;
             obj.revision = receipt.revision;
+            if isfield(receipt.result, 'unsupported')
+                warning('nirs4all:workspace', ['The workspace holds entries of a later version ' ...
+                    'of nirs4all that cannot be read: %s'], jsonencode(receipt.result.unsupported));
+            end
         end
         function value = runs(obj)
             catalog = obj.read('list', struct());

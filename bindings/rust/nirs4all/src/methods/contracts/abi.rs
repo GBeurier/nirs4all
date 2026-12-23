@@ -119,7 +119,7 @@ pub(crate) fn validate_methods_estimator_descriptor(
         super::controller_specs::n4m_role_from_controller_id(descriptor.owner_controller.as_str());
     if !owner_role.is_some_and(|role| descriptor.roles.contains(&role)) {
         return Err(DagMlError::RuntimeValidation(format!(
-            "native estimator `{}` with roles {:?} cannot be owned by `{}`",
+            "native estimator `{}` with roles {:?} cannot be owned by `{}` in this version",
             descriptor.method_id, descriptor.roles, descriptor.owner_controller
         )));
     }

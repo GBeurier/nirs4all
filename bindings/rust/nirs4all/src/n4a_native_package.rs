@@ -240,7 +240,7 @@ fn select_entry<'a>(
     } else {
         let entry = candidates
             .next()
-            .ok_or_else(|| refusal("native entrypoint is unavailable"))?;
+            .ok_or_else(|| refusal("native entrypoint is unavailable in this version"))?;
         if candidates.next().is_some() {
             return Err(refusal(
                 "ambiguous native entrypoints; select an explicit entrypoint",

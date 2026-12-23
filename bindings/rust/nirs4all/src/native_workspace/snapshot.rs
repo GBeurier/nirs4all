@@ -2,7 +2,7 @@
 //! Members are stored without compression, so owner bytes stay addressable.
 //! The index repeats the catalog view for readers that do not open SQLite.
 use super::{
-    checked_revision, is_digest, list, outside_workspace, parent_directory, publish_file,
+    checked_revision, is_digest, later, list, outside_workspace, parent_directory, publish_file,
     visit_objects, Result, CATALOG,
 };
 use rusqlite::{Connection, OpenFlags};
@@ -101,9 +101,10 @@ fn describe(
         })?;
     let revision = checked_revision(&db, None)?;
     let view = list(&db)?;
+    let view = if importing { view } else { view.complete()? };
     if importing {
         for run in &view.runs {
-            if super::is_experiment(run)? {
+            if let Ok(true) = super::is_experiment(run) {
                 super::experiment::admit_snapshot(workspace, &db, run, false)?;
             }
         }
@@ -171,7 +172,7 @@ pub(super) fn unpack(archive: &Path, destination: &Path) -> Result<()> {
     copy_member(&mut archive.by_name(INDEX)?, &mut index)?;
     let index: Value = serde_json::from_slice(&index)?;
     if index["schema"] != SCHEMA {
-        return Err("unsupported_snapshot_schema".into());
+        return Err(later("unsupported_snapshot_schema", &index["schema"]));
     }
 
     let parent = parent_directory(destination);
@@ -179,6 +180,7 @@ pub(super) fn unpack(archive: &Path, destination: &Path) -> Result<()> {
     let objects = stage.path().join("objects");
     fs::create_dir(&objects)?;
     let mut catalog = String::new();
+    let mut extracted = json!({});
     for position in 0..archive.len() {
         let mut member = archive.by_index(position)?;
         let name = std::str::from_utf8(member.name_raw())?.to_owned();
@@ -192,6 +194,7 @@ pub(super) fn unpack(archive: &Path, destination: &Path) -> Result<()> {
         let mut output = fs::File::create_new(stage.path().join(&name))?;
         let hash = copy_member(&mut member, &mut output)?;
         output.sync_all()?;
+        extracted[&name] = json!(hash);
         match object {
             Some(expected) if expected != hash => return Err("object_integrity".into()),
             Some(_) => {}
@@ -201,15 +204,24 @@ pub(super) fn unpack(archive: &Path, destination: &Path) -> Result<()> {
 
     // Each described file was extracted from one member. With the index itself,
     // equal counts therefore leave no room for an unreferenced object.
-    let actual = describe(
+    let mut actual = describe(
         stage.path(),
         &stage.path().join(CATALOG),
         &catalog,
         true,
         |_, _| Ok(()),
     )?;
+    // The view and the objects of a later version's entries are not known here:
+    // keep every member that the index declares, so that version can read them.
+    if actual["catalog"].get("unsupported").is_some() {
+        actual["catalog"] = index["catalog"].clone();
+        actual["files"] = extracted;
+    }
     let files = actual["files"].as_object().map_or(0, |files| files.len());
-    if actual != index || files + 1 != archive.len() {
+    // A field that only the index has is optional content of a later version.
+    let described = actual.as_object().into_iter().flatten();
+    let mut same = described.map(|(field, value)| index[field] == *value);
+    if !same.all(|same| same) || files + 1 != archive.len() {
         return Err("snapshot_mismatch".into());
     }
     crate::durability::sync_directory(&objects)?;
@@ -366,7 +378,6 @@ mod tests {
             |m| edit(m, |index| index["project_id"] = json!("other")),
             |m| edit(m, |index| index["revision"] = json!(2)),
             |m| edit(m, |index| index["catalog"]["records"] = json!([])),
-            |m| edit(m, |index| index["extra"] = json!(true)),
             |m| m[1].1.push(b' '),
             |m| drop(m.remove(0)),
             |m| drop(m.remove(1)),

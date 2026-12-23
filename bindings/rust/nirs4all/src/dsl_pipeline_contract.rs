@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use dag_ml_core::{
     DslTrainingRecipe, NodeKind, PortablePredictorPackage, DSL_TRAINING_RECIPE_METADATA_KEY,
+    DSL_TRAINING_RECIPE_SCHEMA,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -18,6 +19,10 @@ struct Config {
 pub(super) fn validate(config: &Value, package: &PortablePredictorPackage) -> Result<(), String> {
     let config: Config = Deserialize::deserialize(config)
         .map_err(|e: serde_json::Error| format!("invalid DSL pipeline configuration: {e}"))?;
+    if config.pipeline.schema != DSL_TRAINING_RECIPE_SCHEMA {
+        let schema = config.pipeline.schema;
+        return Err(format!("recipe `{schema}` comes from a later version"));
+    }
     let campaign = &package.template.campaign;
     let recipe = config.pipeline.signed_value().map_err(|e| e.to_string())?;
     if campaign.metadata.get(DSL_TRAINING_RECIPE_METADATA_KEY) != Some(&recipe) {

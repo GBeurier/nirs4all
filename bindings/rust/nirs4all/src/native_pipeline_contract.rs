@@ -26,7 +26,7 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
         || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")
         || record["schema_version"] != 1
     {
-        return Err("unsupported native pipeline envelope".into());
+        return Err("unsupported native pipeline envelope, or one of a later version".into());
     }
     let package = dag_ml_core::PortablePredictorPackage::from_json(
         &serde_json::to_string(&record["package"]).map_err(|e| e.to_string())?,

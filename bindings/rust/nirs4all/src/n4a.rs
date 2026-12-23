@@ -336,7 +336,7 @@ impl<'de> Deserialize<'de> for FormatHeader {
 
 fn unsupported_format() -> N4aError {
     N4aError::UnsupportedFormat(
-        "only nirs4all.n4a.container.v1 / zip-stored.v1 reader 1 is supported".into(),
+        "only nirs4all.n4a.container.v1 / zip-stored.v1 reader 1 is supported, no later".into(),
     )
 }
 
@@ -356,8 +356,8 @@ pub(crate) fn probe_manifest(bytes: &[u8], ledger: &mut Ledger) -> Result<(), N4
 /// Strict typed decoding and structural validation of probed manifest bytes.
 /// The schema is closed, so an unknown field refuses before its value is decoded.
 pub(crate) fn decode_manifest(bytes: &[u8]) -> Result<N4aManifest, N4aError> {
-    let manifest: N4aManifest =
-        serde_json::from_slice(bytes).map_err(|e| invalid(&e.to_string()))?;
+    let manifest: N4aManifest = serde_json::from_slice(bytes)
+        .map_err(|e| invalid(&dag_ml_core::artifact_facets::name_later_version(e)))?;
     validate(&manifest)?;
     Ok(manifest)
 }

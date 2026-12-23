@@ -531,8 +531,7 @@ whole operation. After a lost response, reopen and inspect that marker
 before deciding whether to submit another request. References from other
 host records remain historical evidence and may point to a retired run.
 An identical retry with the current revision returns that receipt.
-Older readers that do not recognize this entry kind refuse to list the
-updated catalog.
+Core 0.10 and older refuse to list a catalog that holds this entry kind.
 
 Existing readers can finish using the immutable files. To obtain a smaller
 project, back up the new revision to a fresh destination and run

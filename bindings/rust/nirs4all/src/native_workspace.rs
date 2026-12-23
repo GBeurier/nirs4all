@@ -37,10 +37,14 @@ const ENTRIES_TABLE: &str = "CREATE TABLE entries(
 fn catalog_layout(db: &Connection) -> Result<i64> {
     match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
         version @ (1 | 2) => Ok(version),
-        _ => Err("unsupported_workspace_version".into()),
+        version => Err(later("unsupported_workspace_version", version)),
     }
 }
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn later(code: &str, what: impl std::fmt::Display) -> Box<dyn std::error::Error> {
+    format!("{code}: {what} comes from a later version of nirs4all").into()
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -468,7 +472,7 @@ fn is_experiment(run: &Value) -> Result<bool> {
     match run["profile"].as_str() {
         Some(experiment::PROFILE) => Ok(true),
         Some("nirs4all.native-multimodal.v1" | training::PROFILE) => Ok(false),
-        _ => Err("unsupported_run_profile".into()),
+        _ => Err(later("unsupported_run_profile", &run["profile"])),
     }
 }
 
@@ -488,7 +492,7 @@ fn backup(root: &Path, db: Connection, destination: &Path) -> Result<()> {
     let parent = parent_directory(destination);
     let stage = tempfile::tempdir_in(parent)?;
     let saved = backup_catalog(db, &stage.path().join(CATALOG))?;
-    let view = list(&saved)?;
+    let view = list(&saved)?.complete()?;
     drop(saved);
     let objects = stage.path().join("objects");
     fs::create_dir(&objects)?;
@@ -522,8 +526,11 @@ fn visit_objects(
         hashes.insert(reference(entry)?);
     }
     for run in view.runs.iter().chain(&view.experiment_variants) {
+        let Ok(experiment) = is_experiment(run) else {
+            continue; // Named in `unsupported`: its members are not known.
+        };
         hashes.insert(reference(run)?);
-        if is_experiment(run)? || run["profile"] == training::PROFILE {
+        if experiment || run["profile"] == training::PROFILE {
             for member in run["members"]
                 .as_object()
                 .ok_or("invalid_reference")?
@@ -771,10 +778,24 @@ struct Catalog {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     experiment_variants: Vec<Value>,
     unavailable: Vec<Value>,
+    /// Entries of a later version: named, so that the others stay readable.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unsupported: Vec<Value>,
+}
+
+impl Catalog {
+    /// Refuse to verify or copy a project with objects that this version cannot find.
+    fn complete(self) -> Result<Self> {
+        match self.unsupported.first() {
+            Some(entry) if entry["kind"] == "run" => Err(later("unsupported_run_profile", entry)),
+            Some(entry) => Err(later("unsupported_entry", entry)),
+            None => Ok(self),
+        }
+    }
 }
 
 fn list(db: &Connection) -> Result<Catalog> {
-    let mut entries = db.prepare("SELECT kind,metadata FROM entries ORDER BY revision")?;
+    let mut entries = db.prepare("SELECT kind,metadata,id FROM entries ORDER BY revision")?;
     let mut rows = entries.query([])?;
     let mut datasets = Vec::new();
     let mut recipes = Vec::new();
@@ -784,18 +805,25 @@ fn list(db: &Connection) -> Result<Catalog> {
     let mut removed_runs = Vec::new();
     let mut experiment_variants = Vec::new();
     let mut unavailable = Vec::new();
+    let mut unsupported = Vec::new();
     while let Some(row) = rows.next()? {
         let value = serde_json::from_str::<Value>(&row.get::<_, String>(1)?)?;
         match row.get::<_, String>(0)?.as_str() {
             "dataset" => datasets.push(value),
             "recipe" => recipes.push(value),
-            "run" => runs.push(value),
+            "run" => {
+                if is_experiment(&value).is_err() {
+                    let (id, profile) = (&value["run_id"], &value["profile"]);
+                    unsupported.push(json!({"id":id, "kind":"run", "profile":profile}));
+                }
+                runs.push(value);
+            }
             "prediction" => predictions.push(value),
             "record" => records.push(value),
             "removed_run" => removed_runs.push(value),
             "experiment_variant" => experiment_variants.push(value),
             "external" => unavailable.push(value),
-            _ => return Err("unsupported_entry".into()),
+            kind => unsupported.push(json!({"id":row.get::<_, String>(2)?, "kind":kind})),
         }
     }
     Ok(Catalog {
@@ -807,6 +835,7 @@ fn list(db: &Connection) -> Result<Catalog> {
         removed_runs,
         experiment_variants,
         unavailable,
+        unsupported,
     })
 }
 
@@ -1051,7 +1080,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             json!({"record":entry, "retired_count":members.len()})
         }
         VerifyObjects {} => {
-            let view = list(&db)?;
+            let view = list(&db)?.complete()?;
             drop(db);
             let (count, bytes) = verified_inventory(root, &view)?;
             json!({"object_count":count,"total_bytes":bytes})
@@ -1702,9 +1731,7 @@ mod tests {
             .unwrap()
             .execute_batch("PRAGMA user_version=9")
             .unwrap();
-        assert_eq!(
-            call(list, true).unwrap_err().to_string(),
-            "unsupported_workspace_version"
-        );
+        let refusal = call(list, true).unwrap_err().to_string();
+        assert!(refusal.starts_with("unsupported_workspace_version: 9 comes from a later"));
     }
 }

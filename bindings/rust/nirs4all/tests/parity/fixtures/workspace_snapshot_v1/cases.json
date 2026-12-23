@@ -33,7 +33,7 @@
     {"name": "another workspace ID", "accept": false, "change": {"set": {"/workspace_id": "other"}}, "needs": "catalog"},
     {"name": "another project ID", "accept": false, "change": {"set": {"/project_id": "other"}}, "needs": "catalog"},
     {"name": "another revision", "accept": false, "change": {"set": {"/revision": 3}}, "needs": "catalog"},
-    {"name": "unknown index field", "accept": false, "change": {"set": {"/extra": true}}, "needs": "catalog"},
+    {"name": "unknown index field", "accept": true, "change": {"set": {"/extra": true}}},
     {"name": "records dropped from the index", "accept": false, "change": {"set": {"/catalog/records": []}}, "needs": "catalog"},
     {"name": "extra object listed in the index", "accept": false, "change": {"add": {"objects/c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96": "extra"}, "set": {"/files/objects~1c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96": "c8dee78f8c7b466c881847accc196998bad00e2b96c5ef913dfbe454d3807c96"}}, "needs": "catalog"},
     {"name": "changed record payload with a consistent digest", "accept": false, "change": {"rewrite": ["objects/d85411eb1742b7666598cb3306735c32171820c103322ff1ef0eefc1e2a2db98", "0.1", "0.2"]}, "needs": "catalog"}

@@ -220,7 +220,7 @@ pub fn validate_multimodal(record: &Value) -> Result<(), String> {
         ],
     )?;
     if record["schema"] != "nirs4all.native-multimodal.v1" || record["schema_version"] != 1 {
-        return Err("Invalid native multimodal envelope".into());
+        return Err("Invalid native multimodal envelope, or one of a later version".into());
     }
     closed(
         &record["config"],

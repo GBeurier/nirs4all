@@ -73,6 +73,21 @@ and role-pipeline families, safe NFC Unicode paths and nested N4MM paths need
 to converge in the canonical V1 contract. Passing interim storage tests does
 not resolve those differences.
 
+## Files of a later version
+
+This reader never guesses. It refuses a `.n4a` or a saved model with an unknown
+schema version, required feature, controller, method, fitted-state format, node
+kind, phase, or field of a closed contract, and the message names it. It ignores
+unknown keys of the free `metadata` and `diagnostics` maps, entry points and
+artifacts that the action does not use, and the Methods build recorded as
+`controller_version`: a later writer must therefore not put there anything that
+changes a number, but use a new version or a required feature. A workspace keeps
+its known runs readable. Its `unsupported` list names the entries of an unknown
+kind or run profile; copying such a project is refused, because the copy would
+lose their objects. In a catalog entry or a snapshot index, an unknown optional
+field does not change the meaning of the others. A change of meaning needs a new
+kind, profile or schema name. `tests/later_files.rs` keeps the cases.
+
 ## Versioning rules
 
 1. Dispatch using the exact manifest version, profile and writer contract
