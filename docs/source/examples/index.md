@@ -402,7 +402,7 @@ Calibration transfer, retraining modes, PCA geometry analysis.
 | Example | Difficulty | Description |
 |---------|------------|-------------|
 | [D01: Transfer Analysis](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/04_transfer_learning/D01_transfer_analysis.py) | ★★★★☆ | TransferPreprocessingSelector for transfer problems |
-| [D02: Retrain Modes](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/04_transfer_learning/D02_retrain_modes.py) | ★★★★☆ | full, transfer, finetune retraining modes |
+| [D02: Retrain Modes](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/04_transfer_learning/D02_retrain_modes.py) | ★★★★☆ | full and transfer retraining modes |
 | [D03: PCA Geometry](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/04_transfer_learning/D03_pca_geometry.py) | ★★★☆☆ | PreprocPCAEvaluator for geometry preservation |
 
 **Key APIs**: `nirs4all.retrain()`, `TransferPreprocessingSelector`, retrain modes

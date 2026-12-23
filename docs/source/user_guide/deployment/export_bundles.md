@@ -299,7 +299,8 @@ result = nirs4all.retrain("exports/wheat_model.n4a", new_data, mode="transfer")
 **Retrain modes:**
 - `'full'`: Train everything from scratch (same pipeline structure)
 - `'transfer'`: Use existing preprocessing artifacts, train new model
-- `'finetune'`: Continue training existing model (deep learning only)
+
+`mode='finetune'` is refused: `retrain()` cannot continue the training of a fitted model.
 
 ## Best Practices
 

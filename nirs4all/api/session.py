@@ -641,7 +641,7 @@ class Session:
 
         Args:
             dataset: New dataset to train on.
-            mode: Retrain mode ('full', 'transfer', 'finetune').
+            mode: Retrain mode, 'full' or 'transfer' ('finetune' is refused).
             **kwargs: Additional arguments for retraining.
 
         Returns:

@@ -77,7 +77,7 @@ nirs4all.retrain(
     source,              # Prediction dict, path to .n4a bundle, or config path
     data,                # New dataset
     *,
-    mode="full",         # "full", "transfer", or "finetune"
+    mode="full",         # "full" or "transfer" ("finetune" is refused)
     name="retrain_dataset",
     new_model=None,
     epochs=None,

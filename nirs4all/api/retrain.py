@@ -280,8 +280,10 @@ def retrain(
 ) -> RunResult:
     """Retrain a pipeline on new data.
 
-    This function enables retraining trained pipelines with various modes,
-    allowing for full retraining, transfer learning, or fine-tuning.
+    The new data either refits the whole recipe or only the model on the fitted
+    preprocessing. No mode continues the training of a fitted model. Only a
+    hyperparameter search can be resumed, with ``"resume": True`` in the
+    ``tuning`` argument of :func:`nirs4all.run`.
 
     Args:
         source: Pipeline source to retrain from. Can be:
@@ -302,9 +304,10 @@ def retrain(
               path or bytes, or ``{"record": <path or bytes>}``
 
         mode: Retrain mode. Options:
-            - "full": Train everything from scratch (same pipeline structure)
-            - "transfer": Use existing preprocessing, train new model
-            - "finetune": Continue training existing model
+            - "full": Fit the same recipe from zero on the given data
+            - "transfer": Keep the fitted preprocessing, train a new model
+            - "finetune": Refused on every route. The weights of a fitted
+              model cannot be trained further.
             Default: "full"
 
         name: Name for the retrain dataset (for logging).
@@ -313,7 +316,7 @@ def retrain(
         new_model: Optional new model for transfer mode.
             Replaces the original model while keeping preprocessing.
 
-        epochs: Optional number of epochs for fine-tuning neural networks.
+        epochs: Refused. It belongs to the "finetune" mode, which is not available.
 
         session: Optional Session for resource reuse.
             If provided, uses the session's runner.
@@ -330,8 +333,6 @@ def retrain(
             ``plugin="nirs4all-python-library"`` explicitly.
             Pass ``trust_host_state=True`` only for a trusted Python workspace
             selection. Loading its fitted state can execute Python code.
-            - learning_rate: Learning rate for fine-tuning
-            - freeze_layers: List of layers to freeze during fine-tuning
             - step_modes: Per-step mode overrides (advanced)
             - methods_library_path: Methods library for a canonical ``.n4a``
               retrain (the only option that retrain accepts). Other options,
@@ -372,17 +373,6 @@ def retrain(
         ...     mode="transfer",
         ...     new_model=RandomForestRegressor(n_estimators=100),
         ...     plugin="nirs4all-python-library"
-        ... )
-
-        Fine-tune a neural network:
-
-        >>> result = nirs4all.retrain(
-        ...     source="exports/nn_model.n4a",
-        ...     data=new_data,
-        ...     mode="finetune",
-        ...     epochs=10,
-        ...     learning_rate=0.0001,
-        ...     engine="dag-ml"
         ... )
 
         Retrain a canonical Core ``.n4a`` on a new IO record (fresh full

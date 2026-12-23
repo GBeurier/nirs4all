@@ -4,7 +4,7 @@ This guide covers advanced prediction workflows: transfer learning, retraining, 
 
 ## Transfer Learning
 
-Transfer learning reuses a trained model's preprocessing pipeline on new data, optionally replacing or fine-tuning the model itself. Use `nirs4all.retrain()` with the appropriate mode.
+Transfer learning reuses a trained model's preprocessing pipeline on new data, optionally with another model. Use `nirs4all.retrain()` with the appropriate mode.
 
 ### Retrain Modes
 
@@ -12,7 +12,6 @@ Transfer learning reuses a trained model's preprocessing pipeline on new data, o
 |------|-------------|-------------|
 | `"full"` | Retrain everything from scratch using the same pipeline structure | New domain with similar spectral features |
 | `"transfer"` | Keep fitted preprocessing, train a new model on top | Same instrument, different product |
-| `"finetune"` | Continue training the existing model with additional epochs | Neural networks, incremental learning |
 
 ### Full Retrain
 
@@ -62,17 +61,14 @@ result = nirs4all.retrain(
 
 ### Fine-tuning
 
-Continues training an existing model. Primarily useful for neural networks:
+`retrain()` refuses `mode="finetune"`. It cannot continue the training of a fitted
+model, add epochs or freeze layers. Use one of these instead:
 
-```python
-result = nirs4all.retrain(
-    source="exports/nn_model.n4a",
-    data=new_data,
-    mode="finetune",
-    epochs=10,
-    learning_rate=0.0001,
-)
-```
+- `mode="full"` fits the same recipe from zero on the given data.
+- `mode="transfer"` keeps the fitted preprocessing and fits a model on top.
+- A hyperparameter search is the only work that can be resumed. Pass `"resume": True`
+  in the `tuning` argument of `nirs4all.run()`. See
+  {doc}`/user_guide/models/structural_hpo`.
 
 ### Retrain from a Bundle
 

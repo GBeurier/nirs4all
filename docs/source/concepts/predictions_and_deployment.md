@@ -127,13 +127,16 @@ from scratch.
 new_result = nirs4all.retrain("model.n4a", new_data, mode="transfer")
 ```
 
-Three retraining modes are available:
+Two retraining modes are available:
 
 | Mode         | What it does                                         |
 |--------------|------------------------------------------------------|
 | `"full"`     | Retrain everything from scratch using the same pipeline definition. Preprocessing and model are both re-fitted on the new data. |
 | `"transfer"` | Keep the saved preprocessing chain, retrain only the model on new data. Useful when the spectral characteristics remain similar. |
-| `"finetune"` | Load existing model weights and continue training on new data. Available for models that support warm starting (deep learning, some sklearn models). |
+
+`mode="finetune"` is refused: `retrain()` cannot continue the training of a fitted
+model. Only a hyperparameter search can be resumed, with `"resume": True` in the
+`tuning` argument of `nirs4all.run()`.
 
 See {doc}`/user_guide/deployment/retrain_transfer` for detailed retraining
 patterns and mode selection guidance.
