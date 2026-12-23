@@ -613,7 +613,7 @@ def _scores_to_run_result(
         row_config_name: str,
         row_model_name: str,
         refit_context: str | None = None,
-        arrays: tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any], np.ndarray | None] | None = None,
+        arrays: tuple[list[int], dict[str, list[str]], np.ndarray, np.ndarray, dict[str, Any], np.ndarray | None] | None = None,
         val_purpose: str = "measurement",
         aggregations: Mapping[str, str] | None = None,
     ) -> None:
