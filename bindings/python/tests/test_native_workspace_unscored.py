@@ -7,6 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
+import dag_ml
 import pytest
 from nirs4all_core import native_workspace, open_workspace, save_experiment
 
@@ -291,8 +292,6 @@ def test_unscored_cannot_be_attached_or_rebound_after_import(
 
 
 def _rewrite_experiment(tmp_path, experiment, view):
-    import dag_ml
-
     triple = tmp_path / "results"
     triple.mkdir()
     dag_ml.write_native_results_v2(
@@ -330,7 +329,7 @@ def _without_measurement_arrays(row):
 def test_unscored_requires_array_coverage_of_linked_measurements(
     tmp_path, experiment, fold, omit_row, refusal
 ):
-    view = json.loads((Path(experiment["artifact"]) / "result_view.json").read_bytes())
+    view = dag_ml.read_native_results_v2(Path(experiment["artifact"]) / "results")
     (row,) = [
         row for row in view["predictions"]
         if row["partition"] == "train" and row["fold_id"] == fold
@@ -354,7 +353,7 @@ def test_unscored_requires_array_coverage_of_linked_measurements(
     ids=["other-producer", "other-port", "other-score-only-producer"],
 )
 def test_unscored_checks_other_output_identities_when_present(tmp_path, experiment, scope):
-    view = json.loads((Path(experiment["artifact"]) / "result_view.json").read_bytes())
+    view = dag_ml.read_native_results_v2(Path(experiment["artifact"]) / "results")
     (test,) = [
         row for row in view["predictions"]
         if row["partition"] == "test" and row["fold_id"] == "final"
@@ -409,7 +408,7 @@ def _run_without_final_training_row(root, *, stack=True, test_rows=False, splits
         (entry,) = native_workspace(root / "original", "list", read_only=True)["result"]["runs"]
     run_id, artifact = entry["run_id"], root / "experiment"
     native_workspace(root / "original", "export_run", read_only=True, run_id=run_id, destination=str(artifact))
-    view = json.loads((artifact / "result_view.json").read_bytes())
+    view = dag_ml.read_native_results_v2(artifact / "results")
     folds = [row for row in view["predictions"] if row["partition"] == "val" and row["fold_id"] == "0"]
     # The stack, or the Ridge without a refit, has no report on the final training rows.
     scored = {r["producer_node"] for r in view["score_set"]["reports"] if r["partition"] == "final"}

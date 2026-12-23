@@ -177,7 +177,7 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
     assert (
         native_workspace(root, "query", run_id=run_id)["result"]["score_set"] == scores
     )
-    assert native_workspace(root, "verify_objects")["result"]["object_count"] == 6
+    assert native_workspace(root, "verify_objects")["result"]["object_count"] == 5
     backup = tmp_path / "backup"
     native_workspace(root, "backup", destination=str(backup))
     plan = native_workspace(backup, "plan_installations", run_id=run_id)["result"]

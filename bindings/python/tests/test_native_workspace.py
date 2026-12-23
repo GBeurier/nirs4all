@@ -483,7 +483,7 @@ def test_import_experiment_keeps_model_optional_and_owner_bytes(tmp_path):
             receipt = native_workspace(root, "import_experiment", artifact=str(source))
             assert receipt["revision"] == 1
         [entry] = native_workspace(root, "list")["result"]["runs"]
-        assert entry["profile"] == "nirs4all.experiment.v1"
+        assert entry["profile"] == "nirs4all.experiment.v2"
         assert entry["run_id"] == run_id
         assert entry["model_retained"] is with_model
         assert entry["winner_variant_id"] == manifest["selected_variant_id"]
@@ -539,7 +539,7 @@ def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
         )
     db.close()
     assert native_workspace(root, "list")["result"]["runs"] == [future]
-    with pytest.warns(UserWarning, match="later version of nirs4all.*future.v1"), open_workspace(root) as opened:
+    with pytest.warns(UserWarning, match="another version of nirs4all.*future.v1"), open_workspace(root) as opened:
         assert opened.runs() == [future]
     with pytest.raises(RuntimeError, match="unsupported_run_profile"):
         native_workspace(root, "verify_objects", read_only=True)

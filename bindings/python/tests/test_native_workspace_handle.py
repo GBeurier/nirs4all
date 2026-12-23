@@ -186,7 +186,7 @@ def test_workspace_refuses_path_escape_and_extra_snapshot_members(tmp_path):
     assert not (tmp_path / "escaped").exists()
 
 
-def test_snapshot_rechecks_a_rehashed_projection_against_the_dag_results(tmp_path, trained):
+def test_snapshot_rechecks_rehashed_scores_against_the_model(tmp_path, trained):
     root = tmp_path / "project"
     with save_workspace([trained], root) as handle:
         [entry] = handle.runs()
@@ -196,22 +196,24 @@ def test_snapshot_rechecks_a_rehashed_projection_against_the_dag_results(tmp_pat
         digest = members[name]["sha256"]
         obj = json.loads((root / "objects" / digest).read_bytes())
         change(obj)
-        encoded = json.dumps(obj).encode()
+        encoded = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
         digest = hashlib.sha256(encoded).hexdigest()
         (root / "objects" / digest).write_bytes(encoded)
         members[name]["sha256"] = digest
         return digest
 
-    # A foreign producer can recompute every transport digest. The signed
-    # scientific projection must still agree with the original Parquet rows.
-    view = replace("result_view.json", lambda obj: obj["predictions"][0].update(val_score=1234.5))
-    entry["sha256"] = replace("experiment.json", lambda obj: obj.update(result_view_sha256=view))
+    # A foreign producer can recompute every transport digest. The scores
+    # must still agree with those of the trained model.
+    scores = replace("results/score_set.json", lambda obj: obj["reports"][0]["metrics"].update(rmse=1234.5))
+    manifest = replace("results/manifest.json", lambda obj: obj.update(score_set_hash=scores))
+    entry["sha256"] = replace("experiment.json", lambda obj: obj["results"].update({
+        "score_set.json": scores, "manifest.json": manifest}))
     with sqlite3.connect(root / "catalog.sqlite") as db:
         db.execute("UPDATE entries SET metadata=? WHERE kind='run'", (json.dumps(entry),))
     archive = tmp_path / "changed.n4w"
     native_workspace(root, "pack", destination=str(archive))
     destination = tmp_path / "restored"
-    with pytest.raises(RuntimeError, match="result view disagrees with native results"):
+    with pytest.raises(RuntimeError, match="does not close over experiment winner"):
         import_workspace(archive, destination)
     assert not destination.exists()
 

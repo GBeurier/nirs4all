@@ -12,14 +12,13 @@ import json
 import shutil
 import tempfile
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-_SCHEMA = "nirs4all.experiment.v1"
+_SCHEMA = "nirs4all.experiment.v2"
 _RESULT_FILES = ("manifest.json", "score_set.json", "predictions.parquet")
 _INDEX_FILE = "experiment.json"
-_VIEW_FILE = "result_view.json"
 _MODEL_FILE = "model.n4a"
 
 
@@ -220,18 +219,13 @@ def save_experiment(
 ) -> Experiment:
     """Copy a native result and optional verified Core Archive V2 atomically."""
     _validate_id(run_id, "run_id")
+    _validate_id(winner_variant_id, "winner_variant_id")
     source = Path(native_results_dir)
-    view = _native_view(source)
-    _check_winner(view, winner_variant_id)
-    recorded_run_id = view["manifest"].get("run_id")
-    _validate_id(recorded_run_id, "manifest run_id")
-    if recorded_run_id != run_id:
-        raise ValueError("run_id disagrees with native results manifest")
     for name in _RESULT_FILES:
         _regular_file(source / name)
     archive = Path(model_archive) if model_archive is not None else None
     if archive is not None:
-        _check_archive(archive, view, run_id, winner_variant_id)
+        _regular_file(archive)
 
     target = Path(destination)
     if target.exists() or target.is_symlink():
@@ -252,24 +246,18 @@ def save_experiment(
             "run_id": run_id,
             "winner_variant_id": winner_variant_id,
             "results": {name: _digest(result_dir / name) for name in _RESULT_FILES},
-            "result_view_sha256": "",
             "model_archive": {"path": _MODEL_FILE, "sha256": model_hash} if model_hash else None,
         }
-        verified_view = _native_view(result_dir)
-        (temporary / _VIEW_FILE).write_text(
-            json.dumps(verified_view, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False),
-            encoding="utf-8",
-        )
-        index["result_view_sha256"] = _digest(temporary / _VIEW_FILE)
         (temporary / _INDEX_FILE).write_text(json.dumps(index, sort_keys=True, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-        open_experiment(temporary)
+        # Verify the copied files once. The publication renames the same files.
+        saved = open_experiment(temporary)
         from . import _native
 
         _native.publish_directory_noreplace(str(temporary), str(target))
     except BaseException:
         shutil.rmtree(temporary)
         raise
-    return open_experiment(target)
+    return replace(saved, path=target)
 
 
 def open_experiment(path: str | Path) -> Experiment:
@@ -277,8 +265,10 @@ def open_experiment(path: str | Path) -> Experiment:
     directory = Path(path)
     _regular_file(directory / _INDEX_FILE)
     index = json.loads((directory / _INDEX_FILE).read_text(encoding="utf-8"))
-    if not isinstance(index, dict) or set(index) != {"schema", "run_id", "winner_variant_id", "results", "result_view_sha256", "model_archive"} or index["schema"] != _SCHEMA:
-        raise ValueError("unsupported experiment index")
+    if not isinstance(index, dict) or index.get("schema") != _SCHEMA:
+        raise ValueError(f"unsupported experiment index: {index.get('schema') if isinstance(index, dict) else index!r}")
+    if not {"run_id", "winner_variant_id", "results", "model_archive"} <= set(index):
+        raise ValueError("unsupported experiment index: a field is missing")
     _validate_id(index["run_id"], "run_id")
     _validate_id(index["winner_variant_id"], "winner_variant_id")
     if not isinstance(index["results"], dict) or set(index["results"]) != set(_RESULT_FILES):
@@ -288,9 +278,6 @@ def open_experiment(path: str | Path) -> Experiment:
         _regular_file(member)
         if _digest(member) != index["results"][name]:
             raise ValueError(f"experiment result hash mismatch: {name}")
-    _regular_file(directory / _VIEW_FILE)
-    if _digest(directory / _VIEW_FILE) != index["result_view_sha256"]:
-        raise ValueError("experiment result view hash mismatch")
     model = index["model_archive"]
     if model is not None:
         if not isinstance(model, dict) or set(model) != {"path", "sha256"} or model["path"] != _MODEL_FILE:
@@ -300,9 +287,6 @@ def open_experiment(path: str | Path) -> Experiment:
         if _digest(member) != model["sha256"]:
             raise ValueError("experiment model archive hash mismatch")
     view = _native_view(directory / "results")
-    projection = json.loads((directory / _VIEW_FILE).read_text(encoding="utf-8"))
-    if projection != view:
-        raise ValueError("experiment result view disagrees with native results")
     _check_winner(view, index["winner_variant_id"])
     recorded_run_id = view["manifest"].get("run_id")
     _validate_id(recorded_run_id, "manifest run_id")
@@ -320,6 +304,7 @@ def open_workspace_experiment(
     expected_revision: int | None = None,
     at_revision: int | None = None,
     expected_workspace_id: str | None = None,
+    arrays: bool = True,
     cli: str | Path | None = None,
 ) -> Experiment:
     """Read the exact view of a closed experiment in a live Core workspace.
@@ -327,11 +312,12 @@ def open_workspace_experiment(
     The returned experiment holds the results at the receipt's workspace
     revision. Its model archive is unavailable through this read surface.
     Supply `expected_revision` to require a specific catalog revision, or
-    `at_revision` to read an earlier one after later writes.
+    `at_revision` to read an earlier one after later writes. With `arrays`
+    false, the rows have their scores and array shapes, without the arrays.
     """
     from ._native_workspace import native_workspace
 
-    fields: dict[str, Any] = {}
+    fields: dict[str, Any] = {} if arrays else {"arrays": False}
     if expected_revision is not None:
         fields["expected_revision"] = expected_revision
     if at_revision is not None:

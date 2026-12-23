@@ -74,8 +74,7 @@ def test_ordered_pages_equal_dag_rows_and_preserve_scope(tmp_path, monkeypatch):
 
     # Only the index and DAG triple are needed at query time.
     entry = native_workspace(workspace, "list")["result"]["runs"][0]
-    for name in ("model.n4a", "result_view.json"):
-        (workspace / "objects" / entry["members"][name]["sha256"]).unlink()
+    (workspace / "objects" / entry["members"]["model.n4a"]["sha256"]).unlink()
     monkeypatch.delenv("N4M_LIBRARY_PATH")
 
     cursor = None
@@ -139,9 +138,9 @@ def test_query_refuses_cursor_drift_and_corruption(tmp_path):
     entry = native_workspace(workspace, "list")["result"]["runs"][0]
     parquet = entry["members"]["results/predictions.parquet"]
     (workspace / "objects" / parquet["sha256"]).write_bytes(b"damaged")
-    assert native_workspace(workspace, "query", run_id="first")["result"]["predictions"]
-    with pytest.raises(RuntimeError, match="object_integrity: predictions.parquet"):
-        query(workspace, ["first"])
+    for read in (lambda: query(workspace, ["first"]), lambda: native_workspace(workspace, "query", run_id="first")):
+        with pytest.raises(RuntimeError, match="object_integrity: predictions.parquet"):
+            read()
 
 
 def test_pages_preserve_scalar_sdk_host_predictions(tmp_path):

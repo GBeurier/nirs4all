@@ -205,7 +205,7 @@ def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot:
     root = Path(path).absolute()
     receipt = native_workspace(root, "list", read_only=True, verify_objects=True, cli=cli)
     if unsupported := receipt["result"].get("unsupported"):
-        warnings.warn(f"{root} holds entries of a later version of nirs4all that cannot be read: {unsupported}", stacklevel=2)
+        warnings.warn(f"{root} holds entries of another version of nirs4all that cannot be read: {unsupported}", stacklevel=2)
     return Workspace(root, receipt, cli, snapshot)
 
 

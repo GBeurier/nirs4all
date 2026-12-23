@@ -125,14 +125,9 @@ class ExperimentTest(unittest.TestCase):
         self.assertFalse((self.root / "missing-run").exists())
         member = saved.path / "results" / "manifest.json"
         member.write_text(json.dumps(manifest))
-        view_path = saved.path / "result_view.json"
-        view = json.loads(view_path.read_text())
-        view["manifest"] = manifest
-        view_path.write_text(json.dumps(view))
         index_path = saved.path / "experiment.json"
         index = json.loads(index_path.read_text())
         index["results"]["manifest.json"] = hashlib.sha256(member.read_bytes()).hexdigest()
-        index["result_view_sha256"] = hashlib.sha256(view_path.read_bytes()).hexdigest()
         index_path.write_text(json.dumps(index))
         with self.assertRaisesRegex(ValueError, "manifest run_id"):
             open_experiment(saved.path)
