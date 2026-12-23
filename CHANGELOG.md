@@ -251,6 +251,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What stays.* The same gap in every file, a file that never held the removed
     band, and files without gaps give the same results. A gap in only one of the
     train and test files is still refused.
+- **Check every result on a file that holds spectra and target, when the target
+  was chosen with `train_y_filter`, `val_y_filter` or `test_y_filter` and the
+  policy was `remove_feature` or `replace`.** SDK 1.10.0 applied the policy
+  before it took the target out. A missing value in an earlier band moved every
+  column, so `train_y_filter: [3]` read the next band as the target and the
+  target as a band, without a message: 1.3 instead of 459.68 in one example.
+  - *Who is affected.* With `remove_feature`: a position from the start with a
+    gap before the target, a position from the end (`[-4]`) with a gap after
+    it, and a target with a missing value, which was dropped so that the next
+    band took its place. With `replace`: a target with a missing value became
+    0 or the value of the next band, and `forward_fill` or `backward_fill`
+    could copy the target into the band beside it.
+  - *How to recognize it.* `y_true` in the stored results holds band values.
+  - *What changes.* The positions count the columns of the file, and the policy
+    changes only the bands. A missing target stays missing, as for a target in
+    its own file. A last column, refused before as out of range, is now read.
+    A target of text, which `remove_feature` dropped, is now refused: it is
+    read as numbers here. Choose it with `target_column`.
+  - *What to do.* Train again.
+  - *What stays.* A target chosen by `target_column` or in its own file, files
+    without gaps, and the other policies.
 - **The loader now says what it guesses.** Values and results stay the same.
   Each case below was silent in SDK 1.10.0 and gives a warning:
   - The first row holds only numbers and is read as column names, so the first

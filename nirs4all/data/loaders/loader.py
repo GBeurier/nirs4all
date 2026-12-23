@@ -260,6 +260,31 @@ def _target_from(y_df: pd.DataFrame, target_column: str, path: Any) -> pd.DataFr
     return y_df.loc[:, [target_column]]
 
 
+def _split_target(table: pd.DataFrame, y_filter: list[int], na_policy: str | None, na_fill_config: Any, report: dict[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Take the target columns out of a table, then apply ``na_policy`` to the features alone.
+
+    Args:
+        table: The table in the column order of the file, to which ``y_filter`` refers.
+        y_filter: Positions of the target columns.
+        na_policy: The policy that still has to be applied, or None.
+        na_fill_config: Fill configuration of the policy.
+        report: The report of the loader. It receives the outcome, with column positions of the whole table.
+
+    Returns:
+        The features, the targets, and the names of the columns of the table that were kept.
+    """
+    names = table.columns.tolist()
+    y_df = table.iloc[:, y_filter]
+    x_df = table.drop(y_df.columns, axis=1)
+    if na_policy is None:
+        return x_df, y_df, names
+    positions = [position for position, name in enumerate(names) if name not in y_df.columns]
+    x_df, handling = apply_na_policy(x_df, na_policy, na_fill_config)
+    removed = {positions[position]: name for position, name in handling["removed_columns"]}
+    report["na_handling"] = {**handling, "removed_columns": [[position, name] for position, name in removed.items()]}
+    return x_df, y_df, [name for position, name in enumerate(names) if position not in removed]
+
+
 def _load_beside_x(path: Any, params: dict[str, Any], x_report: dict[str, Any], x_header_unit: str) -> tuple[pd.DataFrame | None, dict[str, Any], pd.Series | None, list[str], str]:
     """Load targets or metadata. If X has no header row, a file that is one row short has none either."""
     loaded = _load_file_with_registry(path, **params)
@@ -281,7 +306,8 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
         - signal_type: Signal type ("absorbance", "reflectance", "reflectance%", etc.)
         - delimiter, decimal_separator, has_header, na_policy, etc.
     - y_path (str): Path to the Y data file (can be None).
-    - y_filter: Filter to apply to Y data (or indices if y_path is None).
+    - y_filter: Positions of the target columns in the Y file, or in the X file if y_path is None.
+      They count the columns of the file, before a missing-value policy removes any.
     - y_params (dict): Parameters for loading Y data.
     - m_path (str): Path to metadata file (can be None).
     - m_filter: Filter to apply to metadata (not implemented yet).
@@ -350,6 +376,13 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
         if isinstance(x_path, (str, Path)) and str(x_path).lower().endswith(_TEXT_TABLES) and 'usecols' not in x_params:
             x_params['usecols'] = lambda name: str(name) != target_column
 
+    # These policies change columns. A target in the X table is taken out by position first:
+    # it is never dropped or imputed, and its value never fills a band.
+    column_policy = None
+    if y_path is None and y_filter is not None and x_params.get('na_policy') in ('remove_feature', 'replace'):
+        column_policy = x_params['na_policy']
+        x_params['na_policy'] = 'ignore'
+
     # Load X data using format-aware loader
     try:
         x_df, x_report, x_na_mask, x_headers, x_unit = _load_file_with_registry(
@@ -382,8 +415,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
             raise ValueError(f"Y filter indices {y_filter} exceed X columns ({x_df.shape[1]})")
 
         # Extract Y from X and remove Y columns from X
-        y_df = x_df.iloc[:, y_filter]
-        x_df = x_df.drop(x_df.columns[y_filter], axis=1)
+        x_df, y_df, loaded_columns = _split_target(x_df, y_filter, column_policy, x_params.get('na_fill_config'), x_report)
     else:
         # Y is in a separate file
         try:

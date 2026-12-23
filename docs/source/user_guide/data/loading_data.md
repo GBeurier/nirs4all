@@ -567,6 +567,10 @@ a dataset, and the new data of a trained model, must keep the same bands: a file
 lost another band is refused with the names of the bands. Remove the band from every
 file yourself, or use `"remove_sample"`.
 
+`"remove_feature"` and `"replace"` change only the bands. When the spectra file also
+holds the target, `train_y_filter` (or `val_y_filter`, `test_y_filter`) counts the
+columns of the file, before any band is removed.
+
 Missing targets are loaded losslessly: every policy except `"abort"` (refuse)
 and `"remove_sample"` (drop the row everywhere) keeps the sample with a missing
 target. Training excludes such a sample from fitting and scoring only, per

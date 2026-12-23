@@ -165,6 +165,7 @@ tests/unit/data/test_dataset.py::TestHandleDataHeaderUnit
 tests/unit/data/test_dataset.py::TestLoadXYHeaderUnit
 tests/unit/data/test_dataset.py::TestSignalTypeFlow
 tests/unit/data/test_dataset_integrity_audit.py::test_signal_detection_uses_independent_sources
+tests/unit/data/test_embedded_target_position.py
 tests/unit/data/test_fit_influence.py
 tests/unit/data/test_header_suffix_and_mixed_metadata.py
 tests/unit/data/test_indexer.py
