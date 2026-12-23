@@ -85,9 +85,9 @@ test('model-free linked results must agree on the target axis', async () => {
   assert.equal(view.modelPredictionClosure, false);
   assert.deepEqual(view.compare()[0].target_names, ['y']);
   await read({});
-  await assert.rejects(read({ target_names: ['foreign-target'] }), /target/);
-  await assert.rejects(read({ target_width: 2 }), /target/);
-  await assert.rejects(read({ producer_port: 'another-port' }), /score/);
+  await assert.rejects(read({ target_names: ['foreign-target'] }), /score link disagrees with producer, variant, level or target axis/);
+  await assert.rejects(read({ target_width: 2 }), /report has 1 target names for width 2/);
+  await assert.rejects(read({ producer_port: 'another-port' }), /unresolved score link/);
 });
 
 test('rehashed forged prediction projection cannot claim native model closure', { skip: !fixture }, async () => {
