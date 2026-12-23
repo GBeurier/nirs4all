@@ -778,8 +778,19 @@ SDK 1.10.0 refused these recipes before the first fit.
   `trust_host_state=True`, because no model would be loaded.
 - `WorkspaceStore.replay_chain` requires `trust_host_state=True`. In SDK 1.10.0
   it stopped with an error on every run of `nirs4all.run`.
-- See the [migration guide](docs/source/migration/python_1_11.md) for the
-  removed store methods and their replacements.
+- **The calls that wrote or maintained the store of SDK 1.10.0 piece by piece
+  are retired.** They are `begin_pipeline`, `save_chain`, `save_prediction`,
+  `save_artifact`, `load_artifact`, `create_project`, `gc_artifacts`, `vacuum`,
+  `transaction` and similar methods of `WorkspaceStore`, and `flush`, `compact`
+  and `clean_dead_links` of `Predictions`. Each stops with an `AttributeError`
+  that names what to use instead. `delete_prediction`, `remove_bottom`,
+  `delete_run` and `delete_dataset_predictions` stay.
+- `nirs4all.pipeline.storage` no longer has `ChainBuilder`, nor the functions
+  `workspace_store_read_contract`, `workspace_store_results_summary_contract`
+  and `studio_run_detail_http_contract` with their JSON files. They described
+  the tables of the old store. `studio_run_detail_http_inputs_v1` stays.
+- See the [migration guide](docs/source/migration/python_1_11.md) for every
+  retired call and its replacement.
 
 ## [1.10.0] — 2026-12-19
 

@@ -13,7 +13,6 @@ controllers
 controllers_intro
 caching
 artifacts
-artifacts_internals
 metadata
 outputs_vs_artifacts
 synthetic
@@ -92,11 +91,11 @@ Block-based storage, copy-on-write branches, step caching, and memory observabil
 ::::{grid} 2
 :gutter: 3
 
-:::{grid-item-card} 🔧 Artifacts Internals
-:link: artifacts_internals
+:::{grid-item-card} 🔧 Artifacts & Storage
+:link: artifacts
 :link-type: doc
 
-Internal implementation details and extension points for the artifacts system.
+What a workspace holds, the storage modules, and recipe templates.
 
 +++
 {bdg-secondary}`Deep Dive`

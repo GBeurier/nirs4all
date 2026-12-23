@@ -1,164 +1,53 @@
 # Artifacts & Storage
 
-:::{note}
-This page describes the store of version 1.10 and older. From version 1.11, results
-are saved in a Core project. See the {doc}`workspace reference </reference/workspace>`.
-:::
+This page is for contributors who work on the storage code of the Python SDK. For the
+folders and profiles of a workspace see {doc}`/reference/workspace`, and for the calls
+see {doc}`/reference/storage`.
 
-This guide covers the artifact storage system and workspace structure in nirs4all.
+## What a workspace holds
 
-## Overview
+`nirs4all.run(..., workspace_path=...)` writes a run to a Core project: a catalogue
+(`catalog.sqlite`) and content-addressed files (`objects/`). A run is stored complete,
+with its recipe, scores, predictions and final model, or not at all. The other SDKs
+read the same project through Core.
 
-The storage system uses a hybrid SQLite + Parquet architecture via `WorkspaceStore`:
+`WorkspaceStore` reads this project, removes runs or predictions from it, and stores
+calibration, robustness and tuning results. It has no call that writes one pipeline, one
+model or one prediction row. Version 1.10.0 had such calls: the
+{doc}`migration guide </migration/python_1_11>` lists them with what to use instead.
 
-- **Hybrid storage** -- structured metadata in SQLite (`store.sqlite`), dense prediction arrays in Parquet sidecar files (`arrays/`)
-- **Content-addressed artifacts** -- binary deduplication via SHA-256 hashing in flat `artifacts/` directory
-- **Chain-based replay** -- in-workspace prediction by replaying stored chains
-- **Export on demand** -- no export files written during training; only `store.sqlite`, `arrays/`, and artifact binaries are produced
-
-## Workspace Structure
-
-```
-workspace/
-├── store.sqlite                   # Structured metadata (7 SQLite tables)
-├── arrays/                        # Prediction arrays (Parquet sidecar files)
-│   ├── wheat.parquet              # All arrays for dataset "wheat"
-│   └── corn.parquet               # All arrays for dataset "corn"
-├── artifacts/                     # Flat content-addressed binary storage
-│   ├── ab/abc123def456.joblib     # Sharded by first 2 chars of hash
-│   └── cd/cde789012345.joblib
-├── exports/                       # User-triggered exports (on demand)
-│   ├── wheat_model.n4a            # Bundle exports
-│   └── results.parquet            # Prediction exports
-└── library/                       # Reusable pipeline templates
-    └── templates/
-        └── baseline_pls.json
-```
-
-## SQLite Tables
-
-| Table | Purpose |
-|-------|---------|
-| `runs` | Experiment sessions (name, config, datasets, status) |
-| `pipelines` | Individual pipeline executions within a run |
-| `chains` | Preprocessing-to-model step sequences with artifact references |
-| `predictions` | Per-fold, per-partition prediction scores and metadata |
-| `artifacts` | Content-addressed artifact registry with ref_count |
-| `logs` | Structured execution logs per pipeline step |
-| `projects` | Project grouping for runs |
-
-Dense prediction arrays (y_true, y_pred, y_proba, sample_indices, weights) are stored in per-dataset Parquet sidecar files under `arrays/`, managed by `ArrayStore`. This separation enables efficient I/O with Zstd compression.
-
-## Using the WorkspaceStore
-
-The `WorkspaceStore` is the central class for all workspace persistence:
+## Read, replay and export
 
 ```python
-from pathlib import Path
+import nirs4all
 from nirs4all.pipeline.storage import WorkspaceStore
 
-# Initialize (creates store.sqlite and artifacts/ if they don't exist)
-store = WorkspaceStore(Path("./workspace"))
+with WorkspaceStore.open_readonly("workspace") as store:
+    chain_id = store.query_chain_summaries()["chain_id"][0]
+    chain = store.get_chain(chain_id)
+    store.export_chain(chain_id, "model.n4a")
+    store.export_pipeline_config(chain["pipeline_id"], "config.json")
+    store.export_predictions_parquet("results.parquet", dataset_name="wheat", partition="val")
 
-# Run lifecycle
-run_id = store.begin_run("experiment_1", config={...}, datasets=[...])
-pipeline_id = store.begin_pipeline(run_id, name="0001_pls", ...)
-chain_id = store.save_chain(pipeline_id, steps=[...], ...)
-pred_id = store.save_prediction(pipeline_id, chain_id, ...)
-store.complete_pipeline(pipeline_id, best_val=0.95, ...)
-store.complete_run(run_id, summary={"total_pipelines": 5})
-
-# Queries (return polars.DataFrame)
-top = store.top_predictions(n=5, metric="val_score")
-preds = store.query_predictions(dataset_name="wheat", partition="val")
-runs = store.list_runs(status="completed")
-
-# Chain replay (in-workspace prediction)
-y_pred = store.replay_chain(chain_id, X_new)
-
-# Export (on demand)
-store.export_chain(chain_id, Path("model.n4a"))
-
-# Cleanup
-store.delete_run(run_id)
-store.gc_artifacts()
-store.close()
+y_pred = nirs4all.predict("model.n4a", X_new).y_pred
 ```
 
-## Artifact Storage
+A **chain** is the list of steps of one model, from the raw spectra to the prediction,
+with the final model when the run kept it. `store.replay_chain(chain_id, X_new,
+trust_host_state=True)` predicts without an export.
 
-### Saving Artifacts
+## The modules
 
-Artifacts are persisted through the `WorkspaceStore.save_artifact()` method:
+| Module | Content |
+| --- | --- |
+| `nirs4all.workspace.store` | `WorkspaceStore` |
+| `nirs4all.workspace._retired` | Calls of 1.10.0 that no longer exist, and the message that names what replaces each |
+| `nirs4all.pipeline.storage.library` | `PipelineLibrary`, the recipe templates below |
+| `nirs4all.pipeline.storage.array_store` | `ArrayStore`, prediction arrays in Parquet files |
+| `nirs4all.pipeline.storage.artifacts` | Files of fitted steps with their hash and type, used by the Python controllers and by `nirs4all artifacts` |
 
-```python
-# Save a fitted model
-artifact_id = store.save_artifact(
-    obj=trained_model,
-    operator_class="sklearn.cross_decomposition.PLSRegression",
-    artifact_type="model",
-    format="joblib"
-)
-
-# Save a fitted transformer
-artifact_id = store.save_artifact(
-    obj=fitted_scaler,
-    operator_class="sklearn.preprocessing.StandardScaler",
-    artifact_type="transformer",
-    format="joblib"
-)
-```
-
-### Content-Addressed Deduplication
-
-When an artifact is saved, its binary content is SHA-256 hashed. If an identical artifact already exists (same content hash), the existing entry is reused and its `ref_count` incremented. This provides automatic deduplication across pipelines and runs.
-
-```python
-# Same fitted scaler saved twice -> same artifact_id returned
-id1 = store.save_artifact(scaler, "StandardScaler", "transformer", "joblib")
-id2 = store.save_artifact(scaler, "StandardScaler", "transformer", "joblib")
-assert id1 == id2  # Content-addressed deduplication
-```
-
-### Loading Artifacts
-
-```python
-# Load by artifact ID
-model = store.load_artifact(artifact_id)
-
-# Get filesystem path (for external tools or bundle building)
-path = store.get_artifact_path(artifact_id)
-```
-
-## Chain Management
-
-A **chain** captures the complete, ordered sequence of steps (transformers and model) executed during training, with references to fitted artifacts for each fold. Chains are the unit of export and replay.
-
-### Building Chains from Execution Traces
-
-The `ChainBuilder` converts an `ExecutionTrace` into the chain dict format:
-
-```python
-from nirs4all.pipeline.storage import ChainBuilder
-
-builder = ChainBuilder(trace, artifact_registry)
-chain_data = builder.build()
-chain_id = store.save_chain(pipeline_id=pipeline_id, **chain_data)
-```
-
-### Chain Replay
-
-Replay a stored chain on new data to produce predictions:
-
-```python
-# In-workspace prediction
-y_pred = store.replay_chain(chain_id, X_new)
-
-# With wavelength-aware operators
-y_pred = store.replay_chain(chain_id, X_new, wavelengths=wavelengths)
-```
-
-The replay loads each step's artifact, applies transformations in order, and averages predictions across fold models.
+A controller returns its fitted objects in `StepOutput.artifacts`. See
+{doc}`outputs_vs_artifacts`.
 
 ## Library Management
 
@@ -213,54 +102,16 @@ predictions = result.predictions
 A template contains the configuration only. To apply a fitted model without
 training, pass its trusted archive and new features to `nirs4all.predict()`.
 
-## Cleanup Utilities
+## Free disk space
+
+A removal hides a run and keeps its files for readers that are still open. A Core `backup`
+copies only the files in use:
 
 ```python
-# Garbage-collect unreferenced artifacts (ref_count = 0)
-removed = store.gc_artifacts()
-print(f"Removed {removed} orphaned artifact files")
+from nirs4all_core import native_workspace
 
-# Delete a run and all descendant data
-rows_deleted = store.delete_run(run_id)
-print(f"Deleted {rows_deleted} rows")
-
-# Reclaim disk space after large deletions
-store.vacuum()
+native_workspace("workspace", "backup", read_only=True, destination="workspace-small")
 ```
-
-## Export Operations
-
-All exports are user-triggered (on demand):
-
-```python
-# Export chain as .n4a bundle (self-contained ZIP)
-store.export_chain(chain_id, Path("exports/model.n4a"))
-
-# Export pipeline configuration as JSON
-store.export_pipeline_config(pipeline_id, Path("exports/config.json"))
-
-# Export run metadata as YAML
-store.export_run(run_id, Path("exports/run.yaml"))
-
-# Export predictions as Parquet
-store.export_predictions_parquet(
-    Path("exports/results.parquet"),
-    dataset_name="wheat",
-    partition="val"
-)
-```
-
-## Best Practices
-
-1. **Let the store handle deduplication** -- identical artifacts (same content hash) automatically share the same file via `ref_count` tracking.
-
-2. **Use chain replay for in-workspace prediction** -- `store.replay_chain()` loads artifacts and applies transformations without exporting to `.n4a` bundles.
-
-3. **Export on demand** -- the workspace only produces `store.sqlite` and `artifacts/` during training. Use the export methods to create shareable files.
-
-4. **Clean up periodically** -- use `gc_artifacts()` after deleting runs or pipelines to reclaim disk space from unreferenced artifact files.
-
-5. **Close the store when done** -- call `store.close()` to release the SQLite connection.
 
 ## See Also
 

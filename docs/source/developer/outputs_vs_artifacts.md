@@ -90,4 +90,4 @@ verified by the caller's supported DAG route.
 
 - {doc}`architecture` for SDK and owner boundaries.
 - {doc}`controllers` for the controller interface.
-- {doc}`artifacts_internals` and {doc}`../reference/workspace` for storage and replay.
+- {doc}`artifacts` and {doc}`../reference/workspace` for storage and replay.
