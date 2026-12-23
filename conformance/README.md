@@ -229,15 +229,16 @@ fold label per row, so it refuses a repeated visit
 
 ## Seeded augmentation follows the order of the rows
 
-An augmenter draws its random numbers row after row, in the order of the training
-rows of the dataset. The same samples in another order therefore get other noise,
+An augmenter draws its random numbers row after row, in the order in which the split
+lists the training rows. The same samples in another order therefore get other noise,
 and the fitted model changes, with the same seed. On
 `native.registry.augment_append`, reversing the rows moves the out-of-fold RMSE from
 0.1815 to 0.1997. Without augmentation the difference is 9e-16.
 
-The three `native.registry.augment_*` anchors and
-`portable.registry.train_augmentation` fix this order: dataset order, training rows
-only. To compare two runs of a seeded augmentation, keep the rows in the same order.
+The three `native.registry.augment_*` anchors fix this order for folds, which keep the
+dataset order. `portable.registry.train_augmentation` fixes it for Kennard-Stone, which
+lists the training rows in the order of their selection. Only training rows draw noise.
+To compare two runs of a seeded augmentation, keep the rows in the same order.
 
 ## Limits
 
