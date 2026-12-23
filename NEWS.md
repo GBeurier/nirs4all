@@ -12,6 +12,11 @@
 - `nirs4all_run_pipeline()` accepts `folds`, a list of folds by sample ID. A row
   may be validated several times or never, as in a repeated K-fold or a shuffle
   split.
+- Experiments no longer hold a second copy of the scores and predictions, so
+  they are smaller. `nirs4all_open_experiment()` reads the format
+  `nirs4all.experiment.v2` and refuses the directories written with nirs4all
+  Core 0.10. `nirs4all_open_workspace()` warns about the runs that another
+  version of nirs4all wrote.
 - `nirs4all_run_pipeline()` and `nirs4all_pipeline_retrain()` say what to pass
   when `dataset` is a file path or comes from `nirs4all_from_formats()`.
 - `nirs4all_n4a_produce()` accepts `prediction_names`, to archive a survival

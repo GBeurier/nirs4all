@@ -25,8 +25,11 @@ if (nzchar(fixture)) local({
   on.exit(unlink(root, recursive = TRUE), add = TRUE)
   source <- file.path(root, "project")
   backup <- file.path(root, "backup")
-  original <- jsonlite::fromJSON(file.path(fixture, "result_view.json"),
-                                 simplifyVector = FALSE, bigint_as_char = TRUE)
+  # The rows and scores that the DAG-ML reader gives.
+  opened <- tempfile(fileext = ".json")
+  stopifnot(system2(Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
+                    c("experiment-open", "--input", shQuote(fixture), "--output", shQuote(opened))) == 0L)
+  original <- jsonlite::fromJSON(opened, simplifyVector = FALSE, bigint_as_char = TRUE)
   run_id <- original$manifest$run_id
   created <- nirs4all_native_workspace(source, "create", list(project_id = "experiment"))
   fields <- list(artifact = fixture, expected_revision = created$revision)
@@ -82,6 +85,13 @@ if (.Platform$OS.type == "unix") local({
                "JSON"), cli)
   Sys.chmod(cli, "0755")
   check_capabilities(nirs4all_native_workspace_capabilities(cli))
+
+  # A project that holds a run of another version opens with a warning that names it.
+  writeLines(c("#!/bin/sh", 'while [ "$1" != --output ]; do shift; done', 'cat > "$2" <<\'JSON\'',
+               '{"workspace_id":"w","revision":1,"result":{"runs":[],"unsupported":[',
+               ' {"id":"run:later","kind":"run","profile":"nirs4all.experiment.v3"}]}}', "JSON"), cli)
+  named <- tryCatch(nirs4all_open_workspace(tempdir(), cli = cli), warning = conditionMessage)
+  stopifnot(is.character(named), grepl("run:later run nirs4all.experiment.v3", named, fixed = TRUE))
 })
 
 if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {

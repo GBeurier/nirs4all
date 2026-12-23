@@ -6,7 +6,11 @@ if (nzchar(fixture)) {
   if (nzchar(source_root)) source(file.path(source_root, "R", "result_view.R"))
   view <- nirs4all_open_experiment(fixture)
   stopifnot(identical(view$validation_level, "native_results_and_model_prediction_closure"), !is.null(view$model_archive))
-  native <- jsonlite::fromJSON(file.path(fixture, "result_view.json"), simplifyVector = FALSE)
+  # The rows and scores that the DAG-ML reader gives.
+  opened <- tempfile(fileext = ".json")
+  stopifnot(system2(Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
+                    c("experiment-open", "--input", shQuote(fixture), "--output", shQuote(opened))) == 0L)
+  native <- jsonlite::fromJSON(opened, simplifyVector = FALSE)
   rows <- nirs4all_result_predictions(view)
   stopifnot(identical(rows, native$predictions))
   scores <- nirs4all_result_compare(view)

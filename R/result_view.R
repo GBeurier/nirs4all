@@ -1,11 +1,5 @@
 # Query native score reports and prediction rows without recalculating metrics.
 
-.nirs4all_result_canonical <- function(value) {
-  if (!is.list(value)) return(value)
-  if (!is.null(names(value))) value <- value[order(names(value))]
-  lapply(value, .nirs4all_result_canonical)
-}
-
 #' View a native workflow result
 #'
 #' `nirs4all_run()` results retain the native DAG outcome and its score set.
@@ -89,7 +83,7 @@ nirs4all_result_predictions <- function(object, variant_id = NULL,
 
 #' Reopen a cross-language experiment directory
 #'
-#' The source native result triple and JSON projection are verified by SHA-256.
+#' The members are verified by SHA-256 and Core's native reader gives the rows.
 #' R never reads a model archive as an RDS sidecar; use the Core Archive replay
 #' surface for a portable Methods model.
 nirs4all_open_experiment <- function(directory,
@@ -101,11 +95,11 @@ nirs4all_open_experiment <- function(directory,
   index_path <- file.path(directory, "experiment.json")
   if (nzchar(Sys.readlink(index_path)) || !file.exists(index_path))
     stop("experiment index must be a regular file", call. = FALSE)
-  # Integers above 2^53 stay text on both sides of the comparisons below.
   read <- .nirs4all_decode_json_file
   index <- read(index_path)
-  if (!identical(index$schema, "nirs4all.experiment.v1") ||
-      !is.character(index$run_id) || !is.character(index$winner_variant_id) ||
+  if (!identical(index$schema, "nirs4all.experiment.v2"))
+    stop(paste("unsupported experiment schema:", index$schema), call. = FALSE)
+  if (!is.character(index$run_id) || !is.character(index$winner_variant_id) ||
       !setequal(names(index$results),
                 c("manifest.json", "score_set.json", "predictions.parquet")))
     stop("invalid experiment index", call. = FALSE)
@@ -118,39 +112,23 @@ nirs4all_open_experiment <- function(directory,
   }
   for (name in names(index$results))
     check_hash(file.path("results", name), index$results[[name]])
-  projected <- check_hash("result_view.json", index$result_view_sha256)
-  view <- read(projected)
   manifest <- read(file.path(directory, "results", "manifest.json"))
-  scores <- read(file.path(directory, "results", "score_set.json"))
   if (!identical(manifest$schema_version, 2L) ||
       !identical(manifest$engine, "dag-ml") ||
       !identical(manifest$score_set_hash,
                  digest::digest(file = file.path(directory, "results", "score_set.json"),
                                 algo = "sha256")) ||
       !identical(manifest$run_id, index$run_id) ||
-      !identical(manifest$selected_variant_id, index$winner_variant_id) ||
-      !identical(view$manifest, manifest) || !identical(view$score_set, scores) ||
-      !is.list(view$predictions))
-    stop("experiment native result projection is inconsistent", call. = FALSE)
-  variants <- unique(c(vapply(scores$reports, function(report)
-    if (is.null(report$variant_id)) "" else report$variant_id, character(1)),
-    vapply(view$predictions, function(row) row$variant_id, character(1))))
-  if (!(index$winner_variant_id %in% variants))
-    stop("winner is absent from native results", call. = FALSE)
-  for (row in view$predictions) {
-    ids <- unlist(row$sample_ids, use.names = FALSE)
-    positions <- unlist(row$sample_indices, use.names = FALSE)
-    if (length(ids) && (length(ids) != length(positions) || anyDuplicated(ids)))
-      stop("invalid native prediction sample identities", call. = FALSE)
-  }
+      !identical(manifest$selected_variant_id, index$winner_variant_id))
+    stop("experiment native result is inconsistent", call. = FALSE)
   archive <- index$model_archive
   if (!is.null(archive)) {
     if (!identical(archive$path, "model.n4a"))
       stop("invalid Core model archive reference", call. = FALSE)
     check_hash("model.n4a", archive$sha256)
   }
-  # Only Core's native reader can prove that this projection is exactly the
-  # Parquet result and that an archive closes over its training outcome.
+  # Core's native reader checks the rows, the winner and the sample identities,
+  # and that an archive closes over its training outcome.
   native_output <- tempfile("nirs4all-native-result-", fileext = ".json")
   native_log <- tempfile("nirs4all-native-result-", fileext = ".log")
   on.exit(unlink(c(native_output, native_log)), add = TRUE)
@@ -161,14 +139,9 @@ nirs4all_open_experiment <- function(directory,
     stop(paste("native experiment validation failed:",
                paste(readLines(native_log, warn = FALSE), collapse = "\n")), call. = FALSE)
   native <- .nirs4all_read_owner_json(native_output)
-  if (!identical(view$manifest, native$manifest) ||
-      !identical(view$score_set, native$score_set) ||
-      !identical(.nirs4all_result_canonical(view$predictions),
-                 .nirs4all_result_canonical(native$predictions)))
-    stop("experiment projection disagrees with native Parquet results", call. = FALSE)
   structure(list(run_id = index$run_id,
                  winner_variant_id = index$winner_variant_id,
-                 score_set = scores, predictions = view$predictions,
+                 score_set = native$score_set, predictions = native$predictions,
                  validation_level = if (is.null(archive)) "native_results" else "native_results_and_model_prediction_closure",
                  unattested_display_fields = c("dataset", "task_type"),
                  model_archive = if (is.null(archive)) NULL else

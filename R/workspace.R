@@ -26,6 +26,10 @@ nirs4all_open_workspace <- function(directory,
   directory <- normalizePath(directory, winslash = "/", mustWork = TRUE)
   catalog <- nirs4all_native_workspace(directory, "list", list(verify_objects = TRUE),
                                        read_only = TRUE, cli = cli)
+  if (length(catalog$result$unsupported))
+    warning("the workspace holds entries of another version of nirs4all that cannot be read: ",
+            paste(vapply(catalog$result$unsupported, function(entry)
+              paste(unlist(entry), collapse = " "), character(1)), collapse = "; "), call. = FALSE)
   object <- new.env(parent = emptyenv())
   object$path <- directory
   object$cli <- cli
