@@ -814,6 +814,9 @@ nirs4all_portable_parse_source <- function(source) {
       params$ridge_lambda <- params$alpha
       params$alpha <- NULL
     }
+    # As in Core: random_state governs the models that draw; their own seed wins.
+    if ("seed" %in% .nirs4all_portable_affine_specs[[method]]$params && is.null(params$seed))
+      params$seed <- definition$random_state
     if (!length(params)) params <- list()
     nirs4all_n4m_method(method, params = params)
   } else

@@ -137,17 +137,99 @@ for (name in names(libraries)) local({
   })
 })
 
-test_that("ranger seed 0 runs and warns that it is not a seed", {
-  skip_if_not_installed("ranger")
-  # ranger draws a new seed from the system when it receives 0.
-  expect_warning(controller <- nirs4all_ranger(20L, seed = 0L), "no seed")
-  expect_warning(nirs4all_ranger_classifier(seed = 0L), "no seed")
-  expect_warning(nirs4all_r_pipeline_from_recipe(
-    '{"pipeline":[{"model":{"class":"r.ranger.regression","params":{"seed":0}}}]}'), "no seed")
-  X <- as.matrix(iris[, 2:4])
-  fitted <- nirs4all_fit(nirs4all_pipeline(learner = controller), X, iris$Sepal.Length)
-  expect_true(all(is.finite(predict(fitted, X))))
+# The learners below draw from R's random generator, or from ranger's with seed 0.
+draws <- list(
+  custom = list(package = "stats", make = function(...) nirs4all_controller(
+    function(X, y) stats::rnorm(1L), function(state, X) state + X[, 1L], "draw", ...)),
+  parsnip = list(package = c("parsnip", "ranger"), make = function(...) nirs4all_parsnip(
+    parsnip::set_engine(parsnip::rand_forest("regression", trees = 20L), "ranger"), ...)),
+  parsnip_classifier = list(package = c("parsnip", "ranger"), classification = TRUE,
+    make = function(...) nirs4all_parsnip_classifier(
+      parsnip::set_engine(parsnip::rand_forest("classification", trees = 20L), "ranger"), ...)),
+  mlr3 = list(package = c("mlr3", "R6"), make = function(...) nirs4all_mlr3(R6::R6Class("Draw",
+    inherit = mlr3::LearnerRegr, public = list(initialize = function()
+      super$initialize("regr.draw", feature_types = "numeric", predict_types = "response")),
+    private = list(.train = function(task) stats::rnorm(1L),
+      .predict = function(task) list(response = rep(self$model, task$nrow))))$new(), ...)),
+  mlr3_classifier = list(package = c("mlr3", "R6"), classification = TRUE,
+    make = function(...) nirs4all_mlr3_classifier(R6::R6Class("DrawClass",
+      inherit = mlr3::LearnerClassif, public = list(initialize = function()
+        super$initialize("classif.draw", feature_types = "numeric", predict_types = c("response", "prob"),
+                         properties = c("twoclass", "multiclass"))),
+      private = list(.train = function(task) stats::runif(length(task$class_names)),
+        .predict = function(task) list(prob = matrix(self$model / sum(self$model), task$nrow,
+          length(self$model), byrow = TRUE, dimnames = list(NULL, task$class_names)))))$new(), ...)),
+  ranger = list(package = "ranger", make = function(seed = 0L) nirs4all_ranger(20L, seed)),
+  ranger_classifier = list(package = "ranger", classification = TRUE,
+    make = function(seed = 0L) nirs4all_ranger_classifier(20L, seed)))
+
+for (name in names(draws)) local({
+  case <- draws[[name]]
+  y <- if (isTRUE(case$classification)) data$label else data$y
+  # Evaluated here and, for `fresh`, in two other processes.
+  scores <- function(fitted, X) if (identical(fitted$task, "classification"))
+    nirs4all::nirs4all_predict_proba(fitted, X) else nirs4all::nirs4all_predict(fitted, X)
+
+  test_that(paste(name, "repeats a fit from its seed and leaves the random state alone"), {
+    for (package in case$package) skip_if_not_installed(package)
+    pipeline <- nirs4all_pipeline(learner = case$make())
+    set.seed(8)
+    before <- .Random.seed
+    fitted <- nirs4all_fit(pipeline, data$X, y)
+    expected <- scores(fitted, data$new)
+    expect_identical(.Random.seed, before)
+    expect_identical(fitted$learner$seed, if (startsWith(name, "ranger")) 0L else 1L)
+    expect_identical(scores(nirs4all_retrain(fitted, data$X, y), data$new), expected)
+    other <- nirs4all_fit(nirs4all_pipeline(learner = case$make(seed = 9L)), data$X, y)
+    expect_false(isTRUE(all.equal(scores(other, data$new), expected)))
+
+    directory <- tempfile("seed-")
+    dir.create(directory)
+    on.exit(unlink(directory, recursive = TRUE))
+    environment(scores) <- globalenv()
+    saveRDS(list(make = case$make, X = data$X, y = y, new = data$new, scores = scores),
+            file.path(directory, "in.rds"))
+    script <- file.path(directory, "fit.R")
+    writeLines(c("library(nirs4all)", "a <- commandArgs(TRUE)", "x <- readRDS(a[[1L]])",
+      "fitted <- nirs4all_fit(nirs4all_pipeline(learner = x$make()), x$X, x$y)",
+      "saveRDS(x$scores(fitted, x$new), a[[2L]])",
+      "stopifnot(!exists('.Random.seed', globalenv()))"), script)
+    for (run in 1:2) {
+      out <- file.path(directory, paste0(run, ".rds"))
+      status <- system2(file.path(R.home("bin"), "Rscript"),
+        shQuote(c("--vanilla", script, file.path(directory, "in.rds"), out)), stdout = FALSE, stderr = FALSE,
+        env = paste0("R_LIBS=", shQuote(paste(.libPaths(), collapse = .Platform$path.sep))))
+      expect_identical(status, 0L)
+      expect_identical(readRDS(out), expected)
+    }
+  })
+
+  # A custom controller fits locally only.
+  if (name != "custom") test_that(paste(name, "keeps its seed in a DAG campaign"), {
+    for (package in case$package) skip_if_not_installed(package)
+    skip_if_not(dag_ready, "dagml and dag-ml-cli")
+    workdir <- tempfile("campaign-")
+    on.exit(unlink(workdir, recursive = TRUE))
+    learner <- case$make(seed = 9L)
+    outcome <- nirs4all_dag_cv_refit_predict(nirs4all_pipeline(learner = learner),
+      data$X, y, folds = 3L, sample_ids = data$ids, cli = dag_cli, workdir = workdir)
+    rows <- order(data$ids, method = "radix")
+    fitted <- nirs4all_fit(nirs4all_pipeline(learner = learner), data$X[rows, ], y[rows])
+    expect_equal(nirs4all_dag_predict(outcome, data$new), nirs4all_predict(fitted, data$new), tolerance = 1e-14)
+  })
+})
+
+test_that("a seed is a non-negative integer and does not depend on RNGkind", {
   expect_error(nirs4all_ranger(seed = -1L), "non-negative integer")
+  make <- function(seed) nirs4all_controller(function(X, y) stats::rnorm(1L),
+    function(state, X) rep(state, nrow(X)), "draw", seed = seed)
+  for (seed in list(-1L, 0.5, NA_real_, NULL, "1")) expect_error(make(seed), "non-negative integer")
+  fit <- function() predict(nirs4all_fit(nirs4all_pipeline(learner = make(1L)), data$X, data$y), data$new)
+  expected <- fit()
+  kinds <- RNGkind("Wichmann-Hill", "Box-Muller")
+  on.exit(RNGkind(kinds[[1L]], kinds[[2L]]))
+  expect_identical(fit(), expected)
+  expect_identical(RNGkind()[1:2], c("Wichmann-Hill", "Box-Muller"))
 })
 
 test_that("unnamed ranger arguments reach ranger by position", {

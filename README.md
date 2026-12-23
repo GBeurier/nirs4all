@@ -683,6 +683,9 @@ without copying engine implementations. `nirs4all_mlr3(learner)` accepts an
 untrained `mlr3` regression learner, clones it independently for every fit,
 and uses DAG-ML rather than `mlr3` for CV/OOF/refit. A user-defined controller can be
 provided with `nirs4all_controller(fit, predict, name)`; its state is R-only.
+The `parsnip`, `mlr3` and user-defined controllers have an argument `seed`, 1 by
+default. Their fits do not depend on a `set.seed()` of your session, and your
+random state is the same after a fit.
 The `n4m` PLS model is saved as portable N4MM bytes inside the RDS bundle.
 Methods 1.3.7 and later export fitted PLS as N4MM format 3, including
 component-resolution state and the embedded preprocessing when present.

@@ -1,3 +1,16 @@
+# Evaluates code from a seed and gives the caller's random state back. The kinds
+# are fixed so that a changed RNGkind() does not change the result.
+.nirs4all_with_seed <- function(seed, code) {
+  previous <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+  kinds <- RNGkind()
+  on.exit(if (is.null(previous)) {
+    suppressWarnings(RNGkind(kinds[[1L]], kinds[[2L]], kinds[[3L]]))
+    rm(".Random.seed", envir = globalenv())
+  } else assign(".Random.seed", previous, envir = globalenv()))
+  set.seed(seed, "Mersenne-Twister", "Inversion", "Rejection")
+  code
+}
+
 #' Define a learner controller
 #' @param fit Function accepting transformed `X` and `y`, returning state.
 #' @param predict Function accepting state and transformed `X`, returning predictions.
@@ -12,10 +25,14 @@
 #'   augmentation. Enable `allow_missing` separately to accept `NA` and `NaN`.
 #' @param multi_output Whether a regression controller accepts a response
 #'   matrix and returns one prediction column per response in fitted order.
+#' @param seed Non-negative integer. Every fit and prediction starts R's random
+#'   generator from this seed, whatever the state of your session, which is
+#'   given back afterwards. The controller keeps it for retraining.
 #' @export
 nirs4all_controller <- function(fit, predict, name, task = "regression",
                                 predict_proba = NULL, allow_missing = FALSE,
-                                allow_infinite = FALSE, multi_output = FALSE) {
+                                allow_infinite = FALSE, multi_output = FALSE,
+                                seed = 1L) {
   if (!is.function(fit) || !is.function(predict))
     stop("fit and predict must be functions", call. = FALSE)
   if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name))
@@ -33,8 +50,17 @@ nirs4all_controller <- function(fit, predict, name, task = "regression",
     stop("multi_output must be TRUE or FALSE", call. = FALSE)
   if (multi_output && task != "regression")
     stop("multi_output requires a regression controller", call. = FALSE)
-  controller <- list(fit = fit, predict = predict, predict_proba = predict_proba,
-                     task = task, name = name, portable = FALSE)
+  if (length(seed) != 1L || !is.numeric(seed) || !is.finite(seed) ||
+      seed < 0L || seed > .Machine$integer.max || seed != floor(seed))
+    stop("seed must be a non-negative integer", call. = FALSE)
+  seed <- as.integer(seed)
+  seeded <- function(f) {
+    force(f)
+    function(...) .nirs4all_with_seed(seed, f(...))
+  }
+  controller <- list(fit = seeded(fit), predict = seeded(predict),
+                     predict_proba = if (!is.null(predict_proba)) seeded(predict_proba),
+                     task = task, name = name, portable = FALSE, seed = seed)
   if (allow_missing) controller$allow_missing <- TRUE
   if (allow_infinite) controller$allow_infinite <- TRUE
   if (multi_output) controller$multi_output <- TRUE
@@ -99,14 +125,13 @@ nirs4all_lm <- function() {
   controller
 }
 
-# ranger reads seed 0 as "no seed" and then draws one from the system.
-.nirs4all_ranger_unseeded <- function()
-  warning("ranger reads seed 0 as \"no seed\": each fit gives another forest", call. = FALSE)
+# ranger reads seed 0 as "no seed". Without a seed it draws one from R's random
+# generator, which the controller starts from 0.
+.nirs4all_ranger_seed <- function(seed) if (seed > 0) as.integer(seed)
 
 #' Optional ranger random-forest controller
 #' @param num.trees Number of trees.
-#' @param seed Explicit random seed (the global R RNG state is not used). ranger
-#'   reads 0 as "no seed", so results then change between fits; a warning says so.
+#' @param seed Explicit random seed (the global R RNG state is not used).
 #' @param ... Additional `ranger::ranger()` parameters. Avoid parameters that
 #'   override `formula`, `data`, `num.trees`, or `seed`. Unnamed values fill the
 #'   other arguments of ranger in order, `mtry` first; names are clearer.
@@ -118,10 +143,6 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
       num.trees < 1L || num.trees > .Machine$integer.max ||
       num.trees != floor(num.trees))
     stop("num.trees must be a positive integer", call. = FALSE)
-  if (length(seed) != 1L || !is.numeric(seed) || !is.finite(seed) ||
-      seed < 0L || seed > .Machine$integer.max || seed != floor(seed))
-    stop("seed must be a non-negative integer", call. = FALSE)
-  if (seed == 0) .nirs4all_ranger_unseeded()
   extra <- .nirs4all_numbers(list(...), "ranger parameter")
   if (any(names(extra) %in% c("formula", "data", "num.trees", "seed", "dependent.variable.name")))
     stop("reserved ranger parameters cannot be overridden", call. = FALSE)
@@ -131,13 +152,13 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
       names(frame) <- paste0("x", seq_len(ncol(X)))
       frame$y <- y
       do.call(ranger::ranger, c(list(formula = y ~ ., data = frame,
-        num.trees = as.integer(num.trees), seed = as.integer(seed)), extra))
+        num.trees = as.integer(num.trees), seed = .nirs4all_ranger_seed(seed)), extra))
     },
     predict = function(state, X) {
       frame <- as.data.frame(X)
       names(frame) <- paste0("x", seq_len(ncol(X)))
       as.numeric(stats::predict(state, data = frame)$predictions)
-    }, name = "ranger:regression")
+    }, name = "ranger:regression", seed = seed)
   controller$spec <- list(learner = "ranger", num_trees = as.integer(num.trees),
                           seed = as.integer(seed), extra = extra)
   controller
@@ -149,8 +170,7 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
 #' probabilities retain those levels as column names. The explicit seed makes
 #' refits independent of the caller's global R RNG state.
 #' @param num.trees Number of trees.
-#' @param seed Explicit non-negative random seed. ranger reads 0 as "no seed",
-#'   so results then change between fits; a warning says so.
+#' @param seed Explicit non-negative random seed.
 #' @param ... Additional `ranger::ranger()` parameters; model identity and
 #'   probability mode cannot be overridden.
 #' @export
@@ -161,10 +181,6 @@ nirs4all_ranger_classifier <- function(num.trees = 500L, seed = 1L, ...) {
       num.trees < 1L || num.trees > .Machine$integer.max ||
       num.trees != floor(num.trees))
     stop("num.trees must be a positive integer", call. = FALSE)
-  if (length(seed) != 1L || !is.numeric(seed) || !is.finite(seed) ||
-      seed < 0L || seed > .Machine$integer.max || seed != floor(seed))
-    stop("seed must be a non-negative integer", call. = FALSE)
-  if (seed == 0) .nirs4all_ranger_unseeded()
   extra <- .nirs4all_numbers(list(...), "ranger parameter")
   if (anyNA(names(extra)) || any(!nzchar(names(extra))) ||
       any(names(extra) %in% c("formula", "data", "num.trees", "seed",
@@ -188,7 +204,7 @@ nirs4all_ranger_classifier <- function(num.trees = 500L, seed = 1L, ...) {
       names(frame) <- paste0("x", seq_len(ncol(X)))
       frame$y <- y
       model <- do.call(ranger::ranger, c(list(formula = y ~ ., data = frame,
-        num.trees = as.integer(num.trees), seed = as.integer(seed),
+        num.trees = as.integer(num.trees), seed = .nirs4all_ranger_seed(seed),
         probability = TRUE), extra))
       list(model = model, classes = levels(y))
     },
@@ -197,7 +213,7 @@ nirs4all_ranger_classifier <- function(num.trees = 500L, seed = 1L, ...) {
       factor(state$classes[max.col(values, ties.method = "first")],
              levels = state$classes)
     }, predict_proba = probabilities, task = "classification",
-    name = "ranger:classification")
+    name = "ranger:classification", seed = seed)
   controller$spec <- list(learner = "ranger_classifier",
                           num_trees = as.integer(num.trees),
                           seed = as.integer(seed), extra = extra)
@@ -251,8 +267,9 @@ nirs4all_glmnet <- function(lambda, alpha = 1, standardize = TRUE) {
 #' scope; no preprocessing is fitted on validation or prediction samples.
 #' Only one-column numeric regression predictions are currently supported.
 #' @param spec A `parsnip` regression `model_spec` with an engine selected.
+#' @inheritParams nirs4all_controller
 #' @export
-nirs4all_parsnip <- function(spec) {
+nirs4all_parsnip <- function(spec, seed = 1L) {
   if (!requireNamespace("parsnip", quietly = TRUE))
     stop("Install the optional 'parsnip' package first", call. = FALSE)
   if (!inherits(spec, "model_spec") || !identical(spec$mode, "regression") ||
@@ -275,8 +292,9 @@ nirs4all_parsnip <- function(spec) {
         stop("parsnip returned an unsupported regression prediction",
              call. = FALSE)
       as.numeric(result$.pred)
-    }, name = paste0("parsnip:", spec$engine))
-  controller$spec <- list(learner = "parsnip", engine = spec$engine)
+    }, name = paste0("parsnip:", spec$engine), seed = seed)
+  controller$spec <- list(learner = "parsnip", engine = spec$engine,
+                          seed = controller$seed)
   controller$model_spec <- spec
   controller
 }
@@ -287,8 +305,9 @@ nirs4all_parsnip <- function(spec) {
 #' each training scope. Probability columns must retain the training class
 #' labels; unsupported engine output fails rather than being silently reordered.
 #' @param spec A parsnip classification `model_spec` with an engine selected.
+#' @inheritParams nirs4all_controller
 #' @export
-nirs4all_parsnip_classifier <- function(spec) {
+nirs4all_parsnip_classifier <- function(spec, seed = 1L) {
   if (!requireNamespace("parsnip", quietly = TRUE))
     stop("Install the optional 'parsnip' package first", call. = FALSE)
   if (!inherits(spec, "model_spec") || !identical(spec$mode, "classification") ||
@@ -320,8 +339,9 @@ nirs4all_parsnip_classifier <- function(spec) {
       factor(state$classes[max.col(values, ties.method = "first")],
              levels = state$classes)
     }, predict_proba = probabilities, task = "classification",
-    name = paste0("parsnip:", spec$engine, ":classification"))
-  controller$spec <- list(learner = "parsnip_classifier", engine = spec$engine)
+    name = paste0("parsnip:", spec$engine, ":classification"), seed = seed)
+  controller$spec <- list(learner = "parsnip_classifier", engine = spec$engine,
+                          seed = controller$seed)
   controller$model_spec <- spec
   controller
 }
@@ -332,8 +352,9 @@ nirs4all_parsnip_classifier <- function(spec) {
 #' mutable state. DAG-ML, not mlr3, controls the CV/OOF/refit phases.
 #' Only numeric one-target regression responses are currently supported.
 #' @param learner An untrained `mlr3` `LearnerRegr` instance.
+#' @inheritParams nirs4all_controller
 #' @export
-nirs4all_mlr3 <- function(learner) {
+nirs4all_mlr3 <- function(learner, seed = 1L) {
   if (!requireNamespace("mlr3", quietly = TRUE))
     stop("Install the optional 'mlr3' package first", call. = FALSE)
   if (!inherits(learner, "LearnerRegr") ||
@@ -362,8 +383,9 @@ nirs4all_mlr3 <- function(learner) {
         stop("mlr3 returned an unsupported regression prediction",
              call. = FALSE)
       as.numeric(response)
-    }, name = paste0("mlr3:", template$id))
-  controller$spec <- list(learner = "mlr3", engine = template$id)
+    }, name = paste0("mlr3:", template$id), seed = seed)
+  controller$spec <- list(learner = "mlr3", engine = template$id,
+                          seed = controller$seed)
   controller$model_spec <- template
   controller
 }
@@ -373,8 +395,9 @@ nirs4all_mlr3 <- function(learner) {
 #' Clones the supplied untrained learner for each fit and asks it for class
 #' probabilities. DAG-ML, not mlr3, owns folds, scoring and refit.
 #' @param learner An untrained `mlr3` `LearnerClassif` with probability support.
+#' @inheritParams nirs4all_controller
 #' @export
-nirs4all_mlr3_classifier <- function(learner) {
+nirs4all_mlr3_classifier <- function(learner, seed = 1L) {
   if (!requireNamespace("mlr3", quietly = TRUE))
     stop("Install the optional 'mlr3' package first", call. = FALSE)
   if (!inherits(learner, "LearnerClassif") ||
@@ -410,8 +433,9 @@ nirs4all_mlr3_classifier <- function(learner) {
       factor(state$classes[max.col(values, ties.method = "first")],
              levels = state$classes)
     }, predict_proba = probabilities, task = "classification",
-    name = paste0("mlr3:", template$id, ":classification"))
-  controller$spec <- list(learner = "mlr3_classifier", engine = template$id)
+    name = paste0("mlr3:", template$id, ":classification"), seed = seed)
+  controller$spec <- list(learner = "mlr3_classifier", engine = template$id,
+                          seed = controller$seed)
   controller$model_spec <- template
   controller
 }

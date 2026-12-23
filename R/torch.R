@@ -109,7 +109,7 @@ nirs4all_torch_cpu_regressor <- function(builder, name, epochs,
         as.numeric(as.array(output))
       })
       normalized_predictions * state$y_scale + state$y_center
-    }, name = paste0("torch:", name))
+    }, name = paste0("torch:", name), seed = seed)
   controller$format <- "torch-r"
   controller$spec <- spec
   if (!is.null(model_spec)) controller$model_spec <- model_spec
@@ -245,7 +245,7 @@ nirs4all_torch_cpu_classifier <- function(builder, name, epochs,
       factor(state$classes[max.col(values, ties.method = "first")],
              levels = state$classes)
     }, predict_proba = probabilities, task = "classification",
-    name = paste0("torch:", name))
+    name = paste0("torch:", name), seed = seed)
   controller$format <- "torch-r"
   controller$spec <- spec
   if (!is.null(model_spec)) controller$model_spec <- model_spec

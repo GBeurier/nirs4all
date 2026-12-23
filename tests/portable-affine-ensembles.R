@@ -136,3 +136,15 @@ if (nzchar(cli) && file.exists(cli) && requireNamespace("dagml", quietly = TRUE)
     }
   }
 }
+
+# random_state seeds a model that has no seed of its own.
+for (method in c("bagging_pls", "random_subspace_pls")) {
+  params <- c(list(n_components = 2L), cases[[method]]$params)
+  recipe <- function(random_state, params) as.numeric(predict(nirs4all_fit(
+    nirs4all_pipeline_from_portable(list(random_state = random_state, pipeline = list(
+      list(model = list(class = cases[[method]]$class, params = params))))), X, y), held))
+  unseeded <- params[names(params) != "seed"]
+  stopifnot(identical(recipe(13L, unseeded), cases[[method]]$reference),
+            identical(recipe(7L, params), cases[[method]]$reference),
+            !identical(recipe(7L, unseeded), cases[[method]]$reference))
+}

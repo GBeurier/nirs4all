@@ -10,7 +10,7 @@
 \usage{
 nirs4all_controller(fit, predict, name, task = "regression", predict_proba = NULL,
                     allow_missing = FALSE, allow_infinite = FALSE,
-                    multi_output = FALSE)
+                    multi_output = FALSE, seed = 1L)
 nirs4all_pls(n_components = 2L, algo = "pls_simpls",
              center_x = TRUE, scale_x = TRUE,
              center_y = TRUE, scale_y = TRUE)
@@ -42,7 +42,7 @@ controllers that set them.}
 \item{algo}{n4m PLS solver name.}
 \item{center_x,scale_x,center_y,scale_y}{Native n4m centering and scaling flags.}
 \item{num.trees}{Positive forest size.}
-\item{seed}{Non-negative ranger seed. ranger reads 0 as "no seed", so results then change between fits; a warning says so.}
+\item{seed}{Non-negative integer. Every fit and prediction starts R's random generator from this seed, whatever the state of your session, which is given back afterwards. The controller keeps it for retraining.}
 \item{...}{Additional ranger arguments, excluding reserved fit arguments. Unnamed values fill the other arguments of ranger in order, \code{mtry} first; names are clearer.}
 \item{lambda}{Positive glmnet regularization strength.}
 \item{alpha}{Elastic-net mixing value from zero (ridge) to one (lasso).}

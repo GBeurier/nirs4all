@@ -24,7 +24,7 @@ nirs4all_xgboost <- function(nrounds = 100L, max_depth = 6L, eta = 0.3,
     },
     predict = function(state, X) {
       nirs4all_xgboost_predict(state, X, nthread)
-    }, name = "xgboost:regression")
+    }, name = "xgboost:regression", seed = seed)
   controller$spec <- list(learner = "xgboost", nrounds = as.integer(nrounds),
                           max_depth = as.integer(max_depth), eta = eta,
                           seed = as.integer(seed), nthread = as.integer(nthread))
@@ -76,7 +76,7 @@ nirs4all_xgboost_classifier <- function(nrounds = 100L, max_depth = 6L,
       factor(state$classes[max.col(values, ties.method = "first")],
              levels = state$classes)
     }, predict_proba = probabilities, task = "classification",
-    name = "xgboost:classification")
+    name = "xgboost:classification", seed = seed)
   controller$spec <- list(learner = "xgboost_classifier",
                           nrounds = as.integer(nrounds),
                           max_depth = as.integer(max_depth), eta = eta,

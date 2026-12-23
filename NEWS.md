@@ -43,9 +43,18 @@
   2^53 or more. It used to round it, so a seed could change without a message.
   `nirs4all_import_trained_pipeline()` checks the recipe of an envelope in the
   same way.
-- `nirs4all_ranger()`, `nirs4all_ranger_classifier()` and their recipes warn
-  when `seed = 0`: ranger reads it as "no seed", so each fit gives another
-  model.
+- **Changed results.** Fits with `nirs4all_parsnip()`, `nirs4all_mlr3()`, their
+  classifiers and `nirs4all_controller()` repeat. These functions have a new
+  argument `seed = 1L`, kept in the controller and used again by
+  `nirs4all_retrain()` and DAG campaigns. The learners used to draw from the
+  random state of your session, so two sessions gave two models. A
+  `set.seed()` before the fit no longer changes the model: use `seed`. Fits and
+  predictions give your random state back.
+- `nirs4all_ranger()` and `nirs4all_ranger_classifier()` with `seed = 0` give
+  the same forest each time. ranger reads 0 as "no seed", so each fit gave
+  another one. Results with any other seed are the same as before.
+- The `random_state` of a portable recipe is the seed of `n4m.BaggingPLS` and
+  `n4m.RandomSubspacePLS` when they have none of their own. It had no effect.
 - `nirs4all_dataset()`, `nirs4all_core_archive()`, the multimodal functions and
   the DAG campaigns use the executable named by `NIRS4ALL_CORE_CLI` or
   `NIRS4ALL_DAGML_CLI` before the one on `PATH`, like all other functions. With
