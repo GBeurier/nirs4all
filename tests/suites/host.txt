@@ -164,7 +164,6 @@ tests/integration/api/test_workspace_prediction_composition.py
 tests/integration/api/test_workspace_prediction_exact_axes.py::test_default_keeps_historical_flat_layout
 tests/integration/api/test_workspace_prediction_read.py::test_native_prediction_lookup_restores_full_train_validation_alias_by_its_own_id
 tests/integration/api/test_workspace_project_label.py
-tests/integration/api/test_workspace_schema_concurrency.py
 tests/integration/api/test_workspace_schema_refusal.py
 tests/integration/api/test_workspace_studio_lineage.py
 tests/integration/api/test_workspace_tensorflow_compositions.py
@@ -357,7 +356,6 @@ tests/integration/pipeline/test_transfer_analysis_integration.py::TestVisualizat
 tests/integration/sklearn/test_sklearn_integration.py
 tests/integration/storage/test_concurrent_runs.py
 tests/integration/storage/test_fold_key_contract.py
-tests/integration/storage/test_sqlite_pipeline.py::TestChainBuilder
 tests/integration/storage/test_sqlite_pipeline.py::TestChainFromTrace
 tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_pipeline_record_exists
 tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_run_record_exists
@@ -1162,6 +1160,7 @@ tests/unit/pipeline/storage/test_workspace_store.py::TestPipelineCrud::test_list
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_metadata_is_strict_json_native
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_coercive_tuning_ids
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_wrong_type
+tests/unit/pipeline/storage/test_workspace_store_api.py::TestRetiredNames
 tests/unit/pipeline/test_array_parameter_serialization.py
 tests/unit/pipeline/test_callable_serialization.py
 tests/unit/pipeline/test_component_import_errors.py

@@ -11,7 +11,6 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -19,19 +18,16 @@ import pytest
 
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.config.context import (
-    ExecutionPhase,
     LoaderArtifactProvider,
     MapArtifactProvider,
-    RuntimeContext,
 )
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
-from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STANDALONE
 from tests._legacy_refit.config_extractor import RefitConfig
 from tests._legacy_refit.executor import (
     _extract_cv_strategy,
     _relabel_refit_predictions,
-    _step_is_splitter,
 )
+from tests._legacy_store.store_schema import REFIT_CONTEXT_STANDALONE
 from tests._legacy_store.workspace_store import WorkspaceStore
 
 # =========================================================================
@@ -685,7 +681,6 @@ class TestArtifactProviderGetRefitArtifact:
 
     def test_base_returns_none(self):
         """Base ArtifactProvider.get_refit_artifact returns None."""
-        from nirs4all.pipeline.config.context import ArtifactProvider
 
         # Cannot instantiate ABC directly -- check the default via MapArtifactProvider
         provider = MapArtifactProvider({})

@@ -11,7 +11,6 @@ import nirs4all
 from nirs4all.api.result import PredictResult
 from nirs4all.pipeline.dagml.rt import RtError
 from tests import _legacy_oracle
-from tests._legacy_store.workspace_store import WorkspaceStore
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, RtError])
@@ -103,61 +102,3 @@ def test_public_predict_workspace_metadata_is_strict_json_native(monkeypatch, tm
                 workspace_result_metadata=payload,
                 engine="legacy",
             )
-
-
-def test_public_predict_publish_with_chain_id_uses_existing_pipeline(monkeypatch, tmp_path) -> None:
-    """Publishing a chain replay prediction keeps the owning chain/pipeline."""
-
-    predict_module = importlib.import_module("tests._legacy_oracle")
-    workspace = tmp_path / "workspace"
-    store = WorkspaceStore(workspace)
-    try:
-        run_id = store.begin_run("run", config={}, datasets=[{"name": "wheat"}])
-        pipeline_id = store.begin_pipeline(
-            run_id=run_id,
-            name="pls",
-            expanded_config=[{"model": "PLSRegression"}],
-            generator_choices=[],
-            dataset_name="wheat",
-            dataset_hash="sha256:wheat",
-        )
-        chain_id = store.save_chain(
-            pipeline_id=pipeline_id,
-            steps=[{"step_idx": 0, "operator_class": "PLSRegression", "params": {}, "artifact_id": None, "stateless": False}],
-            model_step_idx=0,
-            model_class="PLSRegression",
-            preprocessings='["SNV"]',
-            fold_strategy="final",
-            fold_artifacts={},
-            shared_artifacts={},
-            dataset_name="wheat",
-        )
-    finally:
-        store.close()
-
-    def _fake_predict_from_chain(**_kwargs):
-        return PredictResult(
-            y_pred=np.asarray([1.0, 2.0], dtype=float),
-            model_name="PLSRegression",
-            preprocessing_steps=["SNV"],
-        )
-
-    monkeypatch.setattr(predict_module, "_predict_from_chain", _fake_predict_from_chain)
-
-    result = _legacy_oracle.predict(
-        chain_id=chain_id,
-        data=np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=float),
-        workspace_path=workspace,
-        save_to_workspace=True,
-        engine="legacy",
-    )
-
-    store = WorkspaceStore(workspace)
-    try:
-        row = store.get_prediction(result.metadata["workspace_prediction_id"], load_arrays=True)
-    finally:
-        store.close()
-
-    assert row is not None
-    assert row["pipeline_id"] == pipeline_id
-    assert row["chain_id"] == chain_id

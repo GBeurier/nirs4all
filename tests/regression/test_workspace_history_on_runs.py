@@ -1,8 +1,4 @@
-"""History pages, ranked chains and run details of a workspace, on runs made by ``nirs4all.run``.
-
-``test_workspace_history_contract.py``, ``test_workspace_store_read_contract.py`` and
-``test_workspace_summary_full_train_contract.py`` make the same checks on rows of the retired writer.
-"""
+"""History pages, ranked chains and run details of a workspace, on runs made by ``nirs4all.run``."""
 
 import json
 

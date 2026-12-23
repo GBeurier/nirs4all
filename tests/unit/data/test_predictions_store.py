@@ -1,7 +1,7 @@
 """Tests for store-backed Predictions facade.
 
 Verifies that the Predictions class correctly integrates with WorkspaceStore
-for buffer/flush, ranking, filtering, and array round-trip operations.
+for ranking, filtering, and array round-trip operations.
 """
 
 from __future__ import annotations
@@ -23,59 +23,6 @@ import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _make_store(tmp_path: Path) -> WorkspaceStore:
-    """Create a WorkspaceStore rooted at *tmp_path*."""
-    return WorkspaceStore(tmp_path / "workspace")
-
-
-def _setup_store_hierarchy(store: WorkspaceStore, dataset_name: str = "wheat") -> tuple[str, str]:
-    """Create run -> pipeline -> chain hierarchy and return (pipeline_id, chain_id).
-
-    The SQLite schema enforces foreign key constraints, so predictions
-    require valid pipeline_id and chain_id references.
-    """
-    run_id = store.begin_run(
-        "test_run",
-        config={"metric": "rmse"},
-        datasets=[{"name": dataset_name}],
-    )
-    pipeline_id = store.begin_pipeline(
-        run_id=run_id,
-        name="0001_pls_test",
-        expanded_config=[{"model": "PLSRegression"}],
-        generator_choices=[],
-        dataset_name=dataset_name,
-        dataset_hash="abc123",
-    )
-    chain_id = store.save_chain(
-        pipeline_id=pipeline_id,
-        steps=[{"step_idx": 0, "operator_class": "PLSRegression", "params": {}, "artifact_id": None, "stateless": False}],
-        model_step_idx=0,
-        model_class="sklearn.cross_decomposition.PLSRegression",
-        preprocessings="",
-        fold_strategy="per_fold",
-        fold_artifacts={},
-        shared_artifacts={},
-    )
-    return pipeline_id, chain_id
-
-
-def _make_predictions_with_store(tmp_path: Path) -> tuple[Predictions, WorkspaceStore, str, str]:
-    """Create a Predictions instance backed by a WorkspaceStore.
-
-    Returns:
-        Tuple of (Predictions, WorkspaceStore, pipeline_id, chain_id).
-    """
-    store = _make_store(tmp_path)
-    pipeline_id, chain_id = _setup_store_hierarchy(store)
-    preds = Predictions(store=store)
-    return preds, store, pipeline_id, chain_id
 
 
 def _add_sample_predictions(preds: Predictions, n: int = 10) -> list[str]:
@@ -132,127 +79,6 @@ def _publish(path, model, *, name="wheat", retain=False):
 
 def _snapshot(path):
     return {entry.relative_to(path): entry.read_bytes() for entry in path.rglob("*") if entry.is_file()}
-
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
-
-
-class TestPredictionsBufferFlush:
-    """Test buffer accumulation and flush to store."""
-
-    def test_buffer_flush_100_predictions(self, tmp_path):
-        """Add 100 predictions, flush, and verify all are persisted in store."""
-        preds, store, pipeline_id, chain_id = _make_predictions_with_store(tmp_path)
-
-        # Add 100 predictions
-        for i in range(100):
-            preds.add_prediction(
-                dataset_name="wheat",
-                dataset_path="/data/wheat",
-                config_name="config",
-                config_path="/configs/c.yaml",
-                model_name=f"model_{i}",
-                model_classname="PLSRegression",
-                fold_id=0,
-                partition="val",
-                y_true=np.array([1.0, 2.0]),
-                y_pred=np.array([1.1, 2.1]),
-                val_score=0.1 + i * 0.001,
-                metric="rmse",
-                task_type="regression",
-                n_samples=2,
-                n_features=50,
-            )
-
-        assert len(preds._buffer) == 100
-
-        # Flush with valid pipeline_id
-        preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-
-        # Buffer is preserved (downstream code reads from it after flush)
-        assert len(preds._buffer) == 100
-
-        # Store should have all 100
-        df = store.query_predictions()
-        assert df.height == 100
-
-    def test_flush_without_store_is_noop(self):
-        """Flush on a store-less Predictions does nothing."""
-        preds = Predictions()
-        preds.add_prediction(
-            dataset_name="wheat",
-            model_name="PLS",
-            model_classname="PLSRegression",
-            fold_id=0,
-            partition="val",
-            y_true=np.array([1.0]),
-            y_pred=np.array([1.1]),
-            val_score=0.1,
-            metric="rmse",
-            task_type="regression",
-            n_samples=1,
-            n_features=50,
-        )
-
-        # Should not raise
-        preds.flush(pipeline_id="test")
-
-        # Buffer still intact (no store to flush to)
-        assert len(preds._buffer) == 1
-
-    def test_flush_with_chain_id_resolver(self, tmp_path):
-        """flush() supports per-row chain resolution for runtime persistence."""
-        preds, store, pipeline_id, chain_id_1 = _make_predictions_with_store(tmp_path)
-        chain_id_2 = store.save_chain(
-            pipeline_id=pipeline_id,
-            steps=[{"step_idx": 1, "operator_class": "Ridge", "params": {}, "artifact_id": None, "stateless": False}],
-            model_step_idx=1,
-            model_class="sklearn.linear_model.Ridge",
-            preprocessings="",
-            fold_strategy="per_fold",
-            fold_artifacts={},
-            shared_artifacts={},
-        )
-
-        preds.add_prediction(
-            dataset_name="wheat",
-            model_name="PLS",
-            model_classname="PLSRegression",
-            fold_id=0,
-            partition="val",
-            y_true=np.array([1.0]),
-            y_pred=np.array([1.1]),
-            val_score=0.2,
-            metric="rmse",
-            task_type="regression",
-            n_samples=1,
-            n_features=10,
-        )
-        preds.add_prediction(
-            dataset_name="wheat",
-            model_name="Ridge",
-            model_classname="Ridge",
-            fold_id=0,
-            partition="val",
-            y_true=np.array([1.0]),
-            y_pred=np.array([0.9]),
-            val_score=0.1,
-            metric="rmse",
-            task_type="regression",
-            n_samples=1,
-            n_features=10,
-        )
-
-        preds.flush(
-            pipeline_id=pipeline_id,
-            chain_id_resolver=lambda row: chain_id_1 if row["model_name"] == "PLS" else chain_id_2,
-        )
-
-        df = store.query_predictions(pipeline_id=pipeline_id)
-        assert len(df) == 2
-        assert set(df["chain_id"].to_list()) == {chain_id_1, chain_id_2}
 
 
 class TestPredictionsTop:
@@ -375,36 +201,6 @@ class TestPredictionsArraysRoundtrip:
         assert loaded["sample_ids"] == expected["metadata"]["physical_sample_id"]
         np.testing.assert_array_equal(np.ravel(loaded["y_true"]), y[val])
         np.testing.assert_allclose(np.ravel(loaded["y_pred"]), independent, rtol=0, atol=1e-6)
-
-    def test_weights_roundtrip(self, tmp_path):
-        """Save and load sample weights through flush."""
-        preds, store, pipeline_id, chain_id = _make_predictions_with_store(tmp_path)
-
-        weights = np.array([0.5, 1.0, 1.5, 2.0, 0.8])
-
-        preds.add_prediction(
-            dataset_name="wheat",
-            model_name="PLS_10",
-            model_classname="PLSRegression",
-            fold_id=0,
-            partition="val",
-            y_true=np.array([1.0, 2.0, 3.0, 4.0, 5.0]),
-            y_pred=np.array([1.1, 2.2, 2.8, 4.1, 5.3]),
-            weights=weights,
-            val_score=0.15,
-            metric="rmse",
-            task_type="regression",
-            n_samples=5,
-            n_features=100,
-        )
-
-        preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-
-        df = store.query_predictions()
-        pred_id = df["prediction_id"][0]
-        loaded = store.get_prediction(pred_id, load_arrays=True)
-        assert loaded is not None
-        np.testing.assert_array_almost_equal(loaded["weights"], weights)
 
     def test_spectral_replay_evidence_roundtrip_through_add_prediction(self, native_project):
         x = np.array([[1.0, 10.0], [2.0, 20.0]], dtype=float)

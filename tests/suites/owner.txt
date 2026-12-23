@@ -206,6 +206,7 @@ tests/unit/data/test_parser_audit_regressions.py
 tests/unit/data/test_parsers.py
 tests/unit/data/test_prediction_ranking.py::TestEdgeCases
 tests/unit/data/test_prediction_ranking.py::TestMetricDirection
+tests/unit/data/test_prediction_ranking.py::test_rank_by_r2_leaves_out_independent_units_without_variance
 tests/unit/data/test_prediction_ranking.py::TestRankingWithAggregation
 tests/unit/data/test_prediction_ranking.py::TestRankingWithRepetition
 tests/unit/data/test_prediction_ranking.py::TestScoreScope

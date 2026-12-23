@@ -15,7 +15,6 @@ import json
 from pathlib import Path
 
 import numpy as np
-import polars as pl
 import pytest
 from nirs4all_core import native_workspace, open_workspace
 from sklearn.base import clone
@@ -37,177 +36,6 @@ def _make_store(tmp_path: Path) -> WorkspaceStore:
     """Create a WorkspaceStore rooted at *tmp_path*."""
     return WorkspaceStore(tmp_path / "workspace")
 
-def _populate_store(store: WorkspaceStore, *, n_folds: int = 3) -> dict:
-    """Populate a store with a run containing multiple folds and partitions.
-
-    Creates:
-    - 1 run, 1 pipeline, 1 chain
-    - n_folds predictions for partition "val"
-    - n_folds predictions for partition "test"
-    - Arrays for each prediction
-
-    Returns dict with all IDs.
-    """
-    run_id = store.begin_run("test_run", config={"metric": "rmse"}, datasets=[{"name": "wheat"}])
-    pipeline_id = store.begin_pipeline(
-        run_id=run_id,
-        name="0001_pls",
-        expanded_config=[{"step": "SNV"}, {"model": "PLSRegression"}],
-        generator_choices=[],
-        dataset_name="wheat",
-        dataset_hash="abc123",
-    )
-    chain_id = store.save_chain(
-        pipeline_id=pipeline_id,
-        steps=[
-            {"step_idx": 0, "operator_class": "SNV", "params": {}, "artifact_id": None, "stateless": True},
-            {"step_idx": 1, "operator_class": "PLSRegression", "params": {"n_components": 10}, "artifact_id": None, "stateless": False},
-        ],
-        model_step_idx=1,
-        model_class="sklearn.cross_decomposition.PLSRegression",
-        preprocessings="SNV",
-        fold_strategy="per_fold",
-        fold_artifacts={},
-        shared_artifacts={},
-        branch_path=None,
-        source_index=None,
-    )
-
-    prediction_ids = []
-    for partition in ("val", "test"):
-        for fold_idx in range(n_folds):
-            # Deterministic scores for testing
-            val_score = 0.10 + fold_idx * 0.02
-            test_score = 0.12 + fold_idx * 0.03
-            train_score = 0.05 + fold_idx * 0.01
-
-            pred_id = store.save_prediction(
-                pipeline_id=pipeline_id,
-                chain_id=chain_id,
-                dataset_name="wheat",
-                model_name="PLSRegression",
-                model_class="sklearn.cross_decomposition.PLSRegression",
-                fold_id=f"fold_{fold_idx}",
-                partition=partition,
-                val_score=val_score,
-                test_score=test_score,
-                train_score=train_score,
-                metric="rmse",
-                task_type="regression",
-                n_samples=100,
-                n_features=200,
-                scores={"val": {"rmse": val_score}, "test": {"rmse": test_score}},
-                best_params={"n_components": 10},
-                branch_id=None,
-                branch_name=None,
-                exclusion_count=0,
-                exclusion_rate=0.0,
-                preprocessings="SNV",
-            )
-            prediction_ids.append(pred_id)
-
-            # Save arrays
-            rng = np.random.default_rng(fold_idx)
-            y_true = rng.standard_normal(100)
-            y_pred = y_true + rng.standard_normal(100) * 0.1
-            store.array_store.save_batch([{
-                "prediction_id": pred_id,
-                "dataset_name": "wheat",
-                "model_name": "PLSRegression",
-                "fold_id": f"fold_{fold_idx}",
-                "partition": partition,
-                "metric": "rmse",
-                "val_score": val_score,
-                "task_type": "regression",
-                "y_true": y_true,
-                "y_pred": y_pred,
-            }])
-
-    # Update chain summary (normally done by executor after flush)
-    store.update_chain_summary(chain_id)
-
-    store.complete_pipeline(pipeline_id, best_val=0.10, best_test=0.12, metric="rmse", duration_ms=1000)
-    store.complete_run(run_id, summary={"total_pipelines": 1})
-
-    return {
-        "run_id": run_id,
-        "pipeline_id": pipeline_id,
-        "chain_id": chain_id,
-        "prediction_ids": prediction_ids,
-    }
-
-def _populate_multi_model_store(store: WorkspaceStore) -> dict:
-    """Populate a store with multiple chains (models) for ranking tests.
-
-    Creates 1 run, 1 pipeline, 3 chains with different model classes
-    and varying scores.
-    """
-    run_id = store.begin_run("multi_run", config={"metric": "rmse"}, datasets=[{"name": "corn"}])
-    pipeline_id = store.begin_pipeline(
-        run_id=run_id,
-        name="0001_multi",
-        expanded_config=[],
-        generator_choices=[],
-        dataset_name="corn",
-        dataset_hash="def456",
-    )
-
-    chains = []
-    models = [
-        ("PLSRegression", "sklearn.cross_decomposition.PLSRegression", 0.08),
-        ("RandomForest", "sklearn.ensemble.RandomForestRegressor", 0.15),
-        ("SVR", "sklearn.svm.SVR", 0.12),
-    ]
-
-    for model_name, model_class, base_score in models:
-        chain_id = store.save_chain(
-            pipeline_id=pipeline_id,
-            steps=[{"step_idx": 0, "operator_class": model_name, "params": {}, "artifact_id": None, "stateless": False}],
-            model_step_idx=0,
-            model_class=model_class,
-            preprocessings="",
-            fold_strategy="per_fold",
-            fold_artifacts={},
-            shared_artifacts={},
-        )
-
-        # Create predictions for val partition
-        for fold_idx in range(2):
-            store.save_prediction(
-                pipeline_id=pipeline_id,
-                chain_id=chain_id,
-                dataset_name="corn",
-                model_name=model_name,
-                model_class=model_class,
-                fold_id=f"fold_{fold_idx}",
-                partition="val",
-                val_score=base_score + fold_idx * 0.01,
-                test_score=base_score + 0.02 + fold_idx * 0.01,
-                train_score=base_score - 0.02,
-                metric="rmse",
-                task_type="regression",
-                n_samples=50,
-                n_features=100,
-                scores={},
-                best_params={},
-                branch_id=None,
-                branch_name=None,
-                exclusion_count=0,
-                exclusion_rate=0.0,
-            )
-
-        # Update chain summary
-        store.update_chain_summary(chain_id)
-        chains.append({"chain_id": chain_id, "model_name": model_name, "base_score": base_score})
-
-    store.complete_pipeline(pipeline_id, best_val=0.08, best_test=0.10, metric="rmse", duration_ms=2000)
-    store.complete_run(run_id, summary={"total_pipelines": 1})
-
-    return {
-        "run_id": run_id,
-        "pipeline_id": pipeline_id,
-        "chains": chains,
-    }
 
 # =========================================================================
 # VIEW creation and schema
@@ -216,93 +44,11 @@ def _populate_multi_model_store(store: WorkspaceStore) -> dict:
 class TestViewCreation:
     """Verify the v_chain_summary VIEW is created correctly."""
 
-    def test_view_exists_after_schema_creation(self, tmp_path):
-        """VIEW is created as part of schema initialization."""
-        store = _make_store(tmp_path)
-        conn = store._ensure_open()
-        result = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='view' AND name='v_chain_summary'"
-        ).fetchone()
-        assert result is not None
-        store.close()
-
-    def test_view_creation_idempotent(self, tmp_path):
-        """Creating the store twice does not error (IF NOT EXISTS)."""
-        store1 = _make_store(tmp_path)
-        store1.close()
-        store2 = WorkspaceStore(tmp_path / "workspace")
-        conn = store2._ensure_open()
-        result = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='view' AND name='v_chain_summary'"
-        ).fetchone()
-        assert result is not None
-        store2.close()
-
     def test_view_empty_when_no_data(self, tmp_path):
         """VIEW returns empty result when no predictions exist."""
         store = _make_store(tmp_path)
         df = store.query_aggregated_predictions()
         assert len(df) == 0
-        store.close()
-
-    def test_view_excludes_chains_without_prediction_rows(self, tmp_path):
-        """Chain summaries without predictions must stay hidden from aggregated results."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store)
-
-        empty_chain_id = store.save_chain(
-            pipeline_id=ids["pipeline_id"],
-            steps=[
-                {"step_idx": 0, "operator_class": "SNV", "params": {}, "artifact_id": None, "stateless": True},
-                {"step_idx": 1, "operator_class": "Ridge", "params": {"alpha": 1.0}, "artifact_id": None, "stateless": False},
-            ],
-            model_step_idx=1,
-            model_class="sklearn.linear_model.Ridge",
-            preprocessings="SNV",
-            fold_strategy="per_fold",
-            fold_artifacts={},
-            shared_artifacts={},
-            branch_path=None,
-            source_index=None,
-        )
-
-        df = store.query_aggregated_predictions()
-
-        assert len(df) == 1
-        assert df["chain_id"].to_list() == [ids["chain_id"]]
-        assert empty_chain_id not in df["chain_id"].to_list()
-
-        store.close()
-
-    def test_fetch_pl_handles_late_non_null_column_types(self, tmp_path):
-        """Late non-null values must not break row-oriented Polars inference.
-
-        Regression test for chain-summary views where ``final_agg_*`` columns
-        stay NULL for the first 100+ rows and only later introduce floats/JSON.
-        """
-        store = _make_store(tmp_path)
-        conn = store._ensure_open()
-        conn.execute("""
-            CREATE TABLE late_values (
-                row_idx INTEGER PRIMARY KEY,
-                final_agg_test_score REAL,
-                final_agg_scores TEXT
-            )
-        """)
-        conn.executemany(
-            "INSERT INTO late_values(row_idx, final_agg_test_score, final_agg_scores) VALUES (?, ?, ?)",
-            [(idx, None, None) for idx in range(1, 102)]
-            + [(102, 46.16182423540343, '{"test":{"rmse":46.161824}}')],
-        )
-
-        df = store._fetch_pl(
-            "SELECT row_idx, final_agg_test_score, final_agg_scores FROM late_values ORDER BY row_idx"
-        )
-
-        assert df.shape == (102, 3)
-        assert df["final_agg_test_score"].null_count() == 101
-        assert df.row(df.height - 1, named=True)["final_agg_test_score"] == pytest.approx(46.16182423540343)
-        assert df.row(df.height - 1, named=True)["final_agg_scores"] == '{"test":{"rmse":46.161824}}'
         store.close()
 
 # =========================================================================
@@ -723,14 +469,6 @@ def native_pls(tmp_path_factory):
 class TestDrillDown:
     """Verify drill-down from chain summary to individual predictions."""
 
-    def test_get_chain_predictions_all(self, tmp_path):
-        """get_chain_predictions returns all predictions for a chain."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-        df = store.get_chain_predictions(ids["chain_id"])
-        assert len(df) == 6  # 3 folds × 2 partitions
-        store.close()
-
     def test_get_chain_predictions_by_partition(self, native_chain):
         path, _, chain_id, ids, *_ = native_chain
         with WorkspaceStore.open_readonly(path) as store:
@@ -782,27 +520,6 @@ class TestDrillDown:
         np.testing.assert_array_equal(np.ravel(array["y_true"]), y[validation])
         np.testing.assert_allclose(np.ravel(array["y_pred"]), labels, rtol=0, atol=1e-6)
         assert stored["val_score"] == row["val_score"] == pytest.approx(rmse, abs=1e-6)
-
-
-    def test_array_store_load_single(self, tmp_path):
-        """array_store.load_single returns numpy arrays."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=2)
-        pred_id = ids["prediction_ids"][0]
-        arrays = store.array_store.load_single(pred_id, dataset_name="wheat")
-        assert arrays is not None
-        assert isinstance(arrays["y_true"], np.ndarray)
-        assert isinstance(arrays["y_pred"], np.ndarray)
-        assert len(arrays["y_true"]) == 100
-        assert len(arrays["y_pred"]) == 100
-        store.close()
-
-    def test_array_store_load_single_nonexistent(self, tmp_path):
-        """array_store.load_single returns None for nonexistent prediction."""
-        store = _make_store(tmp_path)
-        result = store.array_store.load_single("nonexistent_id")
-        assert result is None
-        store.close()
 
 # =========================================================================
 # Deletion cascade

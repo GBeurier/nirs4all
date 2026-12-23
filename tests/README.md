@@ -18,7 +18,7 @@ references for shared behaviour. Use `--collect-only` to inspect a selection.
 | [owner.txt](suites/owner.txt) | References for numerical kernels, loading, data contracts and execution semantics owned upstream |
 | [legacy.txt](suites/legacy.txt) | Historical engine, storage and transition checks retained during the migration |
 | [duplicate.txt](suites/duplicate.txt) | Possible overlaps retained for comparison until the surviving test covers the same behaviour |
-| [historical-reference.txt](suites/historical-reference.txt) | Exact IDs for the 1.10.0 runner smoke and baseline checks and the retired SQL storage contracts |
+| [historical-reference.txt](suites/historical-reference.txt) | Exact IDs for the 1.10.0 runner smoke and baseline checks and the storage checks that still apply |
 
 These categories describe the main purpose of each test. A shared reference
 may still depend on Python or the historical runner. Run the corresponding
@@ -50,7 +50,7 @@ python -m pytest tests/integration/parity/test_parity_compiles.py \
 To verify historical behaviour, pass the **absolute path** of the
 `historical-reference.txt` manifest to `python -m pytest @/absolute/path/to/historical-reference.txt`
 from a clean 1.10.0 checkout with the matching installed SDK. These tests
-call the former engine or SQL store directly. Their results must stay
+call the former engine, or check the store. Their results must stay
 separate from candidate outcomes. The manifest assigns ownership only.
 It removes no tests from full collection or execution.
 

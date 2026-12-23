@@ -8,15 +8,12 @@ Covers:
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import pytest
 
-from nirs4all.pipeline.storage.store_schema import (
-    REFIT_CONTEXT_STACKING,
+from tests._legacy_store.store_schema import (
     REFIT_CONTEXT_STANDALONE,
-    create_schema,
 )
 from tests._legacy_store.workspace_store import WorkspaceStore
 
@@ -130,47 +127,6 @@ def _create_run_with_predictions(
 
 class TestRefitContextColumn:
     """Task 2.1: refit_context column and fold_id='final' support."""
-
-    def test_refit_context_constants(self):
-        """Constants are defined correctly."""
-        assert REFIT_CONTEXT_STANDALONE == "standalone"
-        assert REFIT_CONTEXT_STACKING == "stacking"
-
-    def test_predictions_table_has_refit_context_column(self):
-        """The predictions table includes refit_context in its DDL."""
-        conn = sqlite3.connect(":memory:")
-        try:
-            create_schema(conn)
-            columns = {row[1] for row in conn.execute("PRAGMA table_info('predictions')").fetchall()}
-            assert "refit_context" in columns
-        finally:
-            conn.close()
-
-    def test_refit_context_default_null(self):
-        """refit_context defaults to NULL for CV entries."""
-        conn = sqlite3.connect(":memory:")
-        try:
-            conn.execute("PRAGMA foreign_keys=ON")
-            create_schema(conn)
-            # Insert run and pipeline first (FK constraint)
-            conn.execute("INSERT INTO runs (run_id, name) VALUES ('r1', 'run')")
-            conn.execute(
-                "INSERT INTO pipelines (pipeline_id, run_id, name, dataset_name) "
-                "VALUES ('p1', 'r1', 'pipe', 'ds1')"
-            )
-            # Insert prediction without specifying refit_context
-            conn.execute(
-                "INSERT INTO predictions "
-                "(prediction_id, pipeline_id, dataset_name, model_name, "
-                "model_class, fold_id, partition, metric, task_type) "
-                "VALUES ('pr1', 'p1', 'ds1', 'M', 'M', 'fold_0', 'val', 'rmse', 'regression')"
-            )
-            row = conn.execute(
-                "SELECT refit_context FROM predictions WHERE prediction_id = 'pr1'"
-            ).fetchone()
-            assert row[0] is None
-        finally:
-            conn.close()
 
     def test_store_save_prediction_with_refit_context(self, tmp_path):
         """WorkspaceStore.save_prediction accepts refit_context."""
@@ -398,23 +354,6 @@ class TestRefitContextColumn:
         assert len(agg) == 1
         assert agg["cv_fold_count"][0] == 1
         store.close()
-
-    def test_predictions_without_refit_context_are_not_upgraded(self):
-        """An old predictions table keeps its existing columns and rows."""
-        conn = sqlite3.connect(":memory:")
-        try:
-            conn.execute("CREATE TABLE predictions (prediction_id TEXT PRIMARY KEY, fold_id TEXT NOT NULL)")
-            conn.execute("INSERT INTO predictions VALUES ('pr1', 'final')")
-            conn.commit()
-
-            with pytest.raises(RuntimeError, match="schema version 0 is unsupported"):
-                create_schema(conn)
-
-            assert conn.execute("SELECT * FROM predictions").fetchall() == [("pr1", "final")]
-            assert [row[1] for row in conn.execute("PRAGMA table_info('predictions')")] == ["prediction_id", "fold_id"]
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
-        finally:
-            conn.close()
 
 # =========================================================================
 # Task 2.1: Predictions class -- refit_context support

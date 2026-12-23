@@ -1,9 +1,6 @@
-"""Removals, linked results, exports and interruptions of a workspace, on runs made by ``nirs4all.run``.
+"""Removals, linked results, exports and interruptions of a workspace, on runs made by ``nirs4all.run``."""
 
-The tests of the retired writer in ``test_audit_storage_regressions.py``, ``test_audit_storage_extra.py``,
-``test_model_catalogue.py`` and ``test_validated_compaction.py`` make the same checks on rows that they
-wrote one by one.
-"""
+from unittest.mock import Mock
 
 import numpy as np
 import polars as pl
@@ -127,6 +124,20 @@ def test_an_open_store_removes_after_another_writer_committed(workspace):
         assert store.delete_dataset_predictions("wheat") == rows - 1
         assert set(store.list_runs()["name"]) == {"strong", "corn", "first", "second", "third"}
         assert set(store.query_predictions()["dataset_name"]) == {"corn"}
+
+
+@pytest.mark.parametrize("scope", ["run", "prediction"])
+def test_a_removal_that_fails_changes_nothing(workspace, monkeypatch, scope):
+    with WorkspaceStore(workspace) as store:
+        owner = _ids(store, "weak")
+        rows = store.query_predictions().height
+        with monkeypatch.context() as patch:
+            patch.setattr("nirs4all_core.native_workspace", Mock(side_effect=OSError("disk full")))
+            with pytest.raises(OSError, match="disk full"):
+                store.delete_run(owner["run_id"]) if scope == "run" else store.delete_prediction(owner["prediction_id"])
+        assert _ids(store, "weak") == owner
+        assert store.query_predictions().height == rows
+    np.testing.assert_allclose(_predict(workspace, owner["chain_id"]), _expected(1.0), rtol=1e-5)
 
 
 @pytest.fixture(scope="module")

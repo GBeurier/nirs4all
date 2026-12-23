@@ -7,7 +7,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.pipeline.storage.chain_builder import ChainBuilder
 from nirs4all.workspace.store import WorkspaceStore as NativeWorkspaceStore
 from tests._legacy_runner import PipelineRunner
 from tests._legacy_store.workspace_store import WorkspaceStore
@@ -284,24 +283,3 @@ class TestStoreContents:
                 assert run_row["status"] in ("failed", "completed"), f"Unexpected run status: {run_row['status']}"
         finally:
             store.close()
-
-class TestChainBuilder:
-    """Unit-level tests for ChainBuilder."""
-
-    def test_chain_builder_build_empty_trace(self):
-        """ChainBuilder handles an empty trace gracefully."""
-        from nirs4all.pipeline.trace.execution_trace import ExecutionTrace
-
-        trace = ExecutionTrace(
-            trace_id="test",
-            pipeline_uid="test_uid",
-            steps=[],
-            model_step_index=None,
-        )
-        builder = ChainBuilder(trace)
-        result = builder.build()
-
-        assert isinstance(result, dict)
-        assert result["steps"] == []
-        assert result["model_class"] == ""
-        assert result["fold_strategy"] == "shared"

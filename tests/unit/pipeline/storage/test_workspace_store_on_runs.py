@@ -1,8 +1,4 @@
-"""Readings, rankings, removals and exports of ``WorkspaceStore`` on runs made by ``nirs4all.run``.
-
-The tests of the retired writer in ``test_workspace_store.py``, ``test_aggregated_predictions.py`` and
-``test_predictions_store.py`` make the same checks on rows that they wrote one by one.
-"""
+"""Readings, rankings, removals and exports of ``WorkspaceStore`` on runs made by ``nirs4all.run``."""
 
 import json
 import math

@@ -9,8 +9,8 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.pipeline.storage import WorkspaceStore
-from nirs4all.pipeline.storage.chain_builder import ChainBuilder
 from nirs4all.pipeline.trace.execution_trace import ExecutionStep, ExecutionTrace
+from tests._legacy_store.chain_builder import ChainBuilder
 
 
 def test_fold_key_roundtrip_trace_chain_store_replay(tmp_path, monkeypatch):

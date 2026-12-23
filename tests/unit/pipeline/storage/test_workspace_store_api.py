@@ -1,17 +1,4 @@
-"""
-API contract tests for WorkspaceStore.
-
-Phase 0: Validates that the WorkspaceStore class exposes all expected
-methods with correct signatures before any implementation exists.
-These tests verify the *interface* contract, not behaviour.
-
-Tests cover:
-    - Class existence and instantiation (raises NotImplementedError)
-    - All public methods are present
-    - Method signatures (parameter names and annotations)
-    - Protocol compliance
-    - Return type annotations are declared
-"""
+"""The public methods of ``WorkspaceStore``: names, parameters, defaults and annotations."""
 
 import inspect
 import shutil
@@ -23,8 +10,9 @@ import numpy as np
 import polars as pl
 import pytest
 
+from nirs4all.data import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-from tests.unit.pipeline.storage.store_protocol import WorkspaceStoreProtocol
+from nirs4all.workspace import _retired
 
 # =========================================================================
 # Fixtures
@@ -64,26 +52,6 @@ class TestClassExists:
         assert store is not None
         store.close()
 
-# =========================================================================
-# Protocol compliance
-# =========================================================================
-
-class TestProtocolCompliance:
-    """Verify WorkspaceStore satisfies WorkspaceStoreProtocol."""
-
-    def test_protocol_is_importable(self):
-        """WorkspaceStoreProtocol can be imported."""
-        assert WorkspaceStoreProtocol is not None
-
-    def test_protocol_is_runtime_checkable(self):
-        """Protocol has @runtime_checkable decorator."""
-        assert hasattr(WorkspaceStoreProtocol, "__protocol_attrs__") or hasattr(WorkspaceStoreProtocol, "__abstractmethods__") or True
-        # The definitive check: issubclass should work for runtime_checkable protocols
-        assert issubclass(WorkspaceStore, WorkspaceStoreProtocol)
-
-    def test_workspace_store_is_subclass_of_protocol(self):
-        """WorkspaceStore structurally satisfies WorkspaceStoreProtocol."""
-        assert issubclass(WorkspaceStore, WorkspaceStoreProtocol)
 
 # =========================================================================
 # Run lifecycle methods
@@ -142,68 +110,6 @@ class TestRunLifecycleMethods:
         hints = get_type_hints(WorkspaceStore.fail_run)
         assert hints.get("return") is type(None)
 
-# =========================================================================
-# Pipeline lifecycle methods
-# =========================================================================
-
-class TestPipelineLifecycleMethods:
-    """Verify pipeline lifecycle method signatures."""
-
-    def test_begin_pipeline_exists(self):
-        """begin_pipeline method exists."""
-        assert hasattr(WorkspaceStore, "begin_pipeline")
-
-    def test_begin_pipeline_signature(self):
-        """begin_pipeline has all expected parameters."""
-        sig = inspect.signature(WorkspaceStore.begin_pipeline)
-        params = list(sig.parameters.keys())
-        assert "run_id" in params
-        assert "name" in params
-        assert "expanded_config" in params
-        assert "original_template" in params
-        assert "generator_choices" in params
-        assert "dataset_name" in params
-        assert "dataset_hash" in params
-
-    def test_begin_pipeline_return_annotation(self):
-        """begin_pipeline is annotated to return str."""
-        hints = get_type_hints(WorkspaceStore.begin_pipeline)
-        assert hints.get("return") is str
-
-    def test_complete_pipeline_exists(self):
-        """complete_pipeline method exists."""
-        assert hasattr(WorkspaceStore, "complete_pipeline")
-
-    def test_complete_pipeline_signature(self):
-        """complete_pipeline has all expected parameters."""
-        sig = inspect.signature(WorkspaceStore.complete_pipeline)
-        params = list(sig.parameters.keys())
-        assert "pipeline_id" in params
-        assert "best_val" in params
-        assert "best_test" in params
-        assert "metric" in params
-        assert "duration_ms" in params
-
-    def test_fail_pipeline_exists(self):
-        """fail_pipeline method exists."""
-        assert hasattr(WorkspaceStore, "fail_pipeline")
-
-    def test_fail_pipeline_signature(self):
-        """fail_pipeline has correct parameter names."""
-        sig = inspect.signature(WorkspaceStore.fail_pipeline)
-        params = list(sig.parameters.keys())
-        assert "pipeline_id" in params
-        assert "error" in params
-
-    def test_fail_pipeline_return_annotation(self):
-        """fail_pipeline is annotated to return None."""
-        hints = get_type_hints(WorkspaceStore.fail_pipeline)
-        assert hints.get("return") is type(None)
-
-    def test_complete_pipeline_return_annotation(self):
-        """complete_pipeline is annotated to return None."""
-        hints = get_type_hints(WorkspaceStore.complete_pipeline)
-        assert hints.get("return") is type(None)
 
 # =========================================================================
 # Chain management methods
@@ -211,40 +117,6 @@ class TestPipelineLifecycleMethods:
 
 class TestChainManagementMethods:
     """Verify chain management method signatures."""
-
-    def test_save_chain_exists(self):
-        """save_chain method exists."""
-        assert hasattr(WorkspaceStore, "save_chain")
-
-    def test_save_chain_signature(self):
-        """save_chain has all expected parameters."""
-        sig = inspect.signature(WorkspaceStore.save_chain)
-        params = list(sig.parameters.keys())
-        assert "pipeline_id" in params
-        assert "steps" in params
-        assert "model_step_idx" in params
-        assert "model_class" in params
-        assert "preprocessings" in params
-        assert "fold_strategy" in params
-        assert "fold_artifacts" in params
-        assert "shared_artifacts" in params
-        assert "branch_path" in params
-        assert "source_index" in params
-        assert "dataset_name" in params
-        assert "relation_replay_manifest" in params
-
-    def test_save_chain_return_annotation(self):
-        """save_chain is annotated to return str."""
-        hints = get_type_hints(WorkspaceStore.save_chain)
-        assert hints.get("return") is str
-
-    def test_save_chain_optional_params_have_defaults(self):
-        """Optional chain metadata parameters default to None."""
-        sig = inspect.signature(WorkspaceStore.save_chain)
-        assert sig.parameters["branch_path"].default is None
-        assert sig.parameters["source_index"].default is None
-        assert sig.parameters["dataset_name"].default is None
-        assert sig.parameters["relation_replay_manifest"].default is None
 
     def test_get_chain_exists(self):
         """get_chain method exists."""
@@ -271,175 +143,6 @@ class TestChainManagementMethods:
         hints = get_type_hints(WorkspaceStore.get_chains_for_pipeline)
         assert hints.get("return") is pl.DataFrame
 
-# =========================================================================
-# Prediction storage methods
-# =========================================================================
-
-class TestPredictionStorageMethods:
-    """Verify prediction storage method signatures."""
-
-    def test_save_prediction_exists(self):
-        """save_prediction method exists."""
-        assert hasattr(WorkspaceStore, "save_prediction")
-
-    def test_save_prediction_signature(self):
-        """save_prediction has all expected parameters."""
-        sig = inspect.signature(WorkspaceStore.save_prediction)
-        params = list(sig.parameters.keys())
-        expected_params = [
-            "pipeline_id", "chain_id", "dataset_name", "model_name",
-            "model_class", "fold_id", "partition", "val_score",
-            "test_score", "train_score", "metric", "task_type",
-            "n_samples", "n_features", "scores", "best_params",
-            "branch_id", "branch_name", "exclusion_count",
-            "exclusion_rate", "preprocessings", "prediction_id",
-            "refit_context", "prediction_scope", "prediction_level",
-            "evaluation_scope", "reduction_role", "reduction_id",
-            "physical_sample_id", "origin_sample_id", "derived_unit_id",
-            "unit_level", "unit_id", "row_id", "sample_influence_weight",
-        ]
-        for param in expected_params:
-            assert param in params, f"Missing parameter: {param}"
-
-    def test_save_prediction_preprocessings_default(self):
-        """save_prediction preprocessings parameter defaults to empty string."""
-        sig = inspect.signature(WorkspaceStore.save_prediction)
-        assert sig.parameters["preprocessings"].default == ""
-
-    def test_save_prediction_relation_metadata_defaults(self):
-        """Relation-aware prediction metadata parameters default to None."""
-        sig = inspect.signature(WorkspaceStore.save_prediction)
-        for name in [
-            "prediction_id",
-            "refit_context",
-            "prediction_scope",
-            "prediction_level",
-            "evaluation_scope",
-            "reduction_role",
-            "reduction_id",
-            "physical_sample_id",
-            "origin_sample_id",
-            "derived_unit_id",
-            "unit_level",
-            "unit_id",
-            "row_id",
-            "sample_influence_weight",
-        ]:
-            assert sig.parameters[name].default is None
-
-    def test_save_prediction_return_annotation(self):
-        """save_prediction is annotated to return str."""
-        hints = get_type_hints(WorkspaceStore.save_prediction)
-        assert hints.get("return") is str
-
-# =========================================================================
-# Artifact storage methods
-# =========================================================================
-
-class TestArtifactStorageMethods:
-    """Verify artifact storage method signatures."""
-
-    def test_save_artifact_exists(self):
-        """save_artifact method exists."""
-        assert hasattr(WorkspaceStore, "save_artifact")
-
-    def test_save_artifact_signature(self):
-        """save_artifact has all expected parameters."""
-        sig = inspect.signature(WorkspaceStore.save_artifact)
-        params = list(sig.parameters.keys())
-        assert "obj" in params
-        assert "operator_class" in params
-        assert "artifact_type" in params
-        assert "format" in params
-
-    def test_save_artifact_return_annotation(self):
-        """save_artifact is annotated to return str."""
-        hints = get_type_hints(WorkspaceStore.save_artifact)
-        assert hints.get("return") is str
-
-    def test_load_artifact_exists(self):
-        """load_artifact method exists."""
-        assert hasattr(WorkspaceStore, "load_artifact")
-
-    def test_load_artifact_signature(self):
-        """load_artifact takes artifact_id parameter."""
-        sig = inspect.signature(WorkspaceStore.load_artifact)
-        params = list(sig.parameters.keys())
-        assert "artifact_id" in params
-
-    def test_load_artifact_return_annotation(self):
-        """load_artifact is annotated to return Any."""
-        hints = get_type_hints(WorkspaceStore.load_artifact)
-        assert "return" in hints
-
-    def test_get_artifact_path_exists(self):
-        """get_artifact_path method exists."""
-        assert hasattr(WorkspaceStore, "get_artifact_path")
-
-    def test_get_artifact_path_signature(self):
-        """get_artifact_path takes artifact_id parameter."""
-        sig = inspect.signature(WorkspaceStore.get_artifact_path)
-        params = list(sig.parameters.keys())
-        assert "artifact_id" in params
-
-    def test_get_artifact_path_return_annotation(self):
-        """get_artifact_path is annotated to return Path."""
-        hints = get_type_hints(WorkspaceStore.get_artifact_path)
-        assert hints.get("return") is Path
-
-    def test_register_existing_artifact_exists(self):
-        """register_existing_artifact method exists."""
-        assert hasattr(WorkspaceStore, "register_existing_artifact")
-
-    def test_register_existing_artifact_signature(self):
-        """register_existing_artifact has all expected parameters."""
-        sig = inspect.signature(WorkspaceStore.register_existing_artifact)
-        params = list(sig.parameters.keys())
-        assert "path" in params
-        assert "operator_class" in params
-        assert "artifact_type" in params
-
-    def test_register_existing_artifact_return_annotation(self):
-        """register_existing_artifact is annotated to return str."""
-        hints = get_type_hints(WorkspaceStore.register_existing_artifact)
-        assert hints.get("return") is str
-
-# =========================================================================
-# Structured logging methods
-# =========================================================================
-
-class TestLoggingMethods:
-    """Verify structured logging method signatures."""
-
-    def test_log_step_exists(self):
-        """log_step method exists."""
-        assert hasattr(WorkspaceStore, "log_step")
-
-    def test_log_step_signature(self):
-        """log_step has all expected parameters."""
-        sig = inspect.signature(WorkspaceStore.log_step)
-        params = list(sig.parameters.keys())
-        assert "pipeline_id" in params
-        assert "step_idx" in params
-        assert "operator_class" in params
-        assert "event" in params
-        assert "duration_ms" in params
-        assert "message" in params
-        assert "details" in params
-        assert "level" in params
-
-    def test_log_step_defaults(self):
-        """log_step optional parameters have correct defaults."""
-        sig = inspect.signature(WorkspaceStore.log_step)
-        assert sig.parameters["duration_ms"].default is None
-        assert sig.parameters["message"].default is None
-        assert sig.parameters["details"].default is None
-        assert sig.parameters["level"].default == "info"
-
-    def test_log_step_return_annotation(self):
-        """log_step is annotated to return None."""
-        hints = get_type_hints(WorkspaceStore.log_step)
-        assert hints.get("return") is type(None)
 
 # =========================================================================
 # Query methods
@@ -724,24 +427,6 @@ class TestDeletionMethods:
         hints = get_type_hints(WorkspaceStore.delete_prediction)
         assert hints.get("return") is bool
 
-    def test_gc_artifacts_exists(self):
-        """gc_artifacts method exists."""
-        assert hasattr(WorkspaceStore, "gc_artifacts")
-
-    def test_gc_artifacts_return_annotation(self):
-        """gc_artifacts is annotated to return int."""
-        hints = get_type_hints(WorkspaceStore.gc_artifacts)
-        assert hints.get("return") is int
-
-    def test_vacuum_exists(self):
-        """vacuum method exists."""
-        assert hasattr(WorkspaceStore, "vacuum")
-
-    def test_vacuum_return_annotation(self):
-        """vacuum is annotated to return None."""
-        hints = get_type_hints(WorkspaceStore.vacuum)
-        assert hints.get("return") is type(None)
-
 # =========================================================================
 # Chain replay method
 # =========================================================================
@@ -795,23 +480,9 @@ class TestMethodInventory:
         "begin_run",
         "complete_run",
         "fail_run",
-        # Pipeline lifecycle
-        "begin_pipeline",
-        "complete_pipeline",
-        "fail_pipeline",
-        # Chain management
-        "save_chain",
+        # Chains
         "get_chain",
         "get_chains_for_pipeline",
-        # Prediction storage
-        "save_prediction",
-        # Artifact storage
-        "save_artifact",
-        "load_artifact",
-        "get_artifact_path",
-        "register_existing_artifact",
-        # Logging
-        "log_step",
         # Queries -- Runs
         "get_run",
         "list_runs",
@@ -847,43 +518,38 @@ class TestMethodInventory:
         "get_pipeline_log",
         "get_run_log_summary",
         # Projects
-        "create_project",
         "list_projects",
         "get_project",
         "get_project_by_name",
-        "update_project",
-        "delete_project",
-        "set_run_project",
-        "get_or_create_project",
         # Export
         "export_chain",
         "export_pipeline_config",
         "export_run",
         "export_predictions_parquet",
-        # Deletion & cleanup
+        # Deletion
         "delete_run",
         "delete_prediction",
         "delete_dataset_predictions",
-        "cleanup_transient_artifacts",
-        "gc_artifacts",
-        "vacuum",
-        "compact_arrays",
-        # Cross-run cache
-        "save_artifact_with_cache_key",
-        "update_artifact_cache_key",
-        "find_cached_artifact",
-        "invalidate_dataset_cache",
-        # Chain replay and persisted raw-input fitted closures
-        "get_raw_input_predictor",
+        # Chain replay
         "replay_chain",
         # Resource management
         "open_readonly",
         "close",
-        "transaction",
+        # Added in 1.11
+        "check_identity",
+        "export_run_archive",
+        "iter_prediction_records",
+        "load_predictions",
+        "mark_incomplete",
+        "retained_input_evidence",
+        "run_detail",
+        "run_runtime",
+        "running_group",
+        "snapshot",
     ]
 
     def test_all_expected_methods_exist(self):
-        """Every method listed in the design doc is present on WorkspaceStore."""
+        """Every published method is present on WorkspaceStore."""
         missing = []
         for method_name in self.EXPECTED_METHODS:
             if not hasattr(WorkspaceStore, method_name):
@@ -924,5 +590,32 @@ class TestMethodInventory:
         """Every public method has a return type annotation."""
         for method_name in self.EXPECTED_METHODS:
             method = getattr(WorkspaceStore, method_name)
-            hints = get_type_hints(method)
-            assert "return" in hints, f"{method_name} missing return type annotation"
+            assert "return" in method.__annotations__, f"{method_name} missing return type annotation"
+
+# =========================================================================
+# Retired names
+# =========================================================================
+
+class TestRetiredNames:
+    """Methods of 1.10.0 without an operation in 1.11 say what to use instead."""
+
+    @pytest.mark.parametrize("name", sorted(_retired.STORE))
+    def test_a_retired_store_method_names_its_replacement(self, workspace_dir, name):
+        with WorkspaceStore(workspace_dir) as store:
+            with pytest.raises(AttributeError) as error:
+                getattr(store, name)
+            assert str(error.value) == f"WorkspaceStore.{name} was removed in nirs4all 1.11. {_retired.STORE[name]}"
+            # Callers that ask first still get a plain answer.
+            assert not hasattr(store, name) and getattr(store, name, None) is None
+
+    @pytest.mark.parametrize("name", sorted(_retired.PREDICTIONS))
+    def test_a_retired_predictions_method_names_its_replacement(self, name):
+        with pytest.raises(AttributeError) as error:
+            getattr(Predictions(), name)
+        assert str(error.value) == f"Predictions.{name} was removed in nirs4all 1.11. {_retired.PREDICTIONS[name]}"
+
+    def test_an_unknown_name_has_the_usual_error(self, workspace_dir):
+        with WorkspaceStore(workspace_dir) as store:
+            for owner in (store, Predictions()):
+                with pytest.raises(AttributeError, match=f"^'{type(owner).__name__}' object has no attribute 'nope'$"):
+                    owner.nope

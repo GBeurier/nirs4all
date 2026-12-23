@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 from argparse import Namespace
-from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
@@ -17,6 +18,7 @@ from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 from nirs4all.pipeline.storage.library import PipelineLibrary
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.pipeline.trace.recorder import TraceRecorder
+from tests._legacy_store.store_schema import create_schema
 
 
 def _register(registry, route, obj):
@@ -58,44 +60,36 @@ def test_failed_atomic_artifact_write_preserves_previous_file(tmp_path, monkeypa
 
 
 def test_cleanup_protects_all_dataset_manifests_and_store_rows(tmp_path):
-    with WorkspaceStore(tmp_path) as store:
-        aid = store.save_artifact(StandardScaler(), "StandardScaler", "transformer", "joblib")
-        stored_path = store.get_artifact_path(aid)
-        paths = []
-        for index, extension in enumerate(("yaml", "json", "yml")):
-            blob = tmp_path / "artifacts" / f"d{index}" / "shared.pkl"
-            blob.parent.mkdir()
-            blob.write_bytes(b"live fitted artifact")
-            manifest = tmp_path / "runs" / f"dataset_{index}" / f"manifest.{extension}"
-            manifest.parent.mkdir(parents=True)
-            relative = blob.relative_to(tmp_path / "artifacts").as_posix()
-            manifest.write_text(json.dumps({"artifacts": {"items": [{"path": relative}]}}))
-            paths.append(blob)
-        orphan = tmp_path / "artifacts" / "ee" / "orphan.pkl"
-        orphan.parent.mkdir()
-        orphan.write_bytes(b"unreferenced")
-        registry = ArtifactRegistry(tmp_path, "unrelated_dataset")
-        assert registry.find_orphaned_artifacts() == ["ee/orphan.pkl"]
-        deleted, _ = registry.delete_orphaned_artifacts(dry_run=False)
-        assert deleted == ["ee/orphan.pkl"]
-        assert not orphan.exists()
-        assert stored_path.exists()
-        assert all(path.exists() for path in paths)
-
-
-def test_store_gc_preserves_artifacts_referenced_by_other_dataset_manifest(tmp_path):
-    with WorkspaceStore(tmp_path) as store:
-        aid = store.save_artifact(StandardScaler(), "StandardScaler", "transformer", "joblib")
-        store._ensure_open().execute("UPDATE artifacts SET ref_count = 0 WHERE artifact_id = ?", [aid])
-        blob = store.get_artifact_path(aid)
-        manifest = tmp_path / "runs" / "other_dataset" / "manifest.json"
+    """The commands still accept a folder written by SDK 1.10.0, where ``store.sqlite`` names the files in use."""
+    stored_path = tmp_path / "artifacts" / "aa" / "stored.joblib"
+    stored_path.parent.mkdir(parents=True)
+    stored_path.write_bytes(b"model named by a row of the store")
+    with contextlib.closing(sqlite3.connect(tmp_path / "store.sqlite")) as connection:
+        create_schema(connection)
+        connection.execute(
+            "INSERT INTO artifacts (artifact_id, artifact_path, content_hash) VALUES ('stored', 'aa/stored.joblib', 'hash')"
+        )
+        connection.commit()
+    paths = []
+    for index, extension in enumerate(("yaml", "json", "yml")):
+        blob = tmp_path / "artifacts" / f"d{index}" / "shared.pkl"
+        blob.parent.mkdir()
+        blob.write_bytes(b"live fitted artifact")
+        manifest = tmp_path / "runs" / f"dataset_{index}" / f"manifest.{extension}"
         manifest.parent.mkdir(parents=True)
-        manifest.write_text(json.dumps({"artifacts": [{"path": blob.relative_to(tmp_path / "artifacts").as_posix()}]}))
-        assert store.gc_artifacts() == 0
-        assert store.get_artifact_path(aid).exists()
-        manifest.unlink()
-        assert store.gc_artifacts() == 1
-        assert not blob.exists()
+        relative = blob.relative_to(tmp_path / "artifacts").as_posix()
+        manifest.write_text(json.dumps({"artifacts": {"items": [{"path": relative}]}}))
+        paths.append(blob)
+    orphan = tmp_path / "artifacts" / "ee" / "orphan.pkl"
+    orphan.parent.mkdir()
+    orphan.write_bytes(b"unreferenced")
+    registry = ArtifactRegistry(tmp_path, "unrelated_dataset")
+    assert registry.find_orphaned_artifacts() == ["ee/orphan.pkl"]
+    deleted, _ = registry.delete_orphaned_artifacts(dry_run=False)
+    assert deleted == ["ee/orphan.pkl"]
+    assert not orphan.exists()
+    assert stored_path.exists()
+    assert all(path.exists() for path in paths)
 
 
 def test_invalid_manifest_blocks_destructive_cleanup(tmp_path):

@@ -111,7 +111,7 @@ def test_finalize_pipeline_saves_relation_replay_manifest_from_materialized_data
             ]
 
     executor = PipelineExecutor(step_runner=Mock(), mode="predict")
-    with patch("nirs4all.pipeline.storage.chain_builder.ChainBuilder", _ChainBuilder):
+    with patch("tests._legacy_store.chain_builder.ChainBuilder", _ChainBuilder):
         executor._finalize_pipeline(
             steps=[{"rep_fusion": "per_source_aggregate"}],
             config_name="cfg",
@@ -213,7 +213,7 @@ def test_finalize_pipeline_omits_relation_replay_manifest_for_legacy_dataset():
             ]
 
     executor = PipelineExecutor(step_runner=Mock(), mode="predict")
-    with patch("nirs4all.pipeline.storage.chain_builder.ChainBuilder", _ChainBuilder):
+    with patch("tests._legacy_store.chain_builder.ChainBuilder", _ChainBuilder):
         executor._finalize_pipeline(
             steps=[],
             config_name="cfg",
@@ -412,8 +412,8 @@ def test_flush_predictions_uses_preindexed_chain_matching():
 
 def test_chain_builder_uses_real_branch_substep_prefix_for_each_fitted_model():
     """Models sharing an outer index must not inherit later PCA or siblings."""
-    from nirs4all.pipeline.storage.chain_builder import ChainBuilder
     from nirs4all.pipeline.trace.execution_trace import ExecutionStep, ExecutionTrace, StepArtifacts
+    from tests._legacy_store.chain_builder import ChainBuilder
 
     trace = ExecutionTrace(pipeline_uid="same-outer-index")
     trace.steps = [

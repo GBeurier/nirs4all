@@ -18,9 +18,6 @@ import pytest
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.analysis.topology import _step_is_splitter
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.storage.store_schema import (
-    REFIT_CONTEXT_STANDALONE,
-)
 from tests._legacy_refit.config_extractor import RefitConfig, RefitCriterion, RefitSlotPlan, parse_refit_param
 from tests._legacy_refit.executor import (
     RefitResult,
@@ -32,6 +29,9 @@ from tests._legacy_refit.executor import (
     _make_full_train_fold_step,
     _relabel_refit_predictions,
     execute_simple_refit,
+)
+from tests._legacy_store.store_schema import (
+    REFIT_CONTEXT_STANDALONE,
 )
 
 # =========================================================================

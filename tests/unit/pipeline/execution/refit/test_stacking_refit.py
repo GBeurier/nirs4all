@@ -18,7 +18,6 @@ import pytest
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.analysis.topology import PipelineTopology, analyze_topology
 from nirs4all.pipeline.config.context import BestChainEntry, ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
 from tests._legacy_refit.config_extractor import RefitConfig
 from tests._legacy_refit.executor import RefitResult
 from tests._legacy_stacking_refit import (
@@ -40,6 +39,7 @@ from tests._legacy_stacking_refit import (
     _replace_splitter,
     execute_stacking_refit,
 )
+from tests._legacy_store.store_schema import REFIT_CONTEXT_STACKING
 
 # =========================================================================
 # Helpers
