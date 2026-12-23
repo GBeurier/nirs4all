@@ -429,6 +429,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the merge had the same defect. The run is now refused with a message
   that asks for a splitter, as for `{"merge": "predictions"}`. Runs with a
   splitter were already correct.
+- **Read the level of a score of a multimodal cohort with
+  `independent_unit_ids`.** `cv_best_score` now counts each unit once, and
+  `best_rmse` counts each row. SDK 1.10.0 did the reverse. In one example with
+  the same predictions, `cv_best_score` goes from 0.873 to 0.723 and `best_rmse`
+  from 1.131 to 1.386. Do not compare these numbers between the two versions.
 - A multimodal cohort with independent units runs with an ordinary splitter,
   such as `KFold`. The rows of a unit stay in one fold. SDK 1.10.0 refused
   the run when a fold cut a unit.
