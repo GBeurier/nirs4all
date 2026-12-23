@@ -10,5 +10,7 @@ library.
 The portable KS/SNV/Savitzky-Golay/PLS subset is exposed through
 `run_portable_pipeline_with_library()`, which loads a caller-supplied `libn4m`
 and delegates split, preprocessing, and PLS calls to `nirs4all-methods`.
-Savitzky-Golay defaults to `mode="interp"` for full nirs4all parity and
-preserves explicit methods-backed modes plus `cval`.
+An omitted Savitzky-Golay value takes the default of Methods for an owner ID such as
+`n4m.SavitzkyGolay` (window 5, order 2, `mirror`), and the default of the Python SDK for its class path
+`nirs4all.operators.transforms.SavitzkyGolay` (11, 3, `interp`).
+Core preserves explicit methods-backed modes plus `cval`.

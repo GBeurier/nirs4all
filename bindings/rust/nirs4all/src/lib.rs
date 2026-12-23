@@ -1340,6 +1340,37 @@ mod tests {
     }
 
     #[test]
+    fn savgol_owner_ids_have_the_methods_defaults() {
+        let modes = ["mirror", "constant", "nearest", "wrap", "interp"];
+        let completed = |class: &str| {
+            let definition = serde_json::json!([
+                { "class": class },
+                { "model": { "class": "n4m.PLS", "params": { "n_components": 2 } } }
+            ]);
+            match &parse_execution_plan(&definition).unwrap().preprocessing[..] {
+                [PortablePreprocessing::SavitzkyGolay(p)] => {
+                    (p.window_length, p.polyorder, modes[p.mode as usize])
+                }
+                other => panic!("{class}: {other:?}"),
+            }
+        };
+        for class in [
+            "n4m.SavitzkyGolay",
+            "preprocessing.savgol",
+            "preprocessing.derivatives.savitzky_golay",
+            "n4m:preprocessing.derivatives.savitzky_golay",
+        ] {
+            assert_eq!(completed(class), (5, 2, "mirror"), "{class}");
+        }
+        for class in [
+            "nirs4all.operators.transforms.SavitzkyGolay",
+            "nirs4all.operators.transforms.nirs.SavitzkyGolay",
+        ] {
+            assert_eq!(completed(class), (11, 3, "interp"), "{class}");
+        }
+    }
+
+    #[test]
     fn savgol_mode_and_cval_are_preserved() {
         let definition = serde_json::json!({
             "pipeline": [

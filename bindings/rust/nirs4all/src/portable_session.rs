@@ -15,7 +15,8 @@ use crate::{
     validate_portable_model_plan, PortableDataset, PortablePipelineResult,
 };
 
-pub const PORTABLE_SESSION_SCHEMA: &str = "nirs4all-core.portable-session.v1";
+pub const PORTABLE_SESSION_SCHEMA: &str = "nirs4all-core.portable-session.v2";
+const PORTABLE_SESSION_SCHEMA_V1: &str = "nirs4all-core.portable-session.v1";
 const CORE_EXTERNAL_PREPROCESSING_OWNER: &str = "core_external";
 const EMBEDDED_PREPROCESSING_OWNER: &str = "embedded_methods";
 const RAW_INPUT_DOMAIN: &str = "raw";
@@ -110,9 +111,16 @@ impl PortableSession {
         }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
         file.read_to_end(&mut bytes)?;
-        let export: Value = serde_json::from_slice(&bytes)
+        let mut export: Value = serde_json::from_slice(&bytes)
             .map_err(|e| PortableSessionError::Format(format!("invalid JSON: {e}")))?;
+        let v1 = export["schema"] == PORTABLE_SESSION_SCHEMA_V1;
+        if v1 {
+            export["schema"] = PORTABLE_SESSION_SCHEMA.into();
+        }
         validate_export(&export)?;
+        if v1 {
+            keep_v1_savgol_defaults(&mut export);
+        }
         let root = export.as_object().expect("validated export");
         let model = root["selected_model_n4mm"]
             .as_array()
@@ -267,6 +275,25 @@ fn export_from_result(
         export["pipeline_fingerprint"] = Value::String(pipeline.native_fingerprint.clone());
     }
     export
+}
+/// Core completed a Savitzky-Golay step of any name with the defaults of the Python SDK when it wrote v1.
+fn keep_v1_savgol_defaults(export: &mut Value) {
+    let stored = export["definition"].as_str().expect("validated export");
+    let definition = [
+        "n4m.SavitzkyGolay",
+        "preprocessing.savgol",
+        "preprocessing.derivatives.savitzky_golay",
+        "n4m:preprocessing.derivatives.savitzky_golay",
+    ]
+    .iter()
+    .fold(stored.to_owned(), |text, id| {
+        text.replace(
+            &format!("\"{id}\""),
+            "\"nirs4all.operators.transforms.SavitzkyGolay\"",
+        )
+    });
+    export["definition_sha256"] = sha256(definition.as_bytes()).into();
+    export["definition"] = definition.into();
 }
 fn validate_export(export: &Value) -> Result<(), PortableSessionError> {
     let root = export
@@ -526,6 +553,47 @@ mod tests {
             .iter()
             .zip(expected)
             .all(|(actual, expected)| (actual - expected).abs() <= 1e-12));
+    }
+
+    // The session drives libn4m through the raw path-opened C-ABI table: dynamic only.
+    #[cfg(feature = "methods-dynamic")]
+    #[test]
+    fn native_v1_session_keeps_the_savgol_defaults_it_was_trained_with() {
+        let Ok(lib) = std::env::var("NIRS4ALL_METHODS_LIB") else {
+            return;
+        };
+        let oracle: Value = serde_json::from_str(include_str!(
+            "../tests/parity/expected/portable_python_oracle.json"
+        ))
+        .unwrap();
+        let dataset = PortableDataset::from_json_value(&oracle["dataset"]).unwrap();
+        let run = |class: &str| {
+            let recipe = json!([{"class": class},
+                {"model": {"class": "n4m.PLS", "params": {"n_components": 2}}}]);
+            PortableSession::run_with_library(&recipe.to_string(), &dataset, &lib).unwrap()
+        };
+        let predict = |session: &PortableSession| {
+            session
+                .predict(&dataset.x, dataset.rows, dataset.cols)
+                .unwrap()
+        };
+        let sdk = run("nirs4all.operators.transforms.SavitzkyGolay");
+        let owner = run("n4m.SavitzkyGolay");
+        assert_ne!(predict(&sdk), predict(&owner));
+
+        // Core 0.10 trained the owner ID as the SDK class and stored the recipe as it was given.
+        let mut v1 = sdk.clone();
+        v1.export["schema"] = PORTABLE_SESSION_SCHEMA_V1.into();
+        for key in ["definition", "definition_sha256"] {
+            v1.export[key] = owner.export[key].clone();
+        }
+        for (written, expected) in [(&v1, &sdk), (&owner, &owner)] {
+            let p = path();
+            written.save(&p).unwrap();
+            let loaded = PortableSession::load_with_library(&p, &lib).unwrap();
+            assert_eq!(predict(&loaded), predict(expected));
+            fs::remove_file(p).unwrap();
+        }
     }
 
     // The session drives libn4m through the raw path-opened C-ABI table: dynamic only.

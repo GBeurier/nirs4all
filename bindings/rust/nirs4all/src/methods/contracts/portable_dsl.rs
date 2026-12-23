@@ -653,9 +653,15 @@ fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAd
                     }
                     params.insert("window_length".into(), window);
                 }
+                // The class paths of the Python SDK keep its defaults; an owner ID has those of Methods.
+                let (window, order, mode) = if class.starts_with("nirs4all.operators.") {
+                    (11, 3, "interp")
+                } else {
+                    (5, 2, "mirror")
+                };
                 defaults(
                     &mut params,
-                    json!({"window_length":11,"polyorder":3,"deriv":0,"delta":1.0,"mode":"interp","cval":0.0}),
+                    json!({"window_length":window,"polyorder":order,"deriv":0,"delta":1.0,"mode":mode,"cval":0.0}),
                 );
                 for (key, min) in [("window_length", 3), ("polyorder", 0), ("deriv", 0)] {
                     params[key] =

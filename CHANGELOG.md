@@ -13,6 +13,14 @@
   written by Core 0.10 (`nirs4all.experiment.v1`) must be read with Core 0.10.
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
+- **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
+  (`n4m.SavitzkyGolay`, `preprocessing.savgol`,
+  `preprocessing.derivatives.savitzky_golay`) and omits a value now gets the
+  default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,
+  which the class paths of the Python SDK keep. To keep the old numbers, write
+  these three values in the recipe. Trained `.n4a` models predict as before.
+  Rust portable sessions are written as `nirs4all-core.portable-session.v2`;
+  stored v1 sessions load and predict as before.
 - `query` accepts `arrays: false`, to list scores without the values of each
   sample. A write returns after its files and their folder are on the disk.
 - Python, R, Octave and JavaScript warn about the runs of a project that

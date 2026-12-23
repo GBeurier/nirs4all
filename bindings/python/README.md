@@ -133,8 +133,10 @@ portable JSON/YAML subset through the `nirs4all-methods` Python bindings:
 - `sklearn.cross_decomposition.PLSRegression`
 - `_range_` sweeps over `n_components`
 
-Savitzky-Golay defaults to `mode="interp"` for full Python nirs4all parity and
-preserves explicit methods-backed modes (`mirror`, `constant`, `nearest`,
+An omitted Savitzky-Golay value takes the default of Methods for an owner ID such as
+`n4m.SavitzkyGolay` (window 5, order 2, `mirror`), and the default of the Python SDK for its class path
+`nirs4all.operators.transforms.SavitzkyGolay` (11, 3, `interp`).
+Core preserves explicit methods-backed modes (`mirror`, `constant`, `nearest`,
 `wrap`, `interp`) plus `cval`.
 
 `random_state` sets the `seed` of the models `n4m.BaggingPLS` and

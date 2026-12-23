@@ -32,7 +32,8 @@ exist only in a `methods-dynamic` build; a `methods-linked` build refuses them
 by name.
 
 `PortableSession::run_with_library()` saves a session with schema
-`nirs4all-core.portable-session.v1` (public constant `PORTABLE_SESSION_SCHEMA`).
+`nirs4all-core.portable-session.v2` (public constant `PORTABLE_SESSION_SCHEMA`).
+A stored v1 session loads with the Savitzky-Golay defaults it was trained with.
 The export retains the full normalized definition string and its SHA-256,
 dataset SHA-256, and selected native `N4MM` bytes. Load it with an explicit
 compatible `libn4m` path through `PortableSession::load_with_library()`.

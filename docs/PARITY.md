@@ -219,8 +219,10 @@ portable recipes with the frozen SDK oracle. The additional
 `portable_split_order.json` reference covers three placements after
 preprocessing, including a split between SNV and Savitzky-Golay. The tests
 check both ordered index arrays, targets, every candidate and selection.
-Savitzky-Golay defaults to `interp`
-and retains explicit `mirror`, `constant`, `nearest`, `wrap`, `interp` and `cval`.
+An omitted Savitzky-Golay value takes the default of Methods for an owner ID such as
+`n4m.SavitzkyGolay` (window 5, order 2, `mirror`), and the default of the Python SDK for its class path
+`nirs4all.operators.transforms.SavitzkyGolay` (11, 3, `interp`).
+Core retains explicit `mirror`, `constant`, `nearest`, `wrap`, `interp` and `cval`.
 
 `tests/parity/expected/portable_python_oracle.json` retains its original
 `scripts/parity/generate_python_oracle.py` provenance (full Python nirs4all

@@ -414,8 +414,10 @@ model import and one multi-target prediction, checks that no Methods fit symbol
 was called, and proves tampered-digest and inventory refusals. The isolated
 tarball gate separately proves refusal when the optional Methods peer is absent.
 
-Savitzky-Golay defaults to `mode: "interp"` for full nirs4all parity and
-preserves explicit methods-backed modes (`mirror`, `constant`, `nearest`,
+An omitted Savitzky-Golay value takes the default of Methods for an owner ID such as
+`n4m.SavitzkyGolay` (window 5, order 2, `mirror`), and the default of the Python SDK for its class path
+`nirs4all.operators.transforms.SavitzkyGolay` (11, 3, `interp`).
+Core preserves explicit methods-backed modes (`mirror`, `constant`, `nearest`,
 `wrap`, `interp`) plus `cval` in the serialized preprocessing chain.
 
 ## Generic n4m role recipes and trained envelopes (v8)
