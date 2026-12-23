@@ -815,6 +815,11 @@ SDK 1.10.0 refused these recipes before the first fit.
   are. In SDK 1.10.0 the removal of one validation row could change
   `cv_val_score`: in one example from 1.569 to 1.513, a mean that counted the
   removed fold twice and the others three times.
+- `remove_bottom(..., dry_run=True)` reports the number of predictions that the
+  call would remove. It always reported 0.
+- `WorkspaceStore.list_runs()` always has the same ten columns with the same
+  types, also in an empty workspace. In SDK 1.10.0 an empty workspace had no
+  column, and a column without values had no type.
 - A ranking over several metrics is refused: give one metric per call, for
   example `query_top_chains(metric="balanced_accuracy")`. SDK 1.10.0 sorted the
   metrics together and placed the worst classifier first.
@@ -827,11 +832,6 @@ SDK 1.10.0 refused these recipes before the first fit.
   and three folds. `result.num_predictions` counts them. Scores do not change.
 - A calibration, robustness report or tuning result that names a run, pipeline,
   chain or prediction is no longer listed or loaded once that is removed, as in
-- `remove_bottom(..., dry_run=True)` reports the number of predictions that the
-  call would remove. It always reported 0.
-- `WorkspaceStore.list_runs()` always has the same ten columns with the same
-  types, also in an empty workspace. In SDK 1.10.0 an empty workspace had no
-  column, and a column without values had no type.
   SDK 1.10.0. Its record stays in the project files, also in a `backup`.
 - An ID that the workspace does not have is refused with a `ValueError` when
   you save such a result. SDK 1.10.0 raised a `sqlite3.IntegrityError`.
