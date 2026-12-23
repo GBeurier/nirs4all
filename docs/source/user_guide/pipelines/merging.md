@@ -103,6 +103,11 @@ The meta-model receives a matrix of shape `(n, 3)`, one column per branch model.
 Each value was predicted by a model that did not see the sample.
 {doc}`stacking` describes the method and its options.
 
+A branch can hold several models. Each model gives one column, in the order of
+the recipe, and reads the spectra as they are at its place: in
+`[A, PCA(3), B]`, A reads the spectra before the PCA and B after it. A model
+never reads the predictions of a model written before it.
+
 ### Choose the predictions
 
 Give the positions of the branches to use all their models:

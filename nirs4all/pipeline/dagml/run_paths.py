@@ -3735,6 +3735,15 @@ def _assemble_stacking_dsl(
         ],
     }
 
+    for branch in canonical_dsl["steps"][0]["branches"]:
+        kinds = [step["kind"] for step in branch["steps"]]
+        if "model" in kinds and set(kinds[kinds.index("model"):]) != {"model"}:
+            # Without this, DAG-ML forgets a model when a later step of the branch changes the data.
+            branch["metadata"] = {"retain_model_predictions": True}
+    authored_models = [step["id"] for branch in canonical_dsl["steps"][0]["branches"] for step in branch["steps"] if step["kind"] == "model"]
+    if len(authored_models) > len(branches) and not prediction_aggregations and authored_models != sorted(authored_models):
+        canonical_dsl["steps"][1]["sources"] = authored_models  # DAG-ML sorts the names: node:10 would come before node:2.
+
     if partial_profile:
         from .source_missing import build_prediction_availability
 

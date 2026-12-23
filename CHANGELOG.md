@@ -565,6 +565,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one example with three scans per sample, the RMSE changes from 1.796 to
   1.770. The ranking uses the same score, so the order of the models can
   change.
+- **Train again a stack with a step after a model in a branch.** In
+  `{"branch": [[A, PCA(3), B], [PCA(3), C]]}` followed by
+  `{"merge": "predictions"}` and a model, SDK 1.10.0 left A out without a
+  message. The final model now receives A, B and C, in this order. A reads the
+  spectra before the PCA, and B reads them after it. RMSE of an example: 2.453
+  out of fold and 1.827 on the test rows, now 1.551 and 0.910, the values of
+  scikit-learn. The selections `"best"`, `{"top_k": 2}` and
+  `"aggregate": "mean"` also ignored A. With `save_artifacts=True`, these runs
+  ended with an error. In a stack where a branch holds several models and has
+  more than ten steps, the columns now follow the recipe too.
 - **Recheck stacks of classifiers that keep the best models of a branch without
   a `metric`.** This concerns `{"branch": 0, "select": "best"}` and
   `{"top_k": 2}` in `{"merge": {"predictions": [...]}}`. SDK 1.10.0 ranked the

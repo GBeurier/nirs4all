@@ -642,6 +642,7 @@ tests/integration/pipeline/test_ported_multisource_models.py
 tests/integration/pipeline/test_ported_operator_pipelines.py
 tests/integration/pipeline/test_ported_separation_branches.py
 tests/integration/pipeline/test_ported_training_protocols.py
+tests/integration/pipeline/test_stack_uses_every_model.py
 tests/integration/pipeline/test_stacking_class_predictions.py
 tests/integration/pipeline/test_stacking_default_metric.py
 tests/integration/pipeline/test_steps_around_a_feature_merge.py
