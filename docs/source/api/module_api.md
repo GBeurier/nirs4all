@@ -265,8 +265,51 @@ result = nirs4all.run(
 | `save_charts` | `bool` | Whether to save charts |
 | `plots_visible` | `bool` | Whether to display plots interactively |
 | `random_state` | `int` | Seed of the run. Default: 0. `np.random.seed(...)` before the run has no effect |
+| `should_stop` | callable | Stops the run when it returns `True` |
+| `store_run_id` | `str` | Stores the results in a run that you opened in the workspace |
 
 **Returns:** `RunResult` containing predictions and convenience accessors.
+
+**Stop a run.** `should_stop` is a function without argument. The run calls it before
+it starts and between two tasks, for example between two fits. When it returns `True`,
+the run raises `DagRunCancelled`, a `RuntimeError`, and stores nothing. A fit that has
+started goes to its end first, so the run can stop later than you ask.
+
+```python
+import time
+
+import nirs4all
+from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+
+deadline = time.monotonic() + 60  # seconds
+pipeline = [KFold(3), {"model": PLSRegression(), "n_components": {"_range_": [1, 20]}}]
+try:
+    result = nirs4all.run(pipeline, "sample_data/regression", should_stop=lambda: time.monotonic() > deadline)
+except DagRunCancelled:
+    print("Stopped after the time limit")
+```
+
+**Group several calls in one stored run.** `store_run_id` takes the ID of a run that
+you opened with `WorkspaceStore.begin_run()`. It also needs `workspace_path`. Each call
+adds its pipelines to this run and leaves it open. You close it with `complete_run()` or
+`fail_run()`. An ID that is unknown or already closed is refused.
+
+```python
+from nirs4all.workspace.store import WorkspaceStore
+
+with WorkspaceStore("trial") as workspace:
+    group = workspace.begin_run("wheat", config={}, datasets=[])
+for n_components in (5, 10):
+    nirs4all.run(
+        [KFold(3), PLSRegression(n_components)], "sample_data/regression",
+        workspace_path="trial", store_run_id=group,
+    )
+with WorkspaceStore("trial") as workspace:
+    workspace.complete_run(group, {})
+    print(workspace.list_pipelines(run_id=group).height)  # 2
+```
 
 #### Verified native Methods subset
 
