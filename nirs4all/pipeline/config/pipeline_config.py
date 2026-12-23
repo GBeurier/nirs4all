@@ -12,7 +12,7 @@ import yaml
 from nirs4all.data.relations import check_repetition_exclusivity
 from nirs4all.pipeline.random_state import run_seed
 
-from ._generator.keywords import GENERATION_KEYWORDS
+from ._generator.keywords import GENERATION_KEYWORDS, PURE_GRID_KEYS, PURE_ZIP_KEYS
 from .component_serialization import serialize_component
 from .generator import count_combinations, expand_spec, expand_spec_with_choices
 
@@ -21,6 +21,36 @@ logger = logging.getLogger(__name__)
 # Separation branch keywords — generators inside these must be expanded at
 # PipelineConfigs level (top-level expansion), not at BranchController runtime.
 _SEPARATION_BRANCH_KEYS = frozenset({"by_tag", "by_metadata", "by_filter", "by_source"})
+
+
+def _sweep_over_fixed_params(node: Any, expand_native_grids: bool) -> Any:
+    """Move a ``_grid_`` or ``_zip_`` beside a model with fixed ``params`` into these ``params``.
+
+    The owner of the expansion returns the sibling form unchanged. A single-option ``_or_`` adds the
+    swept values to the fixed ones, in the order of the same sweep without ``params``. A swept value
+    replaces a fixed one, as with ``_range_``. DAG-ML runs a native grid itself, under the name of the
+    unexpanded step, so such a grid moves only with ``expand_native_grids``.
+    """
+    from nirs4all.pipeline.dagml_bridge import step_has_native_grid
+
+    if isinstance(node, list):
+        return [_sweep_over_fixed_params(item, expand_native_grids) for item in node]
+    if not isinstance(node, dict):
+        return node
+    # Each branch is a run of its own, with its own native grid.
+    node = {key: _sweep_over_fixed_params(value, expand_native_grids and key != "branch") for key, value in node.items()}
+    model, keywords = node.get("model"), GENERATION_KEYWORDS & node.keys()
+    fixed = model.get("params") if isinstance(model, dict) else None
+    if (not fixed or not isinstance(fixed, dict) or GENERATION_KEYWORDS & fixed.keys() or "param" in node
+            or len(keywords) != 1 or not keywords <= {"_grid_", "_zip_"} or (step_has_native_grid(node) and not expand_native_grids)):
+        return node
+    swept = node[next(iter(keywords))]
+    if not isinstance(swept, dict):
+        return node
+    sweep = {key: node.pop(key) for key in list(node) if key in PURE_GRID_KEYS | PURE_ZIP_KEYS}
+    node["model"] = {**model, "params": {**{key: value for key, value in fixed.items() if key not in swept}, "_or_": [sweep]}}
+    return node
+
 
 class PipelineConfigs:
     """
@@ -36,6 +66,8 @@ class PipelineConfigs:
         description: str = "No description provided",
         max_generation_count: int = 10000,
         random_state: int | None = None,
+        *,
+        expand_native_grids: bool | None = None,
     ):
         """
         Initialize the pipeline configuration.
@@ -47,6 +79,8 @@ class PipelineConfigs:
             max_generation_count: Maximum number of configurations to generate
             random_state: Seed of the generator expansion, and of a run that receives no other seed.
                 Without it, the ``random_state`` at the root of the definition applies, then the default seed.
+            expand_native_grids: Expand a ``_grid_`` that DAG-ML can run itself beside a model with fixed
+                ``params``. By default this occurs only if the pipeline has another kind of generator.
 
         Attributes:
             original_template: The original definition before expansion (deep copy)
@@ -76,6 +110,14 @@ class PipelineConfigs:
         was_expanded = False
 
         if self._has_gen_keys(self.steps):
+            if expand_native_grids is None:
+                from nirs4all.pipeline.dagml.detect import _generation_kind
+
+                # Training options do not change who expands the sweep of a framework model.
+                expand_native_grids = _generation_kind([
+                    {key: value for key, value in step.items() if key != "train_params"} if isinstance(step, dict) else step for step in self.steps
+                ]) == "operator"
+            self.steps = _sweep_over_fixed_params(self.steps, expand_native_grids)
             count = count_combinations(self.steps)
             if count > max_generation_count:
                 raise ValueError(f"Configuration expansion would generate {count} configurations, exceeding the limit of {max_generation_count}. Please simplify your configuration.")

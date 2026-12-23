@@ -156,7 +156,8 @@ def test_grid_over_model_tracks_choices():
 
 
 def test_grid_with_static_params_left_unchanged():
-    # Static params alongside a param-map is an unsupported shape -> returned as-is.
+    # The owner of the expansion returns this shape as it is, and DAG-ML runs the sorted grid itself.
+    # PipelineConfigs moves the other shapes into the params, see the tests below.
     spec = {"_grid_": {"n_components": [5, 10]},
             "model": {"class": P, "params": {"scale": False}}}
     assert expand_spec(spec) == [spec]
@@ -184,3 +185,64 @@ def test_grid_over_raw_model_class_via_pipelineconfigs():
     spec = [{"_grid_": {"n_components": [5, 10, 15], "scale": [True, False]}, "model": PLSRegression}]
     pc = PipelineConfigs(spec, "grid_raw_class")
     assert len(pc.steps) == 6
+
+
+RIDGE = "sklearn.linear_model.Ridge"
+
+
+def _params(*steps, **options):
+    from nirs4all.pipeline.config import PipelineConfigs
+
+    return [config[-1]["model"].get("params", {}) for config in PipelineConfigs(list(steps), **options).steps]
+
+
+def _fixed(**sweep):
+    return {"model": {"class": RIDGE, "params": {"max_iter": 50, "alpha": 9.0}}, **sweep}
+
+
+def test_unsorted_grid_keeps_the_fixed_params():
+    sweep = {"_grid_": {"fit_intercept": [True, False], "alpha": [0.1, 1.0]}}
+    assert _params(_fixed(**sweep)) == [
+        {"max_iter": 50, "fit_intercept": True, "alpha": 0.1},
+        {"max_iter": 50, "fit_intercept": True, "alpha": 1.0},
+        {"max_iter": 50, "fit_intercept": False, "alpha": 0.1},
+        {"max_iter": 50, "fit_intercept": False, "alpha": 1.0},
+    ]
+
+
+def test_zip_keeps_the_fixed_params():
+    assert _params(_fixed(_zip_={"alpha": [0.1, 1.0], "tol": [0.01, 0.02]})) == [
+        {"max_iter": 50, "alpha": 0.1, "tol": 0.01}, {"max_iter": 50, "alpha": 1.0, "tol": 0.02},
+    ]
+
+
+def test_sampled_grid_draws_the_same_variants_with_and_without_fixed_params():
+    for seed in ({}, {"_seed_": 7}):
+        sweep = {"_grid_": {"tol": [0.1, 0.2, 0.3, 0.4], "copy_X": [True, False]}, "count": 3, **seed}
+        drawn = _params({"model": {"class": RIDGE}, **sweep}, random_state=3)
+        assert len(drawn) == 3
+        assert _params(_fixed(**sweep), random_state=3) == [{"max_iter": 50, "alpha": 9.0, **params} for params in drawn]
+
+
+def test_sorted_grid_beside_fixed_params_is_left_to_dagml_unless_another_generator_expands():
+    from nirs4all.pipeline.config import PipelineConfigs
+
+    step = _fixed(_grid_={"alpha": [0.1, 1.0], "tol": [0.01, 0.02]})
+    alone = PipelineConfigs([step])
+    assert len(alone.steps) == 1 and "_grid_" in alone.steps[0][0]
+    assert alone.names == ["config_7662cced"]  # The name in SDK 1.10.0.
+    expanded = [
+        {"max_iter": 50, "alpha": 0.1, "tol": 0.01}, {"max_iter": 50, "alpha": 0.1, "tol": 0.02},
+        {"max_iter": 50, "alpha": 1.0, "tol": 0.01}, {"max_iter": 50, "alpha": 1.0, "tol": 0.02},
+    ]
+    scalers = {"_or_": ["sklearn.preprocessing.MinMaxScaler", "sklearn.preprocessing.StandardScaler"]}
+    assert _params(scalers, step) == expanded * 2
+
+
+def test_unsorted_grid_in_a_branch_moves_and_a_sorted_one_stays():
+    from nirs4all.pipeline.config.pipeline_config import _sweep_over_fixed_params
+
+    native, moved = _fixed(_grid_={"alpha": [1.0]}), _fixed(_zip_={"alpha": [1.0]})
+    branch = {"branch": [[native], [moved]]}
+    result = _sweep_over_fixed_params(branch, True)["branch"]
+    assert result == [[native], [{"model": {"class": RIDGE, "params": {"max_iter": 50, "_or_": [{"_zip_": {"alpha": [1.0]}}]}}}]]

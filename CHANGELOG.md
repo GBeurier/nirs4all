@@ -610,6 +610,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   these models can be exported: `result.export(path, source=row)`.
 - Several models after a merge. Each one is trained and scored on the same
   folds.
+- `_zip_`, or a `_grid_` with keys in any order, beside a model with fixed
+  `params`. The fixed values stay, and a swept value replaces a fixed one.
 
 ### Checking a recipe
 

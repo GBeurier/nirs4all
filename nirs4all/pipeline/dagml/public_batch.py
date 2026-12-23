@@ -385,7 +385,9 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
                 if not indices:
                     continue
         if has_residual_choices or unsplit_sweep:
-            variants = expand_full_train_variants(runtime_steps, name=pipeline_name, random_state=options.get("random_state"))
+            variants = expand_full_train_variants(
+                runtime_steps, name=pipeline_name, random_state=options.get("random_state"), expand_native_grids=not has_residual_choices,
+            )
         if variants:
             pipeline_entries.extend((steps, pipeline_name, variant_name, model_step, indices) for steps, variant_name in variants)
         else:
