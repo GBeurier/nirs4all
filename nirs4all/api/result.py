@@ -1098,6 +1098,13 @@ class _DagmlNativeMetadataConcatModel:
         return labels
 
     def predict_with_metadata(self, X: Any, metadata: Mapping[str, Any]) -> np.ndarray:
+        return self._concat(X, metadata, "predict")
+
+    def predict_numeric_with_metadata(self, X: Any, metadata: Mapping[str, Any]) -> np.ndarray:
+        """Keep the class labels encoded."""
+        return self._concat(X, metadata, "predict_numeric")
+
+    def _concat(self, X: Any, metadata: Mapping[str, Any], method: str) -> np.ndarray:
         if self.metadata_key not in metadata:
             raise ValueError(f"metadata column {self.metadata_key!r} is required for by_metadata bundle prediction")
         features = np.asarray(X)
@@ -1109,7 +1116,7 @@ class _DagmlNativeMetadataConcatModel:
             positions = np.flatnonzero(labels == value)
             if not len(positions):
                 continue
-            prediction = np.asarray(member.predict(features[positions])).reshape(len(positions), -1)
+            prediction = np.asarray(getattr(member, method)(features[positions])).reshape(len(positions), -1)
             if output is None:
                 output = np.empty((len(features), prediction.shape[1]), dtype=prediction.dtype)
             if prediction.shape[1] != output.shape[1]:

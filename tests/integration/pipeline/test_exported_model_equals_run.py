@@ -115,6 +115,7 @@ SHAPES = {
         ],
         options={"site": True},
     ),
+    "text_classes_per_site": Shape(lambda: [SKF, {"branch": {"by_metadata": "site", "steps": [LOGISTIC]}}, JOIN], options={"site": True, "kind": "text"}),
     "tuned_model_per_site": Shape(lambda: [CV, {"branch": {"by_metadata": "site", "steps": [SCALED_Y, TUNED]}}, JOIN], options={"site": True}),
     "tagged_rows": Shape(
         lambda: [
@@ -131,6 +132,7 @@ SHAPES = {
     "median_of_repetitions": Shape(lambda: [CV, {"_or_": [_pca(1), StandardScaler()]}, NEAR], options={"aggregate": "median"}),
     # training rows that change
     "excluded_then_augmented_rows": Shape(lambda: [CV, {"exclude": roles.YOutlierFilter(method="zscore", threshold=1.5)}, _noise(), NEAR]),
+    "two_models_after_an_augmentation": Shape(lambda: [CV, _noise(), FLAT, _pca(), NEAR], 2),
     "augmented_twice": Shape(lambda: [CV, _noise(), _pca(5), _noise(7), NEAR]),
     "augmented_mean": Shape(lambda: [_noise(), CV, {"branch": [[LINEAR], [_pca(), NEAR]]}, MEAN]),
     # added and joined features
@@ -151,6 +153,12 @@ SHAPES = {
     "methods_choice": Shape(lambda: [CV, {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]}, {"model": roles.PLSRegression(n_components=3)}]),
     "torch_in_a_mean": Shape(lambda: [CV, {"branch": [[StandardScaler(), SCALED_Y, _network()], [LINEAR, _pca(), FLAT]]}, MEAN]),
 }
+
+
+# The run gives the classes of a model per site, not their probabilities.
+WITHOUT_PROBABILITIES = {"text_classes_per_site"}
+# A run with new training rows scores each model and keeps the one with the best validation score.
+ONLY_THE_BEST_MODEL = {"two_models_after_an_augmentation"}
 
 
 def _spectra() -> tuple[np.ndarray, np.ndarray]:
@@ -209,7 +217,10 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
         if kind == "text":
             stored = names[stored.astype(int)]
             np.testing.assert_array_equal(given, stored)
-            np.testing.assert_allclose(predicted.y_proba, np.asarray(row["y_proba"])[order], atol=1e-5)
+            if name in WITHOUT_PROBABILITIES:
+                assert predicted.y_proba is None and len(row["y_proba"]) == 0
+            else:
+                np.testing.assert_allclose(predicted.y_proba, np.asarray(row["y_proba"])[order], atol=1e-5)
         else:
             assert np.all(np.abs(given - stored) <= 1e-5 * np.std(truth, axis=0))
         return stored
@@ -223,6 +234,10 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
     stored = check(best, nirs4all.predict(result.export(tmp_path / "best.n4a"), new_rows, verbose=0))
     if shape.models > 1:
         for number, row in enumerate(finals):
+            if name in ONLY_THE_BEST_MODEL and row["chain_id"] != best["chain_id"]:
+                with pytest.raises(ValueError, match="no retained Python host REFIT"):
+                    result.export(tmp_path / f"{number}.n4a", chain_id=row["chain_id"])
+                continue
             check(row, nirs4all.predict(result.export(tmp_path / f"{number}.n4a", chain_id=row["chain_id"]), new_rows, verbose=0))
     result.close()
     check(best, nirs4all.predict(chain_id=best["chain_id"], data=new_rows, workspace_path=tmp_path / "workspace", trust_host_state=True, verbose=0))

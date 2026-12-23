@@ -2077,7 +2077,8 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     if outcome["returncode"] != 0:
         _raise_run_failure(outcome, "dag-ml augmentation run failed")
 
-    if checkpoint_steps:
+    authored_models = [step for step in steps if isinstance(step, dict) and "model" in step]
+    if checkpoint_steps or len(authored_models) == len(model_ids) > 1:
         from .result import _variant_cv_score
 
         producer_scores = [
@@ -2089,7 +2090,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             [{"candidate_id": str(index), "metrics": {metric: _variant_cv_score(scores, metric)}} for index, scores in enumerate(producer_scores)],
         )
         result = _project_operator_sweep(
-            list(zip(producer_scores, [_model_name([step]) for step in steps if isinstance(step, dict) and "model" in step], strict=True)),
+            list(zip(producer_scores, [_model_name([step]) for step in authored_models], strict=True)),
             spectro.name, metric, task_type, task_type != "regression", [config_name] * len(model_ids),
             results_by_index=[
                 [frame for frame in outcome["results"] if any(
@@ -2195,7 +2196,8 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     template = {"id": "per_partition", "steps": [_branch_compat_step(step) for step in body_steps]}
     # Always by_metadata mode: the criterion (whether nirs4all by_metadata or by_tag) is emitted as a
     # metadata column on the relations, so the native fan-out discovers its values from there.
-    has_concat_merge = any(isinstance(step, dict) and step.get("merge") == "concat" for step in pipeline)
+    # DAG-ML has no join for the choices of each group, so these rows are joined after the run, as without the merge.
+    has_concat_merge = any(isinstance(step, dict) and step.get("merge") == "concat" for step in pipeline) and not any("_or_" in step for step in template["steps"])
     merge: dict[str, Any] = {"merge": "concat", "output_as": "predictions", "id": _MERGE_NODE_ID}
     if has_concat_merge:
         attach_test_cohort(envelope, spectro, identity, test_samples, metadata_by_sample=metadata_by_sample)
@@ -2244,11 +2246,7 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
             outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type, producer=_MERGE_NODE_ID,
             config_name=config_name, refit_artifacts=outcome["refit_artifacts"], results_by_variant=results_by_variant, identity=identity,
         )
-        if any(step["kind"] == "generator" for branch in fanned_dsl["steps"][0]["branches"] for step in branch["steps"]):
-            # DAG-ML removes the join from the plan of each generated variant. The selected model of each group is still fitted.
-            warnings.warn("The branch has choices, so merge: 'concat' gives no joined predictions or scores, and the workspace "
-                          "stores nothing. The selected model of each group can be exported. Remove the merge to get the scores of each group", stacklevel=2)
-        elif refit and test_samples:
+        if refit and test_samples:
             held_out = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=False)
             if len(held_out) != 1 or sorted(held_out[0]["sample_indices"]) != sorted(test_samples):
                 raise ValueError("Metadata partitions must predict every declared held-out sample exactly once")

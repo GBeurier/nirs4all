@@ -110,6 +110,10 @@ def predict_captured_artifact(
         if isinstance(meta_transform, CapturedTargetTransform):
             public_target_transform = meta_transform
         runtime_target_transform = None
+    elif isinstance(estimator, _DagmlNativeMetadataConcatModel):
+        member_transform = next(iter(estimator.members.values())).y_transform
+        if isinstance(member_transform, CapturedTargetTransform):
+            public_target_transform, runtime_target_transform = member_transform, None
     if not callable(getattr(estimator, "predict", None)):
         raise ValueError("captured artifact must contain a fitted prediction estimator")
     names = ["y"] if target_names is None else list(target_names)
@@ -237,7 +241,7 @@ def predict_captured_artifact(
             x = resolver.resolve_source_block(ids, source_index, include_augmented=False)["values"]
         else:
             x = resolver.resolve_features(ids, include_augmented=False)["values"]
-        metadata_predict = getattr(estimator, "predict_with_metadata", None)
+        metadata_predict = getattr(estimator, "predict_numeric_with_metadata", None) or getattr(estimator, "predict_with_metadata", None)
         if named_input is not None:
             from .named_torch import named_torch_task_scope
 

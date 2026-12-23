@@ -575,6 +575,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"aggregate": "mean"` also ignored A. With `save_artifacts=True`, these runs
   ended with an error. In a stack where a branch holds several models and has
   more than ten steps, the columns now follow the recipe too.
+- **Read again the table of a run with several models after
+  `sample_augmentation`.** One row was shown, with the name of the first model
+  and the predictions and scores of the last one. Each model now has its own
+  rows, and `export()` gives the model with the best validation score. The
+  other models are scored but not kept.
+- An archive of a classifier per site (`by_metadata`, then
+  `{"merge": "concat"}`) predicts when the classes are text. It stopped with
+  `could not convert string to float`.
 - **Read again the scores of `{"merge": "mean"}` after such a branch.** They left
   A out, while the exported model used it. Scores and exported model are now the
   mean of A, B and C. RMSE of an example: 0.822 out of fold and 0.958 on the
