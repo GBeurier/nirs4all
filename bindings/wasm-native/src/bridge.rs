@@ -232,11 +232,12 @@ pub fn n4a_produce(
     embed_training_record: bool,
     memory_budget: Option<u64>,
     host: Function,
+    prediction_names: Option<Vec<String>>,
 ) -> Result<N4aSealed, JsError> {
     with_host(host, || {
         let recipe = n4a_owner_native::parse_native_recipe_json(recipe_json, budget(memory_budget))
             .map_err(|e| e.to_string())?;
-        n4a_owner_native::produce_n4a_native_with_view(n4a_owner_native::NativeProduceRequest {
+        let request = n4a_owner_native::NativeProduceRequest {
             record,
             source_id,
             recipe: &recipe,
@@ -245,9 +246,22 @@ pub fn n4a_produce(
             container_id,
             embed_training_record,
             memory_budget: budget(memory_budget),
-        })
-        .map_err(|e| e.to_string())
-        .and_then(sealed)
+        };
+        if let Some(names) = prediction_names {
+            let container = n4a_owner_native::produce_unscored_n4a_native(request, &names)
+                .map_err(|e| e.to_string())?;
+            return Ok(N4aSealed {
+                view_json: crate::n4a_owner_portable::model_view_json(
+                    &container,
+                    Value::Null,
+                    source_id,
+                )?,
+                bytes: container.into_archive_bytes().into_vec(),
+            });
+        }
+        n4a_owner_native::produce_n4a_native_with_view(request)
+            .map_err(|e| e.to_string())
+            .and_then(sealed)
     })
 }
 
@@ -349,7 +363,7 @@ impl N4aPredictPlan {
     pub fn predict(&mut self, run_id: &str, host: Function) -> Result<String, JsError> {
         let prepared = self.prepared.take();
         with_host(host, || {
-            let prediction = n4a_owner_native::predict_prepared(
+            let prediction = n4a_owner_native::predict_prepared_model(
                 prepared.ok_or("this prediction has already run")?,
                 &self.request_id,
                 run_id,
@@ -357,7 +371,7 @@ impl N4aPredictPlan {
             )
             .map_err(|e| e.to_string())?;
             let value = json!({
-                "replay": prediction.replay,
+                "replay": prediction.replay_json().map_err(|e| e.to_string())?,
                 "receipt": prediction.receipt,
                 "sample_ids": prediction.sample_ids,
             });

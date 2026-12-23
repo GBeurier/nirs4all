@@ -277,7 +277,8 @@ CV and are never copied from the original rows.
 
 A standalone splitter returns `split`. Fixed data operations and unscored
 predictions (set `predictionNames`) return `blocks` in a
-`nirs4all.native-operation.v1` record. A training augmenter is a graph
+`nirs4all.native-operation.v1` record. `produceN4aNative` takes the same option
+and archives the model without a score. A training augmenter is a graph
 step with `role: 'augmenter'` and an explicit `augmentation_policy`. Set
 `sample_scope: 'train_only'` and `feature_scope: 'none'` to append samples.
 The former learner parameter `train_augmentation` is refused.

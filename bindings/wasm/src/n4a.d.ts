@@ -38,6 +38,12 @@ export interface ProduceN4aOptions extends N4aTrainOptions {
   sourceId: string;
   /** Native pipeline recipe, or its exact JSON text. Core parses and either preserves or refuses it. */
   recipe: NativePipelineRecipe | string;
+  /**
+   * Names of the outputs when the target columns are not what the model predicts: `['risk']` for a
+   * survival model, whose targets are time and event. The recipe is one fixed regressor, fitted on
+   * every training row and saved without a score: `view.training.outcome` is `null`.
+   */
+  predictionNames?: string[];
 }
 
 /**

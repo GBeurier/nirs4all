@@ -31,7 +31,7 @@ has run yet. A host that refuses one needs its entry in `hosts/<host>.json`.
 
 | Entry | Reason |
 | --- | --- |
-| `pls_cox` in `python.json`, `r.json`, `node.json` | needs a survival target contract |
+| `pls_cox` in `python.json`, and its `json` stage in `r.json` | the dag-ml training and the pipeline package need a score, and there is no concordance metric |
 | `on_pls ...@sources` in `python.json` | needs a Core binding for a block transformer over several sources |
 | `spline_y_perturbations ...@batch` in `python.json` | needs Core support for augmented tables that differ by fold |
 | `mixup`, `local_mixup`, `componentwise_boosting ...multitarget` in `python.json` | scope |

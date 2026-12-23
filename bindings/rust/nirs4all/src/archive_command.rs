@@ -14,15 +14,15 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::archive_view::native_package_view as archive_v2_view;
-use crate::n4a::{parse_n4a_manifest, N4aMemoryBudget};
+use crate::n4a::{parse_n4a_manifest, N4aMemoryBudget, OwnedN4a};
 use crate::n4a_file::{
     open_n4a_file, write_n4a_stage, N4aFile, N4aStreamBase, N4aStreamInput, N4aStreamRequest,
 };
 use crate::n4a_native_package::{open_native_package, LoadedNativePackage};
 use crate::n4a_owner_native::{
-    parse_native_recipe_json, predict_n4a_native, produce_n4a_native_with_view, retrain_n4a_native,
-    NativeActionRequest, NativeInput, NativeProduceRequest, NativeProduction, NativeRetrainRequest,
-    NativeRuntime, NativeSchemaPolicy,
+    parse_native_recipe_json, predict_n4a_model, produce_n4a_native_with_view,
+    produce_unscored_n4a_native, retrain_n4a_native, NativeActionRequest, NativeInput,
+    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy,
 };
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::{
@@ -255,6 +255,7 @@ fn options(
             "container-id",
             "archive",
             "embed-training-record",
+            "prediction-names",
             "output",
             "memory-budget-bytes",
         ],
@@ -2035,10 +2036,9 @@ fn publish_production(
     operation: &str,
     values: &BTreeMap<String, OsString>,
     destinations: &TrainingDestinations,
-    production: &NativeProduction,
+    container: &OwnedN4a,
     context: Value,
 ) -> Result<()> {
-    let container = &production.container;
     let receipt = container.receipt();
     let stage_directory = tempfile::tempdir_in(
         destinations
@@ -2061,8 +2061,6 @@ fn publish_production(
             .iter()
             .map(|entry| entry.id.as_str())
             .collect::<Vec<_>>(),
-        "training_source_id": production.training.source_id,
-        "training_outcome": production.training.outcome,
     });
     if let (Some(report), Value::Object(context)) = (report.as_object_mut(), context) {
         report.extend(context);
@@ -2086,7 +2084,7 @@ fn n4a_produce(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     let source_id = text_option(values, "source-id")?;
     let run_id = text_option(values, "run-id")?;
     let embed = bool_option(values, "embed-training-record")?;
-    let production = produce_n4a_native_with_view(NativeProduceRequest {
+    let request = NativeProduceRequest {
         record: &record,
         source_id,
         recipe: &recipe,
@@ -2098,14 +2096,29 @@ fn n4a_produce(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
         container_id: text_option(values, "container-id")?,
         embed_training_record: embed,
         memory_budget: budget,
-    })?;
-    publish_production(
-        "n4a-produce",
-        values,
-        &destinations,
-        &production,
-        json!({"run_id": run_id, "source_id": source_id, "embed_training_record": embed}),
-    )
+    };
+    // Declared outputs: a fixed model without score, so without training outcome.
+    let names: Option<Vec<String>> = values
+        .contains_key("prediction-names")
+        .then(|| serde_json::from_str(text_option(values, "prediction-names")?).map_err(Into::into))
+        .transpose()
+        .map_err(|error: Box<dyn Error>| format!("prediction-names: {error}"))?;
+    let (container, outcome) = match &names {
+        Some(names) => (produce_unscored_n4a_native(request, names)?, Value::Null),
+        None => {
+            let production = produce_n4a_native_with_view(request)?;
+            let outcome = serde_json::to_value(&production.training.outcome)?;
+            (production.container, outcome)
+        }
+    };
+    let mut context = json!({
+        "training_source_id": source_id, "training_outcome": outcome,
+        "run_id": run_id, "source_id": source_id, "embed_training_record": embed,
+    });
+    if let Some(names) = names {
+        context["prediction_names"] = json!(names);
+    }
+    publish_production("n4a-produce", values, &destinations, &container, context)
 }
 
 /// Reorder the replay rows into the physical record order exactly once.
@@ -2166,6 +2179,19 @@ fn aligned_prediction(
         )
         .into());
     };
+    let ids_and_rows = |block: &Value| -> Result<(Vec<String>, Vec<Vec<f64>>)> {
+        Ok((
+            serde_json::from_value(block["sample_ids"].clone())?,
+            serde_json::from_value(block["values"].clone())?,
+        ))
+    };
+    // An unscored model: its outputs have names of their own and no target unit.
+    if let Some(block) = output.get("prediction") {
+        let names: Vec<String> = serde_json::from_value(block["target_names"].clone())?;
+        let (ids, rows) = ids_and_rows(block)?;
+        let units = json!(vec![Value::Null; names.len()]);
+        return Ok((names, units, align_rows_by_id(physical, &ids, &rows)?));
+    }
     let blocks = output["predictions"]
         .as_array()
         .ok_or("prediction alignment refused: replay output has no prediction blocks")?;
@@ -2190,8 +2216,7 @@ fn aligned_prediction(
     if !block_names.is_empty() && block_names != target_names {
         return Err("prediction alignment refused: block and binding target names differ".into());
     }
-    let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone())?;
-    let rows: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone())?;
+    let (ids, rows) = ids_and_rows(block)?;
     if rows.iter().any(|row| row.len() != target_names.len()) {
         return Err("prediction alignment refused: row width differs from target names".into());
     }
@@ -2214,28 +2239,26 @@ fn n4a_predict(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     let entrypoint = text_option(values, "entrypoint")?;
     let source_id = text_option(values, "source-id")?;
     let partition = text_option(values, "partition")?;
-    let prediction = predict_n4a_native(
-        &container,
-        NativeActionRequest {
-            entrypoint,
-            input: match &external {
-                Some(bytes) => NativeInput::External(bytes),
-                None => NativeInput::Stored,
-            },
-            source_id,
-            partition,
-            schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
-            request_id: text_option(values, "request-id")?,
-            run_id: text_option(values, "run-id")?,
-            memory_budget: budget,
-            runtime: NativeRuntime {
-                library: Path::new(required(values, "methods-library")?),
-                expected_sha256: text_option(values, "methods-library-sha256")?,
-            },
+    let request = NativeActionRequest {
+        entrypoint,
+        input: match &external {
+            Some(bytes) => NativeInput::External(bytes),
+            None => NativeInput::Stored,
         },
-    )?;
+        source_id,
+        partition,
+        schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
+        request_id: text_option(values, "request-id")?,
+        run_id: text_option(values, "run-id")?,
+        memory_budget: budget,
+        runtime: NativeRuntime {
+            library: Path::new(required(values, "methods-library")?),
+            expected_sha256: text_option(values, "methods-library-sha256")?,
+        },
+    };
     // Replay and receipt are serialized once and emitted unchanged.
-    let replay = serde_json::to_value(&prediction.replay)?;
+    let prediction = predict_n4a_model(&container, request)?;
+    let replay = prediction.replay_json()?;
     let receipt = serde_json::to_value(&prediction.receipt)?;
     let (target_names, target_units, aligned) =
         aligned_prediction(&replay, &prediction.sample_ids)?;
@@ -2292,8 +2315,10 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
         "n4a-retrain",
         values,
         &destinations,
-        &production,
+        &production.container,
         json!({
+            "training_source_id": production.training.source_id,
+            "training_outcome": production.training.outcome,
             "run_id": run_id, "embed_training_record": embed,
             "source_archive_sha256": source.receipt().container_sha256,
         }),

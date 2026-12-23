@@ -40,16 +40,9 @@ ARCHIVE_INPUTS = {"missing target domain": "target_domain", "missing metadata we
 # Forms of a case (README of the batteries) that only these hosts run.
 FORM_HOSTS = {"sources": ("python",), "batch": ("python",)}
 # A refusal that a battery prints without a failure, so its host file has no entry.
-MISSING_ENTRIES = {
-    ("octave", "models.heads.pls_cox#regressor"): {
-        "stage": "n4a", "kind": "defect", "message": "predicted 1 targets for 2 target names",
-        "reason": "A survival response has two columns (time, event) and one risk output; n4a-produce requires one output per target column. hosts/octave.json does not declare this refusal.",
-    },
-}
+MISSING_ENTRIES: dict[tuple[str, str], dict[str, str]] = {}
 # How a battery is written can change what its host declares. Each note goes with the differences that contain `about`.
 NOTES = [
-    {"host": "octave", "about": "hosts/octave.json", "source": "bindings/matlab/tests/node_battery.m",
-     "text": "The Octave battery prints a refused archive and does not fail, so its host file lists no archive refusal."},
     {"host": "node", "about": "no separate operands", "source": "bindings/wasm/tests/node-battery-cases.mjs",
      "text": "The R and Octave batteries write the same inputs in the recipe or in the record, and their archives work. The Node battery does not test that form, so this can be a limit of the test and not of the SDK."},
     {"host": "python", "about": "@", "source": "nirs4all/tests/batteries/test_methods_nodes.py",

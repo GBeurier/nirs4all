@@ -73,7 +73,7 @@ const identity = (options) => [options.runId ?? `run:wasm-n4a:${globalThis.crypt
 function production(sealed) {
   try {
     const view = JSON.parse(sealed.view_json());
-    return { archiveBytes: sealed.take_bytes(), view, warnings: view.training.outcome.warnings ?? [] };
+    return { archiveBytes: sealed.take_bytes(), view, warnings: view.training.outcome?.warnings ?? [] };
   } finally { sealed.free(); }
 }
 
@@ -91,7 +91,8 @@ export async function produceN4aNative(record, options) {
   const budget = budgetOf(settings), native = await loadArchiveV2Native();
   const host = await methodsHost(settings, native);
   admit(native, budget, bytes.byteLength);
-  return production(owner(() => native.n4a_produce(bytes, sourceId, recipe, ...identity(settings), budget, host)));
+  return production(owner(() => native.n4a_produce(bytes, sourceId, recipe, ...identity(settings), budget, host,
+    settings.predictionNames ?? undefined)));
 }
 
 /**

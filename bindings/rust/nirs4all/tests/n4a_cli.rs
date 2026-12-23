@@ -905,3 +905,126 @@ fn a_reference_source_is_a_fit_input_of_the_archive() {
     };
     assert!(message.contains("exactly two sources"), "{message}");
 }
+
+/// A survival model reads two columns, time and event, and predicts one risk.
+/// The expected risks come from R: components of the deviance residuals, then
+/// `survival::coxph(ties = "breslow")` 3.8.3 on them, applied to the test rows.
+#[test]
+fn a_survival_model_is_archived_without_a_score() {
+    const RISK: [f64; 3] = [-10.083745017812687, -11.85550554000246, -9.512220183700213];
+    let Some(runtime) = runtime() else { return };
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../conformance/batteries/fixtures/survival.json"
+    ))
+    .unwrap();
+    let record = |train: bool, targets: bool| {
+        let partition = if train { "train" } else { "predict" };
+        let rows: Vec<usize> = (0..fixture["fold"].as_array().unwrap().len())
+            .filter(|row| fixture["fold"][row].is_null() != train)
+            .collect();
+        let pick = |key: &str| {
+            rows.iter()
+                .map(|r| fixture[key][r].clone())
+                .collect::<Value>()
+        };
+        let (ids, columns) = (
+            pick("sample_ids"),
+            fixture["x"][0].as_array().unwrap().len(),
+        );
+        let shape = [rows.len(), columns];
+        json!({"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
+            "fold_ids": rows.iter().map(|_| Value::Null).collect::<Vec<_>>(),
+            "dataset": {"schema": "nirs4all.multimodal-dataset", "schema_version": 1,
+                "name": "survival", "task_type": "regression", "sample_ids": ids,
+                "sources": [{"name": "spectra", "sample_ids": ids,
+                    "representation_id": "signal_1d", "axes": ["sample", "wavelength"],
+                    "feature_names": (0..columns).map(|c| format!("f{c}")).collect::<Vec<_>>(),
+                    "axis_units": {"wavelength": "nm"},
+                    "axis_coordinates": {"wavelength": (0..columns).collect::<Vec<_>>()},
+                    "array": {"dtype": "float64", "shape": shape, "values": pick("x")}}],
+                "target_names": if targets { json!(["time", "event"]) } else { json!([]) },
+                "y": if targets {
+                    json!({"dtype": "float64", "shape": [rows.len(), 2], "values": pick("y")})
+                } else { Value::Null },
+                "groups": null,
+                "partitions": {"dtype": "<U7", "shape": [rows.len()],
+                    "values": vec![partition; rows.len()]}}})
+    };
+    let train = write_json(directory, "train.json", &record(true, true));
+    let recipe = write_json(
+        directory,
+        "recipe.json",
+        &json!({"steps": [{"method_id": "models.heads.pls_cox", "role": "regressor"}], "candidates": [{}]}),
+    );
+    let (archive, output) = (directory.join("model.n4a"), directory.join("produce.json"));
+    let arguments = |names: Option<&'static str>| {
+        let mut args = vec!["n4a-produce", "--input", s(&train), "--recipe", s(&recipe)];
+        args.extend([
+            "--source-id",
+            "spectra",
+            "--methods-library",
+            s(&runtime.library),
+        ]);
+        args.extend([
+            "--methods-library-sha256",
+            runtime.sha256.as_str(),
+            "--run-id",
+            "run:cox",
+        ]);
+        args.extend(["--container-id", "cox", "--archive", s(&archive)]);
+        args.extend(["--embed-training-record", "true", "--output", s(&output)]);
+        names
+            .into_iter()
+            .for_each(|names| args.extend(["--prediction-names", names]));
+        args
+    };
+    // The risk is never compared with a target column.
+    for names in [None, Some(r#"["risk","other"]"#)] {
+        let message = refuses(&arguments(names), &output);
+        assert!(
+            message.contains("predicted 1 targets for 2 target names"),
+            "{message}"
+        );
+    }
+    refuses(&arguments(Some("[]")), &output);
+    let report = succeeds(&arguments(Some(r#"["risk"]"#)), &output);
+    assert!(report["training_outcome"].is_null());
+    assert_eq!(report["prediction_names"], json!(["risk"]));
+    // No out-of-fold predictions, so nothing to calibrate from.
+    assert_eq!(
+        report["entrypoints"],
+        json!(["predict-external", "predict"])
+    );
+
+    let source = Source {
+        sha256: sha256_file(&archive),
+        archive,
+    };
+    let external = |name: &str, train: bool| {
+        let input = write_json(directory, &format!("{name}-in.json"), &record(train, false));
+        let partition = if train { "train" } else { "predict" };
+        let entrypoint = "predict-external";
+        predict(
+            directory,
+            name,
+            &source,
+            &runtime,
+            entrypoint,
+            Some(&input),
+            partition,
+        )
+    };
+    let risk = external("test", false);
+    assert_eq!(risk["target_names"], json!(["risk"]));
+    assert_eq!(risk["target_units"], json!([null]));
+    for (row, expected) in matrix(&risk["values"]).iter().zip(RISK) {
+        assert_eq!(row.len(), 1);
+        assert!((row[0] - expected).abs() < 1e-12, "{} {expected}", row[0]);
+    }
+    let stored = predict(
+        directory, "stored", &source, &runtime, "predict", None, "train",
+    );
+    assert_eq!(stored["values"], external("seen", true)["values"]);
+}

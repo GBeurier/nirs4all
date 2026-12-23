@@ -91,7 +91,8 @@ save('-v7', [prefix '.mat'], 'xTest', 'idsTest', 'fitted');
 writeText([prefix '.train.json'], recordText);
 writeText([prefix '.test.json'], record(data, data.test, 'predict', false, false, false));
 try
-    nirs4all.n4aProduce([prefix '.train.json'], recipe, [prefix '.n4a']);
+    names = {}; if isfield(data, 'survival'), names = {'predictionNames', {'risk'}}; end
+    nirs4all.n4aProduce([prefix '.train.json'], recipe, [prefix '.n4a'], names{:});
 catch err
     result.archive = err.message;
 end

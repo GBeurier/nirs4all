@@ -109,6 +109,8 @@ fallback or converter here.
   Core owner and writes the sealed owner bytes. `recipe` is a file, JSON text or a
   struct with `steps` and `candidates`. Everything the fit reads is in the
   record or in the recipe; see [Fit inputs](#fit-inputs).
+  For a survival model, `'predictionNames', {'risk'}` names its output: the
+  archive then holds one model without a score.
 - `nirs4all.n4aPredict(model, 'record', path, 'partition', 'predict', ...)`
   predicts without refit. `values` follow the physical row order of the record,
   aligned once by the owner-provided sample IDs; a missing, repeated or extra ID

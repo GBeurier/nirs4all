@@ -19,7 +19,7 @@
       "stage": "pipeline",
       "message": "predicted 1 targets for 2 target names",
       "kind": "defect",
-      "reason": "A survival response has two columns (time, event) and one risk output; the pipeline requires one output per target column."
+      "reason": "The dag-ml engine selects by a score and a survival risk has none. A Core recipe works: `nirs4all.run(recipe, record, engine='native', prediction_names=['risk'])` returns the risk per fold and the fitted model."
     },
     "models.multiblock.on_pls#multi_source.transform@sources": {
       "stage": "pipeline",

@@ -18,6 +18,12 @@
 - Native pipelines accept `folds`, a list of folds by sample ID, for repeated
   K-folds and shuffle splits. See the
   [native pipeline contract](docs/native_pipeline_contract.md#folds-as-a-list).
+- A `.n4a` archive can hold a model whose response is not what it predicts, such
+  as `models.heads.pls_cox`: the response is (time, event) and the prediction is
+  one risk. Name the outputs with `--prediction-names '["risk"]'` in
+  `n4a-produce`, `predictionNames` in JavaScript and Octave, or
+  `prediction_names` in R. The model is fitted once on all training rows. It has
+  no score, and it cannot be calibrated or retrained from the archive.
 - **Changed results.** The `random_state` of a portable recipe is now the seed of
   `n4m.BaggingPLS` and `n4m.RandomSubspacePLS` when the model has no `seed`. It
   was recorded without effect, and the seed was 0. Declare `seed: 0` in the model

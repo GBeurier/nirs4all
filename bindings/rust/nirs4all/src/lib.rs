@@ -23,8 +23,9 @@ pub mod generation;
 mod io_training;
 pub mod n4a_owner_native;
 pub use n4a_owner_native::{
-    calibrate_n4a_native, parse_native_recipe_json, predict_n4a_native, produce_n4a_native,
-    produce_n4a_native_with_view, read_n4a_training_view, retrain_n4a_native, N4aTrainingView,
+    calibrate_n4a_native, parse_native_recipe_json, predict_n4a_model, predict_n4a_native,
+    produce_n4a_native, produce_n4a_native_with_view, produce_unscored_n4a_native,
+    read_n4a_training_view, retrain_n4a_native, ModelPrediction, N4aTrainingView,
     NativeActionError, NativeActionReceipt, NativeActionRequest, NativeCalibration,
     NativeCalibrationOptions, NativeInput, NativePrediction, NativeProduceRequest,
     NativeProduction, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy,

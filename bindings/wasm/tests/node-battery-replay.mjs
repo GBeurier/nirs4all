@@ -34,7 +34,7 @@ for (const name of readdirSync(directory).filter((file) => file.endsWith('.test.
     answers.archive = await attempt(async () => {
       const { replay } = await predictN4aNative(new Uint8Array(readFileSync(`${prefix}.n4a`)),
         { ...runtime, record: new TextEncoder().encode(query), entrypoint: 'predict-external', sourceId: 'spectra' });
-      const [block] = replay.outputs[0].predictions;
+      const [output] = replay.outputs, block = output.prediction ?? output.predictions[0];
       return byId(block.sample_ids, block.values);
     });
   }

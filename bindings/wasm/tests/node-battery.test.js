@@ -75,7 +75,7 @@ async function runCase({ node, item }, prefix) {
   let archive;
   try {
     const { archiveBytes } = await produceN4aNative(new TextEncoder().encode(JSON.stringify(training)),
-      { ...runtime, recipe, sourceId: 'spectra' });
+      { ...runtime, recipe, sourceId: 'spectra', predictionNames: options.predictionNames });
     writeFileSync(`${prefix}.n4a`, archiveBytes);
   } catch (error) { archive = message(error); }
   return { ...failure, expected, prefix, archive };

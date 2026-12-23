@@ -232,6 +232,95 @@ pub fn train_native_pipeline_for_export(
     })
 }
 
+/// Fit one fixed model on every training row, without folds, score or selection.
+/// `prediction_names` names its outputs, as in [`run_pipeline`]: the response
+/// columns (time and event of a survival model) are not what it predicts.
+/// The folds of the record serve out-of-fold predictions, which this omits.
+pub(crate) fn fit_unscored_pipeline(
+    record: &Value,
+    source_id: &str,
+    recipe: &NativePipelineRecipe,
+    prediction_names: &[String],
+    library: &Path,
+    run_id: &str,
+) -> Result<dag_ml_core::InitialFullRefitPackage, String> {
+    use dag_ml_core as dag;
+    if recipe.splitter().is_some() || recipe.steps.last().is_none_or(|s| s.role != "regressor") {
+        return Err("an unscored archive requires one regressor and no splitter".into());
+    }
+    let (dataset, _) =
+        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(record, source_id)?;
+    let provider = DatasetPackageMethodsProvider::for_recipe(&dataset, record, source_id, recipe)?;
+    let facts = provider_linear_facts(&dataset, &provider)?;
+    check_prediction_names(prediction_names, recipe, &facts.target_names)?;
+    let mut recipe = recipe.clone();
+    let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
+    let mut request = crate::methods_contracts::lower_native_pipeline(&facts, &recipe, &manifests)?;
+    request.campaign.split_invocation = None;
+    let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
+    for (key, value) in [
+        ("raw_source_schema", schema),
+        (
+            crate::n4a_owner_portable::PREDICTION_NAMES_METADATA,
+            serde_json::json!(prediction_names),
+        ),
+    ] {
+        request.campaign.metadata.insert(key.into(), value);
+    }
+    let names = Some(prediction_names.to_vec());
+    let (controllers, _store) = prepare_operation(&mut request, &provider, library, names)?;
+    let fit = || -> dag::Result<dag::InitialFullRefitPackage> {
+        let mut registry = dag::ControllerRegistry::new();
+        for manifest in &request.controller_manifests {
+            registry.register(manifest.clone())?;
+        }
+        let root_seed = request.campaign.root_seed;
+        let plan = dag::build_execution_plan(
+            &request.plan_id,
+            request.graph.clone(),
+            request.campaign.clone(),
+            &registry,
+        )?;
+        let samples = provider.relations().records.iter();
+        let execution = dag::execute_initial_full_refit(dag::InitialFullRefitExecutionInput {
+            package_id: format!("package:{run_id}"),
+            run_id: dag::RunId::new(run_id)?,
+            plan: &plan,
+            training_envelope: provider.external_envelope(),
+            training_sample_ids: &samples.map(|r| r.sample_id.clone()).collect::<Vec<_>>(),
+            controllers: &controllers,
+            data_provider: &provider,
+            root_seed,
+            resource_limits: None,
+            scheduler: dag::InitialRefitScheduler::Sequential,
+        })?;
+        Ok(execution.package)
+    };
+    fit().map_err(|e| e.to_string())
+}
+
+fn check_prediction_names(
+    names: &[String],
+    recipe: &NativePipelineRecipe,
+    targets: &[String],
+) -> Result<(), String> {
+    let unique = names.iter().collect::<std::collections::BTreeSet<_>>();
+    if !recipe.has_model()
+        || names.is_empty()
+        || names.iter().any(|name| name.trim().is_empty())
+        || unique.len() != names.len()
+        || recipe.candidates.len() != 1
+        || !recipe.candidates[0].is_empty()
+        || recipe
+            .steps
+            .last()
+            .is_some_and(|s| s.role == "classifier" && names != targets)
+    {
+        return Err("unscored predictions require unique output names and one fixed model".into());
+    }
+    Ok(())
+}
+
 fn execute_provider_training(
     provider: &DatasetPackageMethodsProvider,
     library: &Path,
@@ -358,25 +447,7 @@ fn execute_native(
         .transpose()
         .map_err(|e: serde_json::Error| e.to_string())?;
     if let Some(names) = &names {
-        if !recipe.has_model()
-            || names.is_empty()
-            || names.iter().any(|name| name.trim().is_empty())
-            || names
-                .iter()
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-                != names.len()
-            || recipe.candidates.len() != 1
-            || !recipe.candidates[0].is_empty()
-            || recipe
-                .steps
-                .last()
-                .is_some_and(|s| s.role == "classifier" && names != &facts.target_names)
-        {
-            return Err(
-                "unscored predictions require unique output names and one fixed model".into(),
-            );
-        }
+        check_prediction_names(names, &recipe, &facts.target_names)?;
     }
     let standalone = !recipe.has_model() || names.is_some();
     if recipe.splitter().is_some() || standalone {

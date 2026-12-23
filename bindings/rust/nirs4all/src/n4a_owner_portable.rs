@@ -17,9 +17,9 @@ use crate::methods_contracts::{NativeLinearPipelineFacts, NativePipelineRecipe};
 use dag_ml_core::artifact_facets::*;
 use dag_ml_core::{
     numeric_predict_feature_content_fingerprint, ArtifactLoadMode, ControllerManifest,
-    ExternalDataPlanEnvelope, NumericMatrix, NumericView, Phase, PortablePredictorPackage,
-    PredictCohortConstructionRequest, PredictCohortRole, SampleId, SampleRelationSet,
-    TrainingOutcome, TrainingReplayRequest, TrainingRequest,
+    ExternalDataPlanEnvelope, InitialFullRefitPackage, NumericMatrix, NumericView, Phase,
+    PortablePredictorPackage, PredictCohortConstructionRequest, PredictCohortRole, SampleId,
+    SampleRelationSet, TrainingOutcome, TrainingReplayRequest, TrainingRequest,
     TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
 };
 use nirs4all_io_core::{canonical_json::parse_json_value, public_dataset as io};
@@ -41,6 +41,8 @@ use io_package_provider::{
 };
 
 const TRAINING_RELATIONS_METADATA: &str = "native_pipeline_training_relations";
+/// Outputs of a model whose response columns are not what it predicts.
+pub(crate) const PREDICTION_NAMES_METADATA: &str = "native_pipeline_prediction_names";
 
 /// Producer audit retained inside the owner-fingerprinted campaign, rather
 /// than an unbound attachment or a relation set supplied at prediction time.
@@ -594,6 +596,53 @@ fn stored_training_from_owner_context(
     })
 }
 
+type ModelFacts<'a> = (
+    &'a dag_ml_core::CampaignSpec,
+    &'a Vec<dag_ml_core::TrainingDataIdentity>,
+    Vec<dag_ml_core::BundleDataRequirement>,
+    Vec<(String, Vec<String>)>,
+);
+
+/// The same facts from a DAG-ML full refit without folds or score. The producer
+/// kept the names of its predictions: they are not the targets of the record.
+fn unscored_model_facts(package: &InitialFullRefitPackage) -> ActionResult<ModelFacts<'_>> {
+    let campaign = &package.effective_plan.campaign;
+    let names = campaign
+        .metadata
+        .get(PREDICTION_NAMES_METADATA)
+        .ok_or_else(|| unsupported("a full refit without declared prediction names"))?;
+    let names: Vec<String> = serde_json::from_value(names.clone()).map_err(FacetRefusal::from)?;
+    let artifacts = &package.artifacts;
+    if artifacts
+        .iter()
+        .any(|a| a.load_mode != ArtifactLoadMode::NativePortable)
+    {
+        return Err(FacetRefusal::MissingTrust.into());
+    }
+    let requirements = campaign.data_bindings.values().flatten().map(|binding| {
+        dag_ml_core::BundleDataRequirement {
+            node_id: binding.node_id.clone(),
+            input_name: binding.input_name.clone(),
+            schema_fingerprint: binding.schema_fingerprint.clone(),
+            plan_fingerprint: binding.plan_fingerprint.clone(),
+            relation_fingerprint: binding.relation_fingerprint.clone(),
+            output_representation: binding.output_representation.clone(),
+            feature_set_id: binding.feature_set_id.clone(),
+            representation_replay_manifest: None,
+            representation_compatibility: None,
+        }
+    });
+    let outputs = package.outputs.iter();
+    Ok((
+        campaign,
+        &package.data_identities,
+        requirements.collect(),
+        outputs
+            .map(|output| (output.output_id.clone(), names.clone()))
+            .collect(),
+    ))
+}
+
 pub(crate) fn prepare_action(
     container: &OwnedN4a,
     request: &ActionInput<'_>,
@@ -669,32 +718,42 @@ pub(crate) fn prepare_action(
         .owner_proofs
         .get(&root_id)
         .ok_or_else(|| mismatch("selected owner proof absent"))?;
-    let package = proof
-        .predictor_package()
-        .ok_or_else(|| unsupported("FullRefit/ChildRefit canonical action remains unqualified"))?;
-    package.validate()?;
-    let [requirement] = package.execution_bundle.data_requirements.as_slice() else {
+    let (campaign, data_identities, requirements, outputs) =
+        match (proof.predictor_package(), proof.initial_refit_package()) {
+            (Some(package), _) => {
+                package.validate()?;
+                (
+                    &package.template.campaign,
+                    &package.data_identities,
+                    package.execution_bundle.data_requirements.clone(),
+                    package
+                        .output_bindings
+                        .iter()
+                        .map(|output| (output.binding_id.clone(), output.target_names.clone()))
+                        .collect::<Vec<_>>(),
+                )
+            }
+            (_, Some(package)) if !calibrating => unscored_model_facts(package)?,
+            _ => {
+                return Err(unsupported(
+                    "FullRefit/ChildRefit canonical action remains unqualified",
+                ))
+            }
+        };
+    let [requirement] = requirements.as_slice() else {
         return Err(unsupported("exactly one native data requirement"));
     };
-    let [output] = package.output_bindings.as_slice() else {
+    let [(binding_id, target_names)] = outputs.as_slice() else {
         return Err(unsupported("exactly one validated output binding"));
     };
-    let bindings: Vec<_> = package
-        .template
-        .campaign
-        .data_bindings
-        .values()
-        .flatten()
-        .collect();
+    let bindings: Vec<_> = campaign.data_bindings.values().flatten().collect();
     let [source_binding] = bindings.as_slice() else {
         return Err(unsupported("single source native pipeline"));
     };
     if source_binding.source_ids.as_slice() != [request.source_id.to_string()] {
         return Err(mismatch("selected source differs from owner binding"));
     }
-    let recipe_value = package
-        .template
-        .campaign
+    let recipe_value = campaign
         .metadata
         .get("native_pipeline_recipe")
         .ok_or_else(|| unsupported("canonical linear pipeline recipe required"))?;
@@ -703,34 +762,38 @@ pub(crate) fn prepare_action(
     // Reuse the existing complete recipe/parameter/graph/owner-state contract.
     // Select the outcome by its declared evidence role, never by scanning bodies
     // for a convenient training record or accepting a caller-provided witness.
-    let evidence_ids = declared_evidence_ids(&snapshot.graph, &root_id);
-    let evidence = if let Some(id) = &outcome_id {
-        id.as_str()
-    } else {
-        if evidence_ids.len() != 1 {
-            return Err(unsupported(
-                "one declared training evidence role for the canonical model",
-            ));
-        }
-        *evidence_ids
-            .first()
-            .ok_or_else(|| mismatch("training evidence role absent"))?
-    };
-    let outcome = snapshot
-        .context
-        .owner_proofs
-        .get(evidence)
-        .and_then(|proof| proof.training_outcome())
-        .ok_or_else(|| mismatch("canonical training evidence is unresolved"))?;
-    validate_closed_native_profile(package, outcome, recipe_value, request.source_id)?;
-    let training_relations = if let Some(outcome_id) = &outcome_id {
+    // An unscored model has no such outcome: its own package is the evidence.
+    if let Some(package) = proof.predictor_package() {
+        let evidence_ids = declared_evidence_ids(&snapshot.graph, &root_id);
+        let evidence = if let Some(id) = &outcome_id {
+            id.as_str()
+        } else {
+            if evidence_ids.len() != 1 {
+                return Err(unsupported(
+                    "one declared training evidence role for the canonical model",
+                ));
+            }
+            *evidence_ids
+                .first()
+                .ok_or_else(|| mismatch("training evidence role absent"))?
+        };
+        let outcome = snapshot
+            .context
+            .owner_proofs
+            .get(evidence)
+            .and_then(|proof| proof.training_outcome())
+            .ok_or_else(|| mismatch("canonical training evidence is unresolved"))?;
+        validate_closed_native_profile(package, outcome, recipe_value, request.source_id)?;
+    }
+    let calibrated = outcome_id.as_ref().zip(proof.predictor_package());
+    let training_relations = if let Some((outcome_id, package)) = calibrated {
         preflight_facet_calibration(
             &snapshot.graph,
             &snapshot.context,
             &snapshot.members,
             outcome_id,
             &root_id,
-            &output.binding_id,
+            binding_id,
         )?;
         let outcome = snapshot
             .context
@@ -772,7 +835,7 @@ pub(crate) fn prepare_action(
     if let Some(id) = &input_id {
         validate_dataset_descriptor(embedded_record(container, id)?.0, bytes, &value)?;
     }
-    let metadata_anchor = package.template.campaign.metadata.get("raw_source_schema");
+    let metadata_anchor = campaign.metadata.get("raw_source_schema");
     let mut schema_validation = "unavailable";
     if let Some(anchor) = metadata_anchor {
         compare_schema(&normalized, request.source_id, anchor)?;
@@ -824,7 +887,7 @@ pub(crate) fn prepare_action(
             source_binding,
             anchor_provider.external_envelope(),
         )?;
-        if package.data_identities.as_slice() != [anchor_identity] {
+        if data_identities.as_slice() != [anchor_identity] {
             return Err(mismatch(
                 "embedded training IO identity differs from saved owner training evidence",
             ));
@@ -935,18 +998,22 @@ pub(crate) fn prepare_action(
             PredictCohortRole::Inference
         },
         relations: relations.clone(),
-        target_names: output.target_names.clone(),
+        target_names: target_names.clone(),
         data_content_fingerprint: physical.data_content_fingerprint.clone(),
         target_content_fingerprint: target_fingerprint.clone(),
     }
     .derive()?;
-    let coordinator = training_relations.as_ref().unwrap_or(&relations);
+    // DAG-ML compares an unscored model with its training relations too.
+    let trained = training_relations.as_ref().or(proof
+        .initial_refit_package()
+        .map(|package| &package.training_relations));
+    let coordinator = trained.unwrap_or(&relations);
     let canonical_relation_fingerprint = coordinator.fingerprint()?;
     let envelope = ExternalDataPlanEnvelope {
         schema_version: 2,
         schema_fingerprint: requirement.schema_fingerprint.clone(),
         plan_fingerprint: requirement.plan_fingerprint.clone(),
-        relation_fingerprint: if training_relations.is_some() {
+        relation_fingerprint: if trained.is_some() {
             // Calibration keeps S from the sealed requirement; C is separate.
             requirement.relation_fingerprint.clone()
         } else {
@@ -958,7 +1025,7 @@ pub(crate) fn prepare_action(
         predict_cohort: Some(cohort),
     };
     envelope.validate()?;
-    if let Some(training) = &training_relations {
+    if let Some((training, package)) = training_relations.as_ref().zip(proof.predictor_package()) {
         // S comes from the sealed requirement. C comes from the independently
         // recovered training records above, never the incoming calibration cohort.
         envelope.validate_external_test_training_authority(
@@ -984,7 +1051,7 @@ pub(crate) fn prepare_action(
             return Err(mismatch("truth provider and replay relations differ"));
         }
     }
-    let binding_id = output.binding_id.clone();
+    let (binding_id, target_names) = (binding_id.clone(), target_names.clone());
     // IO physical order for the selected partition, kept before the dataset
     // below consumes the IDs.
     let sample_ids = physical.sample_ids.clone();
@@ -997,7 +1064,7 @@ pub(crate) fn prepare_action(
             .collect::<dag_ml_core::Result<_>>()?,
         x,
         y: None,
-        target_names: output.target_names.clone(),
+        target_names,
         y_validity_masks: None,
     };
     let receipt = NativeActionReceipt {
@@ -1213,7 +1280,20 @@ pub(crate) fn compose(
             source.manifest().entrypoints.clone(),
         )
     } else {
-        (vec![], external_entrypoints())
+        let mut entrypoints = external_entrypoints();
+        if fresh.context.owner_proofs["model"]
+            .initial_refit_package()
+            .is_some()
+        {
+            // DAG-ML embeds this package as `full_refit`; `model` refers to it.
+            entrypoints[0].root_artifact = "full_refit".into();
+        }
+        // Calibration needs the out-of-fold outcome, which an unscored model has not.
+        entrypoints.retain(|entry| {
+            let mut requirement = entry.requirements.iter();
+            requirement.all(|r| artifacts.iter().any(|a| a.id == r.artifact_id))
+        });
+        (vec![], entrypoints)
     };
     let manifest = N4aManifest {
         schema: N4A_SCHEMA.into(),
@@ -1505,15 +1585,27 @@ pub(crate) fn check_training_retention(
 /// Seal the complete owner facets and, on request, embed the exact IO record as
 /// the training anchor and stored prediction input.
 pub(crate) fn seal_training_facets(seal: TrainingSeal<'_>) -> ActionResult<NativeProduction> {
-    let TrainingSeal {
-        record,
-        value,
-        facets,
-        training,
-        container_id,
-        embed_training_record,
-        memory_budget,
-    } = seal;
+    Ok(NativeProduction {
+        container: seal_model_facets(
+            seal.record,
+            seal.value,
+            seal.facets,
+            seal.container_id,
+            seal.embed_training_record,
+            seal.memory_budget,
+        )?,
+        training: seal.training,
+    })
+}
+
+pub(crate) fn seal_model_facets(
+    record: &[u8],
+    value: &Value,
+    facets: ArtifactFacetExport,
+    container_id: &str,
+    embed_training_record: bool,
+    memory_budget: N4aMemoryBudget,
+) -> ActionResult<OwnedN4a> {
     let empty = ArtifactFacetExport {
         graph: ArtifactFacetGraph::default(),
         members: BTreeMap::new(),
@@ -1521,10 +1613,7 @@ pub(crate) fn seal_training_facets(seal: TrainingSeal<'_>) -> ActionResult<Nativ
     };
     let owned = compose(None, &empty, facets, container_id, memory_budget)?;
     if !embed_training_record {
-        return Ok(NativeProduction {
-            container: owned,
-            training,
-        });
+        return Ok(owned);
     }
     let mut manifest = owned.manifest().clone();
     let path = "io/training.json";
@@ -1581,7 +1670,7 @@ pub(crate) fn seal_training_facets(seal: TrainingSeal<'_>) -> ActionResult<Nativ
         id: "predict".into(),
         owner: "dag-ml".into(),
         operation: "predict".into(),
-        root_artifact: "model".into(),
+        root_artifact: manifest.entrypoints[0].root_artifact.clone(),
         input_artifacts: vec!["training-data".into()],
         required_features: vec!["native-workflow@1".into()],
         requirements: None,
@@ -1599,11 +1688,10 @@ pub(crate) fn seal_training_facets(seal: TrainingSeal<'_>) -> ActionResult<Nativ
         path,
         bytes: record,
     });
-    let container = write_n4a_owned(N4aWriteRequest { manifest, members }, memory_budget)?;
-    Ok(NativeProduction {
-        container,
-        training,
-    })
+    Ok(write_n4a_owned(
+        N4aWriteRequest { manifest, members },
+        memory_budget,
+    )?)
 }
 
 /// IO audit order restricted to the training relations: declared-fold index domain.
@@ -1722,6 +1810,28 @@ pub(crate) fn provider_linear_facts(
     })
 }
 
+/// Only IO's canonical producer supplies this audit. Do not accept a
+/// caller-created DatasetPackage audit as a schema declaration here.
+pub(crate) fn raw_source_schema(
+    dataset: &DatasetPackage,
+    source_id: &str,
+) -> Result<Value, String> {
+    let mut audits = dataset
+        .audits
+        .iter()
+        .filter(|audit| audit.get("selected_source").and_then(Value::as_str) == Some(source_id));
+    let schema = audits
+        .next()
+        .and_then(|audit| audit.get("raw_source_schema"))
+        .filter(|schema| !schema.is_null())
+        .ok_or("canonical IO producer did not retain raw_source_schema")?
+        .clone();
+    if audits.next().is_some() {
+        return Err("canonical IO producer returned ambiguous source audits".into());
+    }
+    Ok(schema)
+}
+
 /// Prepare the canonical single-source CV producer using IO's public record
 /// projection. This separate path never changes the legacy transport request.
 /// The returned package is the same package whose provider attests training.
@@ -1756,21 +1866,7 @@ pub(crate) fn canonical_export_training_request(
         );
     }
     let (dataset, _) = io::masked_matrix_dataset_package(dataset_record, source_id)?;
-    // Only IO's canonical producer supplies this audit. Do not accept a
-    // caller-created DatasetPackage audit as a schema declaration here.
-    let mut audits = dataset
-        .audits
-        .iter()
-        .filter(|audit| audit.get("selected_source").and_then(Value::as_str) == Some(source_id));
-    let schema = audits
-        .next()
-        .and_then(|audit| audit.get("raw_source_schema"))
-        .filter(|schema| !schema.is_null())
-        .ok_or("canonical IO producer did not retain raw_source_schema")?
-        .clone();
-    if audits.next().is_some() {
-        return Err("canonical IO producer returned ambiguous source audits".into());
-    }
+    let schema = raw_source_schema(&dataset, source_id)?;
     let provider =
         DatasetPackageMethodsProvider::for_recipe(&dataset, dataset_record, source_id, recipe)?;
     let mut request = assemble(&dataset, &provider)?;
@@ -1830,6 +1926,16 @@ pub(crate) fn canonical_export_training_request(
 /// typed Core contracts: the full serde manifest, the container receipt and the
 /// actual owner `TrainingOutcome`. A host recomputes no identity or hash.
 pub fn n4a_view_json(container: &OwnedN4a, training: &N4aTrainingView) -> Result<String, String> {
+    let outcome = serde_json::to_value(&training.outcome).map_err(|e| e.to_string())?;
+    model_view_json(container, outcome, &training.source_id)
+}
+
+/// The same view; an unscored model has a null `outcome`.
+pub(crate) fn model_view_json(
+    container: &OwnedN4a,
+    outcome: Value,
+    source_id: &str,
+) -> Result<String, String> {
     let receipt = container.receipt();
     let view = json!({
         "manifest": serde_json::to_value(container.manifest()).map_err(|e| e.to_string())?,
@@ -1839,8 +1945,8 @@ pub fn n4a_view_json(container: &OwnedN4a, training: &N4aTrainingView) -> Result
             "byte_length": receipt.byte_length,
         },
         "training": {
-            "outcome": serde_json::to_value(&training.outcome).map_err(|e| e.to_string())?,
-            "source_id": training.source_id,
+            "outcome": outcome,
+            "source_id": source_id,
         },
     });
     serde_json::to_string(&view).map_err(|e| e.to_string())

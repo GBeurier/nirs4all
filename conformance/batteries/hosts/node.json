@@ -12,12 +12,6 @@
   },
   "archive_refusals": [
     {
-      "message": "predicted 1 targets for 2 target names",
-      "cases": 1,
-      "kind": "defect",
-      "reason": "A survival response has two columns (time, event) and one risk output; the .n4a actions require one output per target column."
-    },
-    {
       "message": "missing target domain",
       "cases": 9,
       "kind": "owner limit",

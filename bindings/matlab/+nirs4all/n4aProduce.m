@@ -18,6 +18,10 @@ function model = n4aProduce(recordPath, recipe, archive, varargin)
 %   bytes, forwarded as the exact decimal text --memory-budget-bytes; see
 %   nirs4all.n4aMemoryBudget. Without it no flag is sent and this host adds no
 %   cap.
+%   'predictionNames' (default none) names the outputs when the target columns
+%   are not what the model predicts: {'risk'} for a survival model, whose
+%   targets are time and event. The recipe is then one fixed regressor, fitted
+%   on every training row and saved without a score.
 p = inputParser();
 addParameter(p, 'sourceId', 'spectra'); addParameter(p, 'cli', '');
 addParameter(p, 'methodsLibrary', getenv('N4M_LIBRARY_PATH'));
@@ -25,6 +29,7 @@ addParameter(p, 'methodsLibrarySha256', getenv('N4M_EXPECTED_LIBRARY_SHA256'));
 addParameter(p, 'runId', nirs4all.temporaryRunId('run:matlab:n4a-produce:'));
 addParameter(p, 'containerId', nirs4all.temporaryRunId('matlab-n4a-'));
 addParameter(p, 'embedTrainingRecord', false); addParameter(p, 'memoryBudgetBytes', []);
+addParameter(p, 'predictionNames', {});
 parse(p, varargin{:}); options = p.Results;
 budget = nirs4all.n4aMemoryBudget(options.memoryBudgetBytes);
 [library, sha] = methodsRuntime(options);
@@ -45,6 +50,7 @@ flags = struct('input', recordPath, 'recipe', recipePath, 'source_id', options.s
     'container_id', options.containerId, 'archive', archive, ...
     'embed_training_record', logicalText(options.embedTrainingRecord));
 if ~isempty(budget), flags.memory_budget_bytes = budget; end
+if ~isempty(options.predictionNames), flags.prediction_names = jsonencode(cellstr(options.predictionNames)); end
 [report, nativeJson, cli] = nirs4all.n4aCall(options.cli, 'n4a-produce', flags);
 model = struct('archive', archive, 'archiveSha256', report.archive_sha256, 'cli', cli, ...
     'sourceId', options.sourceId, 'trainingOutcome', report.training_outcome, ...

@@ -131,6 +131,20 @@ fn replay(
     run_id: &str,
     runtime: NativeRuntime<'_>,
 ) -> ActionResult<(PreparedReplay, TrainingReplayOutcome)> {
+    match execute(prepared, request_id, run_id, runtime)? {
+        (prepared, FacetMethodsReplayOutcome::Predictor(result)) => Ok((prepared, *result)),
+        _ => Err(unsupported(
+            "the archive holds an unscored model: use predict_n4a_model",
+        )),
+    }
+}
+
+fn execute(
+    prepared: Prepared,
+    request_id: &str,
+    run_id: &str,
+    runtime: NativeRuntime<'_>,
+) -> ActionResult<(PreparedReplay, FacetMethodsReplayOutcome)> {
     let Prepared {
         snapshot,
         root_id,
@@ -148,17 +162,21 @@ fn replay(
         envelope: receipt.envelope.clone(),
         dataset: cohort,
     })?;
-    let predictor = snapshot.context.owner_proofs[&root_id]
-        .predictor_package()
-        .ok_or_else(|| unsupported("predictor required"))?;
-    let replay_request = predict_replay_request(predictor, &binding_id, request_id)?;
+    let replay_request = match snapshot.context.owner_proofs[&root_id].predictor_package() {
+        Some(predictor) => {
+            FacetPredictRequest::Replay(predict_replay_request(predictor, &binding_id, request_id)?)
+        }
+        None => FacetPredictRequest::InitialRefit {
+            output_ids: vec![binding_id.clone()],
+        },
+    };
     let run_id = RunId::new(run_id)?;
     let admitted = admit_facet_predict(
         &snapshot.graph,
         &snapshot.context,
         &snapshot.members,
         &root_id,
-        FacetPredictRequest::Replay(replay_request),
+        replay_request,
         cohort,
     )?;
     // All owner/static preflight, schema, record and independence work precedes
@@ -170,9 +188,6 @@ fn replay(
         format!("outcome:{request_id}"),
         run_id,
     )?;
-    let FacetMethodsReplayOutcome::Predictor(result) = result else {
-        return Err(unsupported("non-predictor native result"));
-    };
     Ok((
         PreparedReplay {
             snapshot,
@@ -184,7 +199,7 @@ fn replay(
             receipt,
             sample_ids,
         },
-        *result,
+        result,
     ))
 }
 struct PreparedReplay {
@@ -231,6 +246,82 @@ pub(crate) fn predict_prepared(
         receipt: prepared.receipt,
         sample_ids: prepared.sample_ids,
     })
+}
+
+/// Prediction of an archived model, scored or not.
+pub struct ModelPrediction {
+    pub replay: FacetMethodsReplayOutcome,
+    pub receipt: NativeActionReceipt,
+    /// As in [`NativePrediction`]: the order of the record.
+    pub sample_ids: Vec<String>,
+}
+
+impl ModelPrediction {
+    /// The signed replay, in the shape of its DAG-ML owner.
+    pub fn replay_json(&self) -> serde_json::Result<serde_json::Value> {
+        match &self.replay {
+            FacetMethodsReplayOutcome::Predictor(replay) => serde_json::to_value(replay),
+            FacetMethodsReplayOutcome::ChildRefit(replay) => serde_json::to_value(replay),
+            FacetMethodsReplayOutcome::InitialRefit(replay) => serde_json::to_value(replay),
+        }
+    }
+}
+
+/// [`predict_n4a_native`], also for a model of [`produce_unscored_n4a_native`].
+pub fn predict_n4a_model(
+    container: &OwnedN4a,
+    request: NativeActionRequest<'_>,
+) -> ActionResult<ModelPrediction> {
+    let prepared = prepare_prediction(container, &request)?;
+    predict_prepared_model(
+        prepared,
+        request.request_id,
+        request.run_id,
+        request.runtime,
+    )
+}
+
+pub(crate) fn predict_prepared_model(
+    prepared: Prepared,
+    request_id: &str,
+    run_id: &str,
+    runtime: NativeRuntime<'_>,
+) -> ActionResult<ModelPrediction> {
+    let (prepared, replay) = execute(prepared, request_id, run_id, runtime)?;
+    Ok(ModelPrediction {
+        replay,
+        receipt: prepared.receipt,
+        sample_ids: prepared.sample_ids,
+    })
+}
+
+/// Fit one fixed regressor on every training row and archive it without a score.
+/// For a response that is not the predicted quantity, such as (time, event) and
+/// a risk: no metric of DAG-ML compares the two, so none is written.
+pub fn produce_unscored_n4a_native(
+    request: NativeProduceRequest<'_>,
+    prediction_names: &[String],
+) -> ActionResult<OwnedN4a> {
+    let value = decode_record(request.record, request.memory_budget)?;
+    normalized_record(&value)?;
+    configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
+    let package = crate::pipeline_workflow::fit_unscored_pipeline(
+        &value,
+        request.source_id,
+        request.recipe,
+        prediction_names,
+        request.runtime.library,
+        request.run_id,
+    )
+    .map_err(|e| NativeActionError::Producer(NativePipelineProducerError::Training(e)))?;
+    seal_model_facets(
+        request.record,
+        &value,
+        build_initial_refit_artifact_facets(&package)?,
+        request.container_id,
+        request.embed_training_record,
+        request.memory_budget,
+    )
 }
 
 pub fn calibrate_n4a_native(
