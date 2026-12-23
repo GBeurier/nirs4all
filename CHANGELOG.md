@@ -43,12 +43,20 @@
   named `s0, s1, s2, ..., s11`, a splitter read `s0, s1, s10, s11, s2, ...`. In
   one test dataset of 24 rows, shuffling the names moved the default-fold RMSE
   from 0.593 to 0.703; it now stays at 0.593. Sorted IDs keep every result.
-  Declared folds stay the same; with unsorted IDs, their scores can change in
-  the last digits, and more for a seeded augmenter, because fits read the rows
-  in another order. Saved models load and predict as before. `retrain` plans
-  new folds in dataset order, so it can select another candidate than 0.10.0. A
-  browser tuning checkpoint with unsorted IDs cannot be resumed. The inner folds
-  of a stack still follow the sorted IDs.
+  Folds that a dataset record declares stay the same; with unsorted IDs, their
+  scores can change in the last digits, and more for a seeded augmenter, because
+  fits read the rows in another order. Saved models load and predict as before.
+  `retrain` plans new folds in dataset order, so it can select another candidate
+  than 0.10.0. A browser tuning checkpoint with unsorted IDs cannot be resumed.
+  The inner folds of a stack still follow the sorted IDs.
+- **Wrong folds in Core 0.10.0 (Rust).** `native_pipeline_training_request` used
+  other rows than the file declares when the package was read from files, the
+  file declares folds and its sample IDs are not sorted. Example with 8 rows: the
+  file declares `s7, s2, s5` as one validation fold, and 0.10.0 used `s1, s10,
+  s3`; the RMSE of PLS was 0.814 in place of 0.729. Train such models again.
+  Dataset records, which Python, R, Octave and JavaScript use, were not affected.
+- A dataset package whose sample IDs do not name each row exactly once is
+  refused. This covers an audit without a row or with a row twice.
 - Rows of one independent unit or origin stay together in every fold, also when
   you declare `groups`. Only the groups were kept together, so replicates of
   one specimen in two groups could be in training and in validation, and the

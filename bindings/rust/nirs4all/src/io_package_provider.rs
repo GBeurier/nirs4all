@@ -24,6 +24,7 @@ use dag_ml_data_crate::{
     SourceId as IoSourceId,
 };
 use dag_ml_data_provider_crate::DagMlDataProvider;
+use nirs4all_io_core::materialize::PayloadBlock;
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,32 +62,41 @@ fn feature_matrix<'a>(
         .payloads
         .iter()
         .find_map(|(_, payload)| match payload {
-            nirs4all_io_core::materialize::PayloadBlock::FeatureMatrix(matrix)
-                if matrix.source_id == source_id =>
-            {
-                Some(matrix)
-            }
+            PayloadBlock::FeatureMatrix(matrix) if matrix.source_id == source_id => Some(matrix),
             _ => None,
         })
 }
 
-/// Sample IDs in the row order of the dataset: the order that IO audited, or
-/// the training rows of a package read from files, which has no audit.
-fn input_row_order(package: &DatasetPackage, source_id: &str) -> Result<Vec<String>, String> {
-    let audited = package
-        .audits
-        .iter()
-        .find_map(|audit| audit.get("input_sample_ids"));
-    if let Some(ids) = audited {
-        return serde_json::from_value(ids.clone()).map_err(|error| error.to_string());
+/// Put the relations, which IO sorts by ID, in the row order of the dataset: the
+/// sample IDs that IO audited or, for a package read from files, its ID column.
+fn sort_by_input_rows(
+    package: &DatasetPackage,
+    relations: &mut SampleRelationSet,
+) -> Result<(), String> {
+    let mut audits = package.audits.iter();
+    let audited = audits.find_map(|audit| audit.get("input_sample_ids"));
+    let rows: Vec<String> = if let Some(ids) = audited {
+        serde_json::from_value(ids.clone()).map_err(|error| error.to_string())?
+    } else {
+        let name = package.identity.sample_id.as_ref();
+        let name = name.ok_or("the dataset has no sample ID column")?;
+        let blocks = package.partitions.values().flat_map(|part| &part.payloads);
+        blocks
+            .filter_map(|(_, block)| match block {
+                PayloadBlock::MetadataTable(table) => table.frame.column(name),
+                _ => None,
+            })
+            .flat_map(|column| column.values.iter().map(|cell| cell.to_str_scalar()))
+            .collect()
+    };
+    let positions: BTreeMap<_, usize> = rows.iter().map(String::as_str).zip(0..).collect();
+    let records = &mut relations.records;
+    let ids: BTreeSet<_> = records.iter().map(|r| r.sample_id.as_str()).collect();
+    if [positions.len(), records.len()] != [rows.len(); 2] || !positions.keys().eq(&ids) {
+        return Err("the sample IDs of the dataset must name each relation exactly once".into());
     }
-    // IO refuses this cohort for rows without sample IDs or with weights. The
-    // relations then keep the order of IO.
-    Ok(
-        methods_pls_predict_cohort(&package.to_assembled(), "train", source_id)
-            .map(|cohort| cohort.sample_ids)
-            .unwrap_or_default(),
-    )
+    records.sort_by_key(|record| positions[record.sample_id.as_str()]);
+    Ok(())
 }
 
 /// Add the source named by `fit_inputs.target_source` to the operands, as the
@@ -274,12 +284,7 @@ impl DatasetPackageMethodsProvider {
                 .as_ref()
                 .ok_or("Core Methods package training requires coordinator relations")?,
         )?;
-        // IO lists relations by sample ID. Folds and fits keep the dataset order.
-        let rows = input_row_order(package, source_id)?;
-        let positions: BTreeMap<_, _> = rows.iter().zip(0..).collect();
-        relations
-            .records
-            .sort_by_key(|record| positions.get(&record.sample_id.to_string()).copied());
+        sort_by_input_rows(package, &mut relations)?;
         let mut content = provider.envelope().data_content_fingerprint.clone();
         if let Some(values) = &supplied {
             use sha2::{Digest, Sha256};

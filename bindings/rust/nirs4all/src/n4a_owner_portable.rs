@@ -1659,12 +1659,14 @@ pub(crate) fn provider_linear_facts(
         .coordinator_relations
         .as_ref()
         .is_some_and(|relations| relations.records.len() != provider.relations().records.len());
-    if mixed && !dataset.folds.is_empty() {
-        // IO fold positions are train-relative in audit order. Check their
-        // provenance once here, mapping observation IDs through the relations.
-        let ids = input_sample_ids
-            .as_ref()
-            .ok_or("Mixed native folds require IO input sample order")?;
+    if !dataset.folds.is_empty() {
+        // IO fold positions are train-relative in the row order of the dataset.
+        // Check them against the declared observation IDs, through the relations.
+        if mixed && input_sample_ids.is_none() {
+            return Err("Mixed native folds require IO input sample order".into());
+        }
+        let rows = provider.relations().records.iter();
+        let ids: Vec<_> = rows.map(|record| record.sample_id.as_str()).collect();
         let samples_by_observation: BTreeMap<_, _> = provider
             .relations()
             .records
@@ -1678,7 +1680,7 @@ pub(crate) fn provider_linear_facts(
                     usize::try_from(*index)
                         .ok()
                         .and_then(|position| ids.get(position))
-                        .map(String::as_str)
+                        .copied()
                         .ok_or("Declared fold index outside native training cohort".into())
                 })
                 .collect()
