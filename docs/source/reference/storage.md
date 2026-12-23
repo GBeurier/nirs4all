@@ -107,9 +107,11 @@ the target (`"keep_existing"`) or the incoming row (`"overwrite"`).
 
 Choose fitted state retention at training time with `save_artifacts`.
 For a supported retained Python chain, `WorkspaceStore.export_chain(chain_id,
-"model.n4a")` copies the verified archive without executing it. Opening the
-archive or project for trusted replay requires a compatible runtime and
-publisher trust. Core `backup` copies a verified project to a directory.
+"model.n4a")` copies the verified archive without executing it.
+`export_run_archive(run_id, "run.n4a")` copies the archive of a whole run. It
+needs the ID of a run: for a group, the error names the runs of the group.
+Opening the archive or project for trusted replay requires a compatible runtime
+and publisher trust. Core `backup` copies a verified project to a directory.
 Core `open_workspace(path).export(destination)` writes a whole-project
 `.n4w`; `nirs4all_core.import_workspace(archive, destination)` restores it to
 a fresh directory. See the [workspace introduction](../concepts/workspace_intro.md)

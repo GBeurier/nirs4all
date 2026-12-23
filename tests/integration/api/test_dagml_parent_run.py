@@ -47,6 +47,12 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
         assert store.query_predictions().height > result.num_predictions
         store.complete_run(parent, {"owner": "studio"})
         assert store.get_run(parent)["status"] == "completed"
+        with pytest.raises(ValueError, match="is a group of runs") as refused:
+            store.export_run_archive(parent, tmp_path / "group.n4a")
+        assert all(child_id in str(refused.value) for child_id in children)
+        with pytest.raises(KeyError, match="Run not found: absent"):
+            store.export_run_archive("absent", tmp_path / "group.n4a")
+        assert not (tmp_path / "group.n4a").exists()
     completed = studio_run_detail_http_inputs_v1(tmp_path, parent)
     assert json.loads(json.dumps(completed))["run_detail"]["created_at"] == started.isoformat()
     assert datetime.fromisoformat(completed["run_detail"]["completed_at"]) >= child["completed_at"]

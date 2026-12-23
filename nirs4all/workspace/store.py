@@ -1165,14 +1165,25 @@ class WorkspaceStore:
     def export_run_archive(
         self, run_id: str, output_path: str | Path, *, expected_experiment_sha256: str | None = None,
     ) -> Path:
-        """Copy the whole pinned host archive, keeping named REFIT bindings intact."""
+        """Copy the whole pinned host archive, keeping named REFIT bindings intact.
+
+        Raises:
+            KeyError: If the workspace has no run with this ID.
+            ValueError: If the ID is a group, whose runs each have their own archive, or if the run kept no model.
+        """
         from tempfile import TemporaryDirectory
 
         from nirs4all_core import native_workspace
 
         from nirs4all.pipeline.dagml.general_archive import copy_general_archive
 
-        entry, _ = self._runs()[run_id]
+        runs = self._runs()
+        if run_id not in runs:
+            if run_id not in self._groups():
+                raise KeyError(f"Run not found: {run_id}")
+            members = [key for key, (_, run) in runs.items() if run.get("parent_run_id") == run_id]
+            raise ValueError(f"{run_id} is a group of runs. Pass the ID of one of its runs: {members}")
+        entry, _ = runs[run_id]
         digest = (entry.get("host_refit") or {}).get("sha256")
         if digest is None:
             raise ValueError(f"Run has no retained Python host REFIT: {run_id}")
