@@ -4,11 +4,11 @@ Offline tool, never part of an SDK test run. For each converted example of
 `nirs4all-core/tests/parity/workflows/`, it writes the owner-format dataset
 the scenario declares and the anchor the verifier compares against. Expected
 values come from a direct composition of Methods (n4m) roles on the declared
-rows, or from an independent closed form where the composition would share
-the component under test. Each anchor records, in its provenance, the
-agreement with the example's original oracle (sklearn, SciPy, NumPy or the
-frozen values of the driver), so a regression shared by n4m and the DAG cannot
-hide behind the composition.
+rows, or from an independent computation (closed form, or SciPy and
+scikit-learn) where the composition would share the component under test. Each
+anchor records, in its provenance, the agreement with the example's original
+oracle (sklearn, SciPy, NumPy or the frozen values of the driver), so a
+regression shared by n4m and the DAG cannot hide behind the composition.
 
     python derive_workflow_scenarios.py [<scenarios-dir>]
 
@@ -569,17 +569,22 @@ def tuning(root: Path, core: Path) -> None:
 
 
 def conformal(root: Path, core: Path) -> None:
-    """Split conformal: calibration labels built from frozen points and known residuals.
+    """Split conformal: calibration labels built from independent points and known residuals.
 
-    The base model is the Core native workflow (SNV, Savitzky-Golay, PLS with
-    two-fold component selection) fitted on the 12-spectrum dense fixture. Its
-    points on the calibration and test cohorts are stored with provenance; the
+    The base workflow (SNV, Savitzky-Golay, PLS with two-fold component
+    selection) is fitted on the 12-spectrum dense fixture with NumPy, SciPy and
+    scikit-learn. These points are stored. The Core native workflow only checks
+    them: a difference stops the tool before it writes a conformal file. The
     verifier derives quantiles, bands and metrics from the known residuals in
     the data, independently of the conformal implementation.
     """
     import tempfile
 
     import nirs4all_core
+    import scipy
+    import sklearn
+    from scipy.signal import savgol_filter
+    from sklearn.cross_decomposition import PLSRegression
 
     record = json.loads((core / "bindings/matlab/tests/fixtures/workflow_dense.json").read_bytes())
     cal_errors = np.array([4, -1, 11, -9, 8, 3, 5, -12, -6, 10, 7, -2]) / 8
@@ -596,22 +601,51 @@ def conformal(root: Path, core: Path) -> None:
         source["array"]["values"] = x.tolist()
         return out
 
+    def spectra(cohort_record):
+        return np.asarray(cohort_record["dataset"]["sources"][0]["array"]["values"], dtype=float)
+
+    def features(x):
+        snv = (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
+        return savgol_filter(snv, 5, 2, mode="interp", axis=1)
+
+    def fit(x, y, count):
+        return PLSRegression(count, tol=1e-14, max_iter=2000).fit(x, y)
+
+    train_x = features(spectra(record))
+    train_y = np.asarray(record["dataset"]["y"]["values"], dtype=float).ravel()
+    # Two folds dealt in the order of the sorted sample IDs.
+    fold = np.empty(len(train_y), dtype=int)
+    fold[np.argsort(record["dataset"]["sample_ids"])] = np.arange(len(train_y)) % 2
+    oof_rmse = {}
+    for count in (1, 2):
+        pooled = np.empty(len(train_y))
+        for k in (0, 1):
+            held = fold == k
+            pooled[held] = fit(train_x[~held], train_y[~held], count).predict(train_x[held]).ravel()
+        oof_rmse[count] = float(np.sqrt(np.mean((pooled - train_y) ** 2)))
+    selected = min(oof_rmse, key=oof_rmse.get)
+    model = fit(train_x, train_y, selected)
+
+    calibration, test = cohort("cal.", 0.13), cohort("test.", -0.07)
+    cal_points, test_points = (model.predict(features(spectra(c))).ravel() for c in (calibration, test))
+
+    # Core is the code under test: its output is compared here and never stored.
     with tempfile.TemporaryDirectory() as folder:
-        model = nirs4all_core.run(copy.deepcopy(record), archive=Path(folder) / "model.n4a")
-        selected = model.outcome["training_outcome"]["parameter_patches"]
-
-        def points(cohort_record):
-            data = cohort_record["dataset"]
-            out = nirs4all_core.predict(model, data["sources"][0]["array"]["values"], sample_ids=data["sample_ids"])
+        core_model = nirs4all_core.run(copy.deepcopy(record), archive=Path(folder) / "model.n4a")
+        (patch,) = core_model.outcome["training_outcome"]["parameter_patches"]
+        if patch["value"] != selected:
+            raise SystemExit(f"conformal: Core selects {patch}, the independent workflow {selected} components")
+        core_max_abs = 0.0
+        for cohort_record, expected in ((calibration, cal_points), (test, test_points)):
+            ids = cohort_record["dataset"]["sample_ids"]
+            out = nirs4all_core.predict(core_model, spectra(cohort_record).tolist(), sample_ids=ids)
             (block,) = out["outputs"][0]["predictions"]
-            assert block["sample_ids"] == data["sample_ids"]
-            return np.asarray(block["values"], dtype=float)[:, 0]
+            assert block["sample_ids"] == ids
+            core_max_abs = max(core_max_abs, max_abs(np.asarray(block["values"], dtype=float)[:, 0], expected))
+    if not core_max_abs <= 1e-12:
+        raise SystemExit(f"conformal: Core differs from the independent points by {core_max_abs}")
 
-        calibration = cohort("cal.", 0.13)
-        cal_points = points(calibration)
-        calibration["dataset"]["y"]["values"] = (cal_points + cal_errors).tolist()
-        test = cohort("test.", -0.07)
-        test_points = points(test)
+    calibration["dataset"]["y"]["values"] = (cal_points + cal_errors).tolist()
     write_data(root / "data/conformal_calibration_12x7.json", calibration)
     ids = test["dataset"]["sample_ids"]
     x = np.asarray(test["dataset"]["sources"][0]["array"]["values"])
@@ -632,13 +666,15 @@ def conformal(root: Path, core: Path) -> None:
         predict["fold_ids"] = [None] * len(ids)
         write_data(root / f"data/conformal_query_{case}.record.json", predict)
     prov = {
-        "method": "stored-core-workflow-points",
+        "method": "independent-composition",
         "tool": "tools/derive_workflow_scenarios.py",
-        "owners": {**owners(), "nirs4all-core": nirs4all_core.__version__},
+        "owners": {"numpy": np.__version__, "scipy": scipy.__version__, "scikit-learn": sklearn.__version__},
         "origin": "nirs4all-core/tests/parity/workflows/conformal.py (cohorts, CAL_ERRORS, TEST_ERRORS)",
         "reason": "the points pin the base workflow model only; calibration labels are points + known "
         "residuals, so the verifier derives quantiles, bands and metrics from the data",
-        "selected_patches": selected,
+        "selected_components": selected,
+        "oof_rmse": {str(count): value for count, value in oof_rmse.items()},
+        "cross_checks": {"nirs4all-core": nirs4all_core.__version__, "core_max_abs": core_max_abs},
     }
     anchor = {
         "provenance": prov,

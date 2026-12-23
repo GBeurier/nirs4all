@@ -1,50 +1,49 @@
 {
  "provenance": {
-  "method": "stored-core-workflow-points",
+  "method": "independent-composition",
   "tool": "tools/derive_workflow_scenarios.py",
   "owners": {
-   "nirs4all-methods": "1.10.1",
-   "nirs4all-core": "0.11.0"
+   "numpy": "2.4.6",
+   "scipy": "1.17.1",
+   "scikit-learn": "1.9.1"
   },
   "origin": "nirs4all-core/tests/parity/workflows/conformal.py (cohorts, CAL_ERRORS, TEST_ERRORS)",
   "reason": "the points pin the base workflow model only; calibration labels are points + known residuals, so the verifier derives quantiles, bands and metrics from the data",
-  "selected_patches": [
-   {
-    "schema_version": 1,
-    "node_id": "model:pls",
-    "namespace": "operator",
-    "path": [
-     "n_components"
-    ],
-    "value": 2
-   }
-  ]
+  "selected_components": 2,
+  "oof_rmse": {
+   "1": 1.2704105365823857,
+   "2": 0.5722544804355045
+  },
+  "cross_checks": {
+   "nirs4all-core": "0.11.0",
+   "core_max_abs": 3.3861802251067274e-15
+  }
  },
  "calibration_points": {
-  "cal.s0": -0.005828790991081079,
-  "cal.s1": -0.39912524795953325,
-  "cal.s2": -1.1275086835848904,
-  "cal.s3": -0.6486242685403867,
-  "cal.s4": 0.8263194338362815,
-  "cal.s5": 1.5023701448272793,
-  "cal.s6": 1.897308587968908,
-  "cal.s7": 2.267562276045223,
+  "cal.s0": -0.005828790991079469,
+  "cal.s1": -0.3991252479595322,
+  "cal.s2": -1.1275086835848893,
+  "cal.s3": -0.648624268540388,
+  "cal.s4": 0.8263194338362809,
+  "cal.s5": 1.5023701448272773,
+  "cal.s6": 1.8973085879689067,
+  "cal.s7": 2.2675622760452234,
   "cal.s8": 2.6704252600380434,
-  "cal.s9": 3.222136714557069,
-  "cal.s10": 3.6655052758203377,
-  "cal.s11": 3.3056971087572498
+  "cal.s9": 3.222136714557068,
+  "cal.s10": 3.6655052758203372,
+  "cal.s11": 3.305697108757248
  },
  "points": {
-  "test.s0": 0.25113934010798245,
-  "test.s1": 0.0690378394252062,
-  "test.s2": -0.41045584291397474,
-  "test.s3": -0.30081839536380117,
-  "test.s4": 1.6782983968501148,
-  "test.s5": 2.9823309892828775,
-  "test.s6": 3.5218541623819966,
-  "test.s7": 3.611394636128214,
-  "test.s8": 3.8865154837312055,
-  "test.s9": 4.350175534297053,
+  "test.s0": 0.2511393401079838,
+  "test.s1": 0.06903783942520958,
+  "test.s2": -0.4104558429139744,
+  "test.s3": -0.30081839536380306,
+  "test.s4": 1.6782983968501153,
+  "test.s5": 2.982330989282877,
+  "test.s6": 3.521854162381997,
+  "test.s7": 3.6113946361282134,
+  "test.s8": 3.886515483731204,
+  "test.s9": 4.350175534297054,
   "test.s10": 4.675423203792981,
   "test.s11": 4.586939050596602
  }
