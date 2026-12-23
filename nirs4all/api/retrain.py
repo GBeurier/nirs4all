@@ -34,6 +34,7 @@ import numpy as np
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.bands import SourceBands, frozen_bands
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.pipeline.bundle.archived_classes import rename_steps
 from nirs4all.pipeline.bundle.loader import BundleLoader as HeldBundleLoader
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
@@ -166,7 +167,7 @@ def _bundle_training_spec(source: SourceSpec | BundleLoader, *, opened_source: N
             capability="dagml_full_retrain_training_spec",
         )
 
-    return resolved_path, steps, source_sha256, hashlib.sha256(payload_bytes).hexdigest()
+    return resolved_path, rename_steps(steps), source_sha256, hashlib.sha256(payload_bytes).hexdigest()
 
 
 

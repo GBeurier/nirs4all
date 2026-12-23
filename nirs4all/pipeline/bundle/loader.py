@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
 import contextlib
 
+from nirs4all.pipeline.bundle.archived_classes import rename_steps
 from nirs4all.pipeline.bundle.constants import BUNDLE_FORMAT_VERSION
 from nirs4all.pipeline.config.context import (
     ArtifactProvider,
@@ -585,7 +586,7 @@ class BundleLoader:
             )
         # The captured training declaration is distinct from the prediction label.
         if "train_pipeline.json" in names:
-            self.train_pipeline_config = container.read_json("train_pipeline.json")
+            self.train_pipeline_config = rename_steps(container.read_json("train_pipeline.json"))
         if "chain.json" in names:
             self._chain_data = container.read_json("chain.json")
         if "trace.json" in names:

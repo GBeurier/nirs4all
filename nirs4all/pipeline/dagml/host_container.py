@@ -550,16 +550,21 @@ def load_host_joblib(container: HostContainer, member: str, scratch: Path) -> An
         raise ValueError("the private joblib scratch must be an existing directory")
     import joblib
 
+    from nirs4all.pipeline.bundle.archived_classes import load_archived
+
+    saved_by = (container.bundle_manifest or {}).get("nirs4all_version") or "of an unknown version"
     private = scratch / f"{uuid.uuid4().hex}.joblib"
     container.extract(member, private)
     try:
-        return joblib.load(private)
+        try:
+            return joblib.load(private)
+        except (AttributeError, ImportError):
+            return load_archived(private, saved_by)
     except (AttributeError, ImportError) as error:
         if not (str(getattr(error, "name", None) or "").startswith("nirs4all") or "<module 'nirs4all" in str(error)):
             raise
         from nirs4all import __version__
 
-        saved_by = (container.bundle_manifest or {}).get("nirs4all_version") or "of an unknown version"
         raise ValueError(
             f"This model was saved by nirs4all {saved_by} and holds an operator that nirs4all {__version__} no longer has ({error}). "
             f"Predict with nirs4all {saved_by}, or run the pipeline again and keep the model with result.export('model.n4a')."

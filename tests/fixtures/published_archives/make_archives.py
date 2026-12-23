@@ -28,9 +28,13 @@ from sklearn.preprocessing import KBinsDiscretizer, StandardScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel, ResidualModel
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.bundle import BundleLoader
 from nirs4all.sklearn.classifier import NIRSPipelineClassifier
+
+try:
+    from nirs4all.operators.transforms import StandardNormalVariate
+except ImportError:  # 1.11 has no such class; the tests import this file for the names and the data only.
+    from n4m.roles import SNV as StandardNormalVariate
 
 ROWS, TRAIN, NEW, WIDTH = 36, 30, 7, 10
 

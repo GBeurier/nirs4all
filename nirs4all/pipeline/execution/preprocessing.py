@@ -71,8 +71,12 @@ class PreprocessingReplay:
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Read a chain saved by nirs4all 1.6, which had neither feature branches nor target transforms."""
+        from nirs4all.pipeline.bundle.archived_classes import rename_steps
+
         self.branches, self.target_transforms = [], []
         self.__dict__.update(state)
+        # A step can be the path of a class that left nirs4all. It selects a fitted object of ``artifacts``.
+        self.steps = [(index, rename_steps(step, fitted=True)) for index, step in self.steps]
 
     def __getstate__(self) -> dict[str, Any]:
         """Keep materialized routing inputs out of persisted models."""
