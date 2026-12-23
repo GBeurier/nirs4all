@@ -133,7 +133,7 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
 test('Savitzky-Golay archives written with the mirror default replay as fitted and retrain with the same edges', { skip: !qualified }, async () => {
   const methods = await import(pathToFileURL(methodsPath)), io = await import(pathToFileURL(ioPath));
   dag.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
-  assert.deepEqual(workflowRecipe.steps[1].params, { window_length: 5, polyorder: 2 });
+  assert.deepEqual(workflowRecipe.steps[1].params, { window_length: 5, polyorder: 2, mode: 'interp' });
   const X = Array.from({ length: 12 }, (_, row) => Array.from({ length: 7 }, (_, col) => Math.sin((row + 1) * (col + 1) * 0.13) + row * 0.11 + col * 0.2));
   const y = X.map((row, i) => 2 * row[0] - row[2] + i * 0.13), ids = X.map((_, i) => `s${i}`);
   const options = { dagMl: dag, methods, io }, heldout = record(X.slice(0, 2), null, ['fresh1', 'fresh2']);
@@ -145,4 +145,20 @@ test('Savitzky-Golay archives written with the mirror default replay as fitted a
   // The same rows give the same model, so the same edges. With interp edges the values differ by more than 0.1.
   const again = (await predict(await retrain(archived, record(X, y, ids), options), heldout, options)).outputs[0].predictions[0].values.flat();
   again.forEach((value, i) => assert.ok(Math.abs(value - values[i]) <= 1e-10, `${value} ${values[i]}`));
+
+  // A new workflow on these rows smooths with interp edges, as a direct Methods fit of the selected model.
+  const current = await run(record(X, y, ids), { ...options, components: [1, 2], seed: 17, folds: 3 });
+  const interp = (await predict(current, heldout, options)).outputs[0].predictions[0].values.flat();
+  const [{ value: n_components }] = current.outcome.parameter_patches;
+  const direct = methods.RolePipeline.fromSteps(['n4m:preprocessing.scatter.snv',
+    { class: 'n4m:preprocessing.derivatives.savitzky_golay', params: { window_length: 5, polyorder: 2, mode: 'interp' } },
+    { class: 'n4m:models.pls.pls_regression', params: { n_components } }]);
+  const matrix = (rows) => ({ data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length });
+  try {
+    direct.fit(matrix(X), Float64Array.from(y));
+    [...direct.predict(matrix(X.slice(0, 2))).data].forEach((expected, i) => {
+      assert.ok(Math.abs(interp[i] - expected) <= 1e-10, `${interp[i]} ${expected}`);
+      assert.ok(Math.abs(interp[i] - values[i]) > 0.1, `${interp[i]} ${values[i]}`);
+    });
+  } finally { direct.dispose(); }
 });

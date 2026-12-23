@@ -66,6 +66,14 @@
   dataset. Instrument-transfer steps then read their reference spectra from the
   dataset, so `n4a-produce` and `n4a-retrain` accept them. The source is read by
   the fit only: predict with the feature source alone.
+- The JavaScript `run` workflow now smooths with `interp` edges in
+  Savitzky–Golay, like Python, R and MATLAB/Octave. It used the Methods default,
+  `mirror`. Its scores, predictions and calibrated intervals change, and it can
+  select another number of components. In the shared calibration example, the
+  interval half-width at coverage 0.8 is 1.375 in place of 1.7455. Runs with
+  `preprocessing: 'raw'` and browser tuning do not change. An archive of an
+  earlier version still predicts and retrains with `mirror`. Call `run` to train
+  with `interp`. JavaScript 0.10.0 cannot load an archive that uses `interp`.
 - `predictCalibrated` in JavaScript also returns the fields of the native
   hosts: `point_prediction`, `dimensions`, `target_names` and `guarantee`.
 - `runBrowserPortablePipeline` also evaluates classification recipes and

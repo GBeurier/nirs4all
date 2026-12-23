@@ -53,10 +53,14 @@ function deepFreeze(value) {
 }
 const recipe = deepFreeze({ type: 'N4mRolePipeline', steps: [
   { class: 'n4m:preprocessing.scatter.snv', params: {} },
-  { class: 'n4m:preprocessing.derivatives.savitzky_golay', params: { window_length: 5, polyorder: 2 } },
+  { class: 'n4m:preprocessing.derivatives.savitzky_golay', params: { window_length: 5, polyorder: 2, mode: 'interp' } },
   { class: 'n4m:models.pls.pls_regression', params: {} },
 ] });
 const rawRecipe = deepFreeze({ type: 'N4mRolePipeline', steps: [recipe.steps[2]] });
+// Versions up to 0.10.0 wrote no mode, and Methods then smooths with `mirror`.
+// Their archives predict and retrain with this recipe.
+const undeclaredModeRecipe = deepFreeze({ type: 'N4mRolePipeline', steps: [recipe.steps[0],
+  { ...recipe.steps[1], params: { window_length: 5, polyorder: 2 } }, recipe.steps[2]] });
 function boundedProfile(pkg) {
   const nodes = pkg.template?.graph?.nodes;
   if (!Array.isArray(nodes) || nodes.length !== 1 || nodes[0].id !== 'model:pls'
@@ -80,11 +84,12 @@ function boundedProfile(pkg) {
     && Object.keys(node.params).every(key => ['n_components', 'pipeline'].includes(key))
     && (!Object.hasOwn(node.params, 'pipeline') || json(ordered(node.params?.pipeline)) === json(ordered(expectedCpuPipeline)))
     && pkg.effective_plan.node_plans['model:pls']?.controller_id === 'controller:methods.pls';
-  const isRole = [recipe, rawRecipe].some(candidate => json(ordered(node.operator)) === json(ordered(candidate)))
+  const isRole = [recipe, rawRecipe, undeclaredModeRecipe].some(candidate => json(ordered(node.operator)) === json(ordered(candidate)))
     && Object.keys(node.params).every(key => key === 'n_components')
     && pkg.effective_plan.node_plans['model:pls']?.controller_id === 'controller:methods.wasm.regression';
   if (!isCpu && !isRole) throw new TypeError('Archive preprocessing differs from supported raw or snv_savgol recipes');
-  return isCpu ? 'native_n4mm' : 'wasm_role_pipeline';
+  if (isCpu) return 'native_n4mm';
+  return json(ordered(node.operator)) === json(ordered(undeclaredModeRecipe)) ? 'wasm_role_pipeline_undeclared_mode' : 'wasm_role_pipeline';
 }
 function controller(deps, operators, targetNames, sourceId, dense) {
   const positions = new Map(dense.sample_ids.map((id, i) => [id, i]));
@@ -123,7 +128,7 @@ function envelope(dag, hash, sourceId, dense, raw) {
 export async function run(value, options = {}) {
   return ownerAsync(() => runWorkflow(value, options));
 }
-async function runWorkflow(value, options) {
+async function runWorkflow(value, options, smoothedRecipe = recipe) {
   const deps = await workflowDependencies(options), { dag, io } = deps, hash = hashes(deps.digest);
   const ds = io.dataset(value), record = ds.toJSON(), raw = record.dataset;
   const sourceId = options.sourceId ?? 'spectra', components = options.components ?? [1, 2];
@@ -131,7 +136,7 @@ async function runWorkflow(value, options) {
     || components.some(n => !Number.isInteger(n) || n < 1 || n > 2147483647)) throw new TypeError('2 to 32 distinct positive i32 component candidates required');
   const preprocessing = options.preprocessing ?? 'snv_savgol';
   if (!['raw', 'snv_savgol'].includes(preprocessing)) throw new TypeError('preprocessing must be raw or snv_savgol');
-  const selectedRecipe = preprocessing === 'raw' ? rawRecipe : recipe;
+  const selectedRecipe = preprocessing === 'raw' ? rawRecipe : smoothedRecipe;
   const dense = ds.toDenseRegression(sourceId);
   if (raw.partitions.values.some(p => p !== 'train') || raw.y.shape.length !== 1 || dense.y.some(y => !Number.isFinite(y))) throw new TypeError('Training requires one observed numeric target and train rows');
   if (new Set(record.origin_ids).size !== record.origin_ids.length || record.origin_ids.some((origin, i) => origin !== dense.sample_ids[i])
@@ -260,7 +265,9 @@ export async function retrain(model, value, options = {}) {
   if (!(model instanceof Workflow)) throw new TypeError('retrain requires a Workflow');
   const validated = await load(model.archive, options);
   if (nativeProfiles.get(validated) === 'native_n4mm') throw new TypeError('C-native N4MM retraining requires a native CPU host; browser retraining cannot preserve this profile');
-  return run(value, { ...validated.config, ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) });
+  const smoothedRecipe = nativeProfiles.get(validated) === 'wasm_role_pipeline_undeclared_mode' ? undeclaredModeRecipe : recipe;
+  const choices = { ...validated.config, ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) };
+  return ownerAsync(() => runWorkflow(value, choices, smoothedRecipe));
 }
 export function exportWorkflow(model) {
   return { schema: 'nirs4all.workflow.v1', archive: [...model.archive], outcome: structuredClone(model.outcome), config: structuredClone(model.config) };
@@ -292,4 +299,5 @@ export async function load(value, options = {}) {
 }
 
 export { sourceSchema as workflowSourceSchema, controller as workflowController,
-  envelope as workflowEnvelope, hashes as workflowHashes, recipe as workflowRecipe };
+  envelope as workflowEnvelope, hashes as workflowHashes, recipe as workflowRecipe,
+  undeclaredModeRecipe as workflowUndeclaredModeRecipe };

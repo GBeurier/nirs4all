@@ -1,6 +1,6 @@
 // Options and buffers are adapted here; native DAG owns search, CV, selection and replay.
 import { workflowDependencies, workflowHashes, workflowSourceSchema, workflowController,
-  workflowEnvelope, workflowRecipe } from './workflow.js';
+  workflowEnvelope, workflowUndeclaredModeRecipe as studyRecipe } from './workflow.js';
 import { ownerAsync } from './host-options.js';
 import { loadArchiveV2Native } from './archive-v2.js';
 
@@ -11,10 +11,12 @@ const space = { n_components: { kind: 'int', low: 1, high: 3 }, scale: { kind: '
 const policy = { split_unit: 'sample', forbid_origin_cross_fold: true,
   allow_observation_split_with_shared_target: false, require_group_ids: false, unsafe_flags: [] };
 
+// A study signs `studyRecipe`, as published studies and checkpoints do. The fits
+// use the native contract instead, which smooths with `interp`.
 async function publicController(deps, targetNames, sourceId, dense) {
   const native = await loadArchiveV2Native();
   if (typeof native.pls_role_pipeline_contract_json !== 'function') throw new Error('Native public PLS recipe bridge is unavailable');
-  const controller = workflowController(deps, { 'model:pls': workflowRecipe }, targetNames, sourceId, dense);
+  const controller = workflowController(deps, { 'model:pls': studyRecipe }, targetNames, sourceId, dense);
   const invoke = controller.callback;
   controller.callback = (id, text, seed) => {
     const task = JSON.parse(text);
@@ -47,7 +49,7 @@ function compile(deps, dense, raw, sourceId, seed, manifest, env, params, withFo
       include_augmented_validation: false, include_excluded: false, require_sample_ids: true }, metadata: {} };
   const dsl = { id: 'dsl:public-tuning', input: { name: 'x', representation: 'tabular_numeric' },
     campaign_id: 'campaign:public-tuning', root_seed: seed, leakage_policy: policy, data_bindings: [binding],
-    steps: [{ kind: 'model', id: 'model:pls', operator: workflowRecipe, params }] };
+    steps: [{ kind: 'model', id: 'model:pls', operator: studyRecipe, params }] };
   if (withFolds) dsl.split_invocation = { id: 'split:public-tuning', controller_id: null,
     leakage_policy: policy, params: {}, fold_set: JSON.parse(deps.dag.kfold_split_json(
       json({ n_splits: 2, shuffle: false, seed }), json(dense.sample_ids), 'folds:public-tuning')) };
@@ -179,7 +181,7 @@ async function loadStudy(record, options) {
   const committed = typeof record.snapshot?.committed_json === 'string' ? JSON.parse(record.snapshot.committed_json) : null;
   const pkg = JSON.parse(record.packageJson), graph = pkg.effective_plan.graph_plan.graph;
   const equal = (left, right) => workflowHashes(deps.digest)(left) === workflowHashes(deps.digest)(right);
-  if (graph.nodes.length !== 1 || graph.nodes[0].id !== 'model:pls' || !equal(graph.nodes[0].operator, workflowRecipe)
+  if (graph.nodes.length !== 1 || graph.nodes[0].id !== 'model:pls' || !equal(graph.nodes[0].operator, studyRecipe)
     || pkg.execution_root_seed !== c.seed || contracts.request.trial_budget !== c.trials
     || contracts.request.metric !== c.metric || contracts.request.direction !== direction(c.metric)
     || contracts.request.optimizer_descriptor.seed !== c.seed || contracts.request.optimizer_descriptor.sampler !== c.sampler
