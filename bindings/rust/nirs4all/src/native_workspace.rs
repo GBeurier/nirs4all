@@ -1533,7 +1533,7 @@ mod tests {
         for id in ["a", "b"] {
             insert(
                 &mut db,
-                &root,
+                root,
                 id,
                 "run",
                 json!({"run_id":id,"profile":experiment::PROFILE,
@@ -1541,7 +1541,7 @@ mod tests {
                 None,
             )?;
         }
-        let (tx, revision) = publication(&mut db, &root, Some(3))?;
+        let (tx, revision) = publication(&mut db, root, Some(3))?;
         insert_entry(
             &tx,
             revision,
@@ -1701,7 +1701,7 @@ mod tests {
         for id in ["a", "b"] {
             insert(
                 &mut db,
-                &root,
+                root,
                 id,
                 "run",
                 json!({"run_id":id,"profile":experiment::PROFILE,"sha256":id.repeat(64)}),
@@ -1760,7 +1760,7 @@ mod tests {
 
         remove_run(
             &mut db,
-            &root,
+            root,
             created["workspace_id"].as_str().unwrap(),
             "a",
             Some(4),
