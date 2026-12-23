@@ -299,7 +299,7 @@ groups = spectra.repetition_groups  # sample identifier -> row numbers
 | `aggregate_method` | Prediction of a sample |
 |--------|----------|
 | `"mean"` (default) | Average of the predictions of its spectra. For a classifier with probabilities, the class with the highest average probability |
-| `"median"` | Median of the predictions, less sensitive to one bad scan |
+| `"median"` | Median of the predictions, less sensitive to one bad scan. Class labels have no median: a warning is given and the most frequent label is used |
 | `"vote"` | Most frequent prediction. For classification |
 
 `aggregate_exclude_outliers=True` leaves out the predictions that lie far from

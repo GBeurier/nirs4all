@@ -362,6 +362,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aggregated per sample, then scored.
 - A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
   rows. SDK 1.10.0 ignored the setting, also with one target.
+- `aggregate_method: "median"` with class labels now reports the most frequent
+  label of each sample, and gives a warning. SDK 1.10.0 took the median of the
+  class numbers, so two scans with labels 0 and 1 gave 0.5, which is no class.
 - **Recheck recipes that place a model between a branch and
   `{"merge": "features"}`.** The model after the merge was fitted on each
   branch alone, and the fold rows of one branch were lost. It is now fitted

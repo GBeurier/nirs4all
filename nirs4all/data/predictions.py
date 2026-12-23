@@ -2125,7 +2125,8 @@ class Predictions:
             group_ids: Group identifiers (n_samples,).
             y_proba: Optional class probabilities (n_samples, n_classes).
             y_true: Optional true values, shaped like ``y_pred``.
-            method: ``"mean"``, ``"median"``, or ``"vote"``.
+            method: ``"mean"``, ``"median"``, or ``"vote"``. The median of declared class
+                labels is their vote, with a warning.
             exclude_outliers: If ``True``, exclude outliers per group.
             outlier_threshold: Confidence level for regression outlier detection.
             weights: Nonnegative row weights for weighted_mean.
@@ -2179,6 +2180,9 @@ class Predictions:
         if task_type is not None and task is None:
             raise ValueError(f"Unknown prediction task {task_type!r}")
         classification = None if task is None else task == "classification"
+        if method == "median" and classification and probabilities is None:
+            warnings.warn("Class labels have no median. The most frequent label of each group is reported.", UserWarning, stacklevel=2)
+            method = "vote"
         truth = None if y_true is None else np.asarray(y_true).ravel()
         # DAG reduces dense numeric columns. Keep original class labels, including
         # int64 values outside the exact range of binary64, on the host.

@@ -136,3 +136,20 @@ def test_repeated_folds_keep_the_probabilities_of_each_fold(tmp_path: Path) -> N
                 assert np.size(row["y_proba"]) == 0
                 assert row["val_score"] == pytest.approx(balanced_accuracy_score(CLASS[seen], votes[seen].argmax(axis=1)))
                 assert stored["val", f"{fold}_agg"]["val_score"] == pytest.approx(0.333333, abs=1e-6)
+
+
+def test_the_median_of_class_labels_is_their_vote(tmp_path: Path) -> None:
+    """The run keeps its scores. In 1.10.0 a tie between classes 0 and 1 became 0.5, which is no class."""
+    recipe = [GroupKFold(3), KNeighborsClassifier(3)]
+    with nirs4all.run(recipe, _dataset("mean"), workspace_path=tmp_path / "mean", refit=True, verbose=0, save_charts=False) as result:
+        expected = result.predictions.to_dicts()
+    with (
+        pytest.warns(UserWarning, match="Class labels have no median"),
+        nirs4all.run(recipe, _dataset("median"), workspace_path=tmp_path / "median", refit=True, verbose=0, save_charts=False) as result,
+    ):
+        rows = result.predictions.to_dicts()
+    assert any(row["fold_id"] == "final_agg" for row in rows)
+    for row, vote in zip(rows, expected, strict=True):
+        assert (row["fold_id"], row["partition"]) == (vote["fold_id"], vote["partition"])
+        np.testing.assert_array_equal(row["y_pred"], vote["y_pred"])
+        assert row["scores"] == vote["scores"]
