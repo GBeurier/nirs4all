@@ -304,7 +304,7 @@ print(expand_spec(spec))
 
 **Expanded result:** four mappings: `(0.1, true)`, `(0.1, false)`, `(1.0, true)`, `(1.0, false)`.
 
-Place this under a serialized estimator's `params`, or beside `model` in the step. Beside `model`, the fixed `params` of the model are kept, and a swept value replaces the fixed value of the same name. `_zip_` follows the same rule. The two lists each have length 2, so the product has 4 results. Nested generators such as `_range_` can supply parameter values.
+Place this under a serialized estimator's `params`, or beside `model`, `y_processing` or `class` in the step. In a step, the fixed `params` of the operator are kept, and a swept value replaces the fixed value of the same name. `_zip_` follows the same rule. The two lists each have length 2, so the product has 4 results. Nested generators such as `_range_` can supply parameter values.
 
 (generator-keyword-zip)=
 ### `_zip_`

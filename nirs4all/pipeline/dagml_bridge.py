@@ -45,6 +45,7 @@ _SOURCE_RECIPE_CONTROLLER_ID = "controller:nirs4all.source_recipe"
 # to detect a generator-shaped model sibling that this bridge does NOT lower natively, so it can fail
 # loud instead of silently demoting it to a plain param.
 _GENERATION_KEYWORDS = frozenset({"_or_", "_range_", "_log_range_", "_grid_", "_zip_", "_chain_", "_sample_", "_cartesian_"})
+_ONE_RECIPE_PER_VALUE = "Give one recipe for each value: nirs4all.run([recipe_1, recipe_2], dataset)."
 
 # Inert generator-annotation keys (`_tags_` / `_metadata_`) that do NOT change the variant set — they
 # annotate a generator node only (see config._generator). A flat-single operator `_or_` carrying just
@@ -356,7 +357,7 @@ def _lower_operator_generator(step: dict[str, Any]) -> dict[str, Any]:
     if keywords != {"_or_"}:
         raise NotImplementedError(
             f"dag-ml bridge lowers only a flat single `_or_` operator generator natively; "
-            f"{sorted(keywords)} stays on the Python expand path"
+            f"{sorted(keywords)} stays on the Python expand path. {_ONE_RECIPE_PER_VALUE}"
         )
     extra = set(step) - {"_or_"} - _INERT_GENERATOR_ANNOTATION_KEYS
     if extra:
@@ -1167,6 +1168,8 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
         if "y_processing" in step:
             from nirs4all.pipeline.dagml.target_capture import has_categorical_target_output
 
+            if sweep := sorted(_GENERATION_KEYWORDS & set(step)):
+                raise NotImplementedError(f"{sweep} beside 'y_processing' does not run here, for example in a branch before a merge. {_ONE_RECIPE_PER_VALUE}")
             op = step["y_processing"]
             if not isinstance(op, str) and not hasattr(op, "inverse_transform") and not has_categorical_target_output(op):
                 name = op.__name__ if isinstance(op, type) else type(op).__name__

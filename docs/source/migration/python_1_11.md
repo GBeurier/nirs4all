@@ -436,6 +436,12 @@ column says so when something else is needed.
 | The same step in a recipe with `feature_augmentation`, `concat_transform`, combined transforms (`_cartesian_`, or `_or_` with `pick` or `arrange`) or `finetune_params`, or on several sources | The filter judged the original spectra. | The result is the same. A warning says so. | Nothing. Place `exclude` before the transform, as a list, to have no warning. |
 | Several filters in one step, or a filter written in Python, after a transform | They judged the original spectra. | The result is the same. A warning says so. | Write one `exclude` step per `n4m` filter to judge the transformed spectra. |
 
+### Sweeps beside a step
+
+| Your recipe | In 1.10.0 | In 1.11 | What to do |
+| --- | --- | --- | --- |
+| `_grid_` or `_zip_` beside a step written as `{"class": ...}`, or beside `y_processing` with parameters such as `MinMaxScaler(clip=True)` | The sweep was ignored without a message. RMSE of an example: 40.284. | Each value is trained: 35.898. In a branch before a merge, the recipe is refused. | Train again. |
+
 ### Tuning with `run(tuning=...)`
 
 | Your recipe | In 1.10.0 | In 1.11 | What to do |

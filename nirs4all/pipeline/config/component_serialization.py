@@ -583,7 +583,7 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
 
             # A class with unresolved choices is a template. Constructing it
             # here would hide the generator inside a live estimator.
-            if has_nested_generator_keywords(blob.get("params")):
+            if has_nested_generator_keywords(blob.get("params")) or not _GENERATOR_KEYS.isdisjoint(blob):
                 return blob
             portable_name = blob[key]
             assert isinstance(portable_name, str)

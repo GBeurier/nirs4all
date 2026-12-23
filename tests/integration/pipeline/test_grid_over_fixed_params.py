@@ -2,8 +2,13 @@
 
 import numpy as np
 import pytest
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler
+from sklearn.svm import SVR
 
 import nirs4all
 
@@ -39,6 +44,40 @@ def test_scores_of_every_variant(sweep, data, tmp_path):
     actual = sorted((str(row["fold_id"]), row["val_score"]) for row in rows)
     assert [fold for fold, _ in actual] == [fold for fold, _ in sorted(expected)]
     np.testing.assert_allclose([score for _, score in actual], [score for _, score in sorted(expected)], rtol=1e-6)
+
+
+PCA_STEP = {"class": "sklearn.decomposition.PCA", "params": {"whiten": True}}
+RANGES = [(0, 2), (0, 5)]
+STEP_SWEEPS = {
+    "target_grid": ({"y_processing": MinMaxScaler(clip=True), "_grid_": {"feature_range": RANGES}}, [
+        TransformedTargetRegressor(SVR(), transformer=MinMaxScaler(feature_range, clip=True)) for feature_range in RANGES]),
+    "target_zip": ({"y_processing": MinMaxScaler(clip=True), "_zip_": {"feature_range": RANGES, "clip": [False, True]}}, [
+        TransformedTargetRegressor(SVR(), transformer=MinMaxScaler(feature_range, clip=clip)) for feature_range, clip in zip(RANGES, (False, True), strict=True)]),
+    "class_grid": ({**PCA_STEP, "_grid_": {"n_components": [1, 3]}}, [make_pipeline(PCA(n, whiten=True), SVR()) for n in (1, 3)]),
+    "class_zip": ({**PCA_STEP, "_zip_": {"n_components": [1, 3], "whiten": [True, False]}}, [
+        make_pipeline(PCA(n, whiten=whiten), SVR()) for n, whiten in ((1, True), (3, False))]),
+    "class_without_params": ({"class": "sklearn.decomposition.PCA", "_grid_": {"n_components": [1, 3]}}, [make_pipeline(PCA(n), SVR()) for n in (1, 3)]),
+}
+
+
+@pytest.mark.parametrize("sweep", STEP_SWEEPS)
+def test_sweep_beside_a_target_or_class_step(sweep, data, tmp_path):
+    X, y = data
+    step, references = STEP_SWEEPS[sweep]
+    result = nirs4all.run([FOLDS, step, {"model": SVR()}], (X, y), workspace_path=tmp_path, verbose=0, save_charts=False)
+    expected = [
+        np.sqrt(np.mean((reference.fit(X[train], y[train]).predict(X[val]) - y[val]) ** 2))
+        for reference in references for train, val in KFold(3).split(X)
+    ]
+    actual = [row["val_score"] for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) in "012"]
+    np.testing.assert_allclose(sorted(actual), sorted(expected), rtol=1e-5)
+
+
+@pytest.mark.parametrize("sweep", ["target_grid", "class_grid"])
+def test_step_sweep_in_a_branch_of_a_stack_is_refused(sweep, data, tmp_path):
+    branches = {"branch": [[STEP_SWEEPS[sweep][0], {"model": SVR()}], [{"model": Ridge()}]]}
+    with pytest.raises(ValueError, match="_grid_.*Give one recipe for each value"):
+        nirs4all.run([FOLDS, branches, {"merge": "predictions"}, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
 
 
 @pytest.mark.parametrize("keywords", [SWEEPS["zip"][0], {"_grid_": {"alpha": [0.1, 5.0]}}])

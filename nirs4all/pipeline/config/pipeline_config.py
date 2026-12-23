@@ -24,7 +24,9 @@ _SEPARATION_BRANCH_KEYS = frozenset({"by_tag", "by_metadata", "by_filter", "by_s
 
 
 def _sweep_over_fixed_params(node: Any, expand_native_grids: bool) -> Any:
-    """Move a ``_grid_`` or ``_zip_`` beside a model with fixed ``params`` into these ``params``.
+    """Move a ``_grid_`` or ``_zip_`` beside an operator with fixed ``params`` into these ``params``.
+
+    The operator is the value of ``model`` or ``y_processing``, or the step itself in its ``class`` form.
 
     The owner of the expansion returns the sibling form unchanged. A single-option ``_or_`` adds the
     swept values to the fixed ones, in the order of the same sweep without ``params``. A swept value
@@ -39,8 +41,9 @@ def _sweep_over_fixed_params(node: Any, expand_native_grids: bool) -> Any:
         return node
     # Each branch is a run of its own, with its own native grid.
     node = {key: _sweep_over_fixed_params(value, expand_native_grids and key != "branch") for key, value in node.items()}
-    model, keywords = node.get("model"), GENERATION_KEYWORDS & node.keys()
-    fixed = model.get("params") if isinstance(model, dict) else None
+    place = next((key for key in ("model", "y_processing") if key in node), None)
+    operator, keywords = node.get(place) if place or "class" not in node else node, GENERATION_KEYWORDS & node.keys()
+    fixed = operator.get("params") if isinstance(operator, dict) else None
     if (not fixed or not isinstance(fixed, dict) or GENERATION_KEYWORDS & fixed.keys() or "param" in node
             or len(keywords) != 1 or not keywords <= {"_grid_", "_zip_"} or (step_has_native_grid(node) and not expand_native_grids)):
         return node
@@ -48,8 +51,8 @@ def _sweep_over_fixed_params(node: Any, expand_native_grids: bool) -> Any:
     if not isinstance(swept, dict):
         return node
     sweep = {key: node.pop(key) for key in list(node) if key in PURE_GRID_KEYS | PURE_ZIP_KEYS}
-    node["model"] = {**model, "params": {**{key: value for key, value in fixed.items() if key not in swept}, "_or_": [sweep]}}
-    return node
+    params = {**{key: value for key, value in fixed.items() if key not in swept}, "_or_": [sweep]}
+    return {**node, place: {**operator, "params": params}} if place else {**node, "params": params}
 
 
 class PipelineConfigs:

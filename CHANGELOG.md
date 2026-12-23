@@ -575,6 +575,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"aggregate": "mean"` also ignored A. With `save_artifacts=True`, these runs
   ended with an error. In a stack where a branch holds several models and has
   more than ten steps, the columns now follow the recipe too.
+- **Train again a recipe with `_grid_` or `_zip_` beside a step written as
+  `{"class": ...}`, or beside `y_processing` with parameters.** SDK 1.10.0
+  ignored the sweep without a message and trained one model. For example,
+  `{"y_processing": MinMaxScaler(clip=True), "_grid_": {"feature_range": [(0, 2), (0, 5)]}}`
+  now trains one model for each range, and the RMSE of an example with an SVR
+  changes from 40.284 to 35.898. `_range_` beside a `{"class": ...}` step had
+  the same defect. In a branch before a merge, such a sweep is refused.
 - **Recheck stacks of classifiers that keep the best models of a branch without
   a `metric`.** This concerns `{"branch": 0, "select": "best"}` and
   `{"top_k": 2}` in `{"merge": {"predictions": [...]}}`. SDK 1.10.0 ranked the
