@@ -6,8 +6,11 @@
    "nirs4all-methods": "1.10.1"
   },
   "origin": "nirs4all/tests/integration/parity/cases_augmentation.py::sample_augmentation_gaussian",
-  "cross_checks": {},
-  "shares_component": "the seeded n4m augmenter generates the noisy rows"
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_predictions": 3.4416913763379853e-15
+  },
+  "shares_component": "the order in which the augmenter receives the training rows (Kennard-Stone selection order, not dataset order) is taken from the splitter and is not documented by the owner. Another order gives other values"
  },
  "split": {
   "train": [

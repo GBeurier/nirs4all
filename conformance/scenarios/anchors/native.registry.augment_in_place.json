@@ -6,8 +6,12 @@
    "nirs4all-methods": "1.10.1"
   },
   "origin": "nirs4all/tests/integration/parity/cases_augmentation.py::sample_augmentation_after_savgol",
-  "cross_checks": {},
-  "shares_component": "the seeded n4m augmenter generates the noisy rows. The order in which it receives them (dataset row order) is not documented by the owner: it was read from a run of Core 0.11, so this anchor pins it"
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 1.3322676295501878e-15,
+   "max_abs_replay": 1.2212453270876722e-15
+  },
+  "shares_component": "the order in which the augmenter receives the rows (dataset row order) is not documented by the owner: it was read from a run, and the published Core 0.10.0 gives the same, so this anchor pins it"
  },
  "selection": {
   "ranked_scores": [

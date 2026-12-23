@@ -6,8 +6,12 @@
    "nirs4all-methods": "1.10.1"
   },
   "origin": "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified",
-  "cross_checks": {},
-  "shares_component": "n4m SparsePLSDA gives the labels"
+  "cross_checks": {
+   "reference": "sparse PLS of Chun and Keles (2010) in NumPy",
+   "max_abs_predictions": 0.0,
+   "max_abs_class_scores": 4.718447854656915e-16
+  },
+  "shares_component": "28 of 28 variables stay active, so the anchor does not prove the sparse selection"
  },
  "split": {
   "train": [

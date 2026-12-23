@@ -5,9 +5,10 @@ twice: by composing Methods (n4m) roles on the declared rows, and by an
 independent reference (NumPy, SciPy, sklearn) where one exists. The anchor
 stores the composition and `provenance.cross_checks` records the largest
 difference from the reference; the tool stops when it exceeds the stated
-bound. Families whose anchor shares the component under test (seeded
-augmenters, PLS-logistic, SparsePLSDA, SPXY group folds) say so in
-`provenance.shares_component`: they check the wiring, not the algorithm.
+bound. Families whose anchor shares the component under test (PLS-logistic,
+SPXY group folds) say so in `provenance.shares_component`: they check the
+wiring, not the algorithm. The seeded augmenters and SparsePLSDA name there
+what their reference leaves open.
 Default folds, masked regression and PLS-LDA anchors come from the sklearn reference alone.
 
     python derive_registry_scenarios.py [<scenarios-dir>]
@@ -104,6 +105,17 @@ def predict(name, params, x, y, rows, reference):
     return cls(**p).fit(x, y).predict(rows)
 
 
+def augment(name, params, x, reference):
+    """Noisy copy of the rows. Methods documents its draws as those of NumPy's `default_rng`."""
+    if reference:
+        rng = np.random.default_rng(params["seed"])
+        if name == "gain_noise":  # one gain per row
+            return x * (1 + params["sigma_gain"] * rng.normal(size=(len(x), 1)))
+        return x + params["sigma"] * x.std(1, keepdims=True) * rng.normal(size=x.shape)
+    cls = roles.MultiplicativeNoise if name == "gain_noise" else roles.GaussianNoise
+    return np.asarray(cls(**params).augment(x), dtype=float)
+
+
 def outlier_mask(name, params, x, y, reference):
     """True for the rows a filter keeps."""
     if name == "y_outlier":
@@ -127,8 +139,7 @@ def fit_predict(steps, model, x, y, rows, fit, reference):
             removed.append(kept[~keep].tolist())
             fx, fy, kept = fx[keep], fy[keep], kept[keep]
         elif name in ("append_noise", "noise", "gain_noise"):
-            cls = roles.MultiplicativeNoise if name == "gain_noise" else roles.GaussianNoise
-            noisy = np.asarray(cls(**params).augment(fx), dtype=float)
+            noisy = augment(name, params, fx, reference)
             fx, fy = (np.vstack([fx, noisy]), np.concatenate([fy, fy])) if name == "append_noise" else (noisy, fy)
         else:
             fx, qx = transform(name, params, fx, fx, reference), transform(name, params, fx, qx, reference)
@@ -298,10 +309,10 @@ def native(out: Path) -> None:
     drop_y = ("y_outlier", {"method": "zscore", "threshold": 1.5})
     anchor("native.registry.exclude_y", [drop_y, ("snv", {})], pls, [{}], reg("tags_exclude", "exclude_single_y_zscore"))
     smooth = ("savgol", {"window_length": 5, "polyorder": 2, "mode": "interp"})
-    seeded = "the seeded n4m augmenter generates the noisy rows. The order in which it receives them (dataset row order) is not documented by the owner: it was read from a run, and the published Core 0.10.0 gives the same, so this anchor pins it"
-    anchor("native.registry.augment_append", [("snv", {}), ("append_noise", {"sigma": 0.05, "seed": 42})], pls, [{}], reg("augmentation", "sample_augmentation_gaussian"), reference=False, shares=seeded)
-    anchor("native.registry.augment_in_place", [smooth, ("noise", {"sigma": 0.02, "seed": 42})], ridge, [{}], reg("augmentation", "sample_augmentation_after_savgol"), reference=False, shares=seeded)
-    anchor("native.registry.augment_chained_in_place", [("snv", {}), ("gain_noise", {"sigma_gain": 0.05, "seed": 1}), ("noise", {"sigma": 0.02, "seed": 2})], pls, [{}], reg("augmentation", "sample_augmentation_chained"), reference=False, shares=seeded)
+    seeded = "the order in which the augmenter receives the rows (dataset row order) is not documented by the owner: it was read from a run, and the published Core 0.10.0 gives the same, so this anchor pins it"
+    anchor("native.registry.augment_append", [("snv", {}), ("append_noise", {"sigma": 0.05, "seed": 42})], pls, [{}], reg("augmentation", "sample_augmentation_gaussian"), shares=seeded)
+    anchor("native.registry.augment_in_place", [smooth, ("noise", {"sigma": 0.02, "seed": 42})], ridge, [{}], reg("augmentation", "sample_augmentation_after_savgol"), shares=seeded)
+    anchor("native.registry.augment_chained_in_place", [("snv", {}), ("gain_noise", {"sigma_gain": 0.05, "seed": 1}), ("noise", {"sigma": 0.02, "seed": 2})], pls, [{}], reg("augmentation", "sample_augmentation_chained"), shares=seeded)
 
     # Two responses, from different bands, so a swapped column is visible.
     two = np.column_stack([y, 10.0 * x[:, 4] - 3.0 * x[:, 21]])
@@ -534,7 +545,7 @@ def portable(out: Path, core: Path) -> None:
                     keep = outlier_mask(*step, fx, fy, mode)
                     fx, fy = fx[keep], fy[keep]
                 else:
-                    fx = np.asarray(roles.GaussianNoise(**step[1]).augment(fx), dtype=float)
+                    fx = augment(*step, fx, mode)
             blocks = []
             for chain in chains:
                 a, b = fx, qx
@@ -572,7 +583,7 @@ def portable(out: Path, core: Path) -> None:
     spxy = next(iter(roles.SPXY(test_size=0.3).split(snv_x, y)))
     anchor("portable.registry.snv_spxy_pls10", [[snv]], 10, spxy, reg("baseline", "baseline_spxy_plsr"))
     anchor("portable.registry.exclude_y", [[snv]], 4, ks, reg("tags_exclude", "exclude_single_y_zscore"), before=[("y_outlier", {"method": "zscore", "threshold": 1.5})])
-    anchor("portable.registry.train_augmentation", [[snv]], 4, ks, reg("augmentation", "sample_augmentation_gaussian"), before=[("noise", {"sigma": 0.01, "seed": 3})], reference=False, shares="the seeded n4m augmenter generates the noisy rows")
+    anchor("portable.registry.train_augmentation", [[snv]], 4, ks, reg("augmentation", "sample_augmentation_gaussian"), before=[("noise", {"sigma": 0.01, "seed": 3})], shares="the order in which the augmenter receives the training rows (Kennard-Stone selection order, not dataset order) is taken from the splitter and is not documented by the owner. Another order gives other values")
     # Frozen Python oracle of the Core fixtures (40 shared spectra).
     oracle = {c["name"]: c for c in json.loads((core / "tests/parity/expected/portable_python_oracle.json").read_text())["cases"]}
     smooth = ("savgol", {"window_length": 11, "polyorder": 2, "deriv": 0, "mode": "interp"})
@@ -588,12 +599,64 @@ def portable(out: Path, core: Path) -> None:
     write(data / "portable_dense_40x28.classes.json", {**dense, "y": codes.tolist()})
     model = roles.SparsePLSDA(n_components=2, sparsity_lambda=0.05).fit(snv_x[train], codes[train])
     labels = [float(v) for v in np.asarray(model.predict(snv_x[valid]))]
+    plain = transform("snv", {}, x, x, True)
+    scores, active = sparse_pls_da(plain[train], codes[train], plain[valid], 2, 0.05)
+    checks = {"reference": "sparse PLS of Chun and Keles (2010) in NumPy", "max_abs_predictions": max_abs(labels, scores.argmax(1)), "max_abs_class_scores": max_abs(model.decision_function(snv_x[valid]), scores)}
+    assert checks["max_abs_predictions"] == 0 and checks["max_abs_class_scores"] < BOUND, checks
+    limits = f"{active} of {x.shape[1]} variables stay active, so the anchor does not prove the sparse selection"
     write(anchors / "portable.registry.sparse_pls_da.json", {
-        "provenance": provenance("owner-composition", reg("baseline", "baseline_classification_rf_stratified"), "n4m SparsePLSDA gives the labels"),
+        "provenance": provenance("owner-composition", reg("baseline", "baseline_classification_rf_stratified"), limits, **checks),
         "split": {"train": train, "validation": valid},
         "variants": [{"n_components": 2, "accuracy": float(np.mean(np.array(labels) == codes[valid])), "predictions": labels}],
         "selected_index": 0,
     }, 1)
+
+
+def simpls(x, y, n_components):
+    """de Jong (1993): X rotations and coefficients for centred x and y."""
+    cross, rotations, y_loadings, basis = x.T @ y, [], [], []
+    for _ in range(n_components):
+        weight = np.linalg.svd(cross, full_matrices=False)[0][:, 0]
+        weight = weight / np.linalg.norm(x @ weight)
+        score = x @ weight
+        loading = x.T @ score
+        for v in basis:
+            loading = loading - v * (v @ loading)
+        basis.append(loading / np.linalg.norm(loading))
+        cross = cross - np.outer(basis[-1], basis[-1] @ cross)
+        rotations.append(weight)
+        y_loadings.append(y.T @ score)
+    rotations = np.column_stack(rotations)
+    return rotations, rotations @ np.array(y_loadings)
+
+
+def sparse_pls_da(x, labels, rows, n_components, eta):
+    """Class indicators fitted by the sparse PLS of Chun and Keles (2010).
+
+    The settings of R `spls::splsda`: kappa 0.5, SIMPLS selection and fit, eps 1e-4,
+    100 steps. Returns the class scores and the number of active variables."""
+    mean, scale = x.mean(0), x.std(0, ddof=1)
+    x, y = (x - mean) / scale, np.eye(labels.max() + 1)[labels]
+    offset = y.mean(0)
+    y, deflated, beta = y - offset, x, np.zeros((x.shape[1], y.shape[1]))
+    for k in range(1, n_components + 1):
+        cross = deflated.T @ y
+        cross = cross / np.median(np.abs(cross))
+        direction = np.full(len(cross), 10.0)
+        for _ in range(100):
+            a = cross @ (cross.T @ direction)
+            step = cross @ (cross.T @ (a / np.linalg.norm(a)))
+            step = np.sign(step) * np.maximum(np.abs(step) - eta * np.abs(step).max(), 0)
+            change, direction = np.abs(step - direction).max(), step
+            if change < 1e-4:
+                break
+        active = np.flatnonzero((direction != 0) | beta.any(1))
+        rotations, coefficients = simpls(x[:, active], y, min(k, len(active)))
+        beta[:] = 0
+        beta[active] = coefficients
+        deflated = x.copy()
+        deflated[:, active] -= x[:, active] @ rotations @ np.linalg.pinv(rotations)
+    return offset + (rows - mean) / scale @ beta, len(active)
 
 
 def max_abs_with(case) -> dict:
