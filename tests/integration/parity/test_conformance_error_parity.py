@@ -44,10 +44,11 @@ def test_invalid_pipeline_preserves_native_runtime_failure(monkeypatch, tmp_path
     from dag_ml import DagMlRuntimeError
     from nirs4all_core import native_workspace
 
+    from nirs4all.workspace.store import WorkspaceStore
+
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     project = tmp_path / "invalid-fit"
     native_workspace(project, "create", project_id="bad-hyperparameters")
-    before = native_workspace(project, "list", read_only=True)
     with pytest.raises(DagMlRuntimeError, match=r"n_components.*99999") as error:
         nirs4all.run(
             pipeline=_invalid_hyperparam_pipeline(),
@@ -61,7 +62,10 @@ def test_invalid_pipeline_preserves_native_runtime_failure(monkeypatch, tmp_path
     assert mapped.cause == "runtime_error"
     assert mapped.verb == "run"
     assert "n_components" in mapped.message
-    assert native_workspace(project, "list", read_only=True) == before
+    assert native_workspace(project, "list", read_only=True)["result"]["runs"] == []
+    with WorkspaceStore.open_readonly(project) as store:
+        (failed,) = store.list_runs().to_dicts()
+    assert failed["status"] == "failed" and "99999" in failed["error"]
 
 
 def test_dagml_refusals_map_to_stable_rt_error_causes() -> None:
