@@ -21,7 +21,7 @@ recipe <- list(pipeline = list(
   list(branch = list(
     derivative = list(list(class = "n4m.SNV"),
       list(class = "n4m.SavitzkyGolay",
-           params = list(window_length = 5L, polyorder = 2L))),
+           params = list(window_length = 5L, polyorder = 2L, mode = "interp"))),
     scatter = list(list(class = "n4m.MSC"),
       list(class = "n4m.Detrend", params = list(polyorder = 1L))))),
   list(merge = "features"),

@@ -648,16 +648,18 @@ nirs4all_portable_parse_source <- function(source) {
         params <- nirs4all_portable_allowed_params(params,
           c("window_length", "window", "polyorder", "deriv", "delta", "mode", "cval"),
           "Savitzky-Golay")
+        # The class paths of the Python SDK keep its defaults; an owner ID has those of Methods.
+        sdk <- startsWith(class_name, "nirs4all.operators.")
         window <- nirs4all_portable_number(nirs4all_portable_or(params$window_length,
-          params$window), 11L, "window_length", integer = TRUE, minimum = 3L)
-        order <- nirs4all_portable_number(params$polyorder, 3L,
+          params$window), if (sdk) 11L else 5L, "window_length", integer = TRUE, minimum = 3L)
+        order <- nirs4all_portable_number(params$polyorder, if (sdk) 3L else 2L,
           "polyorder", integer = TRUE, minimum = 0L)
         deriv <- nirs4all_portable_number(params$deriv, 0L,
           "deriv", integer = TRUE, minimum = 0L)
         delta <- nirs4all_portable_number(params$delta, 1, "delta", minimum = 0)
         if (delta != 1)
           stop("portable Savitzky-Golay execution supports delta=1 only", call. = FALSE)
-        mode <- nirs4all_portable_or(params$mode, "interp")
+        mode <- nirs4all_portable_or(params$mode, if (sdk) "interp" else "mirror")
         if (is.numeric(mode) && length(mode) == 1L && is.finite(mode) &&
             mode == floor(mode) && mode >= 0L && mode <= 4L)
           mode <- c("mirror", "constant", "nearest", "wrap", "interp")[[mode + 1L]]

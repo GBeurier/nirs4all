@@ -9,6 +9,11 @@
   `s0, s1, s10, s11, s2, ...`. In one test dataset of 24 rows, shuffling the
   names moved the default-fold RMSE from 0.593 to 0.703; it now stays at 0.593.
   Sorted IDs keep every result, and saved models predict as before.
+- **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
+  (`n4m.SavitzkyGolay`, `preprocessing.savgol`) and omits a value now gets the
+  default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,
+  which the class paths of the Python SDK keep. Write the values in the recipe to
+  keep the old numbers. Saved models and `nirs4all_savgol()` do not change.
 - `nirs4all_run_pipeline()` accepts `folds`, a list of folds by sample ID. A row
   may be validated several times or never, as in a repeated K-fold or a shuffle
   split.

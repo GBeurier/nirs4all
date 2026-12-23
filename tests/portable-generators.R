@@ -44,7 +44,7 @@ for (source in list(recipe,
               identical(pipeline$learner$spec$n_components, components))
     expected_steps <- lapply(seq_along(expected_kinds[[sequence]]), function(stage) {
       if (expected_kinds[[sequence]][[stage]] == "snv") nirs4all_snv()
-      else nirs4all_savgol(if (stage == 1L) 5L else 7L, polyorder = 2L)
+      else nirs4all_savgol(if (stage == 1L) 5L else 7L, polyorder = 2L, mode = "mirror")
     })
     stopifnot(identical(unname(pipeline$steps), expected_steps))
     manual <- nirs4all_pipeline(expected_steps, nirs4all_pls(components))

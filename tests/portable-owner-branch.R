@@ -36,7 +36,7 @@ recipe <- list(pipeline = list(
   list(merge = "features"),
   list(model = list(class = "n4m.PLS", params = list(n_components = 2L)))))
 manual <- nirs4all_pipeline(list(nirs4all_concat(list(
-  derivative = list(nirs4all_snv(), nirs4all_savgol(5L)),
+  derivative = list(nirs4all_snv(), nirs4all_savgol(5L, mode = "mirror")),
   scatter = list(nirs4all_msc(), nirs4all_detrend(1L))))), nirs4all_pls(2L))
 
 # Promised owner evidence of this known one-join profile (branch-next PUBLIC_API):
