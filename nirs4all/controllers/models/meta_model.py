@@ -13,8 +13,7 @@ predictions from each fold to construct the training set.
 Phase 2 Enhancement: Delegates OOF reconstruction to TrainingSetReconstructor
 for cleaner separation of concerns and more robust coverage handling.
 
-Phase 3 Enhancement: Implements prediction mode with dependency resolution
-and meta-model artifact persistence with source model references.
+Phase 3 Enhancement: Persists the meta-model artifact with source model references.
 """
 
 import warnings
@@ -42,7 +41,6 @@ from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 from .sklearn_model import SklearnModelController
 from .stacking import (
     BranchFeatureAlignmentError,
-    BranchMismatchError,
     BranchPredictionInfo,
     BranchType,
     BranchValidationResult,
@@ -56,8 +54,6 @@ from .stacking import (
     CrossBranchValidator,
     CrossPartitionStackingError,
     DisjointSampleSetsError,
-    FeatureOrderMismatchError,
-    # Phase 7 - Cross-Branch Stacking Exceptions
     IncompatibleBranchSamplesError,
     # Phase 4 - Branching Exceptions
     IncompatibleBranchTypeError,
@@ -66,13 +62,10 @@ from .stacking import (
     MaxStackingLevelExceededError,
     MetaModelArtifact,
     # Exceptions
-    MetaModelPredictionError,
     MetaModelSerializer,
     MultiLevelValidator,
     NestedBranchStackingError,
-    NoSourcePredictionsError,
     ReconstructionResult,
-    SourceModelReference,
     TrainingSetReconstructor,
     detect_branch_type,
 )
@@ -166,7 +159,6 @@ if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRecord
 
 @register_controller
 class MetaModelController(SklearnModelController):
@@ -219,27 +211,6 @@ class MetaModelController(SklearnModelController):
                 return True
 
         return False
-
-    def _get_meta_operator(self, step: Any, operator: Any) -> MetaModel:
-        """Extract MetaModel operator from step configuration.
-
-        Args:
-            step: Pipeline step configuration.
-            operator: Instantiated operator object.
-
-        Returns:
-            MetaModel operator instance.
-
-        Raises:
-            ValueError: If MetaModel cannot be extracted.
-        """
-        if isinstance(operator, MetaModel):
-            return operator
-        if isinstance(step, dict):
-            model = step.get('model')
-            if isinstance(model, MetaModel):
-                return model
-        raise ValueError("Could not extract MetaModel from step configuration")
 
     def _get_model_instance(
         self,
@@ -1430,269 +1401,6 @@ class MetaModelController(SklearnModelController):
         return {'model_instance': step}
 
     # =========================================================================
-    # Phase 3: Prediction Mode Implementation
-    # =========================================================================
-
-    def _resolve_predict_meta_operator(self, context, model_config) -> MetaModel:
-        """Resolve the MetaModel operator for prediction mode.
-
-        Tries the execution context first, falling back to the model_config's
-        ``model_instance``. Preserves the original ``raise ... from None`` so the
-        fallback failure is reported without chaining the context lookup error.
-
-        Args:
-            context: Execution context.
-            model_config: Model configuration dictionary.
-
-        Returns:
-            The resolved MetaModel operator.
-
-        Raises:
-            MetaModelPredictionError: If no MetaModel operator can be found.
-        """
-        try:
-            meta_operator = self._get_meta_operator_from_context(context)
-        except ValueError:
-            # Fallback to extracting from model_config
-            meta_operator = model_config.get('model_instance')
-            if not isinstance(meta_operator, MetaModel):
-                raise MetaModelPredictionError(
-                    "Cannot find MetaModel operator for prediction"
-                ) from None
-        return meta_operator
-
-    def _prepare_predict_meta_features(
-        self, dataset, context, runtime_context, prediction_store,
-        meta_operator, loaded_binaries, verbose
-    ):
-        """Build prediction-mode meta-features and stash them on the context.
-
-        Loads the meta-model artifact config, validates the branch context when an
-        artifact is present, builds the meta-features from current session
-        predictions, optionally logs the resulting shape, and stores the features
-        on ``context.custom['_X_test_meta']``.
-
-        Args:
-            dataset: SpectroDataset instance.
-            context: Execution context (mutated: ``custom['_X_test_meta']``).
-            runtime_context: Runtime context.
-            prediction_store: Predictions storage.
-            meta_operator: Resolved MetaModel operator.
-            loaded_binaries: Pre-loaded model binaries.
-            verbose: Verbosity level controlling the success log.
-
-        Returns:
-            The constructed meta-feature test matrix ``X_test_meta``.
-        """
-        # Try to load meta-model configuration from artifacts
-        meta_artifact = self._load_meta_artifact_config(
-            runtime_context, context, loaded_binaries
-        )
-
-        if meta_artifact is not None:
-            # Validate branch context
-            self._validate_prediction_branch_context(meta_artifact, context)
-
-        # Build meta-features from current session predictions
-        X_test_meta = self._build_predict_features(
-            dataset, context, meta_operator, meta_artifact, prediction_store
-        )
-
-        if verbose > 0:
-            logger.success(f"Built meta-features: shape={X_test_meta.shape}")
-
-        # Update X_test with meta-features (training data is empty in prediction mode)
-        # Store original for reference
-        context.custom['_X_test_meta'] = X_test_meta
-
-        return X_test_meta
-
-    def _load_meta_artifact_config(
-        self,
-        runtime_context: 'RuntimeContext',
-        context: 'ExecutionContext',
-        loaded_binaries: list[tuple[str, Any]] | None
-    ) -> MetaModelArtifact | None:
-        """Load meta-model artifact configuration.
-
-        Attempts to load the MetaModelArtifact from:
-        1. Artifact registry (if available)
-        2. Target model metadata (from runtime_context)
-
-        Args:
-            runtime_context: Runtime context with artifact registry.
-            context: Execution context.
-            loaded_binaries: Loaded binaries (may contain config).
-
-        Returns:
-            MetaModelArtifact or None if not found.
-        """
-        # Try to get from artifact registry
-        if hasattr(runtime_context, 'artifact_registry') and runtime_context.artifact_registry:
-            registry = runtime_context.artifact_registry
-            step_index = context.state.step_number
-            branch_path = getattr(context.selector, 'branch_path', [])
-
-            # Look for meta-model artifact at this step
-            pipeline_id = getattr(runtime_context, "pipeline_uid", None) or runtime_context.pipeline_name
-            if pipeline_id:
-                artifacts = registry.get_artifacts_for_step(
-                    pipeline_id=pipeline_id,
-                    step_index=step_index,
-                    branch_path=branch_path or None
-                )
-                for record in artifacts:
-                    if record.artifact_type == ArtifactType.META_MODEL and record.meta_config:
-                        # Convert MetaModelConfig to MetaModelArtifact
-                        return self._record_to_artifact(record)
-
-        # Try to get from target_model metadata
-        if hasattr(runtime_context, 'target_model') and runtime_context.target_model:
-            meta_config_data = runtime_context.target_model.get('meta_config')
-            if meta_config_data:
-                return MetaModelArtifact.from_dict(meta_config_data)
-
-        return None
-
-    def _record_to_artifact(self, record: 'ArtifactRecord') -> MetaModelArtifact:
-        """Convert ArtifactRecord to MetaModelArtifact.
-
-        Args:
-            record: ArtifactRecord with meta_config.
-
-        Returns:
-            MetaModelArtifact instance.
-        """
-        meta_config = record.meta_config
-
-        # Build source model references from meta_config
-        source_refs = []
-        if meta_config and meta_config.source_models:
-            for idx, source_info in enumerate(meta_config.source_models):
-                ref = SourceModelReference(
-                    model_name=source_info.get('model_name', ''),
-                    model_classname='',
-                    step_idx=0,
-                    artifact_id=source_info.get('artifact_id', ''),
-                    feature_index=source_info.get('feature_index', idx),
-                )
-                source_refs.append(ref)
-
-        feature_columns = meta_config.feature_columns if meta_config else []
-
-        return MetaModelArtifact(
-            meta_model_type="MetaModel",
-            meta_model_name=record.class_name,
-            meta_learner_class=record.class_name,
-            source_models=source_refs,
-            feature_columns=feature_columns,
-            stacking_config={},
-            artifact_id=record.artifact_id,
-        )
-
-    def _validate_prediction_branch_context(
-        self,
-        meta_artifact: MetaModelArtifact,
-        context: 'ExecutionContext'
-    ) -> None:
-        """Validate that prediction branch matches training branch.
-
-        Args:
-            meta_artifact: Meta-model artifact with training branch info.
-            context: Current execution context.
-
-        Raises:
-            BranchMismatchError: If branch contexts are incompatible.
-        """
-        if meta_artifact.branch_context is None:
-            return  # No branch context to validate
-
-        training_branch = meta_artifact.branch_context
-        prediction_branch = {
-            'branch_id': getattr(context.selector, 'branch_id', None),
-            'branch_name': getattr(context.selector, 'branch_name', None),
-            'branch_path': getattr(context.selector, 'branch_path', None),
-        }
-
-        # Check branch_id match (None matches None)
-        train_id = training_branch.get('branch_id')
-        pred_id = prediction_branch.get('branch_id')
-
-        if train_id != pred_id:
-            # Allow if prediction is in a sub-branch of training
-            train_path = training_branch.get('branch_path') or []
-            pred_path = prediction_branch.get('branch_path') or []
-
-            path_len_ok = len(train_path) <= len(pred_path)
-            path_prefix_ok = pred_path[:len(train_path)] == train_path
-            is_valid_sub_branch = path_len_ok and path_prefix_ok
-
-            if not is_valid_sub_branch:
-                raise BranchMismatchError(
-                    training_branch=training_branch,
-                    prediction_branch=prediction_branch,
-                    meta_model_id=meta_artifact.artifact_id
-                )
-
-    def _build_predict_features(
-        self,
-        dataset: 'SpectroDataset',
-        context: 'ExecutionContext',
-        meta_operator: MetaModel,
-        meta_artifact: MetaModelArtifact | None,
-        prediction_store: 'Predictions'
-    ) -> np.ndarray:
-        """Build meta-features from source model predictions for prediction mode.
-
-        Collects predictions from source models (stored in prediction_store
-        during the current prediction session) and constructs feature matrix.
-
-        Args:
-            dataset: SpectroDataset.
-            context: Execution context.
-            meta_operator: MetaModel operator.
-            meta_artifact: Optional loaded artifact for feature ordering.
-            prediction_store: Predictions storage.
-
-        Returns:
-            Meta-feature matrix for test data.
-
-        Raises:
-            NoSourcePredictionsError: If no source predictions found.
-            FeatureOrderMismatchError: If feature order doesn't match training.
-        """
-        # Get source models
-        source_models = self._get_source_models(meta_operator, context, prediction_store)
-
-        if not source_models:
-            expected = meta_artifact.feature_columns if meta_artifact else []
-            raise NoSourcePredictionsError(
-                expected_sources=expected,
-                meta_model_id=meta_artifact.artifact_id if meta_artifact else "unknown"
-            )
-
-        # Get unique source names in order with branch disambiguation
-        unique_source_names, _ = build_unique_source_names(source_models)
-
-        # If we have artifact config, validate order matches
-        if meta_artifact and meta_artifact.feature_columns:
-            expected_sources = [
-                col.replace('_pred', '') for col in meta_artifact.feature_columns
-            ]
-            # Reorder to match training order
-            if set(unique_source_names) == set(expected_sources):
-                unique_source_names = expected_sources
-            elif len(unique_source_names) != len(expected_sources):
-                raise FeatureOrderMismatchError(
-                    expected_columns=meta_artifact.feature_columns,
-                    actual_columns=[f"{n}_pred" for n in unique_source_names],
-                    meta_model_id=meta_artifact.artifact_id
-                )
-
-        # Build test features
-        return self._build_test_features_from_predictions(dataset, context)
-
-    # =========================================================================
     # Phase 3: Meta-Model Artifact Persistence
     # =========================================================================
 
@@ -1967,60 +1675,3 @@ class MetaModelController(SklearnModelController):
         )
 
         return artifact_meta
-
-    def _get_source_artifact_ids(
-        self,
-        source_models: list[ModelCandidate],
-        context: 'ExecutionContext',
-        runtime_context: 'RuntimeContext'
-    ) -> list[str]:
-        """Get artifact IDs for source models.
-
-        Attempts to find the artifact IDs for each source model in the
-        artifact registry.
-
-        Args:
-            source_models: List of source model candidates.
-            context: Execution context.
-            runtime_context: Runtime context with registry.
-
-        Returns:
-            List of artifact IDs (may be empty if registry unavailable).
-        """
-        artifact_ids: list[str] = []
-
-        if not hasattr(runtime_context, 'artifact_registry') or not runtime_context.artifact_registry:
-            return artifact_ids
-
-        registry = runtime_context.artifact_registry
-        pipeline_id = getattr(runtime_context, "pipeline_uid", None) or runtime_context.pipeline_name
-
-        if not pipeline_id:
-            return artifact_ids
-
-        # Deduplicate by model name
-        seen = set()
-        for candidate in source_models:
-            if candidate.model_name in seen:
-                continue
-            seen.add(candidate.model_name)
-
-            # Find artifact for this source model
-            branch_path = []
-            if candidate.branch_id is not None:
-                branch_path = [candidate.branch_id]
-
-            # Try to find the artifact
-            artifacts = registry.get_artifacts_for_step(
-                pipeline_id=pipeline_id,
-                step_index=candidate.step_idx,
-                branch_path=branch_path or None
-            )
-
-            # Look for a model artifact at this step
-            for record in artifacts:
-                if record.artifact_type in (ArtifactType.MODEL, ArtifactType.META_MODEL):
-                    artifact_ids.append(record.artifact_id)
-                    break
-
-        return artifact_ids

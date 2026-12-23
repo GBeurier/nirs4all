@@ -16,7 +16,7 @@ Classes:
 
 import warnings
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -28,7 +28,6 @@ from nirs4all.operators.models.meta import (
     StackingConfig,
     TestAggregation,
 )
-from nirs4all.operators.models.selection import ModelCandidate
 from nirs4all.pipeline.config.context import ExecutionPhase
 
 from .classification import validate_scalar_prediction_targets
@@ -816,118 +815,6 @@ class TrainingSetReconstructor:
 
         return np.asarray(train_ids), np.asarray(test_ids)
 
-    def _collect_test_predictions(
-        self,
-        model_name: str,
-        branch_id: int | None,
-        max_step: int,
-        id_to_pos: dict[int, int],
-        n_samples: int,
-        use_proba: bool = False
-    ) -> np.ndarray:
-        """Collect and aggregate test predictions for a source model.
-
-        Aggregates predictions across folds according to the configured
-        TestAggregation strategy.
-
-        Args:
-            model_name: Name of the source model.
-            branch_id: Branch ID filter.
-            max_step: Maximum step index (exclusive).
-            id_to_pos: Mapping from sample ID to array position.
-            n_samples: Total number of test samples.
-            use_proba: If True, use probability predictions.
-
-        Returns:
-            Aggregated test predictions array.
-        """
-        filter_kwargs: dict[str, Any] = {
-            'model_name': model_name,
-            'partition': 'test',
-            'load_arrays': True,
-        }
-        if branch_id is not None:
-            filter_kwargs['branch_id'] = branch_id
-
-        test_predictions = self.prediction_store.filter_predictions(**filter_kwargs)
-
-        # Filter by step
-        test_predictions = [p for p in test_predictions if p.get('step_idx', 0) < max_step]
-
-        # If no predictions found with branch filter, try without branch filter
-        # This handles models trained before any branch was created
-        if not test_predictions and branch_id is not None:
-            filter_kwargs_no_branch: dict[str, Any] = {
-                'model_name': model_name,
-                'partition': 'test',
-                'load_arrays': True,
-            }
-            test_predictions = self.prediction_store.filter_predictions(**filter_kwargs_no_branch)
-            test_predictions = [p for p in test_predictions if p.get('step_idx', 0) < max_step]
-            # Only keep predictions that don't have a branch_id (pre-branch models)
-            test_predictions = [p for p in test_predictions if p.get('branch_id') is None]
-
-        if not test_predictions:
-            return np.zeros(n_samples)
-
-        aggregation = self.stacking_config.test_aggregation
-
-        # Handle pre-computed averages
-        if aggregation in (TestAggregation.MEAN, TestAggregation.WEIGHTED_MEAN):
-            avg_preds = [p for p in test_predictions if p.get('fold_id') == 'avg']
-            if avg_preds and aggregation == TestAggregation.MEAN:
-                y_vals = avg_preds[0].get('y_pred', np.zeros(n_samples))
-                aligned = self._align_predictions_to_positions(
-                    y_vals, avg_preds[0].get('sample_indices'), id_to_pos, n_samples
-                )
-                return aligned if aligned is not None else np.zeros(n_samples)
-
-            w_avg_preds = [p for p in test_predictions if p.get('fold_id') == 'w_avg']
-            if w_avg_preds and aggregation == TestAggregation.WEIGHTED_MEAN:
-                y_vals = w_avg_preds[0].get('y_pred', np.zeros(n_samples))
-                aligned = self._align_predictions_to_positions(
-                    y_vals, w_avg_preds[0].get('sample_indices'), id_to_pos, n_samples
-                )
-                return aligned if aligned is not None else np.zeros(n_samples)
-
-        # Filter to individual folds
-        fold_predictions = [
-            p for p in test_predictions
-            if (str(p.get('fold_id', '')) not in self.reconstructor_config.excluded_fold_ids
-                and p.get('fold_id') is not None)
-        ]
-
-        if not fold_predictions:
-            return np.zeros(n_samples)
-
-        # Collect all fold predictions
-        all_preds_list = []
-        all_scores = []
-
-        for pred in fold_predictions:
-            if use_proba and 'y_proba' in pred and pred['y_proba'] is not None:
-                y_vals = pred['y_proba']
-                if hasattr(y_vals, 'ndim') and y_vals.ndim > 1:
-                    y_vals = y_vals[:, 1] if y_vals.shape[1] == 2 else y_vals[:, 0]
-            else:
-                y_vals = pred.get('y_pred', [])
-
-            aligned = self._align_predictions_to_positions(
-                y_vals, pred.get('sample_indices'), id_to_pos, n_samples
-            )
-            if aligned is not None:
-                all_preds_list.append(aligned)
-                all_scores.append(pred.get('val_score', np.nan))
-
-        if not all_preds_list:
-            return np.zeros(n_samples)
-
-        all_preds = np.array(all_preds_list)
-        scores_arr = np.array(all_scores)
-
-        metric = next((pred['metric'] for pred in fold_predictions if pred.get('metric')), 'rmse')
-        return aggregate_test_fold_predictions(all_preds, scores_arr, aggregation, metric)
-
     def _align_predictions_to_positions(
         self,
         y_vals: Any,
@@ -1072,44 +959,6 @@ class TrainingSetReconstructor:
 
         # Default: just fill NaN with 0
         return np.nan_to_num(X_meta, nan=0.0), np.ones(n_samples, dtype=bool)
-
-    def _generate_feature_names(self) -> list[str]:
-        """Generate feature column names based on configuration.
-
-        Returns:
-            List of feature names.
-        """
-        pattern = self.reconstructor_config.feature_name_pattern
-        names = []
-
-        for model_name in self.source_model_names:
-            name = pattern.format(
-                model_name=model_name,
-                classname="",  # Could be added if we store this info
-                step_idx="",
-            )
-            names.append(name)
-
-        return names
-
-    def _get_y_values(
-        self,
-        dataset: 'SpectroDataset',
-        context: 'ExecutionContext',
-        partition: str
-    ) -> np.ndarray:
-        """Get target values for a partition.
-
-        Args:
-            dataset: SpectroDataset.
-            context: Execution context.
-            partition: 'train' or 'test'.
-
-        Returns:
-            Target values array.
-        """
-        partition_context = context.with_partition(partition)
-        return dataset.y(partition_context.selector)
 
     def _get_y_values_for_samples(
         self,

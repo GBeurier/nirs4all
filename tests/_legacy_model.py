@@ -1948,78 +1948,9 @@ class MetaModelController(RegisteredMetaModel, LegacyBaseModelController):
             source, mode, loaded_binaries, prediction_store
         )
 
-    def _execute_predict(
-        self,
-        dataset,
-        model_config,
-        context,
-        runtime_context,
-        prediction_store,
-        X_train,
-        y_train,
-        X_test,
-        y_test,
-        y_train_unscaled,
-        y_test_unscaled,
-        folds,
-        loaded_binaries,
-        mode,
-        train_sample_ids=None,
-        test_sample_ids=None
-    ):
-        """Execute meta-model prediction with dependency resolution.
-
-        In prediction mode, this method:
-        1. Loads the meta-model artifact configuration
-        2. Validates branch context matches training
-        3. Collects predictions from source models (already in prediction_store)
-        4. Constructs meta-features from source predictions
-        5. Loads meta-model binary and generates predictions
-
-        Args:
-            dataset: SpectroDataset instance.
-            model_config: Model configuration dictionary.
-            context: Execution context.
-            runtime_context: Runtime context.
-            prediction_store: Predictions storage.
-            X_train: Training features (empty in prediction mode).
-            y_train: Training targets (empty in prediction mode).
-            X_test: Test features.
-            y_test: Test targets.
-            y_train_unscaled: Unscaled training targets.
-            y_test_unscaled: Unscaled test targets.
-            folds: Cross-validation folds (unused in prediction mode).
-            train_sample_ids: List of train sample IDs (unused in prediction mode).
-            test_sample_ids: List of test sample IDs (unused in prediction mode).
-            loaded_binaries: Pre-loaded model binaries.
-            mode: Execution mode ('predict' or 'explain').
-
-        Returns:
-            Tuple of (context, binaries).
-
-        Raises:
-            MetaModelPredictionError: If prediction fails.
-        """
-        verbose = model_config.get('train_params', {}).get('verbose', 0)
-
-        if verbose > 0:
-            logger.info("MetaModel prediction mode")
-
-        # Get meta operator from context
-        meta_operator = self._resolve_predict_meta_operator(context, model_config)
-
-        # Build meta-features from current session predictions and stash them
-        X_test_meta = self._prepare_predict_meta_features(
-            dataset, context, runtime_context, prediction_store,
-            meta_operator, loaded_binaries, verbose
-        )
-
-        # Call parent's prediction execution with meta-features
-        return super()._execute_predict(
-            dataset, model_config, context, runtime_context, prediction_store,
-            X_train, y_train, X_test_meta, y_test, y_train_unscaled, y_test_unscaled,
-            folds, loaded_binaries, mode
-        )
+    def _execute_predict(self, *args, **kwargs):
+        """A saved historical stack replays through its fitted models, not through this controller."""
+        raise NotImplementedError("the historical MetaModel controller has no prediction mode")
 
     def _persist_model(
         self,

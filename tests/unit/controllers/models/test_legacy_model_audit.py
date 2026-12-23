@@ -111,8 +111,6 @@ def test_test_fold_aggregation_uses_stored_metric(metric, scores, best, weighted
     context = SimpleNamespace(selector=SimpleNamespace(branch_id=None), state=SimpleNamespace(step_number=2))
     reconstructor = TrainingSetReconstructor(store, ["base"], StackingConfig(test_aggregation=aggregation))
     expected = best if aggregation == Aggregation.BEST_FOLD else weighted
-    actual = reconstructor._collect_test_predictions("base", None, 2, {20: 0, 30: 1}, 2)
-    np.testing.assert_allclose(actual, expected)
     actual = MetaModelController()._aggregate_test_predictions_for_model("base", store, context, 2, use_proba=False, aggregation=aggregation)
     np.testing.assert_allclose(actual, expected)
     actual = reconstructor._aggregate_test_fold_features([row["y_pred"] for row in rows], scores, aggregation, 1, 2, metric=metric)
