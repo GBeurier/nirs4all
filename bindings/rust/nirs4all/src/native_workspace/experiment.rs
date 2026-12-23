@@ -549,6 +549,7 @@ pub(super) fn native_results(
         &member(manifest)?,
         &member(scores)?,
         member(predictions)?,
+        false,
     )?;
     if native.manifest["run_id"] != index["run_id"]
         || native.manifest["selected_variant_id"] != index["winner_variant_id"]

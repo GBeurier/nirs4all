@@ -95,7 +95,7 @@ pub fn read_native_results_json(
     score_set: &[u8],
     predictions: Vec<u8>,
 ) -> Result<String, JsError> {
-    let view = dag_ml_results::read_native_results_bytes(manifest, score_set, predictions)
+    let view = dag_ml_results::read_native_results_bytes(manifest, score_set, predictions, false)
         .map_err(|error| JsError::new(&error.to_string()))?;
     Ok(serde_json::to_string(&view)?)
 }

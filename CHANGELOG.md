@@ -11,6 +11,8 @@
   holds only the files of DAG-ML, and every reader takes the rows from them. The
   format is `nirs4all.experiment.v2`. Projects and experiment directories
   written by Core 0.10 (`nirs4all.experiment.v1`) must be read with Core 0.10.
+- An experiment whose `predictions.parquet` is compressed is refused, on import
+  and on reading. The browser module could not read it.
 - `query` accepts `arrays: false`, to list scores without the values of each
   sample. A write returns after its files and their folder are on the disk.
 - Python, R, Octave and JavaScript warn about the runs of a project that

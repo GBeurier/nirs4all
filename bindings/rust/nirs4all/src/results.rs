@@ -145,7 +145,12 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
             return Err(invalid(format!("experiment result hash mismatch: {name}")));
         }
     }
-    let native = read_native_results(path.join("results")).map_err(|error| error.to_string())?;
+    // The browser module has no Parquet compression, so an experiment holds none.
+    let read = |name| fs::read(path.join("results").join(name)).map_err(|error| error.to_string());
+    let [manifest, scores, predictions] = RESULT_FILES.map(read);
+    let native =
+        dag_ml_results::read_native_results_bytes(&manifest?, &scores?, predictions?, false)
+            .map_err(|error| error.to_string())?;
     if required(&native.manifest, "run_id")? != run_id
         || required(&native.manifest, "selected_variant_id")? != winner_variant_id
     {
