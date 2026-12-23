@@ -58,3 +58,15 @@ def test_recipe_that_cannot_be_stored_keeps_the_error(tmp_path):
     with pytest.raises(Exception, match="alpha") as caught:
         nirs4all.run([FOLDS, {**GOOD, "alpha": float("nan")}], DATA, workspace_path=tmp_path, verbose=0)
     assert "does not list this failed run" in caught.value.__notes__[0]
+
+
+def test_refused_recipe_is_not_a_failed_run(tmp_path):
+    from sklearn.linear_model import Ridge
+
+    from nirs4all.operators.models.residual import ResidualModel
+
+    nested = ResidualModel(base=ResidualModel(base=Ridge(), learner=Ridge(), gate=False), learner=Ridge(), gate=False)
+    with pytest.raises(ValueError, match="Nested ResidualModel"):
+        nirs4all.run([FOLDS, {"model": nested}], DATA, workspace_path=tmp_path, verbose=0)
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        assert store.list_runs().height == 0

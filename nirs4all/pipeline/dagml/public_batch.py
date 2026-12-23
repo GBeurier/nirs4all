@@ -15,7 +15,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.random_state import seed_run
 
 from .cancellation import DagRunCancelled
-from .errors import DagMlExportRefusal
+from .errors import DagMlExportRefusal, DagMlUnavailable
 from .native_workspace_projection import RUN_ATTEMPT, NativeWorkspacePublicationError
 
 
@@ -306,7 +306,9 @@ def _record_failure(function: Callable[..., RunResult]) -> Callable[..., RunResu
         try:
             return function(pipeline, dataset, **options)
         except Exception as exc:
-            if "path" in attempt and "stored" not in attempt and not isinstance(exc, (DagRunCancelled, NativeWorkspacePublicationError)):
+            # A cancelled run and a recipe that is refused before the training are no failed training.
+            other = (DagRunCancelled, NativeWorkspacePublicationError, DagMlUnavailable, NotImplementedError)
+            if "path" in attempt and "stored" not in attempt and not isinstance(exc, other):
                 _store_failed_run(attempt, pipeline, options, exc)
             raise
         finally:

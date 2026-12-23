@@ -158,11 +158,12 @@ class _FailsToSave(LinearRegression):
         return super().fit(X, y)
 
 
-def test_nothing_is_stored_when_a_later_branch_fails(tmp_path: Path):
+def test_no_result_is_stored_when_a_later_branch_fails(tmp_path: Path):
     with pytest.raises(Exception, match="no fit"):
         _run([KFold(3), {"branch": {"a": [Ridge()], "b": [_FailsToFit()]}}], tmp_path / "ws")
     with WorkspaceStore(tmp_path / "ws") as store:
-        assert _counts(store) == (0, 0, 0)
+        assert _counts(store) == (1, 0, 0)
+        assert store.list_runs()["status"].to_list() == ["failed"]
 
 
 def test_nothing_is_stored_when_a_later_model_cannot_be_written(tmp_path: Path):
