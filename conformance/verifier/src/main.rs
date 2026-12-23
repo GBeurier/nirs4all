@@ -706,7 +706,9 @@ fn first(value: &Value) -> &Value {
 /// the calibration labels and the anchored base-model points. The calibration
 /// residuals are known by construction (labels = points + chosen errors), so
 /// the expectation does not pass through the conformal implementation.
-fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path: &Path, spec: &Value, checks: &mut Checks) {
+/// The rows come in the order of the query, or `sorted` by sample ID as text
+/// for a host that declares it.
+fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path: &Path, spec: &Value, sorted: bool, checks: &mut Checks) {
     let atol = spec["atol"].as_f64().unwrap_or(0.0);
     let calibration = relative(scenario_path, &scenario["calibration"]).map(|p| read_json(&p)).unwrap_or(Value::Null);
     let query = relative(scenario_path, &scenario["query"]).map(|p| read_json(&p)).unwrap_or(Value::Null);
@@ -729,7 +731,11 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
     };
     let receipt = if fit["calibration"].get("calibration").is_some() { &fit["calibration"]["calibration"] } else { &fit["calibration"] };
     let quantiles = receipt["quantiles"].as_array().cloned().unwrap_or_default();
-    let ids = strings(&query["sample_ids"]);
+    let mut rows: Vec<(String, Option<f64>)> = strings(&query["sample_ids"]).into_iter().zip(numbers(&query["y"])).collect();
+    if sorted {
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    let (ids, truth): (Vec<String>, Vec<Option<f64>>) = rows.into_iter().unzip();
     let prediction = &fit["prediction"];
     let points: Vec<Option<f64>> = ids.iter().map(|id| anchor["points"].get(id).and_then(number)).collect();
     push(
@@ -742,7 +748,6 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
     push(checks, "conformal.points", diff.is_some_and(|d| d <= atol), format!("max abs {diff:?}, atol {atol}"));
     let intervals = prediction["interval_block"]["intervals"].as_array().cloned().unwrap_or_default();
     let metrics = fit["metrics"]["coverages"].as_array().cloned().unwrap_or_default();
-    let truth = numbers(&query["y"]);
     for (index, c) in coverages.iter().enumerate() {
         let Some(c) = *c else { continue };
         let (rank, band) = radius(c);
@@ -1070,7 +1075,8 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
     let expect = &scenario["expect"];
     let input = |value: &Value| relative(scenario_path, value).map(|p| read_json(&p)).unwrap_or(Value::Null);
     // A host with a declared difference has its own expected values.
-    let own = &scenario["hosts"][observation["host"].as_str().unwrap_or("")]["difference"]["anchor"];
+    let difference = &scenario["hosts"][observation["host"].as_str().unwrap_or("")]["difference"];
+    let own = &difference["anchor"];
     let anchor = input(if own.is_null() { &expect["anchor"] } else { own });
     let data = input(&scenario["data"]);
     match scenario["route"].as_str() {
@@ -1086,7 +1092,8 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
         }
         Some("native-multimodal") => check_multimodal(observation, scenario, scenario_path, &anchor, &data, checks),
         Some("native-conformal") => {
-            check_conformal(&observation["fit"], &anchor, scenario, scenario_path, &expect["conformal"], checks)
+            let sorted = difference["rows"] == "sorted by sample ID";
+            check_conformal(&observation["fit"], &anchor, scenario, scenario_path, &expect["conformal"], sorted, checks)
         }
         Some("portable") => {
             check_portable(&observation["fit"], &anchor, &expect["variants"], checks);
