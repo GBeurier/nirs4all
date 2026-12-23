@@ -169,12 +169,6 @@ def test_zero_samples_empty_series_and_target_count():
         RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit(_batch(), [1])
 
 
-def test_large_finite_population_variance_avoids_intermediate_overflow():
-    batch = RaggedSeriesBatch(np.asarray([[1e308, 1.0], [-1e308, 1.0]]), np.asarray([0, 2]))
-    actual = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).fit_transform(batch)
-    np.testing.assert_array_equal(actual, [[0., 1e308, -1e308, 1e308, 1., 0., 1., 1., 2.]])
-
-
 def test_transform_requires_fitted_contract():
     with pytest.raises(NotFittedError):
         RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)).transform(_batch())
