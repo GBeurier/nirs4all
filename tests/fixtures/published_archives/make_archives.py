@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+from n4m.roles import IntegerKBinsDiscretizer
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
@@ -26,7 +27,7 @@ from sklearn.preprocessing import KBinsDiscretizer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.models import MetaModel
+from nirs4all.operators.models import MetaModel, ResidualModel
 from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.bundle import BundleLoader
 from nirs4all.sklearn.classifier import NIRSPipelineClassifier
@@ -74,11 +75,14 @@ DAG = {
     "mean_branches": ([FOLDS, TWO, {"merge": "mean"}], {}),
     "mean_branches_two_targets": ([FOLDS, TWO, {"merge": "mean"}], {"target": "two"}),
     "mean_sources": ([FOLDS, SOURCES, {"merge": "mean"}], {"sources": 2}),
+    "branches_without_merge": ([FOLDS, TWO], {}),
     "stacked_branches": ([FOLDS, TWO, {"merge": "predictions"}, Ridge()], {}),
     "features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, Ridge()], {}),
     "stacked_probabilities_two_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "binary"}),
     "stacked_probabilities_three_classes": ([CLASS_FOLDS, KNeighborsClassifier(3), LogisticRegression(), meta(use_proba=True)], {"target": "three"}),
     "learned_target_bins": ([{"y_processing": KBinsDiscretizer(3, encode="ordinal", strategy="uniform")}, FOLDS, LogisticRegression(C=1000)], {}),
+    "native_target_bins": ([{"y_processing": IntegerKBinsDiscretizer(n_bins=3, strategy="uniform", return_centers=True)}, FOLDS, LogisticRegression(C=1000)], {}),
+    "residual_after_features_and_predictions": ([FOLDS, TWO, {"merge": "all"}, {"model": ResidualModel(Ridge(), PLSRegression(2))}], {}),
     "model_per_site": ([FOLDS, SITES, {"merge": "concat"}], {"sites": True}),
 }
 FORMER = {
@@ -129,7 +133,10 @@ def example_exports(folder: Path, expected: dict) -> None:
 
 
 def retrain_exports(folder: Path, expected: dict) -> None:
-    """A model transferred to a second dataset, and what 1.10.0 predicts after a full retrain on a third one."""
+    """A model transferred to a second dataset, and what 1.10.0 predicts after a full retrain on a third one.
+
+    Make the archives of DAG first: ``branches_without_merge`` is retrained too.
+    """
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
         rows, x = new_rows({}), spectra(0, ROWS)
         first = nirs4all.run([StandardScaler(), FOLDS, Ridge()], (x, x[:, 0]), workspace_path=root, verbose=0, save_charts=False)
@@ -138,6 +145,8 @@ def retrain_exports(folder: Path, expected: dict) -> None:
         again = nirs4all.retrain(folder / "transferred.n4a", RETRAIN_DATA, verbose=0, save_charts=False).export(Path(root) / "again.n4a")
         expected["transferred/y_pred"] = np.asarray(nirs4all.predict(folder / "transferred.n4a", rows, verbose=0).y_pred)
         expected["transferred/retrained"] = np.asarray(nirs4all.predict(again, rows, verbose=0).y_pred)
+        again = nirs4all.retrain(folder / "branches_without_merge.n4a", RETRAIN_DATA, verbose=0, save_charts=False).export(Path(root) / "branch.n4a")
+        expected["branches_without_merge/retrained"] = np.asarray(nirs4all.predict(again, rows, verbose=0).y_pred)
 
 
 def new_rows(options: dict) -> dict | np.ndarray:

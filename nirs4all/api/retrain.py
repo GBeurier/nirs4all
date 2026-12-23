@@ -236,8 +236,9 @@ def _native_full_retrain(
             **options,
         ),
     )
-    artifacts = getattr(result, "_dagml_refit_artifacts", None)
-    if not isinstance(artifacts, list) or not artifacts:
+    # Branches without a merge are separate outputs. Each one holds its own fitted model.
+    artifacts = [artifact for output in getattr(result, "runs", [result]) for artifact in getattr(output, "_dagml_refit_artifacts", None) or []]
+    if not artifacts:
         result.close()
         raise RtError.runtime_error(
             "native full retrain completed without producing a new refit artifact",

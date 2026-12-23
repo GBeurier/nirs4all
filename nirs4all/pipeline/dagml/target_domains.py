@@ -172,9 +172,16 @@ def validate_captured_bin_domain(transformer: Any) -> tuple[dict[str, Any], dict
     if not isinstance(policy, dict) or not isinstance(domain, dict):
         raise ValueError("captured target domain lost its native REFIT provenance")
     # The recipe names the versions of the fit. An archive of an earlier version stays valid.
-    recorded = json.loads(domain["state_json"])["recipe"]
-    versions = {key: str(recorded[key]) for key in ("sklearn_version", "owner_version")}
+    recorded = json.loads(domain["state_json"])
+    versions = {key: str(recorded["recipe"][key]) for key in ("sklearn_version", "owner_version")}
     actual = fitted_bin_domain(transformer, domain.get("fit_sample_ids", []), policy, versions)
-    if domain != actual:
+    if "n4me_hex" in recorded["fitted_state"]:
+        # The header of a Methods state names the ABI that wrote it. Write the recorded state again to compare the content.
+        from n4m.roles import NativeEstimator
+
+        state = NativeEstimator.from_n4me(bytes.fromhex(recorded["fitted_state"]["n4me_hex"]))
+        recorded["fitted_state"]["n4me_hex"] = state.to_n4me().hex()
+    fingerprint = hashlib.sha256(domain["state_json"].encode("utf-8")).hexdigest()
+    if domain != {**actual, "state_json": domain["state_json"], "state_fingerprint": fingerprint} or _strict_json(recorded) != actual["state_json"]:
         raise ValueError("captured target domain disagrees with its fitted REFIT state")
     return policy, domain

@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 import nirs4all
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle import BundleLoader
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.sklearn.classifier import NIRSPipelineClassifier
@@ -52,6 +53,17 @@ def test_archives_of_1_10_predict_the_same_values(name: str) -> None:
     _assert_same(nirs4all.predict(ROOT / "1.10.0" / f"{name}.n4a", rows, verbose=0).y_pred, _expected("1.10.0", f"{name}/y_pred"))
 
 
+def test_a_dataset_pickled_by_1_10_gives_the_rows_to_predict() -> None:
+    """1.10.0 had no declared identities, no groups column and no roles of the validation rows."""
+    rows = SpectroDataset("rows")
+    rows.add_samples(make.new_rows({}), {"partition": "test"})
+    later = {"_identity_columns", "_groups_column", "_validation_measures", "_regressors_choose_class"}
+    published = SpectroDataset.__new__(SpectroDataset)
+    published.__setstate__({name: value for name, value in vars(rows).items() if name not in later})
+    result = nirs4all.predict(ROOT / "1.10.0" / "preprocessing.n4a", published, verbose=0)
+    _assert_same(result.y_pred, _expected("1.10.0", "preprocessing/y_pred"))
+
+
 def test_a_transferred_model_of_1_10_predicts_and_retrains(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The recipe in the archive holds frozen transforms. A full retrain must learn them again."""
     monkeypatch.chdir(tmp_path)
@@ -60,6 +72,15 @@ def test_a_transferred_model_of_1_10_predicts_and_retrains(tmp_path: Path, monke
     with nirs4all.retrain(archive, make.RETRAIN_DATA, verbose=0, save_charts=False) as result:
         again = result.export(tmp_path / "again.n4a")
     _assert_same(nirs4all.predict(again, rows, verbose=0).y_pred, _expected("1.10.0", "transferred/retrained"))
+
+
+def test_branches_without_a_merge_of_1_10_retrain_every_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The archive predicts with the best branch. Its recipe holds both."""
+    monkeypatch.chdir(tmp_path)
+    with nirs4all.retrain(ROOT / "1.10.0" / "branches_without_merge.n4a", make.RETRAIN_DATA, verbose=0, save_charts=False) as result:
+        assert {row["branch_name"] for row in result.predictions.filter_predictions() if row["fold_id"] == "final"} == {"a", "b"}
+        again = result.export(tmp_path / "again.n4a")
+    _assert_same(nirs4all.predict(again, make.new_rows({}), verbose=0).y_pred, _expected("1.10.0", "branches_without_merge/retrained"))
 
 
 def test_a_multimodal_archive_of_1_10_predicts_the_same_values() -> None:

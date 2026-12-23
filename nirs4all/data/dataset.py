@@ -118,6 +118,11 @@ class SpectroDataset:
         self._targets = _targets_block
         self._metadata = _metadata_block
 
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Load a dataset that an earlier version pickled without the attributes added since 1.10.0."""
+        added: dict[str, Any] = {"_identity_columns": {}, "_groups_column": None, "_validation_measures": False, "_regressors_choose_class": False}
+        self.__dict__.update({**added, **state})
+
     # ========== PRIMARY API: Feature Methods ==========
 
     def x(self, selector: Selector, layout: Layout = "2d", concat_source: bool = True, include_augmented: bool = True, include_excluded: bool = False) -> OutputData:
