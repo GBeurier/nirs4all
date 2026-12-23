@@ -219,14 +219,17 @@ once or never:
   mean of the fold scores and from the score of all visits together;
 - a row that no fold names is out of the final model too, and a warning gives the number of
   such rows (`repeated_cv.row_outside_folds`). The user chose the split, so no SDK adds the
-  rows back. The `native` route holds one fold label per row. A missing label there is not
-  a choice, and is refused (`native.structural.fold_gap_refused`);
+  rows back. With one fold label per row (`fold_ids`), a missing label is not a choice,
+  and is refused (`native.structural.fold_gap_refused`);
 - a fold that trains on one of its validation rows is refused.
 
-Python runs these cases. Node runs the folds and the refit but returns no average. R
-and Octave have no public argument for a fold list. The `native` route holds one
-fold label per row, so it refuses a repeated visit
-(`native.structural.repeated_visits`).
+`native.repeated_cv.*` runs the same folds on the four hosts, against the same anchors,
+with the member `folds` of the `run_pipeline` request. `native.structural.repeated_visits`
+adds a scaler and a choice between two penalties. The verifier expects the warning
+(`warnings`) and reads the training rows from the list (`fit_scope: {folds: listed}`).
+
+`repeated_cv.*` itself uses the models of the host. Python runs these cases. Node runs the
+folds and the refit but returns no average. R and Octave take no fold list on that route.
 
 ## Seeded augmentation follows the order of the rows
 

@@ -20,11 +20,11 @@ hosts:
   r:
     pending:
       refused: "folds must be an integer from two to the sample count"
-      gap: "nirs4all_dag_cv_refit_predict takes a number of folds or a fold splitter; no public R function takes a fold list"
+      gap: "nirs4all_dag_cv_refit_predict takes a number of folds or a fold splitter; nirs4all_run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)"
   octave:
     pending:
       refused: "argument 'foldSet' is not a declared parameter"
-      gap: "No public Octave function takes a fold list; the dataset record holds one fold label per row"
+      gap: "The Octave SDK has no route for models of the host; runPipeline takes a fold list (native.repeated_cv.row_outside_folds)"
   node:
     pending:
       failing: [average., score.]

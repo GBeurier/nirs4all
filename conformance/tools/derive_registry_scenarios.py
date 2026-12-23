@@ -182,15 +182,18 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
         runs = []
         for patch in candidates:
             chosen = (model[0], {**model[1], **patch})
-            oof, removed = {}, {}
+            visits, removed = {}, {}
             for valid in held:
                 # Dataset row order. Only seeded noise depends on it, and no owner document
                 # states it: it was read from a run of the published Core 0.10.0.
                 pool = [i for i in train if i not in valid]
                 values, gone = fit_predict(steps, chosen, x, y, x[valid], pool, mode)
-                oof.update({ids[i]: one_or_row(v) for i, v in zip(valid, values, strict=True)})
+                for i, value in zip(valid, values, strict=True):
+                    visits.setdefault(i, []).append(value)
                 removed[min(ids[i] for i in valid)] = [[ids[i] for i in part] for part in gone]
-            scored = [i for valid in held for i in valid]
+            # A row validated several times counts once, with the mean over its visits.
+            oof = {ids[i]: one_or_row(np.mean(values, axis=0)) for i, values in visits.items()}
+            scored = list(visits)
             error = np.array([np.asarray(oof[ids[i]]) - y[i] for i in scored])
             replay, gone = fit_predict(steps, chosen, x, y, qx, sorted(refit), mode)
             removed["refit"] = [[ids[i] for i in part] for part in gone]
@@ -436,7 +439,6 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
         rec["dataset"]["y"]["values"][4] = None if not isinstance(rec["dataset"]["y"]["values"][4], list) else [None]
     variant("null_label", null_label)
     variant("fold_gap", lambda r: r["fold_ids"].__setitem__(2, None))
-    variant("repeated_visits", lambda r: r.__setitem__("fold_ids", [None if f is None else [f, "again" + "01"[i % 2]] for i, f in enumerate(r["fold_ids"])]))
     variant("single_fold", lambda r: r.__setitem__("fold_ids", [None if f is None else "only" for f in r["fold_ids"]]))
     variant("fold_on_test_row", lambda r: r["fold_ids"].__setitem__(12, "fold0"))
 
@@ -456,6 +458,14 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     rec = variant("no_folds", lambda r: r.__setitem__("fold_ids", [None] * 14))
     pool = [i for i, p in enumerate(rec["dataset"]["partitions"]["values"]) if p == "train"]
     anchor("native.structural.default_folds", *scale_ridge, [{"alpha": 1.0}], "default folds: two folds dealt in turn over the training rows in dataset order", rec=rec, q=q3, held=[pool[0::2], pool[1::2]], alone=True)
+    # Two visits of each row: the declared folds, then the two halves of the rows.
+    twice = [*declared(small, parse(small)[0], pool), pool[:6], pool[6:]]
+    names = rec["dataset"]["sample_ids"]
+    write(data / "native_dense_14x3.repeated_visits.folds.json", {"id": "repeated_visits", "sample_ids": [names[i] for i in pool], "partition_mode": "resampled", "folds": [
+        {"fold_id": f"visit{k}", "train_sample_ids": [names[i] for i in pool if i not in valid], "validation_sample_ids": [names[i] for i in valid]}
+        for k, valid in enumerate(twice)
+    ]})
+    anchor("native.structural.repeated_visits", *scale_ridge, [{"alpha": 0.25}, {"alpha": 4.0}], "task item 3 (two visits of each row)", rec=rec, q=q3, held=twice, alone=True)
     # A host that sorts the names, as text or by number, deals other folds.
     case = json.loads((PACK / "scenarios/data/text_order_8x5.json").read_text())
     names, cx = case["sample_ids"], np.array(case["x"])

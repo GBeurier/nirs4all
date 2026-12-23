@@ -70,9 +70,9 @@ if ~isempty(optional(plan, 'operands'))
     options = {'operands', nirs4all.fromNativeJSON(fileread(plan.operands))};
 end
 if strcmp(plan.route, 'fold-cv')
-    % No public Octave function takes a fold list yet: the option is refused.
+    % runPipeline takes a fold list as `folds`, for catalog models. This route asks for a model of the host.
     nirs4all.runPipeline(data_text, recipe, 'foldSet', jsondecode(fileread(plan.folds)));
-    error('the Octave launcher does not read the result of a fold list yet');
+    error('this route has no Octave function');
 end
 if strcmp(plan.route, 'host'), error('the Octave SDK has no public function for this recipe'); end
 if strcmp(plan.route, 'portable')
@@ -138,8 +138,10 @@ if strcmp(plan.route, 'native-multimodal')
     return
 end
 if ~any(strcmp(plan.route, {'native', 'native-stack'})), error('unknown route %s', plan.route); end
+folds = {};
+if ~isempty(optional(plan, 'folds')), folds = {'folds', jsondecode(fileread(plan.folds)).folds}; end
 % The Octave API detects a stack recipe from its content.
-model = nirs4all.runPipeline(data_text, recipe, options{:});
+model = nirs4all.runPipeline(data_text, recipe, options{:}, folds{:});
 fit = model.nativeJson;
 if any(strcmp(plan.operations, 'export'))
     archive = fullfile(work, [host '.model.json']);

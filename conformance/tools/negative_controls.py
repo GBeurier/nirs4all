@@ -531,6 +531,40 @@ def c_average_appears(o):
     o["fit"]["rmse"] = anchor["rmse"]
 
 
+def listed(o):
+    return json.loads((PACK / "scenarios/anchors" / f"{o['scenario'].removeprefix('native.')}.json").read_text())
+
+
+def c_listed_last_visit(o):
+    # The last visit overwrites the earlier ones instead of being averaged.
+    last = {i: v for fold in listed(o)["folds"].values() for i, v in fold.items()}
+    average = first_avg(o["fit"])
+    average["values"] = [[last[unit["id"]]] for unit in average["unit_ids"]]
+
+
+def c_listed_score(name):
+    def apply(o):
+        selection(outcome(o["fit"]))["ranked_candidates"][0]["score"] = listed(o)["other_scores"][name]
+    return apply
+
+
+def c_listed_unvisited(o):
+    # Row s14 is trained on but never validated.
+    average = first_avg(o["fit"])
+    average["unit_ids"].append({"level": "sample", "id": "s14"})
+    average["values"].append([0.0])
+
+
+def c_listed_refit_row(o):
+    anchor = listed(o)
+    entries(o["fit"], "refit:")[0]["physical_sample_ids"].append("s02")
+    o["replay"]["outputs"][0]["predictions"][0]["values"] = [[v] for v in anchor["other_replays"]["every_row"].values()]
+
+
+def c_no_warning(o):
+    outcome(o["fit"])["warnings"].pop(0)
+
+
 CONTROLS = [
     ("native.ridge.candidates", "OOF value + 1e-9", c_oof, ["oof.values_by_id"]),
     ("native.ridge.candidates", "Test row s13 added to a fold fit", c_test_row, ["fit_scope.no_excluded_rows"]),
@@ -601,7 +635,15 @@ CONTROLS = [
     ("portable.registry.sparse_pls_da", "Accuracy - 0.05", c_accuracy, ["variants[0].values"]),
     ("portable.registry.sparse_pls_da", "Accuracy minimized", c_accuracy_rule, ["selection.rule"]),
     ("native.structural.duplicate_ids_refused", "Duplicate IDs accepted", c_empty_run, ["refusal.message"]),
-    ("native.structural.repeated_visits", "Repeated visits silently accepted", c_empty_run, ["pending.refusal"]),
+    ("native.structural.repeated_visits", "Average of two visits + 1e-9", c_oof, ["oof.values_by_id"]),
+    ("native.repeated_cv.two_repeats", "Last visit kept instead of the average", c_listed_last_visit, ["oof.values_by_id"]),
+    ("native.repeated_cv.two_repeats", "Score over the pooled visits", c_listed_score("pooled_visits"), ["selection.ranked_scores"]),
+    ("native.repeated_cv.unequal_visits", "Score as the mean of the fold scores", c_listed_score("mean_of_folds"), ["selection.ranked_scores"]),
+    ("native.repeated_cv.unequal_visits", "Average given for a row never validated", c_listed_unvisited, ["oof.covers_training_population", "oof.values_by_id"]),
+    ("native.repeated_cv.row_outside_folds", "Refit on the row that no fold names", c_listed_refit_row, ["fit_scope.no_excluded_rows", "replay.values"]),
+    ("native.repeated_cv.row_outside_folds", "No warning for the row that no fold names", c_no_warning, ["outcome.warnings"]),
+    ("native.repeated_cv.overlap_refused", "Fold that trains on a validation row accepted", c_empty_run, ["refusal.message"]),
+    ("native.repeated_cv.folds_twice_refused", "Fold list and fold labels accepted together", c_empty_run, ["refusal.message"]),
     ("native.ridge.candidates", "Observation of another scenario", c_other_scenario, ["observation.scenario"]),
     ("native.ridge.candidates", "No fit record", c_no_entries, ["fit_scope.entries"]),
     ("native.ridge.candidates", "One averaged OOF row missing", c_oof_row_missing, ["oof.covers_training_population"]),

@@ -135,9 +135,36 @@ fn expected_partition(data: &Value, spec: &Value, anchor: &Value) -> Partition {
                 .map(|(index, rows)| (format!("anchor.{index}"), strings(rows).into_iter().collect()))
                 .collect();
         }
+        // A fold list by sample ID. A row that no fold names must not be fitted.
+        Some("listed") => {
+            for fold in data["listed_folds"].as_array().into_iter().flatten() {
+                let rows = strings(&fold["validation_sample_ids"]).into_iter().collect();
+                part.folds.insert(fold["fold_id"].as_str().unwrap_or("").to_owned(), rows);
+            }
+            let named: BTreeSet<String> = data["listed_folds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|fold| [strings(&fold["train_sample_ids"]), strings(&fold["validation_sample_ids"])].concat())
+                .collect();
+            part.excluded.extend(part.train.difference(&named).cloned());
+            part.train = named;
+        }
         _ => {}
     }
     part
+}
+
+/// An anchor of `derive_repeated_cv.py` in the form of the native anchors.
+fn native_anchor(mut anchor: Value, query: &Value) -> Value {
+    if anchor["average"].is_object() {
+        let ids = strings(&query["sample_ids"]);
+        let values: Vec<Value> = ids.iter().map(|id| anchor["replay"][id].clone()).collect();
+        anchor["oof"] = anchor["average"].clone();
+        anchor["selection"] = json!({"ranked_scores": [anchor["rmse"]]});
+        anchor["replay"] = json!({"sample_ids": ids, "values": values});
+    }
+    anchor
 }
 
 /// Rebuild the declared training population, folds and excluded rows from data.
@@ -951,6 +978,9 @@ fn check_outcome(outcome: &Value, anchor: &Value, data: &Value, labels: &Labels,
     if let Some(spec) = wanted("selection") {
         check_selection(outcome, anchor, spec, checks);
     }
+    if let Some(want) = wanted("warnings") {
+        push(checks, "outcome.warnings", &outcome["warnings"] == want, format!("{}", outcome["warnings"]));
+    }
     if let Some(spec) = wanted("oof") {
         check_oof(outcome, anchor, labels, &part, spec, checks);
     }
@@ -1077,9 +1107,11 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
     let difference = &scenario["hosts"][observation["host"].as_str().unwrap_or("")]["difference"];
     let own = &difference["anchor"];
     let anchor = input(if own.is_null() { &expect["anchor"] } else { own });
-    let data = input(&scenario["data"]);
+    let mut data = input(&scenario["data"]);
     match scenario["route"].as_str() {
         Some("native") | Some("native-stack") | Some("native-tune") => {
+            data["listed_folds"] = input(&scenario["folds"])["folds"].clone();
+            let anchor = native_anchor(anchor, &input(&scenario["query"]));
             let outcome = training_outcome(&observation["fit"]);
             check_outcome(outcome, &anchor, &data, &labels(&data, None), expect, checks);
             if expect.get("replay").is_some() {

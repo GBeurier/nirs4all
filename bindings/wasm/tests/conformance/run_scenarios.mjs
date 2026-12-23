@@ -134,7 +134,9 @@ async function observe(plan, recipe, work) {
   }
   if (plan.route !== 'native' && plan.route !== 'native-stack') throw new Error(`unknown route ${plan.route}`);
   const request = plan.route === 'native-stack' ? { stack: recipe } : recipe;
-  let model = await core.runPipeline(JSON.parse(read(plan.data)), request, operands ? { operands } : {});
+  const options = operands ? { operands } : {};
+  if (plan.folds) options.folds = JSON.parse(read(plan.folds)).folds;
+  let model = await core.runPipeline(JSON.parse(read(plan.data)), request, options);
   const fit = model.toNativeJSON();
   if (plan.operations.includes('export')) {
     const archive = join(work, `${host}.model.json`);
