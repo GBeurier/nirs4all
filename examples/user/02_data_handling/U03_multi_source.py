@@ -232,8 +232,8 @@ Multi-Source Data Handling:
   4. Models see the combined feature space
 
 Advanced options (covered in developer examples):
-  • source_branch: Apply different preprocessing per source
-  • merge_sources: Control how sources are combined
+  • {"branch": {"by_source": True, ...}}: Apply different preprocessing per source
+  • {"merge": {"sources": "concat"}}: Join the sources for one model
   • Source-specific scaling and selection
 
 Use cases:

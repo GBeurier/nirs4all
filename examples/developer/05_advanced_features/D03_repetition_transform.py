@@ -2,16 +2,15 @@
 D03 - Repetition Transform: Handling Repeated Measurements
 ===========================================================
 
-rep_to_sources and rep_to_pp convert repeated measurements
-into multi-source format or preprocessing variations.
+rep_to_sources and rep_to_pp reshape repeated scans into one row per material.
 
 This tutorial covers:
 
-* Repeated measurements problem
-* rep_to_sources: Convert to multi-source format
-* rep_to_pp: Create preprocessing variations
-* Aggregation strategies
-* Integration with pipelines
+* The repeated measurements problem
+* rep_to_sources: one source per scan
+* One model per scan, with a branch by source
+* rep_to_pp: one view per scan
+* How to choose
 
 Prerequisites
 -------------
@@ -21,7 +20,7 @@ Next Steps
 ----------
 See 06_internals/D01_session_workflow for session management.
 
-Duration: ~4 minutes
+Duration: ~1 minute
 Difficulty: ★★★★☆
 """
 
@@ -30,13 +29,12 @@ import argparse
 
 # Third-party imports
 import numpy as np
-from n4m import roles
-from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.model_selection import KFold
 
 # NIRS4All imports
+import nirs4all
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -46,292 +44,107 @@ parser.add_argument('--show', action='store_true', help='Display plots interacti
 args = parser.parse_args()
 
 # =============================================================================
-# Introduction
+# Section 1: The Repeated Measurements Problem
 # =============================================================================
 print("\n" + "=" * 60)
 print("D03 - Repetition Transform: Handling Repeated Measurements")
 print("=" * 60)
 
 print("""
-Spectral data often has repeated measurements:
-  - Multiple scans per sample (technical replicates)
-  - Sequential measurements (time series)
-  - Different angles/positions
+30 materials are scanned 3 times each. The dataset has 90 rows, one per scan.
+The metadata column Sample_ID says which rows are the same material.
 
-Data format:
-  Original: (n_samples, n_wavelengths × n_repetitions)
-
-Options to handle:
-  1. rep_to_sources: Treat each repetition as a source
-  2. rep_to_pp: Create preprocessing variations
-  3. Aggregate: Mean/median across repetitions
+The scans of one material must stay in the same fold. The two keywords of this
+example do it by making one row per material, before the splitter.
 """)
 
+N_MATERIALS, N_SCANS, N_WAVELENGTHS = 30, 3, 100
+rng = np.random.default_rng(42)
+spectra = np.cumsum(rng.normal(size=(N_MATERIALS, N_WAVELENGTHS)), axis=1) + 50
+targets = spectra[:, 30] - spectra[:, 60]
+scans = np.repeat(spectra, N_SCANS, axis=0) + rng.normal(scale=0.1, size=(N_MATERIALS * N_SCANS, N_WAVELENGTHS))
+sample_ids = np.repeat(np.arange(N_MATERIALS), N_SCANS)
+
+
+def make_dataset() -> SpectroDataset:
+    """Build the dataset with 24 materials to train and 6 to test."""
+    dataset = SpectroDataset("three_scans_per_material")
+    n_train = 24 * N_SCANS
+    dataset.add_samples(scans[:n_train], {"partition": "train"})
+    dataset.add_samples(scans[n_train:], {"partition": "test"})
+    dataset.add_metadata(sample_ids.reshape(-1, 1), headers=["Sample_ID"])
+    dataset.add_targets(np.repeat(targets, N_SCANS).reshape(-1, 1))
+    return dataset
+
+
+def run(title: str, pipeline: list) -> None:
+    """Run a pipeline and print its scores."""
+    result = nirs4all.run(pipeline, make_dataset(), verbose=0, plots_visible=args.show)
+    test_rows = len(result.best["y_pred"])
+    print(f"{title}: validation RMSE = {result.best_score:.3f}, {test_rows} predictions in the best entry")
+
+
+splitter = KFold(n_splits=3, shuffle=True, random_state=42)
+
 # =============================================================================
-# Section 1: The Repeated Measurements Problem
+# Section 2: rep_to_sources - One Source per Scan
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 1: The Repeated Measurements Problem")
+print("Example 2: rep_to_sources - One Source per Scan")
 print("-" * 60)
 
 print("""
-Common scenario:
-  - 3 scans per sample
-  - 200 wavelengths each
-  - Data shape: (100 samples, 600 features)
-
-Challenge: How to use the repetition information?
+Before: 1 source of 90 rows x 100 wavelengths
+After:  3 sources of 30 rows x 100 wavelengths, named rep_0, rep_1 and rep_2
 """)
 
-# Simulate repeated measurement data
-np.random.seed(42)
-n_samples = 100
-n_wavelengths = 200
-n_repetitions = 3
+rep_to_sources = {"rep_to_sources": {
+    "column": "Sample_ID",
+    "expected_reps": N_SCANS,
+    "on_unequal": "error",       # or "pad", "drop", "truncate"
+    "source_names": "rep_{i}",
+}}
 
-# Simulated data with repetitions concatenated
-X_repeated = np.random.randn(n_samples, n_wavelengths * n_repetitions)
-
-# Add some structure
-base_signal = np.random.randn(n_samples, n_wavelengths)
-for i in range(n_repetitions):
-    start = i * n_wavelengths
-    end = (i + 1) * n_wavelengths
-    # Each rep is base + noise
-    X_repeated[:, start:end] = base_signal + np.random.randn(n_samples, n_wavelengths) * 0.1
-
-print(f"Simulated data shape: {X_repeated.shape}")
-print(f"  = {n_samples} samples × ({n_wavelengths} wavelengths × {n_repetitions} reps)")
+run("rep_to_sources", [rep_to_sources, splitter, {"model": PLSRegression(n_components=5)}])
 
 # =============================================================================
-# Section 2: rep_to_sources - Convert to Multi-Source
+# Section 3: One Model per Scan
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 2: rep_to_sources - Convert to Multi-Source")
+print("Example 3: One Model per Scan")
 print("-" * 60)
 
 print("""
-rep_to_sources splits repetitions into separate sources:
-
-    {"rep_to_sources": {
-        "n_repetitions": 3,
-        "n_features_per_rep": 200,
-    }}
-
-Before: (100, 600) - single matrix
-After:  {"rep_0": (100, 200), "rep_1": (100, 200), "rep_2": (100, 200)}
-
-Can then use source_branch for per-repetition processing.
+A branch by source runs the same steps on each scan and fits one model for each.
+The preprocessing then sees one scan at a time, not the joined scans.
 """)
 
-pipeline_rep_sources = [
-    {"rep_to_sources": {
-        "n_repetitions": 3,
-        "n_features_per_rep": 200,
-    }},
-    {"source_branch": {
-        "rep_0": [SNV()],
-        "rep_1": [SNV()],
-        "rep_2": [SNV()],
-    }},
-    {"merge_sources": "concat"},
-    MinMaxScaler(),
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    PLSRegression(n_components=5),
-]
-
-print("Pipeline with rep_to_sources:")
-print("  1. Split into 3 sources (one per rep)")
-print("  2. SNV each source independently")
-print("  3. Merge sources back together")
+run("branch by source", [
+    rep_to_sources,
+    splitter,
+    {"branch": {"by_source": True, "steps": [SNV(), {"model": PLSRegression(n_components=5)}]}},
+    {"merge": {"sources": "concat"}},
+])
 
 # =============================================================================
-# Section 3: rep_to_pp - Preprocessing Variations
+# Section 4: rep_to_pp - One View per Scan
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 3: rep_to_pp - Preprocessing Variations")
+print("Example 4: rep_to_pp - One View per Scan")
 print("-" * 60)
 
 print("""
-rep_to_pp creates preprocessing variations from repetitions:
+Before: 1 source of 90 rows x 100 wavelengths
+After:  1 source of 30 rows x 3 views x 100 wavelengths
 
-    {"rep_to_pp": {
-        "n_repetitions": 3,
-        "aggregation": "mean",  # How to combine
-        "preprocessing": SNV(),  # Apply before aggregation
-    }}
-
-Options:
-  - aggregation: "mean", "median", "std", "concat"
-  - preprocessing: Applied to each rep before combining
+The scans are not averaged. A flat model such as PLS reads the views side by side.
 """)
 
-pipeline_rep_pp = [
-    {"rep_to_pp": {
-        "n_repetitions": 3,
-        "n_features_per_rep": 200,
-        "aggregation": "mean",
-        "preprocessing": SNV(),
-    }},
-    MinMaxScaler(),
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    PLSRegression(n_components=5),
-]
-
-print("Pipeline with rep_to_pp:")
-print("  1. Split into 3 repetitions")
-print("  2. Apply SNV to each")
-print("  3. Average across repetitions")
-print("  Result: (100, 200) - single clean spectrum")
-
-# =============================================================================
-# Section 4: Aggregation Strategies
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 4: Aggregation Strategies")
-print("-" * 60)
-
-print("""
-Different aggregation methods:
-
-┌────────────┬─────────────────────────────────────────┐
-│ Method     │ Description                             │
-├────────────┼─────────────────────────────────────────┤
-│ mean       │ Average (reduces noise)                 │
-│ median     │ Robust average (handles outliers)       │
-│ std        │ Variability (for quality assessment)    │
-│ concat     │ Keep all (for multi-source)             │
-│ first      │ First repetition only                   │
-│ best       │ Best by quality metric                  │
-└────────────┴─────────────────────────────────────────┘
-""")
-
-# Compare aggregation methods
-aggregation_methods = ["mean", "median", "std"]
-
-for method in aggregation_methods:
-    # Reshape data
-    X_reshaped = X_repeated.reshape(n_samples, n_repetitions, n_wavelengths)
-
-    if method == "mean":
-        X_agg = X_reshaped.mean(axis=1)
-    elif method == "median":
-        X_agg = np.median(X_reshaped, axis=1)
-    elif method == "std":
-        X_agg = X_reshaped.std(axis=1)
-
-    print(f"  {method}: shape = {X_agg.shape}, mean = {X_agg.mean():.4f}")
-
-# =============================================================================
-# Section 5: Quality-Based Selection
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 5: Quality-Based Selection")
-print("-" * 60)
-
-print("""
-Select best repetition based on quality metric:
-
-    {"rep_to_pp": {
-        "n_repetitions": 3,
-        "selection": "best",
-        "quality_metric": "variance",  # Lower variance = less noise
-    }}
-
-Automatically picks the cleanest repetition per sample.
-""")
-
-# =============================================================================
-# Section 6: Combining with Source Branching
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 6: Combining with Source Branching")
-print("-" * 60)
-
-print("""
-Complex workflow: per-rep preprocessing then fusion
-
-    1. rep_to_sources: Split repetitions
-    2. source_branch: Per-rep preprocessing
-    3. merge_sources: Combine results
-    4. Model training
-""")
-
-pipeline_complex = [
-    # Split repetitions into sources
-    {"rep_to_sources": {
-        "n_repetitions": 3,
-        "n_features_per_rep": 200,
-    }},
-
-    # Different preprocessing per repetition
-    {"source_branch": {
-        "rep_0": [SNV(), FirstDerivative()],   # First rep: aggressive preprocessing
-        "rep_1": [SNV()],                      # Second rep: moderate
-        "rep_2": [roles.MSC()],                      # Third rep: different approach
-    }},
-
-    # Merge all sources
-    {"merge_sources": {
-        "mode": "concat",
-        "weights": {"rep_0": 1.0, "rep_1": 1.0, "rep_2": 1.0}
-    }},
-
-    MinMaxScaler(),
-    ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    PLSRegression(n_components=10),
-]
-
-print("Complex repetition handling pipeline defined")
-
-# =============================================================================
-# Section 7: Time Series Repetitions
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 7: Time Series Repetitions")
-print("-" * 60)
-
-print("""
-For sequential measurements (time series):
-
-    {"rep_to_pp": {
-        "n_repetitions": 3,
-        "time_aware": True,
-        "features": ["current", "delta", "trend"],
-    }}
-
-Features:
-  - current: Latest measurement
-  - delta: Change from previous
-  - trend: Linear trend across repetitions
-""")
-
-# =============================================================================
-# Section 8: Practical Recommendations
-# =============================================================================
-print("\n" + "-" * 60)
-print("Example 8: Practical Recommendations")
-print("-" * 60)
-
-print("""
-📋 When to use each approach:
-
-┌─────────────────────┬─────────────────────────────────────┐
-│ Scenario            │ Recommended Approach                │
-├─────────────────────┼─────────────────────────────────────┤
-│ Technical           │ rep_to_pp with mean aggregation     │
-│ replicates          │ (reduces measurement noise)         │
-├─────────────────────┼─────────────────────────────────────┤
-│ Different           │ rep_to_sources with source_branch   │
-│ conditions          │ (per-condition preprocessing)       │
-├─────────────────────┼─────────────────────────────────────┤
-│ Quality varies      │ rep_to_pp with "best" selection     │
-│                     │ (pick cleanest measurement)         │
-├─────────────────────┼─────────────────────────────────────┤
-│ All info needed     │ rep_to_sources with concat merge    │
-│                     │ (keep all repetitions)              │
-└─────────────────────┴─────────────────────────────────────┘
-""")
+run("rep_to_pp", [
+    {"rep_to_pp": {"column": "Sample_ID", "expected_reps": N_SCANS}},
+    splitter,
+    {"model": PLSRegression(n_components=5)},
+])
 
 # =============================================================================
 # Summary
@@ -340,29 +153,14 @@ print("\n" + "=" * 60)
 print("Summary")
 print("=" * 60)
 print("""
-What we learned:
-1. rep_to_sources converts to multi-source format
-2. rep_to_pp applies preprocessing and aggregates
-3. Aggregation: mean, median, std, concat, best
-4. Quality-based selection for noisy data
-5. Combine with source_branch for per-rep control
-6. Time-aware features for sequential data
+Which one to use:
+  - Keep one row per scan and one reported prediction per material:
+    declare DatasetConfigs(..., repetition="Sample_ID"). No reshape is needed.
+  - Compare the scans, with one model for each: rep_to_sources, then a branch by source.
+  - One model reads all the scans of a material: rep_to_sources.
+  - A model reads several views of one material: rep_to_pp.
 
-Key syntax:
-    {"rep_to_sources": {
-        "n_repetitions": N,
-        "n_features_per_rep": M
-    }}
-
-    {"rep_to_pp": {
-        "n_repetitions": N,
-        "aggregation": "mean"|"median"|"std"|"concat",
-        "preprocessing": transform
-    }}
+Put the reshape before the splitter, because it changes the rows.
 
 Next: 06_internals/D01_session_workflow.py - Session management
 """)
-
-if args.show:
-    import matplotlib.pyplot as plt
-    plt.show()

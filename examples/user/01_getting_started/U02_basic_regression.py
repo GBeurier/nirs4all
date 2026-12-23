@@ -55,7 +55,7 @@ print("=" * 60)
 
 print("\n📋 NIRS Preprocessing Options:")
 print("   • StandardNormalVariate (SNV) - scatter correction")
-print("   • MultiplicativeScatterCorrection (MSC) - scatter correction")
+print("   • roles.MSC - scatter correction")
 print("   • Detrend - baseline correction")
 print("   • FirstDerivative - removes baseline, enhances peaks")
 print("   • SavitzkyGolay - smoothing with differentiation")

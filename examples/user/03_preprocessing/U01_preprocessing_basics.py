@@ -57,7 +57,7 @@ NIRS preprocessing addresses common spectral issues:
 
   📊 SCATTER CORRECTION
      SNV (StandardNormalVariate)  - Per-sample mean-centering and scaling
-     MSC (MultiplicativeScatterCorrection) - Regression-based correction
+     MSC (roles.MSC) - Regression-based correction
 
   📈 BASELINE CORRECTION
      Detrend - Remove polynomial baseline drift
@@ -284,7 +284,7 @@ NIRS Preprocessing Operators:
 
   SCATTER CORRECTION (path length, scattering effects):
     StandardNormalVariate()      - SNV, per-sample normalization
-    MultiplicativeScatterCorrection()  - MSC, regression-based
+    roles.MSC()                  - MSC, regression-based
 
   BASELINE CORRECTION:
     Detrend()  - Remove polynomial drift

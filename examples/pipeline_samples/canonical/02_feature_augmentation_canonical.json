@@ -13,13 +13,16 @@
     {
       "feature_augmentation": [
         {
-          "class": "n4m:preprocessing.derivatives.first_derivative"
-        },
-        {
           "class": "nirs4all.operators.transforms.nirs.SavitzkyGolay",
           "params": {
             "window_length": 11,
             "polyorder": 2
+          }
+        },
+        {
+          "class": "n4m:preprocessing.smoothing.gaussian",
+          "params": {
+            "sigma": 1.5
           }
         }
       ],

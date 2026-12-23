@@ -1,6 +1,6 @@
 {
   "name": "Generator Syntax Pipeline",
-  "description": "Demonstrates all generator keywords: _or_, _range_, _log_range_, _grid_, pick, arrange, count",
+  "description": "Sample two of three preprocessing methods with a fixed seed. For each, compare 5 PLS, 5 Ridge, 4 random forest and 3 ElasticNet settings on the same splits.",
   "pipeline": [
     {
       "class": "sklearn.preprocessing._data.MinMaxScaler"
@@ -26,55 +26,13 @@
     },
     {
       "model": {
-        "class": "sklearn.cross_decomposition._pls.PLSRegression"
-      },
-      "_range_": [
-        2,
-        15,
-        3
-      ],
-      "param": "n_components"
-    },
-    {
-      "model": {
-        "class": "sklearn.linear_model._ridge.Ridge"
-      },
-      "_log_range_": [
-        0.001,
-        100,
-        5
-      ],
-      "param": "alpha"
-    },
-    {
-      "model": {
-        "class": "sklearn.ensemble._forest.RandomForestRegressor",
+        "class": "sklearn.cross_decomposition._pls.PLSRegression",
         "params": {
-          "random_state": 42
+          "n_components": 2
         }
-      },
-      "_grid_": {
-        "n_estimators": [
-          50,
-          100
-        ],
-        "max_depth": [
-          5,
-          10
-        ]
       }
-    },
-    {
-      "model": {
-        "class": "sklearn.linear_model._coordinate_descent.ElasticNet",
-        "params": {
-          "alpha": 0.1,
-          "l1_ratio": 0.2
-        }
-      },
-      "name": "ElasticNet-L2-biased"
     }
   ],
   "has_generators": true,
-  "num_configurations": 6
+  "num_configurations": 34
 }

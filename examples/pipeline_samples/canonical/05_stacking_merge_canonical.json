@@ -111,6 +111,21 @@
       }
     },
     {
+      "model": {
+        "class": "nirs4all.operators.models.meta.MetaModel",
+        "params": {
+          "model": {
+            "class": "sklearn.linear_model._ridge.Ridge",
+            "params": {
+              "alpha": 0.5
+            }
+          },
+          "source_models": "all"
+        }
+      },
+      "name": "Branch-Ridge"
+    },
+    {
       "merge": {
         "predictions": [
           {
@@ -127,7 +142,8 @@
           },
           {
             "branch": 2,
-            "select": "all"
+            "select": "all",
+            "metric": "rmse"
           }
         ],
         "features": [
@@ -139,15 +155,9 @@
     },
     {
       "model": {
-        "class": "nirs4all.operators.models.meta.MetaModel",
+        "class": "sklearn.linear_model._ridge.Ridge",
         "params": {
-          "model": {
-            "class": "sklearn.linear_model._ridge.Ridge",
-            "params": {
-              "alpha": 0.5
-            }
-          },
-          "source_models": "all"
+          "alpha": 0.5
         }
       },
       "name": "Meta-Ridge"

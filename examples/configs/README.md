@@ -76,7 +76,7 @@ nirs4all config validate examples/configs/datasets/regression_basic.yaml
 | `global_params` | object | Loading parameters (delimiter, header_unit, etc.) |
 | `experimental_relation_pipeline` | bool | Opt in to source-aware heterogeneous repetition contracts |
 | `repetition_spec` | object | Physical sample key, source repetition columns, cardinalities and missing policies |
-| `representations` | list | `rep_fusion` materialization plans such as `per_source_aggregate` or `cartesian_full` |
+| `representations` | list | Materialization plans such as `per_source_aggregate` or `cartesian_full` |
 | `reducers` | list | `ReductionPlan` declarations for score, refit, meta features and final output |
 | `fit_influence` | object | Fit influence policy for derived rows, separate from prediction reducers |
 | `meta_features` | object | Late-fusion or stacking alignment contract |
