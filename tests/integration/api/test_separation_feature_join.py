@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import pytest
 from dag_ml import DagMlRuntimeError
+from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import StandardScaler
@@ -260,3 +261,17 @@ def test_inner_folds_of_a_residual_model_can_lack_a_site(tmp_path: Path) -> None
               {"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)}]
     with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         assert np.isfinite(result.cv_best_score) and np.isfinite(result.best_rmse)
+
+
+def test_sites_with_different_feature_counts_are_never_joined(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two features of one site and three of the other have no common columns, so no model learns them."""
+    X = np.random.default_rng(59).normal(size=(24, 5))
+    data = SpectroDataset("two-widths")
+    data.add_samples(X, {"partition": "train"})
+    data.add_targets(X[:, 0] + X[:, 1])
+    data.add_metadata(np.tile(["east", "west"], 12)[:, None], headers=["site"])
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
+    steps = {"east": [SelectKBest(f_regression, k=2)], "west": [SelectKBest(f_regression, k=3)]}
+    pipeline = [KFold(3), {"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}, {"model": Ridge()}]
+    with pytest.raises((ValueError, DagMlRuntimeError), match="branches produced different feature widths"):
+        nirs4all.run(pipeline, data, workspace_path=tmp_path, save_charts=False, verbose=0)

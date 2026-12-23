@@ -228,3 +228,41 @@ def test_tensorflow_supervised_fold_sum_keeps_independent_points_without_refit(t
             result.export(archive)
         assert (refused.value.verb, refused.value.cause) == ("export", "unsupported_capability")
         assert not archive.exists()
+
+
+def test_tensorflow_after_a_supervised_step_is_fitted_on_the_training_rows_of_each_fold(tmp_path, tensorflow):
+    from nirs4all.controllers.models.tensorflow_model import TensorFlowModelController
+
+    rng = np.random.default_rng(37)
+    x = rng.normal(size=(30, 8)).astype(np.float32)
+    y = rng.normal(size=30).astype(np.float32)
+    keras = tensorflow.keras
+    template = keras.Sequential([
+        keras.layers.Input((3, 1)), keras.layers.Flatten(),
+        keras.layers.Dense(1, kernel_initializer="ones", bias_initializer="zeros"),
+    ])
+    stages = [
+        StandardScaler(), SelectKBest(f_regression, k=3), KFold(2),
+        {"model": template, "train_params": {"epochs": 1, "learning_rate": 0.0, "verbose": 0}},
+    ]
+    fit = TensorFlowModelController._train_model
+    fitted = []
+
+    def observe(controller, model, features, targets, *args, **kwargs):
+        fitted.append((np.array(features), np.ravel(targets)))
+        return fit(controller, model, features, targets, *args, **kwargs)
+
+    with patch.object(TensorFlowModelController, "_train_model", observe), nirs4all.run(
+        stages, {"x_train": x[:24], "y_train": y[:24], "x_test": x[24:], "y_test": y[24:]},
+        workspace_path=tmp_path / "workspace", save_charts=False, verbose=0,
+    ) as result:
+        archive = result.export(tmp_path / "supervised.n4a")
+    # One model per fold, then the final model on all the training rows.
+    scopes = [*(train for train, _ in KFold(2).split(x[:24])), np.arange(24)]
+    assert len(fitted) == len(scopes)
+    for (features, targets), rows in zip(fitted, scopes, strict=True):
+        preparation = make_pipeline(StandardScaler(), SelectKBest(f_regression, k=3)).fit(x[rows], y[rows])
+        np.testing.assert_allclose(features, preparation.transform(x[rows])[:, :, None], rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(targets, y[rows], rtol=1e-6)
+    # The network adds its three inputs, so the archive must return the sum of the prepared columns.
+    np.testing.assert_allclose(nirs4all.predict(archive, x[24:]).y_pred, preparation.transform(x[24:]).sum(axis=1), rtol=1e-5, atol=1e-6)

@@ -235,3 +235,11 @@ def test_a_batch_exports_the_run_of_the_given_row(tmp_path: Path, batch: str) ->
         for run, child in enumerate(result.runs):
             for row in child.predictions.filter_predictions(partition="test", fold_id="final"):
                 check(f"{run}-{row['branch_name']}", run, source=row)
+
+
+@pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
+def test_a_branch_by_a_missing_column_names_the_available_columns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, merge: list[Any]) -> None:
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
+    recipe = [KFold(4), {"branch": {"by_metadata": "farm", "steps": [{"model": Ridge()}]}}, *merge]
+    with pytest.raises(ValueError, match=r"'farm' not found\. Available: \['site'\]"):
+        nirs4all.run(recipe, _three_sites()[0], workspace_path=tmp_path, save_charts=False, verbose=0)

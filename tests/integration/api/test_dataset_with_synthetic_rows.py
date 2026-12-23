@@ -105,3 +105,20 @@ def test_unsupported_synthetic_rows_are_refused_before_training(tmp_path, monkey
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
     with pytest.raises(RtError, match=message):
         nirs4all.run([*recipe, {"model": Ridge()}], _dataset(**dataset), workspace_path=tmp_path, save_charts=False, verbose=0)
+
+
+@pytest.mark.parametrize("splitter", [[KFold(3)], []], ids=["cv", "no-splitter"])
+@pytest.mark.filterwarnings("ignore::nirs4all.pipeline.dagml.full_train.NoSplitEvaluationWarning")
+def test_the_prediction_of_a_synthetic_row_keeps_its_own_id_and_the_target_of_its_origin(tmp_path, splitter) -> None:
+    spectra = np.concatenate([X, NOISY.reshape(-1, 5)])
+    origins = np.concatenate([np.arange(TOTAL), np.repeat(np.arange(TRAIN), 2)])
+    folds = [fit for fit, _ in KFold(3).split(X[:TRAIN])] if splitter else [np.arange(TRAIN)]
+    with nirs4all.run([*splitter, {"model": Ridge()}], _dataset(), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        for fold, fit in enumerate(folds):
+            row, = result.predictions.filter_predictions(partition="train", fold_id=str(fold) if splitter else "final", load_arrays=True)
+            ids = np.asarray(row["sample_indices"])
+            np.testing.assert_array_equal(np.sort(ids), np.flatnonzero(np.isin(origins, fit)))
+            assert len(set(row["metadata"]["physical_sample_id"])) == len(ids)
+            np.testing.assert_allclose(np.ravel(row["y_true"]), Y[origins[ids]], rtol=1e-6)
+            expected = Ridge().fit(spectra[ids], Y[origins[ids]]).predict(spectra[ids])
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=0, atol=2e-6)

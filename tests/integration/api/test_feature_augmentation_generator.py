@@ -84,3 +84,11 @@ def test_generated_methods_feature_channels_keep_each_candidate_predictions(tmp_
     ids = np.asarray(refit["sample_indices"])
     assert set(ids) == set(range(len(y)))
     np.testing.assert_allclose(np.asarray(refit["y_pred"]).ravel(), fitted[winner][ids], rtol=0, atol=1e-10)
+
+
+def test_an_unknown_feature_augmentation_action_is_refused_before_training(tmp_path, monkeypatch):
+    monkeypatch.setattr(PLSRegression, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
+    x = np.random.default_rng(42).uniform(0.1, 2, (24, 8))
+    recipe = [{"feature_augmentation": [MinMaxScaler()], "action": "append"}, KFold(3), {"model": PLSRegression(n_components=2)}]
+    with pytest.raises(ValueError, match=r"invalid feature_augmentation action 'append'; must be one of \['add', 'extend', 'replace'\]"):
+        nirs4all.run(recipe, (x, x[:, 0]), workspace_path=tmp_path, save_charts=False, verbose=0)

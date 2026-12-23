@@ -89,3 +89,11 @@ def test_keys_that_no_run_reads_are_named_and_the_others_are_kept():
     assert len(unused) == 1
     assert "'sample_weight', 'wavelength'" in unused[0]
     assert "'specimen'" not in unused[0] and "'task_type'" in unused[0]
+
+
+@pytest.mark.parametrize("splitter", [GroupKFold(3), KFold(3)], ids=["GroupKFold", "KFold"])
+def test_a_split_by_a_missing_column_is_refused_before_training(monkeypatch, splitter):
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
+
+    with pytest.raises(ValueError, match=r"'batch' not found\. Available: \['groups'\]"):
+        _run({"split": splitter, "group_by": "batch"}, FORMS["dict"](LABELS))
