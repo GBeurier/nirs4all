@@ -25,7 +25,7 @@
       "stage": "pipeline",
       "message": "output representation `feature_block_set` is not accepted by controller `controller:n4m.transformer`",
       "kind": "defect",
-      "reason": "Core has no binding for a block transformer over several dataset sources. One table with declared `blocks` works."
+      "reason": "The SDK sends the joined table with a declaration of separate source blocks, which the transformer does not accept. One table with declared `blocks` works."
     },
     "models.ensembles.componentwise_boosting#regressor.multitarget": {
       "stage": "pipeline",

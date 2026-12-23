@@ -62,7 +62,7 @@ most cases comes first. The reasons are those of the conformance files.
 <table class="docutils align-default">
 <thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
 <tbody>
-<tr><td>Python (1)</td><td>Pipeline, defect: Core has no binding for a block transformer over several dataset sources. One table with declared <code>blocks</code> works.</td></tr>
+<tr><td>Python (1)</td><td>Pipeline, defect: The SDK sends the joined table with a declaration of separate source blocks, which the transformer does not accept. One table with declared <code>blocks</code> works.</td></tr>
 </tbody>
 </table>
 </div>

@@ -32,7 +32,7 @@ has run yet. A host that refuses one needs its entry in `hosts/<host>.json`.
 | Entry | Reason |
 | --- | --- |
 | `pls_cox` in `python.json`, and its `json` stage in `r.json` | the dag-ml training and the pipeline package need a score, and there is no concordance metric |
-| `on_pls ...@sources` in `python.json` | needs a Core binding for a block transformer over several sources |
+| `on_pls ...@sources` in `python.json` | needs a change in the SDK: `methods_lane.py` declares separate blocks for a table that it has joined |
 | `spline_y_perturbations ...@batch` in `python.json` | needs Core support for augmented tables that differ by fold |
 | `mixup`, `local_mixup`, `componentwise_boosting ...multitarget` in `python.json` | scope |
 | `archive_refusals` in `node.json` | scope of the older `.n4a` route. An uncommitted Core changelog entry says that this route now accepts classifiers, augmenters, filters, splitters and fit inputs: run the Node battery again when it is committed |
