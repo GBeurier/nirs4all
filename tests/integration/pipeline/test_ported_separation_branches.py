@@ -211,7 +211,6 @@ def test_each_metadata_group_chooses_its_own_operator(sources, sites, tmp_path) 
     _check_groups([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge())], sources, sites, tmp_path)
 
 
-@pytest.mark.filterwarnings("ignore:The branch has choices")
 def test_generated_metadata_groups_with_a_join_keep_the_selected_models(sources, sites, tmp_path) -> None:
     blocks, y = sources
     pipeline = [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}]
@@ -223,7 +222,5 @@ def test_generated_metadata_groups_with_a_join_keep_the_selected_models(sources,
     np.testing.assert_allclose(replay[-len(expected):], [expected[row] for row in sorted(expected)], rtol=TOLERANCE, atol=TOLERANCE)
 
 
-@pytest.mark.filterwarnings("ignore:The branch has choices")
-@pytest.mark.xfail(raises=ValueError, strict=True, reason="DAG-ML removes the join from the plan of a generated variant, so the joined rows have no score; same in published 1.10.0")
 def test_generated_metadata_groups_can_be_joined(sources, sites, tmp_path) -> None:
     _check_groups([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}], sources, sites, tmp_path)

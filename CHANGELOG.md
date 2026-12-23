@@ -211,6 +211,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the result. SDK 1.10.0 left them out without a message.
 - The class probabilities of a group have one column for each class of the
   training rows. A class that the group lacks has probability zero.
+- `_or_` in a `by_metadata` branch before `{"merge": "concat"}` gives the scores
+  and predictions of all groups together, as without the merge. SDK 1.10.0
+  finished with a score of `nan`.
 
 ### Runs without a seed
 
