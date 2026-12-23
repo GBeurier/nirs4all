@@ -2485,6 +2485,14 @@ def _canonical_branch(branch_body: list[Any], branch_index: int) -> dict[str, An
     }
 
 
+def _keep_every_model(branches: list[dict[str, Any]]) -> None:
+    """Without this, DAG-ML forgets a model when a later step of its branch changes the data."""
+    for branch in branches:
+        kinds = [step["kind"] for step in branch["steps"]]
+        if "model" in kinds and set(kinds[kinds.index("model"):]) != {"model"}:
+            branch["metadata"] = {"retain_model_predictions": True}
+
+
 def _run_checkpoint_before_duplication_branch(
     pipeline: list[Any], branches: list[list[Any]], first_model: dict[str, Any] | None, last_model: dict[str, Any],
     spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
@@ -3534,6 +3542,7 @@ def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggr
             _mean_fusion_step(spectro),
         ],
     }
+    _keep_every_model(canonical_dsl["steps"][0]["branches"])
 
     manifests = controller_manifests()
     canonical_dsl["root_seed"] = random_state if random_state is not None else 0
@@ -3735,11 +3744,7 @@ def _assemble_stacking_dsl(
         ],
     }
 
-    for branch in canonical_dsl["steps"][0]["branches"]:
-        kinds = [step["kind"] for step in branch["steps"]]
-        if "model" in kinds and set(kinds[kinds.index("model"):]) != {"model"}:
-            # Without this, DAG-ML forgets a model when a later step of the branch changes the data.
-            branch["metadata"] = {"retain_model_predictions": True}
+    _keep_every_model(canonical_dsl["steps"][0]["branches"])
     authored_models = [step["id"] for branch in canonical_dsl["steps"][0]["branches"] for step in branch["steps"] if step["kind"] == "model"]
     if len(authored_models) > len(branches) and not prediction_aggregations and authored_models != sorted(authored_models):
         canonical_dsl["steps"][1]["sources"] = authored_models  # DAG-ML sorts the names: node:10 would come before node:2.

@@ -575,6 +575,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"aggregate": "mean"` also ignored A. With `save_artifacts=True`, these runs
   ended with an error. In a stack where a branch holds several models and has
   more than ten steps, the columns now follow the recipe too.
+- **Read again the scores of `{"merge": "mean"}` after such a branch.** They left
+  A out, while the exported model used it. Scores and exported model are now the
+  mean of A, B and C. RMSE of an example: 0.822 out of fold and 0.958 on the
+  test rows, now 0.670 and 0.719, the values of scikit-learn. The predictions of
+  the exported model do not change.
 - **Train again a recipe with `_grid_` or `_zip_` beside a step written as
   `{"class": ...}`, or beside `y_processing` with parameters.** SDK 1.10.0
   ignored the sweep without a message and trained one model. For example,

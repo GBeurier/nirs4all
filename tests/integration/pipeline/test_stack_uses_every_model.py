@@ -136,6 +136,24 @@ def test_every_model_is_a_source_of_the_final_model(tmp_path: Path, data: Any, c
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), expected, rtol=0, atol=1e-5)
 
 
+def test_every_model_is_in_the_mean(tmp_path: Path, data: Any) -> None:
+    X, y = data
+    bases = [A, make_pipeline(_pca(), B), _LAST]
+
+    def mean(train: np.ndarray, rows: np.ndarray) -> np.ndarray:
+        return np.mean([np.ravel(clone(base).fit(X[train], y[train]).predict(X[rows])) for base in bases], axis=0)
+
+    pooled = np.empty(N_TRAIN)
+    for train, rows in CV.split(TRAIN):
+        pooled[rows] = mean(train, rows)
+    steps = [CV, {"branch": [_BETWEEN, _OTHER]}, {"merge": "mean"}]
+    with nirs4all.run(steps, (X, y, {"train": N_TRAIN}), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((pooled - y[:N_TRAIN]) ** 2)), abs=1e-5)
+        assert result.best_score == pytest.approx(np.sqrt(np.mean((mean(TRAIN, TEST) - y[TEST]) ** 2)), abs=1e-5)
+        archive = result.export(tmp_path / "mean.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), mean(TRAIN, TEST), rtol=0, atol=1e-5)
+
+
 class _Recorded(LogisticRegression):
     """Keep the rows of each fit: the inner folds are drawn by DAG-ML."""
 
