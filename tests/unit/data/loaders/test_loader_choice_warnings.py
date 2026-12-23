@@ -20,6 +20,8 @@ TARGETS = SPECTRA[:, 0] * 2 + 1
 def load(config, **options):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
+        # Python can close a file that an earlier test left open at any moment. That is not a message of the loader.
+        warnings.simplefilter("ignore", ResourceWarning)
         dataset = DatasetConfigs(config, **options).get_dataset_at(0)
     return dataset, [str(item.message) for item in caught]
 
