@@ -54,8 +54,8 @@ const reports = experiment.compare();
 const blocks = experiment.predictions();
 ```
 
-The local Core CLI verifies the stored view. The experiment exposes its
-workspace identity and revision, the original projection in `view`, and the
+The local Core CLI verifies the stored results. The experiment exposes its
+workspace identity and revision, the results in `view`, and the
 exact query receipt through `toNativeJSON()`. A stale revision fails with a
 Core revision conflict. The reader uses no fitted state. Browser hosts can
 open a closed export with `openExperiment`.

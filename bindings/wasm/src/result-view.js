@@ -6,7 +6,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 // Only these members participated in openExperiment's validation. A snapshot
 // may contain other files under the same prefix, including an unclaimed model.
 export function experimentMemberPaths(view) {
-  const paths = ['experiment.json', 'result_view.json', ...FILES.map(name => `results/${name}`)];
+  const paths = ['experiment.json', ...FILES.map(name => `results/${name}`)];
   if (view.modelPredictionClosure) paths.push('model.n4a');
   return paths;
 }
@@ -80,32 +80,11 @@ export function experimentInspection(manifest, scores, predictions) {
   };
 }
 
-// Compare identities already present in the two JSON projections. This does
-// not read Parquet or validate DAG score semantics.
-function checkProjectedScoreAxes(manifest, scores, predictions) {
-  if (!Object.hasOwn(manifest, 'score_links')) return;
-  const key = ({ producer_node, producer_port, partition, level, fold_id, variant_id }) =>
-    JSON.stringify([producer_node, producer_port, partition, level, fold_id, variant_id]);
-  const reports = new Map(scores.reports.map(report => [key(report), report]));
-  if (reports.size !== scores.reports.length) throw new Error('Ambiguous projected score report');
-  for (const row of predictions) {
-    for (const link of Object.values(object(row.score_links, 'prediction score links'))) {
-      const report = reports.get(key(object(link?.report, 'score report reference')));
-      if (!report) throw new Error('Unresolved projected score report');
-      if (!Array.isArray(row.target_names) || !Array.isArray(report.target_names)
-          || row.target_width !== report.target_width
-          || canonical(row.target_names) !== canonical(report.target_names)) {
-        throw new Error('Projected score target axis differs from prediction row');
-      }
-    }
-  }
-}
-
 /** Open an experiment from exact host-provided member bytes. */
 export async function openExperiment(indexBytes, members) {
   const index = parse(indexBytes, 'experiment.json');
   const inventory = object(members, 'experiment members');
-  if (index.schema !== 'nirs4all.experiment.v1') throw new Error('Unsupported experiment schema');
+  if (index.schema !== 'nirs4all.experiment.v2') throw new Error(`Unsupported experiment schema: ${index.schema}`);
   identifier(index.run_id, 'run_id');
   identifier(index.winner_variant_id, 'winner_variant_id');
   const expected = object(index.results, 'results inventory');
@@ -116,16 +95,14 @@ export async function openExperiment(indexBytes, members) {
     const member = bytes(inventory[`results/${name}`], `results/${name}`);
     if (await sha256(member) !== expected[name]) throw new Error(`Experiment result hash mismatch: ${name}`);
   }
-  const viewBytes = bytes(inventory['result_view.json'], 'result_view.json');
-  if (await sha256(viewBytes) !== index.result_view_sha256) throw new Error('Experiment result view hash mismatch');
-  const view = parse(viewBytes, 'result_view.json');
+  // The owner's reader gives the rows and checks their links to the scores.
+  const native = await loadArchiveV2Native();
+  const { predictions } = JSON.parse(native.read_native_results_json(
+    ...FILES.map(name => inventory[`results/${name}`])));
   const manifest = parse(inventory['results/manifest.json'], 'native manifest');
   identifier(manifest.selected_variant_id, 'manifest selected_variant_id');
   identifier(manifest.run_id, 'manifest run_id');
   const scores = parse(inventory['results/score_set.json'], 'native score set');
-  if (canonical(view.manifest) !== canonical(manifest) || canonical(view.score_set) !== canonical(scores)) {
-    throw new Error('Result view disagrees with native metadata');
-  }
   // The native writer stores canonical score JSON bytes. Hash those exact
   // bytes: JavaScript number serialization can change 1.0 to 1.
   const scoreHash = await sha256(inventory['results/score_set.json']);
@@ -134,15 +111,7 @@ export async function openExperiment(indexBytes, members) {
       || manifest.selected_variant_id !== index.winner_variant_id) {
     throw new Error('Native result manifest is inconsistent');
   }
-  const predictions = view.predictions;
   const inspection = experimentInspection(manifest, scores, predictions);
-  for (const row of predictions) {
-    if (!Array.isArray(row.sample_indices) || !Array.isArray(row.sample_ids)
-        || (row.sample_ids.length !== 0 && row.sample_ids.length !== row.sample_indices.length)
-        || new Set(row.sample_ids).size !== row.sample_ids.length) {
-      throw new Error('Prediction sample identities are invalid');
-    }
-  }
   let archive = null, calibratedArchive = null;
   if (index.model_archive !== null) {
     if (index.model_archive?.path !== 'model.n4a') throw new Error('Model archive reference is invalid');
@@ -150,13 +119,12 @@ export async function openExperiment(indexBytes, members) {
     if (await sha256(archive) !== index.model_archive.sha256) throw new Error('Model archive hash mismatch');
     // Core validates the selected native closure on read and returns the exact root and evidence bytes.
     const opened = await readPortableArchiveV2(archive);
-    const nativeArchive = await loadArchiveV2Native();
     const packageJson = decoder.decode(bytes(opened.package, 'native predictor package'));
     const packagePayload = object(JSON.parse(packageJson), 'native predictor package');
     if (packagePayload.conformal_calibration != null) {
       calibratedArchive = {
         packageJson, sha256: opened.archiveSha256,
-        present: nativeArchive.calibrated_methods_points_json,
+        present: native.calibrated_methods_points_json,
       };
     }
     const outcome = parse(opened.trainingOutcome, 'native training outcome');
@@ -167,11 +135,10 @@ export async function openExperiment(indexBytes, members) {
         || canonical(scores) !== canonical(outcome.score_set)) {
       throw new Error('Model archive does not close over experiment winner');
     }
-    nativeArchive.validate_training_predictions_json(
+    native.validate_training_predictions_json(
       decoder.decode(opened.trainingOutcome), JSON.stringify(predictions),
     );
   }
-  checkProjectedScoreAxes(manifest, scores, predictions);
   return Object.freeze({
     validationLevel: 'hashed_native_projection',
     modelPredictionClosure: archive !== null,

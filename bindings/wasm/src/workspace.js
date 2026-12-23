@@ -3,6 +3,8 @@ import { experimentMemberPaths, openExperiment } from './result-view.js';
 import { loadArchiveV2Native } from './archive-v2.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
+const EXPERIMENT = 'nirs4all.experiment.v2';
+const MEMBER = /^(experiment\.json|model\.n4a|host_state|results\/(manifest\.json|score_set\.json|predictions\.parquet))$/u;
 const digestPattern = /^[a-f0-9]{64}$/u;
 
 function isObject(value) {
@@ -14,7 +16,7 @@ function isDigest(value) {
 }
 
 function isPortableExperiment(record) {
-  return record.profile === 'nirs4all.experiment.v1' && !Object.hasOwn(record, 'host_refit');
+  return record.profile === EXPERIMENT && !Object.hasOwn(record, 'host_refit');
 }
 
 function matchesHostRequirement(declared, retained) {
@@ -238,8 +240,13 @@ export async function openWorkspace(indexBytes, members) {
   const unavailable = new Map();
   const experiments = new Map();
   for (const [runId, record] of records) {
-    if (record.profile !== 'nirs4all.experiment.v1') {
-      unavailable.set(runId, `Unsupported workspace experiment profile for run: ${runId}`);
+    if (record.profile !== EXPERIMENT) {
+      unavailable.set(runId, `Unsupported workspace experiment profile for run: ${runId} (${record.profile})`);
+      continue;
+    }
+    const later = Object.keys(record.members ?? {}).find(name => !MEMBER.test(name));
+    if (later !== undefined) {
+      unavailable.set(runId, `Unsupported workspace experiment member for run: ${runId} (${later})`);
       continue;
     }
     const primary = await openSnapshotExperiment(record, inventory);
@@ -260,6 +267,10 @@ export async function openWorkspace(indexBytes, members) {
       throw new TypeError(`Complementary workspace experiments disagree: ${runId}`);
     }
     experiments.set(runId, withModel);
+  }
+
+  if (unavailable.size) {
+    console.warn(`The workspace holds runs of another version of nirs4all that cannot be read: ${[...unavailable.values()].join('; ')}`);
   }
 
   const removed = new Map();

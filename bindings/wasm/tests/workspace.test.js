@@ -8,6 +8,7 @@ import test from 'node:test';
 import { openWorkspace } from '../src/workspace.js';
 import { nativeWorkspace } from '../src/native-workspace.js';
 import { openExperiment } from '../src/result-view.js';
+import { RESULTS, nativeResults, rewriteParquet } from './native-results.mjs';
 const fixture = process.env.NIRS4ALL_WORKSPACE_FIXTURE;
 
 function snapshotInputs(directory = fixture) {
@@ -18,6 +19,8 @@ function snapshotInputs(directory = fixture) {
 }
 
 const objectPath = digest => `objects/${digest}`;
+const recordResults = (record, members) => nativeResults(Object.fromEntries(
+  RESULTS.map(name => [name, members[objectPath(record.members[name].sha256)]])));
 const indexBytesFor = index => Buffer.from(JSON.stringify(index));
 
 function retainObject(index, members, bytes) {
@@ -40,7 +43,7 @@ test('native workspace snapshot queries native results and exports fit-free life
   assert.ok(!('sdkSchemaVersion' in workspace));
   const run = workspace.runs()[0].runId;
   const record = index.catalog.runs.find(item => item.run_id === run);
-  const view = JSON.parse(members[objectPath(record.members['result_view.json'].sha256)]);
+  const view = await recordResults(record, members);
   assert.deepEqual(workspace.predictions(run), view.predictions);
   assert.equal(workspace.compare(run).length, view.score_set.reports.length);
   if (process.env.NIRS4ALL_METHODS_JS && process.env.NIRS4ALL_WORKSPACE_PREDICT_DATA) {
@@ -169,7 +172,7 @@ test('workspace refuses inconsistent inventory and unsupported or ambiguous expe
   const { index, indexBytes, members } = snapshotInputs();
   await assert.rejects(openWorkspace(indexBytes, { ...members, 'catalog.sqlite-wal': Buffer.from('journal') }), /unlisted/);
   const [record] = index.catalog.runs;
-  const object = objectPath(record.members['result_view.json'].sha256);
+  const object = objectPath(record.members['results/predictions.parquet'].sha256);
   const missing = { ...members };
   delete missing[object];
   await assert.rejects(openWorkspace(indexBytes, missing), /Missing workspace member bytes/);
@@ -212,7 +215,7 @@ test('workspace exposes verified host results and refuses host execution', { ski
   state[0] ^= 1;
   assert.deepEqual(evidence.read('host_state'), new Uint8Array(members[objectPath(sha256)]));
   assert.throws(() => evidence.read('model.n4a'), /Model not retained/);
-  const view = JSON.parse(new TextDecoder().decode(evidence.read('result_view.json')));
+  const view = await recordResults(record, members);
   const lineage = view.manifest.refit_lineage;
   assert.equal(record.validation_level, lineage
     ? 'native_results_and_unmeasured_host_refit'
@@ -252,7 +255,7 @@ test('workspace exposes verified host results and refuses host execution', { ski
   badRecord.host_refit.requirement.node = 'other';
   await assert.rejects(openWorkspace(indexBytesFor(bad), members), /host refit differs/);
   badRecord.host_refit.requirement.node = record.host_refit.requirement.node;
-  badRecord.members.host_state = record.members['result_view.json'];
+  badRecord.members.host_state = record.members['results/manifest.json'];
   await assert.rejects(openWorkspace(indexBytesFor(bad), members), /host refit differs/);
   if (lineage) {
     const changed = structuredClone(index);
@@ -263,8 +266,6 @@ test('workspace exposes verified host results and refuses host execution', { ski
     const manifest = retainObject(changed, changedMembers, indexBytesFor(view.manifest));
     entry.members['results/manifest.json'] = manifest;
     experiment.results['manifest.json'] = manifest.sha256;
-    entry.members['result_view.json'] = retainObject(changed, changedMembers, indexBytesFor(view));
-    experiment.result_view_sha256 = entry.members['result_view.json'].sha256;
     entry.members['experiment.json'] = retainObject(changed, changedMembers, indexBytesFor(experiment));
     entry.sha256 = entry.members['experiment.json'].sha256;
     await assert.rejects(openWorkspace(indexBytesFor(changed), changedMembers), /host refit differs/);
@@ -304,35 +305,40 @@ test('workspace binds named host refits to exact measured outputs', { skip: !nam
   catalogOnly.catalog.runs.find(entry => entry.run_id === run).host_refit.outputs.reverse();
   await assert.rejects(openWorkspace(indexBytesFor(catalogOnly), members), /host refit differs/);
 
-  async function refuse(change) {
+  async function refuse(change, message = /host refit differs/) {
     const forged = structuredClone(index);
     const objects = { ...members };
     const entry = forged.catalog.runs.find(item => item.run_id === run);
-    const view = JSON.parse(objects[objectPath(entry.members['result_view.json'].sha256)]);
+    const rows = 'results/predictions.parquet';
     const header = JSON.parse(objects[objectPath(entry.sha256)]);
-    change(entry.host_refit.outputs, view.predictions, entry);
-    // Rewrite the portable view and its hash inventory consistently so the
+    const parquet = change(entry.host_refit.outputs, objects[objectPath(entry.members[rows].sha256)], entry);
+    // Rewrite the members and their hash inventory consistently so the
     // test reaches declaration and output binding validation.
-    view.manifest.host_refit = entry.host_refit;
-    const manifest = retainObject(forged, objects, indexBytesFor(view.manifest));
-    const nativeView = retainObject(forged, objects, indexBytesFor(view));
+    const manifest = retainObject(forged, objects, indexBytesFor({
+      ...JSON.parse(objects[objectPath(entry.members['results/manifest.json'].sha256)]), host_refit: entry.host_refit }));
+    if (parquet) entry.members[rows] = retainObject(forged, objects, parquet);
     header.results['manifest.json'] = manifest.sha256;
-    header.result_view_sha256 = nativeView.sha256;
+    header.results['predictions.parquet'] = entry.members[rows].sha256;
     const experiment = retainObject(forged, objects, indexBytesFor(header));
     entry.members['results/manifest.json'] = manifest;
-    entry.members['result_view.json'] = nativeView;
     entry.members['experiment.json'] = experiment;
     entry.sha256 = experiment.sha256;
-    await assert.rejects(openWorkspace(indexBytesFor(forged), objects), /host refit differs/);
+    await assert.rejects(openWorkspace(indexBytesFor(forged), objects), message);
   }
 
   await refuse(outputs => { outputs[1].producer_port = 'other'; });
   await refuse(outputs => { outputs[1].variant_id = 'variant:absent'; });
   await refuse(outputs => { outputs[1].output_binding_id = outputs[0].output_binding_id; });
-  await refuse((outputs, predictions) => {
-    const row = predictions.find(item => item.variant_id === outputs[1].variant_id);
-    row.score_links[row.partition].purpose = 'model_selection';
-  });
+  await refuse((outputs, parquet) => {
+    const row = rows.find(item => item.variant_id === outputs[1].variant_id);
+    const [{ report }] = Object.values(row.score_links);
+    // An absent fold_id is a null one. Its place holds the longer purpose.
+    const { fold_id: _, ...key } = report;
+    const text = JSON.stringify({ [row.partition]: { purpose: 'model_selection', report: key } });
+    const stored = Buffer.from(parquet).toString('latin1').match(/\{"(train|test|val)":\{"(purpose|report)".*?\}\}/gu)
+      .find(item => item.includes(outputs[1].variant_id));
+    return rewriteParquet(parquet, [stored], [text.padEnd(stored.length)]);
+  }, /unique primary measurement/); // The owner refuses it first.
   await refuse((_, __, entry) => { entry.requirements[0].lock_sha256 = 'f'.repeat(64); });
 });
 
@@ -377,11 +383,11 @@ test('workspace validates both complementary experiments and retains the model i
   const inconsistent = structuredClone(index);
   const scoreOnly = structuredClone(first.model_retained ? second : first);
   const experiment = JSON.parse(members[objectPath(scoreOnly.sha256)]);
-  const view = JSON.parse(members[objectPath(scoreOnly.members['result_view.json'].sha256)]);
-  view.predictions[0].dataset = 'different-display-data';
-  const retainedView = retainObject(inconsistent, members, indexBytesFor(view));
-  scoreOnly.members['result_view.json'] = retainedView;
-  experiment.result_view_sha256 = retainedView.sha256;
+  const parquet = members[objectPath(scoreOnly.members['results/predictions.parquet'].sha256)];
+  const { predictions: [{ dataset }] } = await recordResults(scoreOnly, members);
+  scoreOnly.members['results/predictions.parquet'] = retainObject(inconsistent, members,
+    rewriteParquet(parquet, [dataset], [dataset.replace(/./gu, '-')]));
+  experiment.results['predictions.parquet'] = scoreOnly.members['results/predictions.parquet'].sha256;
   scoreOnly.members['experiment.json'] = retainObject(inconsistent, members, indexBytesFor(experiment));
   scoreOnly.sha256 = scoreOnly.members['experiment.json'].sha256;
   inconsistent.catalog.runs[0] = retained;

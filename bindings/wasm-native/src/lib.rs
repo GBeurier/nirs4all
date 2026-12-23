@@ -88,6 +88,18 @@ pub fn lower_staged_selection_recipe_json(recipe: &js_sys::JsString) -> Result<S
     Ok(serde_json::to_string(&request)?)
 }
 
+/// Read the owner's result members. Core adds no second Parquet reader.
+#[wasm_bindgen]
+pub fn read_native_results_json(
+    manifest: &[u8],
+    score_set: &[u8],
+    predictions: Vec<u8>,
+) -> Result<String, JsError> {
+    let view = dag_ml_results::read_native_results_bytes(manifest, score_set, predictions)
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    Ok(serde_json::to_string(&view)?)
+}
+
 #[wasm_bindgen]
 pub fn project_training_predictions_json(
     outcome_json: &str,

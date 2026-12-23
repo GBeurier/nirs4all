@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { nativeWorkspace, nativeWorkspaceCapabilities, openWorkspaceExperiment } from '../src/index.js';
+import { RESULTS, nativeResults } from './native-results.mjs';
 
 test('workspace refuses ambiguous local operations before dispatch', async () => {
   const operation = { name: 'list' };
@@ -101,7 +102,8 @@ test('public workspace experiment reader uses the exact view without fitted stat
   const dir = await mkdtemp(join(tmpdir(), 'native experiment-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'project');
-  const view = JSON.parse(await readFile(join(fixture, 'result_view.json'), 'utf8'));
+  const view = await nativeResults(Object.fromEntries(await Promise.all(
+    RESULTS.map(async name => [name, await readFile(join(fixture, name))]))));
   const hostRefit = view.manifest.host_refit;
   const run = view.manifest.run_id;
   const created = await nativeWorkspace(path, { name: 'create', project_id: 'orchard' }, { readOnly: false });

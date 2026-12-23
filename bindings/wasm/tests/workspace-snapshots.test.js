@@ -1,27 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { openWorkspace } from '../src/workspace.js';
+import { FIXTURES as fixtures, digest, stored } from './native-results.mjs';
 
 // The native import runs the same cases: native_workspace/snapshot.rs.
-const fixtures = new URL('../../rust/nirs4all/tests/parity/fixtures/workspace_snapshot_v1/', import.meta.url);
 const { archive, cases } = JSON.parse(readFileSync(new URL('cases.json', fixtures)));
-const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-/** Read a ZIP whose members are stored without compression. */
-function stored(bytes) {
-  const members = new Map();
-  let at = bytes.readUInt32LE(bytes.length - 6);
-  for (let left = bytes.readUInt16LE(bytes.length - 12); left > 0; left--) {
-    const size = bytes.readUInt32LE(at + 24), name = bytes.readUInt16LE(at + 28), local = bytes.readUInt32LE(at + 42);
-    assert.equal(bytes.readUInt16LE(at + 10), 0, 'stored member');
-    const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
-    members.set(bytes.toString('utf8', at + 46, at + 46 + name), bytes.subarray(start, start + size));
-    at += 46 + name + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
-  }
-  return members;
-}
 
 function parent(index, pointer) {
   const keys = pointer.split('/').slice(1).map((key) => key.replaceAll('~1', '/').replaceAll('~0', '~')), last = keys.pop();
@@ -32,9 +16,10 @@ function apply(original, change) {
   let members = new Map(original), text = members.get('workspace.json').toString();
   members.delete('workspace.json');
   if (change.rewrite) {
-    const [path, from, to] = change.rewrite, before = members.get(path).toString();
+    // One character for each byte, since a member may be a Parquet file.
+    const [path, from, to] = change.rewrite, before = members.get(path).toString('latin1');
     assert.ok(before.includes(from), path);
-    const bytes = Buffer.from(before.replaceAll(from, to)), sha256 = digest(bytes);
+    const bytes = Buffer.from(before.replaceAll(from, to), 'latin1'), sha256 = digest(bytes);
     members.delete(path); members.set(`objects/${sha256}`, bytes);
     text = text.replaceAll(path.slice('objects/'.length), sha256);
   }
@@ -65,4 +50,21 @@ test('the shared snapshot cases are accepted or refused like the native import',
     if (accept || needs === 'catalog') await read;
     else await assert.rejects(read);
   });
+});
+
+test('runs of another version are named and the other runs stay readable', async (t) => {
+  const { mock } = t, warn = mock.method(console, 'warn', () => {});
+  const later = (index, run) => { index.catalog.runs.push({ ...run, run_id: 'run:later', profile: 'nirs4all.experiment.v3' }); };
+  const member = (index, run) => { index.catalog.runs.push({ ...run, run_id: 'run:later', members: { ...run.members, 'charts.json': { sha256: 'x' } } }); };
+  for (const [change, name] of [[later, 'nirs4all.experiment.v3'], [member, 'charts.json']]) {
+    const members = stored(readFileSync(new URL(archive, fixtures)));
+    const index = JSON.parse(members.get('workspace.json'));
+    members.delete('workspace.json');
+    change(index, index.catalog.runs[0]);
+    const workspace = await openWorkspace(Buffer.from(JSON.stringify(index)), Object.fromEntries(members));
+    assert.deepEqual(workspace.runs().map((run) => run.runId), ['run:snapshot']);
+    assert.ok(workspace.predictions('run:snapshot').length);
+    assert.throws(() => workspace.resolve('run:later'), new RegExp(name));
+    assert.match(warn.mock.calls.at(-1).arguments[0], new RegExp(`another version.*run:later \\(${name}\\)`));
+  }
 });
