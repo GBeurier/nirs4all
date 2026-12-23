@@ -200,6 +200,11 @@ fn file_package(text: &str, identity: Value, metadata: &[&str], folds: bool) -> 
     if folds {
         spec["folds"] = json!({"column":"fold"});
     }
+    if text.starts_with("set,") {
+        spec["sources"][0]["columns"][2]["select"] = json!(["set", "sid", "scan", "fold", "w"]);
+        spec["partitions"] =
+            json!({"by":"column","column":"set","train_values":["train"],"test_values":["test"]});
+    }
     let source = InMemorySource {
         name: "rows.csv".into(),
         payload: SourcePayload::Bytes(text.as_bytes().to_vec()),
@@ -256,6 +261,13 @@ fn default_folds_hold_the_rows_of_the_file() {
         let package = file_package(text, identity.clone(), metadata, false);
         assert_eq!(request_folds(&package).unwrap(), expected, "{case}");
     }
+    // Test rows between the training rows change no fold.
+    let mut lines: Vec<_> = ROWS.lines().map(|line| format!("train,{line}")).collect();
+    lines[0] = lines[0].replace("train", "set");
+    lines.insert(1, "test,s9,o9,a,1.0,1.4,0.27,0.33,0.81".into());
+    lines.insert(5, "test,s0,o0,b,1.0,2.8,0.72,0.16,0.49".into());
+    let mixed = file_package(&(lines.join("\n") + "\n"), by_sample, &plain, false);
+    assert_eq!(request_folds(&mixed).unwrap(), expected, "test rows");
     // Two scans of one sample have no folds: they are refused, not sorted.
     let repeats = json!({"by":"id","key":"sid","observation_id":"scan","repetition_id":"scan"});
     let text = ROWS.replace("s12,o2,b,0.5,4.0", "s7,o2,a,1.0,1.0");
