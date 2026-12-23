@@ -15,11 +15,10 @@ from nirs4all.api.result import RunResult
 from nirs4all.pipeline.config.component_serialization import serialize_component
 from nirs4all.pipeline.random_state import run_seed
 from nirs4all.utils.transform_output import SpectralTransform
+from nirs4all.workspace._project import PROFILE
 
 if TYPE_CHECKING:
     from .tuning_contracts import TuningResult
-
-PROFILE = "nirs4all.python.run.v1"
 
 
 def measurement_partition(row: dict[str, Any]) -> str:

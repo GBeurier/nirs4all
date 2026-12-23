@@ -58,17 +58,17 @@ def prepare_native_workspace(path: Path, *, model: Any, host_refit: bool, save_a
             raise ValueError("A native workspace host experiment requires one local REFIT")
         return identity
 
-    return _measure_runtime(path, classification=isinstance(model, MultimodalClassifier))
+    return {**identity, "result": _measure_runtime(path, classification=isinstance(model, MultimodalClassifier))}
 
 
 def _measure_runtime(path: Path, *, classification: bool) -> dict[str, Any]:
     """Measure files selected by the loaded Python modules in this process."""
     import dag_ml._dag_ml as dag_native
     import n4m
-    from nirs4all_core import native_workspace
     from nirs4all_core.methods import multimodal
 
     from . import methods_multimodal
+    from .host_dependencies import runtime_inventory
 
     library = Path(n4m.library_path())
     if not library.is_absolute() or not library.is_file():
@@ -93,7 +93,7 @@ def _measure_runtime(path: Path, *, classification: bool) -> dict[str, Any]:
         "executable": str(Path(sys.executable).resolve(strict=True)),
         "components": components,
     }
-    return native_workspace(path, "runtime_inventory", installation=installation, read_only=True)
+    return runtime_inventory(path, installation)
 
 
 def publish_native_workspace_result(path: Path, measured: dict[str, Any], result: MethodsMultimodalRunResult) -> None:
@@ -118,8 +118,7 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
         outcome_path.write_text(result._methods_multimodal_outcome.json(), encoding="utf-8")
         package_path.write_text(package.json(), encoding="utf-8")
         check_cancellation()
-        current = _measure_runtime(path, classification=result.native_profile == CLASSIFICATION_PROFILE)
-        if current["result"] != inventory:
+        if _measure_runtime(path, classification=result.native_profile == CLASSIFICATION_PROFILE) != inventory:
             raise RuntimeError("inventory_changed: the measured runtime changed during training")
         # Core checks the workspace and the revision on the same catalog connection.
         receipt = publish_at_current_revision(

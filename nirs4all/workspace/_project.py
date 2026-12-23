@@ -16,6 +16,7 @@ from .compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, inspect_works
 if TYPE_CHECKING:
     from nirs4all_core import Workspace
 
+PROFILE = "nirs4all.python.run.v1"
 RUN_END = "nirs4all.python.run-end.v1"
 _T = TypeVar("_T")
 

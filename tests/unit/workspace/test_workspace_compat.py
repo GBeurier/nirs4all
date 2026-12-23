@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -114,3 +116,15 @@ def test_workspace_store_refuses_filesystem_legacy_workspace(tmp_path):
     assert caught.value.detected_format == "fs-runs-legacy"
     assert manifest.read_text(encoding="utf-8") == "run_id: run-1\n"
     assert not (workspace / "store.sqlite").exists()
+
+
+def test_first_list_of_runs_does_not_load_the_training_api(tmp_path):
+    code = """
+import sys
+from nirs4all.workspace.store import WorkspaceStore
+
+with WorkspaceStore(sys.argv[1]) as store:
+    assert store.list_runs().height == 0
+assert "nirs4all.api" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code, str(tmp_path / "workspace")], check=True, timeout=120)

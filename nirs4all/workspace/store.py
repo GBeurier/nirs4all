@@ -23,8 +23,8 @@ import yaml
 from nirs4all.core.task_type import matches_task_type
 
 from ._fields import canonical_optional_id
-from ._project import RUN_END as _END
 from ._project import (
+    PROFILE,
     ensure_project,
     group_is_open,
     open_snapshot,
@@ -34,6 +34,7 @@ from ._project import (
     run_timestamp,
     snapshot_pin,
 )
+from ._project import RUN_END as _END
 from ._results import ResultKind, list_result_rows, read_result
 from ._retired import STORE, missing_attribute
 from ._tables import PREDICTION_COLUMNS, RELATION_COLUMNS
@@ -61,8 +62,6 @@ def _record(profile: str, key: str, payload: dict[str, Any], references: list[di
 
 
 def _parents(catalog: dict[str, Any]) -> dict[str, str]:
-    from nirs4all.pipeline.dagml.workspace_record import PROFILE
-
     return {
         row["record_id"]: ref["record_id"]
         for row in catalog["records"] if row["profile"] == PROFILE
@@ -478,8 +477,6 @@ class WorkspaceStore:
         return {prediction_id for prediction_id, visible in listed.items() if not visible}
 
     def _run_records(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
-        from nirs4all.pipeline.dagml.workspace_record import PROFILE
-
         catalog = self._project.index
         active = {(item["run_id"], item["sha256"]): item
                   for item in [*catalog["runs"], *catalog.get("experiment_variants", [])]}

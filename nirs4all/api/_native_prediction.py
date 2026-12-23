@@ -369,7 +369,7 @@ def load_native_predictions(workspace_path: str | Path, dataset_name: str | None
 
 def _evaluation_result(row: Mapping[str, Any]) -> PredictResult:
     """Wrap a stored measurement while keeping source evidence descriptive."""
-    from nirs4all.pipeline.dagml.workspace_record import PROFILE
+    from nirs4all.workspace._project import PROFILE
 
     sample_metadata = dict(_metadata_mapping(row.get("sample_metadata", row.get("metadata"))))
     sample_metadata.pop("result_metadata", None)

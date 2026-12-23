@@ -18,10 +18,10 @@ from typing import Any
 from weakref import WeakValueDictionary
 
 from nirs4all.api.result import PredictResult, RunResult
-from nirs4all.workspace._project import group_is_open, project_pin, publish_at_current_revision, snapshot_pin
+from nirs4all.workspace._project import PROFILE, group_is_open, project_pin, publish_at_current_revision, snapshot_pin
 
 from .workspace_inputs import attach_inputs
-from .workspace_record import PROFILE, run_companion
+from .workspace_record import run_companion
 
 _CODEC = "nirs4all-sdk-host-n4a.v1"
 
@@ -656,8 +656,6 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
 
 def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
     """Describe the Python controller files Core must measure without invoking them."""
-    from importlib.metadata import distribution
-
     import dag_ml._dag_ml as dag_native
     import n4m
 
@@ -665,7 +663,7 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
     from nirs4all.pipeline.bundle import loader
 
     from . import general_archive, node_runner
-    from .host_dependencies import provider_files
+    from .host_dependencies import _package_metadata, provider_files
 
     files = {
         "sdk-controller": node_runner.__file__, "sdk-result": result.__file__,
@@ -763,11 +761,7 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
         extensions.remove("sdk-fit-on-all")
     files.update(provider_files(extensions))
     for package in ("scikit-learn", "numpy", "scipy", "joblib"):
-        dist = distribution(package)
-        metadata = next((f for f in dist.files or [] if f.name == "METADATA" and f.parent.name.endswith(".dist-info")), None)
-        if metadata is None:
-            raise ValueError(f"Missing installed package metadata for {package}")
-        files[package] = str(dist.locate_file(metadata))
+        files[package] = _package_metadata(package)
     return {
         "runtime": "python", "executable": str(Path(sys.executable).resolve(strict=True)),
         "components": [{"id": name, "path": str(Path(file).resolve(strict=True))} for name, file in files.items()],
@@ -806,13 +800,9 @@ def host_providers(steps: Any, *, n_sources: int = 1, checked: Iterable[str] = (
 
 def measure_host_installation(path: Path, identity: dict[str, Any], providers: set[str]) -> None:
     """Pin installed controllers before any estimator is fitted."""
-    from nirs4all_core import native_workspace
+    from .host_dependencies import runtime_inventory, with_releases
 
-    from .host_dependencies import with_releases
-
-    measured = native_workspace(path, "runtime_inventory", installation=with_releases(installation(providers)), read_only=True,
-                                expected_workspace_id=identity["workspace_id"])
-    identity["result"] = measured["result"]
+    identity["result"] = runtime_inventory(path, with_releases(installation(providers)))
     identity["python_providers"] = sorted(providers)
 
 
@@ -1085,7 +1075,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     from nirs4all import __version__
 
     from .cancellation import check_cancellation
-    from .host_dependencies import with_releases
+    from .host_dependencies import runtime_inventory, with_releases
     from .native_results import write_workspace_experiment
 
     check_cancellation()
@@ -1142,13 +1132,13 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
         if not named and not ranked:
             _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
         archive.rename(experiment / "host_state")
-        current = native_workspace(path, "runtime_inventory", installation=with_releases(installation(providers)), read_only=True)
-        if current["result"] != measured["result"]:
+        current = runtime_inventory(path, with_releases(installation(providers)))
+        if current != measured["result"]:
             raise RuntimeError("inventory_changed: the measured runtime changed during training")
         check_cancellation()
         receipt = publish_at_current_revision(
             path, "import_host_experiment", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
-            check=_parent_is_open(path, measured), artifact=str(experiment), inventories=[current["result"]], **fields,
+            check=_parent_is_open(path, measured), artifact=str(experiment), inventories=[current], **fields,
         )
     _attach_receipt(result, path, run_id, receipt, entry, chains)
     # Native export read an independent copy of the captured artifacts. Neither

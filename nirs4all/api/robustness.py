@@ -1647,7 +1647,7 @@ def _workspace_predictor(
     stack: ExitStack, workspace_path: Path, prediction_id: str, prediction: PredictResult, y_true: Any,
 ) -> _WorkspaceRefit:
     from nirs4all.pipeline.dagml.host_workspace import open_host_refit
-    from nirs4all.pipeline.dagml.workspace_record import PROFILE
+    from nirs4all.workspace._project import PROFILE
 
     native = prediction.metadata.get("native_prediction", {})
     evidence = prediction.robustness_evidence or {}

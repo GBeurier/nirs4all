@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
 import platform
 import sys
 from ctypes import CDLL
+from functools import lru_cache
 from importlib import import_module
 from importlib.machinery import EXTENSION_SUFFIXES, ModuleSpec, PathFinder
 from importlib.metadata import Distribution, PackageNotFoundError, distribution, packages_distributions
@@ -16,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import cloudpickle
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 _PROFILES = {
     "lightgbm": ("lightgbm.sklearn", ("LGBMClassifier", "LGBMRegressor"), ("lightgbm",)),
@@ -103,6 +106,46 @@ def component_provider(component: Any) -> str | None:
     return None
 
 
+_measured: dict[str, tuple[list[Any], dict[str, Any]]] = {}
+
+
+def runtime_inventory(path: Path, installation: dict[str, Any]) -> dict[str, Any]:
+    """Let Core hash the interpreter and the given files, and hash the same files again only when one of them changed."""
+    from nirs4all_core import native_workspace
+
+    key = json.dumps(installation, sort_keys=True)
+    # Read before the hash: a file replaced during the hash has another state at the next call.
+    files = map(os.stat, (installation["executable"], *(item["path"] for item in installation["components"])))
+    state = [(file.st_size, file.st_mtime_ns, file.st_ctime_ns, file.st_dev, file.st_ino) for file in files]
+    known = _measured.get(key)
+    if known is None or known[0] != state:
+        inventory: dict[str, Any] = native_workspace(path, "runtime_inventory", installation=installation, read_only=True)["result"]
+        _measured[key] = known = state, inventory
+    return known[1]
+
+
+def _package_folders() -> tuple[tuple[str, int], ...]:
+    """Name each import folder and its last change: installing or removing a package changes its folder."""
+    folders = [os.path.abspath(entry) for entry in sys.path]
+    return tuple((folder, os.stat(folder).st_mtime_ns) for folder in folders if os.path.exists(folder))
+
+
+@lru_cache(maxsize=64)
+def _read_files(name: str, folders: tuple[tuple[str, int], ...]) -> dict[str, Any]:
+    dist = distribution(name)
+    return {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
+
+
+def _wheel_files(name: str) -> dict[str, Any]:
+    """Locate the files of an installed package. Its list is read again only when an import folder changed."""
+    return _read_files(name, _package_folders())
+
+
+@lru_cache(maxsize=1)
+def _read_owners(folders: tuple[tuple[str, int], ...]) -> Mapping[str, list[str]]:
+    return packages_distributions()
+
+
 def _installed_path(value: Any, label: str) -> Path:
     try:
         path = Path(value)
@@ -115,22 +158,21 @@ def _installed_path(value: Any, label: str) -> Path:
     raise ValueError(f"Unmeasured installed file for {label}")
 
 
-def _provider_distribution(name: str, candidates: tuple[str, ...]) -> Distribution:
+def _provider_inventory(name: str, candidates: tuple[str, ...]) -> dict[str, Any]:
     matches = []
     for candidate in candidates:
         try:
-            matches.append(distribution(candidate))
+            matches.append(_wheel_files(candidate))
         except PackageNotFoundError:
             continue
-    if len(matches) != 1 or not matches[0].files:
+    if len(matches) != 1 or not matches[0]:
         raise ValueError(f"Expected one installed wheel inventory for booster provider {name}")
     return matches[0]
 
 
 def _provider_files(name: str) -> dict[str, str]:
     namespace, _, candidates = _PROFILES[name]
-    dist = _provider_distribution(name, candidates)
-    inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
+    inventory = _provider_inventory(name, candidates)
     metadata = [
         path for relative, path in inventory.items()
         if relative.endswith(".dist-info/METADATA") and relative.count("/") == 1
@@ -217,8 +259,7 @@ def _autogluon_provider_files() -> dict[str, str]:
     files = _provider_files("lightgbm")
     for package, names in modules.items():
         name = f"autogluon-{package}"
-        dist = _provider_distribution(name, (name,))
-        inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
+        inventory = _provider_inventory(name, (name,))
         metadata = [p for f, p in inventory.items() if f.endswith(".dist-info/METADATA") and f.count("/") == 1]
         if len(metadata) != 1:
             raise ValueError(f"Expected exactly one installed {name} wheel metadata file")
@@ -288,7 +329,7 @@ def caller_providers(steps: Any, packages: Iterable[str] = ()) -> tuple[set[str]
         collector.dump(steps)
     except Exception as exc:  # noqa: BLE001 -- a component may raise anything from its own reducer
         unmeasured.add(f"component without a serialized form ({type(exc).__name__})")
-    owners = packages_distributions()
+    owners = _read_owners(_package_folders())
     for module in collector.modules | _declared_modules(steps):
         package = module.partition(".")[0]
         if package in _BASELINE_PACKAGES or package in sys.stdlib_module_names and module != "__main__":
@@ -306,12 +347,11 @@ def caller_providers(steps: Any, packages: Iterable[str] = ()) -> tuple[set[str]
 
 
 def _wheel_owns(name: str, package: str, source: Path) -> bool:
-    dist = distribution(name)
-    return _wheel_metadata(dist) is not None and source.is_relative_to(Path(str(dist.locate_file(package))).resolve())
+    return _wheel_metadata(name) is not None and source.is_relative_to(Path(str(distribution(name).locate_file(package))).resolve())
 
 
-def _wheel_metadata(dist: Distribution) -> Any:
-    return next((file for file in dist.files or () if file.name == "METADATA" and file.parent.name.endswith(".dist-info")), None)
+def _wheel_metadata(name: str) -> Any:
+    return next((path for relative, path in _wheel_files(name).items() if relative.endswith(".dist-info/METADATA")), None)
 
 
 def _caller_module_origin(module: str) -> Path:
@@ -322,13 +362,12 @@ def _caller_module_origin(module: str) -> Path:
 
 def _package_metadata(name: str) -> str:
     try:
-        dist = distribution(name)
+        metadata = _wheel_metadata(name)
     except PackageNotFoundError as exc:
         raise ValueError(f"Missing installed package: {name}") from exc
-    metadata = _wheel_metadata(dist)
     if metadata is None:
         raise ValueError(f"Missing installed package metadata for {name}")
-    return str(_installed_path(dist.locate_file(metadata), name))
+    return str(_installed_path(metadata, name))
 
 
 def framework_factory_provider(model: Any) -> tuple[str, str] | None:
@@ -385,10 +424,9 @@ def _framework_template_files(framework: str) -> dict[str, str]:
     files = {f"{framework}-template-sdk-builder": _installed_path(Path(__file__).resolve().with_name("framework_templates.py"), "framework templates")}
     if framework == "tensorflow":
         try:
-            dist = distribution("keras")
+            inventory = _wheel_files("keras")
         except PackageNotFoundError as exc:
             raise ValueError("Measured TensorFlow templates require the installed keras wheel") from exc
-        inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
         for module in keras_template_modules():
             files[f"tensorflow-template-{module}"] = _wheel_module(inventory, module)
     # Flax Dense and the SDK DynamicModel/Flatten sources belong to the
@@ -402,10 +440,9 @@ def _framework_provider_files(framework: str) -> dict[str, str]:
     library_dist, libraries = _FRAMEWORK_LIBRARIES[framework]
     for name, modules in _FRAMEWORK_WHEELS[framework].items():
         try:
-            dist = distribution(name)
+            inventory = _wheel_files(name)
         except PackageNotFoundError as exc:
             raise ValueError(f"Measured {framework} requires the installed {name} wheel") from exc
-        inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
         metadata = [path for relative, path in inventory.items() if relative.endswith(".dist-info/METADATA") and relative.count("/") == 1]
         if len(metadata) != 1:
             raise ValueError(f"Measured {framework} requires one metadata file for {name}")
@@ -441,10 +478,9 @@ def _framework_provider_files(framework: str) -> dict[str, str]:
 
 def _torch_provider_files() -> dict[str, str]:
     try:
-        dist = distribution("torch")
+        inventory = _wheel_files("torch")
     except PackageNotFoundError as exc:
         raise ValueError("Measured Torch requires an installed Torch wheel") from exc
-    inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
     metadata = [
         path for relative, path in inventory.items()
         if relative.endswith(".dist-info/METADATA") and relative.count("/") == 1
@@ -502,7 +538,7 @@ def with_releases(installation: dict[str, Any]) -> dict[str, Any]:
             dist = Distribution.at(path.parent)
             return f"{dist.metadata['Name']} {dist.version}"
         # Any other file belongs to a wheel, or it is the caller's own code.
-        owners = packages_distributions() if owners is None else owners
+        owners = _read_owners(_package_folders()) if owners is None else owners
         roots = {Path(entry).resolve() for entry in sys.path if entry}
         package = next((item.name.partition(".")[0] for item in (path, *path.parents) if item.parent in roots), "")
         name = next((name for name in owners.get(package, ()) if _wheel_owns(name, package, path)), None)

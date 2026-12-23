@@ -79,7 +79,7 @@ def _open_workspace(path: str | Path) -> Workspace:
 
 
 def _published_runs(project: Workspace) -> _Runs:
-    from nirs4all.pipeline.dagml.workspace_record import PROFILE
+    from nirs4all.workspace._project import PROFILE
 
     catalog = project.index
     entries = {(entry["run_id"], entry["sha256"]): entry

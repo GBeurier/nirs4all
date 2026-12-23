@@ -105,9 +105,7 @@ class RetainedInputs:
         from nirs4all_core import native_workspace
         from nirs4all_io import Dataset
 
-        from nirs4all.workspace._project import snapshot_pin
-
-        from .workspace_record import PROFILE
+        from nirs4all.workspace._project import PROFILE, snapshot_pin
 
         record = project.record(PROFILE, run_id)
         if record is None:

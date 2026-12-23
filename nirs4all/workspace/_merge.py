@@ -13,6 +13,7 @@ import numpy as np
 
 from nirs4all.data.predictions import MergeReport
 
+from ._project import PROFILE
 from .store import WorkspaceStore
 
 _ROW_KEYS = ("dataset_name", "model_name", "model_class", "fold_id", "partition", "preprocessings", "branch_id", "metric", "refit_context")
@@ -58,8 +59,6 @@ def _points(record: dict[str, Any]) -> dict[str, Any]:
 def _copy_run(source: WorkspaceStore, target: WorkspaceStore, run_id: str) -> None:
     """Import one run with its scores, predictions, final model and retained inputs."""
     from nirs4all_core import native_workspace
-
-    from nirs4all.pipeline.dagml.workspace_record import PROFILE
 
     entry, run = source._run_records()[run_id]
     record = source._project.record(PROFILE, run_id)
