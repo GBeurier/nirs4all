@@ -1,8 +1,7 @@
 //! Read a persisted experiment through dag-ml's validated native results store.
 //!
-//! The JSON view is a checked projection for host languages. Scores and
-//! predictions remain owned by the native results triple; a linked Core
-//! Archive V2 is a separate model transport, not a checkpoint or workspace.
+//! Scores and predictions remain owned by the native results triple; a linked
+//! Core Archive V2 is a separate model transport, not a checkpoint or workspace.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -12,6 +11,8 @@ use dag_ml_results::{read_native_results, NativePredictionRow, NativeResultsView
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+/// Index of a closed experiment. Its members have no copy of the result.
+pub(crate) const SCHEMA: &str = "nirs4all.experiment.v2";
 pub(crate) const RESULT_FILES: [&str; 3] =
     ["manifest.json", "score_set.json", "predictions.parquet"];
 
@@ -121,8 +122,9 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
     let index: Value =
         serde_json::from_slice(&fs::read(&index_path).map_err(|error| error.to_string())?)
             .map_err(|error| format!("invalid experiment index: {error}"))?;
-    if required(&index, "schema")? != "nirs4all.experiment.v1" {
-        return Err(invalid("unsupported experiment schema"));
+    let schema = required(&index, "schema")?;
+    if schema != SCHEMA {
+        return Err(format!("unsupported experiment schema: {schema}"));
     }
     let run_id = required(&index, "run_id")?.to_owned();
     let winner_variant_id = required(&index, "winner_variant_id")?.to_owned();
@@ -143,19 +145,7 @@ pub fn open_experiment_results(path: impl AsRef<Path>) -> Result<ExperimentResul
             return Err(invalid(format!("experiment result hash mismatch: {name}")));
         }
     }
-    let projection_path = path.join("result_view.json");
-    if index["result_view_sha256"].as_str() != Some(sha256(&projection_path)?.as_str()) {
-        return Err(invalid("experiment result view hash mismatch"));
-    }
     let native = read_native_results(path.join("results")).map_err(|error| error.to_string())?;
-    let projection: Value =
-        serde_json::from_slice(&fs::read(&projection_path).map_err(|error| error.to_string())?)
-            .map_err(|error| format!("invalid experiment result view: {error}"))?;
-    if projection != serde_json::to_value(&native).map_err(|error| error.to_string())? {
-        return Err(invalid(
-            "experiment result view disagrees with native results",
-        ));
-    }
     if required(&native.manifest, "run_id")? != run_id
         || required(&native.manifest, "selected_variant_id")? != winner_variant_id
     {
@@ -278,9 +268,6 @@ pub fn save_experiment_results(
     if fs::symlink_metadata(target).is_ok() {
         return Err("experiment destination already exists".into());
     }
-    let native = read_native_results(source).map_err(|error| error.to_string())?;
-    let run_id = required(&native.manifest, "run_id")?;
-    let winner = required(&native.manifest, "selected_variant_id")?;
     let parent = target
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -299,13 +286,10 @@ pub fn save_experiment_results(
         fs::copy(source.join(name), &member).map_err(|error| error.to_string())?;
         inventory.insert(name.into(), Value::String(sha256(&member)?));
     }
-    let copied = read_native_results(&result_directory).map_err(|error| error.to_string())?;
-    let projection = temporary.path().join("result_view.json");
-    fs::write(
-        &projection,
-        serde_json::to_vec(&copied).map_err(|error| error.to_string())?,
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(result_directory.join("manifest.json")).map_err(|error| error.to_string())?,
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| format!("invalid native manifest: {error}"))?;
     let model = if let Some(archive) = model_archive {
         regular_file(archive)?;
         let member = temporary.path().join("model.n4a");
@@ -315,16 +299,19 @@ pub fn save_experiment_results(
         Value::Null
     };
     let index = serde_json::json!({
-        "schema": "nirs4all.experiment.v1", "run_id": run_id, "winner_variant_id": winner,
-        "results": inventory, "result_view_sha256": sha256(&projection)?, "model_archive": model
+        "schema": SCHEMA, "run_id": required(&manifest, "run_id")?,
+        "winner_variant_id": required(&manifest, "selected_variant_id")?,
+        "results": inventory, "model_archive": model
     });
     fs::write(
         temporary.path().join("experiment.json"),
         serde_json::to_vec(&index).map_err(|error| error.to_string())?,
     )
     .map_err(|error| error.to_string())?;
-    // Validate full model/results closure before publishing the destination.
-    open_experiment_results(temporary.path())?;
+    // Verify the copied files once. The publication renames the same files.
+    let mut saved = open_experiment_results(temporary.path())?;
     crate::publish_directory_noreplace(temporary.path(), target)?;
-    open_experiment_results(target)
+    saved.path = target.to_path_buf();
+    saved.model_archive = saved.model_archive.map(|_| target.join("model.n4a"));
+    Ok(saved)
 }

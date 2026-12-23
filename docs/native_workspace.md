@@ -2,7 +2,7 @@
 
 This experimental local CPU profile provides one project per new directory.
 Use it for explicit retention of complete `nirs4all.native-multimodal.v1`
-exports, closed `nirs4all.experiment.v1` directories, linked DAG training
+exports, closed `nirs4all.experiment.v2` directories, linked DAG training
 outcomes and predictor packages, standalone regression predictions, and
 immutable host result documents.
 Treat the directory as private. Work on a trusted local filesystem. No worker, interpreter
@@ -158,7 +158,7 @@ another process can write while you read. In JavaScript, pass `atRevision` to
 | verify_installations | `run_id`, `installations`. Match explicit installations to a retained training pair. With `report_changes`, list the differences instead of refusing them. |
 | identity | Return the schema, workspace ID, project ID and revision with a null result. No receipt enumeration or artifact reads. |
 | list | Read a consistent catalog revision including recipes, run references, unavailable host requirements and standalone prediction summaries. By default, this reads metadata only. Pass `verify_objects: true` to check the SHA-256 of every object referenced by that same revision before returning the catalog. |
-| query | `run_id`. Return the checked experiment view, the score set for an imported training pair, or the verified multimodal projection provenance and per-target DAG evidence including folds, training influence, OOF predictions, truth masks and score sets. |
+| query | `run_id`. Return the results of an experiment, the score set for an imported training pair, or the verified multimodal projection provenance and per-target DAG evidence including folds, training influence, OOF predictions, truth masks and score sets. With `arrays: false`, the prediction rows of an experiment keep their scores, links and shapes and leave out the values of each sample. |
 | query_observations | `run_id` and optional block selectors. Read the selected variant’s OOF averages and CV ensembles from an imported training pair. |
 | query_predictions | Ordered `run_ids` and positive `limit`, optional `filters` and `cursor`. Read a page of complete dense prediction blocks from imported experiments. |
 | append_prediction | `prediction_id` and `prediction`, optional `bounds` and `annotation`. Retain an immutable standalone regression result and return its catalog summary. |
@@ -917,26 +917,36 @@ scores = experiment.compare()
 predictions = experiment.predictions()
 ```
 
-The reader checks the stored result view through Core and exposes it
-unchanged in `experiment.view`. The workspace identity and observed
+`experiment.view` holds the manifest, the score set and the prediction rows
+that the DAG-ML reader gives for the stored files. The workspace identity and observed
 revision are available as `workspace_id` and `workspace_revision`.
 A stale `expected_revision` raises the Core revision conflict. The query
 leaves the catalog unchanged and uses no fitted state. To replay a model,
 follow the run profile's explicit export or prediction route.
 
 For this profile, the catalog digest covers `experiment.json`. Its
-`members` inventory retains the original result triple, checked JSON
-projection, index and optional archive by digest. Query reads the verified
-projection alone, including the native manifest, score set and prediction
-rows. Dataset and task display labels remain unattested. A missing model
+`members` inventory retains the original result triple, index and optional
+archive by digest. Query checks the digests of the triple and reads it with
+the DAG-ML reader. Dataset and task display labels remain unattested. A missing model
 is valid history. Use `predict_matrix` for direct, read-only replay of a
 retained Methods model. The dataset operation `predict` has a separate
 contract and returns `model_not_retained` or `export_experiment_for_replay`
 for these experiments. The directory alone
 contains no source SDK run UUID, project memberships or SDK sidecars.
 
+The profile name fixes the format of the stored files:
+
+> v2 is a triple that the DAG-ML results reader of 1.11 accepts, without
+> compression. Anything else takes a new profile name.
+
+A reader ignores an optional field that it does not know at the top level of
+`experiment.json`, and refuses it anywhere else. `list` names a run of another
+profile in `unsupported`, and the other runs stay readable. Core 0.10 wrote
+`nirs4all.experiment.v1`, which also held the results as `result_view.json`.
+Core 0.11 does not read it.
+
 An experiment with and without its fitted model can share the same run
-when the entire result triple and result view match byte for byte.
+when the entire result triple matches byte for byte.
 Both directories must pass normal admission. The first index stays in
 `runs`, the complementary index appears in `experiment_variants`, and
 the catalog retains both inventories through backup. A changed result
@@ -1024,7 +1034,7 @@ the publisher or grant permission to execute the model.
 ### Page prediction blocks across closed experiments
 
 Select one or more distinct native run IDs from `list`. Each must identify
-an imported `nirs4all.experiment.v1`. A pair of model retention choices
+an imported `nirs4all.experiment.v2`. A pair of model retention choices
 contributes its common predictions once. The request order determines
 the run order. Within each run, the reader preserves DAG file order.
 
@@ -1063,8 +1073,8 @@ position fails cursor validation.
 
 Core verifies the stored experiment index and stages the three
 digest-checked result files in a private temporary directory for
-`dag_ml_results::read_native_results`. It opens neither the fitted model
-nor the JSON view. The DAG reader loads one complete run at a time,
+`dag_ml_results::read_native_results`. It does not open the fitted model.
+The DAG reader loads one complete run at a time,
 including on continuation within a run. A page may scan ahead to find
 the next matching block. The block count imposes no bound on bytes,
 memory, or the number of files read. Core verifies the files of each

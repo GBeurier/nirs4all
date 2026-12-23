@@ -43,7 +43,14 @@ fn catalog_layout(db: &Connection) -> Result<i64> {
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn later(code: &str, what: impl std::fmt::Display) -> Box<dyn std::error::Error> {
-    format!("{code}: {what} comes from a later version of nirs4all").into()
+    let what = what.to_string();
+    // The only published name that this version no longer reads.
+    let version = if what.contains("nirs4all.experiment.v1") {
+        "an earlier"
+    } else {
+        "a later"
+    };
+    format!("{code}: {what} comes from {version} version of nirs4all").into()
 }
 
 #[derive(Deserialize)]
@@ -212,6 +219,8 @@ workspace_operations! {
     },
     read "query" => Query {
         run_id: String,
+        // Only an experiment has arrays. `false` leaves them out of its rows.
+        arrays: Option<bool>,
     },
     read "query_score_summaries" => QueryScoreSummaries {
         run_id: String,
@@ -419,6 +428,8 @@ fn copy_verified(source: &Path, target: &Path, expected: &str, deduplicate: bool
     publish_file(stage, target, expected, deduplicate)
 }
 
+// The caller synchronises the folder, once for all its files. `publication`
+// does it for the objects.
 fn publish_file(
     stage: tempfile::NamedTempFile,
     target: &Path,
@@ -432,7 +443,6 @@ fn publish_file(
         }
         verified_size(target, expected)?;
     }
-    crate::durability::sync_directory(parent_directory(target))?;
     Ok(())
 }
 
@@ -465,7 +475,9 @@ fn reference(entry: &Value) -> Result<&str> {
 fn export_object(root: &Path, entry: &Value, destination: &Path) -> Result<()> {
     outside_workspace(root, destination)?;
     let hash = reference(entry)?;
-    copy_verified(&root.join("objects").join(hash), destination, hash, false)
+    copy_verified(&root.join("objects").join(hash), destination, hash, false)?;
+    crate::durability::sync_directory(parent_directory(destination))?;
+    Ok(())
 }
 
 fn is_experiment(run: &Value) -> Result<bool> {
@@ -499,6 +511,7 @@ fn backup(root: &Path, db: Connection, destination: &Path) -> Result<()> {
     visit_objects(root, &view, |source, hash| {
         copy_verified(source, &objects.join(hash), hash, false)
     })?;
+    crate::durability::sync_directory(&objects)?;
     crate::durability::sync_directory(stage.path())?;
     crate::publication::publish_directory_noreplace(stage.path(), destination)?;
     crate::durability::sync_directory(parent)?;
@@ -584,10 +597,13 @@ fn select_revision(db: &Connection, revision: i64) -> Result<i64> {
 
 // Take the writer lock only after staging. A competing writer cannot advance
 // the catalog between the comparison and publication, even for a multi-row import.
-fn publication(
-    db: &mut Connection,
+// A listed entry must find its objects after a crash, so their folder comes first.
+fn publication<'a>(
+    db: &'a mut Connection,
+    root: &Path,
     expected: Option<i64>,
-) -> Result<(rusqlite::Transaction<'_>, i64)> {
+) -> Result<(rusqlite::Transaction<'a>, i64)> {
+    crate::durability::sync_directory(&root.join("objects"))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let revision = checked_revision(&tx, expected)?
         .checked_add(1)
@@ -597,13 +613,14 @@ fn publication(
 
 fn insert(
     db: &mut Connection,
+    root: &Path,
     id: &str,
     kind: &str,
     metadata: Value,
     expected: Option<i64>,
 ) -> Result<i64> {
     identifier(id)?;
-    let (tx, next) = publication(db, expected)?;
+    let (tx, next) = publication(db, root, expected)?;
     let revision = insert_entry(&tx, next, id, kind, metadata)?;
     tx.commit()?;
     Ok(revision)
@@ -725,7 +742,7 @@ fn append(
         entry["dataset_id"] = json!(id);
     }
     publish(root, &bytes, &hash)?;
-    insert(db, run_id, "run", entry, expected)
+    insert(db, root, run_id, "run", entry, expected)
 }
 
 fn read_json_object(root: &Path, entry: &Value) -> Result<Value> {
@@ -778,7 +795,7 @@ struct Catalog {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     experiment_variants: Vec<Value>,
     unavailable: Vec<Value>,
-    /// Entries of a later version: named, so that the others stay readable.
+    /// Entries of another version: named, so that the others stay readable.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unsupported: Vec<Value>,
 }
@@ -856,12 +873,13 @@ fn verified_inventory(root: &Path, view: &Catalog) -> Result<(usize, u64)> {
 // from a previous snapshot after they release their SQLite transaction.
 fn remove_run(
     db: &mut Connection,
+    root: &Path,
     workspace_id: &str,
     run_id: &str,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
     let previous = expected.ok_or("revision_required")?;
-    let (tx, revision) = publication(db, Some(previous))?;
+    let (tx, revision) = publication(db, root, Some(previous))?;
     if !tx
         .prepare("SELECT 1 FROM workspace WHERE id=?1")?
         .exists([workspace_id])?
@@ -985,7 +1003,14 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             retain,
         } => {
             let entry = stage_dataset(root, &dataset_id, &artifact, retain, None)?;
-            revision = insert(&mut db, &dataset_id, "dataset", entry.clone(), expected)?;
+            revision = insert(
+                &mut db,
+                root,
+                &dataset_id,
+                "dataset",
+                entry.clone(),
+                expected,
+            )?;
             entry
         }
         VerifyDataset {
@@ -1019,6 +1044,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         } => {
             revision = insert(
                 &mut db,
+                root,
                 &recipe_id,
                 "recipe",
                 json!({"recipe_id":recipe_id,"pipeline":pipeline,"source_policies":source_policies}),
@@ -1045,14 +1071,14 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 copy_verified(&state.artifact, &object, &state.sha256, true)?;
                 metadata["state"] = json!({"codec":state.codec,"sha256":state.sha256});
             }
-            revision = insert(&mut db, &artifact_id, "external", metadata, expected)?;
+            revision = insert(&mut db, root, &artifact_id, "external", metadata, expected)?;
             Value::Null
         }
         RemoveRun {
             workspace_id,
             run_id,
         } => {
-            let (committed, receipt) = remove_run(&mut db, &workspace_id, &run_id, expected)?;
+            let (committed, receipt) = remove_run(&mut db, root, &workspace_id, &run_id, expected)?;
             revision = committed;
             receipt
         }
@@ -1060,7 +1086,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             expected_workspace_id.ok_or("workspace_identity_required")?;
             let previous = expected.ok_or("revision_required")?;
             let (staged, members) = marker.stage_retirement(root)?;
-            let (tx, next) = publication(&mut db, Some(previous))?;
+            let (tx, next) = publication(&mut db, root, Some(previous))?;
             let (committed, entry) = staged.insert(&tx, next)?;
             if committed != next {
                 return Err("identity_conflict".into());
@@ -1230,7 +1256,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         QueryPredictions(query) => query.page(db, root, &id, revision)?,
         AppendRecord(record) => {
             let staged = record.stage(root)?;
-            let (tx, next) = publication(&mut db, expected)?;
+            let (tx, next) = publication(&mut db, root, expected)?;
             let (committed, entry) = staged.insert(&tx, next)?;
             tx.commit()?;
             revision = committed;
@@ -1287,11 +1313,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             let view = experiment::native_results(root, &entry)?;
             serde_json::to_value(view.linked_score_summaries()?)?
         }
-        Query { run_id } => {
+        Query { run_id, arrays } => {
             let entry = lookup(&db, &run_id, "run")?;
             drop(db);
             if is_experiment(&entry)? {
-                experiment::query(root, &entry)?
+                experiment::query(root, &entry, arrays.unwrap_or(true))?
             } else if entry["profile"] == training::PROFILE {
                 let score_set = read_json_object(root, &entry["members"]["score_set"])?;
                 json!({"run_id":run_id, "score_set":score_set,
@@ -1479,6 +1505,7 @@ mod tests {
         for id in ["a", "b"] {
             insert(
                 &mut db,
+                &root,
                 id,
                 "run",
                 json!({"run_id":id,"profile":experiment::PROFILE,
@@ -1486,7 +1513,7 @@ mod tests {
                 None,
             )?;
         }
-        let (tx, revision) = publication(&mut db, Some(3))?;
+        let (tx, revision) = publication(&mut db, &root, Some(3))?;
         insert_entry(
             &tx,
             revision,
@@ -1620,6 +1647,7 @@ mod tests {
         for id in ["a", "b"] {
             insert(
                 &mut db,
+                &root,
                 id,
                 "run",
                 json!({"run_id":id,"profile":experiment::PROFILE,"sha256":id.repeat(64)}),
@@ -1678,6 +1706,7 @@ mod tests {
 
         remove_run(
             &mut db,
+            &root,
             created["workspace_id"].as_str().unwrap(),
             "a",
             Some(4),

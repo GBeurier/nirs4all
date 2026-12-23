@@ -70,6 +70,65 @@ fn native_experiment_cold_queries_and_copy_preserve_result() {
 }
 
 #[test]
+fn a_workspace_answers_with_the_rows_of_the_owner_and_refuses_a_changed_byte() {
+    use serde_json::{json, Value};
+    let (temp, _native, _archive, experiment) = result_fixture();
+    let root = temp.path().join("project");
+    let call = |operation: Value| {
+        let request = json!({"schema": "nirs4all.native-workspace.v1", "operation": operation});
+        nirs4all::native_workspace::execute(&root, &request.to_string(), None)
+            .map(|receipt| receipt["result"].clone())
+            .map_err(|error| error.to_string())
+    };
+    let run = "run:results:qualification";
+    let query = |arrays: bool| call(json!({"name": "query", "run_id": run, "arrays": arrays}));
+    call(json!({"name": "create", "project_id": "results"})).unwrap();
+    call(json!({"name": "import_experiment", "artifact": experiment})).unwrap();
+
+    let owner = dag_ml_results::read_native_results(experiment.join("results")).unwrap();
+    let mut expected = serde_json::to_value(&owner).unwrap();
+    assert_eq!(query(true).unwrap(), expected);
+    for row in expected["predictions"].as_array_mut().unwrap() {
+        for field in [
+            "sample_ids",
+            "sample_indices",
+            "y_true",
+            "y_true_mask",
+            "y_pred",
+            "y_proba",
+            "weights",
+            "independent_units",
+        ] {
+            row.as_object_mut().unwrap().remove(field);
+        }
+        assert_eq!(row["y_pred_shape"].as_array().unwrap().len(), 2);
+    }
+    assert_eq!(query(false).unwrap(), expected);
+
+    let members = call(json!({"name": "list"})).unwrap()["runs"][0]["members"].clone();
+    assert_eq!(members.as_object().unwrap().len(), 5);
+    for (name, entry) in members.as_object().unwrap() {
+        let object = root.join("objects").join(entry["sha256"].as_str().unwrap());
+        for path in [object, experiment.join(name)] {
+            let original = std::fs::read(&path).unwrap();
+            let mut changed = original.clone();
+            *changed.last_mut().unwrap() ^= 1;
+            std::fs::write(&path, changed).unwrap();
+            if path.starts_with(&root) {
+                assert!(call(json!({"name": "list", "verify_objects": true})).is_err());
+                // A query does not read the model.
+                for arrays in [true, false] {
+                    assert_eq!(query(arrays).is_ok(), name == "model.n4a", "{name}");
+                }
+            } else {
+                assert!(open_experiment_results(&experiment).is_err(), "{name}");
+            }
+            std::fs::write(&path, original).unwrap();
+        }
+    }
+}
+
+#[test]
 fn native_model_closure_rejects_another_training_fingerprint() {
     let (_fixture_root, native, archive, _experiment) = result_fixture();
     let root = tempfile::tempdir().unwrap();

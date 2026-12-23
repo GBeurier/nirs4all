@@ -1,10 +1,10 @@
 //! Keep the owner's closed experiment as a set of immutable members.
-//! Only the original checked result view is needed for routine queries.
+//! Queries read the owner's result files. No member repeats them.
 use super::{
     digest, identifier, insert_entry, is_digest, outside_workspace, parent_directory, publish_file,
     reference, Result,
 };
-use crate::results::{open_experiment_results, regular_file, RESULT_FILES};
+use crate::results::{open_experiment_results, regular_file, RESULT_FILES, SCHEMA};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -12,11 +12,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-pub(super) const PROFILE: &str = "nirs4all.experiment.v1";
+pub(super) const PROFILE: &str = SCHEMA;
 const INDEX: &str = "experiment.json";
-const VIEW: &str = "result_view.json";
 const MODEL: &str = "model.n4a";
 const HOST_STATE: &str = "host_state";
+/// The fields of a row whose size grows with its samples.
+const ARRAYS: [&str; 8] = [
+    "sample_indices",
+    "sample_ids",
+    "y_true",
+    "y_true_mask",
+    "y_pred",
+    "y_proba",
+    "weights",
+    "independent_units",
+];
 const VARIANT: &str = "experiment_variant";
 
 pub(super) fn variant_key(run_id: &str) -> String {
@@ -60,7 +70,7 @@ pub(super) fn select_for_prediction(db: &Connection, run_id: &str) -> Result<Val
 }
 
 fn members(with_model: bool) -> impl Iterator<Item = String> {
-    [INDEX, VIEW]
+    [INDEX]
         .into_iter()
         .chain(with_model.then_some(MODEL))
         .map(String::from)
@@ -284,9 +294,6 @@ pub(super) fn import(
     for (name, file) in files {
         let hash = match name.as_str() {
             INDEX => &index_hash,
-            VIEW => declared["result_view_sha256"]
-                .as_str()
-                .ok_or("invalid_reference")?,
             MODEL => reference(&declared["model_archive"])?,
             _ => declared["results"][name.trim_start_matches("results/")]
                 .as_str()
@@ -299,9 +306,9 @@ pub(super) fn import(
         .map(|record| record.stage_companion(root, &verified.run_id, &index_hash))
         .transpose()?;
     let prediction = prediction.map(|input| input.stage(root)).transpose()?;
-    let (tx, next) = super::publication(db, expected)?;
+    let (tx, next) = super::publication(db, root, expected)?;
     // Both indexes have passed the owner reader. Admit exactly one complementary
-    // retention choice, only for the same byte-identical result triple and view.
+    // retention choice, only for the same byte-identical result triple.
     let entry = catalog_entry(&verified, &index_hash, inventory, refit);
     let complementary = super::lookup_optional(&tx, &verified.run_id, "run")?
         .is_some_and(|first| complementary(&first, &entry));
@@ -416,8 +423,21 @@ pub(super) fn admit_snapshot(
     Ok(())
 }
 
-pub(super) fn query(root: &Path, entry: &Value) -> Result<Value> {
-    super::read_json_object(root, &entry["members"][VIEW])
+/// Answer with the owner's rows. Without arrays each row keeps its scores,
+/// scope and array shapes.
+pub(super) fn query(root: &Path, entry: &Value, arrays: bool) -> Result<Value> {
+    let mut native = native_results(root, entry)?;
+    let mut rows = Vec::with_capacity(native.predictions.len());
+    for row in std::mem::take(&mut native.predictions) {
+        let mut row = serde_json::to_value(row)?;
+        if let (false, Some(fields)) = (arrays, row.as_object_mut()) {
+            fields.retain(|name, _| !ARRAYS.contains(&name.as_str()));
+        }
+        rows.push(row);
+    }
+    let mut view = serde_json::to_value(native)?;
+    view["predictions"] = rows.into();
+    Ok(view)
 }
 
 /// Pure prediction from one retained native archive. The operation has no
@@ -498,8 +518,7 @@ pub(super) fn predict_matrix(
     }))
 }
 
-/// Give the DAG reader its fixed filenames without writing to the workspace.
-/// Check the exact bytes staged for reading against the admitted index.
+/// Read the owner's result from the exact bytes that the admitted index names.
 pub(super) fn native_results(
     root: &Path,
     entry: &Value,
@@ -511,21 +530,20 @@ pub(super) fn native_results(
     {
         return Err("experiment_identity_mismatch".into());
     }
-    let stage = tempfile::tempdir()?;
-    for name in RESULT_FILES {
-        let hash = reference(&entry["members"][format!("results/{name}")])?;
-        if index["results"][name] != hash {
+    let member = |name: &str| -> Result<Vec<u8>> {
+        let entry = &entry["members"][format!("results/{name}")];
+        if index["results"][name] != entry["sha256"] {
             return Err("experiment_inventory_mismatch".into());
         }
-        let source = root.join("objects").join(hash);
-        regular_file(&source)?;
-        let (file, actual) = super::stage_file(&source, stage.path())?;
-        if actual != hash {
-            return Err(format!("object_integrity: {name}").into());
-        }
-        file.persist_noclobber(stage.path().join(name))?;
-    }
-    let native = dag_ml_results::read_native_results(stage.path())?;
+        regular_file(&root.join("objects").join(reference(entry)?))?;
+        super::read_object(root, entry).map_err(|error| format!("{error}: {name}").into())
+    };
+    let [manifest, scores, predictions] = RESULT_FILES;
+    let native = dag_ml_results::read_native_results_bytes(
+        &member(manifest)?,
+        &member(scores)?,
+        member(predictions)?,
+    )?;
     if native.manifest["run_id"] != index["run_id"]
         || native.manifest["selected_variant_id"] != index["winner_variant_id"]
     {
@@ -560,6 +578,7 @@ pub(super) fn export(root: &Path, entry: &Value, destination: &Path) -> Result<(
             false,
         )?;
     }
+    crate::durability::sync_directory(&stage.path().join("results"))?;
     crate::durability::sync_directory(stage.path())?;
     crate::publication::publish_directory_noreplace(stage.path(), destination)?;
     crate::durability::sync_directory(parent)?;

@@ -519,6 +519,11 @@ fn workspace(root: &Path, operation: Value) -> Result<Value, String> {
         .map(|receipt| receipt["result"].clone())
         .map_err(|e| e.to_string())
 }
+fn snapshot(version: &str) -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "tests/parity/fixtures/workspace_snapshot_{version}/project.n4w"
+    ))
+}
 /// Write the project as a later version would: it knows its own entries.
 fn pack(root: &Path, archive: &Path, identity: &Value, catalog: Value) {
     use std::io::Write;
@@ -548,8 +553,7 @@ fn pack(root: &Path, archive: &Path, identity: &Value, catalog: Value) {
 
 #[test]
 fn a_workspace_keeps_its_known_runs_and_names_those_of_a_later_version() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/parity/fixtures/workspace_snapshot_v1/project.n4w");
+    let fixture = snapshot("v2");
     let temp = tempfile::tempdir().unwrap();
     let index: Value = {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&fixture).unwrap()).unwrap();
@@ -557,8 +561,8 @@ fn a_workspace_keeps_its_known_runs_and_names_those_of_a_later_version() {
     };
     let object = digest(b"later");
     for (kind, profile, code) in [
-        ("run", "nirs4all.experiment.v2", "unsupported_run_profile"),
-        ("resumed_run", "nirs4all.experiment.v1", "unsupported_entry"),
+        ("run", "nirs4all.experiment.v3", "unsupported_run_profile"),
+        ("resumed_run", "nirs4all.experiment.v2", "unsupported_entry"),
     ] {
         let root = temp.path().join(kind);
         workspace(&root, json!({"name": "unpack", "archive": fixture})).unwrap();
@@ -623,4 +627,65 @@ fn a_workspace_keeps_its_known_runs_and_names_those_of_a_later_version() {
     let request = json!({"name": "unpack", "archive": archive});
     let refusal = workspace(&temp.path().join("schema"), request).unwrap_err();
     assert!(refusal.starts_with("unsupported_snapshot_schema") && refusal.contains("later"));
+}
+
+/// Core 0.10 published `nirs4all.experiment.v1`, which holds the result twice.
+#[test]
+fn a_run_of_the_earlier_format_is_named_and_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    workspace(&root, json!({"name": "unpack", "archive": snapshot("v1")})).unwrap();
+    let view = workspace(&root, json!({"name": "list"})).unwrap();
+    let named = json!([{"id": "run:snapshot", "kind": "run", "profile": "nirs4all.experiment.v1"}]);
+    assert_eq!(view["unsupported"], named);
+    let record = json!({"name": "read_record", "profile": "study.v1", "record_id": "one"});
+    assert_eq!(workspace(&root, record).unwrap()["record_id"], "one");
+    let copy = temp.path().join("copy");
+    for operation in [
+        json!({"name": "query", "run_id": "run:snapshot"}),
+        json!({"name": "export_run", "run_id": "run:snapshot", "destination": copy}),
+        json!({"name": "pack", "destination": copy}),
+    ] {
+        let refusal = workspace(&root, operation).unwrap_err();
+        assert!(refusal.starts_with("unsupported_run_profile"), "{refusal}");
+        assert!(refusal.contains("an earlier version"), "{refusal}");
+    }
+}
+
+#[test]
+fn an_experiment_keeps_an_index_field_of_a_later_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = |name: &str| temp.path().join(name);
+    let query = |root: &str| {
+        workspace(
+            &path(root),
+            json!({"name": "query", "run_id": "run:snapshot"}),
+        )
+    };
+    let archive = json!({"name": "unpack", "archive": snapshot("v2")});
+    workspace(&path("first"), archive).unwrap();
+    let export = json!({"name": "export_run", "run_id": "run:snapshot", "destination": path("e")});
+    workspace(&path("first"), export).unwrap();
+    let index = path("e").join("experiment.json");
+    let mut value: Value = serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+    value["later"] = json!("an optional field");
+    std::fs::write(&index, value.to_string()).unwrap();
+
+    let create = json!({"name": "create", "project_id": "later"});
+    workspace(&path("second"), create).unwrap();
+    let import = json!({"name": "import_experiment", "artifact": path("e")});
+    workspace(&path("second"), import).unwrap();
+    let pack = json!({"name": "pack", "destination": path("second.n4w")});
+    workspace(&path("second"), pack).unwrap();
+    let unpack = json!({"name": "unpack", "archive": path("second.n4w")});
+    workspace(&path("third"), unpack).unwrap();
+    for root in ["second", "third"] {
+        assert_eq!(query(root).unwrap(), query("first").unwrap());
+        let kept = path("copy").join(root);
+        std::fs::create_dir_all(path("copy")).unwrap();
+        let export = json!({"name": "export_run", "run_id": "run:snapshot", "destination": kept});
+        workspace(&path(root), export).unwrap();
+        let kept = std::fs::read(kept.join("experiment.json")).unwrap();
+        assert_eq!(kept, value.to_string().into_bytes());
+    }
 }

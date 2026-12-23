@@ -148,6 +148,7 @@ pub(super) fn pack(root: &Path, db: Connection, destination: &Path) -> Result<Va
     file.rewind()?;
     let (_, hash) = copy_hashed(&mut file, &mut io::sink())?;
     publish_file(file, destination, &hash, false)?;
+    crate::durability::sync_directory(parent_directory(destination))?;
     Ok(json!({"sha256":hash}))
 }
 
@@ -448,9 +449,11 @@ mod tests {
             let [path, from, to] = [0, 1, 2].map(|i| rewrite[i].as_str().unwrap());
             let at = position(members, path);
             let member = &mut members[at];
-            let text = String::from_utf8(member.1.clone()).unwrap();
+            // One character for each byte, since a member may be a Parquet file.
+            let text: String = member.1.iter().map(|&byte| char::from(byte)).collect();
             assert!(text.contains(from), "{path}");
-            member.1 = text.replace(from, to).into_bytes();
+            let text = text.replace(from, to);
+            member.1 = text.chars().map(|c| u8::try_from(c).unwrap()).collect();
             let hash = digest(&member.1);
             member.0 = format!("objects/{hash}");
             index = index.replace(path.strip_prefix("objects/").unwrap(), &hash);
@@ -490,7 +493,7 @@ mod tests {
     #[test]
     fn shared_cases_are_accepted_or_refused() -> Result<()> {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/parity/fixtures/workspace_snapshot_v1");
+            .join("tests/parity/fixtures/workspace_snapshot_v2");
         let shared: Value = serde_json::from_slice(&fs::read(fixtures.join("cases.json"))?)?;
         let original = read(&fixtures.join(shared["archive"].as_str().unwrap()))?;
         let temp = tempfile::tempdir()?;

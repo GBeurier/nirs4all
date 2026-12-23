@@ -211,7 +211,7 @@ pub(super) fn import(
     if let Some(receipt) = binding {
         entry["binding"] = receipt;
     }
-    let revision = insert(db, run_id, "run", entry.clone(), expected)?;
+    let revision = insert(db, root, run_id, "run", entry.clone(), expected)?;
     Ok((revision, entry))
 }
 

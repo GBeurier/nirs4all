@@ -557,7 +557,7 @@ impl Append {
             target_domain: None,
         }
         .stage(root)?;
-        let (tx, next) = super::publication(db, expected)?;
+        let (tx, next) = super::publication(db, root, expected)?;
         let published = staged.insert(&tx, next, expected_workspace_id, false)?;
         tx.commit()?;
         Ok(published)

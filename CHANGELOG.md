@@ -6,6 +6,17 @@
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for
   revision checks and the requirements for prediction.
+- **The stored form of a run has changed.** An experiment held its scores and
+  predictions twice, in the files of DAG-ML and in `result_view.json`. It now
+  holds only the files of DAG-ML, and every reader takes the rows from them. The
+  format is `nirs4all.experiment.v2`. Projects and experiment directories
+  written by Core 0.10 (`nirs4all.experiment.v1`) must be read with Core 0.10.
+- `query` accepts `arrays: false`, to list scores without the values of each
+  sample. A write returns after its files and their folder are on the disk.
+- Python, R, Octave and JavaScript warn about the runs of a project that
+  another version of nirs4all wrote. The other runs stay readable.
+- Octave opens the results of a search whose reports include one without a
+  variant. It stopped with ``unique: X must be an array or cell array of strings``.
 - Native pipelines accept a recipe written in the DAG-ML DSL, with branches,
   feature merges, choices and ranges. Send it to the same functions in the place
   of `steps` and `candidates`. The trained model is saved with the new schema
