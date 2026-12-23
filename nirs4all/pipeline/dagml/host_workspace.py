@@ -1178,7 +1178,11 @@ class HostPublication:
         if parent is not None:
             self.measured["parent_reference"] = parent
             self.header["parent_run_id"] = parent["record_id"]
+        from .native_workspace_projection import RUN_ATTEMPT
+
         self.context.run(self.publish, self.path, self.measured, self.result, self.header, inputs=self.inputs)
+        if (attempt := RUN_ATTEMPT.get()) is not None:
+            attempt["stored"] = True
         if self.header["parent_run_id"] is not None:
             for metadata in self.result.per_dataset.values():
                 metadata.update(native_run_id=metadata["run_id"], run_id=self.header["parent_run_id"])

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import warnings
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -11,7 +14,9 @@ from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.random_state import seed_run
 
+from .cancellation import DagRunCancelled
 from .errors import DagMlExportRefusal
+from .native_workspace_projection import RUN_ATTEMPT, NativeWorkspacePublicationError
 
 
 def _projection_group(row: dict[str, Any], dataset_name: str) -> tuple[str, str, str, str]:
@@ -261,6 +266,55 @@ class DagMLBatchResult(RunResult):
             result.close()
 
 
+def _failure_text(failure: BaseException) -> str:
+    """Return the type and the last line of an error. The error of a native run starts with its traceback."""
+    return f"{type(failure).__name__}: {(str(failure).strip().splitlines() or [''])[-1][:500]}"
+
+
+def _store_failed_run(attempt: dict[str, Any], pipeline: Any, options: dict[str, Any], failure: Exception) -> None:
+    """List a run that stored nothing as failed, with its recipe and its error."""
+    from nirs4all.api.run import _is_single_pipeline, _normalize_to_list
+    from nirs4all.pipeline.config.component_serialization import serialize_component
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+    from nirs4all.pipeline.random_state import run_seed
+    from nirs4all.workspace.store import WorkspaceStore
+
+    try:
+        recipes = [
+            serialize_component(steps.original_template if isinstance(steps, PipelineConfigs)
+                                else PipelineConfigs._load_steps(str(steps) if isinstance(steps, Path) else steps))
+            for steps in _normalize_to_list(pipeline, _is_single_pipeline)
+        ]
+        config = {"engine": "dag-ml", "pipeline": recipes[0] if len(recipes) == 1 else recipes, "random_state": run_seed(options.get("random_state")),
+                  **({"project_id": options["project"]} if options.get("project") is not None else {})}
+        with WorkspaceStore(attempt["path"]) as store:
+            run_id = store.begin_run(options.get("name", ""), config, [{"name": attempt["dataset"]}], created_at=attempt["started_at"])
+            store.fail_run(run_id, _failure_text(failure))
+    except Exception as exc:  # The error of the training is the one to report.
+        failure.add_note(f"The workspace does not list this failed run: {exc}")
+
+
+def _record_failure(function: Callable[..., RunResult]) -> Callable[..., RunResult]:
+    """Store a failed run when no part of it reached the workspace, then raise its error unchanged."""
+
+    @functools.wraps(function)
+    def wrapper(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
+        if RUN_ATTEMPT.get() is not None:  # One of several models: the whole run decides.
+            return function(pipeline, dataset, **options)
+        attempt: dict[str, Any] = {"started_at": datetime.now(UTC)}
+        token = RUN_ATTEMPT.set(attempt)
+        try:
+            return function(pipeline, dataset, **options)
+        except Exception as exc:
+            if "path" in attempt and "stored" not in attempt and not isinstance(exc, (DagRunCancelled, NativeWorkspacePublicationError)):
+                _store_failed_run(attempt, pipeline, options, exc)
+            raise
+        finally:
+            RUN_ATTEMPT.reset(token)
+
+    return wrapper
+
+
 def _mark_incomplete(results: list[RunResult], failure: BaseException) -> None:
     """Tell the workspace that the stored models of a pipeline do not include its failed model."""
     from nirs4all.workspace.store import WorkspaceStore
@@ -269,15 +323,15 @@ def _mark_incomplete(results: list[RunResult], failure: BaseException) -> None:
     stored = [metadata for leaf in leaves for metadata in leaf.per_dataset.values() if "workspace_id" in metadata]
     if not stored:
         return
-    message = (str(failure).strip().splitlines() or [""])[-1][:500]
     try:
         with WorkspaceStore(stored[0]["workspace_path"]) as store:
             store.mark_incomplete([metadata.get("native_run_id", metadata["run_id"]) for metadata in stored],
-                                  f"Another model of the same pipeline failed: {type(failure).__name__}: {message}")
+                                  f"Another model of the same pipeline failed: {_failure_text(failure)}")
     except (RuntimeError, ValueError, OSError) as exc:
         failure.add_note(f"The workspace still lists the earlier models of this pipeline as completed: {exc}")
 
 
+@_record_failure
 def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ...] | None = None, **options: Any) -> RunResult:
     """Apply the public cartesian-product semantics using only DAG child runs.
 

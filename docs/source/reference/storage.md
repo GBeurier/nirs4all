@@ -17,9 +17,13 @@ status `incomplete` belongs to a pipeline in which a later model failed, and
 its `error` gives the reason. Its own scores and model are complete. Inspection keeps retained model
 bytes inert.
 
-A run is stored when its training ends. A run that fails before that is not in
-the workspace: the exception is its only report. To keep a record of failures,
-open a group and close it yourself:
+A run is stored when its training ends. If it fails before its first result is
+stored, `list_runs()` shows it with status `failed`, its recipe and the last
+line of its error, and the exception is raised as usual. Such a run has no
+scores and no predictions. A recipe that is refused before the workspace is
+opened, for example for an unknown step keyword, and a cancelled run are not
+listed. Several runs can also share one entry. Open a group and close it
+yourself:
 
 ```python
 import nirs4all

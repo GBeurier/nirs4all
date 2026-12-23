@@ -541,7 +541,7 @@ def run_via_dagml(
     if retain_inputs or save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
         from nirs4all.workspace import get_active_workspace
 
-        from .native_workspace_projection import prepare_native_workspace
+        from .native_workspace_projection import RUN_ATTEMPT, prepare_native_workspace
 
         workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
         if methods_model is not None and (project is not None or parent_run_id is not None):
@@ -555,6 +555,8 @@ def run_via_dagml(
 
             with WorkspaceStore.open_readonly(workspace_path) as parent_store:
                 native_inventory["parent_reference"] = parent_store.running_group(parent_run_id, expected=native_inventory)
+        elif (attempt := RUN_ATTEMPT.get()) is not None:  # The caller of a group closes it.
+            attempt.update(path=workspace_path, dataset=spectro.name)
 
     # Materialize the host dataset from ANY input legacy `run()` accepts (path / config /
     # DatasetConfigs / live SpectroDataset / (X, y) tuple / array) — DatasetConfigs alone silently

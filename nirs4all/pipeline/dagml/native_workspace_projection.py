@@ -7,6 +7,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,10 @@ class NativeWorkspacePublicationError(RuntimeError):
     def __init__(self, message: str, result: RunResult) -> None:
         super().__init__(message)
         self.result = result
+
+
+# What the current public run has reached: its workspace ``path``, its ``dataset`` and, after a first result, ``stored``.
+RUN_ATTEMPT: ContextVar[dict[str, Any] | None] = ContextVar("nirs4all_run_attempt", default=None)
 
 
 @contextmanager
@@ -125,3 +130,5 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
     for metadata in result.per_dataset.values():
         metadata.update(run_id=receipt["result"]["run_id"], workspace_path=str(path), workspace_id=receipt["workspace_id"],
                         workspace_revision=receipt["revision"], workspace_schema=receipt["schema"])
+    if (attempt := RUN_ATTEMPT.get()) is not None:
+        attempt["stored"] = True

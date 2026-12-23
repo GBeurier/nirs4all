@@ -798,6 +798,8 @@ SDK 1.10.0 refused these recipes before the first fit.
 - When a later model of a pipeline fails, the runs of its earlier models have
   the status `incomplete`, and `error` gives the reason. SDK 1.10.0 listed
   them as `completed`.
+- A run that fails before its first result is in `list_runs()` with the status
+  `failed`, its recipe and its error. The exception is raised as before.
 - A pipeline shape that DAG-ML does not run raises an `RtError` that is also a
   `ValueError`. SDK 1.10.0 raised a `ValueError` in a workspace made with
   `nirs4all_core.native_workspace`, and an `RtError` elsewhere.
