@@ -19,6 +19,7 @@ classdef NativePipeline
             p = inputParser;
             addParameter(p, 'operands', []);
             addParameter(p, 'predictionNames', {});
+            addParameter(p, 'folds', []);
             addParameter(p, 'sourceId', 'spectra'); addParameter(p, 'cli', '');
             addParameter(p, 'methodsLibrary', getenv('N4M_LIBRARY_PATH'));
             parse(p, varargin{:}); options = p.Results;
@@ -35,6 +36,9 @@ classdef NativePipeline
             end
             if ~isempty(options.predictionNames)
                 record = [record ',"prediction_names":' jsonencode(options.predictionNames)];
+            end
+            if ~any(strcmp(p.UsingDefaults, 'folds'))
+                record = [record ',"folds":' jsonencode(options.folds)];
             end
             record = [record '}'];
             [~, id] = fileparts(tempname());

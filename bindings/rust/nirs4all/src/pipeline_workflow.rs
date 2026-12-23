@@ -310,10 +310,13 @@ fn execute_native(
         o.len()
             != 2 + usize::from(o.contains_key("operands"))
                 + usize::from(o.contains_key("prediction_names"))
+                + usize::from(o.contains_key("folds"))
             || !o.contains_key("dataset")
             || !o.contains_key("pipeline")
     }) {
-        return Err("pipeline-run requires dataset and pipeline, with optional operands".into());
+        return Err(
+            "pipeline-run requires dataset and pipeline, with optional operands and folds".into(),
+        );
     }
     let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
@@ -341,10 +344,12 @@ fn execute_native(
         true,
         supplied,
     )?
-    .with_unused_operands(&unused);
+    .with_unused_operands(&unused)
+    .with_folds(record.get("folds"))?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, &recipe, &manifests)?;
+    provider.write_folds(&mut request)?;
     #[cfg(target_arch = "wasm32")]
     crate::bridge::browser_options(&mut request, facts.declared_folds.is_empty())?;
     let names: Option<Vec<String>> = record

@@ -63,10 +63,17 @@ export interface BrowserOperands {
     }
   >;
 }
+/** One fold by sample ID. A row may be validated by several folds or by none. */
+export interface PipelineFold {
+  fold_id: string;
+  train_sample_ids: string[];
+  validation_sample_ids: string[];
+}
 export interface BrowserRuntimeOptions {
   sourceId?: string;
   seed?: number;
-  folds?: number;
+  /** The number of default folds, or the folds of a pipeline as a list. */
+  folds?: number | PipelineFold[];
   runId?: string;
   dagMl?: unknown;
   methods?: unknown;

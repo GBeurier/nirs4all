@@ -29,6 +29,7 @@ struct Input {
     dataset: Value,
     pipeline: DslTrainingRecipe,
     operands: Option<crate::methods::MethodsDatasetOperands>,
+    folds: Option<Value>,
 }
 
 struct Catalog {
@@ -256,7 +257,8 @@ pub(super) fn run_dsl_pipeline(
             Some(task == TrainingTask::Classification),
             true,
             operands,
-        )?;
+        )?
+        .with_folds(input.folds.as_ref())?;
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
@@ -307,6 +309,7 @@ pub(super) fn run_dsl_pipeline(
             &targets,
         )?;
     }
+    provider.write_folds(&mut request)?;
     check_terminal_role(&request, task)?;
     request
         .campaign

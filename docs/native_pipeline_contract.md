@@ -48,6 +48,44 @@ The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
 retrain are the same functions as below. A `.n4a` archive cannot be written from
 this recipe yet.
 
+## Folds as a list
+
+The dataset holds one fold label per row (`fold_ids`), so it cannot describe a
+repeated K-fold or a shuffle split. For these, leave `fold_ids` null and give the
+optional member `folds` beside `dataset` and `pipeline`. It works with `steps` and
+with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
+
+```json
+{
+  "dataset": {"schema": "nirs4all.dataset.v1", "...": "..."},
+  "pipeline": {"steps": ["..."], "candidates": [{}]},
+  "folds": [
+    {"fold_id": "a", "train_sample_ids": ["s3", "s4"], "validation_sample_ids": ["s1", "s2"]},
+    {"fold_id": "b", "train_sample_ids": ["s2", "s4"], "validation_sample_ids": ["s1", "s3"]}
+  ]
+}
+```
+
+| Host | Call |
+| --- | --- |
+| Python | `run_pipeline(dataset, recipe, folds=folds)` |
+| R | `nirs4all_run_pipeline(dataset, recipe, folds = folds)` |
+| MATLAB/Octave | `nirs4all.runPipeline(dataset, recipe, 'folds', folds)` |
+| Node | `runPipeline(dataset, recipe, { folds })` |
+| Browser | `runBrowserPipeline(dataset, { pipeline: recipe, folds })` |
+
+- The out-of-fold value of a row is the mean over its validation visits. The score
+  is computed on these means. A row without a visit has no value and no score.
+- A training row that no fold names is left out of the final model as well. A
+  warning of the outcome gives the number of these rows.
+- Core refuses fewer than two folds, a fold that trains on one of its validation
+  rows, a repeated ID, an ID that is not a training row of the dataset, and a fold
+  that separates rows of one group, independent unit or origin.
+- The folds have one source. Core refuses `folds` together with `fold_ids`, with a
+  splitter or with a stack.
+- `retrain` does not take or repeat a fold list. Call `run_pipeline` with the new
+  dataset and its folds.
+
 ## Stacks
 
 For a single-response stack, use `run_pipeline(dataset, stack=recipe)` in
@@ -79,7 +117,7 @@ pipeline. The Core CLI validates the stack recipe and its fit inputs.
 
 ## Data rules and export
 
-Dependent origins and groups require explicitly declared folds. Native IO/DAG validate identity and reject group or origin overlap. Prediction provides explicit fresh sample IDs and executes PREDICT from captured N4ME states without fitting.
+Dependent origins and groups require explicitly declared folds, as `fold_ids` or as a list. Native IO/DAG validate identity and reject group or origin overlap. Prediction provides explicit fresh sample IDs and executes PREDICT from captured N4ME states without fitting.
 
 Export writes an atomic, non-overwriting JSON file. Its schema is `nirs4all.native-pipeline.v1`, version 1, containing exact config, native TrainingOutcome and portable Package V2. The config is checked against signed campaign recipe metadata; package fingerprints, refit artifact families and outcome links are native-validated before load/export/predict. R, Node and MATLAB preserve package JSON bytes so uint64 fingerprints are never rounded through host JSON numbers. This envelope has its own JSON transport; generic Archive V2/V3 export is a separate qualification profile.
 

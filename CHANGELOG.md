@@ -15,6 +15,9 @@
   Kennard–Stone, the final model is refitted on the training rows of that fold,
   and a recipe that declares `refit_scope: full_train` is refused. See the
   [native pipeline contract](docs/native_pipeline_contract.md).
+- Native pipelines accept `folds`, a list of folds by sample ID, for repeated
+  K-folds and shuffle splits. See the
+  [native pipeline contract](docs/native_pipeline_contract.md#folds-as-a-list).
 - **Changed results.** The `random_state` of a portable recipe is now the seed of
   `n4m.BaggingPLS` and `n4m.RandomSubspacePLS` when the model has no `seed`. It
   was recorded without effect, and the seed was 0. Declare `seed: 0` in the model

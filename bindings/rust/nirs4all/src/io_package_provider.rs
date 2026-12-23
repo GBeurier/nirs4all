@@ -15,9 +15,10 @@ use std::sync::{Arc, Mutex};
 use dag_ml_core::{
     data_binding_requirement_key, BundleDataRequirement, ConformalCalibrationTruth, ControllerId,
     DataBinding, DataMaterializationRequest, DataProviderViewSpec, DataViewRequest,
-    EntityUnitLevel, ExternalDataPlanEnvelope, HandleKind, HandleRef, NumericMatrix, NumericView,
-    NumericViewData, NumericViewRequest, Phase, RuntimeDataProvider, SampleRelation,
-    SampleRelationSet, TrainingDataIdentity, TrainingReplayOutcome,
+    EntityUnitLevel, ExternalDataPlanEnvelope, FoldPartitionMode, FoldSet, HandleKind, HandleRef,
+    NumericMatrix, NumericView, NumericViewData, NumericViewRequest, Phase, RuntimeDataProvider,
+    SampleRelation, SampleRelationSet, TrainingDataIdentity, TrainingReplayOutcome,
+    TrainingRequest,
 };
 use dag_ml_data_crate::{
     CoordinatorDataMaterializationRequest, CoordinatorHandleKind, DataView, SampleId as IoSampleId,
@@ -26,6 +27,9 @@ use dag_ml_data_crate::{
 use dag_ml_data_provider_crate::DagMlDataProvider;
 use nirs4all_io_core::materialize::PayloadBlock;
 use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
+
+/// The training and validation row positions of each fold.
+type FoldPositions = Vec<(Vec<i64>, Vec<i64>)>;
 
 #[derive(Clone, Debug, PartialEq)]
 struct ViewSlot {
@@ -181,6 +185,8 @@ pub struct DatasetPackageMethodsProvider {
     warnings: Vec<String>,
     source_id: String,
     pub(crate) declares_folds: bool,
+    /// The folds that the request lists by sample ID.
+    listed_folds: Option<FoldSet>,
     target_masks: Option<BTreeMap<String, Vec<bool>>>,
     handles: Mutex<ProviderHandles>,
     #[cfg(test)]
@@ -436,6 +442,7 @@ impl DatasetPackageMethodsProvider {
             warnings,
             source_id: source_id.to_string(),
             declares_folds: !package.folds.is_empty(),
+            listed_folds: None,
             target_masks,
             handles: Mutex::new(ProviderHandles::default()),
             #[cfg(test)]
@@ -453,6 +460,79 @@ impl DatasetPackageMethodsProvider {
             self.warnings.sort();
         }
         self
+    }
+
+    /// Train on the folds that the request lists, each in the form of a DAG-ML
+    /// `FoldAssignment`. A row that no fold names leaves the training cohort.
+    pub(crate) fn with_folds(mut self, folds: Option<&serde_json::Value>) -> Result<Self, String> {
+        let Some(folds) = folds else {
+            return Ok(self);
+        };
+        if self.declares_folds {
+            return Err("the folds are given twice: in `folds` and in the dataset".into());
+        }
+        let set = serde_json::json!({"id": "request:folds", "sample_ids": [], "folds": folds});
+        let mut set: FoldSet = serde_json::from_value(set).map_err(|e| format!("folds: {e}"))?;
+        if set.folds.len() < 2 {
+            return Err("`folds` must list at least two folds".into());
+        }
+        let mut named = BTreeSet::new();
+        for fold in &set.folds {
+            named.extend(fold.train_sample_ids.iter().cloned());
+            named.extend(fold.validation_sample_ids.iter().cloned());
+        }
+        let rows = &mut self.relations.records;
+        let declared = rows.len();
+        rows.retain(|row| named.contains(&row.sample_id));
+        let known: BTreeSet<_> = rows.iter().map(|row| &row.sample_id).collect();
+        if let Some(id) = named.iter().find(|id| !known.contains(id)) {
+            return Err(format!(
+                "a fold names `{id}`, which is not a training row of the dataset"
+            ));
+        }
+        set.sample_ids = named.into_iter().collect();
+        // A row may be validated several times or never.
+        if set.validate().is_err() {
+            set.partition_mode = FoldPartitionMode::Resampled;
+            set.validate().map_err(|e| e.to_string())?;
+        }
+        let left_out = declared - rows.len();
+        if left_out > 0 {
+            let fingerprint = self.relations.fingerprint().map_err(|e| e.to_string())?;
+            self.external_envelope.relation_fingerprint = Some(fingerprint);
+            self.external_envelope.coordinator_relations = Some(self.relations.clone());
+            self.warnings.push(format!("{left_out} of {declared} training rows are in no fold, so the final model does not learn from them either"));
+            self.warnings.sort();
+        }
+        self.listed_folds = Some(set);
+        Ok(self)
+    }
+
+    /// Two folds of row positions that keep related rows together. A recipe
+    /// compiles on them, then `write_folds` puts the listed folds in the request.
+    pub(crate) fn provisional_folds(&self) -> Result<FoldPositions, String> {
+        if self.listed_folds.is_none() {
+            return Ok(Vec::new());
+        }
+        let blocks = self.relations.split_blocks().map_err(|e| e.to_string())?;
+        let block = |row: i64| blocks.get(&self.relations.records[row as usize].sample_id);
+        let (first, rest): (Vec<_>, Vec<_>) = (0..self.relations.records.len() as i64)
+            .partition(|&row| row == 0 || (block(row).is_some() && block(row) == block(0)));
+        if rest.is_empty() {
+            return Err("the folds separate rows of one group, unit or origin".into());
+        }
+        Ok(vec![(rest.clone(), first.clone()), (first, rest)])
+    }
+
+    pub(crate) fn write_folds(&self, request: &mut TrainingRequest) -> Result<(), String> {
+        if let Some(listed) = &self.listed_folds {
+            let split = request.campaign.split_invocation.as_mut();
+            let set = split.and_then(|split| split.fold_set.as_mut());
+            let set = set.ok_or("this recipe reads no `folds`")?;
+            set.folds.clone_from(&listed.folds);
+            set.partition_mode = listed.partition_mode;
+        }
+        Ok(())
     }
 
     /// Declared rows and operands that the training outcome does not cover.

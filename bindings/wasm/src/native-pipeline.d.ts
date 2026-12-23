@@ -1,4 +1,5 @@
-import type { BrowserOperands, BrowserStackRecipe } from './browser-native-pipeline.js';
+import type { BrowserOperands, BrowserStackRecipe, PipelineFold } from './browser-native-pipeline.js';
+export type { PipelineFold };
 
 export interface NativePipelineStep { method_id: string; role: 'transformer' | 'selector' | 'regressor' | 'classifier'; params?: Record<string, unknown>; }
 export interface NativePipelineRecipe { steps: NativePipelineStep[]; candidates: Record<string, unknown>[]; }
@@ -27,4 +28,4 @@ export class NativePipeline {
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;
 }
-export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
+export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | DslTrainingRecipe | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands; folds?: PipelineFold[] }): Promise<NativePipeline>;

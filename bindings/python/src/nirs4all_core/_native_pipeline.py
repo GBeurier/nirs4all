@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -120,6 +120,7 @@ def run_pipeline(
     *,
     stack: Mapping[str, Any] | None = None,
     operands: Mapping[str, Any] | None = None,
+    folds: Sequence[Mapping[str, Any]] | None = None,
     source_id: str = "spectra",
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
@@ -130,6 +131,10 @@ def run_pipeline(
     Provide either a pipeline with ``steps`` and ``candidates``, or a stack with
     ``method_id``, ordered ``bases``, ``inner_folds`` and ``ridge_lambda``.
     ``operands`` supplies fit inputs declared by the selected recipe.
+    ``folds`` lists the folds of a pipeline, each with ``fold_id``,
+    ``train_sample_ids`` and ``validation_sample_ids``. A row may be validated
+    several times or never. A row that no fold names is not used, and a warning
+    counts these rows.
 
     Default folds and splitters see the training rows sorted by sample ID.
     Rows of the ``test`` and ``predict`` partitions are not used: pass them to
@@ -147,6 +152,8 @@ def run_pipeline(
         request["pipeline"] = dict(pipeline)
     if operands is not None:
         request["operands"] = dict(operands)
+    if folds is not None:
+        request["folds"] = [dict(fold) for fold in folds]
     record = _invoke(
         cli,
         "pipeline-run",

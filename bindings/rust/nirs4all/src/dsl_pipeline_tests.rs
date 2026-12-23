@@ -578,3 +578,232 @@ fn test_rows_change_no_fit_and_no_selection() {
     assert_eq!(selected(&first), selected(&second));
     assert_eq!(predict(&first), predict(&second));
 }
+
+/// Name row `i` of `data()`.
+fn row(i: usize) -> String {
+    format!("s{:02}", (i * 5 + 3) % 12)
+}
+
+/// Folds that train on every row that they neither validate nor leave out.
+fn listed(held: &[&[usize]], outside: &[usize]) -> Value {
+    let folds = held.iter().enumerate().map(|(index, validation)| {
+        let train = (0..12).filter(|i| !validation.contains(i) && !outside.contains(i));
+        json!({
+            "fold_id": format!("visit{index}"),
+            "train_sample_ids": train.map(row).collect::<Vec<_>>(),
+            "validation_sample_ids": validation.iter().copied().map(row).collect::<Vec<_>>(),
+        })
+    });
+    folds.collect::<Vec<_>>().into()
+}
+
+/// The same scaled ridge through `steps` and through a DSL recipe.
+fn run_listed(folds: &Value, data: &Value) -> [Result<Value, String>; 2] {
+    let steps = json!({
+        "steps": [
+            {"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"},
+            {"method_id": "models.regularized.ridge", "role": "regressor", "params": {"scale_x": false}},
+        ],
+        "candidates": [{"alpha": 0.25}, {"alpha": 4.0}],
+    });
+    let dsl = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
+        {"class": SCALE},
+        {"model": {"class": RIDGE, "params": {"scale_x": false, "alpha": {"_or_": [0.25, 4.0]}}}},
+    ]});
+    [steps, dsl].map(|pipeline| {
+        run_pipeline(
+            &json!({"dataset": data, "pipeline": pipeline, "folds": folds}),
+            "spectra",
+            &library(),
+            "folds-test",
+        )
+    })
+}
+
+fn no_labels(mut data: Value) -> Value {
+    data["fold_ids"] = json!(vec![Value::Null; 12]);
+    data
+}
+
+/// The average block of the outcome and its reported RMSE, for candidate 0.
+fn average(record: &Value) -> (BTreeMap<String, Vec<f64>>, f64) {
+    let outcome = &record["training_outcome"];
+    let variant = &outcome["effective_plan"]["variants"][0]["variant_id"];
+    let reports = outcome["score_set"]["reports"].as_array().unwrap();
+    let report = reports.iter().find(|report| {
+        report["partition"] == "validation"
+            && report["fold_id"] == "avg"
+            && report["variant_id"] == *variant
+    });
+    let rmse = report.unwrap()["metrics"]["rmse"].as_f64().unwrap();
+    (oof(record).swap_remove(0), rmse)
+}
+
+#[test]
+fn listed_folds_average_the_visits_of_a_row() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = no_labels(data());
+    // Row 3 is trained on and never validated. No fold names row 11.
+    let held: [&[usize]; 5] = [
+        &[0, 1, 2, 4],
+        &[5, 6, 7],
+        &[0, 5, 8],
+        &[1, 2, 6, 10],
+        &[0, 6, 9],
+    ];
+    let runs = run_listed(&listed(&held, &[11]), &data).map(Result::unwrap);
+    // A fold of one validation visit: a clean partition whose first fold is `held[k]`.
+    let mut visits = BTreeMap::<String, Vec<f64>>::new();
+    for validation in held {
+        let rest: Vec<usize> = (0..11).filter(|i| !validation.contains(i)).collect();
+        let [alone, _] = run_listed(&listed(&[validation, &rest], &[11]), &data);
+        let values = average(&alone.unwrap()).0;
+        for &i in validation {
+            visits.entry(row(i)).or_default().push(values[&row(i)][0]);
+        }
+    }
+    assert_eq!(visits[&row(0)].len(), 3);
+    let truth: BTreeMap<_, _> = (0..12)
+        .map(|i| (row(i), data["dataset"]["y"]["values"][i].as_f64().unwrap()))
+        .collect();
+    for run in &runs {
+        let (values, rmse) = average(run);
+        assert!(values.keys().eq(visits.keys()));
+        assert!(!values.contains_key(&row(3)) && !values.contains_key(&row(11)));
+        let mut squares = 0.0;
+        for (id, value) in &values {
+            let mean = visits[id].iter().sum::<f64>() / visits[id].len() as f64;
+            assert!((value[0] - mean).abs() < 1e-12, "{id}");
+            squares += (mean - truth[id]).powi(2);
+        }
+        assert!((rmse - (squares / values.len() as f64).sqrt()).abs() < 1e-12);
+        assert_eq!(
+            run["training_outcome"]["warnings"],
+            json!(["1 of 12 training rows are in no fold, so the final model does not learn from them either"])
+        );
+    }
+    assert_eq!(oof(&runs[0]), oof(&runs[1]));
+    assert_eq!(predict(&runs[0]), predict(&runs[1]));
+
+    // The row outside the folds changes no value and no final model.
+    let mut other = data.clone();
+    other["dataset"]["sources"][0]["array"]["values"][11] =
+        json!([1e3, -1e3, 3.0, 9.0, 1e2, 2.0, 0.0]);
+    other["dataset"]["y"]["values"][11] = json!(-1e4);
+    for (run, other) in runs
+        .iter()
+        .zip(run_listed(&listed(&held, &[11]), &other).map(Result::unwrap))
+    {
+        assert_eq!(oof(run), oof(&other));
+        assert_eq!(predict(run), predict(&other));
+    }
+}
+
+#[test]
+fn listed_folds_of_one_visit_equal_the_fold_labels() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let labelled = data();
+    let folds = listed(&[&[0, 3, 6, 9], &[1, 4, 7, 10], &[2, 5, 8, 11]], &[]);
+    for run in run_listed(&folds, &no_labels(data())) {
+        let run = run.unwrap();
+        let same = run_pipeline(
+            &json!({"dataset": labelled, "pipeline": run["config"]["pipeline"]}),
+            "spectra",
+            &library(),
+            "labels-test",
+        )
+        .unwrap();
+        assert_eq!(run["training_outcome"]["warnings"], json!([]));
+        assert_eq!(oof(&run), oof(&same));
+        assert_eq!(selected(&run), selected(&same));
+        assert_eq!(predict(&run), predict(&same));
+    }
+}
+
+#[test]
+fn listed_folds_that_break_a_rule_are_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let refused = |folds: &Value, data: &Value, expected: &str| {
+        for run in run_listed(folds, data) {
+            let error = run.unwrap_err();
+            assert!(error.contains(expected), "{error} lacks {expected}");
+        }
+    };
+    let clean = no_labels(data());
+    let folds = listed(&[&[0, 1, 2, 3], &[4, 5, 6, 7], &[8, 9, 10, 11]], &[]);
+    let edited = |side: &str, id: &str| {
+        let mut folds = folds.clone();
+        folds[0][side].as_array_mut().unwrap().push(json!(id));
+        folds
+    };
+    let train = "train_sample_ids";
+    refused(&edited(train, &row(0)), &clean, "train/validation overlap");
+    refused(&edited(train, &row(5)), &clean, "duplicate");
+    refused(&edited(train, "s99"), &clean, "a fold names `s99`");
+    refused(&folds, &data(), "given twice");
+    refused(&json!([]), &clean, "at least two folds");
+    refused(&json!([folds[0]]), &clean, "at least two folds");
+    refused(&json!([folds[0], folds[0]]), &clean, "duplicate fold id");
+    refused(&json!([{"fold_id": "a"}]), &clean, "train_sample_ids");
+
+    let mut test_row = clean.clone();
+    test_row["dataset"]["partitions"]["values"][5] = json!("test");
+    let named = format!(
+        "a fold names `{}`, which is not a training row of the dataset",
+        row(5)
+    );
+    refused(&folds, &test_row, &named);
+
+    // Rows 0 and 4 share a group, an independent unit or an origin.
+    let pairs = |prefix: &str| -> Value {
+        (0..12)
+            .map(|i| format!("{prefix}{}", if i == 4 { 0 } else { i }))
+            .collect()
+    };
+    let together = listed(&[&[0, 4, 5], &[1, 2], &[0, 4, 9], &[3, 6]], &[11]);
+    let mut groups = clean.clone();
+    groups["dataset"]["groups"] = json!({"dtype": "<U3", "shape": [12], "values": pairs("g")});
+    let mut units = clean.clone();
+    units["dataset"]["independent_unit_ids"] = pairs("u");
+    units["dataset"]["repetition_ids"] = (0..12).map(|i| format!("r{i}")).collect();
+    let mut origins = clean.clone();
+    origins["origin_ids"] = pairs("o");
+    for (data, label) in [(groups, "group"), (units, "unit"), (origins, "origin")] {
+        refused(&folds, &data, "across train/validation");
+        for run in run_listed(&together, &data) {
+            assert_eq!(average(&run.unwrap()).0.len(), 8, "{label}");
+        }
+    }
+
+    // A splitter or a stack cannot share the request with a fold list.
+    let split = json!({"method_id": "splitters.kennard_stone", "role": "splitter", "params": {"test_size": 0.25}});
+    let model = json!({"method_id": "models.regularized.ridge", "role": "regressor"});
+    let dsl = json!([{"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}}, {"model": {"class": RIDGE}}]);
+    for (key, recipe, expected) in [
+        (
+            "pipeline",
+            json!({"steps": [split, model], "candidates": [{}]}),
+            "splitter conflicts",
+        ),
+        (
+            "pipeline",
+            json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl}),
+            "remove the split",
+        ),
+        (
+            "stack",
+            json!({"method_id": "aom_pop.linear_ridge_stack", "bases": [model, model], "inner_folds": 2, "ridge_lambda": 1}),
+            "folds",
+        ),
+    ] {
+        let record = json!({"dataset": clean, key: recipe, "folds": folds});
+        let error = run_pipeline(&record, "spectra", &library(), "folds-refused").unwrap_err();
+        assert!(error.contains(expected), "{error} lacks {expected}");
+    }
+}

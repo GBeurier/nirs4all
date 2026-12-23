@@ -57,7 +57,7 @@ A few details:
   declare groups, specimens and origins together. Rows that share any of them stay on
   the same side of every fold, also in the inner folds of a stack. If a group holds
   samples A and B, and B and C come from one specimen, then A, B and C stay together.
-  The default folds are refused for such data. Give `fold_ids`, or a splitter that
+  The default folds are refused for such data. Give `fold_ids`, a list of `folds`, or a splitter that
   keeps the rows together. `run` and `tune` accept no folds, so they refuse data in
   which rows share a specimen or an origin: use a pipeline.
   <!-- nirs4all-core 19b74ee: bindings/python/tests/test_route_validity.py test_declared_folds_follow_every_relation, test_stack_meta_model_sees_only_nested_oof; bindings/rust/nirs4all/tests/methods_native_linear_pipeline.rs declared_groups_do_not_hide_a_unit -->

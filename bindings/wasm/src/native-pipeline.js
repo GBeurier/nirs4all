@@ -41,6 +41,7 @@ export async function runPipeline(value, recipe, options = {}) {
   const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
   const request = isStack ? { dataset: record, stack: recipe.stack } : { dataset: record, pipeline: recipe };
   if (options.operands !== undefined) request.operands = options.operands;
+  if (options.folds !== undefined) request.folds = options.folds;
   const native = await invoke('pipeline-run', request, options, {
     source_id: options.sourceId ?? 'spectra', methods_library: library(options), run_id: options.runId ?? `run:pipeline:${crypto.randomUUID()}`,
   });
