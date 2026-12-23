@@ -437,6 +437,10 @@ def c_conformal_rows(o):
     o["fit"]["prediction"]["sample_ids"].sort()
 
 
+def c_conformal_reversed(o):
+    o["fit"]["prediction"]["sample_ids"].reverse()
+
+
 def c_conformal_point(o):
     values = o["fit"]["prediction"]["point_prediction"]["values"]
     values[0] = [values[0][0] + 1e-6] if isinstance(values[0], list) else values[0] + 1e-6
@@ -602,6 +606,8 @@ CONTROLS = [
     ("native.stack.retrain_excluded_rows", "Retrained output names another target", c_retrain_output, ["retrain.invariant.outputs"]),
     ("native.conformal.split_ordered", "Calibrated rows sorted by sample ID", c_conformal_rows, ["conformal.prediction_ids"]),
     ("native.conformal.split_ordered", "Point prediction + 1e-6", c_conformal_point, ["conformal.points"]),
+    ("native.conformal.split_ordered@node", "Declared order of the rows not kept", c_conformal_reversed, ["conformal.prediction_ids"]),
+    ("native.conformal.split_ordered@node", "Point prediction of mirror edges + 1e-6", c_conformal_point, ["conformal.points"]),
     ("portable.pls.range_sweep", "Another component count reported", c_components, ["variants[0].n_components"]),
     ("portable.ks.snv_ks_pls10", "Selection rows reported as an independent test", c_evaluation, ["portable.evaluation"]),
     ("repeated_cv.two_repeats@r", "Host gap closed without updating the scenario", c_empty_run, ["host.pending"]),

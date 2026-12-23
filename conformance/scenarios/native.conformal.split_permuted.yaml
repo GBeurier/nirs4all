@@ -32,3 +32,10 @@ expect:
   cross_host:
     fields: []
     numeric_atol: 0.0
+hosts:
+  # Both edges of the filter are valid, and each host keeps its published one.
+  node:
+    difference:
+      anchor: anchors/native.conformal.mirror_edges.json
+      rows: sorted by sample ID
+      reason: "The published JavaScript workflow fits Savitzky-Golay with mirror edges (c83b97a), the other hosts with interp edges, so points and radii differ. It returns the rows sorted by sample ID (9b3c0ef)"

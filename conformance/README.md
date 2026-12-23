@@ -104,7 +104,7 @@ complete example.
 | `expect.anchor` | File of stored values |
 | `expect.<check>` | The checks to run and their tolerance: `selection`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `repeated_cv`, `host_run` |
 | `expect.cross_host` | Fields that must be identical on all hosts, and a numeric tolerance (0 means equal bits) |
-| `hosts.<host>.difference` | A declared difference of one host whose result is also valid: `anchor`, its own expected values, and `reason`. The host must match them. It is not compared with the others |
+| `hosts.<host>.difference` | A declared difference of one host whose result is also valid: `anchor`, its own expected values, and `reason`. The host must match them. It is not compared with the others. On `native-conformal`, `rows: sorted by sample ID` when the host returns the rows in that order and not in the order of the query |
 | `hosts.<host>.pending` | A gap of one host: `refused` (text of the refusal) or `failing` (the checks that fail, by prefix), and `gap`, the reason |
 
 A refusal text is part of the message. It can be a mapping `{default: ..., r: ...}`

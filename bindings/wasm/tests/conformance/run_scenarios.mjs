@@ -95,7 +95,9 @@ async function observe(plan, recipe, work) {
       fit.prediction = await core.predictCalibrated(model, JSON.parse(read(plan.query_record)), { methods });
     }
     if (plan.operations.includes('metrics')) {
-      const truth = { sample_ids: query.sample_ids, values: query.y.map(y => [y]) };
+      // The truth follows the rows of the prediction, by sample ID (src/conformal.d.ts).
+      const { sample_ids } = fit.prediction, labels = new Map(query.sample_ids.map((id, i) => [id, query.y[i]]));
+      const truth = { sample_ids, values: sample_ids.map(id => [labels.get(id)]) };
       fit.metrics = await core.conformalMetrics(model, fit.prediction, truth);
       fit.reversed_truth_refusal = await core.conformalMetrics(model, fit.prediction,
         { ...truth, sample_ids: [...truth.sample_ids].reverse() }).then(() => 'accepted', error => String(error?.message ?? error));
