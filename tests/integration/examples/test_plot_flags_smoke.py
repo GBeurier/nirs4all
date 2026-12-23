@@ -9,6 +9,7 @@ import sys
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 
@@ -35,6 +36,18 @@ def test_fast_mode_preserves_categorical_domains_used_by_conditions() -> None:
     )
 
     assert optimized["model_params"]["kernel"] == ["linear", "rbf", "poly"]
+
+
+@pytest.mark.parametrize(("solver", "expected"), [("nipals", 100), ("simpls", 500), ("kernel_algorithm", 500)])
+def test_fast_mode_limits_the_iterations_of_iterative_solvers_only(solver: str, expected: int) -> None:
+    """Methods refuses ``max_iter`` for a solver that does not iterate."""
+    from n4m.roles import PLSRegression
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(20, 5))
+    model = _load_launcher()._optimize_object({"model": PLSRegression(n_components=2, solver=solver)})["model"]
+    assert model.get_params()["max_iter"] == expected
+    model.fit(x, x[:, 0])
 
 
 def test_launcher_only_skips_tabpfn_specific_environment_errors() -> None:

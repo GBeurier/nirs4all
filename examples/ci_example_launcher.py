@@ -185,6 +185,9 @@ def _optimize_object(obj: Any) -> Any:
         try:
             params = obj.get_params(deep=False)
             updates = _cap_param_map(params)
+            if type(obj).__module__.startswith("n4m.") and params.get("solver", "nipals") != "nipals":
+                # The other solvers do not iterate, and Methods refuses a limit for them.
+                updates.pop("max_iter", None)
             delta = {k: v for k, v in updates.items() if params.get(k) != v}
             if delta:
                 obj.set_params(**delta)
