@@ -84,6 +84,7 @@ class TestReplayChain:
         project, original, held_out, reference, pin = retained_chain
         with WorkspaceStore.open_readonly(project) as store:
             result = replay_chain(store, original["chain_id"], held_out, trust_host_state=True, **pin)
+            np.testing.assert_array_equal(replay_chain(store, original["chain_id"], held_out, trust_host_state=True), result)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)
         np.testing.assert_allclose(result, reference.predict(held_out), rtol=0, atol=1e-6)

@@ -17,8 +17,8 @@ def replay_chain(
     wavelengths: np.ndarray | None = None,
     *,
     trust_host_state: bool = False,
-    expected_workspace_id: str,
-    expected_revision: int,
+    expected_workspace_id: str | None = None,
+    expected_revision: int | None = None,
 ) -> np.ndarray:
     """Predict new rows with the chain's retained Python REFIT.
 
@@ -30,6 +30,7 @@ def replay_chain(
             the captured input contract and refuses this override.
         trust_host_state: Explicit permission to load the fitted Python state.
         expected_workspace_id: Core project identity observed during selection.
+            Without this and the next argument, use those of the opened store.
         expected_revision: Core catalog revision observed during selection.
 
     Returns:
@@ -48,10 +49,9 @@ def replay_chain(
         raise ValueError("Chain replay requires trust_host_state=True")
     if wavelengths is not None:
         raise ValueError("Retained chain replay does not accept a raw wavelength override")
+    if expected_workspace_id is None and expected_revision is None:
+        expected_workspace_id, expected_revision = store._workspace_id, store._project.revision
     pin = project_pin(expected_workspace_id, expected_revision)
-    if not pin:
-        raise ValueError("Chain replay requires a workspace identity and catalog revision")
-
     store.check_identity(expected_workspace_id, expected_revision)
     chain = store.get_chain(chain_id)
     if chain is None:
