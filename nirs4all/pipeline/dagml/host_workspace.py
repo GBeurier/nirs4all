@@ -1348,16 +1348,20 @@ def verified_host_refit(
         yield archive, "sha256:" + refit["sha256"], RetainedExperiment(output_binding_id=output, **locator)
 
 
-def _chain_model_name(path: Path, chain_id: str) -> str:
+def _chain_model_name(path: Path, chain_id: str, verb: str) -> str:
     """Read the name that the run gave to its model. A run with several outputs has no single name."""
     from nirs4all.workspace.store import WorkspaceStore
 
     from .rt import ChainNotFoundError
 
-    with WorkspaceStore.open_readonly(path) as store:
+    try:
+        store = WorkspaceStore.open_readonly(path)
+    except FileNotFoundError:
+        raise ChainNotFoundError(verb, path, chain_id) from None
+    with store:
         chain = store.get_chain(chain_id)
         if chain is None and store.list_pipelines(run_id=chain_id).is_empty():
-            raise ChainNotFoundError(path, chain_id)
+            raise ChainNotFoundError(verb, path, chain_id)
     return str(chain["model_name"]) if chain else ""
 
 
@@ -1374,9 +1378,10 @@ def open_host_refit(
         raise ValueError("trust_host_state must be a boolean")
     live = None if trust_host_state else _live.get((os.getpid(), path.resolve(), run_id))
     produced = _produced_archive(selection, path)
+    # First, because no permission helps for a model that does not exist. This reads the catalogue, not the model.
+    model_name = _chain_model_name(path, run_id, "run" if retrain else "predict" if for_prediction else "explain")
     if not trust_host_state and live is None and produced is None:
         raise ValueError(f"{'Retraining a Python workspace selection' if retrain else 'Reopening a Python workspace REFIT'} requires trust_host_state=True")
-    model_name = _chain_model_name(path, run_id)
     with verified_host_refit(path, run_id, selection, live=live, output=output, retrain=retrain, expected_workspace_id=expected_workspace_id,
                              expected_revision=expected_revision) as (archive, fingerprint, experiment):
         if not trust_host_state and live is None and fingerprint != produced:

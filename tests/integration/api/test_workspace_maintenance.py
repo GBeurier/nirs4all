@@ -14,6 +14,7 @@ from sklearn.model_selection import KFold, cross_val_predict
 
 import nirs4all
 from nirs4all.data import MergeReport, Predictions, SpectroDataset
+from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.storage import WorkspaceStore
 
 # A dataset holds spectra in single precision, so scikit-learn fits the same numbers.
@@ -382,3 +383,29 @@ def test_store_methods_need_an_open_store(workspace):
             call()
     with pytest.raises(ValueError, match="Unknown conflict strategy: newest"):
         Predictions.merge_stores([workspace], workspace.parent / "target", on_conflict="newest")
+
+
+@pytest.mark.parametrize("trust_host_state", [False, True])
+def test_a_missing_chain_has_the_same_error_with_and_without_a_workspace(workspace, tmp_path, monkeypatch, trust_host_state):
+    """The permission question is only for a model that exists. Verbs, causes and capabilities are those of SDK 1.10.0."""
+
+    def refusal(call, *args, kind=RtError, **options):
+        with pytest.raises(kind) as caught:
+            call(*args, **options, trust_host_state=trust_host_state)
+        return caught.value.verb, caught.value.cause, caught.value.unsupported_capability
+
+    unknown = ("predict", "unsupported_capability", "native_model_replay_unavailable")
+    monkeypatch.chdir(tmp_path)  # Here ./workspace, the default location, holds three runs.
+    for engine in (None, "dag-ml"):
+        assert refusal(nirs4all.predict, chain_id="chain-1", data=X[TEST], engine=engine) == unknown
+    for path in (workspace, tmp_path / "absent"):
+        locator = {"chain_id": "chain-1", "workspace_path": path}
+        assert refusal(nirs4all.predict, locator, X[TEST]) == unknown
+        assert refusal(nirs4all.retrain, locator, (X, Y)) == ("run", "invalid_request", "dagml_full_retrain_source")
+        assert refusal(nirs4all.explain, locator, X[TEST], kind=ValueError) == ("explain", "invalid_request", None)
+    assert not (tmp_path / "absent").exists()
+
+    with WorkspaceStore.open_readonly(workspace) as store:
+        known = store.query_chain_summaries(dataset_name="corn").row(0, named=True)["chain_id"]
+    if trust_host_state:
+        assert len(nirs4all.predict(chain_id=known, data=X[TEST], trust_host_state=True).y_pred) == len(TEST)

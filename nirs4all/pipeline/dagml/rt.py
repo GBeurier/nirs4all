@@ -194,12 +194,18 @@ class ChainNotFoundError(RtError, ValueError):
 
     SDK 1.10.0 raised :class:`RtError` in ``predict`` and ``retrain`` and
     ``ValueError`` in ``explain``. Code that catches one of them still works.
+    The cause and the capability of ``predict`` and ``run`` are those of 1.10.0.
     """
 
-    def __init__(self, path: object, chain_id: str) -> None:
+    def __init__(self, verb: str, path: object, chain_id: str) -> None:
+        cause, capability = {
+            "predict": ("unsupported_capability", "native_model_replay_unavailable"),
+            "run": ("invalid_request", "dagml_full_retrain_source"),
+            "explain": ("invalid_request", None),
+        }[verb]
         super().__init__(
-            "replay", "invalid_request", f"The workspace {path} has no model with the chain ID {chain_id!r}",
-            mitigation="take a chain_id of WorkspaceStore.query_top_chains()",
+            verb, cause, f"The workspace {path} has no model with the chain ID {chain_id!r}",
+            mitigation="take a chain_id of WorkspaceStore.query_top_chains()", unsupported_capability=capability,
         )
 
 

@@ -22,8 +22,12 @@ class WorkspaceFormatInfo:
     message: str
 
 
-class UnsupportedWorkspace(RtError):
-    """The input format cannot be opened as an active workspace."""
+class UnsupportedWorkspace(RtError, ValueError):
+    """The input format cannot be opened as an active workspace.
+
+    ``explain`` of SDK 1.10.0 raised ``ValueError`` for a chain that it could not
+    load. Code that catches this type still works.
+    """
 
     def __init__(self, info: WorkspaceFormatInfo) -> None:
         self.path = info.path

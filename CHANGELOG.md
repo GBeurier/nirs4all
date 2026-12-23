@@ -705,7 +705,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   you save such a result. SDK 1.10.0 raised a `sqlite3.IntegrityError`.
 - `predict`, `explain` and `retrain` name a `chain_id` that the workspace does
   not have. The error is an `RtError` and a `ValueError`, so code that catches
-  the error of SDK 1.10.0 still works.
+  the error of SDK 1.10.0 still works. It does not ask for
+  `trust_host_state=True`, because no model would be loaded.
 - `WorkspaceStore.replay_chain` requires `trust_host_state=True`. In SDK 1.10.0
   it stopped with an error on every run of `nirs4all.run`.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
