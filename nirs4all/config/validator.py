@@ -456,6 +456,7 @@ def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
     A text with a dot is a class path where a step or its operator is expected (``is_step``), and a plain value elsewhere.
     """
     from nirs4all.pipeline.config import component_serialization as components
+    from nirs4all.pipeline.config._generator.keywords import ALL_KEYWORDS
     from nirs4all.pipeline.config.generator import expand_spec_iter
     from nirs4all.pipeline.dagml.steps import _RESERVED_STEP_KEYS, _apply_model_params
 
@@ -478,7 +479,11 @@ def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
     if is_model:
         parameters = {key: value for key, value in node.items() if key not in _RESERVED_STEP_KEYS}
         for generator in ("_grid_", "_zip_"):
-            parameters.update({name: {"_or_": values} for name, values in parameters.pop(generator, {}).items()})
+            grid = parameters.pop(generator, {})
+            parameters.update({name: values if isinstance(values, dict) else {"_or_": values} for name, values in grid.items()})
+        sweep = {key: parameters.pop(key) for key in ALL_KEYWORDS & parameters.keys()}
+        if "param" in parameters:  # {"model": ..., "_range_": [1, 5], "param": "n_components"}
+            parameters[parameters.pop("param")] = sweep
         node = {"model": node["model"], **(node.get("model_params") or {}), **parameters}
     try:
         # The alternatives of a generator are checked one by one above. Its first variant is enough for the names.

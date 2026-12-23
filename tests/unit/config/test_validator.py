@@ -183,6 +183,8 @@ pipeline:
         {"model": {"class": PLS}, "n_componentz": {"_range_": [1, 3]}},
         {"model": {"class": PLS}, "model_params": {"n_componentz": 3}},
         {"model": {"class": PLS, "params": {"scale": False}}, "_grid_": {"n_componentz": [1, 3]}},
+        {"model": {"class": PLS}, "_grid_": {"n_componentz": {"_range_": [1, 3]}}},
+        {"model": {"class": PLS}, "_range_": [1, 3], "param": "n_componentz"},
     ])
     def test_unknown_parameter(self, step):
         """An unknown parameter is refused with the accepted names, in each way to write it."""
@@ -203,6 +205,8 @@ pipeline:
             {"merge": "concat"},
             {"framework": "autogluon", "params": {"time_limit": 5}, "train_params": {}},
             {"name": "my.model", "model": {"class": PLS, "params": {"scale": False}}, "_grid_": {"max_iter": [100, 500], "n_components": [1, 3]}},
+            {"model": {"class": PLS}, "_grid_": {"n_components": {"_range_": [1, 3]}}, "count": 2},
+            {"model": {"class": PLS}, "_range_": [1, 3], "param": "n_components"},
         ]
         assert validate_pipeline_config(config, check_class_paths=True) == (True, [], [])
 
