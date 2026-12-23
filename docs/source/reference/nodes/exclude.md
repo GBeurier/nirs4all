@@ -104,6 +104,19 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 
 **Common mistake:** deleting difficult test targets after seeing their errors. That changes the evaluation population and can make a score misleading. Report exclusions and reasons alongside the result.
 
+## What the filter judges
+
+A step sees the data as the earlier steps left it. The target is the exception: `y_processing` wraps the model, so a filter always judges the target in its original unit, also when `exclude` comes after `y_processing`.
+
+| `exclude` after a transform such as SNV | Judged | Rows that the transform learns from |
+|---|---|---|
+| One `n4m` filter, alone or as a list of one | The transformed spectra | All training rows of the fold |
+| Several filters in one step, or a filter written in Python | The original spectra, with a warning | The kept rows only |
+
+To judge the transformed spectra with several filters, write one `exclude` step per `n4m` filter. A filter on the target or on metadata gives the same rows in every form.
+
+`exclude` after the last model is refused, because that model has already learned from every row. Place it before the model.
+
 ## Exclusion changes the fitting population
 
 

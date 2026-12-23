@@ -8,6 +8,7 @@ with their origin (the origin-boundary invariant).
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -204,6 +205,29 @@ def _sequential_exclusion(
     return _cascade(excluded_origins)
 
 
+def _step_before(steps: list[Any]) -> str | None:
+    """The name of the last of ``steps`` that changes the spectra, or None."""
+    from nirs4all.pipeline.execution.preprocessing import feature_step
+
+    from .run_backend import _is_chart_step
+    from .steps import _is_split_step
+
+    for step in reversed(steps):
+        if step is None or _is_split_step(step) or _is_chart_step(step) or isinstance(step, dict) and {"exclude", "tag", "y_processing"} & set(step):
+            continue
+        if isinstance(step, dict) and "class" not in step or feature_step(step)[0]:
+            return next(iter(step)) if isinstance(step, dict) else type(step).__name__
+    return None
+
+
+def _reads_spectra(item: Any) -> bool:
+    from nirs4all.operators.filters.native import NativeRoleFilter
+
+    if isinstance(item, NativeRoleFilter):
+        return bool(item.role.input_requirements()["y"] != "required")
+    return not isinstance(item, MetadataFilter)
+
+
 def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list[int], set[int]]:
     """Consume ALL ``exclude`` steps and return ``(pipeline_without_exclude, cv_pool, excluded)``.
 
@@ -230,18 +254,29 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
     train_ints = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "train"})]
     # Single catalog filters are learning nodes. Keep them in the compiled
     # graph so Core fits them independently on each training population.
+    from nirs4all.controllers.data.exclude import ExcludeController
     from nirs4all.operators.filters.native import NativeRoleFilter, as_sample_filter
 
-    def lift(step: Any) -> Any:
-        if _is_exclude_step(step) and set(step) <= {"exclude", "keep_in_oof"}:
-            operator = as_sample_filter(step["exclude"])
-            # A pre-existing child inherits its origin's exclusion. Only
-            # base rows may fit the filter, including at full-train refit.
-            if isinstance(operator, NativeRoleFilter) and _base_pool_ints(spectro, train_ints) == train_ints:
-                return operator.role
+    def lift(index: int, step: Any) -> Any:
+        if not _is_exclude_step(step):
+            return step
+        before = _step_before(pipeline[:index])
+        filters = ExcludeController()._parse_config(step)[0]  # noqa: SLF001 - reuse the public parsing
+        operator = as_sample_filter(step["exclude"]) if set(step) <= {"exclude", "keep_in_oof"} else None
+        if before is not None and len(filters) == 1:
+            operator = filters[0]  # A list of one filter, or its mode, changes nothing.
+        # A pre-existing child inherits its origin's exclusion. Only
+        # base rows may fit the filter, including at full-train refit.
+        if isinstance(operator, NativeRoleFilter) and _base_pool_ints(spectro, train_ints) == train_ints:
+            return operator.role
+        if before is not None and any(_reads_spectra(item) for item in filters):
+            warnings.warn(
+                f"exclude after {before} judges the spectra before {before}. To judge the transformed spectra, "
+                "write one n4m filter per exclude step.", UserWarning, stacklevel=2,
+            )
         return step
 
-    pipeline = [lift(step) for step in pipeline]
+    pipeline = [lift(index, step) for index, step in enumerate(pipeline)]
     exclude_steps = [step for step in pipeline if _is_exclude_step(step)]
     if not exclude_steps:
         return pipeline, train_ints, set()

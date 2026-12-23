@@ -88,6 +88,10 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 
 **Common mistake:** treating a rare valid concentration as a faulty measurement. Also, a `YOutlierFilter` cannot classify new unlabeled spectra: it needs observed `y`.
 
+## What the filter judges
+
+A tag judges the original spectra and the target in its original unit, wherever the step stands. {doc}`exclude` can judge transformed spectra: its page gives the rule for each form. A tag after the last model has no effect and gives a warning.
+
 ## A tag is evidence, not a removal decision
 
 

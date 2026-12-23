@@ -582,6 +582,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repetitions. Its inner folds are drawn by rows and can separate the scans of
   one sample. Its results do not change.
 
+### Filters and the order of steps
+
+- **One `n4m` filter in `exclude` after a transform judges the transformed
+  spectra in every form.** `{"exclude": filter}` did so already, but
+  `{"exclude": [filter]}` and a filter with `mode` judged the spectra before the
+  transform. RMSE of an example after SNV: 4.514 out of fold and 1.499 on the
+  test rows, now 4.812 and 2.995, the values of scikit-learn. After
+  `feature_augmentation`, `concat_transform` or `_cartesian_`, on several
+  sources, or with `finetune_params`, these forms are now refused, as
+  `{"exclude": filter}` was: place `exclude` first, as a list. Several filters
+  in one step and Python filters still judge the original spectra. A warning
+  now says so.
+
 ### Recipes that now run
 
 SDK 1.10.0 refused these recipes before the first fit.
