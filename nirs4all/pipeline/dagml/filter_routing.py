@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -14,6 +15,10 @@ from .methods_operands import bind_branch_transform
 
 class FilterRouter(TransformerMixin, BaseEstimator):
     """Fit each chain on the training rows that the predicate sends to it, and route rows using X alone."""
+
+    # An archive of SDK 1.10.0 stores neither attribute: both of its branches are fitted.
+    names: tuple[str, str] = ("passing", "failing")
+    fitted_: Sequence[bool] = (True, True)
 
     def __init__(self, predicate: SampleFilter, passing: list[Any], failing: list[Any], names: tuple[str, str] = ("passing", "failing")) -> None:
         self.predicate = predicate

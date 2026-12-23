@@ -15,6 +15,7 @@ import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.operators.filters.base import SampleFilter
 from nirs4all.operators.filters.native import NativeRoleFilter
+from nirs4all.pipeline.dagml.filter_routing import FilterRouter, make_filter_router
 
 
 class _AboveMean(SampleFilter):
@@ -145,3 +146,13 @@ def test_a_branch_without_training_rows_refuses_the_rows_that_go_to_it(tmp_path:
     # A step that learns nothing needs no training row.
     with nirs4all.run(recipe(roles.SNV()), (X, X[:, 1], {"train": 24}), **options) as result:
         assert np.isfinite(result.best_score)
+
+
+def test_a_router_of_an_archive_of_sdk_1_10_still_predicts() -> None:
+    X = np.random.default_rng(42).normal(size=(12, 3))
+    router = make_filter_router(_Below(0.0), [StandardScaler()], [MinMaxScaler()], ("clean", "outlier")).fit(X)
+    expected = router.transform(X)
+    state = {key: value for key, value in vars(router).items() if key not in ("names", "fitted_", "n_training_rows_")}
+    restored = FilterRouter.__new__(FilterRouter)
+    restored.__setstate__(state)
+    np.testing.assert_array_equal(restored.transform(X), expected)
