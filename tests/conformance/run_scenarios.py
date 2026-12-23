@@ -179,7 +179,8 @@ def observe(plan: dict, work: Path) -> dict:
             observation["replay"] = model.predict(json.loads(Path(plan["query_record"]).read_text()))
         return observation
     if route == "native":
-        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands)
+        folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
+        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands, folds=folds)
     elif route == "native-stack":
         model = nirs4all_core.run_pipeline(data_text, stack=plan["recipe"])
     else:
