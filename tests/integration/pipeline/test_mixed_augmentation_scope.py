@@ -6,10 +6,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
 from sklearn.metrics import root_mean_squared_error
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.preprocessing import StandardScaler
 
@@ -217,3 +218,30 @@ def test_choices_after_an_augmentation_are_compared_on_the_measured_rows(step: d
         final = result.best_final
         assert result.cv_best_score == pytest.approx(errors[best], rel=1e-6)
     np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(best, np.arange(36), np.asarray(final["sample_indices"])), rtol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["regression", "text_classes"])
+@pytest.mark.parametrize("first_before_the_augmentation", [False, True])
+def test_models_around_an_augmentation_keep_every_row_of_their_own_run(kind: str, first_before_the_augmentation: bool, tmp_path: Path) -> None:
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(90, 8))
+    score = X[:, 0] + 0.4 * rng.normal(size=90)
+    y, cv, first, second = (
+        (score, KFold(3), Ridge(), KNeighborsRegressor(3)) if kind == "regression"
+        else (np.where(score > np.median(score), "wheat", "barley"), StratifiedKFold(3), LogisticRegression(), RidgeClassifier())
+    )
+    noise = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.05)], "count": 1, "selection": "all", "random_state": 42}}
+
+    def rows(name: str, steps: list[Any]) -> dict[Any, Any]:
+        result = nirs4all.run([cv, *steps], (X, y, {"train": 60}), workspace_path=tmp_path / name, save_charts=False, verbose=0)
+        return {(row["model_name"], row["partition"], row["fold_id"]): row for row in result.predictions.filter_predictions(load_arrays=True)}
+
+    first_alone = [{"model": first}] if first_before_the_augmentation else [noise, {"model": first}]
+    alone = {**rows("first", first_alone), **rows("second", [noise, {"model": second}])}
+    both = rows("both", [*first_alone, *([noise] if first_before_the_augmentation else []), {"model": second}])
+
+    assert both.keys() == alone.keys()
+    for key, row in both.items():
+        assert len(row["y_pred"]) > 0, key
+        for field in ("sample_indices", "y_true", "y_pred", "y_proba", "val_score", "test_score"):
+            np.testing.assert_array_equal(row[field], alone[key][field], err_msg=f"{key} {field}")

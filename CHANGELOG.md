@@ -592,7 +592,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sample_augmentation`.** One row was shown, with the name of the first model
   and the predictions and scores of the last one. Each model now has its own
   rows, and `export()` gives the model with the best validation score. The
-  other models are scored but not kept.
+  other models are scored but not kept. With a model before the augmentation and
+  one after it, the rows `avg` and `w_avg` had no predictions; they have them now.
 - An archive of a classifier per site (`by_metadata`, then
   `{"merge": "concat"}`) predicts when the classes are text. It stopped with
   `could not convert string to float`.
@@ -707,14 +708,14 @@ SDK 1.10.0 refused these recipes before the first fit.
 - `_zip_`, or a `_grid_` with keys in any order, beside a model with fixed
   `params`. The fixed values stay, and a swept value replaces a fixed one.
 
+The recipes with branches, `sample_augmentation` or choices that are still
+refused now get a message that says what to write instead.
+
 ### Checking a recipe
 
 - `nirs4all config validate` refuses an unknown step keyword, a class that does
   not exist and an unknown parameter, with the number of the step. SDK 1.10.0
   called all three valid. It now imports the classes by default:
-The recipes with branches, `sample_augmentation` or choices that are still
-refused now get a message that says what to write instead.
-
   `--no-check-imports` checks the keywords only. A value that a model refuses
   during its fit is still found by the run only.
 - It accepts steps that are a class path, a chart name, a list or `null`, as

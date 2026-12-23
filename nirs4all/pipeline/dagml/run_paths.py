@@ -2093,10 +2093,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             list(zip(producer_scores, [_model_name([step]) for step in authored_models], strict=True)),
             spectro.name, metric, task_type, task_type != "regression", [config_name] * len(model_ids),
             results_by_index=[
-                [frame for frame in outcome["results"] if any(
-                    block.get("producer_node") == model_id
-                    for block in (frame.get("result", frame).get("predictions") or [])
-                )]
+                [frame for frame in outcome["results"] if frame.get("result", frame)["node_id"] == model_id]
                 for model_id in model_ids
             ],
             identities_by_index=[identity] * len(model_ids),
