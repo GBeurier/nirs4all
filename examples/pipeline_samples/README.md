@@ -38,6 +38,10 @@ The two final estimators see the same 40 columns. Compare their validation
 scores with each other. The SPXY score measures a different population.
 This sample does not train a single stack on augmented rows.
 
+`nirs4all.run()` takes the path of samples 01 to 09. Sample 10 holds a list of two
+pipelines, and the path of such a file is refused. Give the list instead:
+`nirs4all.run(json.load(open("10_complete_all_features.json"))["pipeline"], dataset)`.
+
 ## Run from the repository root
 
 ```bash
