@@ -6,6 +6,7 @@ One generic test per role. The nodes, their parameters and fixtures come from
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,29 @@ def test_splitter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayPr
 @pytest.mark.parametrize("case", _cases("regressor"))
 def test_regressor(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
     _check(case, tmp_path, replay)
+
+
+def test_survival_catalog_recipe() -> None:
+    """A survival model as a Core recipe: a named risk per fold and after the refit, no score.
+
+    The dag-ml engine needs a score, so its refusal stays in ``hosts/python.json``.
+    """
+    from nirs4all_core import N4mRolePipeline
+
+    import nirs4all
+
+    (case,) = [case for case in battery.cases("regressor") if case["node"] == "models.heads.pls_cox"]
+    data = battery.fixture(case["fixture"])
+    result = nirs4all.run(battery.survival_recipe(case), battery.survival_record(data), engine="native", prediction_names=["risk"])
+    *folds, refit = result.record["blocks"]
+    assert {tuple(block["prediction_names"]) for block in (*folds, refit)} == {("risk",)}
+    saved = json.dumps(refit["fitted"])
+    held_out = N4mRolePipeline.from_json(saved).predict(data.x[data.test])
+    observed = battery.Outcome(
+        folds=[{key: row[0] for key, row in zip(block["sample_ids"], block["values"], strict=True)} for block in folds],
+        held_out=battery.by_id(data, data.test, held_out),
+    )
+    assert battery.outcome_differences(observed, battery.direct_outcome(case, data)) == []
 
 
 @pytest.mark.parametrize("case", _cases("classifier"))
