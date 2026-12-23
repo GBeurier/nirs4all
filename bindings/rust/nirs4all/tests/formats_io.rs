@@ -310,5 +310,8 @@ fn declared_folds_hold_the_rows_that_the_file_declares() {
     ] {
         let package = file_package(ROWS, identity, metadata, true);
         assert_eq!(request_folds(&package).unwrap(), expected);
+        let provider = DatasetPackageMethodsProvider::new(&package, "nir").unwrap();
+        let refusal = canonical_pls_training_request(&provider, CanonicalPlsProfile::Raw);
+        assert!(refusal.unwrap_err().contains("declared folds"));
     }
 }

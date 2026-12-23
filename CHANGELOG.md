@@ -51,10 +51,13 @@
   The inner folds of a stack still follow the sorted IDs.
 - **Wrong folds in Core 0.10.0 (Rust).** `native_pipeline_training_request` used
   other rows than the file declares when the package was read from files, the
-  file declares folds and its sample IDs are not sorted. Example with 8 rows: the
-  file declares `s7, s2, s5` as one validation fold, and 0.10.0 used `s1, s10,
-  s3`; the RMSE of PLS was 0.814 in place of 0.729. Train such models again.
+  file declares folds and its observation IDs (the sample IDs if there are none)
+  are not sorted as text, as in `s1, s2, ..., s10`. Example with 8 rows: the file
+  declares `s7, s2, s5` as one validation fold, and 0.10.0 used `s1, s10, s3`;
+  the RMSE of PLS was 0.814 in place of 0.729. Train such models again.
   Dataset records, which Python, R, Octave and JavaScript use, were not affected.
+- `canonical_pls_training_request` (Rust) refuses a package with declared folds.
+  It used its own two folds in place of them, without a message.
 - A dataset package whose sample IDs do not name each row exactly once is
   refused. This covers an audit without a row or with a row twice.
 - Rows of one independent unit or origin stay together in every fold, also when

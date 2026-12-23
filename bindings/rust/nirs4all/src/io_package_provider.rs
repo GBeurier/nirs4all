@@ -180,6 +180,7 @@ pub struct DatasetPackageMethodsProvider {
     /// Declared rows and operands that training does not use, for the outcome.
     warnings: Vec<String>,
     source_id: String,
+    pub(crate) declares_folds: bool,
     target_masks: Option<BTreeMap<String, Vec<bool>>>,
     handles: Mutex<ProviderHandles>,
     #[cfg(test)]
@@ -434,6 +435,7 @@ impl DatasetPackageMethodsProvider {
             relations,
             warnings,
             source_id: source_id.to_string(),
+            declares_folds: !package.folds.is_empty(),
             target_masks,
             handles: Mutex::new(ProviderHandles::default()),
             #[cfg(test)]

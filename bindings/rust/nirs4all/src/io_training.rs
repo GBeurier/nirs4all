@@ -43,13 +43,16 @@ pub enum CanonicalPlsProfile {
 /// The provider remains authoritative for source, schema, relation and target
 /// identities. The request contains one `pls` node with one component, either
 /// raw or with the fixed native SNV + SG(window=5, degree=2) pipeline, and a
-/// deterministic two-fold sample split. Augmented, excluded, origin-linked,
-/// duplicate or undersized cohorts are refused instead of being silently
-/// reshaped into this narrow profile.
+/// deterministic two-fold sample split. Declared folds and augmented, excluded,
+/// origin-linked, duplicate or undersized cohorts are refused instead of being
+/// silently reshaped into this narrow profile.
 pub fn canonical_pls_training_request(
     provider: &DatasetPackageMethodsProvider,
     profile: CanonicalPlsProfile,
 ) -> Result<TrainingRequest, String> {
+    if provider.declares_folds {
+        return Err("canonical PLS makes its own two folds; use native_pipeline_training_request for declared folds".into());
+    }
     base_regression_training_request(provider, profile, false)
 }
 
@@ -350,7 +353,8 @@ mod tests {
 
     #[test]
     fn canonical_training_refuses_nontrain_and_missing_partition_authority() {
-        let dataset = numeric_multi_source_package();
+        let mut dataset = numeric_multi_source_package();
+        dataset.folds.clear();
         let mut provider = DatasetPackageMethodsProvider::new(&dataset, "spectra").unwrap();
         canonical_pls_training_request(&provider, CanonicalPlsProfile::Raw).unwrap();
         for tags in [
