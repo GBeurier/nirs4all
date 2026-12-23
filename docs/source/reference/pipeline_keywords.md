@@ -2341,7 +2341,10 @@ Branches receive disjoint subsets of samples.
 
 **By filter:**
 ```python
-{"branch": {"by_filter": SampleFilter(...)}}
+{"branch": {"by_filter": roles.SpectralQualityFilter(min_variance=0.8), "steps": {
+    "passing": [SNV()],
+    "failing": [StandardScaler()],
+}}}
 ```
 
 **Notes:**
@@ -2509,14 +2512,14 @@ Converts repetition groups into separate preprocessing pipelines.
 
 ## `name`
 
-Names a pipeline step for display and identification purposes.
+Names a model step.
 
 **Syntax:**
 ```python
-{"name": "scatter_correction", "step": SNV()}
+{"name": "PLS-10", "model": PLSRegression(n_components=10)}
 ```
 
-**Behavior:** The step is executed normally, but uses the provided name in logs, reports, and visualization.
+**Behavior:** The step runs normally. The scores, the logs and the charts show the given name instead of the class name.
 
 Serialization preserves descriptive strings under `name`, `description`, and the
 reserved `metadata`, `_metadata_`, and `_tags_` fields, including dotted labels and

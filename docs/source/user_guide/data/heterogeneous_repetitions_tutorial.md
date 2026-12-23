@@ -196,32 +196,32 @@ Always keep a cap on cartesian materialization. It makes the memory and replay
 contract explicit, and it lets validation fail before allocating a matrix that
 is larger than expected.
 
-## 6. Use The Pipeline Boundary
+## 6. Train A Model
 
-Once a relation-aware dataset is staged, `rep_fusion` is the pipeline boundary
-that converts it into a regular feature matrix for downstream operators:
+Give the matrix of step 4 to `nirs4all.run()`. It has one row per physical sample,
+so the folds hold whole samples:
 
 ```python
+import nirs4all
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.pipeline.config import PipelineConfigs
+targets = np.asarray([target_by_sample[sample_id] for sample_id in materialized.sample_ids])
 
-pipeline = PipelineConfigs(
+result = nirs4all.run(
     [
-        {"rep_fusion": "per_source_aggregate"},
         StandardScaler(),
-        GroupKFold(n_splits=3),
-        {"model": PLSRegression(n_components=2)},
-    ]
+        KFold(n_splits=3),
+        {"model": PLSRegression(n_components=1)},
+    ],
+    (model_X, targets),
 )
 ```
 
-In relation-aware runs, keep splitting and scoring at the physical-sample
-level. The replay manifest stored with the run records the representation,
-reducers, missingness policy, and fit-influence contract needed for bundle
-prediction.
+Three samples are enough to show the steps, not to judge a model. `run()` does not
+accept a `RawMultiSourceDataset`, and it refuses the keyword `rep_fusion`. Apply the
+same representation to new samples before `nirs4all.predict()`.
 
 ## 7. Compare The Shipped Examples
 

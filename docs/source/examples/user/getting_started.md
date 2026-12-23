@@ -157,7 +157,7 @@ NIRS4ALL provides specialized transforms for spectral data:
 | Transform | Purpose | When to Use |
 |-----------|---------|-------------|
 | `StandardNormalVariate` (SNV) | Scatter correction | Path length variations |
-| `MultiplicativeScatterCorrection` (MSC) | Scatter correction | Reference-based correction |
+| `roles.MSC` | Scatter correction | Reference-based correction |
 | `Detrend` | Baseline correction | Polynomial drift removal |
 | `FirstDerivative` | Enhance peaks, remove baseline | Constant baseline issues |
 | `SavitzkyGolay` | Smoothing + derivatives | Noisy data |

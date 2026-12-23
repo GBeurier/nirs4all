@@ -195,7 +195,7 @@ from n4m import roles
 pipeline = [
     roles.MSC(),
     SavitzkyGolay(window_length=15),  # Smooth, avoid derivatives in high absorption
-    RSNV(),  # Local scatter for heterogeneous moisture
+    roles.RNV(),  # Scatter correction that resists outliers
 ]
 ```
 
@@ -216,16 +216,16 @@ When training neural networks, multiple preprocessing "views" can be stacked as 
 
 ```python
 from n4m import roles
-# Create multiple preprocessing branches
+from nirs4all.operators.models.pytorch.nicon import nicon
+
+# The raw spectra and each preprocessing are one channel of the network
 pipeline = [
-    {"branch": [
-        [SNV(), SavitzkyGolay()],           # Channel 1: SNV + smooth
-        [roles.MSC(), FirstDerivative()],          # Channel 2: MSC + 1st deriv
-        [SNV(), SecondDerivative()],         # Channel 3: SNV + 2nd deriv
-        [roles.Wavelet(family='db4')],                    # Channel 4: Wavelet features
-    ]},
-    {"merge": "features"},  # Stack as multi-channel input
-    {"model": CNN1D()}
+    {"feature_augmentation": [
+        [SNV(), SavitzkyGolay()],                  # SNV + smooth
+        [roles.MSC(), roles.FirstDerivative()],    # MSC + 1st derivative
+        [SNV(), roles.SecondDerivative()],         # SNV + 2nd derivative
+    ], "action": "extend"},
+    {"model": nicon, "train_params": {"epochs": 100}}
 ]
 ```
 

@@ -270,12 +270,12 @@ pipeline = [
     SNV(),
     ShuffleSplit(n_splits=3),
 
-    {"model": nicon(input_dim=2151, output_dim=1),
+    # The input size comes from the data
+    {"model": nicon,
      "train_params": {
          "epochs": 100,
          "batch_size": 32,
-         "learning_rate": 0.001,
-         "device": "auto"  # Uses GPU if available
+         "learning_rate": 0.001
      }}
 ]
 ```
@@ -292,21 +292,26 @@ pipeline = [
 
 ```python
 import torch.nn as nn
-from nirs4all.operators.models import framework
+from nirs4all.utils.backend import framework
 
 @framework("pytorch")
 class MyModel(nn.Module):
-    def __init__(self, input_dim, output_dim):
+    def __init__(self, input_shape=None, params=None, **kwargs):
         super().__init__()
+        # The run gives input_shape = (channels, wavelengths)
+        n_inputs = 1 if input_shape is None else input_shape[0] * input_shape[1]
         self.layers = nn.Sequential(
-            nn.Linear(input_dim, 128),
+            nn.Flatten(),
+            nn.Linear(n_inputs, 128),
             nn.ReLU(),
-            nn.Linear(128, output_dim)
+            nn.Linear(128, 1)
         )
 
     def forward(self, x):
         return self.layers(x)
 ```
+
+Use the class in a pipeline: `{"model": MyModel, "train_params": {"epochs": 100}}`.
 
 ### D02: JAX Models
 

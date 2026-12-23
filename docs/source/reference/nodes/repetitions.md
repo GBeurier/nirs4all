@@ -16,8 +16,11 @@ even if the grouping column is specified only in the reshape step.
 
 For the dense early-fusion PLS profile, a transform after
 `rep_to_sources` or `rep_to_pp` sees one vector containing the joined
-scans. SNV therefore normalizes this whole vector. For per-source
-processing, give each source its own explicit path.
+scans. SNV therefore normalizes this whole vector. To process each scan
+alone, use `{"branch": {"by_source": True, "steps": [SNV(), {"model": ...}]}}`
+after the splitter, then `{"merge": {"sources": "concat"}}`. This runs the same
+steps on each scan and fits one model per scan. A different list of steps for
+each scan is refused after `rep_to_sources`.
 
 ## Choose where repetitions belong
 
@@ -33,7 +36,9 @@ Repetition reshaping changes the row meaning from scan to physical material. Thi
 |---|---|---|
 | `rep_to_sources` | Four sources, each 30 × 31 | Each repetition needs its own source path |
 | `rep_to_pp` | One source, 30 × 4 × 31 | A view-aware model should retain repeated scans |
-| `rep_fusion` | An explicit relation-aware representation | Sources have unequal counts or missing observations |
+
+For sources with unequal counts or missing observations, see
+[the last section](#sources-with-unequal-repetition-counts).
 
 ## Worked example: one feature block per repetition
 
@@ -281,58 +286,24 @@ shapes agree. Grouping by equal target values (`column: y`) exists historically,
 but different materials can share a concentration and new targets are unknown.
 Use a physical-sample identifier.
 
-## When `rep_fusion` is appropriate
+## Sources with unequal repetition counts
 
-A NIR source may have four scans while a chemistry source has one assay. An
-ordinary scan-row matrix cannot express that relationship safely. `rep_fusion`
-materializes a representation from **raw relation-aware multisource data**.
-It requires `RawMultiSourceDataset` staging and a `RepresentationPlan`; the
-ordinary `SpectroDataset` used above is deliberately rejected.
-
-A representation selection fragment is:
-
-::::{tab-set}
-:sync-group: language
-
-:::{tab-item} JSON
-:sync: json
-
-```json
-{
-  "rep_fusion": {
-    "representation": "per_source_aggregate"
-  }
-}
-```
-:::
-
-:::{tab-item} YAML
-:sync: yaml
-
-```yaml
-rep_fusion:
-  representation: per_source_aggregate
-```
-:::
-
-:::{tab-item} Python
-:sync: python
+A NIR source may have four scans while a chemistry source has one assay. These
+nodes cannot join such sources: they reshape one table of scans. Build the feature
+matrix first, then run a pipeline on it:
 
 ```python
-fusion_step = {'rep_fusion': {'representation': 'per_source_aggregate'}}
+materialized = raw.materialize("per_source_aggregate")
+X, headers = materialized.to_feature_matrix()
+result = nirs4all.run(pipeline, (X, y))
 ```
-:::
 
-::::
-
-
-**Expected result:** the staged source observations are aggregated per physical
-sample with lineage retained. `masked_stack` preserves slots and presence masks;
-other supported representations and source policies are explained in
-{doc}`/user_guide/data/heterogeneous_repetitions`. Run this materialization before
-branching, and retain its plan for prediction. Do not combine it with another
-repetition reshaping mechanism in the same recipe.
+`raw` is a `RawMultiSourceDataset`. `per_source_aggregate` averages the
+repetitions of each source and gives one row per physical sample. The tutorial
+{doc}`/user_guide/data/heterogeneous_repetitions_tutorial` builds `raw` from CSV
+files, and {doc}`/user_guide/data/heterogeneous_repetitions` lists the other
+representations. `run()` refuses the keyword `rep_fusion`.
 
 Implementation-backed examples:
 [repetition tests](https://github.com/GBeurier/nirs4all/blob/main/tests/unit/controllers/data/test_repetition.py),
-[relation-fusion tests](https://github.com/GBeurier/nirs4all/blob/main/tests/unit/controllers/data/test_rep_fusion.py).
+[raw multi-source tests](https://github.com/GBeurier/nirs4all/blob/main/tests/unit/data/test_raw_multisource.py).

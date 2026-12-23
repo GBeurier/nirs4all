@@ -417,7 +417,7 @@ Metadata branching, concat transform, repetition transform.
 |---------|------------|-------------|
 | [D01: Metadata Branching](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/05_advanced_features/D01_metadata_branching.py) | ★★★★☆ | Partition by metadata with value mapping |
 | [D02: Concat Transform](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/05_advanced_features/D02_concat_transform.py) | ★★★☆☆ | Concatenate multiple transformer outputs |
-| [D03: Repetition Transform](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/05_advanced_features/D03_repetition_transform.py) | ★★★★☆ | Convert repetitions to sources or preprocessing variants |
+| [D03: Repetition Transform](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/05_advanced_features/D03_repetition_transform.py) | ★★★★☆ | Make one source or one view of each repeated scan |
 
 **Key APIs**: `by_metadata`, `concat_transform`, `rep_to_sources`, `rep_to_pp`
 

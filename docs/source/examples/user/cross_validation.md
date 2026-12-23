@@ -245,15 +245,14 @@ GroupShuffleSplit(n_splits=10, test_size=0.2, random_state=42)
 ### Sample Filtering in Pipeline
 
 ```python
+from n4m import roles
+
 pipeline = [
     MinMaxScaler(),
     SNV(),
 
-    # Filter: only include samples meeting criteria
-    {"filter": {
-        "y_range": (0, 100),       # Target value range
-        "partition": ["train"]     # Which partitions to filter
-    }},
+    # Leave the outliers out of the training rows
+    {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
 
     ShuffleSplit(n_splits=3),
     PLSRegression(n_components=10)
@@ -262,12 +261,15 @@ pipeline = [
 
 ### Filtering Options
 
-| Filter | Description |
-|--------|-------------|
-| `y_range` | Keep samples with y in (min, max) |
-| `x_range` | Keep samples with X values in range |
-| `metadata` | Filter based on metadata columns |
-| `outliers` | Remove statistical outliers |
+| Filter | Excludes |
+|--------|----------|
+| `roles.YOutlierFilter` | Outliers of the target |
+| `roles.XOutlierFilter` | Outliers of the spectra |
+| `roles.SpectralQualityFilter` | Spectra with missing, zero or saturated values |
+| `MetadataFilter` | Samples chosen by a metadata column |
+
+Give a list to use several filters. `"mode": "any"` excludes a sample that one filter
+flags, and `"mode": "all"` a sample that all of them flag. See {doc}`/reference/filters`.
 
 ---
 

@@ -94,7 +94,7 @@ from n4m import roles
 | | `deriv` | 0-2 | 0=smooth, 1=1st deriv |
 | **FirstDerivative** | `delta` | 1.0 | Wavelength spacing |
 | **Gaussian** | `sigma` | 1-3 | Higher = more smoothing |
-| **RSNV/LSNV** | window | 25-75 points | Depends on resolution |
+| **LSNV** | window | 25-75 points | Depends on resolution |
 | **Wavelet** | level | 3-5 | Decomposition levels |
 
 ## Warning Signs

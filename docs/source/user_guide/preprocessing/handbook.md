@@ -51,7 +51,7 @@ X_corrected = msc.fit_transform(X)
 
 | Variant | Use Case | Advantage |
 |---------|----------|-----------|
-| **RSNV** | Noisy data | Outlier-resistant (uses robust statistics) |
+| **RNV** | Noisy data | Outlier-resistant (uses robust statistics) |
 | **LSNV** | Heterogeneous samples | Window-based local correction |
 | **EMSC** | Complex scatter | Extended MSC with polynomial terms |
 
@@ -314,7 +314,7 @@ from n4m import roles
 moisture_preprocessing = [
     roles.MSC(),
     SavitzkyGolay(window_length=15),  # Smooth only in high absorption
-    RSNV(),  # Local scatter for heterogeneous moisture
+    roles.RNV(),  # Scatter correction that resists outliers
 ]
 ```
 
@@ -374,7 +374,7 @@ def region_specific_preprocessing(X, wavelengths):
 
     # Region 3: 1600-2400nm (protein, fat, lower SNR)
     mask3 = wavelengths >= 1600
-    X3 = RSNV().fit_transform(X[:, mask3])
+    X3 = roles.RNV().fit_transform(X[:, mask3])
     X3 = SecondDerivative().fit_transform(X3)
 
     return np.concatenate([X1, X2, X3], axis=1)
@@ -389,8 +389,6 @@ from n4m import roles
 transfer_preprocessing = [
     # Fit the scatter reference on training samples only
     roles.MSC(),
-    # Or PDS (Piecewise Direct Standardization)
-    PDS(transfer_samples=transfer_set),
     # Standard preprocessing
     SavitzkyGolay(deriv=1),
     StandardScaler(),
@@ -409,7 +407,7 @@ def validate_preprocessing_layers(layers):
     issues = []
 
     # Check for scatter correction redundancy
-    scatter_methods = ['SNV', 'MSC', 'LSNV', 'RSNV']
+    scatter_methods = ['SNV', 'MSC', 'LSNV', 'RNV']
     for layer in layers:
         if isinstance(layer, list):
             scatter_count = sum(

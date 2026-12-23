@@ -144,7 +144,7 @@ relation manifest, that dataset manifest takes precedence.
 
 For a step-by-step walkthrough that reads the shipped CSV fixtures, builds a
 `RawMultiSourceDataset`, materializes `per_source_aggregate` and
-`cartesian_full`, and connects the staged dataset to `rep_fusion`, see
+`cartesian_full`, and trains a model on the result, see
 {doc}`heterogeneous_repetitions_tutorial`.
 
 See:

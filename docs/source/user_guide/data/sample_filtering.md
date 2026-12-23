@@ -15,19 +15,15 @@ Sample filtering in nirs4all provides a non-destructive mechanism for identifyin
 ```python
 from n4m import roles
 import nirs4all
+from nirs4all.operators.transforms import SNV
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 result = nirs4all.run(pipeline=[
     "chart_y",  # Visualize y distribution before filtering
-    {
-        "sample_filter": {
-            "filters": [roles.YOutlierFilter(method="iqr", threshold=1.5)],
-            "report": True,  # Print filtering report
-        }
-    },
+    {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.5)]},
     "chart_y",  # Visualize y distribution after filtering
-    "snv",
+    SNV(),
     {"split": KFold(n_splits=5)},
     {"model": PLSRegression(n_components=5)},
 ], dataset="my_dataset", name="filtered_pipeline")
@@ -213,15 +209,12 @@ composite = CompositeFilter(
 from n4m import roles
 pipeline = [
     {
-        "sample_filter": {
-            "filters": [
-                roles.YOutlierFilter(method="iqr", threshold=1.5),
-                roles.SpectralQualityFilter(max_nan_ratio=0.05),
-            ],
-            "mode": "any",  # Combination mode
-            "report": True,
-            "cascade_to_augmented": True,  # Also exclude augmented versions
-        }
+        "exclude": [
+            roles.YOutlierFilter(method="iqr", threshold=1.5),
+            roles.SpectralQualityFilter(max_nan_ratio=0.05),
+        ],
+        "mode": "any",  # Combination mode
+        "cascade_to_augmented": True,  # Also exclude augmented versions
     },
     # ... rest of pipeline
 ]
@@ -229,11 +222,12 @@ pipeline = [
 
 ## Pipeline Integration Options
 
+Write the options beside `exclude`, in the same step.
+
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `filters` | list | required | List of SampleFilter instances |
+| `exclude` | filter or list | required | One filter, or a list of filters |
 | `mode` | str | "any" | How to combine filters: "any" or "all" |
-| `report` | bool | False | Print filtering report |
 | `cascade_to_augmented` | bool | True | Exclude augmented samples from excluded bases |
 
 ## Managing Exclusions
@@ -339,15 +333,12 @@ print(f"Unique exclusions: {comparison['unique_exclusions']}")
 
 ### Exclusion Charts
 
+Write the filters as a list and put the charts before the first preprocessing.
+
 ```python
 from n4m import roles
 pipeline = [
-    {
-        "sample_filter": {
-            "filters": [roles.YOutlierFilter(method="iqr")],
-            "report": True,
-        }
-    },
+    {"exclude": [roles.YOutlierFilter(method="iqr")]},
     # Color by inclusion status
     {"exclusion_chart": {"color_by": "status"}},
 
@@ -364,11 +355,7 @@ pipeline = [
 ```python
 from n4m import roles
 pipeline = [
-    {
-        "sample_filter": {
-            "filters": [roles.YOutlierFilter(method="iqr")],
-        }
-    },
+    {"exclude": [roles.YOutlierFilter(method="iqr")]},
     # Show excluded samples with highlighting
     {"chart_y": {"include_excluded": True, "highlight_excluded": True}},
     {"chart_2d": {"include_excluded": True, "highlight_excluded": True}},
@@ -420,10 +407,8 @@ When excluding base samples, their augmented versions should typically also be e
 
 ```python
 {
-    "sample_filter": {
-        "filters": [...],
-        "cascade_to_augmented": True,  # Default and recommended
-    }
+    "exclude": [roles.YOutlierFilter(method="iqr")],
+    "cascade_to_augmented": True,  # Default and recommended
 }
 ```
 
@@ -442,14 +427,12 @@ Use composite filters for robust outlier detection:
 ```python
 from n4m import roles
 {
-    "sample_filter": {
-        "filters": [
-            roles.YOutlierFilter(method="iqr"),
-            roles.SpectralQualityFilter(max_nan_ratio=0.05),
-            roles.XOutlierFilter(method="mahalanobis"),
-        ],
-        "mode": "any",
-    }
+    "exclude": [
+        roles.YOutlierFilter(method="iqr"),
+        roles.SpectralQualityFilter(max_nan_ratio=0.05),
+        roles.XOutlierFilter(method="mahalanobis"),
+    ],
+    "mode": "any",
 }
 ```
 

@@ -351,17 +351,18 @@ Visualize included vs excluded samples using PCA projection.
 from n4m import roles
 
 pipeline = [
-    StandardNormalVariate(),
     "chart_2d",                  # Before exclusion
-    {"sample_filter": {
-        "filters": [roles.XOutlierFilter(method='isolation_forest', contamination=0.1)],
-    }},
+    {"exclude": [roles.XOutlierFilter(method='isolation_forest', contamination=0.1)]},
     "exclusion_chart",           # Visualize exclusions
     "chart_2d",                  # After exclusion
+    StandardNormalVariate(),
     ShuffleSplit(n_splits=3),
     PLSRegression(n_components=10),
 ]
 ```
+
+In a pipeline with `exclude`, write the filters as a list and put every chart before
+the first preprocessing. The run stops with an error for a chart placed later.
 
 The exclusion chart uses PCA projection to show included vs excluded samples:
 
@@ -423,7 +424,7 @@ result = nirs4all.run(
     pipeline=pipeline,
     dataset="data/",
     save_artifacts=True,
-    workspace="workspace/",
+    workspace_path="workspace/",
 )
 # Charts saved in: workspace/runs/<run_id>/artifacts/
 ```
@@ -458,23 +459,17 @@ pipeline = [
     "y_chart",
     "spectral_distribution",
 
-    # Preprocessing
-    StandardNormalVariate(),
-    FirstDerivative(),
-    "chart_2d",                  # After preprocessing
-
-    # Outlier removal
-    {"sample_filter": {
-        "filters": [roles.XOutlierFilter(method='isolation_forest', contamination=0.05)],
-    }},
-    "exclusion_chart",
-
     # Augmentation
     {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 2,
     }},
     "augment_chart",
+
+    # Preprocessing
+    StandardNormalVariate(),
+    FirstDerivative(),
+    "chart_2d",                  # After preprocessing
 
     # Cross-validation
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),

@@ -941,6 +941,7 @@ tests/unit/docs/test_legacy_links.py
 tests/unit/docs/test_native_methods_witness_docs.py
 tests/unit/docs/test_native_release_audit_docs.py
 tests/unit/docs/test_native_tuning_conformal_docs.py
+tests/unit/docs/test_recipes.py
 tests/unit/operators/base/test_spectra_mixin.py
 tests/unit/operators/filters/test_base.py::TestSampleFilterBase
 tests/unit/operators/filters/test_metadata.py::TestMetadataFilterDataFrameSupport

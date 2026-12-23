@@ -56,7 +56,7 @@ and {doc}`model` first. Then add views, paths or searches as your question requi
 | `tag`, `exclude` | {doc}`tag`, {doc}`exclude` |
 | `branch`, `by_source`, `by_metadata`, `by_tag`, `by_filter` | {doc}`branch` |
 | `merge`, `merge_sources` | {doc}`merge` |
-| `rep_to_sources`, `rep_to_pp`, `rep_fusion` | {doc}`repetitions` |
+| `rep_to_sources`, `rep_to_pp` | {doc}`repetitions` |
 | `residual` | {doc}`residual` |
 | `auto_transfer_preproc` | {doc}`auto_transfer_preproc` |
 | `chart_2d`, `chart_3d`, `y_chart`, `chart_y` | {doc}`charts` |

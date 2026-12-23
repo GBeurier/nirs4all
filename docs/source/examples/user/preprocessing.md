@@ -44,10 +44,7 @@ Corrects for variations in light scattering due to sample structure:
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import (
-    StandardNormalVariate,
-    MultiplicativeScatterCorrection
-)
+from nirs4all.operators.transforms import StandardNormalVariate
 
 # SNV: Per-sample mean-centering and scaling
 StandardNormalVariate()

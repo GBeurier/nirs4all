@@ -71,7 +71,7 @@ pip install nirs4all[tensorflow]  # or [torch], [jax]
 ```python
 # Reduce batch size in deep learning models
 pipeline = [
-    {"model": decon(batch_size=16)}  # Smaller batch
+    {"model": decon, "train_params": {"batch_size": 16}}  # Smaller batch
 ]
 
 # Or reduce cross-validation folds

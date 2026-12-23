@@ -502,7 +502,7 @@ pipeline = [
 **Serializes to**:
 ```json
 {
-    "function": "nirs4all.operators.models.cirad_tf.nicon"
+    "function": "nirs4all.operators.models.tensorflow.nicon.nicon"
 }
 ```
 
@@ -552,7 +552,7 @@ pipeline = [
 ```json
 {
     "model": {
-        "function": "nirs4all.operators.models.cirad_tf.nicon"
+        "function": "nirs4all.operators.models.tensorflow.nicon.nicon"
     },
     "train_params": {
         "epochs": 250,
@@ -1142,7 +1142,7 @@ nicon
 **Serialized**:
 ```json
 {
-    "function": "nirs4all.operators.models.cirad_tf.nicon"
+    "function": "nirs4all.operators.models.tensorflow.nicon.nicon"
 }
 ```
 

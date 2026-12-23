@@ -84,7 +84,7 @@ contracts.
 :link-type: doc
 
 Build the shipped MIR/Raman/NIRS relation fixture, materialize sample-level and
-cartesian representations, and connect the staged data to `rep_fusion`.
+cartesian representations, and train a model on the result.
 
 +++
 {bdg-warning}`Experimental` {bdg-info}`Tutorial`

@@ -122,7 +122,7 @@ result = nirs4all.run(
     pipeline=pipeline,
     dataset=dataset,
     save_artifacts=True,
-    workspace="workspace/",
+    workspace_path="workspace/",
 )
 ```
 
@@ -317,13 +317,7 @@ analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings")
 ### How do I export my model for production?
 
 ```python
-from nirs4all.pipeline.bundle import BundleManager
-
-manager = BundleManager()
-manager.export(
-    predictions=result.predictions,
-    export_path="my_model.n4a"
-)
+result.export("my_model.n4a")
 ```
 
 ---
