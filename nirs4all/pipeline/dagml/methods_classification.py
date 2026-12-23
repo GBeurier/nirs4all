@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import importlib
 from collections.abc import Mapping
+from contextvars import ContextVar
 from typing import Any, cast
 
 import numpy as np
@@ -24,6 +25,12 @@ HEAD = "models.classification.pls_logistic"
 MAX_CLASSES = 65536
 MAX_LABEL_UTF8_BYTES = 1 << 20
 POOLED_BINARY_PROFILE = "classification_report.pooled_binary.v1"
+NO_PROBABILITIES_OF_SEVERAL_TARGETS = (
+    "No class probabilities: a run with several class targets stores the predicted classes only, so y_proba is empty and "
+    "'auc' and 'log_loss' are not available. For probabilities, run each target separately."
+)
+# A run trains several models or variants. Each one sets this flag, and the run gives one warning.
+PROBABILITIES_NOT_STORED = ContextVar("probabilities_not_stored", default=False)
 
 
 def binary_indicator_targets(dataset: Any) -> bool:

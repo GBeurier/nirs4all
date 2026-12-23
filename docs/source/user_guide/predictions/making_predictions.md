@@ -210,6 +210,8 @@ preds.class_names  # the class of each column, e.g. ["barley", "wheat"]
 ```
 
 `y_proba` and `class_names` are `None` for regressors, for mean fusions and for classifiers without `predict_proba`.
+They are also `None` for a classifier with several targets, such as `MultiOutputClassifier`: only its classes are
+stored. For probabilities, train one pipeline for each target.
 
 ### PredictResult with Evaluation
 

@@ -620,9 +620,11 @@ def _run_concrete_scores(
     steps = _apply_model_params(steps)
 
     identity = mint_identity(spectro)
-    from .methods_classification import POOLED_BINARY_PROFILE, binary_indicator_targets
+    from .methods_classification import POOLED_BINARY_PROFILE, PROBABILITIES_NOT_STORED, binary_indicator_targets
 
     indicators = binary_indicator_targets(spectro)
+    if indicators and any(callable(getattr(step.get("model") if isinstance(step, dict) else step, "predict_proba", None)) for step in steps):
+        PROBABILITIES_NOT_STORED.set(True)
     pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, draws=candidate.draws if candidate is not None else None)
     def recipe(bound_envelope: dict[str, Any]) -> dict[str, Any]:
         compiled = assemble_cv_refit_dsl(

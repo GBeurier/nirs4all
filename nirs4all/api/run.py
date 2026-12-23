@@ -16,6 +16,7 @@ Example:
 
 import functools
 import inspect
+import warnings
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeAlias, TypeVar, Union, cast
@@ -823,6 +824,7 @@ def run(
         import dag_ml
 
         from nirs4all.pipeline.dagml.errors import DagMlUnavailable, DagMlUnsupported
+        from nirs4all.pipeline.dagml.methods_classification import NO_PROBABILITIES_OF_SEVERAL_TARGETS, PROBABILITIES_NOT_STORED
         from nirs4all.pipeline.dagml.public_batch import run_dagml_public
         from nirs4all.pipeline.dagml.rt import RtError
 
@@ -831,12 +833,13 @@ def run(
             rt_error = RtError.from_dagml_error(exc, verb="run")
             raise rt_error from exc
 
+        PROBABILITIES_NOT_STORED.set(False)
         try:
             # Forward public options explicitly. The DAG boundary validates
             # unsupported capabilities before execution; failures never retry
             # on legacy. Persistence projects the scored result and captured
             # fitted artifacts, not a second training run during export.
-            return run_dagml_public(
+            result = run_dagml_public(
                 pipeline,
                 dataset,
                 name=name,
@@ -853,6 +856,9 @@ def run(
                 save_artifacts=save_artifacts,
                 report_naming=report_naming,
             )
+            if PROBABILITIES_NOT_STORED.get():
+                warnings.warn(NO_PROBABILITIES_OF_SEVERAL_TARGETS, UserWarning, stacklevel=3)
+            return result
         except DagMlUnavailable as e:
             return _native_error(e)
         except (DagMlUnsupported, NotImplementedError, dag_ml.DagMlValidationError) as e:

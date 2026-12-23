@@ -680,6 +680,9 @@ SDK 1.10.0 refused these recipes before the first fit.
   rows: `PredictResult.y_proba`, with the class of each column in
   `class_names`. This includes stacks and joined sources. Both are `None` for
   regressors, mean fusions and classifiers without `predict_proba`.
+- A classifier with several targets, such as `MultiOutputClassifier`, returns
+  classes without probabilities, and the run says so in a warning. SDK 1.10.0
+  refused the run.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.

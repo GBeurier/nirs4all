@@ -280,3 +280,39 @@ def test_native_multioutput_refuses_recoded_or_nonbinary_columns(tmp_path, inval
             [KFold(2), MultiOutputClassifier(LogisticRegression())], data, engine="dag-ml",
             workspace_path=tmp_path / "workspace", save_artifacts=False, save_charts=False, verbose=0,
         )
+
+
+@pytest.mark.parametrize("models", [[MultiOutputClassifier(LogisticRegression())], [ClassifierChain(LogisticRegression()), MultiOutputClassifier(LogisticRegression())]], ids=["one", "two"])
+def test_a_run_says_once_that_probabilities_of_several_targets_are_not_stored(tmp_path, models):
+    """Only the classes are stored. No metric is computed from them in place of probabilities."""
+    import nirs4all
+    from nirs4all.core.metrics import eval as evaluate
+
+    x = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
+    y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
+    with pytest.warns(UserWarning) as caught:
+        result = nirs4all.run([KFold(2), *models], (x, y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
+    said = [item for item in caught if "No class probabilities" in str(item.message)]
+    assert len(said) == 1 and said[0].filename == __file__
+    with result:
+        result.export(tmp_path / "model.n4a")
+        for row in result.predictions.filter_predictions(load_arrays=True):
+            assert np.size(row["y_proba"]) == 0
+            assert not any(name.split(":")[0] in {"auc", "roc_auc", "log_loss"} for scores in row["scores"].values() for name in scores)
+        for metric in ("auc", "log_loss"):
+            assert result.top(3, rank_metric=metric) == []
+            assert [entry[metric] for entry in result.top(3, display_metrics=[metric])] == [None] * 3
+            with pytest.raises(ValueError, match=f"Error calculating {metric}"):
+                evaluate(row["y_true"], row["y_pred"], metric)
+    assert nirs4all.predict(tmp_path / "model.n4a", data=x[:8]).y_proba is None
+
+
+def test_a_classifier_without_probabilities_gives_no_warning(tmp_path, recwarn):
+    from sklearn.svm import LinearSVC
+
+    import nirs4all
+
+    x = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
+    y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
+    nirs4all.run([KFold(2), MultiOutputClassifier(LinearSVC())], (x, y), workspace_path=tmp_path, save_charts=False, verbose=0).close()
+    assert not [item for item in recwarn if "No class probabilities" in str(item.message)]

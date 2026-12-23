@@ -462,7 +462,9 @@ use a common numeric alphabet of zero and one. The SDK selects the DAG
 uses the pooled cells across targets. The native report also retains the
 score of each target. The `avg` row counts hard votes per cell and
 `w_avg` weights the votes by the validation score. A tie selects zero.
-This profile provides no probability columns. It refuses recoded, missing
+This profile provides no probability columns, so `y_proba` is empty and
+`auc` and `log_loss` are not available. `nirs4all.run` says so in a warning if
+the classifier has `predict_proba`. The profile refuses recoded, missing
 or nonbinary target values, including unexpected classes on held-out rows.
 
 ## Check an older Python multimodal archive
