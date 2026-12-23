@@ -603,6 +603,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused with the name of the branch and the counts.
 - `by_tag` accepts `values`, for example `{"clean": False, "flagged": True}`, to
   name its two groups.
+- `y_processing` and `exclude` after the last model are refused, with the
+  instruction to place them before the model. SDK 1.10.0 applied `y_processing`
+  and `{"exclude": [filter]}` there as if they came first, and ignored
+  `{"exclude": filter}`. A transform or a `tag` after the last model still has
+  no effect, and now gives a warning.
+- `{"y_processing": [A, B]}` is accepted and applies `A`, then `B`.
 
 ### Recipes that now run
 

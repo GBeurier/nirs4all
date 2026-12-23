@@ -330,14 +330,17 @@ def _normalize_public_pipeline_input(pipeline: Any) -> Any:
     from nirs4all.pipeline import PipelineConfigs
     from nirs4all.pipeline.config.step_options import warn_unused_step_keys
 
+    from .steps import settle_steps
+
     def reject_ambiguous_wrapper(definition: Any) -> None:
         if isinstance(definition, dict) and "steps" in definition and "pipeline" in definition:
             raise ValueError("pipeline mappings must use either 'steps' or 'pipeline', not both")
 
     if isinstance(pipeline, PipelineConfigs):
         warn_unused_step_keys(pipeline.original_template)
-    if isinstance(pipeline, PipelineConfigs) and len(pipeline.steps) == 1:
-        return pipeline.steps[0]
+        if len(pipeline.steps) == 1:
+            return settle_steps(pipeline.steps[0])
+        settle_steps(pipeline.original_template)
     if isinstance(pipeline, (Path, str)):
         serialized = str(pipeline)
         steps = PipelineConfigs._load_steps(serialized)
@@ -348,12 +351,12 @@ def _normalize_public_pipeline_input(pipeline: Any) -> Any:
         )
         reject_ambiguous_wrapper(yaml.safe_load(source))
         warn_unused_step_keys(steps)
-        return steps
+        return settle_steps(steps)
     if isinstance(pipeline, dict) and ("steps" in pipeline or "pipeline" in pipeline):
         reject_ambiguous_wrapper(pipeline)
         pipeline = PipelineConfigs._load_steps(pipeline)
     warn_unused_step_keys(pipeline)
-    return pipeline
+    return settle_steps(pipeline)
 
 
 def run_via_dagml(

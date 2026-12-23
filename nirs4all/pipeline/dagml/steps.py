@@ -7,6 +7,9 @@ concrete pipelines — the step-shaping helpers the run paths share.
 
 from __future__ import annotations
 
+import contextlib
+import pydoc
+import warnings
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -389,6 +392,65 @@ def _split_pipeline(pipeline: list[Any]) -> tuple[list[Any], Any]:
     if splitter_step is not None and not isinstance(splitter_step, (FrozenDagMlSplitStep, FoldFileDagMlSplitStep)):
         splitter_step = _with_distance_prefix(splitter_step, prefix)
     return steps, splitter_step
+
+
+def _one_transform_per_target_step(node: Any) -> Any:
+    """Write ``{"y_processing": [A, B]}`` as two steps, in every step list of a recipe."""
+    if isinstance(node, dict):
+        return {key: _one_transform_per_target_step(value) for key, value in node.items()}
+    if not isinstance(node, list):
+        return node
+    steps = []
+    for step in node:
+        transforms = step.get("y_processing") if isinstance(step, dict) else None
+        steps.extend([{**step, "y_processing": item} for item in transforms] if isinstance(transforms, list) and transforms else [_one_transform_per_target_step(step)])
+    return steps
+
+
+def _operator(step: Any) -> Any:
+    """``step``, or the class that it names. Nothing is constructed: a network would draw its random weights."""
+    name = step.get("class") if isinstance(step, dict) else step
+    if not isinstance(name, str):
+        return step
+    if name.startswith("n4m:"):
+        from n4m.roles import method_class
+
+        with contextlib.suppress(KeyError, ValueError):
+            return method_class(name.removeprefix("n4m:"))
+        return step
+    return (pydoc.locate(name) if "." in name else None) or step
+
+
+def _has_model(value: Any) -> bool:
+    if isinstance(value, dict) and "class" not in value:
+        return "model" in value or any(_has_model(item) for item in value.values())
+    return any(_has_model(item) for item in value) if isinstance(value, list) else callable(getattr(_operator(value), "predict", None))
+
+
+def settle_steps(pipeline: Any) -> Any:
+    """Write one step per target transform, and leave out the steps after the last model, which no model reads.
+
+    Raises:
+        ValueError: ``y_processing`` or ``exclude`` follows the last model, which would learn the original target or every row.
+    """
+    if not isinstance(pipeline, list):
+        return pipeline
+    pipeline = _one_transform_per_target_step(pipeline)
+    last = max((index for index, step in enumerate(pipeline) if _has_model(step)), default=len(pipeline))
+    settled = pipeline[:last + 1]
+    for step in pipeline[last + 1:]:
+        operator = _operator(step)
+        if isinstance(operator, dict):
+            name = next((key for key in ("y_processing", "exclude", "tag", "preprocessing", "concat_transform", "feature_augmentation") if key in operator), None)
+        else:
+            name = getattr(operator, "__name__", type(operator).__name__) if callable(getattr(operator, "transform", None)) else None
+        if name in ("y_processing", "exclude"):
+            raise ValueError(f"{name} after the last model has no effect on that model. Place it before the model.")
+        if name is None:
+            settled.append(step)
+        else:
+            warnings.warn(f"{name} after the last model has no effect. Place it before the model.", UserWarning, stacklevel=2)
+    return settled
 
 
 def _taggers_from_step(step: Any) -> list[tuple[str, Any]] | None:

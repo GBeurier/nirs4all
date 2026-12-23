@@ -10,10 +10,11 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import MinMaxScaler, PowerTransformer, StandardScaler
 
 import nirs4all
 from nirs4all.operators.filters.base import SampleFilter
+from nirs4all.pipeline.dagml.steps import settle_steps
 
 LIMIT = 1.9
 N_TRAIN = 48
@@ -119,9 +120,49 @@ def test_a_target_filter_and_a_first_filter_give_no_warning(tmp_path: Path, data
             np.testing.assert_allclose(_predictions(result), _reference(X, y, None), rtol=0, atol=1e-4)
 
 
+@pytest.mark.parametrize("step", [{"y_processing": MinMaxScaler()}, {"y_processing": [MinMaxScaler()]}, {"exclude": _quality()}, {"exclude": [_quality()]}])
+def test_a_target_step_or_an_exclusion_after_the_last_model_is_refused(tmp_path: Path, data: Any, step: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match=f"{next(iter(step))} after the last model has no effect on that model. Place it before the model"):
+        _run(tmp_path, data, [{"model": Ridge()}, step])
+
+
+@pytest.mark.parametrize(("step", "name"), [
+    (StandardScaler(), "StandardScaler"), (roles.SNV(), "SNV"), ("sklearn.preprocessing.StandardScaler", "StandardScaler"),
+    ({"class": "n4m:preprocessing.scatter.snv"}, "SNV"), ({"tag": _quality()}, "tag"), ({"preprocessing": StandardScaler()}, "preprocessing"),
+])
+def test_a_transform_or_a_tag_after_the_last_model_warns(tmp_path: Path, data: Any, step: Any, name: str) -> None:
+    with _run(tmp_path, data, [{"model": Ridge()}]) as plain:
+        expected = _predictions(plain)
+    with pytest.warns(UserWarning, match=f"{name} after the last model has no effect. Place it before the model"):
+        result = _run(tmp_path, data, [{"model": Ridge()}, step])
+    with result:
+        np.testing.assert_array_equal(_predictions(result), expected)
+
+
 class _CountedRidge(Ridge):
     built = 0
 
     def __init__(self, alpha: float = 1.0) -> None:
         type(self).built += 1
         super().__init__(alpha=alpha)
+
+
+@pytest.mark.parametrize("step", [
+    {"model": {"class": f"{__name__}._CountedRidge"}}, {"class": f"{__name__}._CountedRidge"}, f"{__name__}._CountedRidge", {"branch": [[f"{__name__}._CountedRidge"]]},
+])
+def test_finding_the_last_model_constructs_no_model(step: Any) -> None:
+    """A network draws its weights when it is constructed, so one more construction would change a seeded run."""
+    _CountedRidge.built = 0
+    with pytest.raises(ValueError, match="exclude after the last model"):
+        settle_steps([step, {"exclude": _quality()}])
+    assert _CountedRidge.built == 0
+
+
+def test_a_list_of_target_transforms_is_the_steps_in_order(tmp_path: Path, data: Any) -> None:
+    predictions = []
+    first, second = PowerTransformer(), MinMaxScaler()
+    for steps in ([{"y_processing": [first, second]}], [{"y_processing": first}, {"y_processing": second}], []):
+        with _run(tmp_path, data, [*steps, {"model": Ridge()}]) as result:
+            predictions.append(_predictions(result))
+    np.testing.assert_array_equal(predictions[0], predictions[1])
+    assert np.abs(predictions[0] - predictions[2]).max() > 1e-2
