@@ -17,6 +17,13 @@ import pytest
 from nirs4all.pipeline.dagml.tuning_contracts import TrialResult, TuningResult, parse_tuning_spec
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
+#: The documented columns of ``list_runs``.
+RUN_COLUMNS = {
+    **dict.fromkeys(("run_id", "name", "config", "datasets", "status"), pl.String),
+    **dict.fromkeys(("created_at", "completed_at"), pl.Datetime("us", "UTC")),
+    **dict.fromkeys(("summary", "error", "project_id"), pl.String),
+}
+
 
 def _make_store(tmp_path: Path) -> WorkspaceStore:
     """Create a WorkspaceStore rooted at *tmp_path*."""
@@ -311,6 +318,7 @@ class TestEmptyWorkspace:
         df = store.list_runs()
         assert isinstance(df, pl.DataFrame)
         assert len(df) == 0
+        assert df.schema == RUN_COLUMNS
 
         # Pipelines
         assert store.get_pipeline("nonexistent") is None

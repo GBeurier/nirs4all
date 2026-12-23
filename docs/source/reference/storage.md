@@ -29,7 +29,7 @@ with WorkspaceStore.open_readonly("trial") as workspace:
 
 | Reader | Returned evidence |
 | --- | --- |
-| `list_runs()`, `get_run(run_id)` | SDK run history and metadata. |
+| `list_runs()`, `get_run(run_id)` | SDK run history and metadata. `list_runs()` always has the columns `run_id`, `name`, `config`, `datasets`, `status`, `created_at`, `completed_at`, `summary`, `error` and `project_id`. |
 | `list_pipelines(run_id=...)`, `get_chain(chain_id)` | Pipeline and chain presentation for the selected run or chain. |
 | `query_chain_summaries(...)`, `count_chain_summaries(...)` | Per-output summaries without selecting a winner. |
 | `query_top_chains(metric=..., n=..., offset=...)` | Chains ranked by the mean of their validation fold scores, or by `score_column`. Missing scores come last. A list with several datasets gives a warning, because their raw errors are not comparable. |

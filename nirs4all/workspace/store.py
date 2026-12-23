@@ -566,7 +566,14 @@ class WorkspaceStore:
         self, status: str | None = None, dataset: str | None = None, project_id: str | None = None,
         limit: int | None = 100, offset: int = 0,
     ) -> pl.DataFrame:
-        """List published SDK runs in reverse chronological order. The filters are exact values, not patterns."""
+        """List published SDK runs in reverse chronological order. The filters are exact values, not patterns.
+
+        The columns are always the same, also without any run: the texts ``run_id``, ``name``, ``config``, ``datasets``,
+        ``status``, ``summary``, ``error`` and ``project_id``, and the UTC times ``created_at`` and ``completed_at``.
+        ``config``, ``datasets`` and ``summary`` are JSON.
+        """
+        from nirs4all.workspace import _tables
+
         rows = []
         for group in self._groups().values():
             if (status not in (None, group["status"]) or project_id not in (None, group.get("project_id"))
@@ -581,7 +588,9 @@ class WorkspaceStore:
             row = self._run(entry, run)
             if status in (None, row["status"]):
                 rows.append({**row, **{key: _json(row[key]) for key in ("config", "datasets", "summary")}})
-        return _frame(_page(rows, limit, offset))
+        time = pl.Datetime("us", "UTC")
+        schema = {name: time if name in _tables._TIMES else pl.String for name in _tables._COLUMNS["runs"]}
+        return pl.DataFrame(_page(rows, limit, offset), schema=schema)
 
     def list_projects(self) -> pl.DataFrame:
         """List the project labels of the runs, newest first. The label is also the project ID."""
