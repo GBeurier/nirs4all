@@ -203,6 +203,7 @@ class WorkspaceStore:
             raise RuntimeError("The workspace identity changed while opening the project")
         self._history: dict[str, tuple[dict[str, Any], dict[str, Any]]] | None = None
         self._summaries: dict[str, dict[_Key, dict[str, Any]]] = {}
+        self._last_blocks: tuple[str, dict[tuple[_Key, str, str], dict[str, Any]]] | None = None
 
     @classmethod
     def open_readonly(cls, workspace_path: str | Path) -> WorkspaceStore:
@@ -235,6 +236,7 @@ class WorkspaceStore:
         self._project.close()
         self._history = None
         self._summaries.clear()
+        self._last_blocks = None
 
     def _require_writable(self) -> None:
         if self._project.closed or self._read_only:
@@ -1198,6 +1200,13 @@ class WorkspaceStore:
             return copy_general_archive(experiment / "host_state", output_path, expected_fingerprint=f"sha256:{digest}")
 
     def _blocks(self, run_id: str) -> dict[tuple[_Key, str, str], dict[str, Any]]:
+        """Keep the blocks of the last run: its predictions are often read one by one."""
+        last = self._last_blocks
+        if last is None or last[0] != run_id:
+            self._last_blocks = last = run_id, self._read_blocks(run_id)
+        return last[1]
+
+    def _read_blocks(self, run_id: str) -> dict[tuple[_Key, str, str], dict[str, Any]]:
         from nirs4all_core import open_workspace_experiment
 
         from nirs4all.pipeline.dagml.result import unit_validation_projection, unit_validation_reports
@@ -1378,7 +1387,7 @@ class WorkspaceStore:
                         row["result_metadata"]["evaluation"] = run["provenance"].get("evaluation")
                 if load_arrays:
                     row.update({name: _restore_array(block[name], block[name + "_shape"]) for name in ("y_true", "y_pred", "y_proba")})
-                    row.update(sample_indices=np.asarray(block["sample_indices"]), sample_metadata={"physical_sample_id": block["sample_ids"]},
+                    row.update(sample_indices=np.asarray(block["sample_indices"]), sample_metadata={"physical_sample_id": list(block["sample_ids"])},
                                weights=np.asarray(block["weights"]) if block["weights"] else None)
                     origins = run.get("sample_origins", {})
                     if not origins.keys().isdisjoint(block["sample_ids"]):

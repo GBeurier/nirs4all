@@ -744,3 +744,25 @@ class TestContextManager:
             )
             assert p.num_predictions == 1
         # No crash — close is a no-op when no store
+
+
+def test_reading_predictions_one_by_one_opens_their_run_once(native_project, monkeypatch):
+    """The arrays of the last run stay in memory, equal to a fresh read and apart from what the caller changes."""
+    import nirs4all_core
+
+    _publish(native_project, Ridge())
+    opened = []
+    plain = nirs4all_core.open_workspace_experiment
+    monkeypatch.setattr(nirs4all_core, "open_workspace_experiment", lambda *a, **k: (opened.append(a[1]), plain(*a, **k))[1])
+    with WorkspaceStore(native_project) as store:
+        ids = store.query_predictions()["prediction_id"].to_list()
+        rows = [store.get_prediction(key, load_arrays=True) for key in ids]
+        assert len(ids) > 2 and len(opened) == 1
+        rows[0]["sample_metadata"]["physical_sample_id"].clear()
+        rows[0]["y_pred"][:] = -1.0
+        kept = [store.get_prediction(key, load_arrays=True) for key in ids]
+        store._reopen()
+        fresh = [store.get_prediction(key, load_arrays=True) for key in ids]
+    for one, other in zip(kept, fresh, strict=True):
+        np.testing.assert_array_equal(one["y_pred"], other["y_pred"])
+        assert one["sample_metadata"] == other["sample_metadata"]
