@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import warnings
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 from functools import wraps
@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 _Filter = str | list[str] | None
 _Key = tuple[str, str, str | None]
+_Blocks = dict[tuple[_Key, str, str], dict[str, Any]]
 _GROUP = "nirs4all.python.run-group.v1"
 _RETIRED = "nirs4all.python.run-retired.v1"
 _INCOMPLETE = "nirs4all.python.run-incomplete.v1"
@@ -201,8 +202,9 @@ class WorkspaceStore:
         if self._project.workspace_id != self._workspace_id:
             raise RuntimeError("The workspace identity changed while opening the project")
         self._history: dict[str, tuple[dict[str, Any], dict[str, Any]]] | None = None
-        self._summaries: dict[str, dict[_Key, dict[str, Any]]] = {}
-        self._last_blocks: tuple[str, bool, dict[tuple[_Key, str, str], dict[str, Any]]] | None = None
+        # The rows without arrays and the summaries of each run that was listed.
+        self._listed: dict[str, tuple[_Blocks, dict[_Key, dict[str, Any]]]] = {}
+        self._last_blocks: tuple[str, _Blocks] | None = None
 
     @classmethod
     def open_readonly(cls, workspace_path: str | Path) -> WorkspaceStore:
@@ -234,7 +236,7 @@ class WorkspaceStore:
         """Release the pinned reader and its descriptive score cache."""
         self._project.close()
         self._history = None
-        self._summaries.clear()
+        self._listed.clear()
         self._last_blocks = None
 
     def _require_writable(self) -> None:
@@ -542,7 +544,7 @@ class WorkspaceStore:
         detail = self.get_run(run_id)
         if detail is None:
             return None
-        pipelines = [self._pipeline(entry, run, chain) for entry, run, chain in self._chains(run_id=run_id)]
+        pipelines = [self._pipeline(entry, run, chain) for entry, run, chain in self._scored_chains(run_id=run_id)]
         return deepcopy({**detail, "pipelines": pipelines, "log_summary": detail.get("log_summary", [])})
 
     def run_runtime(self, run_id: str) -> dict[str, Any] | None:
@@ -670,11 +672,15 @@ class WorkspaceStore:
                 if _matches(chain["pipeline_id"], pipeline_id) and _matches(chain["chain_id"], chain_id):
                     yield entry, run, chain
 
+    def _scored_chains(self, **filters: _Filter) -> list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
+        """Find these chains and read the scores of all their runs together."""
+        chains = list(self._chains(**filters))
+        self._read_listed(entry["run_id"] for entry, _, _ in chains)
+        return chains
+
     def _summary(self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
         run_id = entry["run_id"]
-        if run_id not in self._summaries:
-            self._summaries[run_id] = {_output(row): row for row in self._project.score_summaries(run_id)}
-        owner = self._summaries[run_id][_output(chain)]
+        owner = self._read_listed([run_id])[run_id][1][_output(chain)]
         metric = owner["metric"]
         cv, final = owner["cv_scores"], owner["final_scores"]
         return {
@@ -729,7 +735,7 @@ class WorkspaceStore:
             for value in (run_id, pipeline_id, chain_id, dataset_name, model_class, metric)
         )
         rows = []
-        for entry, run, chain in self._chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
+        for entry, run, chain in self._scored_chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
             if not _matches(chain["model_class"], model_class):
                 continue
             summary = self._summary(entry, run, chain)
@@ -849,7 +855,7 @@ class WorkspaceStore:
             basis = "macro" if summary["cv_basis"] == "macro" else None
             if summary["cv_basis"] == "fold_mean":
                 if run_id not in by_run:
-                    by_run[run_id] = self._blocks(run_id, arrays=True)
+                    by_run[run_id] = self._blocks(run_id)
                 point = by_run[run_id].get((_output(summary), "val", "avg"))
                 if point is not None and point["arrays_present"]:
                     report = point["score_links"]["val"]["report"]
@@ -932,7 +938,7 @@ class WorkspaceStore:
         """Rebuild the in-memory summaries for the affected native runs."""
         chains = list(self._chains(chain_id=chain_ids))
         for run_id in {entry["run_id"] for entry, _, _ in chains}:
-            self._summaries.pop(run_id, None)
+            self._listed.pop(run_id, None)
         for entry, run, chain in chains:
             self._summary(entry, run, chain)
 
@@ -970,7 +976,7 @@ class WorkspaceStore:
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
         """List newest SDK configurations first, breaking ties by ascending pipeline ID. The filters are exact values."""
         rows = []
-        for entry, run, chain in self._chains(run_id=None if run_id is None else _only(run_id)):
+        for entry, run, chain in self._scored_chains(run_id=None if run_id is None else _only(run_id)):
             if dataset_name not in (None, run["dataset"]["name"]):
                 continue
             row = self._pipeline(entry, run, chain)
@@ -980,7 +986,7 @@ class WorkspaceStore:
     def _chain_rows(self, pipeline_id: _Filter = None) -> list[dict[str, Any]]:
         """List the chain summaries with the steps and files of each chain, as JSON text."""
         fields = ("steps", "fold_artifacts", "shared_artifacts", "best_params", "relation_replay_manifest")
-        rows = (self._chain(*item) for item in self._chains(pipeline_id=pipeline_id))
+        rows = (self._chain(*item) for item in self._scored_chains(pipeline_id=pipeline_id))
         return [{**row, **{key: _json(row[key]) for key in fields}} for row in rows]
 
     def get_chains_for_pipeline(self, pipeline_id: str) -> pl.DataFrame:
@@ -1198,19 +1204,31 @@ class WorkspaceStore:
             )
             return copy_general_archive(experiment / "host_state", output_path, expected_fingerprint=f"sha256:{digest}")
 
-    def _blocks(self, run_id: str, *, arrays: bool) -> dict[tuple[_Key, str, str], dict[str, Any]]:
-        """Keep the blocks of the last run: its predictions are often read one by one."""
-        last = self._last_blocks
-        if last is None or last[0] != run_id or (arrays and not last[1]):
-            self._last_blocks = last = run_id, arrays, self._read_blocks(run_id, arrays)
-        return last[2]
-
-    def _read_blocks(self, run_id: str, arrays: bool) -> dict[tuple[_Key, str, str], dict[str, Any]]:
+    def _blocks(self, run_id: str) -> _Blocks:
+        """Keep the arrays of the last run only: its predictions are often read one by one."""
         from nirs4all_core import open_workspace_experiment
 
+        if self._last_blocks is None or self._last_blocks[0] != run_id:
+            view = open_workspace_experiment(self.workspace_path, run_id, **self.snapshot()).view
+            self._last_blocks = run_id, self._view_blocks(view)
+        return self._last_blocks[1]
+
+    def _read_listed(self, run_ids: Iterable[str]) -> dict[str, tuple[_Blocks, dict[_Key, dict[str, Any]]]]:
+        """Read these runs without their arrays, once while the store is open. One Core call reads up to 100 runs."""
+        from nirs4all_core import native_workspace
+
+        missing = [run_id for run_id in dict.fromkeys(run_ids) if run_id not in self._listed]
+        for at in range(0, len(missing), 100):
+            batch = missing[at:at + 100]
+            views = native_workspace(self.workspace_path, "query", run_id=batch, arrays=False, read_only=True, **self.snapshot())["result"]
+            for run_id, view in zip(batch, views, strict=True):
+                self._listed[run_id] = self._view_blocks(view), {_output(row): row for row in view["score_summaries"]}
+        return self._listed
+
+    @staticmethod
+    def _view_blocks(view: dict[str, Any]) -> _Blocks:
         from nirs4all.pipeline.dagml.result import unit_validation_projection, unit_validation_reports
 
-        view = open_workspace_experiment(self.workspace_path, run_id, arrays=arrays, **self.snapshot()).view
         units = unit_validation_reports(view["score_set"]) if "independent_units" in view["manifest"] else {}
         axes = {
             (axis["variant_id"], axis["producer_node"], axis.get("producer_port")): axis
@@ -1291,7 +1309,9 @@ class WorkspaceStore:
         if isinstance(fold_id, (int, np.integer)):
             fold_id = str(fold_id)
         current = None
-        for entry, run, chain in self._chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
+        arrays = load_arrays or presentation
+        chains = self._chains if arrays else self._scored_chains
+        for entry, run, chain in chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
             for item in chain["predictions"]:
                 if (not _matches(item["partition"], partition) or not _matches(item["fold_id"], fold_id)
                         or not _matches(item["prediction_id"], prediction_id)):
@@ -1307,7 +1327,7 @@ class WorkspaceStore:
                     continue
                 if current != entry["run_id"]:
                     current = entry["run_id"]
-                    blocks = self._blocks(current, arrays=load_arrays or presentation)
+                    blocks = self._blocks(current) if arrays else self._listed[current][0]
                 if native_role == "prediction":
                     # A stack has no measured training row. Every measured row of one output has the same task and classes.
                     measured = next(row for (output, _, _), row in blocks.items() if output == _output(chain))

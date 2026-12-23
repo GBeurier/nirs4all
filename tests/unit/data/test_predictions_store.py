@@ -774,7 +774,7 @@ def test_lists_count_samples_without_reading_their_values(native_project):
     _publish(native_project, Ridge())
     with WorkspaceStore(native_project) as store:
         listed = store.query_predictions()
-        blocks = [block for run_id in store._runs() for block in store._blocks(run_id, arrays=False).values()]
+        blocks = [block for run in store._listed.values() for block in run[0].values()]
         assert blocks and not any({"y_pred", "y_true", "sample_ids"} & block.keys() for block in blocks)
         sizes = [store.get_prediction(key, load_arrays=True)["y_pred"].shape[0] for key in listed["prediction_id"]]
     assert listed["n_samples"].to_list() == sizes and all(sizes)
@@ -795,3 +795,22 @@ def test_a_run_of_a_later_version_is_named_and_the_others_stay_listed(native_pro
         assert list(store._runs()) == [first]
         assert store.query_predictions().equals(rows)
         assert store.query_chain_summaries().height == 1
+
+
+def test_both_lists_of_several_runs_read_core_once(native_project, monkeypatch):
+    import nirs4all_core
+
+    for model in (Ridge(), Lasso(), ElasticNet()):
+        _publish(native_project, model)
+    asked = []
+    plain = nirs4all_core.native_workspace
+    monkeypatch.setattr(nirs4all_core, "native_workspace", lambda *a, **k: (asked.append((a[1], k.get("run_id"))), plain(*a, **k))[1])
+    with WorkspaceStore(native_project) as store:
+        runs = list(store._runs())
+        predictions, summaries = store.query_predictions(), store.query_chain_summaries()
+        assert [run for name, run in asked if name == "query"] == [runs] and len(runs) == 3
+        assert set(predictions["run_id"]) == set(summaries["run_id"]) == set(runs)
+        for run_id in runs:
+            (owner,) = store._project.score_summaries(run_id)
+            assert summaries.filter(pl.col("run_id") == run_id)["cv_val_score"].to_list() == [owner["cv_scores"]["val"][owner["metric"]]]
+            assert store.query_predictions(run_id=run_id).equals(predictions.filter(pl.col("run_id") == run_id))
