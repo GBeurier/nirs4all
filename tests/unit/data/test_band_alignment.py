@@ -116,18 +116,18 @@ def test_each_source_and_the_validation_data_are_read_by_the_training_bands(tmp_
         _load({"train_x": _file(tmp_path / "f.csv", NM, 3), "val_x": _file(tmp_path / "g.csv", NM, 1), **targets})
 
 
-def test_a_sample_read_as_the_header_row_refuses_nothing(tmp_path):
-    """1.10.0 right (D3): both first rows rise like an axis, and the loader takes them for band names."""
-    paths = {}
+def test_a_rising_sample_read_as_the_header_row_asks_for_the_declaration(tmp_path):
+    """Both first rows rise like an axis (D3). 1.10.0 took them for band names and lost both samples without a message."""
+    paths, values = {}, {}
     for seed, part in enumerate(("train", "test")):
-        values = np.random.default_rng(seed).uniform(0, 0.09, (6, 5)) + np.arange(5) / 10
-        values[2, 3] = np.nan
-        pd.DataFrame(values).to_csv(tmp_path / f"{part}.csv", sep=";", index=False, header=False)
+        values[part] = np.random.default_rng(seed).uniform(0, 0.09, (6, 5)) + np.arange(5) / 10
+        pd.DataFrame(values[part]).to_csv(tmp_path / f"{part}.csv", sep=";", index=False, header=False)
         paths[f"{part}_x"] = str(tmp_path / f"{part}.csv")
-    dataset, messages = _load(paths)
+    with pytest.raises(ValueError, match="declare has_header: false"):
+        DatasetConfigs(paths).get_dataset_at(0)
+    dataset = DatasetConfigs({**paths, "global_params": {"has_header": False}}).get_dataset_at(0)
     for part in ("train", "test"):
-        assert (dataset.x({"partition": part}, layout="2d") // 0.1).astype(int).tolist() == [WITHOUT_3] * 5
-    assert len(messages) == 1
+        np.testing.assert_allclose(dataset.x({"partition": part}, layout="2d"), values[part])
 
 
 def test_a_reversed_file_of_counts_near_the_axis_values_is_ordered(tmp_path):
@@ -148,3 +148,18 @@ def test_new_data_is_ordered_in_a_copy(tmp_path):
     assert dataset_bands(moved) == training and moved.content_hash() != digest
     assert _read(new, "test") == [KEPT[::-1]] and new.content_hash() == digest
     assert align_new_data(training, moved) is moved and bands_module._MATRIX_BANDS.get() is None
+
+
+def test_other_bands_are_refused_when_the_values_lie_in_the_range_of_the_axis(tmp_path):
+    """Raman counts: intensities from 200 to 1500 on the axis 1000 to 1098."""
+    rng = np.random.default_rng(3)
+    axis = np.arange(1000, 1100, 2)
+    config = {}
+    for partition, names in (("train", axis), ("test", axis + 1)):
+        frame = pd.DataFrame(rng.uniform(200, 1500, (12, axis.size)), columns=[str(name) for name in names])
+        frame.to_csv(tmp_path / f"{partition}.csv", sep=";", index=False)
+        config[f"{partition}_x"] = str(tmp_path / f"{partition}.csv")
+        pd.DataFrame({"y": frame.iloc[:, 0]}).to_csv(tmp_path / f"{partition}_y.csv", sep=";", index=False)
+        config[f"{partition}_y"] = str(tmp_path / f"{partition}_y.csv")
+    with pytest.raises(ValueError, match="other bands than the training data"):
+        DatasetConfigs(config).get_dataset_at(0)

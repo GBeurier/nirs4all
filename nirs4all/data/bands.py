@@ -60,8 +60,8 @@ def loaded_bands(columns: Sequence[str], report: dict[str, Any], unit: Any, tabl
     return {
         "names": None if HEADER_IS_DATA in report.get("warnings", ()) else _own_names([features[index][1] for index in kept], [features[index][0] for index in kept]),
         "kept": kept, "width": len(features), "unit": None if isinstance(unit, AssumedUnit) else str(unit),
-        # "y": a header that rises like an axis can still be a sample. A hundred rows show the range of the values.
-        "sample": first_row_looks_like_data(table.head(100), "y"),
+        # A header that rises or falls steadily is an axis. A hundred rows show the range of the values.
+        "sample": first_row_looks_like_data(table.head(100), "x"),
     }
 
 
