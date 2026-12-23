@@ -37,6 +37,7 @@ tests/integration/api/test_data_provider.py::test_view_provider_refuses_before_e
 tests/integration/api/test_dense_host_prediction_ids.py
 tests/integration/api/test_general_dag_run.py
 tests/integration/api/test_general_explain.py
+tests/integration/api/test_failed_run_record.py
 tests/integration/api/test_general_generation.py
 tests/integration/api/test_general_linear_explain.py
 tests/integration/api/test_general_retrain.py::test_clone_retaining_source_estimator_is_refused_before_fit
