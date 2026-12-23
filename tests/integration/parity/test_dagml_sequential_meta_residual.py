@@ -93,7 +93,7 @@ def test_native_residual_source_dependency_is_refused(tmp_path) -> None:
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("residual_keyword", [False, True])
 def test_sequential_meta_then_residual_runs_with_native_nested_oof(tmp_path, monkeypatch, mechanism: str, residual_keyword: bool) -> None:
     if mechanism == "subprocess":

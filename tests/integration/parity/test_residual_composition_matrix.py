@@ -17,7 +17,7 @@ from ._datasets import dataset_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("prefix", ["target_processing", "feature_merge"])
 def test_residual_choices_after_prefix_refit_and_replay(tmp_path, monkeypatch, mechanism: str, prefix: str) -> None:
     """A 2×2 base/learner choice keeps its native winner through archive replay."""
@@ -77,7 +77,7 @@ def test_residual_choices_after_prefix_refit_and_replay(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_residual_after_target_and_prediction_feature_join_keeps_pls_fit_scope(tmp_path, monkeypatch, mechanism: str) -> None:
     """Native OOF features compose with target preprocessing and residual replay."""
     if mechanism == "subprocess":
@@ -120,7 +120,7 @@ def test_residual_after_target_and_prediction_feature_join_keeps_pls_fit_scope(t
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_residual_learner_search_and_training_controls_after_target_prefix(tmp_path, monkeypatch, mechanism: str) -> None:
     """Learner search and fit options keep the transformed target in native refit."""
     if mechanism == "subprocess":

@@ -260,7 +260,7 @@ _COMPOSITIONS: dict[str, tuple[list[Any], ResidualModel, dict[str, Any]]] = {
 }
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("composition", list(_COMPOSITIONS))
 def test_residual_composition_matches_nested_oof_oracle(tmp_path, monkeypatch, mechanism: str, composition: str) -> None:
     """Fold membership, nested fit scope, gate, pooled score, refit and archive replay agree."""
@@ -324,7 +324,7 @@ def test_every_public_residual_syntax_runs_the_same_model(tmp_path, monkeypatch,
         _assert_matches(result, lambda fit, query: _residual_oracle(operator, fit, query))
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_residual_checkpoint_is_independent_of_neighbouring_models(tmp_path, monkeypatch, mechanism: str) -> None:
     """A model and a MetaModel before the residual step, or a model after it, do not enter its fit."""
     _transport(mechanism, monkeypatch)

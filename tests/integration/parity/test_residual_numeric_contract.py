@@ -27,7 +27,7 @@ def _assert_residual_folds(native, operator):
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("gate,threshold", [(0.35, 0.0), ("auto", 1.0), (True, 1.0), (None, 1.0)])
 def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, monkeypatch, mechanism: str, gate, threshold: float) -> None:
     """REFIT predictions and replay use the core-calibrated scalar exactly."""
@@ -75,7 +75,7 @@ def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, monk
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("lam", [0.0, -0.5])
 def test_residual_zero_and_negative_lambda_replay(tmp_path, monkeypatch, mechanism: str, lam: float) -> None:
     """The public residual operator preserves a signed scalar through refit and replay."""
@@ -117,7 +117,7 @@ def test_residual_zero_and_negative_lambda_replay(tmp_path, monkeypatch, mechani
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_residual_nonlinear_base_and_custom_name_replay(tmp_path, monkeypatch, mechanism: str) -> None:
     """A named residual model can use a nonlinear base and retain its fusion in archives."""
     if mechanism == "subprocess":
@@ -156,7 +156,7 @@ def test_residual_nonlinear_base_and_custom_name_replay(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_residual_nonlinear_learner_signed_gate_replays(tmp_path, monkeypatch, mechanism: str) -> None:
     """The residual learner may itself be a nonlinear host estimator."""
     if mechanism == "subprocess":

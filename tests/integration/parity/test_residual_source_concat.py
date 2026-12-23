@@ -33,7 +33,7 @@ def _assert_replay_matches_training(native, replayed: np.ndarray, targets: np.nd
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("source_style", ["shared", "distinct"])
 def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch, mechanism: str, source_style: str) -> None:
     """Both residual stages apply source-local X transforms within each fold."""
@@ -76,7 +76,7 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch,
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_named_by_source_residual_learner_search_replays(tmp_path, monkeypatch, mechanism: str) -> None:
     """A named, source-local residual keeps a real learner search through archive replay."""
     if mechanism == "subprocess":

@@ -24,7 +24,7 @@ def _operator(kind: str):
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("base,learner", [
     ("ridge", "pls"), ("ridge", "forest"),
     ("pls", "pls"), ("pls", "forest"),

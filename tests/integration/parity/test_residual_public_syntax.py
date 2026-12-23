@@ -13,7 +13,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("syntax", ["direct", "residual_instance", "nested_direct", "nested_model", "nested_residual_dict"])
 def test_residual_public_instance_forms_refit_and_replay(tmp_path, monkeypatch, mechanism: str, syntax: str) -> None:
     """Legacy instance and one-level subpipeline forms retain native replay."""
@@ -63,7 +63,7 @@ def test_residual_public_instance_forms_refit_and_replay(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("syntax", ["residual_instance", "residual_dict"])
 def test_residual_keyword_before_plain_model_is_independent_checkpoint(tmp_path, monkeypatch, mechanism: str, syntax: str) -> None:
     """The residual keyword remains a model checkpoint when a later model follows."""

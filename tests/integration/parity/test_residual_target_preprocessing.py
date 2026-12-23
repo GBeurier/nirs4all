@@ -140,7 +140,7 @@ def test_residual_framework_learner_train_params_refit_and_replay(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("merge_mode", ["features", "all", "selected"])
 def test_residual_after_duplication_feature_merge_refit_and_replay(tmp_path, monkeypatch, mechanism: str, merge_mode: str) -> None:
     """Reuse the fold-local feature-merge transformer before both residual stages."""

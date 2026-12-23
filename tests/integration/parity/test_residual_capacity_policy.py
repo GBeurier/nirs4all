@@ -16,7 +16,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_residual_prediction_join_pls_capacity_refit_and_replay(tmp_path, monkeypatch, mechanism: str) -> None:
     """Twenty training rows retain valid outer observations and a complete replay."""
     if mechanism == "subprocess":

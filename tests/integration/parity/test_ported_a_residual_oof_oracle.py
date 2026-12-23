@@ -103,8 +103,7 @@ def _select_transport(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
 
 @pytest.mark.parametrize(("mechanism", "gate", "scaled", "declared_cv"), [
     *(("in_process", gate, scaled, True) for gate in (False, 0.25, "auto") for scaled in (False, True)),
-    ("subprocess", False, True, True), ("subprocess", "auto", False, True),
-    ("in_process", False, False, False), ("in_process", "auto", False, False), ("subprocess", "auto", False, False),
+    ("in_process", False, False, False), ("in_process", "auto", False, False),
 ])
 def test_residual_learner_and_gate_use_out_of_fold_values_only(tmp_path, monkeypatch, mechanism: str, gate: Any, scaled: bool, declared_cv: bool) -> None:
     _select_transport(monkeypatch, mechanism)

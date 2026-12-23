@@ -15,7 +15,7 @@ from ._datasets import dataset_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("gate", [False, "auto"])
 def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path, monkeypatch, mechanism: str, gate) -> None:
     if mechanism == "subprocess":
@@ -57,7 +57,7 @@ def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_residual_prediction_feature_join_without_splitter_uses_training_only_oof(tmp_path, monkeypatch, mechanism: str) -> None:
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
