@@ -3,7 +3,8 @@
 For each shape of recipe, with a separate test set, these predictions are equal:
 the final test rows of the run, the exported archive, and the model of the stored
 workspace. ``best_score`` is the metric of these predictions, and ``export()``
-without argument gives the model of ``result.best``.
+without argument gives the model of ``result.best``. Every row of the run, folds
+and their averages included, has its predictions, and its score is their metric.
 """
 
 from collections.abc import Callable
@@ -197,6 +198,14 @@ def _cohort(y: np.ndarray, site: bool, sources: bool, aggregate: str | None) -> 
     return data
 
 
+def _score(row: dict[str, Any]) -> float:
+    truth, predicted = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
+    if row["metric"] == "balanced_accuracy":
+        return balanced_accuracy_score(truth.ravel(), predicted.ravel())
+    gaps = truth.reshape(len(truth), -1) - predicted.reshape(len(truth), -1)
+    return float(np.sqrt(np.mean(gaps**2, axis=0)).mean())
+
+
 @pytest.mark.parametrize("name", SHAPES)
 def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, tmp_path: Path) -> None:
     shape = SHAPES[name]
@@ -230,6 +239,8 @@ def test_exported_and_stored_models_give_the_predictions_of_the_run(name: str, t
     finals = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
     assert len(finals) == shape.models
     assert best["fold_id"] == "final"
+    for row in result.predictions.filter_predictions(load_arrays=True):
+        assert row[f"{row['partition']}_score"] == pytest.approx(_score(row), rel=1e-4, abs=1e-4), (row["model_name"], row["partition"], row["fold_id"])
 
     stored = check(best, nirs4all.predict(result.export(tmp_path / "best.n4a"), new_rows, verbose=0))
     if shape.models > 1:
