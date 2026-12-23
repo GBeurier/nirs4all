@@ -227,6 +227,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The workspace and the `.n4a` archive record the seed. `retrain` uses it,
   unless you pass `random_state`. SDK 1.10.0 reads these archives. An archive
   written by SDK 1.10.0 holds no seed: `retrain` uses 0.
+- Models by source and Methods multimodal models use the recorded seed too. With
+  `N4A_DAGML_INPROCESS=0`, the forest of a source used 12345.
 - **Compare again runs with `random_state` that use one of these steps.** SDK
   1.10.0 ignored the seed there, and the result changed at every run:
   - `sample_augmentation` with several transformers, or with `balance`, and

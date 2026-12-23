@@ -22,6 +22,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from nirs4all.api.result import RunResult
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
+from nirs4all.pipeline.random_state import run_seed
 
 PROFILE = "dagml.methods.multimodal.v1"
 DEFAULT_EXECUTION_ID = "methods.multimodal"
@@ -483,7 +484,7 @@ def _prepare_methods_regression(pipeline: Any, spectro: Any, *, random_state: in
     artifact = native.compile_pipeline_dsl_artifact_with_controllers(declaration["dsl"], [declaration["manifest"]])
     graph = artifact.graph.to_dict()
     campaign = artifact.campaign_template.to_dict()
-    seed = random_state if random_state is not None else 17
+    seed = run_seed(random_state)
     campaign["root_seed"] = seed
     return {
         "graph": graph, "campaign": campaign, "envelope": envelope, "identity": identity,

@@ -12,12 +12,14 @@ import dag_ml
 import numpy as np
 import pytest
 from nirs4all_io import MultimodalDataset, TensorSource
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, KFold
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle.loader import BundleLoader
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
@@ -491,3 +493,30 @@ def test_archive_carrier_corruption_is_refused_before_unpickling(tmp_path, monke
             BundleLoader(bad)
     finally:
         result.close()
+
+
+@pytest.mark.parametrize("in_process", ["0", "1"])
+def test_a_run_without_a_seed_fits_on_the_seed_that_the_archive_records(tmp_path, monkeypatch, in_process):
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", in_process)
+    X = np.random.default_rng(1).normal(size=(48, 8))
+    pipeline = [KFold(3, shuffle=True), {"branch": {"by_source": True, "steps": {
+        f"source_{index}": [RandomForestRegressor(5)] for index in range(2)
+    }}}, {"merge": "auto"}]
+
+    def run(**options):
+        data = SpectroDataset("two")
+        data.add_samples([X[:36, :5], X[:36, 5:]], {"partition": "train"})
+        data.add_samples([X[36:, :5], X[36:, 5:]], {"partition": "test"})
+        data.add_targets(X[:, 0] + X[:, 6])
+        return nirs4all.run(pipeline, data, verbose=0, save_artifacts=False, save_charts=False, **options)
+
+    def values(result):
+        rows = result.predictions.to_dicts(load_arrays=True)
+        return sorted((row["model_name"], row["partition"], str(row["fold_id"]), np.ravel(row["y_pred"]).tolist()) for row in rows)
+
+    result = run()
+    archive = result.export(tmp_path / "model.n4a")
+    with open_n4a_source(archive) as opened:
+        recorded = opened.require_host().bundle_manifest["random_state"]
+    assert recorded == 0
+    assert values(run(random_state=recorded)) == values(result)

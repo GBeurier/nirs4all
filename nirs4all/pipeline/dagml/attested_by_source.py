@@ -14,6 +14,7 @@ import numpy as np
 
 from nirs4all.core.metrics import is_higher_better
 from nirs4all.pipeline.dagml_bridge import controller_manifests
+from nirs4all.pipeline.random_state import run_seed
 
 from .host_container import HostContainer
 from .identity import IdentityMap
@@ -329,7 +330,7 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
     producers = [{node["id"] for node in models if node["metadata"]["source_index"] == index} for index in range(len(source_names))]
     models = [next(node for node in models if node["metadata"]["source_index"] == index) for index in range(len(source_names))]
     campaign = artifact.campaign_template.to_dict()
-    seed = random_state if random_state is not None else 12345
+    seed = run_seed(random_state)
     campaign["root_seed"] = seed
     signed = copy.deepcopy(envelope)
     pool = spectro.index_column("sample", {"partition": "train"})

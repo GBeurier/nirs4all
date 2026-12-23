@@ -308,6 +308,14 @@ def test_native_declaration_preserves_compiler_resolved_model_identity(explicit_
             bind_methods_dsl(mismatched, pipeline[-1]["model"], cohort)
 
 
+def test_a_run_without_a_seed_records_the_seed_of_its_folds(tmp_path: Path) -> None:
+    pipeline = example.make_pipeline(backend="methods")
+    pipeline[-1].pop("_grid_")
+    result = nirs4all.run(pipeline, example.make_cohort(), engine="dag-ml", verbose=0, save_artifacts=False, save_charts=False)
+    package = read_portable_predictor_archive_v2(result.export(tmp_path / "model.n4a")).to_dict()
+    assert package["effective_plan"]["campaign"]["root_seed"] == 0
+
+
 def test_public_grid_selects_independent_oracle_and_portable_archive(tmp_path: Path) -> None:
     cohort = example.make_cohort()
     pipeline = example.make_pipeline(backend="methods")
