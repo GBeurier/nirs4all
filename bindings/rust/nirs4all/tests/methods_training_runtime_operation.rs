@@ -2318,7 +2318,7 @@ fn provider_with_declared_hpo_failure(fixture: &Fixture) -> AttestedProvider {
 }
 
 #[test]
-fn native_methods_hpo_v1_equal_scores_remain_refused_before_refit() {
+fn native_methods_hpo_v1_equal_scores_refit_the_earliest_trial_once() {
     if !crate::test_runtime::available() {
         return;
     }
@@ -2326,12 +2326,26 @@ fn native_methods_hpo_v1_equal_scores_remain_refused_before_refit() {
     add_portable_methods_hpo(&mut fixture);
     let state = Arc::new(CallState::default());
     let mut store = InMemoryArtifactStore::new();
-    let error = run(&fixture, state.clone(), &provider(&fixture), &mut store).unwrap_err();
-    assert!(
-        error.to_string().contains("incumbent score is tied"),
-        "{error}"
-    );
-    assert_eq!(state.count(Phase::Refit, "transform:snv"), 0);
+    let outcome = run(&fixture, state.clone(), &provider(&fixture), &mut store).unwrap();
+    outcome.validate().unwrap();
+    let scores = outcome
+        .score_set
+        .reports
+        .iter()
+        .filter(|report| {
+            report.producer_node.as_str() == "model:base"
+                && report.partition == PredictionPartition::Validation
+                && report
+                    .fold_id
+                    .as_ref()
+                    .is_some_and(|fold| fold.as_str() == "avg")
+        })
+        .map(|report| report.metrics["rmse"].to_bits())
+        .collect::<Vec<_>>();
+    assert_eq!(scores.len(), 2, "one out-of-fold score for each trial");
+    assert_eq!(scores[0], scores[1], "this fixture must give a tie");
+    assert_eq!(outcome.selected_variant_id.as_str(), "hpo:trial:0");
+    assert_eq!(state.count(Phase::Refit, "transform:snv"), 1);
 }
 
 #[test]
