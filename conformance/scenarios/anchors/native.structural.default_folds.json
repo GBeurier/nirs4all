@@ -7,6 +7,11 @@
    "scikit-learn": "1.9.1"
   },
   "origin": "default folds: two folds dealt in turn over the training rows in dataset order",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 8.881784197001252e-15,
+   "max_abs_replay": 1.7763568394002505e-15
+  },
   "reason": "values of scikit-learn alone"
  },
  "selection": {

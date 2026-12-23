@@ -8,7 +8,7 @@ difference from the reference; the tool stops when it exceeds the stated
 bound. Families whose anchor shares the component under test (seeded
 augmenters, PLS-logistic, SparsePLSDA, SPXY group folds) say so in
 `provenance.shares_component`: they check the wiring, not the algorithm.
-Masked regression and PLS-LDA anchors come from the sklearn reference alone.
+Default folds, masked regression and PLS-LDA anchors come from the sklearn reference alone.
 
     python derive_registry_scenarios.py [<scenarios-dir>]
 """
@@ -158,8 +158,10 @@ def declared(record, ids, train):
     return [[i for i in train if record["fold_ids"][i] == label] for label in labels]
 
 
-def native_anchor(record, query, steps, model, candidates, origin, *, held=None, refit=None, reference=True, shares=None, **notes):
-    """OOF, pooled RMSE ranking, refit replay and filter removals of a linear pipeline."""
+def native_anchor(record, query, steps, model, candidates, origin, *, held=None, refit=None, reference=True, alone=False, shares=None, **notes):
+    """OOF, pooled RMSE ranking, refit replay and filter removals of a linear pipeline.
+
+    `alone` stores the values of the reference, still compared with the composition."""
     ids, x, y, train = parse(record)
     held = declared(record, ids, train) if held is None else held
     refit = train if refit is None else refit
@@ -184,7 +186,7 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
             # Several responses: the uniform mean of the RMSE of each response.
             runs.append((float(np.mean(np.sqrt(np.mean(error**2, axis=0)))), patch, oof, [one_or_row(v) for v in replay], removed))
         results[mode] = runs
-    best = min(range(len(candidates)), key=lambda i: results[False][i][0])
+    best = min(range(len(candidates)), key=lambda i: results[alone][i][0])
     checks = dict(notes)
     if reference:
         checks["reference"] = "NumPy, SciPy and sklearn"
@@ -192,10 +194,14 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
         checks["max_abs_replay"] = max(max_abs(a[3], b[3]) for a, b in zip(results[False], results[True], strict=True))
         assert checks["max_abs_oof"] < BOUND and checks["max_abs_replay"] < BOUND, (origin, checks)
         assert all(a[4] == b[4] for a, b in zip(results[False], results[True], strict=True)), "filters disagree"
-    score, patch, oof, replay, removed = results[False][best]
+    score, patch, oof, replay, removed = results[alone][best]
+    source = provenance("independent-reference" if alone else "owner-composition", origin, shares, **checks)
+    if alone:
+        source["owners"] = {name: version(name) for name in ("numpy", "scikit-learn")}
+        source["reason"] = "values of scikit-learn alone"
     anchor = {
-        "provenance": provenance("owner-composition", origin, shares, **checks),
-        "selection": {"ranked_scores": sorted(r[0] for r in results[False]), "selected_patch": patch},
+        "provenance": source,
+        "selection": {"ranked_scores": sorted(r[0] for r in results[alone]), "selected_patch": patch},
         "oof": oof,
         "replay": {"sample_ids": query["sample_ids"], "values": replay},
     }
@@ -438,7 +444,7 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     anchor("native.structural.leave_one_out", *scale_ridge, [{"alpha": 1.0}], "task item 3 (one row per fold)", rec=rec, q=q3)
     rec = variant("no_folds", lambda r: r.__setitem__("fold_ids", [None] * 14))
     pool = [i for i, p in enumerate(rec["dataset"]["partitions"]["values"]) if p == "train"]
-    anchor("native.structural.default_folds", *scale_ridge, [{"alpha": 1.0}], "default folds: two folds dealt in turn over the training rows in dataset order", rec=rec, q=q3, held=[pool[0::2], pool[1::2]])
+    anchor("native.structural.default_folds", *scale_ridge, [{"alpha": 1.0}], "default folds: two folds dealt in turn over the training rows in dataset order", rec=rec, q=q3, held=[pool[0::2], pool[1::2]], alone=True)
     # A host that sorts the names, as text or by number, deals other folds.
     case = json.loads((PACK / "scenarios/data/text_order_8x5.json").read_text())
     names, cx = case["sample_ids"], np.array(case["x"])
@@ -447,7 +453,7 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     q8 = {"sample_ids": ["new-b", "new-a"], "x": (cx[[4, 1]] + 0.05).tolist()}
     write(data / "native_text_order_8x5.query.json", q8)
     pool = range(8)
-    anchor("native.structural.default_folds_text_order", [], ("pls", {}), [{"n_components": 1}, {"n_components": 2}], "default folds: two folds dealt in turn over the training rows in dataset order", rec=rec, q=q8, held=[pool[0::2], pool[1::2]])
+    anchor("native.structural.default_folds_text_order", [], ("pls", {}), [{"n_components": 1}, {"n_components": 2}], "default folds: two folds dealt in turn over the training rows in dataset order", rec=rec, q=q8, held=[pool[0::2], pool[1::2]], alone=True)
     # NIPALS with one response converges in one step: `tol` changes the
     # candidate, not the result, so three different candidates tie exactly.
     ties = [{"n_components": 1, "tol": 1e-6}, {"n_components": 1, "tol": 1e-8}, {"n_components": 2, "tol": 1e-6}, {"n_components": 1, "tol": 1e-10}]
