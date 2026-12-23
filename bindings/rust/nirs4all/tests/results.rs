@@ -156,7 +156,7 @@ fn model_closure_rejects_rewritten_native_prediction_arrays_and_identities() {
 
 fn thirty_rows(ids: &[String]) -> serde_json::Value {
     let x: Vec<[f64; 3]> = (0..30)
-        .map(|i| f64::from(i))
+        .map(f64::from)
         .map(|i| [(i * 1.7).sin(), (i * 0.9).cos(), (i * i).sin()])
         .collect();
     let y: Vec<f64> = (0..30)
