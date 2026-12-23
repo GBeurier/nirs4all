@@ -151,6 +151,14 @@ def eval(y_true: np.ndarray, y_pred: np.ndarray, metric: str | list[str], *, cla
     return evaluation.value(metric)
 
 
+def _has_constant_target(truth: np.ndarray) -> bool:
+    """Tell whether a target has no variance, as with one row: its R2 is undefined.
+
+    Compare the values: the rounded mean of a constant can differ from it.
+    """
+    return bool(truth.size and np.any(np.all(truth == truth[:1], axis=0)))
+
+
 class _Evaluation:
     """Collect requested names without repeating a procedure for each alias."""
 
@@ -207,6 +215,8 @@ class _Evaluation:
         if canonical is None or _OPERANDS[canonical] is None:
             raise ValueError(f"Unsupported metric: {key}")
         if not self.truth.size or not self.predicted.size:
+            return float("nan")
+        if canonical == "r2" and _has_constant_target(self.truth):
             return float("nan")
         try:
             if _OPERANDS[canonical] == "target_cells":
@@ -355,9 +365,10 @@ def prediction_scores(
     groups: dict[str, dict[str, str]] = {}
     for name in metrics:
         canonical = _METRIC_NAMES.get(name.lower())
-        # DAG-ML marks singleton R² as undefined. Keep the missing score
-        # explicit in prediction reports without swallowing numeric failures.
-        if canonical == "r2" and len(y_true) == 1:
+        # DAG-ML withholds the R² of a truth without variance, such as one row
+        # or the repetitions of one specimen. Keep the missing score explicit
+        # in prediction reports without swallowing numeric failures.
+        if canonical == "r2" and _has_constant_target(np.asanyarray(y_true)):
             continue
         if canonical is not None and (operand := _OPERANDS[canonical]) is not None:
             if task_type == "regression" and operand != "target_cells":

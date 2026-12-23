@@ -1060,7 +1060,9 @@ class Predictions:
                 # Rank on the native Group evidence. Keep val_score and all
                 # displayed arrays at the physical sample level.
                 if effective_metric not in unit_validation["metrics"]:
-                    if selection_rank and effective_scope != "refit":
+                    # DAG-ML withholds the R2 of a fold whose truth has no variance.
+                    withheld = evaluator._METRIC_NAMES.get(effective_metric) == "r2" and "rmse" in unit_validation["metrics"]
+                    if withheld or (selection_rank and effective_scope != "refit"):
                         r["rank_score"] = None
                         continue
                     raise ValueError(f"Independent-unit validation has no '{effective_metric}' measurement")

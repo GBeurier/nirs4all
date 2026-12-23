@@ -947,3 +947,20 @@ class TestScoreScope:
         for r1, r2 in zip(results_all, results_auto):
             assert r1["model_name"] == r2["model_name"]
             assert r1["rank_score"] == r2["rank_score"]
+
+
+def test_rank_by_r2_leaves_out_independent_units_without_variance() -> None:
+    """DAG-ML withholds the R2 of a fold that holds one specimen; its RMSE still ranks."""
+    predictions = Predictions()
+    truth = np.array([1.0, 1.0])
+    for fold, metrics in (("fold0", {"rmse": 0.3}), ("fold1", {"rmse": 0.1, "r2": 0.9})):
+        predictions.add_prediction(
+            dataset_name="d", model_name="m", config_name=fold, fold_id=fold, partition="val", metric="r2", task_type="regression",
+            y_true=truth, y_pred=truth + 0.1, result_metadata={"dagml_projection": {"unit_validation": {"metrics": metrics}}},
+        )
+    by_r2 = predictions.top(5, rank_metric="r2", rank_partition="val")
+    assert [(row["fold_id"], row["rank_score"]) for row in by_r2] == [("fold1", 0.9)]
+    by_rmse = predictions.top(5, rank_metric="rmse", rank_partition="val")
+    assert [row["rank_score"] for row in by_rmse] == [0.1, 0.3]
+    with pytest.raises(ValueError, match="Independent-unit validation has no 'bias'"):
+        predictions.top(5, rank_metric="bias", rank_partition="val", ascending=True)

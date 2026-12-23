@@ -90,6 +90,19 @@ def test_singleton_prediction_report_preserves_defined_scores() -> None:
     assert np.isnan(evaluator.eval(truth, predicted, "r2"))
 
 
+@pytest.mark.parametrize("value", [2.0, 39.1])
+def test_r2_is_undefined_for_a_constant_truth(value: float) -> None:
+    """The rounded mean of ten times 39.1 is not 39.1, and gave an R2 of -5e27."""
+    truth = np.full(10, value)
+    for predicted in (truth, truth + 0.5):
+        report = evaluator.prediction_scores(truth, predicted, ["rmse", "r2"])
+        assert report == {"rmse": pytest.approx(predicted[0] - value), "r2": None}
+        assert np.isnan(evaluator.eval(truth, predicted, "r2"))
+        assert np.isnan(evaluator.eval_multi(truth, predicted, "regression")["r2"])
+    two_targets = np.column_stack([truth, np.arange(10.0)])
+    assert evaluator.prediction_scores(two_targets, two_targets, ["r2"]) == {"r2": None}
+
+
 def test_multi_target_regression_metrics_average_per_target() -> None:
     y_true = np.asarray([[0.0, 100.0], [1.0, 110.0], [2.0, 120.0], [3.0, 130.0]])
     y_pred = np.asarray([[0.0, 110.0], [1.0, 120.0], [2.0, 130.0], [3.0, 140.0]])
