@@ -143,6 +143,10 @@ scikit-learn and SciPy installed), run the five `tools/derive_*.py`. Without a
 change, `git diff` shows at most the last digits of the errors under
 `cross_checks`.
 
+After a change of a scenario or of a host file, write the
+[comparison of the SDKs](../docs/SDK_COMPARISON.md) again:
+`python conformance/tools/generate_sdk_comparison.py`.
+
 ## Write a launcher
 
 A launcher reads a plan, calls public functions and writes what they returned. It

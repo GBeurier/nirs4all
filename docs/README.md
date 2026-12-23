@@ -6,6 +6,7 @@ The public documentation starts at [index.md](index.md).
 | --- | --- |
 | Installation and first pipeline | [Installation](installation.md), [Getting started](getting_started.md) |
 | Ownership and host contracts | [Architecture](ARCHITECTURE.md), [Bindings](BINDINGS.md), [Capabilities](CAPABILITIES.md) |
+| What each SDK can do, and where the SDKs differ | [Functions by language](SDK_API_PARITY.md), [Comparison](SDK_COMPARISON.md) |
 | Native execution profile definitions | [Execution profiles](EXECUTION_PROFILES.md) |
 | Names and supported operators | [Naming](NAMING.md), [Operators](OPERATORS.md) |
 | Dependency compatibility and parity | [Compatibility](COMPATIBILITY.md), [Parity](PARITY.md) |
