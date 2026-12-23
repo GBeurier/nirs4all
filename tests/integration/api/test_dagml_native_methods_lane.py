@@ -365,9 +365,8 @@ def test_catalog_session_public_prediction_and_fresh_fit(spectra, monkeypatch):
         child = nirs4all.retrain(parent, package(-y))
         for fitted, target in ((parent, y), (child, -y)):
             replay = nirs4all.predict(fitted, x, sample_ids=ids)
-            # The Core physical training view is sorted by identity. Prediction keeps caller order.
-            order = np.argsort(ids)
-            expected = roles.CPPLS(n_components=3).fit(x[order], target[order]).predict(x)
+            # Training and prediction keep the row order of the dataset.
+            expected = roles.CPPLS(n_components=3).fit(x, target).predict(x)
             assert replay.metadata["sample_ids"] == ids
             np.testing.assert_array_equal(replay.y_pred.ravel(), expected.ravel())
         np.testing.assert_array_equal(nirs4all.predict(parent, x, sample_ids=ids).y_pred, baseline.y_pred)
