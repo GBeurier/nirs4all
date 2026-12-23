@@ -225,14 +225,12 @@ train, validation and test files, for each source, and for the new data of `pred
 
 | Column names of the other file | Result |
 |--------------------------------|--------|
-| The same bands in another order, for example a descending axis | The columns are put in the order of the training data |
-| Other bands | Refused, with the names of the first ones |
-| The same bands written differently: `1000.0`, `X1000`, `1000 nm`, or rounded | Accepted. If a name has other text, or was cut to fewer decimals, a warning shows the names |
-| No names, or only a count such as `V1, V2, V3` | Matched by position |
+| The training bands, in any order or among other bands. `1000` and `1000.0` are one name | The training bands are read by name |
+| Plain numbers in the same `header_unit`, half a band step or more from the training band | Refused: these are other bands |
+| Other names: rounded numbers, `X1000`, `1000 nm`, `V1, V2, V3`, or another `header_unit` | Read by column position, with a warning. Check the columns yourself |
+| No names on one side | Read by column position |
 
-Two names mean one band when they differ by less than a quarter of the distance
-between bands, and by no more than 0.5. An axis in nm is compared with one in cm⁻¹
-if both files declare their `header_unit`. If a file has no row of band names, declare
+nm and cm⁻¹ are not converted. If a file has no row of band names, declare
 `has_header: false`: otherwise its first sample is read as names.
 
 ## Signal Type
@@ -580,10 +578,11 @@ are refused, with or without missing values: loading would compute their statist
 whole file before the train/test partitions and cross-validation folds exist. Keep missing
 values (`"ignore"`) and impute inside a fit-scoped pipeline step instead.
 
-`"remove_feature"` drops the bands with a missing value from each file. The files of
-a dataset, and the new data of a trained model, must keep the same bands: a file that
-lost another band is refused with the names of the bands. Remove the band from every
-file yourself, or use `"remove_sample"`.
+`"remove_feature"` drops the bands with a missing value. The training file decides
+which bands remain: the same bands are then dropped from the other files and from the
+new data of the trained model. A file with a missing value in a band that the training
+data keeps is refused with the name of the band. Remove the band from the training file
+too, or use `"remove_sample"`.
 
 `"remove_feature"` and `"replace"` change only the bands. When the spectra file also
 holds the target, `train_y_filter` (or `val_y_filter`, `test_y_filter`) counts the

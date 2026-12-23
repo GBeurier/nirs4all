@@ -100,7 +100,7 @@ class SpectroDataset:
         self._may_contain_nan: bool = False
         # A configuration with ``val_x`` and no ``test_x``: these rows measure the model, as in SDK 1.10.0.
         self._validation_measures: bool = False
-        # The bands of each source, if some were removed or have no name (see ``nirs4all.data.bands``).
+        # The bands of each source, if some were removed or their names are uncertain (see ``nirs4all.data.bands``).
         self._removed_bands: list[dict[str, Any]] | None = None
         # Two classes, and a step that chooses between a regressor and a classifier.
         self._regressors_choose_class: bool = False
@@ -373,27 +373,20 @@ class SpectroDataset:
         self._feature_accessor.keep_sources(source_indices)
         self._invalidate_content_hash()
 
-    def with_feature_order(self, columns: list[int]) -> "SpectroDataset":
-        """Return a copy whose feature columns, with their headers, stand in another order.
+    def with_bands(self, columns: list[list[int]], bands: list[dict[str, Any]] | None) -> "SpectroDataset":
+        """Return a copy that keeps these feature columns of each source, in this order.
 
         Args:
-            columns: The column to put at each position. The sources stand side by side:
-                the columns of the second source follow those of the first one.
+            columns: The columns to keep, for each source.
+            bands: The bands that the kept columns hold (see ``nirs4all.data.bands``).
         """
         moved = copy.deepcopy(self)
-        sources = moved._features.sources
-        arrays = np.concatenate([source._storage.array for source in sources], axis=2)[:, :, columns]
-        names = [name for source in sources for name in source.headers or [f"feature_{index}" for index in range(source.num_features)]]
-        start = 0
-        for position, source in enumerate(sources):
-            end = start + source.num_features
-            source._storage.reset_data(arrays[:, :, start:end])
-            if moved._removed_bands is not None and columns[start:end] != list(range(start, end)):
-                # The removed bands have no place in the new order.
-                moved._removed_bands[position].update(width=end - start, removed=[])
-            if source.headers is not None:
-                source._header_mgr._headers = [names[column] for column in columns[start:end]]
-            start = end
+        for source, order in zip(moved._features.sources, columns, strict=True):
+            headers = source.headers
+            source._storage.reset_data(source._storage.array[:, :, order])
+            if headers is not None:
+                source._header_mgr._headers = [headers[column] for column in order]
+        moved._removed_bands = bands
         moved._invalidate_content_hash()
         return moved
 

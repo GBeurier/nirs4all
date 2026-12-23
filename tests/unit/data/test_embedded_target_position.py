@@ -118,7 +118,7 @@ def test_every_partition_keeps_its_target_and_the_band_check(tmp_path, partition
     dataset = _load({**config, f"{partition}_x": same, f"{partition}_y_filter": [3]})
     _check(dataset, PROTEIN, ["1000", "1200", "1300", "1400", "fat"], partition)
     other = _config(tmp_path, _text(GAP_1400), [3], name="other.csv")["train_x"]
-    with pytest.raises(ValueError, match=f"train: 1100; {partition}: 1400.*Column 2 is 1200 in the train data and 1100"):
+    with pytest.raises(ValueError, match=f"{partition} data of source 0 lacks bands of the training data.*: 1400"):
         _load({**config, f"{partition}_x": other, f"{partition}_y_filter": [3]})
 
 
@@ -128,10 +128,9 @@ def test_the_recorded_bands_leave_out_the_target(tmp_path, header):
     dataset = _load(_config(tmp_path, text, [3], has_header=header))
     (bands,) = dataset._removed_bands
     names = ["1000", "1100", "1200", "1300", "fat"] if header else ["0", "1", "2", "4", "6"]
-    assert bands["names"] == names
-    assert bands["named"] is header
+    assert bands["names"] == (names if header else None)
     assert bands["width"] == 6
-    assert bands["removed"] == [[4, "1400" if header else "5"]]
+    assert bands["kept"] == [0, 1, 2, 3, 5]
 
 
 @pytest.mark.parametrize(("method", "filled"), [("value", 0.0), ("forward_fill", 1.202), ("backward_fill", 1.302)])
