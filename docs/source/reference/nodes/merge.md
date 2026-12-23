@@ -456,7 +456,8 @@ positions; `truncate` discards features to match the shorter width. Prefer
 | `unsafe` | Disable OOF reconstruction | Leave false |
 | `source_names` | Labels for retained source outputs | Meaningful modality names |
 
-`merge_sources` and `merge_predictions` are aliases handled by the same controller.
+`merge_sources` is handled by the same controller. For predictions, write
+`{"merge": "predictions"}`: `nirs4all.run` refuses the older key `merge_predictions`.
 Advanced per-branch prediction selection includes `best`, `top_k`, metrics and
 aggregation. See {doc}`/reference/pipeline_keywords` for exact mappings.
 

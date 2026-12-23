@@ -55,7 +55,7 @@ and {doc}`model` first. Then add views, paths or searches as your question requi
 | `sample_augmentation` | {doc}`sample_augmentation` |
 | `tag`, `exclude` | {doc}`tag`, {doc}`exclude` |
 | `branch`, `by_source`, `by_metadata`, `by_tag`, `by_filter` | {doc}`branch` |
-| `merge`, `merge_sources`, `merge_predictions` | {doc}`merge` |
+| `merge`, `merge_sources` | {doc}`merge` |
 | `rep_to_sources`, `rep_to_pp`, `rep_fusion` | {doc}`repetitions` |
 | `residual` | {doc}`residual` |
 | `auto_transfer_preproc` | {doc}`auto_transfer_preproc` |
