@@ -7,6 +7,7 @@ for ranking, filtering, and array round-trip operations.
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import cast
 
@@ -756,6 +757,7 @@ def test_reading_predictions_one_by_one_opens_their_run_once(native_project, mon
     monkeypatch.setattr(nirs4all_core, "open_workspace_experiment", lambda *a, **k: (opened.append(a[1]), plain(*a, **k))[1])
     with WorkspaceStore(native_project) as store:
         ids = store.query_predictions()["prediction_id"].to_list()
+        opened.clear()
         rows = [store.get_prediction(key, load_arrays=True) for key in ids]
         assert len(ids) > 2 and len(opened) == 1
         rows[0]["sample_metadata"]["physical_sample_id"].clear()
@@ -766,3 +768,30 @@ def test_reading_predictions_one_by_one_opens_their_run_once(native_project, mon
     for one, other in zip(kept, fresh, strict=True):
         np.testing.assert_array_equal(one["y_pred"], other["y_pred"])
         assert one["sample_metadata"] == other["sample_metadata"]
+
+
+def test_lists_count_samples_without_reading_their_values(native_project):
+    _publish(native_project, Ridge())
+    with WorkspaceStore(native_project) as store:
+        listed = store.query_predictions()
+        blocks = [block for run_id in store._runs() for block in store._blocks(run_id, arrays=False).values()]
+        assert blocks and not any({"y_pred", "y_true", "sample_ids"} & block.keys() for block in blocks)
+        sizes = [store.get_prediction(key, load_arrays=True)["y_pred"].shape[0] for key in listed["prediction_id"]]
+    assert listed["n_samples"].to_list() == sizes and all(sizes)
+
+
+def test_a_run_of_a_later_version_is_named_and_the_others_stay_listed(native_project):
+    _publish(native_project, Ridge())
+    _publish(native_project, Lasso())
+    with WorkspaceStore(native_project) as store:
+        first, later = store._runs()
+        rows = store.query_predictions(run_id=first)
+    with sqlite3.connect(native_project / "catalog.sqlite") as catalog:
+        catalog.execute(
+            "UPDATE entries SET metadata=json_set(metadata,'$.profile','nirs4all.experiment.v3') WHERE kind='run' AND id=?", [later],
+        )
+    catalog.close()
+    with pytest.warns(UserWarning, match=f"{later}.*nirs4all.experiment.v3"), WorkspaceStore(native_project) as store:
+        assert list(store._runs()) == [first]
+        assert store.query_predictions().equals(rows)
+        assert store.query_chain_summaries().height == 1

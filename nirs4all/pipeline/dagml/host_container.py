@@ -505,6 +505,8 @@ class HostContainer:
         def fill(staged: Path) -> None:
             with staged.open("xb") as stream:
                 self.core_file.copy_archive_to(stream)
+                stream.flush()
+                os.fsync(stream.fileno())
 
         _publish(Path(target), fill)
 

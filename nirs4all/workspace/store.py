@@ -202,7 +202,7 @@ class WorkspaceStore:
             raise RuntimeError("The workspace identity changed while opening the project")
         self._history: dict[str, tuple[dict[str, Any], dict[str, Any]]] | None = None
         self._summaries: dict[str, dict[_Key, dict[str, Any]]] = {}
-        self._last_blocks: tuple[str, dict[tuple[_Key, str, str], dict[str, Any]]] | None = None
+        self._last_blocks: tuple[str, bool, dict[tuple[_Key, str, str], dict[str, Any]]] | None = None
 
     @classmethod
     def open_readonly(cls, workspace_path: str | Path) -> WorkspaceStore:
@@ -478,8 +478,10 @@ class WorkspaceStore:
 
     def _run_records(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
         catalog = self._project.index
+        # Core named these runs in a warning when it opened the project.
+        unread = {item["id"] for item in catalog.get("unsupported", [])}
         active = {(item["run_id"], item["sha256"]): item
-                  for item in [*catalog["runs"], *catalog.get("experiment_variants", [])]}
+                  for item in [*catalog["runs"], *catalog.get("experiment_variants", [])] if item["run_id"] not in unread}
         history = {}
         for record in self._project.records(PROFILE):
             run_id = record["record_id"]
@@ -847,7 +849,7 @@ class WorkspaceStore:
             basis = "macro" if summary["cv_basis"] == "macro" else None
             if summary["cv_basis"] == "fold_mean":
                 if run_id not in by_run:
-                    by_run[run_id] = self._blocks(run_id)
+                    by_run[run_id] = self._blocks(run_id, arrays=True)
                 point = by_run[run_id].get((_output(summary), "val", "avg"))
                 if point is not None and point["arrays_present"]:
                     report = point["score_links"]["val"]["report"]
@@ -1196,19 +1198,19 @@ class WorkspaceStore:
             )
             return copy_general_archive(experiment / "host_state", output_path, expected_fingerprint=f"sha256:{digest}")
 
-    def _blocks(self, run_id: str) -> dict[tuple[_Key, str, str], dict[str, Any]]:
+    def _blocks(self, run_id: str, *, arrays: bool) -> dict[tuple[_Key, str, str], dict[str, Any]]:
         """Keep the blocks of the last run: its predictions are often read one by one."""
         last = self._last_blocks
-        if last is None or last[0] != run_id:
-            self._last_blocks = last = run_id, self._read_blocks(run_id)
-        return last[1]
+        if last is None or last[0] != run_id or (arrays and not last[1]):
+            self._last_blocks = last = run_id, arrays, self._read_blocks(run_id, arrays)
+        return last[2]
 
-    def _read_blocks(self, run_id: str) -> dict[tuple[_Key, str, str], dict[str, Any]]:
+    def _read_blocks(self, run_id: str, arrays: bool) -> dict[tuple[_Key, str, str], dict[str, Any]]:
         from nirs4all_core import open_workspace_experiment
 
         from nirs4all.pipeline.dagml.result import unit_validation_projection, unit_validation_reports
 
-        view = open_workspace_experiment(self.workspace_path, run_id, **self.snapshot()).view
+        view = open_workspace_experiment(self.workspace_path, run_id, arrays=arrays, **self.snapshot()).view
         units = unit_validation_reports(view["score_set"]) if "independent_units" in view["manifest"] else {}
         axes = {
             (axis["variant_id"], axis["producer_node"], axis.get("producer_port")): axis
@@ -1305,7 +1307,7 @@ class WorkspaceStore:
                     continue
                 if current != entry["run_id"]:
                     current = entry["run_id"]
-                    blocks = self._blocks(current)
+                    blocks = self._blocks(current, arrays=load_arrays or presentation)
                 if native_role == "prediction":
                     # A stack has no measured training row. Every measured row of one output has the same task and classes.
                     measured = next(row for (output, _, _), row in blocks.items() if output == _output(chain))
@@ -1331,7 +1333,7 @@ class WorkspaceStore:
                     **dict.fromkeys(RELATION_COLUMNS),
                     "native_partition": native_role, "validation_alias": "test" if alias else None,
                     "validation_level": entry["validation_level"],
-                    "n_samples": len(block["sample_ids"]), "branch_path": _json(chain.get("branch_path")),
+                    "n_samples": block["y_pred_shape"][0] if block["y_pred_shape"] else 0, "branch_path": _json(chain.get("branch_path")),
                     "scores": _json(scores), "val_score": val,
                     # The selected REFIT may have tuned different values than any CV fold.
                     "best_params": _json(chain.get("best_params") if block["fold_id"] == "final" else {}),
