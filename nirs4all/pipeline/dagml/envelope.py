@@ -123,30 +123,6 @@ def _core_relation_fingerprint(relations: dict[str, Any]) -> str:
     return str(fingerprint(json.dumps(relations, sort_keys=True, separators=(",", ":"))))
 
 
-def supports_terminal_prediction_relation_authority() -> bool:
-    """Return whether the loaded execution core accepts envelope V2 terminal relations."""
-    try:
-        import dag_ml
-
-        manifest = json.loads(dag_ml.contract_manifest_json())
-    except (ImportError, AttributeError, TypeError, ValueError):
-        return False
-    contracts = manifest.get("contracts")
-    capabilities = manifest.get("capabilities")
-    if not isinstance(contracts, list) or not isinstance(capabilities, list):
-        return False
-    return (
-        any(
-            isinstance(contract, dict)
-            and contract.get("id") == "coordinator_data_plan_envelope"
-            and isinstance(contract.get("version"), int)
-            and contract["version"] >= 2
-            for contract in contracts
-        )
-        and "terminal_prediction_relation_authority" in capabilities
-    )
-
-
 def _build_coordinator_envelope(dag_ml_data: Any, schema: dict[str, Any], plan: dict[str, Any], relations: dict[str, Any]) -> dict[str, Any]:
     """Build a coordinator envelope through either dag-ml-data Python API generation.
 
@@ -156,52 +132,10 @@ def _build_coordinator_envelope(dag_ml_data: Any, schema: dict[str, Any], plan: 
     builder = getattr(dag_ml_data, "build_coordinator_data_plan_envelope", None)
     if builder is not None:
         envelope = builder(schema, plan, relations)
-        return _with_relation_annotations(dict(envelope.to_dict()), relations)
+        return dict(envelope.to_dict())
 
     json_builder = dag_ml_data.build_coordinator_data_plan_envelope_json
-    return _with_relation_annotations(dict(json.loads(json_builder(json.dumps(schema), json.dumps(plan), json.dumps(relations)))), relations)
-
-
-def _with_relation_annotations(envelope: dict[str, Any], relations: dict[str, Any]) -> dict[str, Any]:
-    """Restore relation metadata/tags onto normalized coordinator records.
-
-    ``dag_ml_data`` owns envelope fingerprints and relation normalization, but the currently shipped
-    builder drops non-empty ``metadata``/``tags`` from ``coordinator_relations.records`` even though
-    dag-ml's public fan-out reads those normalized records. Copy the already-validated source-table
-    annotations over by observation id, leaving unannotated envelopes byte-identical.
-    """
-    records = envelope.get("coordinator_relations", {}).get("records")
-    rows = relations.get("rows")
-    if not isinstance(records, list) or not isinstance(rows, list):
-        return envelope
-
-    annotations_by_observation = {
-        str(row["observation_id"]): {"metadata": row.get("metadata") or {}, "tags": row.get("tags") or []}
-        for row in rows
-        if isinstance(row, dict) and row.get("observation_id") is not None and (row.get("metadata") or row.get("tags"))
-    }
-    if not annotations_by_observation:
-        return envelope
-
-    for record in records:
-        if not isinstance(record, dict):
-            continue
-        annotations = annotations_by_observation.get(str(record.get("observation_id")))
-        if annotations is None:
-            continue
-        metadata = cast(dict[Any, Any], annotations["metadata"])
-        tags = cast(list[Any], annotations["tags"])
-        if metadata:
-            existing_metadata = record.get("metadata")
-            if not isinstance(existing_metadata, dict):
-                existing_metadata = {}
-            record["metadata"] = {**existing_metadata, **metadata}
-        if tags:
-            existing_tags = record.get("tags")
-            if not isinstance(existing_tags, list):
-                existing_tags = []
-            record["tags"] = list(dict.fromkeys([*existing_tags, *tags]))
-    return envelope
+    return dict(json.loads(json_builder(json.dumps(schema), json.dumps(plan), json.dumps(relations))))
 
 
 def _num_wavelengths(dataset: SpectroDataset, source_idx: int = 0) -> int:
@@ -592,7 +526,6 @@ def build_envelope(
     tags_by_sample: dict[int, list[str]] | None = None,
     augmentation_by_sample: dict[int, str] | None = None,
     group_by_sample: dict[int, str] | None = None,
-    final_sample_ints: list[int] | None = None,
 ) -> dict[str, Any]:
     """Build the validated ``CoordinatorDataPlanEnvelope``.
 
@@ -622,10 +555,6 @@ def build_envelope(
     value, and dag-ml-data refuses a fold that splits a group across train/validation. For a
     repetition dataset every relation is its own ``sample_id`` (each stored row is scored
     individually at the repetition grain), so the schema's sample axis is one entry per row.
-
-    Pass ``final_sample_ints`` to request the V2 terminal prediction authority. It must contain
-    every CV ``sample_ints`` entry and may add held-out prediction identities. A core that has not
-    negotiated the V2 capability is refused instead of receiving a weakened envelope.
 
     The wheel computes all fingerprints and derives ``coordinator_relations``; a successful
     return means the envelope is contract-valid (the materialize-time fingerprint gate
@@ -670,39 +599,6 @@ def build_envelope(
     )
     out = _build_coordinator_envelope(dag_ml_data, schema, plan, relations)
     out["relation_fingerprint"] = _core_relation_fingerprint(out["coordinator_relations"])
-    if final_sample_ints is not None:
-        if not supports_terminal_prediction_relation_authority():
-            raise RuntimeError("the installed dag-ml core does not support terminal prediction relation authority V2")
-        cv_sample_ints = [sample.sample_int for sample in chosen]
-        final_unique = list(dict.fromkeys(final_sample_ints))
-        if not final_unique:
-            raise ValueError("final_sample_ints must not be empty")
-        if not set(cv_sample_ints).issubset(final_unique):
-            raise ValueError("final_sample_ints must contain every CV sample identity")
-        final_chosen = [identity.identities[i] for i in _positions(identity, final_unique)]
-        final_envelope = _build_coordinator_envelope(
-            dag_ml_data,
-            _dataset_schema(
-                dataset,
-                sources if multi_source else [source_id],
-                list(dict.fromkeys(sample.sample_id for sample in final_chosen)),
-            ),
-            _data_plan(dataset, sources if multi_source else [source_id]),
-            sample_relations(
-                identity,
-                source_id=relation_source_id,
-                sample_ints=final_unique,
-                excluded_sample_ints=excluded_sample_ints,
-                metadata_by_sample=metadata_by_sample,
-                tags_by_sample=tags_by_sample,
-                augmentation_by_sample=augmentation_by_sample,
-                group_by_sample=group_by_sample,
-            ),
-        )
-        final_relations = final_envelope["coordinator_relations"]
-        out["schema_version"] = 2
-        out["final_coordinator_relations"] = final_relations
-        out["final_relation_fingerprint"] = _core_relation_fingerprint(final_relations)
     if multi_source:
         out["plan"]["source_layout"] = _source_layout(dataset, sources)
     # Host-only coordinate values are deliberately outside the fingerprinted
