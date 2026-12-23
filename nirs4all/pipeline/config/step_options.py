@@ -87,12 +87,12 @@ def warn_unused_step_keys(steps: Any) -> None:
 
 
 def _refuse_unknown_keyword(step: dict[str, Any]) -> None:
-    """Accept a component, a generator or a chart, and refuse any other step without a step keyword."""
+    """Accept a component, a generator, a chart or an AutoGluon step, and refuse any other step without a step keyword."""
     from nirs4all.pipeline.dagml.run_backend import _is_chart_step
 
     unknown = [key for key in step if key not in _DESCRIPTIVE]
     known = {"class", "function", "instance"} & step.keys() or any(str(key).startswith("_") for key in unknown)
-    if unknown and not known and not _is_chart_step(step):
+    if unknown and not known and step.get("framework") != "autogluon" and not _is_chart_step(step):
         raise NotImplementedError(f"Unknown step keyword(s) {unknown}. Step keywords: {sorted(_STEP_OPTIONS)}.")
 
 

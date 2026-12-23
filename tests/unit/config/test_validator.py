@@ -201,6 +201,7 @@ pipeline:
             {"_or_": [{"class": SCALER}, None]},
             {"branch": {"by_metadata": "site.name", "steps": {"a.b": [{"class": SCALER}]}}},
             {"merge": "concat"},
+            {"framework": "autogluon", "params": {"time_limit": 5}, "train_params": {}},
             {"name": "my.model", "model": {"class": PLS, "params": {"scale": False}}, "_grid_": {"max_iter": [100, 500], "n_components": [1, 3]}},
         ]
         assert validate_pipeline_config(config, check_class_paths=True) == (True, [], [])
