@@ -164,9 +164,20 @@ def _index_sample_blocks(
             values = np.zeros((len(block["y_proba"]), len(labels)))
             values[:, np.searchsorted(labels, block["class_labels"])] = block["y_proba"]
             index[key] = ({**block, "class_labels": labels, "y_proba": values}, target)
-    # Folds that repeat samples vote: their validation rows have no probabilities.
-    # A stored output is either voted or averaged, so its other rows show none either.
-    voted = {producer for (producer, partition, _), (block, _) in index.items() if partition == "validation" and "y_proba" not in block}
+    # The folds of a scikit-learn classifier that repeat samples vote, so DAG-ML gets no probabilities of
+    # their validation rows. The same fitted model also predicted all training rows: take them from there.
+    votes = [key for key, (block, _) in index.items() if key[1] == "validation" and key[2] not in ("avg", "w_avg") and "y_proba" not in block]
+    voted = set()
+    for key in votes:
+        pool, _ = index.get((key[0], "train_pool", key[2]), ({}, None))
+        if "y_proba" not in pool:
+            voted.add(key[0])
+            continue
+        block, target = index[key]
+        positions = {sample_id: row for row, sample_id in enumerate(pool["sample_ids"])}
+        rows = [positions[sample_id] for sample_id in block["sample_ids"]]
+        index[key] = ({**block, "class_labels": pool["class_labels"], "y_proba": pool["y_proba"][rows]}, target)
+    # Without them, a stored output shows no probabilities at all.
     for key, (block, target) in index.items():
         if key[0] in voted and "y_proba" in block:
             index[key] = ({field: value for field, value in block.items() if field not in ("y_proba", "class_labels")}, target)

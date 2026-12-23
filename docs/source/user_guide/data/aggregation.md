@@ -217,7 +217,8 @@ For **classification** tasks:
 - A scikit-learn classifier with folds, a declared `repetition` and
   `aggregate_method="vote"` averages the class probabilities of the scans
   instead, and takes the most probable class. If validation folds overlap
-  (`RepeatedKFold`), the scans vote.
+  (`RepeatedKFold`), the validation rows `avg` and `w_avg` hold the votes of
+  the folds and have no probabilities. For these two rows the scans vote.
 
 ## Complete Example
 

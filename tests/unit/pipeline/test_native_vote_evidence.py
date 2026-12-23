@@ -180,11 +180,14 @@ def _count_vote_calls(monkeypatch, classifier):
     return calls
 
 
-def _expected_vote_calls(n_folds, *, fit_rows, validation_rows):
+def _expected_vote_calls(n_folds, *, fit_rows, validation_rows, folds_vote=False):
     cv = [("fit", fit_rows)]
     refit = [("fit", 144)]
     for view_rows, events in (((validation_rows, fit_rows, 144, 36), cv), ((144, 36), refit)):
         events.extend((method, rows) for rows in view_rows for method in ("predict", "predict_proba"))
+    if folds_vote:
+        # The probabilities of the validation rows are read from the prediction of all 144 training rows.
+        assert cv.pop(2) == ("predict_proba", validation_rows)
     return cv * n_folds + refit
 
 
@@ -272,7 +275,8 @@ def test_overlapping_validation_keeps_native_oof_ids_and_scores_after_reload(tmp
             np.testing.assert_array_equal(row["y_true"], y[indices])
             np.testing.assert_array_equal(row["y_pred"], votes)
             assert np.any(np.asarray(votes) != np.argmax(expected, axis=1))
-            np.testing.assert_allclose(row["y_proba"], expected, atol=1e-14, rtol=1e-14)
+            # The row is a vote. The mean probability would contradict some of its classes.
+            assert np.size(row["y_proba"]) == 0
             assert balanced_accuracy_score(row["y_true"], votes) == pytest.approx(row["val_score"])
             for partition, pool, distributions in (("train", train_pool, train_probabilities), ("test", test_ids, test_probabilities)):
                 ensemble = rows[label, partition]
@@ -288,7 +292,7 @@ def test_overlapping_validation_keeps_native_oof_ids_and_scores_after_reload(tmp
                 np.testing.assert_allclose(ensemble["y_proba"], expected_mean, atol=1e-14, rtol=1e-14)
                 np.testing.assert_array_equal(ensemble["y_pred"], expected_mean.argmax(axis=1))
         assert set(sample_ids.values()).isdisjoint(rows["final", "test"]["metadata"]["physical_sample_id"])
-    assert calls == _expected_vote_calls(5, fit_rows=108, validation_rows=36)
+    assert calls == _expected_vote_calls(5, fit_rows=108, validation_rows=36, folds_vote=True)
 
 
 def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits(tmp_path, monkeypatch):

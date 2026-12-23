@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.metrics import balanced_accuracy_score
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, ShuffleSplit
 from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
@@ -93,3 +93,46 @@ def test_methods_classifier_votes(tmp_path: Path, method: str | None) -> None:
                 assert next(item for item in top if item["fold_id"] == row["fold_id"])["test_score"] == pytest.approx(expected)
                 if row["fold_id"] == "final":
                     assert expected == pytest.approx(0.833333, abs=1e-6)
+
+
+def test_repeated_folds_keep_the_probabilities_of_each_fold(tmp_path: Path) -> None:
+    """Folds that share samples vote on "avg" and "w_avg" of the validation. All other rows average the scans, as in 1.10.0."""
+    model, spectra, splitter = KNeighborsClassifier(3), X.astype(np.float32), ShuffleSplit(3, test_size=0.4, random_state=0)
+    expected, votes = {}, np.zeros((88, 3))
+    for fold, (train, held_out) in enumerate(splitter.split(np.arange(22))):
+        model.fit(*(values[np.isin(PLANT, train)] for values in (spectra, CLASS)))
+        for partition, rows in (("train", np.isin(PLANT, train)), ("val", np.isin(PLANT, held_out)), ("test", PLANT >= 22)):
+            expected[partition, str(fold)] = np.flatnonzero(rows), model.predict_proba(spectra[rows])
+        rows = np.flatnonzero(np.isin(PLANT, held_out))
+        votes[rows, model.predict(spectra[rows])] += 1
+    model.fit(spectra[TRAIN], CLASS[TRAIN])
+    expected["test", "final"] = np.arange(88, 120), model.predict_proba(spectra[TEST])
+    seen = np.flatnonzero(votes.sum(axis=1))
+
+    # The scores of nirs4all 1.10.0 by plant. The votes of the scans give 0.777778 for the final model.
+    published = {
+        ("val", "0"): 0.733333, ("val", "1"): 0.5, ("val", "2"): 0.611111,
+        ("test", "0"): 0.5, ("test", "1"): 0.722222, ("test", "2"): 0.611111, ("test", "final"): 1.0,
+    }
+    with nirs4all.run([splitter, {"model": KNeighborsClassifier(3)}], _dataset("vote"), verbose=0, save_charts=False, workspace_path=tmp_path) as result:
+        for predictions in (result.predictions, Predictions.from_workspace(tmp_path)):
+            stored = {(row["partition"], row["fold_id"]): row for row in predictions.filter_predictions(load_arrays=True)}
+            for key, (rows, probabilities) in expected.items():
+                order = np.argsort(stored[key]["sample_indices"])
+                np.testing.assert_array_equal(np.asarray(stored[key]["sample_indices"])[order], rows)
+                np.testing.assert_allclose(stored[key]["y_proba"][order], probabilities, atol=1e-12)
+            for (partition, fold), score in published.items():
+                rows, probabilities = expected[partition, fold]
+                plants = np.unique(PLANT[rows])
+                truth = [CLASS[PLANT == plant][0] for plant in plants]
+                by_hand = balanced_accuracy_score(truth, [probabilities[PLANT[rows] == plant].mean(axis=0).argmax() for plant in plants])
+                assert by_hand == pytest.approx(score, abs=1e-6)
+                assert stored[partition, f"{fold}_agg"][f"{partition}_score"] == pytest.approx(by_hand)
+            for fold in ("avg", "w_avg"):
+                row = stored["val", fold]
+                order = np.argsort(row["sample_indices"])
+                np.testing.assert_array_equal(np.asarray(row["sample_indices"])[order], seen)
+                np.testing.assert_array_equal(np.ravel(row["y_pred"])[order], votes[seen].argmax(axis=1))
+                assert np.size(row["y_proba"]) == 0
+                assert row["val_score"] == pytest.approx(balanced_accuracy_score(CLASS[seen], votes[seen].argmax(axis=1)))
+                assert stored["val", f"{fold}_agg"]["val_score"] == pytest.approx(0.333333, abs=1e-6)

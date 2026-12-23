@@ -744,21 +744,23 @@ def _classification_axes(
     """Bind the training vocabulary once per measured producer, port and variant."""
     data = vocabulary["label_names"]
     axes: dict[tuple[str, str | None, str], dict[str, Any]] = {}
+    outputs = []
     for row in rows:
-        if row["task_type"] != "classification":
-            continue
-        report = row["score_links"][row["partition"]]["report"]
-        node, port, variant = report["producer_node"], report["producer_port"], row["variant_id"]
-        key = (node, port, variant)
-        rule = "mean_probability" if row["y_proba"] else "hard_vote"
-        if key in axes:
-            if axes[key]["ensemble"] != rule:
-                raise ValueError("Incomplete probability evidence for a fixed class output")
-        else:
+        if row["task_type"] == "classification":
+            report = row["score_links"][row["partition"]]["report"]
+            outputs.append((row, report, (report["producer_node"], report["producer_port"], row["variant_id"])))
+    averaged = {key for row, _, key in outputs if row["y_proba"]}
+    for row, report, key in outputs:
+        # When folds repeat samples, "avg" and "w_avg" count votes. Only these rows can lack probabilities.
+        voted = report["partition"] == "validation" and report["fold_id"] in ("avg", "w_avg")
+        if key in averaged and not row["y_proba"] and not voted:
+            raise ValueError("Incomplete probability evidence for a fixed class output")
+        if key not in axes:
+            node, port, variant = key
             axes[key] = {
                 "schema_version": 1, "producer_node": node, "producer_port": port, "variant_id": variant,
                 "label_type": "str" if isinstance(data[0], str) else "int64", "label_names": [str(label) for label in data],
-                "class_labels": vocabulary["class_labels"], "ensemble": rule,
+                "class_labels": vocabulary["class_labels"], "ensemble": "mean_probability" if key in averaged else "hard_vote",
             }
         if row["target_width"] > 1:
             axes[key].update(schema_version=3, target_names=row["target_names"])
