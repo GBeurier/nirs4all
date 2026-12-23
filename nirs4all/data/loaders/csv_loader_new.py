@@ -164,6 +164,13 @@ def _detect_decimal_and_header(
 
     return best_decimal_sep, best_has_header
 
+def _header_flag(value: Any) -> Any:
+    """Read the YAML words of ``has_header``: the text ``"false"`` is not a true value."""
+    flags = {"none": None, "0": False, "1": True, "true": True, "yes": True, "on": True, "false": False, "no": False, "off": False}
+    if str(value).lower() not in flags:
+        raise ValueError(f"has_header must be true or false, got {value!r}")
+    return flags[str(value).lower()]
+
 def _determine_csv_parameters(
     csv_content: str,
     sample_lines: int = 20,
@@ -190,7 +197,7 @@ def _determine_csv_parameters(
     # Default parameters
     delimiter = user_params.get("delimiter", ";")
     decimal_sep = user_params.get("decimal_separator", ".")
-    has_header = user_params.get("has_header", True)
+    has_header = _header_flag(user_params.get("has_header", True))
 
     if not bypass_auto_detection:
         lines = []

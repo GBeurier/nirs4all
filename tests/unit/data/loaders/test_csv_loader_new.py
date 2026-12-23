@@ -87,6 +87,20 @@ class TestCSVLoaderLoad:
         assert result.report["delimiter"] == ";"
         assert result.report["has_header"] is True
 
+    @pytest.mark.parametrize(("flag", "header"), [("false", False), ("No", False), (0, False), (False, False), ("true", True), ("YES", True), (1, True)])
+    def test_the_text_of_a_header_flag_is_not_read_as_its_opposite(self, tmp_path, flag, header):
+        path = tmp_path / "x.csv"
+        path.write_text("1.5;2.5\n3.5;4.5\n5.5;6.5\n")
+
+        result = CSVLoader().load(path, has_header=flag, delimiter=";", decimal_separator=".")
+
+        assert result.report["has_header"] is header
+        assert result.data.to_numpy().tolist() == [[1.5, 2.5], [3.5, 4.5], [5.5, 6.5]][int(header):]
+
+    @pytest.mark.parametrize("flag", ["maybe", 2, ""])
+    def test_an_unclear_header_flag_is_refused(self, simple_csv_file, flag):
+        assert "has_header must be true or false" in CSVLoader().load(simple_csv_file, has_header=flag).error
+
 class TestLoadCsvFunction:
     """Tests for the load_csv convenience function."""
 
