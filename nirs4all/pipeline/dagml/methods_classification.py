@@ -45,6 +45,17 @@ def binary_indicator_targets(dataset: Any) -> bool:
     return True
 
 
+def binary_indicator_report(dataset: Any, steps: list[Any], *, dsl_id: str = "nirs4all-pipeline") -> dict[str, str] | None:
+    """Name the only model of a graph whose binary targets DAG-ML scores together."""
+    if not binary_indicator_targets(dataset):
+        return None
+    from .cli_runner import model_node_id
+
+    if any(callable(getattr(step.get("model") if isinstance(step, dict) else step, "predict_proba", None)) for step in steps):
+        PROBABILITIES_NOT_STORED.set(True)
+    return {"profile": POOLED_BINARY_PROFILE, "node_id": model_node_id(steps, dsl_id=dsl_id)}
+
+
 def classifier_head(model: Any) -> dict[str, Any]:
     """Read one genuine native PLS-logistic declaration without fitting it."""
     from n4m.roles import PLSLogistic, RolePipeline

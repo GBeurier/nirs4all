@@ -693,7 +693,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   regressors, mean fusions and classifiers without `predict_proba`.
 - A classifier with several targets, such as `MultiOutputClassifier`, returns
   classes without probabilities, and the run says so in a warning. SDK 1.10.0
-  refused the run.
+  refused the run. The score takes all targets together in every fit, also
+  with generators, `finetune_params` or no splitter.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.

@@ -295,8 +295,13 @@ def _run_native_generation(
     steps = _apply_plain_model_params(steps)
 
     identity = mint_identity(spectro)
+    from .methods_classification import binary_indicator_report
+
+    indicators = binary_indicator_report(spectro, steps)
     pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
     dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds), holdout_train=splitter is None)
+    if indicators:
+        dsl.setdefault("metadata", {})["classification_report"] = indicators
 
     def run_callback() -> dict[str, Any]:
         import dag_ml
@@ -454,6 +459,7 @@ def _run_native_operator_generation(
 
     from .cli_runner import data_bindings_for_nodes
     from .errors import _OperatorLoweringUnsupported
+    from .methods_classification import binary_indicator_targets
     from .result import _native_operator_config_by_label, _native_operator_variant_config_map
 
     # --- LOWERING PHASE (narrow fallback scope) ---------------------------------------------------------
@@ -464,6 +470,8 @@ def _run_native_operator_generation(
     try:
         from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
 
+        if binary_indicator_targets(spectro):
+            raise DagMlUnsupported("DAG-ML scores several binary targets together for one model per graph")
         steps, splitter = _split_pipeline(pipeline)
         _reject_multi_model(steps)
         # Reject UP FRONT the transform-side operators the X-chain cannot run — but skip the generator step
@@ -620,11 +628,9 @@ def _run_concrete_scores(
     steps = _apply_model_params(steps)
 
     identity = mint_identity(spectro)
-    from .methods_classification import POOLED_BINARY_PROFILE, PROBABILITIES_NOT_STORED, binary_indicator_targets
+    from .methods_classification import binary_indicator_report
 
-    indicators = binary_indicator_targets(spectro)
-    if indicators and any(callable(getattr(step.get("model") if isinstance(step, dict) else step, "predict_proba", None)) for step in steps):
-        PROBABILITIES_NOT_STORED.set(True)
+    indicators = binary_indicator_report(spectro, steps)
     pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, draws=candidate.draws if candidate is not None else None)
     def recipe(bound_envelope: dict[str, Any]) -> dict[str, Any]:
         compiled = assemble_cv_refit_dsl(
@@ -633,9 +639,7 @@ def _run_concrete_scores(
             force_fitted_x_chain=getattr(spectro, "_generated_view_store", None) is not None and len(steps) == 2,
         )
         if indicators:
-            compiled.setdefault("metadata", {})["classification_report"] = {
-                "profile": POOLED_BINARY_PROFILE, "node_id": model_node_id(steps),
-            }
+            compiled.setdefault("metadata", {})["classification_report"] = indicators
         compiled["root_seed"] = random_state if random_state is not None else 0
         return compiled
 

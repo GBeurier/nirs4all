@@ -10,6 +10,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
 from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.ensemble_utils import EnsembleUtils
 from tests import _legacy_oracle
@@ -316,3 +318,103 @@ def test_a_classifier_without_probabilities_gives_no_warning(tmp_path, recwarn):
     y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
     nirs4all.run([KFold(2), MultiOutputClassifier(LinearSVC())], (x, y), workspace_path=tmp_path, save_charts=False, verbose=0).close()
     assert not [item for item in recwarn if "No class probabilities" in str(item.message)]
+
+
+def _noisy_indicators():
+    """Two targets of different frequency: the pooled score is not the mean of the two scores."""
+    rng = np.random.default_rng(719)
+    x = rng.normal(size=(64, 6)).astype("float32")
+    y = np.column_stack([x[:, 0] + .8 * rng.normal(size=64) > .3, x[:, 1] + .8 * rng.normal(size=64) > -.6]).astype(int)
+    return x, y
+
+
+def _tuned(**settings):
+    values = {"n_trials": 2, "sampler": "grid", "model_params": {"estimator__C": [1e-6, 1.]}, **settings}
+    return {"model": MultiOutputClassifier(LogisticRegression()), "finetune_params": values}
+
+
+@pytest.mark.parametrize("with_test", [False, True], ids=["cv", "test"])
+@pytest.mark.parametrize(("shape", "candidates"), [
+    ("or", 2), ("forests", 2), ("submitted", 2), ("range", 2), ("tuned", 1), ("tuned_folds", 1), ("tuned_grid", 2), ("no_splitter", 1), ("no_splitter_tuned", 1),
+])
+def test_every_fit_of_a_run_pools_the_class_targets(tmp_path, shape, candidates, with_test):
+    """The fold, average and final scores are those of scikit-learn on all indicators together."""
+    from sklearn.ensemble import RandomForestClassifier
+
+    import nirs4all
+    from nirs4all.pipeline import PipelineConfigs
+    from nirs4all.pipeline.storage import WorkspaceStore
+
+    def forest(trees=3):
+        return RandomForestClassifier(n_estimators=trees, random_state=0)
+
+    logistic = MultiOutputClassifier(LogisticRegression())
+    scalers = {"_or_": [StandardScaler(), MinMaxScaler()]}
+    pipeline = {
+        "or": [scalers, KFold(3), logistic],
+        "forests": [scalers, KFold(3), forest()],
+        "submitted": PipelineConfigs([scalers, KFold(3), forest()]),
+        "range": [KFold(3), {"model": forest(), "n_estimators": {"_range_": [3, 7, 4]}}],
+        "tuned": [KFold(3), _tuned()],
+        "tuned_folds": [KFold(3), _tuned(approach="single")],
+        "tuned_grid": [KFold(3), {"model": forest(), "finetune_params": {"model_params": {"n_estimators": [3, 7]}}}],
+        "no_splitter": [logistic],
+        "no_splitter_tuned": [_tuned()],
+    }[shape]
+    x, y = _noisy_indicators()
+    train = 48 if with_test else len(x)
+    data = {"train_x": x[:train], "train_y": y[:train], "test_x": x[train:], "test_y": y[train:]} if with_test else (x, y)
+
+    def fit(recipe, rows):
+        return recipe().fit(x[rows], y[rows])
+
+    recipes = {
+        "or": [lambda: make_pipeline(StandardScaler(), MultiOutputClassifier(LogisticRegression())), lambda: make_pipeline(MinMaxScaler(), MultiOutputClassifier(LogisticRegression()))],
+        "forests": [lambda: make_pipeline(StandardScaler(), forest()), lambda: make_pipeline(MinMaxScaler(), forest())],
+        "range": [forest, lambda: forest(7)],
+    }
+    recipes.update(submitted=recipes["forests"], tuned_grid=recipes["range"])
+    folds = tuple(KFold(3).split(x[:train]))
+    choices = recipes.get(shape, [lambda: MultiOutputClassifier(LogisticRegression())])
+    scores = []
+    for recipe in choices:
+        oof = np.empty((train, 2))
+        for rows, held in folds:
+            oof[held] = fit(recipe, rows).predict(x[held])
+        scores.append(balanced_accuracy_score(y[:train].ravel(), oof.ravel()))
+    expected = fit(choices[int(np.argmax(scores))], np.arange(train))
+
+    with nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        result.export(tmp_path / "model.n4a")
+    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
+        rows = list(store.iter_prediction_records())
+    final = [row for row in rows if row["fold_id"] == "final"]
+    assert {row["partition"] for row in final} == ({"train", "test"} if with_test else {"train"})
+    if not shape.startswith("no_splitter"):
+        averages = [row["val_score"] for row in rows if row["partition"] == "val" and row["fold_id"] == "avg"]
+        assert len(averages) == candidates
+        if shape not in {"tuned", "tuned_folds"}:
+            assert sorted(averages) == pytest.approx(sorted(scores))
+    for row in rows:
+        truth, actual = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
+        np.testing.assert_array_equal(truth, y[row["sample_indices"]])
+        assert row["metric"] == "balanced_accuracy"
+        assert row[f'{row["partition"]}_score'] == pytest.approx(balanced_accuracy_score(truth.ravel(), actual.ravel()), abs=1e-12)
+    for row in final:
+        truth, actual = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
+        np.testing.assert_array_equal(actual, expected.predict(x[row["sample_indices"]]))
+        assert abs(row[f'{row["partition"]}_score'] - np.mean([balanced_accuracy_score(truth[:, k], actual[:, k]) for k in (0, 1)])) > 1e-3
+    np.testing.assert_array_equal(nirs4all.predict(tmp_path / "model.n4a", data=x[:8]).y_pred, expected.predict(x[:8]))
+
+
+@pytest.mark.parametrize("pipeline", [
+    [{"_or_": [StandardScaler(), MinMaxScaler()]}, KFold(3), MultiOutputClassifier(LogisticRegression())],
+    [KFold(3), {"model": ClassifierChain(LogisticRegression()), "random_state": {"_range_": [0, 2]}}],
+], ids=["preprocessing", "parameter"])
+def test_several_class_targets_refuse_two_final_models_before_a_fit(tmp_path, monkeypatch, pipeline):
+    import nirs4all
+    from nirs4all.pipeline.dagml.rt import UnsupportedShapeError
+
+    monkeypatch.setattr(LogisticRegression, "fit", lambda *args, **kwargs: pytest.fail("a refused run fitted a model"))
+    with pytest.raises(UnsupportedShapeError, match="keeps one final model. Remove top_k"):
+        nirs4all.run(pipeline, _noisy_indicators(), refit={"top_k": 2}, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)

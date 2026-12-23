@@ -1181,6 +1181,11 @@ def _dispatch_run(
             raise ValueError("Methods multimodal profile supports one full REFIT and explicit IO train/test partitions")
         return run_methods_multimodal(pipeline, spectro, name=name, random_state=random_state, refit=refit, native_workspace=native_workspace is not None)
 
+    from .methods_classification import binary_indicator_targets
+
+    if refit_top_k > 1 and binary_indicator_targets(spectro):
+        raise DagMlUnsupported("a run with several class targets keeps one final model. Remove top_k from refit, or run each target separately")
+
     configuration_source = pipeline
     pipeline, finetune_overrides = _lower_public_finetune_params(pipeline)
     refit_params_noop = _is_supported_native_refit_params_noop(pipeline)
@@ -1358,7 +1363,8 @@ def _dispatch_run(
         lowered, tags = _resolve_tags(filtered, spectro, cv_pool)
         configurations = _rebase_configurations(configurations, pipeline, lowered)
         submitted = _expand_operator_generators(configurations)
-        if channel_sweep:
+        # DAG-ML scores several binary targets together for one model per graph.
+        if channel_sweep or binary_indicator_targets(spectro):
             if refit_top_k > 1:
                 raise DagMlUnsupported("Feature augmentation campaigns support one retained variant")
             from nirs4all.pipeline.config.component_serialization import serialize_component

@@ -1560,6 +1560,7 @@ def _resolve_finetune_best_params(
     node_lookup: Callable[[str], dict[str, Any]],
     edges: list[dict[str, Any]] | None = None,
     target_nodes: Sequence[dict[str, Any]] = (),
+    binary_indicators: bool = False,
 ) -> dict[str, Any]:
     """Tune only the native task's train scope, with separate evidence per fold."""
     metadata = graph_node.get("metadata") or {}
@@ -1681,6 +1682,7 @@ def _resolve_finetune_best_params(
             for key, value in effective_training_controls(metadata, task["phase"]).items()
             if key != "use_pipeline_folds_for_aom"
         },
+        binary_indicators=binary_indicators,
     )
     model_store[cache_key] = best_params
     model_store[("host_hpo_evidence", node_id, variant_label, task["phase"], task.get("fold_id"))] = evidence
@@ -2169,6 +2171,7 @@ def run_model_node(
             node_lookup=node_lookup,
             edges=edges,
             target_nodes=() if residual_mode else target_nodes,
+            binary_indicators=indicators,
         )
         from .host_finetune import split_trial_fit_overrides
 
@@ -2364,7 +2367,7 @@ def run_model_node(
         y_train = np.asarray(target_block["values"], dtype=float)
         fitted_names = target_block.get("target_names", ["y"] if y_train.ndim == 1 else [f"y{i}" for i in range(y_train.shape[1])])
         if len(fitted_names) > 1 and not indicators and resolver._dataset.is_classification:
-            raise ValueError("Multi-target classification requires an explicit binary indicator report")
+            raise ValueError("Several class targets are not supported with this pipeline shape. Run each target separately, or use one model without separation branches or sample augmentation")
         if residual_mode:
             residual_targets = task.get("residual_targets")
             if not isinstance(residual_targets, dict):

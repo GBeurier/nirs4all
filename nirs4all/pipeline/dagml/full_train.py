@@ -156,6 +156,12 @@ def run_full_train(
             workdir=workdir, random_state=random_state,
         )
     dsl = pipeline_to_dsl(steps, "nirs4all-full-train")
+    if not base_fit_model_count:
+        from .methods_classification import binary_indicator_report
+
+        indicators = binary_indicator_report(spectro, steps, dsl_id="nirs4all-full-train")
+        if indicators:
+            dsl.setdefault("metadata", {})["classification_report"] = indicators
     if named_inputs is not None:
         dsl["root_seed"] = random_state if random_state is not None else 0
     resolver = MaterializationResolver(spectro, identity)

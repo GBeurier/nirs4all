@@ -313,6 +313,7 @@ def run_scoped_finetune(
     scoped_dataset: Any = None, source_index: int | None = None,
     stack_steps: list[dict[str, Any]] | None = None,
     source_concat_preprocessing: dict[str, Any] | None = None,
+    binary_indicators: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Tune raw rows from one outer-training scope; no external targets enter.
 
@@ -329,6 +330,7 @@ def run_scoped_finetune(
     from .cli_runner import data_bindings_for_fitted_x_chain, split_invocation_for
     from .envelope import build_envelope, source_ids
     from .identity import mint_identity
+    from .methods_classification import POOLED_BINARY_PROFILE
     from .node_runner import bind_target_inputs, run_node
     from .operator_parameters import decode_constructor_value, encode_constructor_value
     from .resolver import MaterializationResolver
@@ -370,6 +372,7 @@ def run_scoped_finetune(
     native_sources = source_ids(dataset)
     binding_source = native_sources[source_index] if source_index is not None else native_sources[0]
     dsl: dict[str, Any]
+    graph_metadata: dict[str, Any] | None = None
     if stack_steps is not None:
         from .cli_runner import data_bindings_for_nodes
         from .run_paths import _stacking_inner_cv
@@ -407,6 +410,10 @@ def run_scoped_finetune(
         graph = json.loads(dag_ml.compile_pipeline_dsl_graph_json(json.dumps(dsl)))
         target = next(node["id"] for node in graph["nodes"] if node["kind"] == "model")
         dsl["data_bindings"] = data_bindings_for_fitted_x_chain(graph, target, envelope, source_id=binding_source, force=bool(upstream))
+        if binary_indicators:
+            # Trials are ranked by the score of the outer model: all binary targets together.
+            graph_metadata = {"classification_report": {"profile": POOLED_BINARY_PROFILE, "node_id": target}}
+            dsl.setdefault("metadata", {}).update(graph_metadata)
     nodes = {node["id"]: node for node in graph["nodes"]}
     target_inputs = bind_target_inputs(nodes, graph)
     resolver = MaterializationResolver(dataset, identity)
@@ -565,7 +572,8 @@ def run_scoped_finetune(
         return None
 
     def op_callback(task: dict[str, Any]) -> dict[str, Any]:
-        return cast(dict[str, Any], run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task)))
+        return cast(dict[str, Any], run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task),
+                                             graph_metadata=graph_metadata))
 
     def candidate_callback_factory(_trial_index: int) -> Any:
         candidate_resolver = MaterializationResolver(dataset, identity)
@@ -573,7 +581,7 @@ def run_scoped_finetune(
 
         def candidate_callback(task: dict[str, Any]) -> dict[str, Any]:
             return cast(dict[str, Any], run_node(task, candidate_resolver, nodes.__getitem__, candidate_store,
-                                                 graph.get("edges", []), target_inputs(task)))
+                                                 graph.get("edges", []), target_inputs(task), graph_metadata=graph_metadata))
 
         return candidate_callback
 
