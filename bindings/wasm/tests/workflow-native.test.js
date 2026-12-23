@@ -78,7 +78,8 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
   assert.equal(workflow.outcome.oof_averages[0].predictions.unit_ids.length, 12);
   assert.equal(workflow.outcome.execution_bundle.selections && Object.keys(workflow.outcome.execution_bundle.selections).length, 1);
   assert.equal(workflow.outcome.execution_bundle.refit_artifacts.length, 1);
-  assert.deepEqual(fittedRows.sort((a, b) => a - b), [8, 8, 8, 8, 8, 8, 8, 8, 8, 12]);
+  // Two candidates in three folds, then the refit. The folds of the winner are not fitted again.
+  assert.deepEqual(fittedRows.sort((a, b) => a - b), [8, 8, 8, 8, 8, 8, 12]);
   assert.equal(workflow.summary().variantIds.length, 2);
   assert.ok(workflow.predictions().length > 0);
   const heldout = record(X.slice(0, 2), null, ['fresh1', 'fresh2']);
