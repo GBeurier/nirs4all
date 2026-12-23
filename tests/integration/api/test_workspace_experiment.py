@@ -90,7 +90,10 @@ def test_workspace_experiment_retains_dense_target_shape(tmp_path: Path) -> None
         assert result._dagml_score_set
         report = next(r for r in result._dagml_score_set["reports"] if r["partition"] == "validation" and r["fold_id"] == "fold0")
         val, = experiment.predictions(partition="val", fold_id="0")
-        assert val["scores"]["val"]["r2:y0"] == report["metrics"]["r2:y0"]
+        scores = val["scores"]["val"]
+        assert scores["rmse:y0"] == report["metrics"]["rmse:y0"] and scores["r2:y1"] == report["metrics"]["r2:y1"]
+        # The R2 of a constant truth is undefined, so neither side stores it.
+        assert "r2:y0" not in scores and "r2:y0" not in report["metrics"]
 
 
 @pytest.mark.parametrize("case", ["producer", "report", "variant", "mask", "ids", "indices", "prediction", "score", "missing"])
