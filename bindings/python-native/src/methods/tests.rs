@@ -66,24 +66,11 @@ fn methods_training_views_follow_scheduler_identities_not_host_positions() {
         .enumerate()
         .map(|(i, id)| (id, i))
         .collect();
-    let selected = PyMethodsPlsTrainingProvider::dataset_for_view(
-        &dataset,
-        &indices,
-        &[
-            SampleId::new("sample:c").unwrap(),
-            SampleId::new("sample:a").unwrap(),
-        ],
-        true,
-        "test",
-    )
-    .unwrap();
-    assert_eq!(
-        selected.sample_ids,
-        vec![
-            SampleId::new("sample:c").unwrap(),
-            SampleId::new("sample:a").unwrap(),
-        ]
-    );
+    let selected_ids = ["sample:c", "sample:a"].map(|id| SampleId::new(id).unwrap());
+    let selected = SelectedRows::resolve(&dataset, &indices, Some(&selected_ids), "test")
+        .unwrap()
+        .materialize();
+    assert_eq!(selected.sample_ids, selected_ids);
     assert_eq!(
         selected.y_validity_masks,
         Some(vec![vec![true], vec![false]])
@@ -91,14 +78,10 @@ fn methods_training_views_follow_scheduler_identities_not_host_positions() {
     assert_eq!(selected.x.values, vec![3.0, 1.0]);
     assert_eq!(selected.y.unwrap().values, vec![30.0, 10.0]);
 
-    let error = PyMethodsPlsTrainingProvider::dataset_for_view(
-        &dataset,
-        &indices,
-        &[SampleId::new("sample:absent").unwrap()],
-        true,
-        "test",
-    )
-    .unwrap_err();
+    let absent = [SampleId::new("sample:absent").unwrap()];
+    let error = SelectedRows::resolve(&dataset, &indices, Some(&absent), "test")
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("absent from its attested input"));
 }
 
