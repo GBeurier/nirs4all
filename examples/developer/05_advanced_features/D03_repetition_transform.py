@@ -29,13 +29,13 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 # NIRS4All imports
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D03 Repetition Transform Example')
@@ -122,7 +122,7 @@ The preprocessing then sees one scan at a time, not the joined scans.
 run("branch by source", [
     rep_to_sources,
     splitter,
-    {"branch": {"by_source": True, "steps": [SNV(), {"model": PLSRegression(n_components=5)}]}},
+    {"branch": {"by_source": True, "steps": [roles.SNV(), {"model": PLSRegression(n_components=5)}]}},
     {"merge": {"sources": "concat"}},
 ])
 

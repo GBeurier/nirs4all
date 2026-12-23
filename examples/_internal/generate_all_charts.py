@@ -35,7 +35,6 @@ from sklearn.model_selection import ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Configuration
 OUTPUT_DIR = Path(__file__).parent.parent / "workspace" / "examples_output" / "all_charts"
@@ -63,7 +62,7 @@ def exclusion_chart_inputs(dataset_path, fraction):
     spectra = dataset.x({}, layout="2d")
     # SNV uses each row's own statistics. Keep the existing observation,
     # target, partition, and wavelength metadata alongside the scaled data.
-    dataset.replace_features(["raw"], StandardNormalVariate().fit(train).transform(spectra), ["snv"], source=0)
+    dataset.replace_features(["raw"], roles.SNV().fit(train).transform(spectra), ["snv"], source=0)
     exclusion = {
         "exclude": roles.XOutlierFilter(method="isolation_forest", contamination=fraction, seed=42),
         "cascade_to_augmented": True,
@@ -90,7 +89,7 @@ def run_regression_charts():
         # ============================================
         # SECTION 2: Preprocessing
         # ============================================
-        StandardNormalVariate(),
+        roles.SNV(),
         FirstDerivative(),
 
         # ============================================
@@ -124,7 +123,7 @@ def run_regression_charts():
     predictions = run_charts(pipeline, dataset, "AllChartsRegression", "regression")
     # Capture the fixed, row-local prefix separately. The complete augmentation
     # run cannot publish charts at this intermediate stage.
-    prefix = [StandardNormalVariate(), FirstDerivative(), "chart_2d", "spectral_distribution", DummyRegressor()]
+    prefix = [roles.SNV(), FirstDerivative(), "chart_2d", "spectral_distribution", DummyRegressor()]
     run_charts(prefix, dataset, "RegressionBeforeAugmentation", "regression_before_augmentation")
     return predictions
 
@@ -143,7 +142,7 @@ def run_classification_charts():
         "spectral_distribution",
 
         # Preprocessing
-        StandardNormalVariate(),
+        roles.SNV(),
         roles.Detrend(),
         "chart_2d",
 
@@ -184,7 +183,7 @@ def run_chart_options_demo():
         {"y_chart": {"layout": "standard"}},
 
         # Preprocessing
-        StandardNormalVariate(),
+        roles.SNV(),
 
         # 2D chart with exclusion highlighting
         {"chart_2d": {

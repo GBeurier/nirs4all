@@ -32,6 +32,8 @@ import json
 from itertools import islice
 from typing import Any
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -39,9 +41,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import (
-    StandardNormalVariate as SNV,
-)
 from nirs4all.pipeline.config.generator import (
     batch_iter,
     count_combinations,
@@ -309,7 +308,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         PLSRegression(n_components=5),
     ],
     dataset="sample_data/regression",

@@ -37,7 +37,6 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D07 Value Mapping Example')
@@ -100,7 +99,7 @@ pipeline_basic = [
             "portable": ["NIR_100", "NIR_200"],
             "benchtop": ["NIR_500", "NIR_700"],
         },
-        "steps": [SNV()],
+        "steps": [roles.SNV()],
     }},
     {"merge": "concat"},
 
@@ -146,8 +145,8 @@ pipeline_per_group = [
             "benchtop": ["NIR_500", "NIR_700"],
         },
         "steps": {
-            "portable": [SNV(), FirstDerivative()],
-            "benchtop": [SNV()],
+            "portable": [roles.SNV(), FirstDerivative()],
+            "benchtop": [roles.SNV()],
         }
     }},
     {"merge": "concat"},
@@ -192,8 +191,8 @@ pipeline_quality = [
             "standard": ["B", "B+", "C"],
         },
         "steps": {
-            "high_quality": [SNV()],              # Minimal processing
-            "standard": [SNV(), FirstDerivative()], # More processing
+            "high_quality": [roles.SNV()],              # Minimal processing
+            "standard": [roles.SNV(), FirstDerivative()], # More processing
         }
     }},
     {"merge": "concat"},
@@ -236,7 +235,7 @@ pipeline_geographic = [
             "north_region": ["Farm_A", "Farm_B", "Farm_C"],
             "south_region": ["Farm_D", "Farm_E"],
         },
-        "steps": [SNV()],
+        "steps": [roles.SNV()],
     }},
     {"merge": "concat"},
 
@@ -283,9 +282,9 @@ pipeline_season = [
             "winter": [12, 1, 2],
         },
         "steps": {
-            "spring": [SNV()],
-            "summer": [SNV(), FirstDerivative()],
-            "fall": [SNV()],
+            "spring": [roles.SNV()],
+            "summer": [roles.SNV(), FirstDerivative()],
+            "fall": [roles.SNV()],
             "winter": [roles.MSC()],
         }
     }},
@@ -335,9 +334,9 @@ pipeline_complex = [
             "lab_equipment": ["L001", "L002", "L003"],
         },
         "steps": {
-            "old_portable": [SNV(), FirstDerivative(), roles.MSC()],  # Heavy processing
-            "new_portable": [SNV(), FirstDerivative()],          # Medium
-            "lab_equipment": [SNV()],                             # Minimal
+            "old_portable": [roles.SNV(), FirstDerivative(), roles.MSC()],  # Heavy processing
+            "new_portable": [roles.SNV(), FirstDerivative()],          # Medium
+            "lab_equipment": [roles.SNV()],                             # Minimal
         }
     }},
     {"merge": "concat"},

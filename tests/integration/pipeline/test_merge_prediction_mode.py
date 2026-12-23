@@ -23,7 +23,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.data.merge import BranchPredictionConfig, MergeConfig
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
 
@@ -193,7 +192,7 @@ class TestFeatureMergePredictionMode:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate()],
+                [roles.SNV()],
                 [roles.MSC()],
             ]},
             {"merge": "features"},
@@ -277,7 +276,7 @@ class TestPredictionMergePredictionMode:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]},
             {"merge": "predictions"},
@@ -327,8 +326,8 @@ class TestMixedMergePredictionMode:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-                [SavitzkyGolay()],  # Features only
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],  # Features only
             ]},
             {"merge": {
                 "features": [1],
@@ -379,7 +378,7 @@ class TestMergeMetadataInStore:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate()],
+                [roles.SNV()],
                 [roles.MSC()],
             ]},
             {"merge": "features"},
@@ -416,7 +415,7 @@ class TestMergeWithBranching:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate()],
+                [roles.SNV()],
                 [roles.MSC()],
             ]},
             {"merge": "features"},
@@ -447,9 +446,9 @@ class TestMergeWithBranching:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate()],
+                [roles.SNV()],
                 [roles.MSC()],
-                [SavitzkyGolay()],
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
             ]},
             {"merge": {"features": [0, 2]}},  # Skip branch 1
             {"model": Ridge(alpha=1.0)},
@@ -481,7 +480,7 @@ class TestMergeIncludeOriginal:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             MinMaxScaler(),  # Pre-branch processing (50 features)
             {"branch": [
-                [StandardNormalVariate()],  # 50 features
+                [roles.SNV()],  # 50 features
             ]},
             {"merge": {"features": "all", "include_original": True}},
             {"model": Ridge(alpha=1.0)},

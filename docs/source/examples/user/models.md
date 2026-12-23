@@ -56,7 +56,7 @@ from sklearn.linear_model import Ridge
 from sklearn.ensemble import RandomForestRegressor
 
 pipeline = [
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
     StandardScaler(),
 
@@ -84,7 +84,7 @@ More compact syntax for model variants:
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=3),
 
     # Generate variants for each model
@@ -104,7 +104,7 @@ Find the best preprocessing + model combination:
 ```python
 pipeline = [
     # Explore preprocessing options
-    {"feature_augmentation": [SNV, MSC, Detrend], "action": "extend"},
+    {"feature_augmentation": [roles.SNV, MSC, Detrend], "action": "extend"},
 
     # Add derivative
     {"feature_augmentation": [FirstDerivative], "action": "add"},
@@ -224,7 +224,7 @@ Log-uniform sampling ensures each order of magnitude gets equal exploration prob
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=3),
 
     # Sweep n_components from 5 to 25, step 5
@@ -240,7 +240,7 @@ For parameters like regularization strength:
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=3),
 
     # Log-spaced alpha values: 0.001, 0.01, 0.1, 1.0
@@ -253,7 +253,7 @@ pipeline = [
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=3),
 
     # Grid over model type AND hyperparameters
@@ -276,7 +276,7 @@ For smarter search (Bayesian optimization):
 
 result = nirs4all.run(
     pipeline=[
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3),
         {
             "model": Ridge(),
@@ -364,9 +364,9 @@ pipeline = [
 
     # Level 0: Different preprocessing + model combinations
     {"branch": {
-        "snv_pls": [SNV(), PLSRegression(n_components=10)],
+        "snv_pls": [roles.SNV(), PLSRegression(n_components=10)],
         "msc_pls": [roles.MSC(), PLSRegression(n_components=10)],
-        "snv_rf": [SNV(), RandomForestRegressor(n_estimators=50)],
+        "snv_rf": [roles.SNV(), RandomForestRegressor(n_estimators=50)],
     }},
 
     {"merge": "predictions"},
@@ -423,7 +423,7 @@ CCA(n_components=10)
 ```python
 
 result = nirs4all.run(pipeline=[
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5),
 
     # Compare different n_components
@@ -449,7 +449,7 @@ Use cross-validation to find the sweet spot:
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     RepeatedKFold(n_splits=5, n_repeats=3),
 
     # Sweep components
@@ -552,7 +552,7 @@ stratified protocols where leakage would be costly.
 # Quick multi-model comparison
 
 result = nirs4all.run(pipeline=[
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=3),
 
     {"model": PLSRegression(n_components=10), "name": "PLS"},

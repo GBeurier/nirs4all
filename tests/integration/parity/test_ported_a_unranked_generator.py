@@ -17,7 +17,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 
 from ._datasets import dataset_path
@@ -49,8 +48,8 @@ def _held_out(result: nirs4all.RunResult) -> dict[int, float]:
 
 def test_unranked_variants_equal_the_same_recipes_run_alone(tmp_path) -> None:
     path = float32_target_copy(dataset_path("regression"), tmp_path)
-    alone = [_run(step, path, tmp_path / f"alone-{index}") for index, step in enumerate([StandardNormalVariate(), StandardScaler()])]
-    generated = _run({"_or_": [StandardNormalVariate(), StandardScaler()]}, path, tmp_path / "generated")
+    alone = [_run(step, path, tmp_path / f"alone-{index}") for index, step in enumerate([roles.SNV(), StandardScaler()])]
+    generated = _run({"_or_": [roles.SNV(), StandardScaler()]}, path, tmp_path / "generated")
     assert generated.best == {}
     assert len(generated.runs) == 2
     expected = sorted(alone, key=lambda result: result.best_rmse)

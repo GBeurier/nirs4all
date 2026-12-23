@@ -253,9 +253,8 @@ class TestSNVPLSvsSklearn:
     def test_full_snv_pls_pipeline_matches_sklearn(self, methods_available: bool) -> None:
         if not methods_available:
             _skip_unavailable_binding()
+        from n4m import roles
         from sklearn.cross_decomposition import PLSRegression
-
-        from nirs4all.operators.transforms import StandardNormalVariate
 
         X, y = self._data(methods_available)
 
@@ -264,7 +263,7 @@ class TestSNVPLSvsSklearn:
         pred_m = MethodsPLS(n_components=3, cv=2, scale_x=True).fit(Xs_m, y).predict(Xs_m)
 
         # Pure-Python nirs4all SNV + sklearn PLS pipeline.
-        Xs_p = StandardNormalVariate().fit_transform(X)
+        Xs_p = roles.SNV().fit_transform(X)
         pred_p = PLSRegression(n_components=3, scale=True).fit(Xs_p, y).predict(Xs_p).ravel()
 
         rmse_m = float(np.sqrt(np.mean((pred_m - y) ** 2)))

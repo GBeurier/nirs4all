@@ -35,10 +35,9 @@ Requirements
 from __future__ import annotations
 
 import numpy as np
+from n4m import roles
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.preprocessing import StandardScaler
-
-from nirs4all.operators.transforms import SavitzkyGolay as _SG
 
 
 class TabPFNNIRSRegressor(RegressorMixin, BaseEstimator):
@@ -146,11 +145,7 @@ class TabPFNNIRSRegressor(RegressorMixin, BaseEstimator):
         y = np.asarray(y, dtype=np.float64).ravel()
         self.n_features_in_ = X.shape[1]
 
-        self.sg_ = _SG(
-            window_length=self.sg_window_length,
-            polyorder=self.sg_polyorder,
-            deriv=self.sg_deriv,
-        )
+        self.sg_ = roles.SavitzkyGolay(window_length=self.sg_window_length, polyorder=self.sg_polyorder, deriv=self.sg_deriv, mode="interp")
         X_sg = self.sg_.fit_transform(X)
 
         from n4m import roles

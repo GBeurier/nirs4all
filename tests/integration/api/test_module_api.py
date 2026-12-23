@@ -146,14 +146,14 @@ class TestRunFunction:
         R² — not a per-metric-reranked CV fold's. Uses ShuffleSplit so the highest-val-R² fold model
         differs from the rmse-selected refit (the case that exposed the old ``best_r2`` rerank bug).
         """
+        from n4m import roles
         from sklearn.cross_decomposition import PLSRegression
         from sklearn.model_selection import ShuffleSplit
 
         import nirs4all
-        from nirs4all.operators.transforms import StandardNormalVariate
 
         pipeline = [
-            StandardNormalVariate(),
+            roles.SNV(),
             {"y_processing": MinMaxScaler()},
             ShuffleSplit(n_splits=3, random_state=42),
             {"model": PLSRegression(n_components=10)},
@@ -180,14 +180,14 @@ class TestRunFunction:
         selected model, and ``best_accuracy`` must be THAT model's plain accuracy — not a different
         CV fold reranked by plain accuracy (the old ``best_accuracy`` bug). Asserted engine-agnostic.
         """
+        from n4m import roles
         from sklearn.ensemble import RandomForestClassifier
         from sklearn.model_selection import StratifiedKFold
 
         import nirs4all
-        from nirs4all.operators.transforms import StandardNormalVariate
 
         pipeline = [
-            StandardNormalVariate(),
+            roles.SNV(),
             StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
             {"model": RandomForestClassifier(n_estimators=30, max_depth=6, random_state=42, n_jobs=1)},
         ]

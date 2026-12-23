@@ -18,7 +18,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
 from nirs4all.pipeline.dagml.folds import _build_folds
 from nirs4all.pipeline.dagml.steps import _split_pipeline
@@ -39,14 +38,14 @@ def test_kennard_stone_respects_snv_position(tmp_path: Path, snv_first: bool) ->
     y = data.y(pool).ravel()
 
     # Direct Methods and sklearn calls, independent of the SDK's FoldSet builder.
-    normalized = StandardNormalVariate().transform(x)
+    normalized = roles.SNV().fit_transform(x)
     ((train, valid),) = roles.KennardStone(test_size=0.3).split(normalized if snv_first else x)
     reference = PLSRegression(n_components=10).fit(normalized[train], y[train])
     expected = reference.predict(normalized[valid]).ravel()
     rmse = np.sqrt(np.mean((expected - y[valid]) ** 2))
     assert rmse == pytest.approx(14.7353184493 if snv_first else 18.4273046605, abs=1e-6)
 
-    snv = StandardNormalVariate()
+    snv = roles.SNV()
     splitter = roles.KennardStone(test_size=0.3)
     prefix = [snv, splitter] if snv_first else [splitter, snv]
     result = nirs4all.run(
@@ -68,15 +67,15 @@ def test_kennard_stone_ordered_prefix_never_fits_the_pool(monkeypatch: pytest.Mo
     data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     ids = np.asarray(data.index_column("sample", {"partition": "train"}))[::-2]
     x = np.asarray(data.x_rows(ids.tolist(), layout="2d"), dtype=np.float64)
-    snv = StandardNormalVariate(ddof=1)
-    sg = SavitzkyGolay(window_length=9, polyorder=3, deriv=1, delta=0.5)
+    snv = roles.SNV(ddof=1)
+    sg = roles.SavitzkyGolay(window_length=9, polyorder=3, deriv=1, delta=0.5, mode="interp")
     role_snv = roles.SNV(ddof=1)
     role_sg = roles.SavitzkyGolay(window_length=9, polyorder=3, deriv=1, delta=0.5, mode="interp")
 
     def forbid_fit(*args: object, **kwargs: object) -> None:
         pytest.fail("A distance transform fitted the unsplit cohort")
 
-    for cls in (roles.SNV, roles.SavitzkyGolay, StandardNormalVariate, SavitzkyGolay):
+    for cls in (roles.SNV, roles.SavitzkyGolay, roles.SNV, roles.SavitzkyGolay):
         monkeypatch.setattr(cls, "fit", forbid_fit)
     validations = []
     for prefix, features in (
@@ -129,13 +128,13 @@ def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> No
         ("regression", SelectKBest(k=3)),
         ("regression", StandardNormalVariate(axis=0)),
         ("regression", roles.SNV(zero_spread="nan")),
-        ("multi_distinct", SavitzkyGolay()),
+        ("multi_distinct", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")),
     ],
 )
 def test_kennard_stone_never_silently_discards_a_prefix(source: str, step: object) -> None:
     data = DatasetConfigs(dataset_path(source)).get_dataset_at(0)
     ids = list(data.index_column("sample", {"partition": "train"}))
-    _, split = _split_pipeline([step, StandardNormalVariate(), roles.KennardStone(test_size=0.3)])
+    _, split = _split_pipeline([step, roles.SNV(), roles.KennardStone(test_size=0.3)])
     with pytest.raises(DagMlUnsupported, match="Split distances|before the split"):
         _build_folds(split, data, ids, set())
 
@@ -172,7 +171,7 @@ def test_methods_splitters_receive_the_representation_at_the_splitter(splitter: 
     if inputs["groups"] == "required":
         kwargs["groups"] = groups
         step = {"split": splitter, "group_by": "subject"}
-    snv = StandardNormalVariate()
+    snv = roles.SNV()
     results = []
     for pipeline, features in (([step, snv], x), ([snv, step], snv.transform(x))):
         _, split = _split_pipeline(pipeline)
@@ -195,7 +194,7 @@ def test_custom_splitter_receives_only_its_declared_prefix() -> None:
             np.testing.assert_array_equal(X, expected)
             yield np.arange(len(X) - 2), np.arange(len(X) - 2, len(X))
 
-    _, split = _split_pipeline([MinMaxScaler(copy=False), Probe(), StandardNormalVariate()])
+    _, split = _split_pipeline([MinMaxScaler(copy=False), Probe(), roles.SNV()])
     assert _build_folds(split, data, ids, set()) == [(ids[:-2], ids[-2:])]
     np.testing.assert_array_equal(data.x_rows(ids, layout="2d"), x)
 
@@ -208,7 +207,7 @@ def test_repeated_splitter_object_observes_each_checkpoint_geometry() -> None:
     ids = np.asarray(data.index_column("sample", {"partition": "train"}))
     x = data.x_rows(ids.tolist(), layout="2d")
     ks = roles.KennardStone(test_size=0.3)
-    snv = StandardNormalVariate()
+    snv = roles.SNV()
     children = sequential_model_pipelines([ks, Ridge(), {"preprocessing": snv}, "chart_2d", ks, Ridge(), Ridge(alpha=2)])
     assert children is not None
     first, second, third = share_model_folds(children, data)
@@ -246,7 +245,7 @@ def test_split_design_excludes_augmentation_children_without_moving_preprocessin
     y = (x[:, 1] + x[:, 2]).astype(np.float32)
     x[40:] *= 100
     ks = roles.KennardStone(test_size=0.25)
-    snv = StandardNormalVariate()
+    snv = roles.SNV()
     scaler = StandardScaler()
     augment = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}}
     prefix, coordinates = {

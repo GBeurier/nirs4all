@@ -304,7 +304,7 @@ from nirs4all.data import DatasetConfigs
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 
 # Pipeline definition
 
@@ -324,7 +324,7 @@ dataset = DatasetConfigs({
 result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
         {"y_processing": MinMaxScaler()},
         ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
         {"model": PLSRegression(n_components=10)}
@@ -344,7 +344,7 @@ pipeline:
   # Preprocessing
   - class: sklearn.preprocessing.MinMaxScaler
 
-  - class: nirs4all.operators.transforms.StandardNormalVariate
+  - class: n4m:preprocessing.scatter.snv
 
   # Target scaling
   - y_processing:

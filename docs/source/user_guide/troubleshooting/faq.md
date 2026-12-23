@@ -143,7 +143,7 @@ Add a model to your pipeline:
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, random_state=42),
     PLSRegression(n_components=10),  # Model step
 ]
@@ -158,8 +158,8 @@ pipeline = [
 | Data Issue | Recommended Preprocessing |
 |------------|---------------------------|
 | Baseline drift | `roles.Detrend`, `roles.AsLS` |
-| Scatter effects | `SNV`, `MSC` |
-| Noise | `SavitzkyGolay`, `Gaussian` |
+| Scatter effects | `roles.SNV`, `MSC` |
+| Noise | `roles.SavitzkyGolay`, `Gaussian` |
 | Scale differences | `StandardScaler`, `MinMaxScaler` |
 | Derivatives | `FirstDerivative`, `SecondDerivative` |
 
@@ -171,8 +171,8 @@ Yes, chain them in your pipeline:
 
 ```python
 pipeline = [
-    SNV(),
-    SavitzkyGolay(window_length=11, polyorder=2),
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
     FirstDerivative(),
     ShuffleSplit(n_splits=5, random_state=42),
     PLSRegression(n_components=10),
@@ -185,7 +185,7 @@ Use `feature_augmentation`:
 
 ```python
 pipeline = [
-    {"feature_augmentation": [SNV, Detrend, MSC], "action": "extend"},
+    {"feature_augmentation": [roles.SNV, Detrend, MSC], "action": "extend"},
     ShuffleSplit(n_splits=5, random_state=42),
     PLSRegression(n_components=10),
 ]
@@ -394,7 +394,7 @@ Reduce memory usage:
 ShuffleSplit(n_splits=3, test_size=0.2)  # Instead of 10 folds
 
 # Process fewer variants
-{"feature_augmentation": [SNV, Detrend]}  # Instead of 10 preprocessings
+{"feature_augmentation": [roles.SNV, Detrend]}  # Instead of 10 preprocessings
 ```
 
 ---

@@ -29,7 +29,7 @@ from n4m.roles import FirstDerivative
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
-        "snv": [SNV()],
+        "snv": [roles.SNV()],
         "msc": [roles.MSC()],
         "derivative": [FirstDerivative()],
     }},
@@ -49,7 +49,7 @@ parameters:
 pipeline = [
     MinMaxScaler(),
     KFold(n_splits=5),
-    {"branch": [[SNV()], [FirstDerivative()]]},
+    {"branch": [[roles.SNV()], [FirstDerivative()]]},
     {"merge": "features"},
     StandardScaler(),
     {"model": Ridge(), "alpha": {"_or_": [0.1, 1.0, 10.0]}},
@@ -72,7 +72,7 @@ Give the positions of the branches, starting at 0:
 ```python
 pipeline = [
     KFold(n_splits=5),
-    {"branch": [[SNV()], [FirstDerivative()]]},
+    {"branch": [[roles.SNV()], [FirstDerivative()]]},
     {"merge": {"features": "all", "include_original": True}},
     PLSRegression(n_components=10),
 ]
@@ -90,7 +90,7 @@ from n4m.roles import FirstDerivative
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
-        "pls": [SNV(), PLSRegression(n_components=5)],
+        "pls": [roles.SNV(), PLSRegression(n_components=5)],
         "ridge": [roles.MSC(), Ridge(alpha=1.0)],
         "rf": [FirstDerivative(), RandomForestRegressor(n_estimators=50)],
     }},
@@ -157,7 +157,7 @@ pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"branch": [
         [
-            SNV(),
+            roles.SNV(),
             {"model": PLSRegression(3), "name": "PLS_3"},
             {"model": PLSRegression(5), "name": "PLS_5"},
             {"model": PLSRegression(10), "name": "PLS_10"},
@@ -188,7 +188,7 @@ from n4m.roles import FirstDerivative
 pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"branch": [
-        [SNV()],                                # Branch 0: features
+        [roles.SNV()],                                # Branch 0: features
         [roles.MSC()],                          # Branch 1: features
         [FirstDerivative(), PLSRegression(5)],  # Branch 2: a model
     ]},
@@ -209,7 +209,7 @@ A `by_metadata` branch fits the same steps once per value of a metadata column.
 ```python
 pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=0),
-    {"branch": {"by_metadata": "site", "steps": [SNV(), PLSRegression(5)]}},
+    {"branch": {"by_metadata": "site", "steps": [roles.SNV(), PLSRegression(5)]}},
     {"merge": "concat"},
 ]
 ```

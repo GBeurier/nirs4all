@@ -7,11 +7,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 from nirs4all.api.native_archive_training import NativeArchiveTrainingError, NativeMethodsArchiveRunResult, _extract_portable_methods_hpo
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.dagml.native_pls_phase_controls import normalize_native_pls_phase_controls
 from nirs4all.pipeline.dagml.raw_training_lowerer import _portable_methods_pls_params
 
@@ -134,15 +134,15 @@ def test_normalization_preserves_separate_phase_ownership_and_caller_objects() -
 
 def test_exact_existing_snv_savgol_order_remains_closed() -> None:
     terminal = {"model": PLSRegression(n_components=1, scale=False)}
-    valid = [KFold(3), StandardNormalVariate(), SavitzkyGolay(window_length=5, polyorder=2), terminal]
+    valid = [KFold(3), roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"), terminal]
     normalized = normalize_native_pls_phase_controls(valid, seed=3)
     assert normalized.base_params["pipeline"] == {
         "schema_version": 1, "pipeline_type": "n4m.snv_savgol_smooth.v1",
         "savgol_window": 5, "savgol_poly_degree": 2,
     }
     for transforms in (
-        [SavitzkyGolay(window_length=5, polyorder=2), StandardNormalVariate()],
-        [StandardNormalVariate(), SavitzkyGolay(window_length=5, polyorder=2, deriv=1)],
+        [roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"), roles.SNV()],
+        [roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, deriv=1, mode="interp")],
     ):
         with pytest.raises(ValueError):
             normalize_native_pls_phase_controls([KFold(3), *transforms, terminal], seed=3)

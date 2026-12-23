@@ -19,13 +19,13 @@ import pytest
 # Skip all tests if running in minimal environment
 pytest.importorskip("sklearn")
 
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.metrics import r2_score
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.sklearn import NIRSPipeline, NIRSPipelineClassifier
 
 
@@ -81,12 +81,12 @@ class TestNIRSPipelineIntegration:
     def test_preprocessing_slice_ends_in_stateless_transform(self, sample_data):
         x, y = sample_data
         result = nirs4all.run(
-            [MinMaxScaler(), StandardNormalVariate(), ShuffleSplit(2, random_state=42), {"model": PLSRegression(n_components=3)}],
+            [MinMaxScaler(), roles.SNV(), ShuffleSplit(2, random_state=42), {"model": PLSRegression(n_components=3)}],
             (x, y), engine="dag-ml", verbose=0, save_charts=False,
         )
         wrapped = NIRSPipeline.from_result(result)
         scaler = result._dagml_refit_artifacts[0]["estimator"].steps[0][1]
-        expected = StandardNormalVariate().transform(scaler.transform(x))
+        expected = roles.SNV().fit_transform(scaler.transform(x))
         np.testing.assert_allclose(wrapped.transform(x), expected, atol=1e-12, rtol=1e-12)
         result.close()
 

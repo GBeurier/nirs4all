@@ -17,7 +17,7 @@ def test_generator_syntax_recipe_expands_one_model_per_preprocessing_choice() ->
     steps = json.loads(path.read_text(encoding="utf-8"))["pipeline"]
     assert count_combinations(steps) == 34
     assert [choice["class"] for choice in steps[2]["_or_"]] == [
-        "nirs4all.operators.transforms.StandardNormalVariate",
+        "n4m:preprocessing.scatter.snv",
         "n4m:preprocessing.scatter.msc",
         "n4m:preprocessing.baselines.detrend",
     ]

@@ -187,8 +187,9 @@ def test_xl03_true_native_refit_capture_exports_exact_raw_and_replays_installed_
 @pytest.mark.parametrize("mode", ("phase_controls", "hpo"))
 @pytest.mark.parametrize("root_seed", (0, 41))
 def test_xl03_public_role_pipeline_parent_run_fresh_full_refit_and_cold_archive_oracle(mode: str, root_seed: int, runtime: tuple[str, Path, str], tmp_path: Path) -> None:
+    from n4m import roles
+
     import nirs4all
-    from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
     library, _capture, _child = runtime
     rng = np.random.default_rng(3203)
@@ -204,7 +205,7 @@ def test_xl03_public_role_pipeline_parent_run_fresh_full_refit_and_cold_archive_
             "approach": "grouped", "seed": 6, "metric": "rmse", "direction": "minimize",
             "model_params": {"n_components": ["int", 1, 3, 1]},
         }
-    pipeline = [KFold(3), StandardNormalVariate(), SavitzkyGolay(window_length=5, polyorder=2), terminal]
+    pipeline = [KFold(3), roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"), terminal]
     with nirs4all.run(pipeline, {"X": X, "y": y, "sample_ids": [f"parent.{i}" for i in range(30)]}, engine="native", native_profile="n4m.pls_role_pipeline.v1", methods_library_path=library, random_state=root_seed, save_charts=False, verbose=0) as parent:
         parent_package = _document(parent._native_package_contract)
         assert parent_package["effective_plan"]["campaign"]["root_seed"] == root_seed

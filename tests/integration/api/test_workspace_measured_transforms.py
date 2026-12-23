@@ -6,12 +6,12 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.dagml import host_dependencies
 
 
@@ -20,7 +20,7 @@ def test_native_replay_measures_the_transform_adapters_used_in_concat(tmp_path, 
     x = np.random.default_rng(431).normal(size=(30, 7)).astype(np.float32)
     y = (2 * x[:, 1] + x[:, 2]).astype(np.float32)
     project = tmp_path / "source"
-    transforms = {"concat_transform": [StandardNormalVariate(), StandardScaler()]}
+    transforms = {"concat_transform": [roles.SNV(), StandardScaler()]}
     with nirs4all.run(
         [KFold(3), transforms, Ridge()], (x, y, {"train": 24}), engine="dag-ml",
         workspace_path=project, save_artifacts=True, save_charts=False, verbose=0,
@@ -35,9 +35,9 @@ def test_native_replay_measures_the_transform_adapters_used_in_concat(tmp_path, 
 
     def replace_adapter(names):
         files = original(names)
-        assert set(files) == {"nirs4all.operators.transforms.concat", StandardNormalVariate.__module__}
-        changed.write_bytes(Path(files[StandardNormalVariate.__module__]).read_bytes() + b"\n# altered controller\n")
-        files[StandardNormalVariate.__module__] = str(changed)
+        assert set(files) == {"nirs4all.operators.transforms.concat", roles.SNV.__module__}
+        changed.write_bytes(Path(files[roles.SNV.__module__]).read_bytes() + b"\n# altered controller\n")
+        files[roles.SNV.__module__] = str(changed)
         return files
 
     # Another build of the SDK opens the model and says so. Without the measured adapter there would be no warning.

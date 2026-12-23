@@ -29,6 +29,7 @@ from pathlib import Path
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import RepeatedKFold
 from sklearn.preprocessing import MinMaxScaler
@@ -36,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Export Bundle Example')
@@ -76,7 +76,7 @@ print("-" * 60)
 pipeline = [
     MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
-    {"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay()]},
+    {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]},
 
     RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
 
@@ -183,7 +183,7 @@ Export multiple models to create a "model zoo" for comparison.
 # One run per candidate retains a fitted artifact for each model.
 pipeline_steps = [
     MinMaxScaler(),
-    StandardNormalVariate(),
+    roles.SNV(),
     RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
 ]
 candidates = [

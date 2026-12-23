@@ -3,7 +3,6 @@
 from n4m import roles
 
 from nirs4all.controllers.data.branch import BranchController
-from nirs4all.operators.transforms import SNV
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
@@ -17,7 +16,7 @@ def test_by_tag_bool_step_keys_survive_pipeline_config_preprocessing() -> None:
                     "by_tag": "y_z_outlier",
                     "steps": {
                         True: [roles.MSC()],
-                        False: [SNV()],
+                        False: [roles.SNV()],
                     },
                 }
             }
@@ -36,7 +35,7 @@ def test_by_tag_json_bool_strings_resolve_to_branch_steps() -> None:
     """Replay/config JSON stores bool keys as strings; branch names still resolve."""
     branch_steps = {
         "true": [roles.MSC()],
-        "false": [SNV()],
+        "false": [roles.SNV()],
     }
 
     assert BranchController._resolve_branch_steps(branch_steps, "True") == branch_steps["true"]

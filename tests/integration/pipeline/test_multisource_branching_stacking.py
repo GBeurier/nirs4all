@@ -10,6 +10,7 @@ Based on investigation of Roadmap.md concern:
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -18,7 +19,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
@@ -44,8 +44,8 @@ class TestMultisourceBranching:
             {"y_processing": MinMaxScaler()},
             ShuffleSplit(n_splits=2, random_state=42),
             {"branch": [
-                [StandardNormalVariate()],
-                [SavitzkyGolay()],
+                [roles.SNV()],
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
             ]},
             PLSRegression(n_components=5),
         ]
@@ -77,8 +77,8 @@ class TestMultisourceBranching:
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, random_state=42),
             {"branch": {
-                "snv": [StandardNormalVariate()],
-                "savgol": [SavitzkyGolay()],
+                "snv": [roles.SNV()],
+                "savgol": [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
                 "deriv": [FirstDerivative()],
             }},
             PLSRegression(n_components=5),
@@ -106,8 +106,8 @@ class TestMultisourceBranching:
             {"y_processing": MinMaxScaler()},
             ShuffleSplit(n_splits=2, random_state=42),
             {"branch": [
-                [StandardNormalVariate()],
-                [SavitzkyGolay()],
+                [roles.SNV()],
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
             ]},
             {"model": PLSRegression(n_components=5), "name": "PLS_5"},
         ]
@@ -276,8 +276,8 @@ class TestMultisourceBranchingStacking:
             {"y_processing": MinMaxScaler()},
             ShuffleSplit(n_splits=2, random_state=42),
             {"branch": {
-                "snv": [StandardNormalVariate()],
-                "savgol": [SavitzkyGolay()],
+                "snv": [roles.SNV()],
+                "savgol": [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
             }},
             {"model": stacking, "name": "Stacking"},
         ]
@@ -310,8 +310,8 @@ class TestMultisourceBranchingStacking:
             {"y_processing": MinMaxScaler()},
             ShuffleSplit(n_splits=2, random_state=42),
             {"branch": {
-                "snv_pls": [StandardNormalVariate(), PLSRegression(n_components=5)],
-                "savgol_pls": [SavitzkyGolay(), PLSRegression(n_components=5)],
+                "snv_pls": [roles.SNV(), PLSRegression(n_components=5)],
+                "savgol_pls": [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(n_components=5)],
                 "deriv_rf": [FirstDerivative(), RandomForestRegressor(n_estimators=10, random_state=42)],
             }},
         ]
@@ -385,8 +385,8 @@ class TestMultisourceMetaModel:
             {"y_processing": MinMaxScaler()},
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": {
-                "snv": [StandardNormalVariate()],
-                "savgol": [SavitzkyGolay()],
+                "snv": [roles.SNV()],
+                "savgol": [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
             }},
             PLSRegression(n_components=5),
             {"model": MetaModel(model=Ridge(alpha=1.0)), "name": "MetaStacking"},

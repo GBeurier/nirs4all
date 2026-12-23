@@ -41,7 +41,7 @@ def test_inline_canonical_steps_execute_and_return_strict_json():
                  "sample_ids": [f"S{i}" for i in range(12)]},
         "steps": [{"id": "snv", "type": "preprocessing", "name": "StandardNormalVariate",
                    "params": {}, "enabled": True,
-                   "operator": {"class": "nirs4all.operators.transforms.StandardNormalVariate", "params": {}}}],
+                   "operator": {"class": "n4m:preprocessing.scatter.snv", "params": {}}}],
         "sampling": {"method": "all", "n_samples": 100, "seed": 42},
         "options": {"compute_repetitions": False},
     }))
@@ -140,7 +140,7 @@ def test_library_imposes_no_request_response_or_step_count_ceiling():
     # Byte budgets belong to the host transport; the library defines none.
     assert not [name for name in vars(adapter) if name.startswith("MAX_PLAYGROUND")]
     step = {"id": "snv", "type": "preprocessing", "name": "StandardNormalVariate",
-            "operator": {"class": "nirs4all.operators.transforms.StandardNormalVariate", "params": {}}}
+            "operator": {"class": "n4m:preprocessing.scatter.snv", "params": {}}}
     steps = [dict(step, id=f"snv-{index}") for index in range(60)]
     assert len(studio_playground_job_v1(request("validate", {"steps": steps}))["result"]["steps"]) == 60
     # A request above the former 8 MiB request ceiling is processed.
@@ -185,7 +185,7 @@ def dataset_execution(dataset, *, target_index=0, steps=(), options=None):
 
 
 SNV_STEP = {"id": "snv", "type": "preprocessing", "name": "StandardNormalVariate", "params": {}, "enabled": True,
-            "operator": {"class": "nirs4all.operators.transforms.StandardNormalVariate", "params": {}}}
+            "operator": {"class": "n4m:preprocessing.scatter.snv", "params": {}}}
 
 
 def test_warm_host_reuses_the_loaded_dataset_for_an_identical_request(csv_dataset):

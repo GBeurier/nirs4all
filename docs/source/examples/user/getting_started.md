@@ -156,11 +156,11 @@ NIRS4ALL provides specialized transforms for spectral data:
 
 | Transform | Purpose | When to Use |
 |-----------|---------|-------------|
-| `StandardNormalVariate` (SNV) | Scatter correction | Path length variations |
+| `roles.SNV` (SNV) | Scatter correction | Path length variations |
 | `roles.MSC` | Scatter correction | Reference-based correction |
 | `Detrend` | Baseline correction | Polynomial drift removal |
 | `FirstDerivative` | Enhance peaks, remove baseline | Constant baseline issues |
-| `SavitzkyGolay` | Smoothing + derivatives | Noisy data |
+| `roles.SavitzkyGolay` | Smoothing + derivatives | Noisy data |
 | `Gaussian` | Smoothing | Noise reduction |
 | `Haar` | Wavelet transform | Multi-resolution analysis |
 
@@ -170,7 +170,7 @@ Instead of manually defining multiple pipelines, use **feature augmentation** to
 
 ```python
 from n4m.roles import Detrend, FirstDerivative, Gaussian, Haar
-from nirs4all.operators.transforms import SavitzkyGolay
+from n4m import roles
 
 pipeline = [
     MinMaxScaler(),
@@ -179,7 +179,7 @@ pipeline = [
     # Generate 3 preprocessing combinations from 5 options
     {
         "feature_augmentation": {
-            "_or_": [Detrend, FirstDerivative, Gaussian, SavitzkyGolay, Haar],
+            "_or_": [Detrend, FirstDerivative, Gaussian, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Haar],
             "pick": 2,      # Pick 2 at a time
             "count": 3      # Generate 3 combinations
         }
@@ -228,13 +228,13 @@ analyzer.plot_candlestick(variable="model_name")
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import StandardScaler
 from n4m.roles import MSC, FirstDerivative, Haar
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 
 pipeline = [
     # Feature augmentation with preprocessing options
     {"feature_augmentation": [
         FirstDerivative,
-        StandardNormalVariate,
+        roles.SNV,
         Haar,
         MSC
     ]},

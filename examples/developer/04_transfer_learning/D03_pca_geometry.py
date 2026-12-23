@@ -35,8 +35,6 @@ from n4m.roles import FirstDerivative
 from sklearn.decomposition import PCA
 
 # NIRS4All imports
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D03 PCA Geometry Example')
@@ -116,11 +114,11 @@ print(f"Sample data: {X.shape}")
 # Compare preprocessing effects on PCA
 preprocessings = {
     'raw': None,
-    'snv': SNV(),
+    'snv': roles.SNV(),
     'msc': roles.MSC(),
     'detrend': roles.Detrend(),
     '1st_deriv': FirstDerivative(),
-    'savgol': SavitzkyGolay(window_length=11, polyorder=2),
+    'savgol': roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
 }
 
 pca_results = {}

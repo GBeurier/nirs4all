@@ -12,12 +12,12 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.tree import DecisionTreeClassifier
 
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 
 pytestmark = pytest.mark.sklearn
 
@@ -53,7 +53,7 @@ def test_balanced_children_come_from_the_training_rows_of_their_scope(name: str,
     options, label, wanted = CASES[name]
     rng = np.random.default_rng(1)
     x = (rng.normal(size=(TOTAL, 12)) + 4).astype(np.float32)
-    children = np.asarray(StandardNormalVariate().fit_transform(x))
+    children = np.asarray(roles.SNV().fit_transform(x))
     regression = label is not _classes
     if regression:
         values = np.exp(rng.normal(size=TOTAL))
@@ -70,7 +70,7 @@ def test_balanced_children_come_from_the_training_rows_of_their_scope(name: str,
         return fit(self, features, target, *args, **kwargs)
 
     monkeypatch.setattr(type(model), "fit", capture)
-    augment = {"sample_augmentation": {"transformers": [StandardNormalVariate()], "balance": "y", "selection": "random", "random_state": 42, **options}}
+    augment = {"sample_augmentation": {"transformers": [roles.SNV()], "balance": "y", "selection": "random", "random_state": 42, **options}}
     folds = KFold(2)
     with nirs4all.run([folds, augment, model] if fold_local else [augment, folds, model], (x, y, {"train": TRAIN}), engine="dag-ml",
                       workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0) as result:

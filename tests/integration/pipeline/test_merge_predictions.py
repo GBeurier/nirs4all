@@ -23,7 +23,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
 
@@ -55,7 +54,7 @@ class TestBasicPredictionMerge:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]},
             {"merge": "predictions"},
@@ -82,9 +81,9 @@ class TestBasicPredictionMerge:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=3)}],
-                [SavitzkyGolay(), {"model": Ridge(alpha=1.0)}],
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), {"model": Ridge(alpha=1.0)}],
             ]},
             {"merge": "predictions"},
             {"model": Lasso(alpha=0.1)}
@@ -110,9 +109,9 @@ class TestSelectivePredictionMerge:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],   # Branch 0
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],   # Branch 0
                 [roles.MSC(), {"model": Ridge(alpha=0.1)}],      # Branch 1
-                [SavitzkyGolay(), {"model": PLSRegression(n_components=3)}],           # Branch 2
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), {"model": PLSRegression(n_components=3)}],           # Branch 2
             ]},
             {"merge": {"predictions": [0, 2]}},  # Only branches 0 and 2
             {"model": Ridge(alpha=1.0)}
@@ -138,7 +137,7 @@ class TestMixedMerge:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
                 [roles.MSC(), StandardScaler()],                  # Branch 1: features only
             ]},
             {"merge": {
@@ -172,7 +171,7 @@ class TestUnsafeMode:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=3)}],
             ]},
             {"merge": {"predictions": "all", "unsafe": True}},  # Unsafe mode!
@@ -203,7 +202,7 @@ class TestPredictionMergeMetadata:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": Ridge(alpha=0.1)}],
             ]},
             {"merge": "predictions"},
@@ -230,7 +229,7 @@ class TestPredictionMergeErrors:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate()],  # No model!
+                [roles.SNV()],  # No model!
                 [roles.MSC()],  # No model!
             ]},
             {"merge": "predictions"},  # Will fail - no models in branches
@@ -252,7 +251,7 @@ class TestPredictionMergeErrors:
 
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
-            StandardNormalVariate(),
+            roles.SNV(),
             {"model": PLSRegression(n_components=5)},
             {"merge": "predictions"},  # No branch before this!
             {"model": Ridge(alpha=1.0)}
@@ -277,7 +276,7 @@ class TestPredictionMergeEquivalences:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]},
             {"merge": "predictions"},
@@ -316,7 +315,7 @@ class TestMultipleModelsPerBranch:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=5)},
                     {"model": Ridge(alpha=0.5)},  # Two models in one branch
                 ],
@@ -352,7 +351,7 @@ class TestIncludeOriginalWithPredictions:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=3)}],
             ]},
             {"merge": {

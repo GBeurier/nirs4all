@@ -34,14 +34,13 @@ nirs4all supports **8 generator keywords** for different exploration patterns:
 ```python
 from n4m import roles
 import nirs4all
-from nirs4all.operators.transforms import SNV
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 # Instead of manually creating 3 pipelines...
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=42),
-    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},  # Try each option
+    {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]},  # Try each option
     {"model": PLSRegression(n_components=10)},
 ]
 
@@ -67,14 +66,14 @@ for row in result.top(10, fold_id="avg"):
 ```python
 # Linear sweep from 5 to 20 with step 5
 pipeline = [
-    SNV(),
+    roles.SNV(),
     {"n_components": {"_range_": [5, 20, 5]}, "model": PLSRegression}
 ]
 # → 4 variants: n_components = 5, 10, 15, 20
 
 # Alternative dict syntax
 pipeline = [
-    SNV(),
+    roles.SNV(),
     {"n_components": {"_range_": {"from": 5, "to": 20, "step": 5}},
      "model": PLSRegression}
 ]
@@ -98,14 +97,14 @@ from sklearn.linear_model import Ridge
 
 # Regularization search over 4 orders of magnitude
 pipeline = [
-    SNV(),
+    roles.SNV(),
     {"alpha": {"_log_range_": [0.0001, 10, 8]}, "model": Ridge}
 ]
 # → 8 variants: alpha ≈ 0.0001, 0.0005, 0.0027, 0.014, 0.072, 0.37, 1.9, 10
 
 # One value for each power of ten
 pipeline = [
-    SNV(),
+    roles.SNV(),
     {"alpha": {"_log_range_": [0.0001, 10, 6]}, "model": Ridge}
 ]
 # → 6 variants: alpha = 0.0001, 0.001, 0.01, 0.1, 1, 10
@@ -128,12 +127,11 @@ The third number of `_log_range_` is the number of values. In `_range_` it is th
 ```python
 from n4m import roles
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV
 
 # Generate all 3×2×2 = 12 complete preprocessing pipelines
 pipeline = [
     {"_cartesian_": [
-        {"_or_": [SNV(), roles.MSC(), roles.EMSC()]},           # Stage 1: Scatter correction
+        {"_or_": [roles.SNV(), roles.MSC(), roles.EMSC()]},           # Stage 1: Scatter correction
         {"_or_": [FirstDerivative(), None]},        # Stage 2: Derivative
         {"_or_": [roles.Detrend(polyorder=1), None]}          # Stage 3: Detrending
     ]},
@@ -144,7 +142,7 @@ pipeline = [
 # Select subset: pick 5 random complete pipelines
 pipeline = [
     {"_cartesian_": [
-        {"_or_": [SNV(), roles.MSC(), None]},
+        {"_or_": [roles.SNV(), roles.MSC(), None]},
         {"_or_": [FirstDerivative(), None]},
     ], "pick": 1, "count": 5},  # Pick 1 pipeline per selection, 5 total
     PLSRegression(n_components=10)
@@ -237,9 +235,9 @@ expand_spec({"_grid_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
 pipeline = [
     {"_chain_": [
         None,                               # Baseline: no preprocessing
-        SNV(),                              # Add SNV
-        [SNV(), roles.FirstDerivative()],   # Add derivative
-        [SNV(), roles.SecondDerivative()],  # Use 2nd derivative instead
+        roles.SNV(),                              # Add SNV
+        [roles.SNV(), roles.FirstDerivative()],   # Add derivative
+        [roles.SNV(), roles.SecondDerivative()],  # Use 2nd derivative instead
     ]},
     PLSRegression(n_components=10)
 ]
@@ -288,7 +286,7 @@ pipeline = [
 pipeline = [
     {"_sample_": {
         "distribution": "choice",
-        "values": [SNV(), roles.MSC(), roles.Detrend()],
+        "values": [roles.SNV(), roles.MSC(), roles.Detrend()],
         "num": 2
     }},
     {"model": Ridge()}
@@ -319,7 +317,7 @@ pipeline = [
 from n4m import roles
 # 3 preprocessing × 4 n_components = 12 variants
 pipeline = [
-    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},           # 3 options
+    {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]},           # 3 options
     {"n_components": {"_range_": [5, 20, 5]},      # 4 values
      "model": PLSRegression}
 ]
@@ -344,15 +342,14 @@ pipeline = [
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import SavitzkyGolay
 # Realistic hyperparameter search
 pipeline = [
     # Preprocessing: 3 options
-    {"_or_": [SNV(), roles.MSC(), None]},
+    {"_or_": [roles.SNV(), roles.MSC(), None]},
 
     # Smoothing: 2 options
     {"_or_": [
-        SavitzkyGolay(window_length=11, polyorder=2, deriv=0),
+        roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp"),
         None  # No smoothing
     ]},
 
@@ -395,7 +392,7 @@ pipeline = [
 from nirs4all.pipeline import PipelineConfigs
 
 pipeline = [
-    {"_or_": [SNV(), roles.MSC()]},
+    {"_or_": [roles.SNV(), roles.MSC()]},
     {"_grid_": {
         "n_components": {"_range_": [5, 20, 5]},
         "scale": [True, False]
@@ -416,13 +413,13 @@ print(f"This will generate {count} variants")  # → 16
 from n4m import roles
 # Phase 1: Quick exploration (few variants)
 pipeline = [
-    {"_or_": [SNV(), roles.MSC()]},  # 2 options
+    {"_or_": [roles.SNV(), roles.MSC()]},  # 2 options
     {"n_components": {"_or_": [5, 10, 15]}, "model": PLSRegression}  # 3 options
 ]
 # → 6 variants, runs fast
 
 # Phase 2: Fine-tune best region
-best_preprocessing = SNV()  # From Phase 1
+best_preprocessing = roles.SNV()  # From Phase 1
 pipeline = [
     best_preprocessing,
     {"n_components": {"_range_": [8, 12]}, "model": PLSRegression}  # Fine sweep
@@ -447,8 +444,8 @@ pipeline = [
 ```python
 # Pick 2 steps out of 3, but never SNV together with MSC
 pipeline = [
-    {"_or_": [SNV, roles.MSC, SavitzkyGolay],
-     "_mutex_": [[SNV, roles.MSC]],  # Mutual exclusion
+    {"_or_": [roles.SNV, roles.MSC, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+     "_mutex_": [[roles.SNV, roles.MSC]],  # Mutual exclusion
      "pick": 2},
     {"model": PLSRegression(n_components=10)}
 ]
@@ -468,9 +465,9 @@ See [generator_keywords.md](../../reference/generator_keywords.md#phase-4-produc
 pipeline = [
     {"_chain_": [
         None,
-        SNV(),
-        [SNV(), SavitzkyGolay()],
-        [SNV(), SavitzkyGolay(), roles.FirstDerivative()]
+        roles.SNV(),
+        [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+        [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.FirstDerivative()]
     ]},
     PLSRegression(n_components=10)
 ]
@@ -492,7 +489,7 @@ register_preset("pls_search", {
 
 # Use in multiple pipelines
 pipeline = [
-    SNV(),
+    roles.SNV(),
     {"_preset_": "pls_search"}
 ]
 
@@ -508,7 +505,6 @@ resolved_pipeline = resolve_presets_recursive(pipeline)
 from n4m import roles
 import nirs4all
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
@@ -518,7 +514,7 @@ pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
 
     # Preprocessing: 3 scatter corrections
-    {"_or_": [SNV(), roles.MSC(), None]},
+    {"_or_": [roles.SNV(), roles.MSC(), None]},
 
     # Optional derivative
     {"_or_": [FirstDerivative(), None]},

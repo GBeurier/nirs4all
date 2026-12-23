@@ -51,7 +51,7 @@ from nirs4all.visualization import PipelineDiagram
 
 pipeline = [
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5),
     {"model": PLSRegression(n_components=10)}
 ]
@@ -131,7 +131,7 @@ from n4m import roles
 pipeline = [
     MinMaxScaler(),
     {"branch": [
-        [SNV(), PLSRegression(n_components=10)],
+        [roles.SNV(), PLSRegression(n_components=10)],
         [roles.Detrend(), PLSRegression(n_components=8)],
         [FirstDerivative(), PLSRegression(n_components=12)],
     ]},
@@ -154,7 +154,7 @@ Multi-source datasets with per-source preprocessing:
 from n4m import roles
 pipeline = [
     {"branch": {"by_source": True, "steps": {
-        "source_0": [SNV(), FirstDerivative()],
+        "source_0": [roles.SNV(), FirstDerivative()],
         "source_1": [roles.MSC(), roles.Detrend()],
     }}},
     {"merge": {"sources": "concat"}},

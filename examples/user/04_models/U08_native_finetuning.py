@@ -36,13 +36,13 @@ Difficulty: ★★★☆☆
 """
 import argparse
 
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 
 parser = argparse.ArgumentParser(description="U08 Native Finetuning Example")
 parser.parse_args()
@@ -79,7 +79,7 @@ Everything else — the search-space DSL, approaches, metrics — is the same.
 
 result_tpe = nirs4all.run(
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {
@@ -119,7 +119,7 @@ regularization strength spanning several orders of magnitude.
 
 result_cmaes = nirs4all.run(
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "model": Ridge(),
@@ -160,7 +160,7 @@ Native pruners: median, successive_halving (ASHA), hyperband, racing.
 
 result_pruned = nirs4all.run(
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=4, random_state=42),
         {
             "model": PLSRegression(),
@@ -204,7 +204,7 @@ from sklearn.svm import SVR
 
 result_cond = nirs4all.run(
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "model": SVR(),
@@ -255,7 +255,7 @@ from sklearn.pipeline import Pipeline
 
 result_ops = nirs4all.run(
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "model": Pipeline([("scale", StandardScaler()), ("est", PLSRegression())]),

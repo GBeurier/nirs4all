@@ -12,6 +12,7 @@ import importlib
 from pathlib import Path
 
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
@@ -19,7 +20,6 @@ import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.config import CacheConfig
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError, resolve_engine
 from tests._runner_guard import forbid_pipeline_runner
@@ -173,7 +173,7 @@ def test_explicit_dagml_run_uses_in_process(monkeypatch: pytest.MonkeyPatch) -> 
         return marker
 
     monkeypatch.setattr(run_backend, "run_via_dagml", _fake_dagml)
-    result = nirs4all.run([SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}], dataset_path("regression"), engine="dag-ml")
+    result = nirs4all.run([roles.SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}], dataset_path("regression"), engine="dag-ml")
     assert captured["dagml"] is True
     assert result is marker
 
@@ -194,7 +194,7 @@ def test_dagml_run_rejects_unavailable_backend_by_default(monkeypatch: pytest.Mo
 
     with pytest.raises(RtError) as excinfo:
         nirs4all.run(
-            [SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
+            [roles.SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
             dataset_path("regression"),
             engine="dag-ml",
         )
@@ -216,7 +216,7 @@ def test_dagml_run_rejects_legacy_fallback_when_backend_unavailable(monkeypatch:
 
     with pytest.raises(ExecutionProfileError) as caught:
         nirs4all.run(
-            [SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
+            [roles.SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
             dataset_path("regression"),
             engine="dag-ml",
             allow_fallback=True,
@@ -235,7 +235,7 @@ def test_dagml_run_unsupported_run_option_refuses_by_default(option: dict[str, o
     """Unsupported execution controls fail closed instead of selecting another engine."""
     with pytest.raises(RtError) as excinfo:
         nirs4all.run(
-            [SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
+            [roles.SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
             dataset_path("regression"),
             engine="dag-ml",
             **option,  # type: ignore[arg-type]
@@ -248,7 +248,7 @@ def test_dagml_run_supports_persistence_options(option_name: str, tmp_path: Path
     """Project and workspace persistence are honored by the general DAG profile."""
     option = {"project": "v1-project"} if option_name == "project" else {"workspace_path": tmp_path / "workspace"}
     result = nirs4all.run(
-        [SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
+        [roles.SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
         dataset_path("regression"),
         engine="dag-ml",
         **option,
@@ -263,7 +263,7 @@ def test_dagml_run_unsupported_option_rejects_legacy_fallback() -> None:
     """Unsupported options cannot opt back into a silent legacy rerun."""
     with pytest.raises(ExecutionProfileError) as caught:
         nirs4all.run(
-            [SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
+            [roles.SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
             dataset_path("regression"),
             engine="dag-ml",
             refit=False,

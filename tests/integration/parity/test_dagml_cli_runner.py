@@ -93,13 +93,12 @@ def test_dagml_engine_coverage_boundary() -> None:
     from sklearn.cross_decomposition import PLSRegression
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import pipeline_to_dsl
 
     unsupported = {
         "exclude": {"exclude": {"partition": "val"}},
-        "branch": {"branch": [[StandardNormalVariate()], [MinMaxScaler()]]},
-        "sample_augmentation": {"sample_augmentation": StandardNormalVariate()},
+        "branch": {"branch": [[roles.SNV()], [MinMaxScaler()]]},
+        "sample_augmentation": {"sample_augmentation": roles.SNV()},
         "merge": {"merge": "predictions"},
     }
     for keyword, step in unsupported.items():
@@ -108,7 +107,7 @@ def test_dagml_engine_coverage_boundary() -> None:
 
     # A single-source feature_augmentation feeding directly into the model IS now supported (S6): it
     # lowers to one FeatureConcat node (the augmented processing layers hstacked onto the feature axis).
-    dsl = pipeline_to_dsl([{"feature_augmentation": StandardNormalVariate()}, {"model": PLSRegression(n_components=5)}], "boundary")
+    dsl = pipeline_to_dsl([{"feature_augmentation": roles.SNV()}, {"model": PLSRegression(n_components=5)}], "boundary")
     assert dsl["pipeline"][0]["class"] == "nirs4all.operators.transforms.concat.FeatureConcat"
 
 
@@ -267,10 +266,9 @@ def test_end_to_end_cli_snv_pls_chain(tmp_path) -> None:
     import dag_ml
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import controller_manifests
 
-    dataset, identity, train, folds, envelope, pipeline = _setup([StandardNormalVariate(), {"model": PLSRegression(n_components=5)}])
+    dataset, identity, train, folds, envelope, pipeline = _setup([roles.SNV(), {"model": PLSRegression(n_components=5)}])
     dsl = assemble_cv_refit_dsl(pipeline, identity, envelope, folds, dsl_id="snv_pls", n_splits=_N_SPLITS)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
     outcome = run_cv_refit_bundle(
@@ -295,7 +293,7 @@ def test_end_to_end_cli_snv_pls_chain(tmp_path) -> None:
 
     sklearn_oof: dict[int, float] = {}
     for train_ints, val_ints in folds:
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         # Native storage dtype (float32) — the engine fits on what dataset.x() returns (no float64 widen);
         # matching the oracle to it keeps this a true bit-level parity check (cf. the float32-faithful KFold
         # oracle above), not a float32-vs-float64 noise comparison.
@@ -318,10 +316,9 @@ def test_end_to_end_cli_full_vertical_slice(tmp_path) -> None:
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import controller_manifests
 
-    pipe = [StandardNormalVariate(), {"y_processing": MinMaxScaler()}, {"model": PLSRegression(n_components=5)}]
+    pipe = [roles.SNV(), {"y_processing": MinMaxScaler()}, {"model": PLSRegression(n_components=5)}]
     dataset, identity, train, folds, envelope, pipeline = _setup(pipe)
     dsl = assemble_cv_refit_dsl(pipeline, identity, envelope, folds, dsl_id="vslice", n_splits=_N_SPLITS)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
@@ -347,7 +344,7 @@ def test_end_to_end_cli_full_vertical_slice(tmp_path) -> None:
 
     sklearn_oof: dict[int, float] = {}
     for train_ints, val_ints in folds:
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         # Native storage dtype (float32) — the engine fits on what dataset.x() returns (no float64 widen);
         # matching the oracle to it keeps this a true bit-level parity check (cf. the float32-faithful KFold
         # oracle above), not a float32-vs-float64 noise comparison.
@@ -367,10 +364,9 @@ def test_end_to_end_cli_persists_native_scores(tmp_path) -> None:
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import controller_manifests
 
-    dataset, identity, train, folds, envelope, pipeline = _setup([StandardNormalVariate(), {"model": PLSRegression(n_components=5)}])
+    dataset, identity, train, folds, envelope, pipeline = _setup([roles.SNV(), {"model": PLSRegression(n_components=5)}])
     dsl = assemble_cv_refit_dsl(pipeline, identity, envelope, folds, dsl_id="snv_pls", n_splits=_N_SPLITS)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
     outcome = run_cv_refit_bundle(
@@ -392,7 +388,7 @@ def test_end_to_end_cli_persists_native_scores(tmp_path) -> None:
 
     # dag-ml's native RMSE matches sklearn fold-for-fold (computed in Rust, not Python).
     for index, (train_ints, val_ints) in enumerate(folds):
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
         pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": val_ints}, layout="2d")))).ravel()
         true = np.asarray(dataset.y({"sample": val_ints}), dtype=float).ravel()
@@ -405,7 +401,7 @@ def test_end_to_end_cli_persists_native_scores(tmp_path) -> None:
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
         pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": val_ints}, layout="2d")))).ravel()
         true = np.asarray(dataset.y({"sample": val_ints}), dtype=float).ravel()
@@ -423,7 +419,7 @@ def test_end_to_end_cli_persists_native_scores(tmp_path) -> None:
     final_test = [r for r in scores["reports"] if r["partition"] == "test" and r["fold_id"] is None]
     assert len(final_test) == 1, "dag-ml must emit a native final-test score (best_rmse)"
     test_ints = dataset.index_column("sample", {"partition": "test"})
-    final_model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    final_model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     final_model.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     test_pred = np.asarray(final_model.predict(np.asarray(dataset.x({"sample": test_ints}, layout="2d")))).ravel()
     test_true = np.asarray(dataset.y({"sample": test_ints}), dtype=float).ravel()
@@ -439,9 +435,8 @@ def test_public_run_engine_dagml() -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -450,7 +445,7 @@ def test_public_run_engine_dagml() -> None:
     folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42).split(train)]
 
     # best_rmse == sklearn final-test (refit on full train, predict test)
-    model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     model.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     test_pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": test_ints}, layout="2d")))).ravel()
     sklearn_final_test = float(np.sqrt(mean_squared_error(np.asarray(dataset.y({"sample": test_ints}), dtype=float).ravel(), test_pred)))
@@ -460,7 +455,7 @@ def test_public_run_engine_dagml() -> None:
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
-        fold_model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        fold_model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         fold_model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
         pred = np.asarray(fold_model.predict(np.asarray(dataset.x({"sample": val_ints}, layout="2d")))).ravel()
         true = np.asarray(dataset.y({"sample": val_ints}), dtype=float).ravel()
@@ -493,12 +488,11 @@ def test_public_run_engine_dagml_fills_direct_block_predictions(inprocess, monke
     """
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", inprocess)
 
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(pipeline, dataset_path("regression"), workdir=tmp_path, dagml_cli=str(_DAGML_CLI), venv_python=sys.executable)
     assert any(d.get("engine") == "dag-ml" for d in result.per_dataset.values()), "the run must have executed on the dag-ml engine"
 
@@ -518,7 +512,7 @@ def test_public_run_engine_dagml_fills_direct_block_predictions(inprocess, monke
     assert sorted(row["sample_indices"]) == sorted(fold0_val), "fold-0 val sample_indices == the fold-0 validation samples"
 
     # Direct sklearn(SNV+PLS) on fold-0 TRAIN, predicting the validation samples — matched BY SAMPLE ID.
-    direct = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    direct = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     direct.fit(np.asarray(dataset.x({"sample": fold0_train}, layout="2d")), np.asarray(dataset.y({"sample": fold0_train}), dtype=float))
     pred_by_sample = {int(sid): float(p) for sid, p in zip(row["sample_indices"], np.asarray(row["y_pred"], dtype=float).ravel(), strict=True)}
     true_by_sample = {int(sid): float(t) for sid, t in zip(row["sample_indices"], np.asarray(row["y_true"], dtype=float).ravel(), strict=True)}
@@ -533,7 +527,7 @@ def test_public_run_engine_dagml_fills_direct_block_predictions(inprocess, monke
     assert len(test_rows) == 1, "exactly one (final, test) row"
     test_row = test_rows[0]
     assert sorted(test_row["sample_indices"]) == sorted(test_ints), "final-test sample_indices == the test partition"
-    refit = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    refit = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     refit.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     test_pred_by_sample = {int(sid): float(p) for sid, p in zip(test_row["sample_indices"], np.asarray(test_row["y_pred"], dtype=float).ravel(), strict=True)}
     for sample_int in test_ints:
@@ -550,12 +544,11 @@ def test_public_run_engine_dagml_fills_avg_oof_row(monkeypatch, tmp_path) -> Non
     """Native OOF averages match direct sklearn predictions by sample."""
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
 
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(pipeline, dataset_path("regression"), workdir=tmp_path, dagml_cli="/nonexistent", venv_python=sys.executable)
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -566,7 +559,7 @@ def test_public_run_engine_dagml_fills_avg_oof_row(monkeypatch, tmp_path) -> Non
     # held it out — KFold validates every sample exactly once, so this IS the OOF average per sample.
     sklearn_oof: dict[int, float] = {}
     for fold_train, fold_val in folds:
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         model.fit(np.asarray(dataset.x({"sample": fold_train}, layout="2d")), np.asarray(dataset.y({"sample": fold_train}), dtype=float))
         for sample_int in fold_val:
             sklearn_oof[sample_int] = float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d")))).ravel()[0])
@@ -607,13 +600,12 @@ def test_public_run_engine_dagml_sweep_fills_per_variant_predictions(inprocess, 
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", inprocess)
 
-    preprocessings: list[type] = [StandardNormalVariate, MinMaxScaler]
-    pipeline = [{"_or_": [StandardNormalVariate(), MinMaxScaler()]}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    preprocessings: list[type] = [roles.SNV, MinMaxScaler]
+    pipeline = [{"_or_": [roles.SNV(), MinMaxScaler()]}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(pipeline, dataset_path("regression"), workdir=tmp_path, dagml_cli=str(_DAGML_CLI), venv_python=sys.executable)
     assert any(d.get("engine") == "dag-ml" for d in result.per_dataset.values()), "the run must have executed on the dag-ml engine"
 
@@ -684,10 +676,9 @@ def test_public_run_engine_dagml_shufflesplit() -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     splitter = ShuffleSplit(n_splits=4, test_size=0.25, random_state=42)
-    pipeline = [StandardNormalVariate(), splitter, {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), splitter, {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -702,7 +693,7 @@ def test_public_run_engine_dagml_shufflesplit() -> None:
         return float(np.asarray(dataset.y({"sample": [sample_int]}), dtype=float).ravel()[0])
 
     # best_rmse == sklearn final-test (refit on full train)
-    final = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    final = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     final.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     sklearn_final_test = float(np.sqrt(mean_squared_error([true_one(i) for i in test_ints], [predict_one(final, i) for i in test_ints])))
     assert abs(result.best_rmse - sklearn_final_test) < 1e-3
@@ -712,7 +703,7 @@ def test_public_run_engine_dagml_shufflesplit() -> None:
     cnt: dict[int, int] = {}
     tru: dict[int, float] = {}
     for train_ints, val_ints in folds:
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
         for sample_int in val_ints:
             acc[sample_int] = acc.get(sample_int, 0.0) + predict_one(model, sample_int)
@@ -734,10 +725,9 @@ def test_public_run_engine_dagml_generator_or() -> None:
     from sklearn.preprocessing import MinMaxScaler
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
-    preprocessings: list[type] = [StandardNormalVariate, MinMaxScaler]
-    pipeline = [{"_or_": [StandardNormalVariate(), MinMaxScaler()]}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    preprocessings: list[type] = [roles.SNV, MinMaxScaler]
+    pipeline = [{"_or_": [roles.SNV(), MinMaxScaler()]}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -783,10 +773,9 @@ def test_public_run_engine_dagml_param_sweep() -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     components = [3, 9, 15]
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(), "n_components": {"_range_": [3, 16, 6]}}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(), "n_components": {"_range_": [3, 16, 6]}}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -798,7 +787,7 @@ def test_public_run_engine_dagml_param_sweep() -> None:
         cnt: dict[int, int] = {}
         tru: dict[int, float] = {}
         for train_ints, val_ints in folds:
-            model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components))
+            model = make_pipeline(roles.SNV(), PLSRegression(n_components=n_components))
             model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
             for sample_int in val_ints:
                 acc[sample_int] = acc.get(sample_int, 0.0) + float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d"))))[0][0])
@@ -826,11 +815,10 @@ def test_public_run_engine_dagml_native_param_sweep(tmp_path) -> None:
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _generation_kind, run_via_dagml
 
     components = [3, 9, 15]  # _range_[3, 16, 6] is end-inclusive: 3, 9, 15 (matches dag-ml range)
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(), "n_components": {"_range_": [3, 16, 6]}}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(), "n_components": {"_range_": [3, 16, 6]}}]
 
     # (1) It is the NATIVE param-level path, run once into the `native/` workdir. The single-bundle
     # SELECT is proven engine-agnostically: NO per-variant `variant*/` dirs (neither engine runs the
@@ -859,7 +847,7 @@ def test_public_run_engine_dagml_native_param_sweep(tmp_path) -> None:
         cnt: dict[int, int] = {}
         tru: dict[int, float] = {}
         for train_ints, val_ints in folds:
-            model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components))
+            model = make_pipeline(roles.SNV(), PLSRegression(n_components=n_components))
             model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
             for sample_int in val_ints:
                 acc[sample_int] = acc.get(sample_int, 0.0) + float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d"))))[0][0])
@@ -873,7 +861,7 @@ def test_public_run_engine_dagml_native_param_sweep(tmp_path) -> None:
     assert abs(result.cv_best_score - scored[best_nc]) < 1e-3  # dag-ml selected the same variant by CV
 
     # The selected variant's final-test RMSE (refit on full train, predict held-out test).
-    final = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=best_nc))
+    final = make_pipeline(roles.SNV(), PLSRegression(n_components=best_nc))
     final.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     best_test = float(np.sqrt(mean_squared_error(np.asarray(dataset.y({"sample": test_ints}), dtype=float).ravel(), np.asarray(final.predict(np.asarray(dataset.x({"sample": test_ints}, layout="2d")))).ravel())))
     assert abs(result.best_rmse - best_test) < 1e-3  # and reports that variant's final-test RMSE
@@ -887,11 +875,10 @@ def test_public_run_engine_dagml_deterministic_finetune_grid_routes_native(tmp_p
     existing native param-model generation path runs once. Adaptive Optuna/n4m controls remain a
     separate fail-closed boundary.
     """
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {
             "model": PLSRegression(),
@@ -931,12 +918,11 @@ def test_public_run_engine_dagml_native_log_range_sweep(tmp_path) -> None:
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _generation_kind, run_via_dagml
 
     # _log_range_[1e-3, 1e1, 5] is base-10 geometric end-inclusive: 1e-3, 1e-2, 1e-1, 1e0, 1e1.
     alphas = [1e-3, 1e-2, 1e-1, 1e0, 1e1]
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": Ridge(), "alpha": {"_log_range_": [1e-3, 1e1, 5]}}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": Ridge(), "alpha": {"_log_range_": [1e-3, 1e1, 5]}}]
 
     # (1) It is the NATIVE param-level path, run once into the `native/` workdir. The single-bundle
     # SELECT is proven engine-agnostically: NO per-variant `variant*/` dirs (neither engine runs the
@@ -965,7 +951,7 @@ def test_public_run_engine_dagml_native_log_range_sweep(tmp_path) -> None:
         cnt: dict[int, int] = {}
         tru: dict[int, float] = {}
         for train_ints, val_ints in folds:
-            model = make_pipeline(StandardNormalVariate(), Ridge(alpha=alpha))
+            model = make_pipeline(roles.SNV(), Ridge(alpha=alpha))
             model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
             for sample_int in val_ints:
                 acc[sample_int] = acc.get(sample_int, 0.0) + float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d")))).ravel()[0])
@@ -979,7 +965,7 @@ def test_public_run_engine_dagml_native_log_range_sweep(tmp_path) -> None:
     assert abs(result.cv_best_score - scored[best_alpha]) < 1e-3  # dag-ml selected the same variant by CV
 
     # The selected variant's final-test RMSE (refit on full train, predict held-out test).
-    final = make_pipeline(StandardNormalVariate(), Ridge(alpha=best_alpha))
+    final = make_pipeline(roles.SNV(), Ridge(alpha=best_alpha))
     final.fit(np.asarray(dataset.x({"sample": train}, layout="2d")), np.asarray(dataset.y({"sample": train}), dtype=float))
     best_test = float(np.sqrt(mean_squared_error(np.asarray(dataset.y({"sample": test_ints}), dtype=float).ravel(), np.asarray(final.predict(np.asarray(dataset.x({"sample": test_ints}, layout="2d")))).ravel())))
     assert abs(result.best_rmse - best_test) < 1e-3  # and reports that variant's final-test RMSE
@@ -994,22 +980,21 @@ def test_generation_kind_routes_conservatively() -> None:
     from sklearn.linear_model import Ridge
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _generation_kind
 
     splitter = KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42)
 
     # The native cases: a pure `_range_` or `_log_range_` list-form sweep on a model step, OR a step-level
     # `_grid_` over plain, alphabetically-ordered model param lists (the native dag-ml `Grid` generator).
-    assert _generation_kind([StandardNormalVariate(), splitter, {"model": PLSRegression(), "n_components": {"_range_": [3, 9, 3]}}]) == "param_model"
-    assert _generation_kind([StandardNormalVariate(), splitter, {"model": Ridge(), "alpha": {"_log_range_": [0.001, 10.0, 4]}}]) == "param_model"  # _log_range_ now native (dag-ml 2a77a7f)
-    assert _generation_kind([StandardNormalVariate(), splitter, {"_grid_": {"n_components": [5, 10], "scale": [True, False]}, "model": PLSRegression}]) == "param_model"  # native step-level _grid_
+    assert _generation_kind([roles.SNV(), splitter, {"model": PLSRegression(), "n_components": {"_range_": [3, 9, 3]}}]) == "param_model"
+    assert _generation_kind([roles.SNV(), splitter, {"model": Ridge(), "alpha": {"_log_range_": [0.001, 10.0, 4]}}]) == "param_model"  # _log_range_ now native (dag-ml 2a77a7f)
+    assert _generation_kind([roles.SNV(), splitter, {"_grid_": {"n_components": [5, 10], "scale": [True, False]}, "model": PLSRegression}]) == "param_model"  # native step-level _grid_
     # No generators at all → none.
-    assert _generation_kind([StandardNormalVariate(), splitter, {"model": PLSRegression(n_components=5)}]) == "none"
+    assert _generation_kind([roles.SNV(), splitter, {"model": PLSRegression(n_components=5)}]) == "none"
 
     # Everything below must route to the Python path ("operator") — never native — or a generator
     # would be silently dropped / mis-expanded.
-    mixed = [StandardNormalVariate(), {"y_processing": MinMaxScaler(), "feature_range": {"_range_": [0, 1, 1]}}, splitter, {"model": PLSRegression(), "n_components": {"_range_": [3, 9, 3]}}]
+    mixed = [roles.SNV(), {"y_processing": MinMaxScaler(), "feature_range": {"_range_": [0, 1, 1]}}, splitter, {"model": PLSRegression(), "n_components": {"_range_": [3, 9, 3]}}]
     assert _generation_kind(mixed) == "operator"  # a sweep on a non-model step alongside the model sweep
     assert _generation_kind([splitter, {"model": PLSRegression(), "n_components": {"_range_": [3, 9, 3]}, "finetune_params": {"n_trials": 5}}]) == "operator"  # finetune_params
     assert _generation_kind([splitter, {"model": PLSRegression(), "n_components": {"_range_": [3, 9, 3]}, "train_params": {"epochs": 1}}]) == "operator"  # train_params
@@ -1022,7 +1007,7 @@ def test_generation_kind_routes_conservatively() -> None:
     assert _generation_kind([splitter, {"model": Ridge(), "alpha": {"_log_range_": [0.001, 10.0, 4], "count": 3}}]) == "operator"  # modifier-bearing _log_range_ (only the bare list form is native)
     assert _generation_kind([splitter, {"model": Ridge(), "alpha": {"_log_range_": {"from": 0.001, "to": 10.0, "num": 4}}}]) == "operator"  # dict-form _log_range_
     assert _generation_kind([splitter, {"model": {"_or_": [PLSRegression(), PLSRegression(n_components=3)]}}]) == "operator"  # multi-model
-    assert _generation_kind([{"_or_": [StandardNormalVariate(), MinMaxScaler()]}, splitter, {"model": PLSRegression()}]) == "operator"  # operator-level _or_ step
+    assert _generation_kind([{"_or_": [roles.SNV(), MinMaxScaler()]}, splitter, {"model": PLSRegression()}]) == "operator"  # operator-level _or_ step
 
 
 def test_is_grid_param_generator_spec_fail_closed() -> None:
@@ -1054,10 +1039,9 @@ def test_public_run_engine_dagml_grid_bare_class_with_sibling_param() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _generation_kind
 
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"_grid_": {"n_components": [5, 10]}, "model": _PLS, "max_iter": 600}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"_grid_": {"n_components": [5, 10]}, "model": _PLS, "max_iter": 600}]
     assert _generation_kind(pipeline) == "param_model"
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "bare-class _grid_ + plain sibling must run (finite best_rmse), not crash"  # noqa: PLR0124
@@ -1233,7 +1217,6 @@ def _direct_exclude_oof_and_test(dataset, filter_obj, n_components: int = 5) -> 
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
@@ -1246,7 +1229,7 @@ def _direct_exclude_oof_and_test(dataset, filter_obj, n_components: int = 5) -> 
     for train_ints, val_ints in folds:
         fold_excluded = _flagged_by_filter(dataset, train_ints, filter_obj)
         train_ints = [row for row in train_ints if row not in fold_excluded]
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=n_components))
         x_train, y_train = _xy_for_sample_order(dataset, train_ints)
         model.fit(x_train, y_train)
         pred = np.asarray(model.predict(_xy_for_sample_order(dataset, val_ints)[0])).ravel()
@@ -1257,7 +1240,7 @@ def _direct_exclude_oof_and_test(dataset, filter_obj, n_components: int = 5) -> 
     keys = sorted(oof_pred)
     cv_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
 
-    final = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components))
+    final = make_pipeline(roles.SNV(), PLSRegression(n_components=n_components))
     final.fit(*_xy_for_sample_order(dataset, kept))
     x_test, y_test = _xy_for_sample_order(dataset, test)
     test_rmse = float(np.sqrt(mean_squared_error(y_test, np.asarray(final.predict(x_test)).ravel())))
@@ -1271,12 +1254,11 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     n_comp, threshold = 5, 1.0
     pipeline = lambda: [  # noqa: E731 - fresh filter instance per engine (fit mutates state)
         {"exclude": [roles.YOutlierFilter(method="iqr", threshold=threshold)]},
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
     ]
@@ -1293,7 +1275,7 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
     train = dataset.index_column("sample", {"partition": "train"})
     test_ints = dataset.index_column("sample", {"partition": "test"})
     kept = [s for s in train if s not in _excluded_train_ints(dataset, train, threshold)]
-    model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_comp))
+    model = make_pipeline(roles.SNV(), PLSRegression(n_components=n_comp))
     model.fit(np.asarray(dataset.x({"sample": kept}, layout="2d")), np.asarray(dataset.y({"sample": kept}), dtype=float))
     test_pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": test_ints}, layout="2d")))).ravel()
     refit_test_rmse = float(np.sqrt(mean_squared_error(np.asarray(dataset.y({"sample": test_ints}), dtype=float).ravel(), test_pred)))
@@ -1303,7 +1285,6 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_public_run_engine_dagml_tag_round_trip(tmp_path) -> None:
     """`tag` runs non-destructively: relation tags are emitted and the CV pool stays full."""
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.exclude import _resolve_exclude, _resolve_tags
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
@@ -1311,7 +1292,7 @@ def test_public_run_engine_dagml_tag_round_trip(tmp_path) -> None:
     tag_name = "dagml_y_iqr_outlier"
     pipeline = [
         {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.0), tag_name=tag_name)},
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
     ]
@@ -1354,7 +1335,6 @@ def test_public_run_engine_dagml_tag_round_trip(tmp_path) -> None:
 def test_public_run_engine_dagml_exclude_x_outlier_direct_sklearn_parity() -> None:
     """Default exclude with XOutlierFilter matches direct sklearn OOF/final-test on the kept pool."""
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     n_comp = 5
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -1367,7 +1347,7 @@ def test_public_run_engine_dagml_exclude_x_outlier_direct_sklearn_parity() -> No
 
     pipeline = [
         {"exclude": [roles.XOutlierFilter(seed=seed)]},
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
     ]
@@ -1390,7 +1370,6 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.cli_runner import assemble_cv_refit_dsl, run_cv_refit_bundle
     from nirs4all.pipeline.dagml.envelope import build_envelope
     from nirs4all.pipeline.dagml.identity import mint_identity
@@ -1402,7 +1381,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
         step: dict = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=threshold)]}
         if keep:
             step["keep_in_oof"] = True
-        return [step, StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=n_comp)}]
+        return [step, roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=n_comp)}]
 
     default = nirs4all.run(pipeline(False), dataset_path("regression"), engine="dag-ml")
     optin = nirs4all.run(pipeline(True), dataset_path("regression"), engine="dag-ml")
@@ -1422,7 +1401,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     import dag_ml
 
     envelope = build_envelope(dataset, identity, sample_ints=list(train), excluded_sample_ints=excluded)
-    steps = [StandardNormalVariate(), {"model": PLSRegression(n_components=n_comp)}]
+    steps = [roles.SNV(), {"model": PLSRegression(n_components=n_comp)}]
     dsl = assemble_cv_refit_dsl(steps, identity, envelope, pure_folds, dsl_id="exclude_optin", n_splits=_N_SPLITS)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
     outcome = run_cv_refit_bundle(dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_path("regression"), workdir=tmp_path, dagml_cli=str(_DAGML_CLI), venv_python=sys.executable)
@@ -1435,7 +1414,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in pure_folds:
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_comp))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=n_comp))
         model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
         pred = np.asarray(model.predict(np.asarray(dataset.x({"sample": val_ints}, layout="2d")))).ravel()
         true = np.asarray(dataset.y({"sample": val_ints}), dtype=float).ravel()
@@ -1477,13 +1456,12 @@ def test_public_run_engine_dagml_exclude_sequential() -> None:
     raw-exclude NotImplementedError) and the progressive cleaning matches.
     """
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     def pipeline() -> list:
         return [
             {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.5)]},
             {"exclude": [roles.YOutlierFilter(method="zscore", threshold=2.0)]},
-            StandardNormalVariate(),
+            roles.SNV(),
             KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -1647,7 +1625,6 @@ def test_separation_branch_detection() -> None:
     separation branch with a model in its `steps` and a following `{"merge": "concat"}`; everything
     else (a duplication branch, a different merge mode, a model after the merge) returns None so the
     bridge's raw-branch NotImplementedError still guards it. No CLI needed (pure host-side logic)."""
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _detect_separation_branch
 
     splitter = KFold(n_splits=3, shuffle=True, random_state=42)
@@ -1667,16 +1644,16 @@ def test_separation_branch_detection() -> None:
     # a separation branch but a non-concat merge.
     assert _detect_separation_branch([splitter, {"branch": {"by_metadata": "group", "steps": [{"model": PLSRegression()}]}}, {"merge": "predictions"}]) is None
     # a model placed AFTER the concat merge (a different shape).
-    assert _detect_separation_branch([splitter, {"branch": {"by_metadata": "group", "steps": [StandardNormalVariate()]}}, {"merge": "concat"}, {"model": PLSRegression()}]) is None
+    assert _detect_separation_branch([splitter, {"branch": {"by_metadata": "group", "steps": [roles.SNV()]}}, {"merge": "concat"}, {"model": PLSRegression()}]) is None
     # A model branch without a merge retains its partition-local predictions.
     assert _detect_separation_branch([splitter, {"branch": {"by_metadata": "group", "steps": [{"model": PLSRegression()}]}}]) is not None
     # a top-level transform beside the branch (only the branch body is lowered → would be dropped).
-    assert _detect_separation_branch([StandardNormalVariate(), splitter, branch, {"merge": "concat"}]) is None
+    assert _detect_separation_branch([roles.SNV(), splitter, branch, {"merge": "concat"}]) is None
     # a top-level y_processing / tag step beside the branch.
-    assert _detect_separation_branch([splitter, {"y_processing": StandardNormalVariate()}, branch, {"merge": "concat"}]) is None
+    assert _detect_separation_branch([splitter, {"y_processing": roles.SNV()}, branch, {"merge": "concat"}]) is None
     # Leading exclusions are resolved into the native fold/envelope views; later ones change order.
-    assert _detect_separation_branch([{"exclude": StandardNormalVariate()}, splitter, branch, {"merge": "concat"}]) is not None
-    assert _detect_separation_branch([splitter, {"exclude": StandardNormalVariate()}, branch, {"merge": "concat"}]) is None
+    assert _detect_separation_branch([{"exclude": roles.SNV()}, splitter, branch, {"merge": "concat"}]) is not None
+    assert _detect_separation_branch([splitter, {"exclude": roles.SNV()}, branch, {"merge": "concat"}]) is None
     # unhandled branch options: explicit `values` grouping / `min_samples` cardinality drop.
     assert _detect_separation_branch([splitter, {"branch": {"by_metadata": "group", "values": {"a": ["group_0"]}, "steps": [{"model": PLSRegression()}]}}, {"merge": "concat"}]) is None
     assert _detect_separation_branch([splitter, {"branch": {"by_metadata": "group", "min_samples": 5, "steps": [{"model": PLSRegression()}]}}, {"merge": "concat"}]) is None
@@ -1694,7 +1671,6 @@ def test_separation_branch_unsupported_shapes_fail_loud() -> None:
 
     Asserts on the dag-ml backend (`run_via_dagml`) directly so the coverage boundary is observable
     without the public API's structured error wrapper."""
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     def branch() -> dict:
@@ -1704,7 +1680,7 @@ def test_separation_branch_unsupported_shapes_fail_loud() -> None:
         return KFold(n_splits=3, shuffle=True, random_state=42)
 
     rejected = {
-        "top_level_transform": [StandardNormalVariate(), split(), branch(), {"merge": "concat"}],
+        "top_level_transform": [roles.SNV(), split(), branch(), {"merge": "concat"}],
         "exclude_after_split": [split(), {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}, branch(), {"merge": "concat"}],
         "values_branch": [split(), {"branch": {"by_metadata": "group", "values": {"a": ["group_0"]}, "steps": [{"model": PLSRegression(n_components=2)}]}}, {"merge": "concat"}],
         "min_samples_branch": [split(), {"branch": {"by_metadata": "group", "min_samples": 5, "steps": [{"model": PLSRegression(n_components=2)}]}}, {"merge": "concat"}],
@@ -1738,12 +1714,11 @@ def test_run_via_dagml_sample_augmentation(tmp_path) -> None:
 
     from sklearn.metrics import mean_squared_error
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     n_comp = 5
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
@@ -1851,12 +1826,11 @@ def test_run_via_dagml_fold_local_stateful_augmentation(tmp_path) -> None:
 
     from sklearn.metrics import mean_squared_error
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     n_comp = 5
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         {"sample_augmentation": {"transformers": [StandardScaler()], "count": 1, "selection": "all", "random_state": 7}},
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
@@ -2048,7 +2022,6 @@ def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> t
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
@@ -2065,7 +2038,7 @@ def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> t
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         op = make_splitter()
-        coordinates = StandardNormalVariate().transform(xof(train))
+        coordinates = roles.SNV().fit_transform(xof(train))
         targets = {"y": yof(train)} if isinstance(op, (roles.SPXY, roles.SPXYFold)) else {}
         folds = [([train[i] for i in fit], [train[i] for i in val]) for fit, val in op.split(coordinates, **targets)]
 
@@ -2075,7 +2048,7 @@ def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> t
     for train_ids, val_ids in folds:
         if not val_ids:
             continue
-        model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components))
+        model = make_pipeline(roles.SNV(), PLSRegression(n_components=n_components))
         model.fit(xof(train_ids), yof(train_ids))
         preds = np.asarray(model.predict(xof(val_ids))).ravel()
         true = yof(val_ids)
@@ -2086,7 +2059,7 @@ def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> t
     keys = sorted(acc)
     cv_oof = float(np.sqrt(mean_squared_error([tru[k] for k in keys], [acc[k] / cnt[k] for k in keys])))
 
-    final = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components))
+    final = make_pipeline(roles.SNV(), PLSRegression(n_components=n_components))
     final.fit(xof(train), yof(train))
     test_rmse = float(np.sqrt(mean_squared_error(yof(test), np.asarray(final.predict(xof(test))).ravel())))
     return cv_oof, test_rmse
@@ -2100,12 +2073,11 @@ def test_public_run_engine_dagml_kennard_stone() -> None:
     the host must feed it the real spectra. The engine's native single-fold OOF (`cv_best_score`) and
     final-test (`best_rmse`) match the direct host-split + sklearn baseline."""
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: roles.KennardStone(test_size=0.25))
 
-    pipeline = [StandardNormalVariate(), roles.KennardStone(test_size=0.25), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), roles.KennardStone(test_size=0.25), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3
     assert abs(result.best_rmse - test_rmse) < 1e-3
@@ -2119,12 +2091,11 @@ def test_public_run_engine_dagml_spxy() -> None:
     must feed it real X AND y (the index-only feed raised "y required" before the fix). The engine's
     native OOF (`cv_best_score`) and final-test (`best_rmse`) match the direct host-split baseline."""
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: roles.SPXY(test_size=0.25))
 
-    pipeline = [StandardNormalVariate(), roles.SPXY(test_size=0.25), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), roles.SPXY(test_size=0.25), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3
     assert abs(result.best_rmse - test_rmse) < 1e-3
@@ -2138,12 +2109,11 @@ def test_public_run_engine_dagml_spxy_fold() -> None:
     dag-ml's cross-fold `avg` report scores it). The native cross-fold OOF average (`cv_best_score`) and
     final-test (`best_rmse`) match the direct host-split + sklearn OOF baseline."""
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: roles.SPXYFold(n_splits=_N_SPLITS))
 
-    pipeline = [StandardNormalVariate(), roles.SPXYFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), roles.SPXYFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3
     assert abs(result.best_rmse - test_rmse) < 1e-3
@@ -2412,13 +2382,11 @@ def test_public_run_engine_dagml_concat_transform() -> None:
     and `best_rmse` final-test) match the direct sklearn baseline EXACTLY (row-independent, so no SVD/PCA
     order instability)."""
     import nirs4all
-    from nirs4all.operators.transforms.nirs import SavitzkyGolay
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
 
     def make_step():
-        return {"concat_transform": [StandardNormalVariate(), SavitzkyGolay(window_length=11, polyorder=2, deriv=1)]}
+        return {"concat_transform": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")]}
 
     cv_oof, test_rmse = _concat_oof_and_test(dataset, make_step)
 
@@ -2436,13 +2404,11 @@ def test_public_run_engine_dagml_concat_transform_with_chain() -> None:
     applies the chain (`SNV(SG(X))`) before concatenating it beside the single `SNV(X)` channel. Both native
     scores match the direct baseline exactly (row-independent transforms)."""
     import nirs4all
-    from nirs4all.operators.transforms.nirs import SavitzkyGolay
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
 
     def make_step():
-        return {"concat_transform": [StandardNormalVariate(), [SavitzkyGolay(window_length=11, polyorder=2, deriv=1), StandardNormalVariate()]]}
+        return {"concat_transform": [roles.SNV(), [roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp"), roles.SNV()]]}
 
     cv_oof, test_rmse = _concat_oof_and_test(dataset, make_step)
 
@@ -2482,10 +2448,9 @@ def test_concat_transform_model_param_sweeps_run_natively() -> None:
     from sklearn.linear_model import Ridge
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         {"concat_transform": [PCA(n_components=5, random_state=42), TruncatedSVD(n_components=3, random_state=42)]},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": Ridge(), "alpha": {"_range_": [0.1, 1.0, 0.3]}},
@@ -2600,21 +2565,19 @@ def test_feature_augmentation_bridge_lowers_to_feature_concat() -> None:
     extend/add/replace keep the raw pass-through layer first (`None` → "passthrough"). The
     sub-transformers serialize to `{class, params}` specs (a chain entry stays a nested list).
     """
-    from nirs4all.operators.transforms.nirs import SavitzkyGolay
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl
 
-    snv = "nirs4all.operators.transforms.scalers.StandardNormalVariate"
+    snv = "n4m:preprocessing.scatter.snv"
     sg = "nirs4all.operators.transforms.nirs.SavitzkyGolay"
 
     for action in ("extend", "add"):
-        dsl = _step_to_dsl({"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay(window_length=11, polyorder=2, deriv=1)], "action": action})
+        dsl = _step_to_dsl({"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")], "action": action})
         assert dsl["class"] == "nirs4all.operators.transforms.concat.FeatureConcat"
         ops = dsl["params"]["operations"]
         assert ops[0] is None  # raw pass-through layer first
         assert [op["class"] for op in ops[1:]] == [snv, sg]
 
-    dsl = _step_to_dsl({"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay(window_length=11, polyorder=2, deriv=1)], "action": "replace"})
+    dsl = _step_to_dsl({"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")], "action": "replace"})
     ops = dsl["params"]["operations"]
     assert ops[0] is None  # legacy replace materializes raw before the new views
     assert [op["class"] for op in ops[1:]] == [snv, sg]
@@ -2631,22 +2594,21 @@ def test_feature_augmentation_3d_shapes_fail_loud() -> None:
     from sklearn.decomposition import PCA
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl, pipeline_to_dsl
 
     # A generator-form (unexpanded) feature_augmentation must not be flattened.
     with pytest.raises(NotImplementedError, match="#29/#31|generator"):
-        _step_to_dsl({"feature_augmentation": {"_or_": [StandardNormalVariate(), MinMaxScaler()], "pick": 2}})
+        _step_to_dsl({"feature_augmentation": {"_or_": [roles.SNV(), MinMaxScaler()], "pick": 2}})
     # A nested concat_transform / dict operation is a multi-block construct.
     with pytest.raises(NotImplementedError, match="#29/#31"):
         _step_to_dsl({"feature_augmentation": [{"concat_transform": [PCA(n_components=3)]}]})
 
     model = {"model": PLSRegression(n_components=5)}
     # Repeated augmentation has a qualified channel lowering, not an implicit fallback.
-    lowered = pipeline_to_dsl([{"feature_augmentation": [StandardNormalVariate()]}, {"feature_augmentation": [MinMaxScaler()]}, model], "boundary")
+    lowered = pipeline_to_dsl([{"feature_augmentation": [roles.SNV()]}, {"feature_augmentation": [MinMaxScaler()]}, model], "boundary")
     assert lowered["pipeline"], "repeated augmentation must retain an executable model path"
     # A following concat replaces each stored processing separately before flattening.
-    lowered = pipeline_to_dsl([{"feature_augmentation": [StandardNormalVariate()]}, {"concat_transform": [MinMaxScaler()]}, model], "boundary")
+    lowered = pipeline_to_dsl([{"feature_augmentation": [roles.SNV()]}, {"concat_transform": [MinMaxScaler()]}, model], "boundary")
     layers = lowered["pipeline"][0]["params"]["operations"]
     assert len(layers) == 2
     assert all(layer[-1]["class"] == "nirs4all.operators.transforms.concat.FeatureConcat" for layer in layers)
@@ -2656,12 +2618,10 @@ def test_feature_augmentation_3d_shapes_fail_loud() -> None:
 def test_feature_augmentation_then_concat_transform_matches_legacy_and_replays(tmp_path, action: str) -> None:
     """Concat operates on each processing layer produced by feature augmentation."""
     import nirs4all
-    from nirs4all.operators.transforms.nirs import SavitzkyGolay
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     pipeline = [
-        {"feature_augmentation": [StandardNormalVariate()], "action": action},
-        {"concat_transform": [StandardNormalVariate(), SavitzkyGolay(window_length=11, polyorder=2, deriv=1)]},
+        {"feature_augmentation": [roles.SNV()], "action": action},
+        {"concat_transform": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")]},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=3)},
     ]
@@ -2688,13 +2648,11 @@ def test_public_run_engine_dagml_feature_augmentation_replace() -> None:
     `replace` materializes `[raw, SNV(raw), SG(raw)]` → FeatureConcat([None, SNV, SG]). Each layer is row-independent,
     so the OOF and final-test scores match the direct hstack→PLS baseline EXACTLY."""
     import nirs4all
-    from nirs4all.operators.transforms.nirs import SavitzkyGolay
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
 
     def make_step():
-        return {"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay(window_length=11, polyorder=2, deriv=1)], "action": "replace"}
+        return {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")], "action": "replace"}
 
     cv_oof, test_rmse = _feature_aug_oof_and_test(dataset, make_step)
 
@@ -2712,13 +2670,11 @@ def test_public_run_engine_dagml_feature_augmentation_extend() -> None:
     rides beside the transformed ones — exactly the FLAT_2D materialization a 2D model sees. Both native
     scores match the direct baseline (row-independent transforms)."""
     import nirs4all
-    from nirs4all.operators.transforms.nirs import SavitzkyGolay
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
 
     def make_step():
-        return {"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay(window_length=11, polyorder=2, deriv=1)], "action": "extend"}
+        return {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")], "action": "extend"}
 
     cv_oof, test_rmse = _feature_aug_oof_and_test(dataset, make_step)
 
@@ -3135,7 +3091,6 @@ def test_duplication_branch_detection() -> None:
     `_is_stacking_merge_step` distinguish the fusion tokens from a stacking merge. No CLI needed."""
     from sklearn.linear_model import Ridge
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import (
         _detect_duplication_branch,
         _detect_separation_branch,
@@ -3156,7 +3111,7 @@ def test_duplication_branch_detection() -> None:
     assert explicit is not None and explicit[1] == "mean"
 
     # Handled: branch features + branch model predictions + downstream model.
-    merge_all = _detect_duplication_branch([splitter, {"branch": [[StandardNormalVariate(), {"model": PLSRegression()}], [StandardNormalVariate(), {"model": Ridge()}]]}, {"merge": "all"}, {"model": Ridge(alpha=0.2)}])
+    merge_all = _detect_duplication_branch([splitter, {"branch": [[roles.SNV(), {"model": PLSRegression()}], [roles.SNV(), {"model": Ridge()}]]}, {"merge": "all"}, {"model": Ridge(alpha=0.2)}])
     assert merge_all is not None and merge_all[1] == "all"
 
     # The fusion token mapping (mean->mean value-average, proba_mean->probability-average) vs stacking.
@@ -3179,13 +3134,13 @@ def test_duplication_branch_detection() -> None:
     # a single branch (need ≥2 to fuse).
     assert _detect_duplication_branch([splitter, {"branch": [[{"model": PLSRegression()}]]}, {"merge": "mean"}]) is None
     # a modelless branch (fusion averages model predictions).
-    assert _detect_duplication_branch([splitter, {"branch": [[StandardNormalVariate()], [{"model": Ridge()}]]}, {"merge": "mean"}]) is None
+    assert _detect_duplication_branch([splitter, {"branch": [[roles.SNV()], [{"model": Ridge()}]]}, {"merge": "mean"}]) is None
     # a top-level transform before the branch belongs to every branch; one after it would be silently dropped.
-    shared, _ = _detect_duplication_branch([StandardNormalVariate(), splitter, branch, {"merge": "mean"}])
+    shared, _ = _detect_duplication_branch([roles.SNV(), splitter, branch, {"merge": "mean"}])
     assert [len(body) for body in shared] == [2, 2] and shared[0][0] is shared[1][0]
-    assert _detect_duplication_branch([splitter, branch, {"merge": "mean"}, StandardNormalVariate()]) is None
+    assert _detect_duplication_branch([splitter, branch, {"merge": "mean"}, roles.SNV()]) is None
     # merge=all requires branch-local models, because its prediction columns are part of the output.
-    assert _detect_duplication_branch([splitter, {"branch": [[StandardNormalVariate()], [StandardNormalVariate()]]}, {"merge": "all"}, {"model": Ridge()}]) is None
+    assert _detect_duplication_branch([splitter, {"branch": [[roles.SNV()], [roles.SNV()]]}, {"merge": "all"}, {"model": Ridge()}]) is None
     # no merge / no branch at all.
     assert _detect_duplication_branch([splitter, branch]) is None
     assert _detect_duplication_branch([splitter, {"merge": "mean"}]) is None
@@ -3313,7 +3268,6 @@ def test_stacking_branch_detection() -> None:
     from sklearn.linear_model import Ridge
 
     from nirs4all.operators.models.meta import CoverageStrategy, MetaModel, StackingConfig, StackingLevel, TestAggregation
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _detect_duplication_branch, _detect_stacking_branch
 
     splitter = KFold(n_splits=3, shuffle=True, random_state=42)
@@ -3360,11 +3314,11 @@ def test_stacking_branch_detection() -> None:
     assert concrete is not None and concrete[1].alpha == 0.2
     assert _detect_stacking_branch([splitter, branch, {"merge": "predictions"}, {"model": Ridge(), "alpha": {"_range_": [0.1, 1.0, 3]}}]) is None
     # Shared transforms are lowered into each base's fold-local fitted chain.
-    shared = _detect_stacking_branch([StandardNormalVariate(), splitter, branch, {"merge": "predictions"}, {"model": Ridge()}])
+    shared = _detect_stacking_branch([roles.SNV(), splitter, branch, {"merge": "predictions"}, {"model": Ridge()}])
     assert shared is not None
-    assert all(isinstance(body[0], StandardNormalVariate) for body in shared[0])
+    assert all(isinstance(body[0], roles.SNV) for body in shared[0])
     # A modelless base sub-pipeline (the base level needs a model to produce OOF).
-    assert _detect_stacking_branch([splitter, {"branch": [[StandardNormalVariate()], [{"model": Ridge()}]]}, {"merge": "predictions"}, {"model": Ridge()}]) is None
+    assert _detect_stacking_branch([splitter, {"branch": [[roles.SNV()], [{"model": Ridge()}]]}, {"merge": "predictions"}, {"model": Ridge()}]) is None
     # The duplication (fusion) detector must NOT claim the stacking (predictions-merge) shape.
     assert _detect_duplication_branch([splitter, branch, {"merge": "predictions"}, {"model": Ridge()}]) is None
 
@@ -3948,9 +3902,8 @@ def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
@@ -3967,7 +3920,7 @@ def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
         return np.asarray(dataset.y({"sample": sample_ints}), dtype=float)
 
     # best_rmse == sklearn final-test on the fused matrix (refit on full train, predict test).
-    final = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    final = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     final.fit(fused_x(train), y(train))
     sklearn_final_test = float(np.sqrt(mean_squared_error(y(test_ints).ravel(), np.asarray(final.predict(fused_x(test_ints))).ravel())))
     assert abs(result.best_rmse - sklearn_final_test) < 1e-3, (result.best_rmse, sklearn_final_test)
@@ -3976,7 +3929,7 @@ def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
-        fold_model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        fold_model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
         fold_model.fit(fused_x(train_ints), y(train_ints))
         pred = np.asarray(fold_model.predict(fused_x(val_ints))).ravel()
         true = y(val_ints).ravel()
@@ -3996,9 +3949,8 @@ def test_snv_before_pls_reads_the_joined_row_of_different_sources() -> None:
     from sklearn.metrics import mean_squared_error
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("multi_distinct"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
@@ -4009,8 +3961,8 @@ def test_snv_before_pls_reads_the_joined_row_of_different_sources() -> None:
 
     def fused_x(sample_ints: list[int]) -> np.ndarray:
         blocks = dataset.x({"sample": sample_ints}, layout="2d", concat_source=False)
-        joined = StandardNormalVariate().fit_transform(np.hstack([np.asarray(block) for block in blocks]))
-        each = np.hstack([StandardNormalVariate().fit_transform(np.asarray(block)) for block in blocks])
+        joined = roles.SNV().fit_transform(np.hstack([np.asarray(block) for block in blocks]))
+        each = np.hstack([roles.SNV().fit_transform(np.asarray(block)) for block in blocks])
         assert np.abs(joined - each).max() > 0.1, "the sources must tell both readings apart"
         return joined
 
@@ -4143,10 +4095,9 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
     from sklearn.metrics import mean_squared_error
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     n_comp = 5
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": roles.MBPLS(n_components=n_comp, standardize=True)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": roles.MBPLS(n_components=n_comp, standardize=True)}]
     result = nirs4all.run(pipeline, dataset_path("multi_distinct"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
@@ -4169,7 +4120,7 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
     def mbpls_predict(train_ids: list[int], predict_ids: list[int]) -> np.ndarray:
         """Direct MB-PLS multi-block: per-source SNV fit on train, MBPLS.fit([X1,X2,X3], y), predict."""
         x_train_blocks, x_pred_blocks = blocks(train_ids), blocks(predict_ids)
-        snvs = [clone(StandardNormalVariate()) for _ in x_train_blocks]
+        snvs = [clone(roles.SNV()) for _ in x_train_blocks]
         x_train_t = [snv.fit_transform(block) for snv, block in zip(snvs, x_train_blocks, strict=True)]
         x_pred_t = [snv.transform(block) for snv, block in zip(snvs, x_pred_blocks, strict=True)]
         model = roles.MBPLS(n_components=n_comp, standardize=True)
@@ -4233,7 +4184,6 @@ def test_by_source_branch_detection() -> None:
     No CLI (pure host-side)."""
     from n4m.roles import FirstDerivative
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _detect_by_source_branch, _detect_by_source_distinct_preproc_concat
 
     splitter = KFold(n_splits=3, shuffle=True, random_state=42)
@@ -4262,13 +4212,13 @@ def test_by_source_branch_detection() -> None:
     # no merge at all.
     assert _detect_by_source_branch([splitter, branch], n_sources=3) is None
     # a body without a model (fusion averages MODEL predictions).
-    assert _detect_by_source_branch([splitter, {"branch": {"by_source": True, "steps": [StandardNormalVariate()]}}, {"merge": "mean"}], n_sources=3) is None
+    assert _detect_by_source_branch([splitter, {"branch": {"by_source": True, "steps": [roles.SNV()]}}, {"merge": "mean"}], n_sources=3) is None
     # the per-source DICT body (different model per source) — a later slice, not the shared-body form.
     assert _detect_by_source_branch([splitter, {"branch": {"by_source": True, "steps": {"src0": [{"model": PLSRegression()}]}}}, {"merge": "mean"}], n_sources=3) is None
     # an unhandled branch option (values / min_samples / any key outside by_source/steps).
     assert _detect_by_source_branch([splitter, {"branch": {"by_source": True, "min_samples": 5, "steps": [{"model": PLSRegression()}]}}, {"merge": "mean"}], n_sources=3) is None
     # a top-level transform / a by_metadata branch (handled by the separation detector, not here).
-    assert _detect_by_source_branch([StandardNormalVariate(), splitter, branch, {"merge": "mean"}], n_sources=3) is None
+    assert _detect_by_source_branch([roles.SNV(), splitter, branch, {"merge": "mean"}], n_sources=3) is None
     assert _detect_by_source_branch([splitter, {"branch": {"by_metadata": "group", "steps": [{"model": PLSRegression()}]}}, {"merge": "mean"}], n_sources=3) is None
 
     distinct_concat = [
@@ -4277,7 +4227,7 @@ def test_by_source_branch_detection() -> None:
             "branch": {
                 "by_source": True,
                 "steps": {
-                    "source_0": [StandardNormalVariate()],
+                    "source_0": [roles.SNV()],
                     "source_1": [roles.MSC()],
                     "source_2": [FirstDerivative()],
                 },
@@ -4292,19 +4242,18 @@ def test_by_source_branch_detection() -> None:
     assert set(source_steps) == {"source_0", "source_1", "source_2"}
     assert downstream == [{"model": distinct_concat[-1]["model"]}]
     assert _detect_by_source_branch(distinct_concat, n_sources=3) is None
-    assert _detect_by_source_distinct_preproc_concat([splitter, {"branch": {"by_source": True, "steps": [StandardNormalVariate()]}}, {"merge": "concat"}, {"model": PLSRegression()}], n_sources=3) is None
-    assert _detect_by_source_distinct_preproc_concat([splitter, {"branch": {"by_source": True, "steps": {"source_0": [StandardNormalVariate()]}}}, {"merge": "concat"}, {"model": PLSRegression()}], n_sources=3) is None
+    assert _detect_by_source_distinct_preproc_concat([splitter, {"branch": {"by_source": True, "steps": [roles.SNV()]}}, {"merge": "concat"}, {"model": PLSRegression()}], n_sources=3) is None
+    assert _detect_by_source_distinct_preproc_concat([splitter, {"branch": {"by_source": True, "steps": {"source_0": [roles.SNV()]}}}, {"merge": "concat"}, {"model": PLSRegression()}], n_sources=3) is None
 
 
 def test_canonical_source_branch_binds_each_model_to_its_source() -> None:
     """`_canonical_source_branch` binds every MODEL node to its source via `metadata.source_index`, and
     the node runner's `_source_index` reads it back — the host-only wiring that makes late fusion by
     source a feature-axis selection (one source's block per branch). No CLI needed (pure host logic)."""
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.node_runner import _source_index
     from nirs4all.pipeline.dagml.run_backend import _canonical_source_branch
 
-    body = [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}]
+    body = [roles.SNV(), {"model": PLSRegression(n_components=5)}]
 
     for source_index in range(3):
         branch = _canonical_source_branch(body, source_index)
@@ -4566,11 +4515,10 @@ def test_multiple_models_fails_loud() -> None:
     from sklearn.model_selection import ShuffleSplit
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     plain = [
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=5)},
         {"model": Ridge(alpha=1.0)},
@@ -4584,7 +4532,7 @@ def test_multiple_models_fails_loud() -> None:
     u02 = [
         MinMaxScaler(),
         {"y_processing": MinMaxScaler()},
-        {"feature_augmentation": {"_or_": [roles.Detrend, FirstDerivative, Gaussian, SavitzkyGolay, Haar], "pick": 2, "count": 3}},
+        {"feature_augmentation": {"_or_": [roles.Detrend, FirstDerivative, Gaussian, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Haar], "pick": 2, "count": 3}},
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {"name": "PLS-5", "model": PLSRegression(n_components=5)},
         {"name": "PLS-10", "model": PLSRegression(n_components=10)},
@@ -4953,10 +4901,9 @@ def test_dagml_result_export_uses_captured_refit_without_results_path(tmp_path: 
     import joblib
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     result = nirs4all.run(
-        [StandardNormalVariate(), KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         engine="dag-ml",
     )
@@ -5078,14 +5025,13 @@ def test_public_run_engine_dagml_generator_range_param_keyed() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     pipeline = _gen_case("generator_range_n_components")
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    variants = [([StandardNormalVariate], (lambda nc=nc: _PLS(n_components=nc))) for nc in (5, 10, 15, 20, 25)]
+    variants = [([roles.SNV], (lambda nc=nc: _PLS(n_components=nc))) for nc in (5, 10, 15, 20, 25)]
     assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
 
 
@@ -5095,7 +5041,6 @@ def test_public_run_engine_dagml_generator_log_range_param_keyed() -> None:
     from sklearn.linear_model import Ridge
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     pipeline = _gen_case("generator_log_range_alpha")
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
@@ -5103,7 +5048,7 @@ def test_public_run_engine_dagml_generator_log_range_param_keyed() -> None:
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     alphas = [1e-4, 1e-3, 1e-2, 1e-1, 1e0]  # _log_range_ [1e-4, 1e0, 5] geometric, end-inclusive
-    variants = [([StandardNormalVariate], (lambda a=a: Ridge(alpha=a))) for a in alphas]
+    variants = [([roles.SNV], (lambda a=a: Ridge(alpha=a))) for a in alphas]
     assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
 
 
@@ -5115,14 +5060,13 @@ def test_public_run_engine_dagml_generator_grid_param_keyed() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     pipeline = _gen_case("generator_grid_n_components_scale")
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    variants = [([StandardNormalVariate], (lambda nc=nc, sc=sc: _PLS(n_components=nc, scale=sc))) for nc, sc in product((5, 10, 15), (True, False))]
+    variants = [([roles.SNV], (lambda nc=nc, sc=sc: _PLS(n_components=nc, scale=sc))) for nc, sc in product((5, 10, 15), (True, False))]
     assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
 
 
@@ -5132,7 +5076,6 @@ def test_public_run_engine_dagml_generator_zip_param_keyed() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     pipeline = _gen_case("generator_zip_paired")
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
@@ -5140,7 +5083,7 @@ def test_public_run_engine_dagml_generator_zip_param_keyed() -> None:
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     pairs = list(zip((5, 10, 15), (True, False, True), strict=True))  # _zip_ pairs the columns by position
-    variants = [([StandardNormalVariate], (lambda nc=nc, sc=sc: _PLS(n_components=nc, scale=sc))) for nc, sc in pairs]
+    variants = [([roles.SNV], (lambda nc=nc, sc=sc: _PLS(n_components=nc, scale=sc))) for nc, sc in pairs]
     assert abs(result.best_rmse - _best_variant_test_rmse(dataset, variants)) < 1e-3, result.best_rmse
 
 
@@ -5174,14 +5117,13 @@ def test_public_run_engine_dagml_generator_cartesian_stages() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms import StandardNormalVariate as _SNV
 
     pipeline = _gen_case("generator_cartesian_stages")
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    variants = [([a, b], (lambda: _PLS(n_components=10))) for a, b in product((_SNV, roles.MSC), (roles.Detrend, FirstDerivative))]
+    variants = [([a, b], (lambda: _PLS(n_components=10))) for a, b in product((roles.SNV, roles.MSC), (roles.Detrend, FirstDerivative))]
     # `best_rmse` describes the SELECTED variant (the lowest-OOF-CV stage combination), reading its refit
     # final-test RMSE — same model `best_score` describes (RunResult._selected_metric anchors every scalar
     # shortcut on the selected model). For a single-model sweep best_rmse == best_score == that variant's
@@ -5203,14 +5145,13 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms import StandardNormalVariate as _SNV
 
     pipeline = _gen_case("generator_or_with_pick")
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    variants = [(list(pair), (lambda: _PLS(n_components=10))) for pair in combinations((_SNV, roles.MSC, roles.Detrend, FirstDerivative), 2)]
+    variants = [(list(pair), (lambda: _PLS(n_components=10))) for pair in combinations((roles.SNV, roles.MSC, roles.Detrend, FirstDerivative), 2)]
     # `best_rmse` describes the SELECTED pair (lowest-OOF-CV), reading its refit final-test RMSE — the same
     # model `best_score` describes (RunResult._selected_metric anchors every shortcut on the selected
     # model); for a single-model sweep best_rmse == best_score == that pair's test, agreeing across engines.
@@ -5231,7 +5172,6 @@ def test_public_run_engine_dagml_multi_source_baseline() -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     result = nirs4all.run(_gen_case("multi_source_baseline_snv_plsr", "multi"), dataset_path("multi"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
@@ -5253,12 +5193,12 @@ def test_public_run_engine_dagml_multi_source_baseline() -> None:
     acc: dict[int, float] = {}
     cnt: dict[int, int] = {}
     for train_ids, val_ids in folds:
-        model = make_pipeline(StandardNormalVariate(), _PLS(n_components=10))
+        model = make_pipeline(roles.SNV(), _PLS(n_components=10))
         model.fit(fused(train_ids), yof(train_ids))
         for sample_int, pred in zip(val_ids, np.asarray(model.predict(fused(val_ids))).ravel(), strict=True):
             acc[sample_int] = acc.get(sample_int, 0.0) + float(pred)
             cnt[sample_int] = cnt.get(sample_int, 0) + 1
-    final = make_pipeline(StandardNormalVariate(), _PLS(n_components=10))
+    final = make_pipeline(roles.SNV(), _PLS(n_components=10))
     final.fit(fused(train), yof(train))
     baseline_test = float(np.sqrt(mean_squared_error(yof(test), np.asarray(final.predict(fused(test))).ravel())))
     assert abs(result.best_rmse - baseline_test) < 1e-3, (result.best_rmse, baseline_test)
@@ -5272,7 +5212,6 @@ def test_snv_before_pls_reads_the_joined_row_of_different_sources_with_a_shuffle
     from sklearn.model_selection import ShuffleSplit
 
     import nirs4all
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     result = nirs4all.run(_gen_case("multi_source_baseline_snv_plsr", "multi"), dataset_path("multi_distinct"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
@@ -5283,7 +5222,7 @@ def test_snv_before_pls_reads_the_joined_row_of_different_sources_with_a_shuffle
 
     def fused(ids):
         blocks = dataset.x({"sample": [int(s) for s in ids]}, layout="2d", concat_source=False)
-        return StandardNormalVariate().fit_transform(np.hstack([np.asarray(block) for block in blocks]))
+        return roles.SNV().fit_transform(np.hstack([np.asarray(block) for block in blocks]))
 
     def yof(ids):
         block = np.asarray(dataset.y({"sample": [int(s) for s in ids]}), dtype=float)

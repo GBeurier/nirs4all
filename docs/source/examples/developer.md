@@ -41,20 +41,20 @@ Pipeline branching enables running multiple parallel sub-pipelines ("branches"),
 from n4m import roles
 # List syntax: Simple parallel branches
 {"branch": [
-    [SNV()],              # Branch 0
+    [roles.SNV()],              # Branch 0
     [roles.MSC()],              # Branch 1
     [FirstDerivative()],  # Branch 2
 ]}
 
 # Dict syntax: Named branches
 {"branch": {
-    "snv": [SNV()],
+    "snv": [roles.SNV()],
     "msc": [roles.MSC()],
     "derivative": [FirstDerivative()],
 }}
 
 # Generator syntax: Dynamic branches
-{"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}}
+{"branch": {"_or_": [roles.SNV(), roles.MSC(), FirstDerivative()]}}
 ```
 
 #### What Branches Share
@@ -124,7 +124,7 @@ pipeline = [
 pipeline = [
     # Per-source preprocessing
     {"branch": {"by_source": True, "steps": {
-        "source_0": [SNV(), FirstDerivative()],
+        "source_0": [roles.SNV(), FirstDerivative()],
         "source_1": [StandardScaler()],
     }}},
 
@@ -267,7 +267,7 @@ from nirs4all.operators.models.pytorch.nicon import nicon
 
 pipeline = [
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=3),
 
     # The input size comes from the data
@@ -465,7 +465,7 @@ and [packaged SGD](https://github.com/GBeurier/nirs4all/tree/main/examples/devel
 pipeline = [
     KFold(n_splits=3),
     {"branch": {
-        "snv_pls": [StandardNormalVariate(), PLSRegression(n_components=10)],
+        "snv_pls": [roles.SNV(), PLSRegression(n_components=10)],
         "forest": [StandardScaler(), RandomForestRegressor(n_estimators=100, n_jobs=2, random_state=42)],
     }},
 ]

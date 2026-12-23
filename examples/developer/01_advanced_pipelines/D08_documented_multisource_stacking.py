@@ -29,7 +29,6 @@ import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import ResidualModel
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 
 def main() -> None:
@@ -48,8 +47,8 @@ def main() -> None:
     pipeline = [
         KFold(n_splits=3, shuffle=True, random_state=17),
         {"branch": {
-            "normalized": [SNV()],
-            "smoothed": [SavitzkyGolay(window_length=7, polyorder=2, deriv=0)],
+            "normalized": [roles.SNV()],
+            "smoothed": [roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp")],
         }},
         {"merge": "features"},
         {"model": Ridge(alpha=1.0)},
@@ -75,7 +74,7 @@ def main() -> None:
     stacking = [
         KFold(n_splits=3, shuffle=True, random_state=17),
         {"branch": {
-            "pls": [SNV(), {"model": PLSRegression(n_components=3)}],
+            "pls": [roles.SNV(), {"model": PLSRegression(n_components=3)}],
             "ridge": [roles.MSC(), {"model": Ridge(alpha=1.0)}],
         }},
         {"merge": "predictions"},
@@ -114,7 +113,7 @@ def main() -> None:
     pipeline = [
         KFold(n_splits=3, shuffle=True, random_state=17),
         {"branch": {"by_source": True, "steps": {
-            "source_0": [SNV()],
+            "source_0": [roles.SNV()],
             "source_1": [StandardScaler()],
         }}},
         {"merge": {"sources": "concat"}},

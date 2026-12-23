@@ -18,7 +18,7 @@ Read {doc}`nodes/model` for the worked result figure, expected dimensions and ex
 {
   "pipeline": [
     {
-      "class": "nirs4all.operators.transforms.StandardNormalVariate"
+      "class": "n4m:preprocessing.scatter.snv"
     },
     {
       "split": {
@@ -49,7 +49,7 @@ Read {doc}`nodes/model` for the worked result figure, expected dimensions and ex
 
 ```yaml
 pipeline:
-- class: nirs4all.operators.transforms.StandardNormalVariate
+- class: n4m:preprocessing.scatter.snv
 - split:
     class: sklearn.model_selection.KFold
     params:
@@ -68,12 +68,12 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    SNV(), KFold(n_splits=3, shuffle=True, random_state=42),
+    roles.SNV(), KFold(n_splits=3, shuffle=True, random_state=42),
     {"model": PLSRegression(n_components=2), "name": "PLS-2"},
 ]
 ```
@@ -359,7 +359,7 @@ evidence, not simply a larger component count.
 ```json
 {
   "pipeline": [
-    "nirs4all.operators.transforms.scalers.StandardNormalVariate",
+    "n4m:preprocessing.scatter.snv",
     {
       "class": "sklearn.model_selection._split.KFold",
       "params": {
@@ -400,7 +400,7 @@ evidence, not simply a larger component count.
 
 ```yaml
 pipeline:
-- nirs4all.operators.transforms.scalers.StandardNormalVariate
+- n4m:preprocessing.scatter.snv
 - class: sklearn.model_selection._split.KFold
   params:
     shuffle: true
@@ -424,11 +424,11 @@ pipeline:
 ```python
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 # Define three alternative calibrations in Python.
 pipeline = [
-    SNV(),
+    roles.SNV(),
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"_or_": [
         {"model": PLSRegression(n_components=2)},
@@ -494,14 +494,14 @@ evaluation and persistence; direct fitting is not a validation protocol.
 import numpy as np
 from sklearn.linear_model import Ridge
 from nirs4all.operators.models import MultimodalRegressor, TensorPCA
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 rng = np.random.default_rng(42)
 spectra = rng.normal(size=(30, 21))
 images = rng.normal(size=(30, 4, 4))
 y = spectra[:, 3] + images.mean(axis=(1, 2))
 model = MultimodalRegressor(
-    transformers={"nir": SNV(), "image": TensorPCA(n_components=3)},
+    transformers={"nir": roles.SNV(), "image": TensorPCA(n_components=3)},
     model=Ridge(alpha=1.0), fusion="early",
 )
 model.fit([spectra[:24], images[:24]], y[:24])

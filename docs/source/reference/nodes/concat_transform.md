@@ -45,7 +45,7 @@ For a recipe that runs in those languages, use {doc}`/guide/languages`.
     {
       "concat_transform": [
         {
-          "class": "nirs4all.operators.transforms.StandardNormalVariate"
+          "class": "n4m:preprocessing.scatter.snv"
         },
         {
           "class": "sklearn.decomposition.PCA",
@@ -80,7 +80,7 @@ pipeline:
       shuffle: true
       random_state: 17
 - concat_transform:
-  - class: nirs4all.operators.transforms.StandardNormalVariate
+  - class: n4m:preprocessing.scatter.snv
   - class: sklearn.decomposition.PCA
     params:
       n_components: 3
@@ -102,7 +102,7 @@ from nirs4all.data.dataset import SpectroDataset
 from sklearn.model_selection import KFold
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 rng = np.random.default_rng(17)
 X = rng.normal(size=(48, 31))
@@ -116,7 +116,7 @@ dataset.add_targets(y.reshape(-1, 1))
 
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
-    {"concat_transform": [SNV(), PCA(n_components=3)]},
+    {"concat_transform": [roles.SNV(), PCA(n_components=3)]},
     {"model": Ridge(alpha=1.0)},
 ]
 with tempfile.TemporaryDirectory() as workspace:
@@ -172,7 +172,7 @@ Keep 31 raw wavelengths and add three PCA scores **after SNV**:
         null,
         [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           },
           {
             "class": "sklearn.decomposition.PCA",
@@ -209,7 +209,7 @@ pipeline:
       random_state: 17
 - concat_transform:
   - null
-  - - class: nirs4all.operators.transforms.StandardNormalVariate
+  - - class: n4m:preprocessing.scatter.snv
     - class: sklearn.decomposition.PCA
       params:
         n_components: 3
@@ -224,13 +224,13 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 pipeline = [{'split': KFold(n_splits=3, shuffle=True, random_state=17)},
- {'concat_transform': [None, [SNV(), PCA(n_components=3)]]},
+ {'concat_transform': [None, [roles.SNV(), PCA(n_components=3)]]},
  {'model': Ridge(alpha=1.0)}]
 ```
 :::

@@ -27,6 +27,7 @@ Difficulty: ★★☆☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import Gaussian
 
 # Third-party imports
@@ -36,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 
 # Parse command-line arguments
@@ -83,8 +83,8 @@ pipeline = [
     {"y_processing": MinMaxScaler},
     MinMaxScaler,
     Gaussian,
-    SavitzkyGolay,
-    StandardNormalVariate,
+    roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
+    roles.SNV,
     PLSRegression(n_components=16),
 ]
 

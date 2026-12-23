@@ -10,6 +10,7 @@ Also tests parallelization (n_jobs > 1) with separation branch generators.
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
@@ -17,7 +18,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from tests._legacy_orchestrator import PipelineOrchestrator
 from tests._legacy_runner import PipelineRunner
@@ -117,7 +117,7 @@ class TestBySourceWithGenerators:
                     "source_0": [
                         {"_cartesian_": [
                             {"_or_": [StandardScaler(), MinMaxScaler()]},
-                            {"_or_": [None, StandardNormalVariate()]},
+                            {"_or_": [None, roles.SNV()]},
                         ]},
                         PLSRegression(5),
                     ],
@@ -350,7 +350,7 @@ class TestNestedGeneratorsInSeparationBranches:
                     "source_0": [
                         {"_cartesian_": [
                             {"_or_": [StandardScaler(), MinMaxScaler()]},
-                            {"_or_": [StandardNormalVariate(), None]},
+                            {"_or_": [roles.SNV(), None]},
                         ]},
                         PLSRegression(5),
                     ],

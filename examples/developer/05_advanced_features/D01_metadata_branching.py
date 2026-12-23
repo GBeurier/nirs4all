@@ -45,7 +45,6 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D01 Metadata Branching Example')
@@ -109,7 +108,7 @@ pipeline_basic = [
     {"branch": {
         "by_metadata": "variety",
         "steps": {
-            "variety_A": [SNV()],
+            "variety_A": [roles.SNV()],
             "variety_B": [roles.MSC()],
             "variety_C": [FirstDerivative()],
         }
@@ -149,7 +148,7 @@ pipeline_auto = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "by_metadata": "instrument",
-        "steps": [SNV()],  # Applied to all instrument branches
+        "steps": [roles.SNV()],  # Applied to all instrument branches
     }},
     {"merge": "concat"},
     PLSRegression(n_components=5),
@@ -196,8 +195,8 @@ pipeline_grouped = [
             "benchtop": ["NIR_500", "NIR_700"],
         },
         "steps": {
-            "portable": [SNV(), FirstDerivative()],
-            "benchtop": [SNV()],
+            "portable": [roles.SNV(), FirstDerivative()],
+            "benchtop": [roles.SNV()],
         }
     }},
     {"merge": "concat"},
@@ -233,7 +232,7 @@ pipeline_per_branch_model = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "by_metadata": "farm",
-        "steps": [SNV(), PLSRegression(n_components=5)],  # Separate model per farm
+        "steps": [roles.SNV(), PLSRegression(n_components=5)],  # Separate model per farm
     }},
     {"merge": "concat"},  # Collect predictions from all farms
 ]
@@ -267,7 +266,7 @@ pipeline_min_samples = [
     {"branch": {
         "by_metadata": "variety",
         "min_samples": 10,  # Skip varieties with fewer than 10 samples
-        "steps": [SNV()],
+        "steps": [roles.SNV()],
     }},
     {"merge": "concat"},
     PLSRegression(n_components=5),
@@ -303,7 +302,7 @@ pipeline_combined = [
     {"branch": {
         "by_metadata": "instrument",
         "steps": {
-            "NIR_500": [SNV()],
+            "NIR_500": [roles.SNV()],
             "NIR_700": [roles.MSC()],
         }
     }},

@@ -225,7 +225,7 @@ def test_a_scaler_per_site_removes_the_difference_between_sites(tmp_path: Path) 
 
 def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
     """A row-wise step runs for that site. A scaler learns from all training rows of the fold, and a warning says so."""
-    from nirs4all.operators.transforms import StandardNormalVariate
+    from n4m import roles
 
     sites = np.array(["west"] * 12 + ["east"] * 24 + ["west", "east"] * 3)
     data, X, y = _site_offsets(sites, 36)
@@ -236,7 +236,7 @@ def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
     centered = X.astype(float) - X.mean(axis=1, keepdims=True, dtype=float)
     rowwise = centered / X.std(axis=1, keepdims=True, dtype=float)
     held_out = np.concatenate([Ridge().fit(rowwise[fit], y[fit]).predict(rowwise[rows]) for fit, rows in KFold(3).split(np.arange(36))])
-    with nirs4all.run(recipe(StandardNormalVariate()), data, workspace_path=tmp_path / "rowwise", save_charts=False, verbose=0) as result:
+    with nirs4all.run(recipe(roles.SNV()), data, workspace_path=tmp_path / "rowwise", save_charts=False, verbose=0) as result:
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y[:36]) ** 2)), rel=1e-4)
 
     held_out = []

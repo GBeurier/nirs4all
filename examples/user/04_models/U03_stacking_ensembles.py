@@ -28,6 +28,7 @@ import argparse
 import os
 
 import matplotlib.pyplot as plt
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -49,7 +50,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -119,7 +119,7 @@ stacking_regressor = StackingRegressor(
 pipeline_stacking = [
     MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
 
     ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
@@ -169,7 +169,7 @@ result_voting = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -221,7 +221,7 @@ Stacking for classification with Logistic Regression meta-learner.
         engine="dag-ml",
         pipeline=[
             StandardScaler(),
-            StandardNormalVariate(),
+            roles.SNV(),
     
             ShuffleSplit(n_splits=2, random_state=42),
     
@@ -273,7 +273,7 @@ VotingClassifier supports:
         engine="dag-ml",
         pipeline=[
             StandardScaler(),
-            StandardNormalVariate(),
+            roles.SNV(),
     
             ShuffleSplit(n_splits=2, random_state=42),
     
@@ -328,7 +328,7 @@ Customize ensemble parameters:
         engine="dag-ml",
         pipeline=[
             MinMaxScaler(),
-            StandardNormalVariate(),
+            roles.SNV(),
     
             ShuffleSplit(n_splits=2, random_state=42),
     

@@ -24,7 +24,7 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
 {
   "pipeline": [
     {
-      "class": "nirs4all.operators.transforms.StandardNormalVariate"
+      "class": "n4m:preprocessing.scatter.snv"
     },
     {
       "split": {
@@ -55,7 +55,7 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
 
 ```yaml
 pipeline:
-- class: nirs4all.operators.transforms.StandardNormalVariate
+- class: n4m:preprocessing.scatter.snv
 - split:
     class: sklearn.model_selection.KFold
     params:
@@ -74,12 +74,12 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    SNV(), KFold(n_splits=3, shuffle=True, random_state=42),
+    roles.SNV(), KFold(n_splits=3, shuffle=True, random_state=42),
     {"model": PLSRegression(n_components=2), "name": "PLS-2"},
 ]
 ```

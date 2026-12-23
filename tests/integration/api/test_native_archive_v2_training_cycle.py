@@ -16,6 +16,7 @@ from typing import cast
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
@@ -24,7 +25,6 @@ from nirs4all.api.native_archive_training import (
     NativeMethodsArchiveRunResult,
 )
 from nirs4all.api.session import Session, SessionClosedError
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.dagml.core_archive_replay import CoreArchiveReplayError
 from tests._runner_guard import forbid_pipeline_runner
 
@@ -45,8 +45,8 @@ def _pipeline() -> list[object]:
 def _portable_roadmap_pipeline() -> list[object]:
     return [
         KFold(n_splits=3),
-        StandardNormalVariate(),
-        SavitzkyGolay(window_length=3, polyorder=1),
+        roles.SNV(),
+        roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp"),
         {"model": PLSRegression(n_components=1)},
     ]
 
@@ -110,8 +110,8 @@ def test_native_archive_training_lowers_defaults_and_refuses_unsupported_pipelin
 
     defaults = lowerer._portable_methods_pls_params(  # noqa: SLF001 - focused lowering contract
         [
-            StandardNormalVariate,
-            SavitzkyGolay,
+            roles.SNV,
+            roles.SavitzkyGolay,
             {"model": PLSRegression(n_components=1)},
         ]
     )
@@ -125,20 +125,20 @@ def test_native_archive_training_lowers_defaults_and_refuses_unsupported_pipelin
     unsupported = (
         [
             KFold(n_splits=3),
-            SavitzkyGolay(window_length=3, polyorder=1),
-            StandardNormalVariate(),
+            roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp"),
+            roles.SNV(),
             {"model": PLSRegression(n_components=1)},
         ],
         [
             KFold(n_splits=3),
-            StandardNormalVariate(),
-            SavitzkyGolay(window_length=3, polyorder=1, deriv=1),
+            roles.SNV(),
+            roles.SavitzkyGolay(window_length=3, polyorder=1, deriv=1, mode="interp"),
             {"model": PLSRegression(n_components=1)},
         ],
         [
             KFold(n_splits=3),
-            StandardNormalVariate(),
-            SavitzkyGolay(window_length=3, polyorder=1),
+            roles.SNV(),
+            roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp"),
             {"model": PLSRegression(n_components=1, scale=False)},
         ],
     )
@@ -493,11 +493,11 @@ def test_real_native_run_saves_and_replays_after_process_close(tmp_path: Path) -
     assert all(len(row) == 2 for row in observed["direct_values"])
     assert "Session is closed" in observed["closed_refusal"]
     assert all(math.isfinite(value) for row in observed["direct_values"] for value in row)
-    transformed_train = SavitzkyGolay(window_length=3, polyorder=1).fit_transform(
-        StandardNormalVariate().fit_transform(np.asarray(training_dataset["X"]))
+    transformed_train = roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp").fit_transform(
+        roles.SNV().fit_transform(np.asarray(training_dataset["X"]))
     )
-    transformed_predict = SavitzkyGolay(window_length=3, polyorder=1).fit_transform(
-        StandardNormalVariate().fit_transform(np.asarray(prediction_features))
+    transformed_predict = roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp").fit_transform(
+        roles.SNV().fit_transform(np.asarray(prediction_features))
     )
     oracle = PLSRegression(n_components=1).fit(
         transformed_train,

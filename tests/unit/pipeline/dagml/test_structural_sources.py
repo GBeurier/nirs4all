@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.compose import ColumnTransformer
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
@@ -15,7 +16,6 @@ from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 from nirs4all.pipeline.dagml.structural_sources import build_source_selection_step
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure, validate_structural_profile
 from nirs4all.pipeline.dagml_bridge import lower_structural_hpo_pipeline
@@ -115,7 +115,7 @@ def _forbid_native_or_fit(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("compile_pipeline_dsl_artifact_with_controllers", "prepare_host_hpo_structural_catalogue"):
         monkeypatch.setattr(dag_ml, name, forbidden)
     monkeypatch.setattr(Optimizer, "__init__", forbidden)
-    for cls in (StandardScaler, SNV, SavitzkyGolay, Ridge, PLSRegression):
+    for cls in (StandardScaler, roles.SNV, roles.SavitzkyGolay, Ridge, PLSRegression):
         monkeypatch.setattr(cls, "fit", forbidden)
 
 
@@ -156,8 +156,8 @@ def test_source_indices_names_and_alias_duplicates_resolve_before_catalogue(sele
 
 
 @pytest.mark.parametrize("operator,components,match", [
-    (SavitzkyGolay(window_length=5, polyorder=2), 2, "window_length.*feature width"),
-    (SNV(ddof=4), 2, "ddof.*feature width"),
+    (roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"), 2, "window_length.*feature width"),
+    (roles.SNV(ddof=4), 2, "ddof.*feature width"),
     (StandardScaler(), 5, "(?i)(component|feature|width)"),
 ])
 def test_all_source_choices_bound_transform_and_model_width_before_catalogue(

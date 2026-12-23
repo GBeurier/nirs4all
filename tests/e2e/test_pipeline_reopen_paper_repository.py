@@ -8,12 +8,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.sklearn import NIRSPipeline
 from nirs4all.workspace.store import WorkspaceStore
 from tests import _legacy_oracle
@@ -25,7 +25,7 @@ PIPELINE_DESCRIPTOR = {
     "pipeline": [
         {
             "role": "transform",
-            "class": "nirs4all.operators.transforms.StandardNormalVariate",
+            "class": "n4m:preprocessing.scatter.snv",
             "params": {},
         },
         {
@@ -85,7 +85,7 @@ def _load_saved_pipeline(path: Path) -> list[Any]:
     for step in descriptor["pipeline"]:
         class_name = step["class"]
         params = dict(step.get("params") or {})
-        if class_name == "nirs4all.operators.transforms.StandardNormalVariate":
+        if class_name == "n4m:preprocessing.scatter.snv":
             reopened.append(StandardNormalVariate(**params))
         elif class_name == "sklearn.model_selection.ShuffleSplit":
             reopened.append(ShuffleSplit(**params))
@@ -101,7 +101,7 @@ def _repository_refit_recipe() -> dict[str, Any]:
         "name": "paper repository refit parity smoke",
         "pipeline": [
             {
-                "class": "nirs4all.operators.transforms.StandardNormalVariate",
+                "class": "n4m:preprocessing.scatter.snv",
                 "params": {},
             },
             {

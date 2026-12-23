@@ -28,6 +28,8 @@ Difficulty: ★★★★☆
 import argparse
 from pathlib import Path
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -35,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D02 Retrain Modes Example')
@@ -76,7 +77,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {"y_processing": StandardScaler()},
         PLSRegression(n_components=10),
     ],

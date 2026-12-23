@@ -45,8 +45,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -82,7 +80,7 @@ pipeline_basic = [
     MinMaxScaler(),  # Fold-local preprocessing for every branch
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": [
-        [SNV(), {"model": PLSRegression(n_components=5)}],              # Branch 0: SNV preprocessing
+        [roles.SNV(), {"model": PLSRegression(n_components=5)}],              # Branch 0: SNV preprocessing
         [roles.MSC(), {"model": PLSRegression(n_components=5)}],              # Branch 1: MSC preprocessing
         [FirstDerivative(), {"model": PLSRegression(n_components=5)}],  # Branch 2: First derivative
     ]},
@@ -124,9 +122,9 @@ pipeline_named = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [SNV(), {"model": PLSRegression(n_components=5)}],
+        "snv": [roles.SNV(), {"model": PLSRegression(n_components=5)}],
         "msc": [roles.MSC(), {"model": PLSRegression(n_components=5)}],
-        "savgol": [SavitzkyGolay(window_length=11, polyorder=2), {"model": PLSRegression(n_components=5)}],
+        "savgol": [roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"), {"model": PLSRegression(n_components=5)}],
         "derivative": [FirstDerivative(), {"model": PLSRegression(n_components=5)}],
     }},
 ]
@@ -158,7 +156,7 @@ This is useful when comparing many preprocessing options.
 pipeline_generator = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"_or_": [SNV(), roles.MSC(), FirstDerivative(), SecondDerivative()]},
+    {"_or_": [roles.SNV(), roles.MSC(), FirstDerivative(), SecondDerivative()]},
     {"model": PLSRegression(n_components=5)},
 ]
 
@@ -190,7 +188,7 @@ pipeline_multistep = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "snv_scaled_y": [
-            SNV(),
+            roles.SNV(),
             {"y_processing": StandardScaler()},  # Branch-specific Y scaling
             {"model": PLSRegression(n_components=5)},
         ],
@@ -201,7 +199,7 @@ pipeline_multistep = [
         ],
         "derivative_savgol": [
             FirstDerivative(),
-            SavitzkyGolay(window_length=11, polyorder=2),
+            roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
             {"model": PLSRegression(n_components=5)},
         ],
     }},
@@ -235,8 +233,8 @@ pipeline_in_branch = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "snv_pls5": [SNV(), PLSRegression(n_components=5)],
-        "snv_pls10": [SNV(), PLSRegression(n_components=10)],
+        "snv_pls5": [roles.SNV(), PLSRegression(n_components=5)],
+        "snv_pls10": [roles.SNV(), PLSRegression(n_components=10)],
         "msc_pls5": [roles.MSC(), PLSRegression(n_components=5)],
         "msc_pls10": [roles.MSC(), PLSRegression(n_components=10)],
     }},
@@ -285,7 +283,7 @@ pipeline_separation = [
     # Each unique farm value creates a separate branch
     {"branch": {
         "by_metadata": "farm",  # Each farm gets its own branch
-        "steps": [SNV(), {"model": PLSRegression(n_components=5)}],       # Same preprocessing for all
+        "steps": [roles.SNV(), {"model": PLSRegression(n_components=5)}],       # Same preprocessing for all
     }},
 ]
 

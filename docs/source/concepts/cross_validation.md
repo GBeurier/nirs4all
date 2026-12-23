@@ -39,7 +39,7 @@ splitter defines how many folds to create and how to assign samples.
 from sklearn.model_selection import ShuffleSplit
 
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, test_size=0.2),
     {"model": PLSRegression(n_components=10)},
 ]

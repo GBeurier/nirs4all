@@ -42,7 +42,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters.base import SampleFilter
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError
 
@@ -170,7 +169,7 @@ def test_operator_choice_label_demotes_on_downstream_non_json_param() -> None:
             return params
 
     with pytest.raises(DagMlUnsupported):
-        operator_choice_variant_label(SNV, [{"model": NonJsonModel()}])
+        operator_choice_variant_label(roles.SNV, [{"model": NonJsonModel()}])
 
 
 def test_operator_choice_label_demotes_on_downstream_non_json_sibling() -> None:
@@ -179,7 +178,7 @@ def test_operator_choice_label_demotes_on_downstream_non_json_sibling() -> None:
     from nirs4all.pipeline.dagml_bridge import operator_choice_variant_label
 
     with pytest.raises(DagMlUnsupported):
-        operator_choice_variant_label(SNV, [{"model": PLSRegression(n_components=2), "weird_sibling": object()}])
+        operator_choice_variant_label(roles.SNV, [{"model": PLSRegression(n_components=2), "weird_sibling": object()}])
 
 
 def test_operator_choice_label_demotes_on_downstream_non_string_param_key() -> None:
@@ -199,7 +198,7 @@ def test_operator_choice_label_demotes_on_downstream_non_string_param_key() -> N
             return params
 
     with pytest.raises(DagMlUnsupported):
-        operator_choice_variant_label(SNV, [{"model": NonStringKeyModel()}])
+        operator_choice_variant_label(roles.SNV, [{"model": NonStringKeyModel()}])
 
 
 def test_operator_choice_label_demotes_on_downstream_non_string_sibling_key() -> None:
@@ -213,7 +212,7 @@ def test_operator_choice_label_demotes_on_downstream_non_string_sibling_key() ->
     from nirs4all.pipeline.dagml_bridge import operator_choice_variant_label
 
     with pytest.raises(DagMlUnsupported):
-        operator_choice_variant_label(SNV, [{"model": PLSRegression(n_components=2), 1: "x"}])
+        operator_choice_variant_label(roles.SNV, [{"model": PLSRegression(n_components=2), 1: "x"}])
 
 
 def test_generated_operator_choice_labels_match_dagml() -> None:
@@ -226,7 +225,7 @@ def test_generated_operator_choice_labels_match_dagml() -> None:
     from nirs4all.pipeline.dagml_bridge import operator_choice_variant_label
 
     downstream = [{"model": PLSRegression(n_components=10)}]
-    assert operator_choice_variant_label(SNV, downstream).startswith("90d63b51")
+    assert operator_choice_variant_label(roles.SNV, downstream).startswith("90d63b51")
     assert operator_choice_variant_label(roles.MSC, downstream).startswith("2a00512e")
     assert operator_choice_variant_label(roles.Detrend, downstream).startswith("6718205f")
 
@@ -240,7 +239,7 @@ def test_flat_predicate_admits_routable_bare_or() -> None:
     """A bare ``_or_`` of routable transforms IS flat-single (eligible for native)."""
     from nirs4all.pipeline.dagml.detect import _is_flat_single_operator_generator
 
-    pipeline = [{"_or_": [SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
+    pipeline = [{"_or_": [roles.SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
     assert _is_flat_single_operator_generator(pipeline) is True
 
 
@@ -249,7 +248,7 @@ def test_flat_predicate_admits_supported_wavelength_choice() -> None:
     from nirs4all.pipeline.dagml.detect import _is_flat_single_operator_generator
 
     pipeline = [
-        {"_or_": [SNV, roles.Resampler(target_wavelengths=np.array([1.0, 2.0, 3.0]))]},
+        {"_or_": [roles.SNV, roles.Resampler(target_wavelengths=np.array([1.0, 2.0, 3.0]))]},
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -260,7 +259,7 @@ def test_flat_predicate_rejects_scalar_choice() -> None:
     """A non-operator scalar choice keeps the pipeline OFF native (not routable)."""
     from nirs4all.pipeline.dagml.detect import _is_flat_single_operator_generator
 
-    pipeline = [{"_or_": [SNV, 42]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
+    pipeline = [{"_or_": [roles.SNV, 42]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
     assert _is_flat_single_operator_generator(pipeline) is False
 
 
@@ -278,14 +277,14 @@ def test_flat_predicate_rejects_non_importable_choice() -> None:
 
         return LocalTransform()
 
-    pipeline = [{"_or_": [SNV, make_local()]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
+    pipeline = [{"_or_": [roles.SNV, make_local()]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
     assert _is_flat_single_operator_generator(pipeline) is False
 
 
 @pytest.mark.slow
 def test_routable_or_runs_native_e2e() -> None:
     """E2E sanity: an all-routable bare ``_or_`` runs NATIVE on dag-ml and produces a real result."""
-    pipeline = [{"_or_": [SNV(), roles.MSC()]}, KFold(n_splits=3), {"model": PLSRegression(n_components=5)}]
+    pipeline = [{"_or_": [roles.SNV(), roles.MSC()]}, KFold(n_splits=3), {"model": PLSRegression(n_components=5)}]
     result, native = _run_dagml(pipeline)
     assert native is True
     assert result.num_predictions >= 1
@@ -302,7 +301,7 @@ def test_constrained_predicate_admits_concrete_prefix() -> None:
 
     pipeline = [
         roles.Detrend(),
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[roles.SNV, roles.MSC]]},
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=5)},
     ]
@@ -326,7 +325,7 @@ def test_constrained_predicate_demotes_sampling_modifier(modifier: dict[str, Any
     """
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
-    node = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[SNV, roles.MSC]], **modifier}
+    node = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[roles.SNV, roles.MSC]], **modifier}
     pipeline = [node, KFold(n_splits=3), {"model": PLSRegression(n_components=5)}]
     assert _is_constrained_operator_generator(pipeline) is False
 
@@ -340,7 +339,7 @@ def test_constrained_predicate_demotes_duplicate_options() -> None:
     """
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
-    node = {"_or_": [SNV, SNV, roles.MSC], "pick": 2, "_mutex_": [[SNV, roles.MSC]]}
+    node = {"_or_": [roles.SNV, roles.SNV, roles.MSC], "pick": 2, "_mutex_": [[roles.SNV, roles.MSC]]}
     pipeline = [node, KFold(n_splits=3), {"model": PLSRegression(n_components=5)}]
     assert _is_constrained_operator_generator(pipeline) is False
 
@@ -353,8 +352,8 @@ def test_constrained_predicate_demotes_non_pair_exclude() -> None:
     """
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
-    non_pair = {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 3, "_exclude_": [[SNV, roles.MSC, roles.Detrend]]}
-    pair = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_exclude_": [[SNV, roles.Detrend]]}
+    non_pair = {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 3, "_exclude_": [[roles.SNV, roles.MSC, roles.Detrend]]}
+    pair = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_exclude_": [[roles.SNV, roles.Detrend]]}
     model = {"model": PLSRegression(n_components=5)}
     assert _is_constrained_operator_generator([non_pair, KFold(n_splits=3), model]) is False
     assert _is_constrained_operator_generator([pair, KFold(n_splits=3), model]) is True
@@ -368,7 +367,7 @@ def test_constrained_predicate_admits_multi_requires() -> None:
     """
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
-    node = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_requires_": [[SNV, roles.MSC, roles.Detrend]]}
+    node = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_requires_": [[roles.SNV, roles.MSC, roles.Detrend]]}
     pipeline = [node, KFold(n_splits=3), {"model": PLSRegression(n_components=5)}]
     assert _is_constrained_operator_generator(pipeline) is True
 
@@ -385,8 +384,8 @@ def test_constrained_predicate_demotes_cross_stage_duplicate_option() -> None:
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
     model = {"model": PLSRegression(n_components=5)}
-    cross_stage_dup = {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [SNV, roles.Detrend]}], "_requires_": [[SNV, roles.Detrend]]}
-    no_dup = {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "_exclude_": [[SNV, roles.Detrend]]}
+    cross_stage_dup = {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.SNV, roles.Detrend]}], "_requires_": [[roles.SNV, roles.Detrend]]}
+    no_dup = {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "_exclude_": [[roles.SNV, roles.Detrend]]}
     assert _is_constrained_operator_generator([cross_stage_dup, KFold(n_splits=3), model]) is False
     assert _is_constrained_operator_generator([no_dup, KFold(n_splits=3), model]) is True
 
@@ -402,9 +401,9 @@ def test_constrained_predicate_demotes_pair_exclude_when_survivor_cardinality_no
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
     model = {"model": PLSRegression(n_components=5)}
-    pick3_pair_exclude = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_exclude_": [[SNV, roles.Detrend]]}
-    pick2_pair_exclude = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_exclude_": [[SNV, roles.Detrend]]}
-    three_stage_pair_exclude = {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}, {"_or_": [SNV, roles.MSC]}], "_exclude_": [[SNV, roles.Detrend]]}
+    pick3_pair_exclude = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_exclude_": [[roles.SNV, roles.Detrend]]}
+    pick2_pair_exclude = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_exclude_": [[roles.SNV, roles.Detrend]]}
+    three_stage_pair_exclude = {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}, {"_or_": [roles.SNV, roles.MSC]}], "_exclude_": [[roles.SNV, roles.Detrend]]}
     assert _is_constrained_operator_generator([pick3_pair_exclude, KFold(n_splits=3), model]) is False
     assert _is_constrained_operator_generator([pick2_pair_exclude, KFold(n_splits=3), model]) is True
     # (the 3-stage cartesian ALSO has a cross-stage SNV/MSC duplicate, so it demotes on both MUST-FIX 5 and 6 —
@@ -418,27 +417,27 @@ def test_constrained_predicate_demotes_pair_exclude_when_survivor_cardinality_no
         # EDGE A — bare constrained `_or_` (no pick/arrange): legacy `_expand_basic` makes single-op (non-list)
         # variants and `_apply_constraints` SKIPS them (`not isinstance(results[0], list)`), so the constraint
         # is IGNORED legacy-side; native applies it. DEMOTE.
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "_requires_": [[SNV, roles.MSC]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "_mutex_": [[SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "_requires_": [[roles.SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "_mutex_": [[roles.SNV, roles.MSC]]},
         # EDGE B — degenerate / empty / dangling / repeated-ref constraint groups: legacy normalizes to sets and
         # no-ops a single-ref / self-pair / empty / repeated-ref group (or never matches a dangling ref), native
         # REJECTS (mutex <2 distinct OR a REPEATED ref, a repeated requires/exclude pair) or CRASHES the bridge
         # (empty requires). DEMOTE.
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[SNV]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[SNV, SNV]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_mutex_": [[SNV, roles.MSC, roles.MSC]]},  # 2 distinct but a REPEATED ref → native rejects ("mutex group repeats an operator")
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "_mutex_": [[SNV, roles.Detrend, roles.Detrend]]},  # repeated ref on a _cartesian_
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_requires_": [[SNV, SNV]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_exclude_": [[SNV, SNV]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_requires_": [[]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[SNV, FirstDerivative]]},  # FirstDerivative not an option
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[roles.SNV]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[roles.SNV, roles.SNV]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_mutex_": [[roles.SNV, roles.MSC, roles.MSC]]},  # 2 distinct but a REPEATED ref → native rejects ("mutex group repeats an operator")
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "_mutex_": [[roles.SNV, roles.Detrend, roles.Detrend]]},  # repeated ref on a _cartesian_
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_requires_": [[roles.SNV, roles.SNV]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_exclude_": [[roles.SNV, roles.SNV]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_requires_": [[]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[roles.SNV, FirstDerivative]]},  # FirstDerivative not an option
         # EDGE C — zero / oversize / range / second-order selection: legacy skips oversize (`s > n: continue`)
         # and no-ops zero (`s == 0: append([])`), and `then_*` is a different survivor structure; native
         # rejects zero / oversize, and the multi-op-sequence shape does not model `then_*`. DEMOTE.
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 0, "_mutex_": [[SNV, roles.MSC]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 5, "_mutex_": [[SNV, roles.MSC]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": (1, 2), "_mutex_": [[SNV, roles.MSC]]},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "then_pick": 1, "_mutex_": [[SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 0, "_mutex_": [[roles.SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 5, "_mutex_": [[roles.SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": (1, 2), "_mutex_": [[roles.SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "then_pick": 1, "_mutex_": [[roles.SNV, roles.MSC]]},
     ],
 )
 def test_constrained_predicate_fail_closed_demotes_divergent_shape(node: dict[str, Any]) -> None:
@@ -466,7 +465,7 @@ def test_constrained_bare_or_edge_a_demotes_and_matches_legacy() -> None:
 
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
-    node = {"_or_": [SNV, roles.MSC, roles.Detrend], "_requires_": [[SNV, roles.MSC]]}
+    node = {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "_requires_": [[roles.SNV, roles.MSC]]}
     model = {"model": PLSRegression(n_components=5)}
     assert _is_constrained_operator_generator([node, model]) is False
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
@@ -489,7 +488,7 @@ def test_constrained_mutex_repeated_ref_demotes_and_matches_legacy() -> None:
 
     from nirs4all.pipeline.dagml.detect import _is_constrained_operator_generator
 
-    node = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_mutex_": [[SNV, roles.MSC, roles.MSC]]}
+    node = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_mutex_": [[roles.SNV, roles.MSC, roles.MSC]]}
     model = {"model": PLSRegression(n_components=5)}
     assert _is_constrained_operator_generator([node, model]) is False
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
@@ -514,7 +513,7 @@ def test_constrained_prefix_runs_native_and_applies_prefix() -> None:
 
     def _constrained_node() -> dict[str, Any]:
         # pick=2 of 3 with `_mutex_[[SNV,MSC]]`: C(3,2)=3 -> the {SNV,MSC} combo is pruned -> 2 survivors.
-        return {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[SNV, roles.MSC]]}
+        return {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_mutex_": [[roles.SNV, roles.MSC]]}
 
     def prefixed() -> list[Any]:
         return [FirstDerivative(), _constrained_node(), ShuffleSplit(n_splits=3, random_state=42), {"model": PLSRegression(n_components=5)}]
@@ -547,7 +546,7 @@ def test_constrained_count_demotes_to_python_expand_and_runs() -> None:
 
     # `_or_` over 4 ops, pick 2, `_mutex_[[SNV,MSC]]` -> 5 survivors, then `count` 3 (a post-prune sample) — the
     # MUST-FIX 1 demote case.
-    node = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[SNV, roles.MSC]], "count": 3}
+    node = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[roles.SNV, roles.MSC]], "count": 3}
     model = {"model": PLSRegression(n_components=5)}
     # The constrained-NATIVE operator-SELECT path is NOT taken (count would diverge the native survivor set).
     assert _is_constrained_operator_generator([node, model]) is False, "count must keep the generator off the constrained-native path"
@@ -565,13 +564,13 @@ def test_constrained_count_demotes_to_python_expand_and_runs() -> None:
         # MUST-FIX 6: `_or_` pick=3 + pair `_exclude_` — legacy keeps the 3-combos containing both (exact-2-combo
         # never equals a 3-combo); native subset would wrongly prune them. DEMOTE -> Python-expand must match legacy.
         pytest.param(
-            {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_exclude_": [[SNV, roles.Detrend]]},
+            {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_exclude_": [[roles.SNV, roles.Detrend]]},
             10.658315385515538,
             id="node0",
         ),
         # MUST-FIX 5: cross-stage duplicate operator identity (SNV in both stages) with a `_requires_` ref to it.
         pytest.param(
-            {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [SNV, roles.Detrend]}], "_requires_": [[SNV, roles.Detrend]]},
+            {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.SNV, roles.Detrend]}], "_requires_": [[roles.SNV, roles.Detrend]]},
             15.180109146562502,
             id="node1",
         ),
@@ -620,7 +619,7 @@ def test_single_choice_or_validates_label_even_with_empty_config_names() -> None
             params["weird"] = object()
             return params
 
-    steps = [{"_or_": [SNV]}, {"model": NonJsonModel()}]
+    steps = [{"_or_": [roles.SNV]}, {"model": NonJsonModel()}]
     # Empty ordered_config_names (single-choice) MUST still validate the choice label → demote on a bad one.
     with pytest.raises(DagMlUnsupported):
         _native_operator_config_by_label(steps, [])
@@ -630,7 +629,7 @@ def test_single_choice_or_good_label_returns_empty_map() -> None:
     """A single-choice ``_or_`` with a GOOD label + empty config names returns ``{}`` (validated, no crash)."""
     from nirs4all.pipeline.dagml.result import _native_operator_config_by_label
 
-    steps = [{"_or_": [SNV]}, {"model": PLSRegression(n_components=5)}]
+    steps = [{"_or_": [roles.SNV]}, {"model": PLSRegression(n_components=5)}]
     assert _native_operator_config_by_label(steps, []) == {}
 
 
@@ -664,7 +663,7 @@ def test_runtime_error_propagates_not_reclassified(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(run_paths, "run_cv_refit_lane", boom)
 
-    pipeline = [{"_or_": [SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
+    pipeline = [{"_or_": [roles.SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
     with pytest.raises(RuntimeError, match="simulated runtime failure"):
         nirs4all.run(pipeline=pipeline, dataset=_dataset(), verbose=0, engine="dag-ml")
 
@@ -702,7 +701,7 @@ def test_runtime_dagml_unsupported_from_outcome_is_not_swallowed_by_inner_fallba
 
     monkeypatch.setattr(run_paths, "run_cv_refit_lane", nonzero_unsupported_for_native_op)
 
-    pipeline = [{"_or_": [SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
+    pipeline = [{"_or_": [roles.SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
 
     with pytest.raises(RtError) as excinfo:
         nirs4all.run(pipeline=pipeline, dataset=_dataset(), verbose=0, engine="dag-ml")
@@ -737,7 +736,7 @@ def test_lowering_unsupported_demotes_to_python_expand(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(result_mod, "_native_operator_config_by_label", refuse)
 
-    pipeline = [{"_or_": [SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
+    pipeline = [{"_or_": [roles.SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
     result, native = _run_dagml(pipeline)
     # Demoted to Python-expand but STAYS on the dag-ml engine (no legacy-fallback warning), real result.
     assert native is True
@@ -753,11 +752,11 @@ def test_lowering_unsupported_demotes_to_python_expand(monkeypatch: pytest.Monke
     "node",
     [
         # pure `_or_` with an INTEGER `pick` in [1, n] — survivors are the C(n, pick) combinations.
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2},
         # pure `_or_` with an INTEGER `arrange` in [1, n] — survivors are the P(n, arrange) ORDERED permutations.
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "arrange": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "arrange": 2},
         # pure `_cartesian_` of >=2 `_or_` stages, no pick/arrange — survivors are the full stage product.
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]},
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]},
     ],
 )
 def test_unconstrained_predicate_admits_pick_arrange_cartesian(node: dict[str, Any]) -> None:
@@ -778,27 +777,27 @@ def test_unconstrained_predicate_admits_pick_arrange_cartesian(node: dict[str, A
     "node",
     [
         # then_pick / then_arrange — SECOND-ORDER selection (a different survivor structure); DEMOTE.
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2},
         # `_cartesian_` with `pick` — pipeline-PAIR selection (dag-ml's cartesian mode REFUSES pick/arrange); DEMOTE.
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2},
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2},
         # SAMPLING modifiers — the Python expander SAMPLES survivors (seeded / weighted / count-capped);
         # dag-ml native `count` TRUNCATES a different set and has no weighted sampling analogue.
         # DEMOTE on count / _seed_ / _weights_.
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "count": 2, "_seed_": 7},
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "count": 3, "_seed_": 42},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 2, "_weights_": [1, 1, 1]},
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "count": 2, "_seed_": 7},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "count": 3, "_seed_": 42},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 2, "_weights_": [1, 1, 1]},
         # oversize / zero / range pick — legacy is lenient (skip oversize, no-op zero, mixed-cardinality range);
         # native rejects. DEMOTE.
-        {"_or_": [SNV, roles.MSC], "pick": 5},
-        {"_or_": [SNV, roles.MSC], "pick": 0},
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": (1, 2)},
+        {"_or_": [roles.SNV, roles.MSC], "pick": 5},
+        {"_or_": [roles.SNV, roles.MSC], "pick": 0},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": (1, 2)},
         # a single-stage `_cartesian_` (degenerate — not the >=2-stage product shape). DEMOTE.
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}], "pick": 2},
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}], "pick": 2},
         # multi-step list choices (the `generator_or_multistep_branch` shape) are NOT bare X-transforms. DEMOTE.
-        {"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend]], "pick": 1},
+        {"_or_": [[roles.SNV, FirstDerivative], [roles.MSC, roles.Detrend]], "pick": 1},
         # a DUPLICATE operator option — two equal-content survivors would fingerprint-collide. DEMOTE.
-        {"_or_": [SNV, SNV, roles.MSC], "pick": 2},
+        {"_or_": [roles.SNV, roles.SNV, roles.MSC], "pick": 2},
     ],
 )
 def test_unconstrained_predicate_demotes_divergent_shape(node: dict[str, Any]) -> None:
@@ -827,8 +826,8 @@ def test_unconstrained_predicate_excludes_constrained_and_bare_or() -> None:
     )
 
     model = {"model": PLSRegression(n_components=5)}
-    constrained = {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[SNV, roles.MSC]]}
-    bare = {"_or_": [SNV, roles.MSC, roles.Detrend]}
+    constrained = {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[roles.SNV, roles.MSC]]}
+    bare = {"_or_": [roles.SNV, roles.MSC, roles.Detrend]}
     assert _is_unconstrained_operator_generator([constrained, KFold(n_splits=3), model]) is False
     assert _is_constrained_operator_generator([constrained, KFold(n_splits=3), model]) is True
     assert _is_unconstrained_operator_generator([bare, KFold(n_splits=3), model]) is False
@@ -840,17 +839,17 @@ def test_unconstrained_predicate_excludes_constrained_and_bare_or() -> None:
     "factory, historical_score",
     [
         pytest.param(
-            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
             11.972476356703975,
             id="<lambda>0",
         ),
         pytest.param(
-            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [roles.SNV, roles.MSC, roles.Detrend], "arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
             12.887673893170252,
             id="<lambda>1",
         ),
         pytest.param(
-            lambda: [{"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]}, _ss(), {"model": PLSRegression(n_components=10)}],
             11.972476356703975,
             id="<lambda>2",
         ),
@@ -875,18 +874,18 @@ def test_unconstrained_runs_native_at_full_parity(factory: Any, historical_score
     [
         # then_pick / then_arrange (second-order) — deterministic, must match legacy via Python-expand.
         pytest.param(
-            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
             12.887673893170252,
             id="<lambda>0",
         ),
         pytest.param(
-            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
             12.887673893170252,
             id="<lambda>1",
         ),
         # `_cartesian_` pick — deterministic, must match legacy via Python-expand.
         pytest.param(
-            lambda: [{"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
             11.531441543328746,
             id="<lambda>2",
         ),
@@ -918,16 +917,16 @@ def test_multistep_choice_helpers_partition_choice_shapes() -> None:
     from nirs4all.pipeline.dagml_bridge import _is_bare_operator_choice, _is_multistep_operator_choice, _operator_choice_operators
 
     # single bare op
-    assert _is_bare_operator_choice(SNV) and not _is_multistep_operator_choice(SNV)
-    assert _operator_choice_operators(SNV) == [SNV]
+    assert _is_bare_operator_choice(roles.SNV) and not _is_multistep_operator_choice(roles.SNV)
+    assert _operator_choice_operators(roles.SNV) == [roles.SNV]
     # multi-step list of bare ops
-    assert _is_multistep_operator_choice([SNV, roles.Detrend]) and not _is_bare_operator_choice([SNV, roles.Detrend])
-    assert _operator_choice_operators([SNV, roles.Detrend]) == [SNV, roles.Detrend]
+    assert _is_multistep_operator_choice([roles.SNV, roles.Detrend]) and not _is_bare_operator_choice([roles.SNV, roles.Detrend])
+    assert _operator_choice_operators([roles.SNV, roles.Detrend]) == [roles.SNV, roles.Detrend]
     # NOT multi-step: empty list, a list nesting a list/dict, a dict (nested generator), None
     assert not _is_multistep_operator_choice([])
-    assert not _is_multistep_operator_choice([SNV, [roles.Detrend, roles.MSC]])  # nested-list element
-    assert not _is_multistep_operator_choice([SNV, {"_or_": [roles.Detrend]}])  # nested-generator element
-    assert not _is_multistep_operator_choice({"_or_": [SNV, roles.MSC]})  # a nested-generator dict choice
+    assert not _is_multistep_operator_choice([roles.SNV, [roles.Detrend, roles.MSC]])  # nested-list element
+    assert not _is_multistep_operator_choice([roles.SNV, {"_or_": [roles.Detrend]}])  # nested-generator element
+    assert not _is_multistep_operator_choice({"_or_": [roles.SNV, roles.MSC]})  # a nested-generator dict choice
     assert not _is_multistep_operator_choice(None)
 
 
@@ -935,7 +934,7 @@ def test_flat_predicate_admits_multistep_or() -> None:
     """A bare `_or_` of MULTI-STEP bare-operator choices IS flat-single (slice-D native admit)."""
     from nirs4all.pipeline.dagml.detect import _is_flat_single_operator_generator
 
-    pipeline = [{"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend], SNV]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
+    pipeline = [{"_or_": [[roles.SNV, FirstDerivative], [roles.MSC, roles.Detrend], roles.SNV]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
     assert _is_flat_single_operator_generator(pipeline) is True
 
 
@@ -943,13 +942,13 @@ def test_flat_predicate_admits_multistep_or() -> None:
     "node",
     [
         # multi-step + pick → nested-list survivors the single-op-per-branch native fingerprint cannot key.
-        {"_or_": [[SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2},
+        {"_or_": [[roles.SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2},
         # a list element that is itself a list (nested-list multi-step) — not a flat bare-op sub-pipeline.
-        {"_or_": [[SNV, [roles.Detrend, roles.MSC]], FirstDerivative]},
+        {"_or_": [[roles.SNV, [roles.Detrend, roles.MSC]], FirstDerivative]},
         # a NESTED operator-generator choice (`{_or_: …}` dict) — SUB-PART 2 hard demote.
-        {"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend]},
+        {"_or_": [{"_or_": [roles.SNV, roles.MSC]}, roles.Detrend]},
         # a multi-step choice nesting a generator dict.
-        {"_or_": [[SNV, {"_or_": [roles.Detrend, roles.MSC]}], FirstDerivative]},
+        {"_or_": [[roles.SNV, {"_or_": [roles.Detrend, roles.MSC]}], FirstDerivative]},
     ],
 )
 def test_flat_predicate_demotes_multistep_with_selector_or_nested(node: dict[str, Any]) -> None:
@@ -977,10 +976,10 @@ def test_nested_generator_demotes_across_all_native_paths() -> None:
     model = {"model": PLSRegression(n_components=5)}
     cv = KFold(n_splits=3)
     nested_nodes = [
-        {"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend]},  # bare
-        {"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend, FirstDerivative], "pick": 2},  # pick
-        {"_cartesian_": [{"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend]}, {"_or_": [FirstDerivative, SNV]}]},  # cartesian stage
-        {"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[roles.Detrend, FirstDerivative]]},  # constrained
+        {"_or_": [{"_or_": [roles.SNV, roles.MSC]}, roles.Detrend]},  # bare
+        {"_or_": [{"_or_": [roles.SNV, roles.MSC]}, roles.Detrend, FirstDerivative], "pick": 2},  # pick
+        {"_cartesian_": [{"_or_": [{"_or_": [roles.SNV, roles.MSC]}, roles.Detrend]}, {"_or_": [FirstDerivative, roles.SNV]}]},  # cartesian stage
+        {"_or_": [{"_or_": [roles.SNV, roles.MSC]}, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[roles.Detrend, FirstDerivative]]},  # constrained
     ]
     for node in nested_nodes:
         pipe = [node, cv, model]
@@ -995,13 +994,13 @@ def test_nested_generator_demotes_across_all_native_paths() -> None:
     [
         # bare multi-step `_or_` (mixed multi-step + single-op choices) — NATIVE operator-SELECT, full parity.
         pytest.param(
-            lambda: [{"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend], SNV, roles.MSC]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [[roles.SNV, FirstDerivative], [roles.MSC, roles.Detrend], roles.SNV, roles.MSC]}, _ss(), {"model": PLSRegression(n_components=10)}],
             11.972476356703975,
             id="<lambda>0",
         ),
         # all-multi-step choices.
         pytest.param(
-            lambda: [{"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend]]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [[roles.SNV, FirstDerivative], [roles.MSC, roles.Detrend]]}, _ss(), {"model": PLSRegression(n_components=10)}],
             11.972476356703975,
             id="<lambda>1",
         ),
@@ -1026,13 +1025,13 @@ def test_multistep_or_runs_native_at_full_parity(factory: Any, historical_score:
     [
         # multi-step + pick → nested-list survivors → DEMOTE → Python-expand (deterministic, matches legacy).
         pytest.param(
-            lambda: [{"_or_": [[SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [[roles.SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
             11.179133806356507,
             id="<lambda>0",
         ),
         # a NESTED operator-generator → DEMOTE → Python-expand; legacy flattens `{_or_: [SNV,MSC]}` → SNV, MSC, Detrend.
         pytest.param(
-            lambda: [{"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_or_": [{"_or_": [roles.SNV, roles.MSC]}, roles.Detrend]}, _ss(), {"model": PLSRegression(n_components=10)}],
             10.981197845834158,
             id="<lambda>1",
         ),
@@ -1083,7 +1082,7 @@ def test_bridge_demotes_operator_chain_off_dedicated_native_path() -> None:
     """
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl
 
-    step = {"_chain_": [SNV, roles.MSC, roles.Detrend]}
+    step = {"_chain_": [roles.SNV, roles.MSC, roles.Detrend]}
     with pytest.raises(NotImplementedError, match="_chain_"):
         _step_to_dsl(step)
 
@@ -1094,13 +1093,13 @@ def test_bridge_demotes_operator_chain_off_dedicated_native_path() -> None:
     [
         # param-level `_zip_` (with-model) → variant-expand → 3 paired variants, FULL parity.
         pytest.param(
-            lambda: [SNV(), _ss(), {"_zip_": {"n_components": [3, 7, 11]}, "model": PLSRegression}],
+            lambda: [roles.SNV(), _ss(), {"_zip_": {"n_components": [3, 7, 11]}, "model": PLSRegression}],
             12.90780640875799,
             id="<lambda>0",
         ),
         # operator-level `_chain_` of multi-step sub-pipelines → variant-expand → 2 variants, FULL parity.
         pytest.param(
-            lambda: [{"_chain_": [[SNV(), FirstDerivative()], [roles.MSC(), roles.Detrend()]]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            lambda: [{"_chain_": [[roles.SNV(), FirstDerivative()], [roles.MSC(), roles.Detrend()]]}, _ss(), {"model": PLSRegression(n_components=10)}],
             11.972476356703975,
             id="<lambda>1",
         ),

@@ -28,6 +28,7 @@ Difficulty: ★★☆☆☆
 import argparse
 
 import matplotlib.pyplot as plt
+from n4m import roles
 from n4m.roles import Gaussian, Haar
 
 # Third-party imports
@@ -38,7 +39,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -62,9 +62,9 @@ pipeline = [
 
     # Feature augmentation
     {"feature_augmentation": [
-        StandardNormalVariate,
+        roles.SNV,
         Gaussian,
-        SavitzkyGolay,
+        roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         Haar,
     ]},
 

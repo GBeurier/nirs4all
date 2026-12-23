@@ -16,7 +16,7 @@
         "steps": {
           "source_0": [
             {
-              "class": "nirs4all.operators.transforms.StandardNormalVariate"
+              "class": "n4m:preprocessing.scatter.snv"
             }
           ],
           "source_1": [

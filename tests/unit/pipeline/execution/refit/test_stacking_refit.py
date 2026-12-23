@@ -384,12 +384,12 @@ class TestExtractPreprocessingFromBranch:
     def test_filters_model_steps(self):
         """Removes model steps, keeps preprocessing."""
         branch_steps = [
-            {"class": "nirs4all.operators.transforms.SNV"},
+            {"class": "n4m:preprocessing.scatter.snv"},
             {"model": {"class": "sklearn.cross_decomposition.PLSRegression"}},
         ]
         result = _extract_preprocessing_from_branch(branch_steps)
         assert len(result) == 1
-        assert result[0]["class"] == "nirs4all.operators.transforms.SNV"
+        assert result[0]["class"] == "n4m:preprocessing.scatter.snv"
 
     def test_empty_branch(self):
         """Empty branch returns empty list."""

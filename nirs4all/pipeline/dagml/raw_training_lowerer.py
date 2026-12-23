@@ -19,11 +19,10 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms.nirs import SavitzkyGolay
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
 from .cli_runner import assemble_cv_refit_dsl, data_bindings_for_nodes, split_invocation_for
@@ -397,8 +396,8 @@ def _portable_methods_pls_params(steps: list[Any]) -> dict[str, Any]:
     if len(steps) == 1:
         model_step = steps[0]
     elif len(steps) == 3:
-        snv = _exact_public_operator(steps[0], StandardNormalVariate, "StandardNormalVariate")
-        savgol = _exact_public_operator(steps[1], SavitzkyGolay, "SavitzkyGolay")
+        snv = _exact_public_operator(steps[0], roles.SNV, "StandardNormalVariate")
+        savgol = _exact_public_operator(steps[1], roles.SavitzkyGolay, "SavitzkyGolay")
         if (
             type(snv.axis) is not int
             or snv.axis != 1

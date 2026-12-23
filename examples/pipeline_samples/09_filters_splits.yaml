@@ -77,12 +77,12 @@ pipeline:
   #     column: variety
   #     branches:
   #       variety_A:
-  #         - class: nirs4all.operators.transforms.StandardNormalVariate
+  #         - class: n4m:preprocessing.scatter.snv
   #       variety_B:
   #         - class: n4m:preprocessing.scatter.msc
   #     default:
   #       - class: n4m:preprocessing.baselines.detrend
-  - class: nirs4all.operators.transforms.StandardNormalVariate
+  - class: n4m:preprocessing.scatter.snv
 
   # Step 8: Fit both model checkpoints on the same folds
   - model:

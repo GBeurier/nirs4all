@@ -13,7 +13,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from tests.fixtures.data_generators import TestDataManager
 
 # ===========================================================================
@@ -30,7 +29,7 @@ class TestAutoMergeDuplicationBranch:
     def test_merge_auto_string(self, dataset):
         """{"merge": "auto"} resolves to feature merge for duplication."""
         pipeline = [
-            {"branch": [[SNV()], [roles.MSC()]]},
+            {"branch": [[roles.SNV()], [roles.MSC()]]},
             {"merge": "auto"},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -41,7 +40,7 @@ class TestAutoMergeDuplicationBranch:
     def test_merge_true(self, dataset):
         """{"merge": True} resolves to feature merge for duplication."""
         pipeline = [
-            {"branch": [[SNV()], [roles.MSC()]]},
+            {"branch": [[roles.SNV()], [roles.MSC()]]},
             {"merge": True},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -52,7 +51,7 @@ class TestAutoMergeDuplicationBranch:
     def test_merge_dict_branch(self, dataset):
         """{"merge": {"branch": True}} resolves to feature merge."""
         pipeline = [
-            {"branch": [[SNV()], [roles.MSC()]]},
+            {"branch": [[roles.SNV()], [roles.MSC()]]},
             {"merge": {"branch": True}},
             {"model": PLSRegression(n_components=5)},
         ]

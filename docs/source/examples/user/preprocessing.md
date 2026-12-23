@@ -44,10 +44,9 @@ Corrects for variations in light scattering due to sample structure:
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # SNV: Per-sample mean-centering and scaling
-StandardNormalVariate()
+roles.SNV()
 
 # MSC: Regression-based correction using reference spectrum
 roles.MSC()
@@ -75,14 +74,14 @@ Enhance peaks and remove baselines:
 
 ```python
 from n4m.roles import FirstDerivative, SecondDerivative
-from nirs4all.operators.transforms import SavitzkyGolay
+from n4m import roles
 
 # Simple derivatives
 FirstDerivative()   # Removes constant baseline
 SecondDerivative()  # Removes linear baseline
 
 # Smoothed derivative (recommended for noisy data)
-SavitzkyGolay(window_length=11, polyorder=2, deriv=1)
+roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")
 ```
 
 | Derivative | Effect | Use Case |
@@ -97,13 +96,13 @@ Reduce noise while preserving spectral features:
 
 ```python
 from n4m.roles import Gaussian
-from nirs4all.operators.transforms import SavitzkyGolay
+from n4m import roles
 
 # Gaussian convolution
 Gaussian(sigma=2)
 
 # Polynomial smoothing (no derivative)
-SavitzkyGolay(window_length=11, polyorder=2, deriv=0)
+roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp")
 ```
 
 #### 🌊 Wavelet Transforms & Denoising
@@ -153,7 +152,7 @@ Common combinations for NIRS data:
 from n4m import roles
 # Combination 1: Scatter + Derivative
 pipeline = [
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
     PLSRegression(n_components=10)
 ]
@@ -162,7 +161,7 @@ pipeline = [
 pipeline = [
     roles.Detrend(),
     roles.MSC(),
-    SavitzkyGolay(window_length=11, polyorder=2, deriv=1),
+    roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp"),
     PLSRegression(n_components=10)
 ]
 ```
@@ -173,10 +172,10 @@ pipeline = [
 from n4m import roles
 # Run pipelines with different preprocessing
 methods = {
-    'SNV': StandardNormalVariate(),
+    'SNV': roles.SNV(),
     'MSC': roles.MSC(),
     'D1': FirstDerivative(),
-    'SG': SavitzkyGolay(deriv=1),
+    'SG': roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"),
 }
 
 for name, method in methods.items():
@@ -206,9 +205,9 @@ Instead of manually testing every preprocessing combination:
 ```python
 from n4m import roles
 # Manual approach (tedious!)
-pipeline_1 = [SNV(), FirstDerivative(), ...]
+pipeline_1 = [roles.SNV(), FirstDerivative(), ...]
 pipeline_2 = [roles.MSC(), FirstDerivative(), ...]
-pipeline_3 = [SNV(), SavitzkyGolay(), ...]
+pipeline_3 = [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), ...]
 # ... many more
 ```
 
@@ -221,7 +220,7 @@ pipeline = [
     # Automatically generate preprocessing variants
     {
         "feature_augmentation": {
-            "_or_": [SNV, MSC, FirstDerivative, SavitzkyGolay, Gaussian],
+            "_or_": [roles.SNV, MSC, FirstDerivative, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Gaussian],
             "pick": 2,      # Pick 2 methods at a time
             "count": 5      # Generate 5 random combinations
         }
@@ -263,7 +262,7 @@ pipeline = [
 
 ```python
 # Extend: try each option separately
-{"feature_augmentation": [SNV, MSC, Detrend], "action": "extend"}
+{"feature_augmentation": [roles.SNV, MSC, Detrend], "action": "extend"}
 
 # Add: stack a derivative on top of current preprocessing
 {"feature_augmentation": [FirstDerivative], "action": "add"}
@@ -277,7 +276,7 @@ pipeline = [
     MinMaxScaler(),
 
     # Explore scatter correction options
-    {"feature_augmentation": [SNV, MSC, Detrend], "action": "extend"},
+    {"feature_augmentation": [roles.SNV, MSC, Detrend], "action": "extend"},
 
     # Add derivative on top
     {"feature_augmentation": [FirstDerivative], "action": "add"},
@@ -353,7 +352,7 @@ from n4m import roles
 # Convert representations
 pipeline = [
     roles.ToAbsorbance(),  # If your data is in reflectance
-    SNV(),                       # Preprocessing expects absorbance
+    roles.SNV(),                       # Preprocessing expects absorbance
     PLSRegression(n_components=10)
 ]
 ```
@@ -455,7 +454,7 @@ pipeline = [
     roles.ToAbsorbance(),
 
     # 2. Scatter correction
-    StandardNormalVariate(),
+    roles.SNV(),
 
     # 3. Baseline correction (optional)
     roles.Detrend(),
@@ -487,7 +486,7 @@ More preprocessing isn't always better. Common mistakes:
 ```python
 pipeline = [
     "chart_2d",           # Visualize raw spectra
-    SNV(),
+    roles.SNV(),
     "chart_2d",           # Visualize after SNV
     FirstDerivative(),
     "chart_2d",           # Visualize after derivative
@@ -503,7 +502,7 @@ Use feature augmentation to find the best combination:
 pipeline = [
     {
         "feature_augmentation": {
-            "_or_": [SNV, MSC, Detrend, FirstDerivative, SavitzkyGolay],
+            "_or_": [roles.SNV, MSC, Detrend, FirstDerivative, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
             "pick": (1, 3),  # Try 1, 2, or 3 methods
             "count": 10         # Generate 10 random combinations
         }

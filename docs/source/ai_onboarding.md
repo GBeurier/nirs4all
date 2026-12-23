@@ -25,7 +25,7 @@ Use this as the default pattern:
 
 ```python
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 from n4m.roles import FirstDerivative
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from sklearn.cross_decomposition import PLSRegression
@@ -33,7 +33,7 @@ from sklearn.model_selection import ShuffleSplit
 
 result = nirs4all.run(
     pipeline=[
-        SNV(),
+        roles.SNV(),
         FirstDerivative(),
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
         PLSRegression(n_components=10),
@@ -146,7 +146,7 @@ Good default:
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"model": PLSRegression(n_components=10), "name": "PLS_10"},
 ]
@@ -156,8 +156,8 @@ pipeline = [
 
 | Format | Example | Best use |
 |-------|---------|----------|
-| Instance | `SNV()` | Default |
-| Class | `SNV` | Default constructor |
+| Instance | `roles.SNV()` | Default |
+| Class | `roles.SNV` | Default constructor |
 | String path | `"sklearn.preprocessing.StandardScaler"` | Config-driven pipelines |
 | Dict wrapper | `{"model": PLSRegression(10)}` | Named or generated models |
 | Dict block | `{"branch": {...}}` | Branching |
@@ -166,10 +166,10 @@ pipeline = [
 Examples:
 
 ```python
-pipeline = [SNV(), PLSRegression(n_components=10)]
-pipeline = [SNV, PLSRegression]
+pipeline = [roles.SNV(), PLSRegression(n_components=10)]
+pipeline = [roles.SNV, PLSRegression]
 pipeline = ["sklearn.preprocessing.StandardScaler", "sklearn.cross_decomposition.PLSRegression"]
-pipeline = [SNV(), {"model": PLSRegression(n_components=10), "name": "PLS_10"}]
+pipeline = [roles.SNV(), {"model": PLSRegression(n_components=10), "name": "PLS_10"}]
 ```
 
 ---
@@ -194,7 +194,7 @@ Generators let one compact pipeline spec expand into many concrete pipelines.
 ```python
 from n4m import roles
 pipeline = [
-    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},
+    {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]},
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     PLSRegression(n_components=10),
 ]
@@ -206,7 +206,7 @@ This expands to 3 pipelines.
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"n_components": {"_range_": [5, 20, 5]}, "model": PLSRegression},
 ]
@@ -224,7 +224,7 @@ Alternative explicit form:
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     {"alpha": {"_log_range_": [1e-4, 10, 8]}, "model": Ridge},
 ]
 ```
@@ -233,7 +233,7 @@ pipeline = [
 
 ```python
 pipeline = [
-    SNV(),
+    roles.SNV(),
     {"_grid_": {
         "n_components": [5, 10, 15],
         "scale": [True, False],
@@ -262,7 +262,7 @@ This creates 3 paired variants, not 9 all-combinations.
 from n4m import roles
 pipeline = [
     {"_cartesian_": [
-        {"_or_": [SNV(), roles.MSC()]},
+        {"_or_": [roles.SNV(), roles.MSC()]},
         {"_or_": [FirstDerivative(), None]},
         {"_or_": [roles.Detrend(), None]},
     ]},
@@ -303,7 +303,7 @@ from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [SNV()],
+        "snv": [roles.SNV()],
         "msc": [roles.MSC()],
         "d1": [FirstDerivative()],
     }},
@@ -320,7 +320,7 @@ from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [SNV()],
+        "snv": [roles.SNV()],
         "msc": [roles.MSC()],
         "d1": [FirstDerivative()],
     }},
@@ -338,7 +338,7 @@ from nirs4all.operators.models import MetaModel
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
-        "pls": [SNV(), PLSRegression(n_components=8)],
+        "pls": [roles.SNV(), PLSRegression(n_components=8)],
         "ridge": [roles.MSC(), Ridge(alpha=1.0)],
         "d1_pls": [FirstDerivative(), PLSRegression(n_components=12)],
     }},

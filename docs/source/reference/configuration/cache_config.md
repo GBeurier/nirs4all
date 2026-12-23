@@ -68,8 +68,8 @@ When `step_cache_enabled=True`, preprocessing steps are cached and reused across
 
 ```python
 pipeline = [
-    StandardNormalVariate(),  # Cached
-    {"_or_": [None, SavitzkyGolay(window_length=11), SavitzkyGolay(window_length=15)]},  # 3 variants
+    roles.SNV(),  # Cached
+    {"_or_": [None, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp")]},  # 3 variants
     {"_range_": [5, 20, 5], "param": "n_components", "model": PLSRegression},  # 4 variants
 ]
 # Total: 3 × 4 = 12 variants
@@ -88,10 +88,10 @@ When `use_cow_snapshots=True`, branch features use CoW to reduce memory overhead
 
 ```python
 pipeline = [
-    StandardNormalVariate(),
+    roles.SNV(),
     {"branch": [
-        [SavitzkyGolay(window_length=11), PLSRegression(10)],
-        [SavitzkyGolay(window_length=15), RandomForestRegressor()],
+        [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(10)],
+        [roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"), RandomForestRegressor()],
     ]},
     {"merge": "predictions"},
     {"model": Ridge()},

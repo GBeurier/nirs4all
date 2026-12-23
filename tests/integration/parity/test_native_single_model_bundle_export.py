@@ -9,10 +9,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
-from nirs4all.operators.transforms.scalers import StandardNormalVariate as SNV
 from nirs4all.pipeline.bundle import BundleLoader
 from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
@@ -31,7 +31,7 @@ def test_native_single_model_bundle_export_never_refits_legacy(tmp_path, monkeyp
     cli = _dagml_cli()
     if not cli.exists():
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    pipeline = [SNV(), KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline,
         dataset_path("regression"),

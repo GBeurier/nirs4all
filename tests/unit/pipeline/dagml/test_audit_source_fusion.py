@@ -12,7 +12,6 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from tests import _legacy_oracle
 
 
@@ -25,15 +24,15 @@ def test_plain_dag_preprocessing_uses_concatenated_unequal_sources():
     dataset.add_samples([left[:36], right[:36]], {"partition": "train"})
     dataset.add_samples([left[36:], right[36:]], {"partition": "test"})
     dataset.add_targets(target)
-    result = nirs4all.run([StandardNormalVariate(), KFold(3), {"model": Ridge(0.2)}], dataset,
+    result = nirs4all.run([roles.SNV(), KFold(3), {"model": Ridge(0.2)}], dataset,
                          engine="dag-ml", refit=True, verbose=0, save_artifacts=False, save_charts=False)
     # Compare the same stored float32 inputs/targets as the native callbacks.
     fused = dataset.x({}, layout="2d", concat_source=True)
     stored_target = dataset.y({}).ravel()
-    reference = make_pipeline(StandardNormalVariate(), Ridge(0.2)).fit(fused[:36], stored_target[:36])
+    reference = make_pipeline(roles.SNV(), Ridge(0.2)).fit(fused[:36], stored_target[:36])
     expected = root_mean_squared_error(stored_target[36:], reference.predict(fused[36:]))
     np.testing.assert_allclose(result.best_rmse, expected, rtol=1e-6, atol=1e-7)
-    separately_normalized = np.hstack([StandardNormalVariate().fit_transform(fused[:, :7]), StandardNormalVariate().fit_transform(fused[:, 7:])])
+    separately_normalized = np.hstack([roles.SNV().fit_transform(fused[:, :7]), roles.SNV().fit_transform(fused[:, 7:])])
     per_source = Ridge(0.2).fit(separately_normalized[:36], stored_target[:36])
     different = root_mean_squared_error(stored_target[36:], per_source.predict(separately_normalized[36:]))
     assert abs(expected - different) > 0.1, "witness must distinguish both scientific contracts"
@@ -50,15 +49,15 @@ def test_explicit_source_concat_uses_each_transformed_source_once():
     dataset.add_targets(target)
     model_params = {"n_estimators": 19, "max_depth": 5, "random_state": 23, "n_jobs": 1}
     result = nirs4all.run(
-        [StandardNormalVariate(), {"merge": {"sources": "concat"}}, KFold(3),
+        [roles.SNV(), {"merge": {"sources": "concat"}}, KFold(3),
          {"model": RandomForestRegressor(**model_params)}],
         dataset, engine="dag-ml", refit=True, verbose=0, save_artifacts=False, save_charts=False,
     )
     stored = dataset.x({}, layout="2d", concat_source=True)
     stored_target = dataset.y({}).ravel()
     transformed = np.hstack([
-        StandardNormalVariate().fit_transform(stored[:, :7]),
-        StandardNormalVariate().fit_transform(stored[:, 7:]),
+        roles.SNV().fit_transform(stored[:, :7]),
+        roles.SNV().fit_transform(stored[:, 7:]),
     ])
     reference = RandomForestRegressor(**model_params).fit(transformed[:36], stored_target[:36])
     expected = root_mean_squared_error(stored_target[36:], reference.predict(transformed[36:]))
@@ -81,7 +80,7 @@ def test_distinct_source_concat_lowering_assembles_three_sources_once(tmp_path):
     rng = np.random.default_rng(1192)
     blocks = [rng.normal(size=(48, width)).astype(np.float32) + index * 4 for index, width in enumerate((7, 5, 6))]
     target = blocks[0][:, 0] - 3 * blocks[1][:, 1] + 2 * blocks[2][:, 2]
-    source_steps = {"source_2": [FirstDerivative()], "source_0": [StandardNormalVariate()], "source_1": [roles.MSC()]}
+    source_steps = {"source_2": [FirstDerivative()], "source_0": [roles.SNV()], "source_1": [roles.MSC()]}
     names = ["source_0", "source_1", "source_2"]
     metadata = _source_preprocessing_metadata(source_steps, {"source_order": names, "source_ids": ["src0", "src1", "src2"]})
     assert [source["source_name"] for source in metadata["sources"]] == names
@@ -132,7 +131,7 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
     dataset.add_samples([block[:36] for block in blocks], {"partition": "train"})
     dataset.add_samples([block[36:] for block in blocks], {"partition": "test"})
     dataset.add_targets(targets)
-    operators = [StandardNormalVariate(), roles.MSC(), FirstDerivative()]
+    operators = [roles.SNV(), roles.MSC(), FirstDerivative()]
     prefix = MinMaxScaler(feature_range=(1, 2))
     source_steps = {f"source_{index}": [operator] if shared_prefix else [clone(prefix), operator]
                     for index, operator in enumerate(operators)}
@@ -217,7 +216,7 @@ def test_historical_source_concat_requires_its_raw_input_closure(tmp_path):
     from nirs4all.pipeline.analysis.topology import require_legacy_raw_input_closure
     from nirs4all.pipeline.bundle import BundleLoader
 
-    steps = [{"branch": {"by_source": True, "steps": {"source_0": [StandardNormalVariate()], "source_1": [roles.MSC()]}}},
+    steps = [{"branch": {"by_source": True, "steps": {"source_0": [roles.SNV()], "source_1": [roles.MSC()]}}},
              {"merge": "concat"}, {"model": Ridge()}]
     with pytest.raises(NotImplementedError, match="source-local raw-input dependency closure was not captured"):
         require_legacy_raw_input_closure(steps, 3, {"branch_id": None})
@@ -236,7 +235,7 @@ def test_historical_source_concat_requires_its_raw_input_closure(tmp_path):
     # bypassed while constructing the deliberately incomplete historical file.
     with patch("tests._legacy_fitted.prepare_sequential_fitted_capture", return_value=False):
         result = _legacy_oracle.run(
-            [KFold(2), {"branch": {"by_source": True, "steps": [StandardNormalVariate()]}}, {"merge": "concat"}, {"model": Ridge(.2)}],
+            [KFold(2), {"branch": {"by_source": True, "steps": [roles.SNV()]}}, {"merge": "concat"}, {"model": Ridge(.2)}],
             dataset, engine="legacy", workspace_path=tmp_path / "historical", save_charts=False, verbose=0,
         )
     final = next(row for row in result.predictions.iter_entries()
@@ -271,7 +270,7 @@ def test_source_concat_before_model_branches_refuses_partial_cv_and_final(tmp_pa
     dataset.add_samples([left[24:], right[24:]], {"partition": "test"})
     dataset.add_targets(2 * left[:, 0] - right[:, 0])
     steps = [KFold(2), {"branch": {"by_source": True, "steps": {
-        "source_0": [StandardNormalVariate()], "source_1": [roles.MSC()],
+        "source_0": [roles.SNV()], "source_1": [roles.MSC()],
     }}}, {"merge": "concat"}, {"branch": [[Ridge(.2)], [Ridge(3.0)]]}]
     with _legacy_oracle.run(steps, dataset, engine="legacy", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         selected = [row for row in result.predictions.iter_entries()

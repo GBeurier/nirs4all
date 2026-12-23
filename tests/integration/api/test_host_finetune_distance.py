@@ -12,7 +12,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.dagml.identity import mint_identity
 
 
@@ -32,7 +31,7 @@ def test_grouped_search_recomputes_kennard_stone_geometry_per_scope(tmp_path: Pa
         "n_trials": 2, "model_params": {"n_components": [1, 2]}, "eval_mode": "mean",
     }
     result = nirs4all.run(
-        [{"preprocessing": StandardScaler()}, roles.KennardStone(test_size=0.25), StandardNormalVariate(),
+        [{"preprocessing": StandardScaler()}, roles.KennardStone(test_size=0.25), roles.SNV(),
          {"model": PLSRegression(), "finetune_params": controls}],
         dataset, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -51,7 +50,7 @@ def test_grouped_search_recomputes_kennard_stone_geometry_per_scope(tmp_path: Pa
         train, valid = next(splitter.split(geometry))
         # The fixture distinguishes raw, post-split, and reused outer distances.
         assert set(valid) != set(next(splitter.split(x[pool]))[1])
-        assert set(valid) != set(next(splitter.split(StandardNormalVariate().transform(geometry)))[1])
+        assert set(valid) != set(next(splitter.split(roles.SNV().fit_transform(geometry)))[1])
         if study["scope"]["phase"] == "FIT_CV":
             assert set(valid) != set(next(splitter.split(calibration[pool]))[1])
         assert study["inner_cv"]["source_fold_rows"] == [{
@@ -59,7 +58,7 @@ def test_grouped_search_recomputes_kennard_stone_geometry_per_scope(tmp_path: Pa
         }]
         scores = {}
         for trial in study["trials"]:
-            model = make_pipeline(StandardScaler(), StandardNormalVariate(), PLSRegression(**trial["params"]))
+            model = make_pipeline(StandardScaler(), roles.SNV(), PLSRegression(**trial["params"]))
             model.fit(x[pool[train]], y[pool[train]].astype(float))
             predicted = model.predict(x[pool[valid]]).ravel()
             score = np.sqrt(np.mean((predicted - y[pool[valid]]) ** 2))

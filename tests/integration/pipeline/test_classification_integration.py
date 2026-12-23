@@ -15,7 +15,6 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from tests._legacy_runner import PipelineRunner
@@ -39,7 +38,7 @@ class TestClassificationIntegration:
 
         preprocessing_options = [
             roles.Detrend, FirstDerivative, SecondDerivative, Gaussian,
-            StandardNormalVariate, SavitzkyGolay, Haar, roles.MSC
+            roles.SNV, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Haar, roles.MSC
         ]
 
         pipeline = [
@@ -80,7 +79,7 @@ class TestClassificationIntegration:
 
         pipeline = [
             {"feature_augmentation": {
-                "_or_": [roles.Detrend, Gaussian, StandardNormalVariate],
+                "_or_": [roles.Detrend, Gaussian, roles.SNV],
                 "pick": 1,
                 "count": 3
             }},
@@ -140,7 +139,7 @@ class TestClassificationIntegration:
 
         pipeline = [
             StandardScaler(),
-            {"feature_augmentation": [Gaussian, StandardNormalVariate]},
+            {"feature_augmentation": [Gaussian, roles.SNV]},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             RandomForestClassifier(max_depth=10, random_state=42),
             RandomForestClassifier(max_depth=15, random_state=42),

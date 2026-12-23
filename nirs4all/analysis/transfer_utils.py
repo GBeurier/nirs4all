@@ -15,8 +15,8 @@ from itertools import combinations, permutations
 from typing import Any
 
 import numpy as np
-
-from nirs4all.operators.transforms import IdentityTransformer, SavitzkyGolay, StandardNormalVariate
+from n4m import roles
+from sklearn.preprocessing import FunctionTransformer
 
 # Type alias for preprocessing items (object or string)
 PreprocessingItem = Any | str | None
@@ -202,16 +202,16 @@ def get_base_preprocessings() -> dict[str, Any]:
     from n4m import roles
 
     return {
-        "snv": StandardNormalVariate(),
+        "snv": roles.SNV(),
         "rsnv": roles.RNV(),
         "msc": roles.MSC(),
-        "savgol": SavitzkyGolay(window_length=11, polyorder=3),
-        "savgol_15": SavitzkyGolay(window_length=15, polyorder=3),
+        "savgol": roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
+        "savgol_15": roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"),
         "d1": roles.FirstDerivative(),
         "d2": roles.SecondDerivative(),
-        "savgol_d1": SavitzkyGolay(window_length=11, polyorder=3, deriv=1),
-        "savgol_d2": SavitzkyGolay(window_length=11, polyorder=3, deriv=2),
-        "savgol15_d1": SavitzkyGolay(window_length=15, polyorder=3, deriv=1),
+        "savgol_d1": roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"),
+        "savgol_d2": roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=2, mode="interp"),
+        "savgol15_d1": roles.SavitzkyGolay(window_length=15, polyorder=3, deriv=1, mode="interp"),
         "haar": roles.Haar(),
         "detrend": roles.Detrend(),
         "gaussian": roles.Gaussian(order=1, sigma=2),
@@ -220,7 +220,7 @@ def get_base_preprocessings() -> dict[str, Any]:
         "area_norm": roles.AreaNormalization(),
         "wav_sym4": roles.Wavelet(family="sym4"),
         "wav_coif1": roles.Wavelet(family="coif1"),
-        "identity": IdentityTransformer(),
+        "identity": FunctionTransformer(),
     }
 
 def apply_pipeline(X: np.ndarray, transforms: list[Any]) -> np.ndarray:

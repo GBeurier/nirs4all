@@ -16,7 +16,6 @@ import nirs4all
 from nirs4all.analysis import TransferPreprocessingSelector, get_base_preprocessings
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.identity import mint_identity
 
@@ -302,7 +301,7 @@ def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tm
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
     path = str(transfer_data / "regression")
     pipeline = [
-        {"feature_augmentation": [StandardNormalVariate()]},
+        {"feature_augmentation": [roles.SNV()]},
         {"auto_transfer_preproc": {
             "preset": "fast", "apply_recommendation": True, "top_k": top_k,
             "use_augmentation": top_k > 1, "verbose": 0,

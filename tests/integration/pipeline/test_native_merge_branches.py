@@ -15,7 +15,6 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import StandardNormalVariate
 
 pytestmark = pytest.mark.sklearn
 
@@ -63,7 +62,7 @@ def test_feature_merge_preserves_each_branch_width_order_and_fold_identity(
     names = ("z-normalized", "a-scatter")
 
     def branches() -> list:
-        return [[StandardNormalVariate(), PCA(n_components=widths[0])],
+        return [[roles.SNV(), PCA(n_components=widths[0])],
                 [roles.MSC(), PCA(n_components=widths[1])]]
 
     def oracle(fitting, evaluated):
@@ -114,7 +113,7 @@ def test_mixed_best_selection_pairs_oof_predictions_and_features_by_identity(tmp
     y = dataset.y({}).ravel()
     splitter = KFold(n_splits=3, shuffle=True, random_state=42)
     components = (3, 5, 7)
-    model_branch = [StandardNormalVariate(), *[{"model": PLSRegression(n_components=c)} for c in components]]
+    model_branch = [roles.SNV(), *[{"model": PLSRegression(n_components=c)} for c in components]]
     feature_branch = [roles.MSC(), PCA(n_components=15)]
     branch_spec = {"z-spectral-models": model_branch, "a-components": feature_branch} if named else [model_branch, feature_branch]
     model_selector, feature_selector = ("z-spectral-models", "a-components") if named else (0, 1)
@@ -123,7 +122,7 @@ def test_mixed_best_selection_pairs_oof_predictions_and_features_by_identity(tmp
                 {"model": Ridge(alpha=1.0)}]
 
     def base(n_components, fit, evaluate):
-        return make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components)).fit(x[fit], y[fit]).predict(x[evaluate]).ravel()
+        return make_pipeline(roles.SNV(), PLSRegression(n_components=n_components)).fit(x[fit], y[fit]).predict(x[evaluate]).ravel()
 
     outer = list(splitter.split(x[:80]))
     expected = {}
@@ -167,12 +166,12 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
     splitter = ShuffleSplit(n_splits=2, test_size=0.2, random_state=42)
 
     def branch_models() -> tuple[list, list]:
-        return ([make_pipeline(StandardNormalVariate(), PLSRegression(n_components=c)) for c in (3, 5)],
+        return ([make_pipeline(roles.SNV(), PLSRegression(n_components=c)) for c in (3, 5)],
                 [make_pipeline(roles.MSC(), Ridge(alpha=alpha)) for alpha in (0.5, 1.0)])
 
     names = ("PLS-three", "PLS-five", "Ridge-half", "Ridge-one")
     branches = [
-        [StandardNormalVariate(), *[{"model": PLSRegression(n_components=c), "name": name} for c, name in zip((3, 5), names[:2], strict=True)]],
+        [roles.SNV(), *[{"model": PLSRegression(n_components=c), "name": name} for c, name in zip((3, 5), names[:2], strict=True)]],
         [roles.MSC(), *[{"model": Ridge(alpha=alpha), "name": name} for alpha, name in zip((0.5, 1.0), names[2:], strict=True)]],
     ]
     pipeline = [splitter, {"branch": dict(zip(("z-pick", "a-mean"), branches, strict=True))}, {"merge": {"predictions": [
@@ -245,7 +244,7 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
     def no_training(*args, **kwargs):
         pytest.fail("Archive prediction attempted to train a fitted branch or terminal")
 
-    for model_type in (StandardNormalVariate, roles.MSC, PLSRegression, Ridge, LinearRegression):
+    for model_type in (roles.SNV, roles.MSC, PLSRegression, Ridge, LinearRegression):
         monkeypatch.setattr(model_type, "fit", no_training)
     for node, points in zip([*base_expected, "merge:stack"], [*fresh_bases.T, fresh_terminal], strict=True):
         replay = nirs4all.predict(archives[node], fresh, sample_ids=fresh_ids, verbose=0)

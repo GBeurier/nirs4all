@@ -18,12 +18,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
 
 import nirs4all
-from nirs4all.operators.transforms import (
-    SavitzkyGolay,
-)
-from nirs4all.operators.transforms import (
-    StandardNormalVariate as SNV,
-)
 from nirs4all.pipeline.dagml.rt import RtError
 
 
@@ -39,7 +33,7 @@ class TestMergeAutoDetectsBranchType:
         """Test features merge with standard duplication branches."""
         pipeline = [
             ShuffleSplit(n_splits=2, random_state=42),
-            {"branch": [[SNV()], [roles.MSC()]]},
+            {"branch": [[roles.SNV()], [roles.MSC()]]},
             {"merge": "features"},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -57,7 +51,7 @@ class TestMergeAutoDetectsBranchType:
     def test_concat_with_duplication_branch(self, simple_dataset):
         """Test concat merge with duplication branches still works."""
         pipeline = [
-            {"branch": [[SNV()], [roles.MSC()]]},
+            {"branch": [[roles.SNV()], [roles.MSC()]]},
             {"merge": "concat"},  # Using concat with duplication branches
             {"model": PLSRegression(n_components=5)},
         ]
@@ -78,7 +72,7 @@ class TestMergeAutoDetectsBranchType:
         pipeline = [
             ShuffleSplit(n_splits=2, random_state=42),
             {"branch": {
-                "snv_pls": [SNV(), PLSRegression(n_components=5)],
+                "snv_pls": [roles.SNV(), PLSRegression(n_components=5)],
                 "msc_pls": [roles.MSC(), PLSRegression(n_components=5)],
             }},
         ]
@@ -88,7 +82,7 @@ class TestMergeAutoDetectsBranchType:
         assert np.isfinite(result.cv_best_score)
 
     def test_branch_only_model_comparison_without_cv(self, simple_dataset, tmp_path):
-        transforms = {"snv_pls": SNV, "msc_pls": roles.MSC}
+        transforms = {"snv_pls": roles.SNV, "msc_pls": roles.MSC}
         pipeline = [{"branch": {name: [transform(), PLSRegression(5)] for name, transform in transforms.items()}}]
         train, test = {"partition": "train"}, {"partition": "test"}
         x, y = simple_dataset.x(train, layout="2d"), simple_dataset.y(train)
@@ -187,7 +181,7 @@ class TestMergeModesCombination:
         test_ids = dataset.index_column("sample", test)
         splitter = KFold(3, shuffle=True, random_state=42)
         folds = list(splitter.split(x))
-        transforms = (SNV, SavitzkyGolay)
+        transforms = (roles.SNV, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"))
         pipeline = [splitter, {"branch": [[transform(), PLSRegression(5)] for transform in transforms]}, {"merge": mode}]
 
         with pytest.raises(RtError, match=r"unsupported_shape"):
@@ -286,7 +280,7 @@ class TestMergeModesCombination:
     def test_features_only_merge(self, dataset):
         """Test features-only merge."""
         pipeline = [
-            {"branch": [[SNV()], [roles.MSC()]]},
+            {"branch": [[roles.SNV()], [roles.MSC()]]},
             {"merge": "features"},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -312,7 +306,7 @@ class TestMergeDictConfig:
     def test_dict_features_config(self, dataset):
         """Test dict config for features merge."""
         pipeline = [
-            {"branch": [[SNV()], [roles.MSC()], [SavitzkyGolay()]]},
+            {"branch": [[roles.SNV()], [roles.MSC()], [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]]},
             {"merge": {"features": [0, 1]}},  # Only first two branches
             {"model": PLSRegression(n_components=5)},
         ]
@@ -326,7 +320,7 @@ class TestMergeDictConfig:
 
         selected_only = nirs4all.run(
             pipeline=[
-                {"branch": [[SNV()], [roles.MSC()]]},
+                {"branch": [[roles.SNV()], [roles.MSC()]]},
                 {"merge": "features"},
                 {"model": PLSRegression(n_components=5)},
             ],

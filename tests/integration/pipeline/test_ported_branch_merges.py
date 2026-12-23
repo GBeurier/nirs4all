@@ -27,7 +27,6 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
@@ -77,7 +76,7 @@ def _predictions(branch: int, select: Any = "all", metric: str = "rmse", aggrega
     return "predictions", branch, select, metric, aggregate
 
 
-SNV, MSC, SG = StandardNormalVariate(), roles.MSC(), SavitzkyGolay()
+SNV, MSC, SG = roles.SNV(), roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")
 SNV_ONLY, MSC_ONLY, SG_ONLY = Branch([SNV]), Branch([MSC]), Branch([SG])
 
 FEATURES: dict[str, Case] = {
@@ -321,7 +320,7 @@ def _check_merge(case: Case, cohort: tuple[Rows, Rows, Rows], tmp_path: Path, mo
         assert not result.best_final["branch_name"]
         archive = result.export(tmp_path / "merged.n4a")
 
-    for cls in (StandardNormalVariate, roles.MSC, SavitzkyGolay, FirstDerivative, StandardScaler, MinMaxScaler, PCA, PLSRegression, Ridge, Lasso, LinearRegression):
+    for cls in (roles.SNV, roles.MSC, roles.SavitzkyGolay, FirstDerivative, StandardScaler, MinMaxScaler, PCA, PLSRegression, Ridge, Lasso, LinearRegression):
         monkeypatch.setattr(cls, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted an operator"))
     ids = [f"unseen-{index}" for index in reversed(range(len(unseen)))]
     replay = nirs4all.predict(archive, {"X": unseen[::-1], "sample_ids": ids}, verbose=0)

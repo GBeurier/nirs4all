@@ -135,15 +135,14 @@ def example_with_cartesian():
     X, y, wavelengths = create_noisy_signal()
 
     from sklearn.model_selection import ShuffleSplit
-
-    from nirs4all.operators.transforms import IdentityTransformer
+    from sklearn.preprocessing import FunctionTransformer
 
     # Test multiple preprocessing combinations automatically
     pipeline = [
         {
             "_cartesian_": [
                 # No preprocessing vs wavelet denoising
-                [{"_or_": [IdentityTransformer(), roles.WaveletDenoise(family="db4", level=5)]}],
+                [{"_or_": [FunctionTransformer(), roles.WaveletDenoise(family="db4", level=5)]}],
                 # Scaling options
                 [{"_or_": [MinMaxScaler()]}],
             ]

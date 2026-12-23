@@ -218,7 +218,7 @@ import numpy as np
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 
 # 1. Define pipeline
 
@@ -227,7 +227,7 @@ session = nirs4all.Session(
     pipeline=[
         MinMaxScaler(),                              # X scaling
         ShuffleSplit(n_splits=5, test_size=0.2),    # 5-fold CV
-        SNV(),                                        # SNV preprocessing
+        roles.SNV(),                                        # SNV preprocessing
         {"y_processing": StandardScaler()},          # Target scaling
         {"model": PLSRegression(n_components=15)},   # PLS model
     ],
@@ -524,7 +524,7 @@ session = nirs4all.Session(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=10, test_size=0.15, random_state=42),
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=20)},
     ],
     name="Production_Wheat_v3",

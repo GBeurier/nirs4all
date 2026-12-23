@@ -19,10 +19,10 @@ Scatter effects arise from particle size variations, surface roughness, and path
 #### Standard Normal Variate (SNV)
 
 ```python
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 # Row-wise normalization
-snv = SNV(copy=True)
+snv = roles.SNV()
 X_corrected = snv.fit_transform(X)
 ```
 
@@ -64,16 +64,16 @@ Smoothing reduces high-frequency noise while preserving spectral features.
 The workhorse of NIRS preprocessing:
 
 ```python
-from nirs4all.operators.transforms import SavitzkyGolay
+from n4m import roles
 
 # Smoothing only
-sg_smooth = SavitzkyGolay(window_length=15, polyorder=3, deriv=0)
+sg_smooth = roles.SavitzkyGolay(window_length=15, polyorder=3, deriv=0, mode="interp")
 
 # First derivative with smoothing
-sg_d1 = SavitzkyGolay(window_length=15, polyorder=3, deriv=1)
+sg_d1 = roles.SavitzkyGolay(window_length=15, polyorder=3, deriv=1, mode="interp")
 
 # Second derivative
-sg_d2 = SavitzkyGolay(window_length=21, polyorder=3, deriv=2)
+sg_d2 = roles.SavitzkyGolay(window_length=21, polyorder=3, deriv=2, mode="interp")
 ```
 
 **Parameter Guidelines**:
@@ -195,16 +195,16 @@ norm = roles.Normalize()
 ```python
 from n4m import roles
 # Chain 1: Standard NIRS preprocessing
-[roles.MSC(), SavitzkyGolay(deriv=1), StandardScaler()]
+[roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"), StandardScaler()]
 
 # Chain 2: SNV-Detrend combo
-[SNV(), roles.Detrend()]  # Detrend AFTER SNV
+[roles.SNV(), roles.Detrend()]  # Detrend AFTER SNV
 
 # Chain 3: Smooth then derivative
-[SavitzkyGolay(deriv=0), FirstDerivative()]
+[roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=0, mode="interp"), FirstDerivative()]
 
 # Chain 4: Full pipeline
-[roles.Detrend(), roles.MSC(), SavitzkyGolay(deriv=1), RobustScaler()]
+[roles.Detrend(), roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"), RobustScaler()]
 ```
 
 ### Order Violations to Avoid
@@ -212,16 +212,16 @@ from n4m import roles
 ```python
 from n4m import roles
 # ❌ Two scatter corrections
-[SNV(), roles.MSC()]  # Redundant!
+[roles.SNV(), roles.MSC()]  # Redundant!
 
 # ❌ Smooth after SG derivative
-[SavitzkyGolay(deriv=1), SavitzkyGolay(deriv=0)]  # SG already smooths
+[roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=0, mode="interp")]  # SG already smooths
 
 # ❌ Derivative before scatter correction
 [FirstDerivative(), roles.MSC()]  # Amplifies scatter artifacts
 
 # ❌ Detrend after SG with derivative
-[SavitzkyGolay(deriv=1), roles.Detrend()]  # Derivative already removes linear baseline
+[roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"), roles.Detrend()]  # Derivative already removes linear baseline
 ```
 
 ## Multi-Layer Preprocessing for Deep Learning
@@ -240,16 +240,16 @@ preprocessing_layers = [
     [roles.MSC()],
 
     # Layer 3: Normalized + smoothed
-    [SNV(), SavitzkyGolay()],
+    [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
 
     # Layer 4: First derivative (critical!)
     [roles.MSC(), FirstDerivative()],
 
     # Layer 5: Second derivative
-    [SNV(), SecondDerivative()],
+    [roles.SNV(), SecondDerivative()],
 
     # Layer 6: SNV-detrend combo
-    [SNV(), roles.Detrend()],
+    [roles.SNV(), roles.Detrend()],
 
     # Layer 7: Wavelet high-frequency
     [roles.Wavelet(family='db4')],
@@ -265,8 +265,8 @@ preprocessing_layers = [
 from n4m import roles
 minimal_layers = [
     None,                               # Raw
-    [roles.MSC(), SavitzkyGolay()],           # Standard
-    [SNV(), FirstDerivative()],         # 1st derivative
+    [roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],           # Standard
+    [roles.SNV(), FirstDerivative()],         # 1st derivative
     [roles.MSC(), SecondDerivative()],        # 2nd derivative
     [roles.Wavelet(family='db4')],                   # Wavelet
 ]
@@ -297,7 +297,7 @@ final = np.stack(channels, axis=-1)  # (samples, wavelengths, channels)
 from n4m import roles
 protein_preprocessing = [
     roles.MSC(),
-    SavitzkyGolay(window_length=17, deriv=1),  # Critical for protein
+    roles.SavitzkyGolay(window_length=17, polyorder=3, deriv=1, mode="interp"),  # Critical for protein
     StandardScaler(),
 ]
 ```
@@ -313,7 +313,7 @@ Key considerations:
 from n4m import roles
 moisture_preprocessing = [
     roles.MSC(),
-    SavitzkyGolay(window_length=15),  # Smooth only in high absorption
+    roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"),  # Smooth only in high absorption
     roles.RNV(),  # Scatter correction that resists outliers
 ]
 ```
@@ -329,8 +329,8 @@ Key considerations:
 from n4m import roles
 fat_preprocessing = [
     roles.MSC(),  # Important for fat scatter
-    SNV(),
-    SavitzkyGolay(window_length=21, deriv=1),
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=21, polyorder=3, deriv=1, mode="interp"),
 ]
 ```
 
@@ -346,7 +346,7 @@ from n4m import roles
 cellulose_preprocessing = [
     roles.Detrend(),
     roles.MSC(),
-    SavitzkyGolay(window_length=17, deriv=1),
+    roles.SavitzkyGolay(window_length=17, polyorder=3, deriv=1, mode="interp"),
     # Consider region-specific: 1600-1800nm, 2100-2350nm
 ]
 ```
@@ -364,13 +364,13 @@ def region_specific_preprocessing(X, wavelengths):
 
     # Region 1: 1100-1400nm (C-H, good SNR)
     mask1 = wavelengths < 1400
-    X1 = SNV().fit_transform(X[:, mask1])
+    X1 = roles.SNV().fit_transform(X[:, mask1])
     X1 = FirstDerivative().fit_transform(X1)
 
     # Region 2: 1400-1600nm (water, high absorption)
     mask2 = (wavelengths >= 1400) & (wavelengths < 1600)
     X2 = roles.MSC().fit_transform(X[:, mask2])
-    X2 = SavitzkyGolay().fit_transform(X2)  # Smooth only
+    X2 = roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp").fit_transform(X2)  # Smooth only
 
     # Region 3: 1600-2400nm (protein, fat, lower SNR)
     mask3 = wavelengths >= 1600
@@ -390,7 +390,7 @@ transfer_preprocessing = [
     # Fit the scatter reference on training samples only
     roles.MSC(),
     # Standard preprocessing
-    SavitzkyGolay(deriv=1),
+    roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"),
     StandardScaler(),
 ]
 ```

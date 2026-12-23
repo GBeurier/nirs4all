@@ -25,7 +25,7 @@ Detailed parsing, numerical and orchestration references belong to their upstrea
 
 An **operator** implements a numerical operation. A **node** places it in the
 workflow. A **controller** manages its data layout, fit scope and fitted state.
-For example, `SNV()` is an operator used as a preprocessing node; wrapping a
+For example, `roles.SNV()` is an operator used as a preprocessing node; wrapping a
 noise operator in `sample_augmentation` gives it training-only semantics.
 Moving the same operator into another container can change the resulting
 dataset, even when its numerical formula stays the same.

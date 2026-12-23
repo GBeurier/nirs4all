@@ -13,12 +13,12 @@
     {
       "feature_augmentation": {
         "_or_": [
-          {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
+          {"class": "n4m:preprocessing.scatter.snv"},
           {"class": "n4m:preprocessing.scatter.msc"},
           {"class": "n4m:preprocessing.derivatives.first_derivative"},
           {"class": "n4m:preprocessing.derivatives.second_derivative"},
           {"class": "n4m:preprocessing.baselines.detrend"},
-          {"class": "nirs4all.operators.transforms.SavitzkyGolay", "params": {"window_length": 11, "polyorder": 2}},
+          {"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 11, "polyorder": 2, "mode": "interp"}},
           {"class": "n4m:preprocessing.smoothing.gaussian", "params": {"sigma": 1.5}}
         ],
         "pick": [1, 2],

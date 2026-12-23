@@ -128,7 +128,7 @@ def test_resolver_serves_real_spectra_not_a_hash(regression_dataset) -> None:
 def test_route_operator_per_kind_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     """route_graph_node resolves each node-kind operator-ref shape; variants win; unknowns raise."""
     monkeypatch.delenv("N4A_DAGML_METHODS_SNV", raising=False)
-    transform = route_graph_node({"kind": "transform", "operator": {"class": "nirs4all.operators.transforms.scalers.StandardNormalVariate"}, "params": {"with_std": True}})
+    transform = route_graph_node({"kind": "transform", "operator": {"class": "n4m:preprocessing.scatter.snv"}, "params": {"with_std": True}})
     assert type(transform).__name__ == "StandardNormalVariate"
     # y_transform carries params nested under the operator, not on the node.
     y_transform = route_graph_node({"kind": "y_transform", "operator": {"class": "sklearn.preprocessing._data.MinMaxScaler", "params": {"feature_range": [0, 1]}}})

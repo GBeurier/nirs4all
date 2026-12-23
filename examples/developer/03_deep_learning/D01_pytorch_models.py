@@ -31,13 +31,14 @@ Note: Requires PyTorch. Install with: pip install torch
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D01 PyTorch Models Example')
@@ -118,7 +119,7 @@ if TORCH_AVAILABLE:
         pipeline=[
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            SNV(),
+            roles.SNV(),
             {
                 'model': nicon,
                 'train_params': {
@@ -222,7 +223,7 @@ Custom models work like any model, using 'model' + 'train_params':
         pipeline=[
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            SNV(),
+            roles.SNV(),
             {
                 'model': SimpleRegressor(hidden_dim=64),
                 'train_params': {
@@ -372,7 +373,7 @@ Compare architectures using branching:
     pipeline_compare = [
         MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {"branch": {
             "custom_mlp": [{
                 'model': SimpleRegressor(hidden_dim=64),

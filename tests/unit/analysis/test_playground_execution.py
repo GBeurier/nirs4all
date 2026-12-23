@@ -9,7 +9,6 @@ from nirs4all.analysis.playground_execution import execute_preview
 from nirs4all.analysis.playground_prepare import PreviewStep
 from nirs4all.analysis.playground_types import PreviewBatch
 from nirs4all.data.selection.sampling import stratified_sample
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 
 @pytest.fixture
@@ -21,9 +20,9 @@ def batch():
 
 
 def test_inline_snv_sg_pca_statistics_and_repetitions_are_real(batch):
-    result = execute_preview(batch, [PreviewStep("snv", "preprocessing", "StandardNormalVariate", StandardNormalVariate()),
-                                     PreviewStep("sg", "preprocessing", "SavitzkyGolay", SavitzkyGolay(window_length=5))])
-    expected = SavitzkyGolay(window_length=5).fit_transform(StandardNormalVariate().fit_transform(batch.x))
+    result = execute_preview(batch, [PreviewStep("snv", "preprocessing", "StandardNormalVariate", roles.SNV()),
+                                     PreviewStep("sg", "preprocessing", "SavitzkyGolay", roles.SavitzkyGolay(window_length=5, polyorder=3, mode="interp"))])
+    expected = roles.SavitzkyGolay(window_length=5, polyorder=3, mode="interp").fit_transform(roles.SNV().fit_transform(batch.x))
     assert result["success"] is True
     np.testing.assert_allclose(result["processed"]["spectra"], expected, atol=1e-14, rtol=1e-14)
     np.testing.assert_allclose(result["processed"]["statistics"]["mean"], expected.mean(axis=0))
@@ -85,11 +84,11 @@ def test_tag_is_non_destructive_and_unknown_step_is_visible(batch):
     np.testing.assert_array_equal(tagged["processed"]["spectra"], batch.x)
     assert tagged["filter_info"]["tagged_samples"]["SampleIndexFilter"] == [1, 4]
     failed = execute_preview(batch, [PreviewStep("bad", "typo", "Unknown"),
-                                     PreviewStep("snv", "preprocessing", "SNV", StandardNormalVariate())])
+                                     PreviewStep("snv", "preprocessing", "SNV", roles.SNV())])
     assert failed["success"] is False
     assert failed["step_errors"][0]["step"] == "bad"
     assert failed["execution_trace"][1]["success"] is True
-    np.testing.assert_allclose(failed["processed"]["spectra"], StandardNormalVariate().fit_transform(batch.x))
+    np.testing.assert_allclose(failed["processed"]["spectra"], roles.SNV().fit_transform(batch.x))
 
 
 def test_resampling_has_separate_original_processed_exact_axes(batch):
@@ -130,7 +129,7 @@ def test_budget_precedes_projection_array_construction(batch, monkeypatch):
 
 
 def test_step_count_is_bounded_only_by_an_explicit_host_option(batch):
-    steps = [PreviewStep(f"snv-{index}", "preprocessing", "StandardNormalVariate", StandardNormalVariate()) for index in range(60)]
+    steps = [PreviewStep(f"snv-{index}", "preprocessing", "StandardNormalVariate", roles.SNV()) for index in range(60)]
     assert execute_preview(batch, steps, options={"compute_repetitions": False})["success"] is True
     with pytest.raises(ValueError, match="step count"):
         execute_preview(batch, steps, options={"max_steps": 59})

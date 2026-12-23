@@ -39,7 +39,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D01 Transfer Analysis Example')
@@ -139,7 +138,7 @@ try:
         preset=None,
         preprocessings={
             'none': None,
-            'snv': SNV(),
+            'snv': roles.SNV(),
             'msc': roles.MSC(),
             'detrend': roles.Detrend(),
             '1st_deriv': FirstDerivative(),
@@ -170,7 +169,7 @@ Compare preprocessing strategies for transfer:
 
 preprocessings = {
     'none': None,
-    'snv': SNV(),
+    'snv': roles.SNV(),
     'msc': roles.MSC(),
     'detrend': roles.Detrend(),
     '1st_deriv': FirstDerivative(),
@@ -224,11 +223,11 @@ pipeline_transfer = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"_or_": [
         [],  # No preprocessing
-        [SNV()],
+        [roles.SNV()],
         [roles.MSC()],
         [roles.Detrend()],
         [FirstDerivative()],
-        [SNV(), FirstDerivative()],  # Combined
+        [roles.SNV(), FirstDerivative()],  # Combined
     ]},
     PLSRegression(n_components=5),
 ]
@@ -315,7 +314,7 @@ if args.plots or args.show:
     ax.legend()
 
     # After SNV
-    snv = SNV()
+    snv = roles.SNV()
     X_master_snv = snv.fit_transform(X_master)
     X_slave_snv = snv.transform(X_slave)
     ax = axes[0, 1]

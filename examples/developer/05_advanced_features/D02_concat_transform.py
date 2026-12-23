@@ -29,6 +29,8 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
@@ -38,7 +40,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D02 Concat Transform Example')
@@ -174,7 +175,7 @@ pipeline_multi = [
     {"concat_transform": [
         PCA(n_components=20),
         TruncatedSVD(n_components=20),
-        [SNV(), PCA(n_components=10)]
+        [roles.SNV(), PCA(n_components=10)]
     ]},
     PLSRegression(n_components=10),
 ]
@@ -244,7 +245,7 @@ result_augment = nirs4all.run(
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"feature_augmentation": [
-            SNV(),
+            roles.SNV(),
             make_union(PCA(n_components=30), TruncatedSVD(n_components=20, random_state=42)),
         ]},
         PLSRegression(n_components=10),

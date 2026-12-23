@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import Ridge
@@ -13,7 +14,6 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all import explain
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
 
 pytestmark = [pytest.mark.methods, pytest.mark.sklearn]
@@ -59,7 +59,7 @@ def _validate_envelope(envelope: dict, n_rows: int, n_groups: int) -> None:
 
 def test_grouped_permutation_explains_complete_preprocessing_pipeline(tmp_path):
     X, y = _spectra()
-    archive, captured = _train([SNV(), SavitzkyGolay(window_length=7, polyorder=2), PLSRegression(n_components=3)], X, y, tmp_path)
+    archive, captured = _train([roles.SNV(), roles.SavitzkyGolay(window_length=7, polyorder=2, mode="interp"), PLSRegression(n_components=3)], X, y, tmp_path)
     options = {"explainer_backend": "methods", "explainer_type": "permutation", "group_width": 8, "n_permutations": 4, "seed": 1, "n_samples": 10}
     output = tmp_path / "explanation"
     first = explain(archive, X[:6], verbose=0, plots_visible=False, visualizations=["summary"], output_dir=output, **options)

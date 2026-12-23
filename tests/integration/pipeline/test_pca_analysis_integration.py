@@ -12,7 +12,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.dagml.rt import RtError
@@ -71,14 +70,14 @@ class TestPCAAnalysisIntegration:
 
     def test_pca_preprocessing_evaluation(self, test_data_manager):
         """Keep both datasets and the selected Q9-style preprocessing variants."""
-        options = [roles.Detrend, FirstDerivative, SecondDerivative, Gaussian, StandardNormalVariate, SavitzkyGolay, Haar, roles.MSC]
+        options = [roles.Detrend, FirstDerivative, SecondDerivative, Gaussian, roles.SNV, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Haar, roles.MSC]
         _evaluate(test_data_manager.get_temp_directory(), ("regression", "classification"), options[:3], (1, 2), 4, 5)
 
     def test_pca_evaluator_metrics(self, test_data_manager):
-        _evaluate(test_data_manager.get_temp_directory(), ("regression",), [Gaussian, StandardNormalVariate, Haar], 1, 4, 3)
+        _evaluate(test_data_manager.get_temp_directory(), ("regression",), [Gaussian, roles.SNV, Haar], 1, 4, 3)
 
     def test_pca_cross_dataset_analysis(self, test_data_manager):
-        evaluator = _evaluate(test_data_manager.get_temp_directory(), ("regression", "classification"), [Gaussian, StandardNormalVariate], 1, 4, 5)
+        evaluator = _evaluate(test_data_manager.get_temp_directory(), ("regression", "classification"), [Gaussian, roles.SNV], 1, 4, 5)
         cross = evaluator.cross_dataset_df_
         assert len(cross) == 2
         assert set(cross["dataset_1"]) == {"regression"}

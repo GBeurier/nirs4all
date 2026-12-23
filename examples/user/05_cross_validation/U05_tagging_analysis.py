@@ -37,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U05 Tagging Analysis Example')
@@ -91,7 +90,7 @@ result_tagged = nirs4all.run(
         # Tag Y outliers without removing
         {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -132,7 +131,7 @@ result_multi = nirs4all.run(
         # Tag X outliers (PCA leverage-based)
         {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_pca_outlier")},
     
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -169,7 +168,7 @@ result_with = nirs4all.run(
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Tag but keep
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -185,7 +184,7 @@ result_without = nirs4all.run(
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Remove
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -240,7 +239,7 @@ pipeline_custom = [
     # Custom tag name
     {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="extreme_concentration")},
 
-    SNV(),
+    roles.SNV(),
     {"model": PLSRegression(n_components=5)},
 ]
 

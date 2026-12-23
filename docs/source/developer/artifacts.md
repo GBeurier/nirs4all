@@ -64,7 +64,7 @@ workspace_path.mkdir(exist_ok=True)
 library = PipelineLibrary(workspace_path)
 pipeline_dict = {
     "pipeline": [
-        {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
+        {"class": "n4m:preprocessing.scatter.snv"},
         {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}},
         {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 5}},
     ]

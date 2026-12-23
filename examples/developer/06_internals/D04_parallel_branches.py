@@ -13,7 +13,6 @@ from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 DATASET_PATH = str(Path(__file__).resolve().parents[2] / "sample_data" / "regression")
 
@@ -29,7 +28,7 @@ pipeline_basic = [
     roles.SPXYFold(n_splits=3),
     {
         "branch": [
-            [StandardNormalVariate(), PLSRegression(n_components=10)],
+            [roles.SNV(), PLSRegression(n_components=10)],
             [roles.MSC(), Ridge(alpha=1.0)],
             [StandardScaler(), RandomForestRegressor(n_estimators=50, n_jobs=1, random_state=42)],
         ],
@@ -59,7 +58,7 @@ pipeline_explicit = [
     roles.SPXYFold(n_splits=3),
     {
         "branch": {
-            "snv_pls": [StandardNormalVariate(), PLSRegression(n_components=10)],
+            "snv_pls": [roles.SNV(), PLSRegression(n_components=10)],
             "msc_ridge": [roles.MSC(), Ridge(alpha=1.0)],
             "forest": [StandardScaler(), RandomForestRegressor(n_estimators=100, n_jobs=2, random_state=42)],
         },
@@ -83,8 +82,8 @@ pipeline_named = [
     roles.SPXYFold(n_splits=3),
     {
         "branch": {
-            "preprocessing_a": [StandardNormalVariate(), PLSRegression(n_components=10)],
-            "preprocessing_b": [roles.MSC(), SavitzkyGolay(), PLSRegression(n_components=10)],
+            "preprocessing_a": [roles.SNV(), PLSRegression(n_components=10)],
+            "preprocessing_b": [roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(n_components=10)],
             "preprocessing_c": [StandardScaler(), Ridge(alpha=1.0)],
         },
     },

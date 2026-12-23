@@ -9,7 +9,6 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.random_projection import GaussianRandomProjection
 
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.detect import _detect_separation_preproc_concat
 from tests import _legacy_oracle
 
@@ -53,7 +52,7 @@ def test_dagml_branch_preproc_rejects_unseeded_random_transforms() -> None:
                 "by_filter": roles.YOutlierFilter(method="iqr", threshold=2.5),
                 "steps": {
                     "passing": [GaussianRandomProjection(n_components=3)],
-                    "failing": [SNV()],
+                    "failing": [roles.SNV()],
                 },
             }
         },
@@ -102,7 +101,7 @@ def test_dagml_engine_runs_separation_branch_dsl_natively(case_name: str) -> Non
     case = get(case_name)
     pipeline = case.pipeline
     branch = next(step["branch"] for step in pipeline if isinstance(step, dict) and "branch" in step)
-    branch["steps"] = [SNV()]
+    branch["steps"] = [roles.SNV()]
 
     result = nirs4all.run(
         pipeline=pipeline,

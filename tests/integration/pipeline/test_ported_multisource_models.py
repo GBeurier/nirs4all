@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian
 from sklearn.base import clone
 from sklearn.compose import TransformedTargetRegressor
@@ -26,7 +27,6 @@ from sklearn.preprocessing import MinMaxScaler, PowerTransformer, QuantileTransf
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
@@ -75,20 +75,20 @@ CASES: dict[str, Case] = {
     "sklearn-stacking-in-branches": ([MinMaxScaler(), SPLITTER, {"branch": {"power": [_power()], "quantile": [_quantile()]}},
                                       {"model": _stacking(), "name": "Stacking"}], {
         ("power", "Stacking"): ([[_power()]], _stacking()), ("quantile", "Stacking"): ([[_quantile()]], _stacking())}),
-    "augmented-features": ([MinMaxScaler(), SCALE_Y, {"feature_augmentation": [Gaussian(), StandardNormalVariate()]}, SPLITTER,
-                            {"model": _pls(), "name": "PLS_5"}], {("", "PLS_5"): ([[], [Gaussian()], [StandardNormalVariate()]], _pls())}),
+    "augmented-features": ([MinMaxScaler(), SCALE_Y, {"feature_augmentation": [Gaussian(), roles.SNV()]}, SPLITTER,
+                            {"model": _pls(), "name": "PLS_5"}], {("", "PLS_5"): ([[], [Gaussian()], [roles.SNV()]], _pls())}),
 }
 
 # Control for ROW_WISE: the explicit per-source form gives the per-source result.
-CASES["by-source-spectrum-operator"] = ([SPLITTER, {"branch": {"by_source": True, "steps": [MinMaxScaler(), StandardNormalVariate()]}},
-                                         {"merge": {"sources": "concat"}}, _pls()], {("", "PLSRegression"): ([[StandardNormalVariate()]], _pls())})
+CASES["by-source-spectrum-operator"] = ([SPLITTER, {"branch": {"by_source": True, "steps": [MinMaxScaler(), roles.SNV()]}},
+                                         {"merge": {"sources": "concat"}}, _pls()], {("", "PLSRegression"): ([[roles.SNV()]], _pls())})
 
 # A spectrum operator must never read across the boundary between two instruments.
 ROW_WISE: dict[str, Case] = {
     **{type(step).__name__: ([MinMaxScaler(), SPLITTER, step, _pls()], {("", "PLSRegression"): ([[step]], _pls())})
-       for step in (StandardNormalVariate(), SavitzkyGolay(), FirstDerivative(), Gaussian())},
-    "branches": ([MinMaxScaler(), SPLITTER, {"branch": {"snv": [StandardNormalVariate()], "savgol": [SavitzkyGolay()]}}, _pls()], {
-        ("snv", "PLSRegression"): ([[StandardNormalVariate()]], _pls()), ("savgol", "PLSRegression"): ([[SavitzkyGolay()]], _pls())}),
+       for step in (roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), FirstDerivative(), Gaussian())},
+    "branches": ([MinMaxScaler(), SPLITTER, {"branch": {"snv": [roles.SNV()], "savgol": [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]}}, _pls()], {
+        ("snv", "PLSRegression"): ([[roles.SNV()]], _pls()), ("savgol", "PLSRegression"): ([[roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]], _pls())}),
 }
 
 REFUSED: dict[str, Case] = {

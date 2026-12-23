@@ -24,9 +24,6 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
-
 from ._registry import PipelineCase, register
 
 _FAST = frozenset({"baseline", "fast"})
@@ -36,7 +33,7 @@ _MED = frozenset({"baseline"})
 def _factory_vertical_slice() -> list[Any]:
     """The exact roadmap vertical-slice pipeline (Phase 1 of the integration plan)."""
     return [
-        SNV(),
+        roles.SNV(),
         {"y_processing": MinMaxScaler()},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -83,7 +80,7 @@ register(
 
 def _factory_snv_plsr_shuffle() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -110,7 +107,7 @@ register(
 
 def _factory_savgol_rf_kfold() -> list[Any]:
     return [
-        SavitzkyGolay(window_length=11, polyorder=2, deriv=0),
+        roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp"),
         KFold(n_splits=3, shuffle=True, random_state=42),
         {
             "model": RandomForestRegressor(
@@ -175,7 +172,7 @@ register(
 
 def _factory_kennard_stone_plsr() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         roles.KennardStone(test_size=0.3),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -202,7 +199,7 @@ register(
 
 def _factory_spxy_plsr() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         roles.SPXY(test_size=0.3),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -264,7 +261,7 @@ register(
 
 def _factory_classification_rf_stratified() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
         {
             "model": RandomForestClassifier(

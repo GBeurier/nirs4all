@@ -28,7 +28,7 @@ pipeline:
   - branch:
       pls_branch:
         # Multiple PLS variants
-        - class: nirs4all.operators.transforms.StandardNormalVariate
+        - class: n4m:preprocessing.scatter.snv
         - model:
             class: sklearn.cross_decomposition.PLSRegression
             params:

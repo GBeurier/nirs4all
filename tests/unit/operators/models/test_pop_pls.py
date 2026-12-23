@@ -2,11 +2,11 @@
 
 import numpy as np
 import pytest
+from n4m.model_selection.aom_search import POPPLSRegressor
 from n4m.model_selection.aom_search import POPPLSRegressor as NativePOPPLSRegressor
+from n4m.model_selection.aom_search import POPPLSRegressor as PublicPOPPLSRegressor
 from sklearn.base import clone, is_classifier
 
-from nirs4all.operators.models import POPPLSRegressor as PublicPOPPLSRegressor
-from nirs4all.operators.models.sklearn.pop_pls import POPPLSRegressor
 from nirs4all.operators.models.sklearn.pop_pls_classifier import POPPLSClassifier
 
 

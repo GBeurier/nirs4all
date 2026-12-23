@@ -71,7 +71,7 @@ The profile keeps centering enabled and the native NIPALS solver. Keep
 `copy=True`, `max_iter=500` and `tol=1e-6` on the declaration; other values,
 `epochs`, `warm_start`, and native flag aliases are refused.
 
-Supported recipes are PLS alone or `StandardNormalVariate()` followed by
+Supported recipes are PLS alone or `roles.SNV()` followed by
 `SavitzkyGolay(window_length=5, polyorder=2)` and PLS. Savitzky–Golay smoothing
 requires an odd window from 3 to 501, degree below the window, `deriv=0`,
 `delta=1.0`, and `copy=True`. The recipe order remains fixed. This profile

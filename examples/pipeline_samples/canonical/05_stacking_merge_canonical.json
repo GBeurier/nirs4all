@@ -22,7 +22,7 @@
       "branch": {
         "pls_branch": [
           {
-            "class": "nirs4all.operators.transforms.scalers.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           },
           {
             "model": {

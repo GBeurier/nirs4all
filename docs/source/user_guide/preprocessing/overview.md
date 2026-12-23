@@ -32,12 +32,12 @@ The order matters! Apply scatter correction before derivatives, and smoothing be
 ## Quick Example
 
 ```python
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 from sklearn.preprocessing import StandardScaler
 
 pipeline = [
-    SNV(),                                    # Scatter correction
-    SavitzkyGolay(window_length=15, deriv=1), # First derivative with smoothing
+    roles.SNV(),                                    # Scatter correction
+    roles.SavitzkyGolay(window_length=15, polyorder=3, deriv=1, mode="interp"), # First derivative with smoothing
     StandardScaler(),                          # Feature scaling
     {"model": PLSRegression(n_components=10)}
 ]
@@ -53,7 +53,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 
 | Operator | Description | Typical Use |
 |----------|-------------|-------------|
-| `SNV` (StandardNormalVariate) | Row-wise normalization: subtract mean, divide by std | General scatter correction |
+| `roles.SNV` (StandardNormalVariate) | Row-wise normalization: subtract mean, divide by std | General scatter correction |
 | `roles.MSC` (multiplicative scatter correction) | Reference-based correction for multiplicative effects | When reference spectrum available |
 | `roles.RNV` (robust normal variate) | Outlier-resistant SNV variant | Noisy/heterogeneous samples |
 | `roles.LSNV` | Window-based local SNV | Heterogeneous materials |
@@ -64,7 +64,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 |----------|-------------|-------------|
 | `roles.FirstDerivative` | Numerical 1st derivative along wavelengths | Remove baseline offset |
 | `roles.SecondDerivative` | Numerical 2nd derivative along wavelengths | Resolve overlapping peaks |
-| `SavitzkyGolay` | Smoothing + optional derivative | Most common derivative method |
+| `roles.SavitzkyGolay` | Smoothing + optional derivative | Most common derivative method |
 
 :::{warning}
 **Axis convention**: `roles.FirstDerivative` and `roles.SecondDerivative` operate along **axis=1** (wavelengths), which is correct for NIRS. The legacy `roles.Derivate` class uses axis=0 (samples) and should be avoided.
@@ -74,7 +74,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 
 | Operator | Description | Parameters |
 |----------|-------------|------------|
-| `SavitzkyGolay` | Polynomial smoothing filter | `window_length=11, polyorder=3, deriv=0` |
+| `roles.SavitzkyGolay` | Polynomial smoothing filter | `window_length=11, polyorder=3, deriv=0` |
 | `roles.Gaussian` | Gaussian filter | `sigma=1, order=2` |
 
 #### Baseline & Normalization
@@ -137,21 +137,21 @@ from n4m import roles
 # ✅ CORRECT: scatter → smooth → derivative
 pipeline = [
     roles.MSC(),                           # 1. Scatter correction first
-    SavitzkyGolay(window_length=15), # 2. Smoothing
+    roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"), # 2. Smoothing
     FirstDerivative(),               # 3. Derivative last
 ]
 
 # ✅ CORRECT: SavGol with built-in derivative
 pipeline = [
-    SNV(),
-    SavitzkyGolay(window_length=15, deriv=1),  # Smoothing + derivative
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=15, polyorder=3, deriv=1, mode="interp"),  # Smoothing + derivative
 ]
 
 # ✅ CORRECT: Detrend before scatter correction
 pipeline = [
     roles.Detrend(),
-    SNV(),
-    SavitzkyGolay(window_length=15),
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"),
 ]
 ```
 
@@ -160,12 +160,12 @@ pipeline = [
 ```python
 from n4m import roles
 # ❌ WRONG: Don't combine two scatter corrections
-pipeline = [SNV(), roles.MSC()]  # Redundant
+pipeline = [roles.SNV(), roles.MSC()]  # Redundant
 
 # ❌ WRONG: Don't smooth after SavGol derivative
 pipeline = [
-    SavitzkyGolay(deriv=1),
-    SavitzkyGolay(),  # SG already includes smoothing
+    roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"),
+    roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),  # SG already includes smoothing
 ]
 
 # ❌ WRONG: Derivative before scatter correction
@@ -183,7 +183,7 @@ pipeline = [
 from n4m import roles
 pipeline = [
     roles.MSC(),
-    SavitzkyGolay(window_length=17, deriv=1),  # Critical for protein
+    roles.SavitzkyGolay(window_length=17, polyorder=3, deriv=1, mode="interp"),  # Critical for protein
     StandardScaler(),
 ]
 ```
@@ -194,7 +194,7 @@ pipeline = [
 from n4m import roles
 pipeline = [
     roles.MSC(),
-    SavitzkyGolay(window_length=15),  # Smooth, avoid derivatives in high absorption
+    roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"),  # Smooth, avoid derivatives in high absorption
     roles.RNV(),  # Scatter correction that resists outliers
 ]
 ```
@@ -205,8 +205,8 @@ pipeline = [
 from n4m import roles
 pipeline = [
     roles.MSC(),  # Important for fat scatter
-    SNV(),
-    SavitzkyGolay(window_length=21, deriv=1),
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=21, polyorder=3, deriv=1, mode="interp"),
 ]
 ```
 
@@ -221,9 +221,9 @@ from nirs4all.operators.models.pytorch.nicon import nicon
 # The raw spectra and each preprocessing are one channel of the network
 pipeline = [
     {"feature_augmentation": [
-        [SNV(), SavitzkyGolay()],                  # SNV + smooth
+        [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],                  # SNV + smooth
         [roles.MSC(), roles.FirstDerivative()],    # MSC + 1st derivative
-        [SNV(), roles.SecondDerivative()],         # SNV + 2nd derivative
+        [roles.SNV(), roles.SecondDerivative()],         # SNV + 2nd derivative
     ], "action": "extend"},
     {"model": nicon, "train_params": {"epochs": 100}}
 ]
@@ -239,7 +239,7 @@ These SciPy functions are used internally by NIRS4ALL transformers:
 
 | Function | Purpose | Used By |
 |----------|---------|---------|
-| `scipy.signal.savgol_filter` | Smoothing + derivatives | `SavitzkyGolay` |
+| `scipy.signal.savgol_filter` | Smoothing + derivatives | `roles.SavitzkyGolay` |
 | `scipy.signal.detrend` | Linear trend removal | `roles.Detrend` |
 | `scipy.ndimage.gaussian_filter1d` | Gaussian smoothing | `roles.Gaussian` |
 | `scipy.interpolate.interp1d` | 1D interpolation | `roles.ResampleTransformer` |

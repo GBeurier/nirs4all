@@ -630,7 +630,7 @@ sorted them together and could place the worst classifier first.
 | `project must be a string run label or None` | `project=` is a label. A path was accepted by the signature but failed later. | `run(..., project="wheat", workspace_path="projects/wheat")` |
 | `merge='all' needs a cross-validation splitter` | Without folds, the model after the merge learns from predictions that are too good. | Add a splitter. |
 | `TestAggregation.WEIGHTED_MEAN cannot average the class predictions` | Class numbers have no mean when there are three classes or more. | `use_proba=True`, or `MEAN` or `BEST_FOLD`. |
-| `One native graph cannot mix classification and regression target domains` | A regressor and a classifier in one `_or_` have no common score, except on two classes. | On three classes or more, a PLS-DA classifier such as `AOMPLSClassifier`. Otherwise, two pipelines. |
+| `One native graph cannot mix classification and regression target domains` | A regressor and a classifier in one `_or_` have no common score, except on two classes. | On three classes or more, a PLS-DA classifier such as `n4m.roles.PLSDA`. Otherwise, two pipelines. |
 | `exclude after the last model has no effect on that model` | Version 1.10.0 ignored `{"exclude": filter}` there, but applied `{"exclude": [filter]}` as if it came first. | Place `exclude` before the model. |
 | `y_processing after the last model has no effect on that model` | Version 1.10.0 applied it as if it came before the model. | Place `y_processing` before the model. |
 | `'count' must be a whole number of at least 0` or `'selection' must be 'random' or 'all'` | `sample_augmentation` read a negative `count` as 0, and any unknown `selection` as `"all"`. | Write one of the accepted values. |

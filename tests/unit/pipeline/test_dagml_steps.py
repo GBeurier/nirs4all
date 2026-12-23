@@ -11,7 +11,7 @@ def test_split_pipeline_does_not_treat_string_class_paths_as_splitters() -> None
     splitter = KFold(n_splits=3)
     steps, parsed = _split_pipeline(
         [
-            "nirs4all.operators.transforms.StandardNormalVariate",
+            "n4m:preprocessing.scatter.snv",
             {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}},
             splitter,
             {"model": {"class": "sklearn.cross_decomposition.PLSRegression"}},
@@ -20,7 +20,7 @@ def test_split_pipeline_does_not_treat_string_class_paths_as_splitters() -> None
 
     assert parsed is splitter
     assert steps == [
-        "nirs4all.operators.transforms.StandardNormalVariate",
+        "n4m:preprocessing.scatter.snv",
         {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}},
         {"model": {"class": "sklearn.cross_decomposition.PLSRegression"}},
     ]
@@ -29,7 +29,7 @@ def test_split_pipeline_does_not_treat_string_class_paths_as_splitters() -> None
 def test_generator_free_canonical_pipeline_deserializes_studio_steps() -> None:
     variants = _expand_operator_generators(
         [
-            "nirs4all.operators.transforms.StandardNormalVariate",
+            "n4m:preprocessing.scatter.snv",
             {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}},
             {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 5}}},
         ]

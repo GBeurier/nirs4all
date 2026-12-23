@@ -30,6 +30,7 @@ import matplotlib.pyplot as plt
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from n4m.roles import Gaussian, Haar
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -39,7 +40,6 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from nirs4all.workspace import get_active_workspace
 
@@ -99,7 +99,7 @@ pipeline = [
     # Uses generator syntax to create multiple variants
     {
         "feature_augmentation": {
-            "_or_": [StandardNormalVariate(), SavitzkyGolay(), Gaussian(), Haar()],
+            "_or_": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Gaussian(), Haar()],
             "pick": [2, 3],       # Pick 2 or 3 preprocessing methods
             "then_pick": [1, 3],  # After combination, pick 1-3 final variants
             "count": 2            # Generate 2 combinations

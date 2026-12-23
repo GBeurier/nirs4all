@@ -6,14 +6,14 @@ Standard Normal Variate (SNV) is a scatter correction technique commonly used in
 
 ## Implementation
 
-The `StandardNormalVariate` class in `nirs4all` provides a flexible implementation that can work in two modes:
+The `roles.SNV` class in `nirs4all` provides a flexible implementation that can work in two modes:
 
 ### 1. Row-wise SNV (Default - Spectroscopy Standard)
 
 By default, SNV operates row-wise (axis=1), which is the standard approach in spectroscopy. Each spectrum (row) is centered and scaled independently:
 
 ```python
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 import numpy as np
 
 # Example spectral data (3 samples, 5 wavelengths)
@@ -22,7 +22,7 @@ X = np.array([[1, 2, 3, 4, 5],
               [100, 200, 300, 400, 500]], dtype=float)
 
 # Apply SNV (row-wise by default)
-snv = StandardNormalVariate()
+snv = roles.SNV()
 X_transformed = snv.fit_transform(X)
 
 # Each row now has mean≈0 and std≈1
@@ -76,13 +76,13 @@ X_transformed = snv_colwise.fit_transform(X)
 ### Example 1: Basic SNV for Spectroscopy
 
 ```python
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 from sklearn.pipeline import Pipeline
 from sklearn.decomposition import PCA
 
 # Create preprocessing pipeline
 pipeline = Pipeline([
-    ('snv', StandardNormalVariate()),  # Row-wise SNV
+    ('snv', roles.SNV()),  # Row-wise SNV
     ('pca', PCA(n_components=10))
 ])
 
@@ -94,19 +94,15 @@ X_processed = pipeline.fit_transform(X_spectra)
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import (
-    StandardNormalVariate,
-    SavitzkyGolay,
-)
 from sklearn.pipeline import Pipeline
 
 # Compare different scatter correction methods
 pipelines = {
-    'snv': Pipeline([('snv', StandardNormalVariate())]),
+    'snv': Pipeline([('snv', roles.SNV())]),
     'msc': Pipeline([('msc', roles.MSC())]),
     'snv+savgol': Pipeline([
-        ('snv', StandardNormalVariate()),
-        ('savgol', SavitzkyGolay())
+        ('snv', roles.SNV()),
+        ('savgol', roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"))
     ])
 }
 ```
@@ -149,18 +145,18 @@ Where:
 
 ## Migration from Previous Implementation
 
-If you were using the old alias (`StandardScaler` as `StandardNormalVariate`), the behavior has changed:
+If you were using the old alias (`StandardScaler` as `roles.SNV`), the behavior has changed:
 
 **Old behavior (column-wise):**
 ```python
 # This used to be sklearn's StandardScaler (column-wise)
-snv = StandardNormalVariate()
+snv = roles.SNV()
 ```
 
 **New behavior (row-wise - proper SNV):**
 ```python
 # Now it's true row-wise SNV by default
-snv = StandardNormalVariate()  # Row-wise by default
+snv = roles.SNV()  # Row-wise by default
 
 # To get the old behavior (column-wise):
 snv = StandardNormalVariate(axis=0)
@@ -174,5 +170,5 @@ snv = StandardNormalVariate(axis=0)
 ## See Also
 
 - `n4m.roles.MSC`: Another scatter correction method
-- `SavitzkyGolay`: Smoothing and derivative calculation
+- `roles.SavitzkyGolay`: Smoothing and derivative calculation
 - `sklearn.preprocessing.StandardScaler`: Column-wise standardization

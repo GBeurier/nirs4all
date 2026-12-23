@@ -9,7 +9,6 @@ from sklearn.pipeline import FeatureUnion, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
@@ -31,7 +30,7 @@ def test_generated_methods_feature_channels_keep_each_candidate_predictions(tmp_
     recipe = [
         MinMaxScaler(),
         {"feature_augmentation": {
-            "_or_": [roles.Detrend, roles.FirstDerivative, roles.Gaussian, StandardNormalVariate],
+            "_or_": [roles.Detrend, roles.FirstDerivative, roles.Gaussian, roles.SNV],
             "pick": 1,
             "count": 3,
         }},

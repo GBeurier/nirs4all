@@ -13,10 +13,11 @@
     {
       "feature_augmentation": [
         {
-          "class": "nirs4all.operators.transforms.nirs.SavitzkyGolay",
+          "class": "n4m:preprocessing.derivatives.savitzky_golay",
           "params": {
             "window_length": 11,
-            "polyorder": 2
+            "polyorder": 2,
+            "mode": "interp"
           }
         },
         {

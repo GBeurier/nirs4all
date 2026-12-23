@@ -29,6 +29,7 @@ from pathlib import Path
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -37,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Save Load Predict Example')
@@ -85,7 +85,7 @@ Set save_artifacts=True to save trained models.
 # Define pipeline
 pipeline_steps = [
     MinMaxScaler(),
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
 
     ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),

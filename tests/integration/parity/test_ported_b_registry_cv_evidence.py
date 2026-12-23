@@ -33,15 +33,13 @@ from sklearn.metrics import balanced_accuracy_score
 from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
-
 from . import _conformance_helpers as H
 from ._registry import PipelineCase, all_cases
 from .test_conformance_dual_engine import EXPECTED_MIGRATION_REFUSAL, EXPECTED_REFUSAL
 
 pytestmark = [pytest.mark.parity]
 
-_SNV, _MSC, _DET, _FD = StandardNormalVariate, roles.MSC, roles.Detrend, FirstDerivative
+_SNV, _MSC, _DET, _FD = roles.SNV, roles.MSC, roles.Detrend, FirstDerivative
 _ALL = (_SNV, _MSC, _DET, _FD)
 _THREE = (_SNV, _MSC, _DET)
 _FOREST = RandomForestRegressor(n_estimators=20, max_depth=8, random_state=42, n_jobs=1)
@@ -111,7 +109,7 @@ _CASES: dict[str, list[Any]] = {
     "baseline_snv_plsr_shuffle": _SNV_PLS,
     "baseline_msc_y_processing_ridge": _chains((_MSC,), model=Ridge(), target=StandardScaler()),
     "baseline_classification_rf_stratified": _models(RandomForestClassifier(max_depth=6, n_estimators=30, n_jobs=1, random_state=42)),
-    "baseline_savgol_rf_kfold": _chains((SavitzkyGolay(window_length=11, polyorder=2, deriv=0),), model=_FOREST),
+    "baseline_savgol_rf_kfold": _chains((roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp"),), model=_FOREST),
     "baseline_detrend_firstderiv_gbr": _chains((_DET, _FD), model=GradientBoostingRegressor(n_estimators=30, max_depth=4, random_state=42)),
     "baseline_kennard_stone_plsr": _SNV_PLS,
     "baseline_spxy_plsr": _SNV_PLS,

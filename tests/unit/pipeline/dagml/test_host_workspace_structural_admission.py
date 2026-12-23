@@ -10,7 +10,6 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 from nirs4all.operators.filters.base import SampleFilter
 from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.host_workspace import check_host_pipeline, installation
 
 
@@ -67,7 +66,7 @@ def test_augmentation_admits_declared_owner_classes_but_never_constructs_user_cl
         def __init__(self):
             raise AssertionError("admission constructed an unmeasured class")
 
-    recipe = [{"feature_augmentation": [[StandardScaler, StandardNormalVariate]], "action": "replace"}, Ridge()]
+    recipe = [{"feature_augmentation": [[StandardScaler, roles.SNV]], "action": "replace"}, Ridge()]
     assert check_host_pipeline(recipe) == {
         "nirs4all.operators.transforms.concat", "nirs4all.operators.transforms.scalers",
     }

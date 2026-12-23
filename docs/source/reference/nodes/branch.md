@@ -46,16 +46,17 @@ For a recipe that runs in those languages, use {doc}`/guide/languages`.
       "branch": {
         "normalized": [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           }
         ],
         "smoothed": [
           {
-            "class": "nirs4all.operators.transforms.SavitzkyGolay",
+            "class": "n4m:preprocessing.derivatives.savitzky_golay",
             "params": {
               "window_length": 7,
               "polyorder": 2,
-              "deriv": 0
+              "deriv": 0,
+              "mode": "interp"
             }
           }
         ]
@@ -90,13 +91,14 @@ pipeline:
       random_state: 17
 - branch:
     normalized:
-    - class: nirs4all.operators.transforms.StandardNormalVariate
+    - class: n4m:preprocessing.scatter.snv
     smoothed:
-    - class: nirs4all.operators.transforms.SavitzkyGolay
+    - class: n4m:preprocessing.derivatives.savitzky_golay
       params:
         window_length: 7
         polyorder: 2
         deriv: 0
+        mode: interp
 - merge: features
 - model:
     class: sklearn.linear_model.Ridge
@@ -115,7 +117,7 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from sklearn.model_selection import KFold
 from sklearn.linear_model import Ridge
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 
 rng = np.random.default_rng(17)
 X = rng.normal(size=(48, 31))
@@ -130,8 +132,8 @@ dataset.add_targets(y.reshape(-1, 1))
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"branch": {
-        "normalized": [SNV()],
-        "smoothed": [SavitzkyGolay(window_length=7, polyorder=2, deriv=0)],
+        "normalized": [roles.SNV()],
+        "smoothed": [roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp")],
     }},
     {"merge": "features"},
     {"model": Ridge(alpha=1.0)},
@@ -193,16 +195,17 @@ Omit the merge to apply the same Ridge estimator to both representations:
       "branch": {
         "normalized": [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           }
         ],
         "smoothed": [
           {
-            "class": "nirs4all.operators.transforms.SavitzkyGolay",
+            "class": "n4m:preprocessing.derivatives.savitzky_golay",
             "params": {
               "window_length": 7,
               "polyorder": 2,
-              "deriv": 0
+              "deriv": 0,
+              "mode": "interp"
             }
           }
         ]
@@ -234,13 +237,14 @@ pipeline:
       random_state: 17
 - branch:
     normalized:
-    - class: nirs4all.operators.transforms.StandardNormalVariate
+    - class: n4m:preprocessing.scatter.snv
     smoothed:
-    - class: nirs4all.operators.transforms.SavitzkyGolay
+    - class: n4m:preprocessing.derivatives.savitzky_golay
       params:
         window_length: 7
         polyorder: 2
         deriv: 0
+        mode: interp
 - model:
     class: sklearn.linear_model.Ridge
     params:
@@ -252,14 +256,13 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 pipeline = [{'split': KFold(n_splits=3, shuffle=True, random_state=17)},
- {'branch': {'normalized': [SNV()],
-             'smoothed': [SavitzkyGolay(window_length=7, polyorder=2, deriv=0)]}},
+ {'branch': {'normalized': [roles.SNV()],
+             'smoothed': [roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp")]}},
  {'model': Ridge(alpha=1.0)}]
 ```
 :::
@@ -301,7 +304,7 @@ names are `source_0` and `source_1`. Use your declared names if you assigned the
         "steps": {
           "source_0": [
             {
-              "class": "nirs4all.operators.transforms.StandardNormalVariate"
+              "class": "n4m:preprocessing.scatter.snv"
             }
           ],
           "source_1": [
@@ -345,7 +348,7 @@ pipeline:
     by_source: true
     steps:
       source_0:
-      - class: nirs4all.operators.transforms.StandardNormalVariate
+      - class: n4m:preprocessing.scatter.snv
       source_1:
       - class: sklearn.preprocessing.StandardScaler
 - merge:
@@ -361,14 +364,14 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 pipeline = [{'split': KFold(n_splits=3, shuffle=True, random_state=17)},
  {'branch': {'by_source': True,
-             'steps': {'source_0': [SNV()], 'source_1': [StandardScaler()]}}},
+             'steps': {'source_0': [roles.SNV()], 'source_1': [StandardScaler()]}}},
  {'merge': {'sources': 'concat'}},
  {'model': PLSRegression(n_components=3)}]
 ```
@@ -403,7 +406,7 @@ widths and uses the Python legacy lane for metadata separation.
         "steps": {
           "site_a": [
             {
-              "class": "nirs4all.operators.transforms.StandardNormalVariate"
+              "class": "n4m:preprocessing.scatter.snv"
             }
           ],
           "site_b": [
@@ -449,7 +452,7 @@ pipeline:
     by_metadata: site
     steps:
       site_a:
-      - class: nirs4all.operators.transforms.StandardNormalVariate
+      - class: n4m:preprocessing.scatter.snv
       site_b:
       - class: sklearn.preprocessing.StandardScaler
 - merge: concat
@@ -470,13 +473,13 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 pipeline = [{'branch': {'by_metadata': 'site',
-             'steps': {'site_a': [SNV()], 'site_b': [StandardScaler()]}}},
+             'steps': {'site_a': [roles.SNV()], 'site_b': [StandardScaler()]}}},
  {'merge': 'concat'},
  {'split': KFold(n_splits=3, shuffle=True, random_state=17)},
  {'model': PLSRegression(n_components=3)}]
@@ -526,7 +529,7 @@ Python legacy lane.
         "steps": {
           "ordinary": [
             {
-              "class": "nirs4all.operators.transforms.StandardNormalVariate"
+              "class": "n4m:preprocessing.scatter.snv"
             }
           ],
           "flagged": [
@@ -580,7 +583,7 @@ pipeline:
       flagged: true
     steps:
       ordinary:
-      - class: nirs4all.operators.transforms.StandardNormalVariate
+      - class: n4m:preprocessing.scatter.snv
       flagged:
       - class: sklearn.preprocessing.StandardScaler
 - merge: concat
@@ -605,14 +608,13 @@ from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import SNV
 
 pipeline = [
     {"tag": {"low_variance": roles.SpectralQualityFilter(min_variance=0.8)}},
     {"branch": {
         "by_tag": "low_variance",
         "values": {"ordinary": False, "flagged": True},
-        "steps": {"ordinary": [SNV()], "flagged": [StandardScaler()]},
+        "steps": {"ordinary": [roles.SNV()], "flagged": [StandardScaler()]},
     }},
     {"merge": "concat"},
     KFold(n_splits=3, shuffle=True, random_state=17),
@@ -654,7 +656,7 @@ and routes to default branch names `passing` and `failing`.
         "steps": {
           "passing": [
             {
-              "class": "nirs4all.operators.transforms.StandardNormalVariate"
+              "class": "n4m:preprocessing.scatter.snv"
             }
           ],
           "failing": [
@@ -703,7 +705,7 @@ pipeline:
         min_variance: 0.8
     steps:
       passing:
-      - class: nirs4all.operators.transforms.StandardNormalVariate
+      - class: n4m:preprocessing.scatter.snv
       failing:
       - class: sklearn.preprocessing.StandardScaler
 - merge: concat
@@ -728,12 +730,11 @@ from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import SNV
 
 pipeline = [
     {"branch": {
         "by_filter": roles.SpectralQualityFilter(min_variance=0.8),
-        "steps": {"passing": [SNV()], "failing": [StandardScaler()]},
+        "steps": {"passing": [roles.SNV()], "failing": [StandardScaler()]},
     }},
     {"merge": "concat"},
     KFold(n_splits=3, shuffle=True, random_state=17),

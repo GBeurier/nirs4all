@@ -28,8 +28,6 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
-
 from ._registry import PipelineCase, register
 
 _GEN = frozenset({"generator", "slow"})
@@ -37,7 +35,7 @@ _GEN = frozenset({"generator", "slow"})
 
 def _factory_or_preprocessing() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -65,7 +63,7 @@ register(
 
 def _factory_or_with_pick() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -93,7 +91,7 @@ register(
 
 def _factory_range_n_components() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_range_": [5, 25, 5],
@@ -126,7 +124,7 @@ register(
 
 def _factory_log_range_alpha() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_log_range_": [1e-4, 1e0, 5],
@@ -160,7 +158,7 @@ def _factory_grid_n_components_alpha() -> list[Any]:
     # `_grid_` builds the Cartesian product of all listed params. The
     # generator node lives at top level; `model` provides the target class.
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_grid_": {
@@ -196,7 +194,7 @@ def _factory_cartesian_stages() -> list[Any]:
     return [
         {
             "_cartesian_": [
-                {"_or_": [SNV, roles.MSC]},
+                {"_or_": [roles.SNV, roles.MSC]},
                 {"_or_": [roles.Detrend, FirstDerivative]},
             ]
         },
@@ -227,7 +225,7 @@ register(
 
 def _factory_zip_paired() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_zip_": {
@@ -261,7 +259,7 @@ register(
 
 def _factory_chain_sequential() -> list[Any]:
     return [
-        {"_chain_": [SNV, roles.MSC, roles.Detrend]},
+        {"_chain_": [roles.SNV, roles.MSC, roles.Detrend]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -289,7 +287,7 @@ register(
 
 def _factory_sample_random_alpha() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_sample_": {
@@ -326,7 +324,7 @@ register(
 
 def _factory_finetune_params() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "name": "RF_Finetuned",

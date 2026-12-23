@@ -26,7 +26,6 @@ from sklearn.svm import SVR
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 pytestmark = pytest.mark.sklearn
 
@@ -105,7 +104,7 @@ def test_target_scaling_reaches_the_models_inside_each_branch(cohort: Any, tmp_p
 
 
 @pytest.mark.parametrize("transforms", [
-    [roles.Detrend()], [FirstDerivative()], [Gaussian()], [StandardNormalVariate()], [SavitzkyGolay()], [StandardScaler(), roles.Detrend(), Gaussian()],
+    [roles.Detrend()], [FirstDerivative()], [Gaussian()], [roles.SNV()], [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")], [StandardScaler(), roles.Detrend(), Gaussian()],
 ], ids=["detrend", "derivative", "gaussian", "snv", "savgol", "chain"])
 def test_preprocessing_is_learned_on_the_training_rows_of_each_scope(transforms: list[Any], cohort: Any, tmp_path: Path) -> None:
     rows = _run([*transforms, SPLIT, PLSRegression(3)], cohort, tmp_path)
@@ -117,7 +116,7 @@ def test_preprocessing_is_learned_on_the_training_rows_of_each_scope(transforms:
 
 @pytest.mark.parametrize("pick, count", [(1, 3), ((1, 2), 2)], ids=["one-view", "one-or-two-views"])
 def test_sampled_views_are_distinct_declared_combinations(pick: Any, count: int, cohort: Any, tmp_path: Path) -> None:
-    operators = [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate]
+    operators = [roles.Detrend, FirstDerivative, Gaussian, roles.SNV]
     steps = [MinMaxScaler(), {"feature_augmentation": {"_or_": operators, "pick": pick, "count": count}}, SPLIT, PLSRegression(5)]
     rows = _run(steps, cohort, tmp_path, random_state=42, refit=False)
     variants: dict[str, list[dict[str, Any]]] = {}

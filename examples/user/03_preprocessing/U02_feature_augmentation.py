@@ -36,7 +36,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Feature Augmentation Example')
@@ -91,7 +90,7 @@ result_extend = nirs4all.run(
         MinMaxScaler(),
     
         # Add SNV, FirstDerivative as independent alternatives
-        {"feature_augmentation": [StandardNormalVariate, FirstDerivative], "action": "extend"},
+        {"feature_augmentation": [roles.SNV, FirstDerivative], "action": "extend"},
     
         # Cross-validation and model
         ShuffleSplit(n_splits=2, random_state=42),
@@ -127,7 +126,7 @@ result_add = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         # Base preprocessing
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # Chain derivative AND keep original SNV for comparison
         {"feature_augmentation": [FirstDerivative], "action": "add"},
@@ -164,13 +163,13 @@ result_replace = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         # Stage 1: Smoothing (extend to explore options)
-        {"feature_augmentation": [Gaussian(sigma=2), SavitzkyGolay(deriv=0)], "action": "extend"},
+        {"feature_augmentation": [Gaussian(sigma=2), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=0, mode="interp")], "action": "extend"},
     
         # Stage 2: Force derivative on all (replace - no smoothing-only variants)
         {"feature_augmentation": [FirstDerivative], "action": "replace"},
     
         # Stage 3: Force SNV on all (replace - clean final chain)
-        {"feature_augmentation": [StandardNormalVariate], "action": "replace"},
+        {"feature_augmentation": [roles.SNV], "action": "replace"},
     
         # Cross-validation and model
         ShuffleSplit(n_splits=2, random_state=42),
@@ -204,7 +203,7 @@ result_search = nirs4all.run(
     pipeline=[
         # Stage 1: Scatter correction options (extend)
         {"feature_augmentation": [
-            StandardNormalVariate,
+            roles.SNV,
             roles.MSC,
             roles.Detrend,
         ], "action": "extend"},

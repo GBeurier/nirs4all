@@ -28,6 +28,8 @@ import argparse
 import time
 from contextlib import suppress
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -35,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.utils.backend import JAX_AVAILABLE, TF_AVAILABLE, TORCH_AVAILABLE
 
 # Parse command-line arguments
@@ -119,7 +120,7 @@ result_pls = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         PLSRegression(n_components=10),
     ],
     dataset="sample_data/regression",
@@ -148,7 +149,7 @@ if TF_AVAILABLE:
         pipeline=[
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            SNV(),
+            roles.SNV(),
             {
                 'model': nicon_tf,
                 'train_params': {'epochs': 15, 'verbose': 0}
@@ -182,7 +183,7 @@ if TORCH_AVAILABLE:
         pipeline=[
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            SNV(),
+            roles.SNV(),
             {
                 'model': nicon_pt,
                 'train_params': {'epochs': 15, 'verbose': 0}
@@ -216,7 +217,7 @@ if JAX_AVAILABLE:
         pipeline=[
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            SNV(),
+            roles.SNV(),
             {
                 'model': nicon_jax,
                 'train_params': {'epochs': 15, 'verbose': 0}

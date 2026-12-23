@@ -28,9 +28,8 @@ def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
     from sklearn.decomposition import PCA
     from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
-    from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
-    stateless = (SavitzkyGolay, SNV, MethodsSavitzkyGolay)
+    stateless = (roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), SNV, MethodsSavitzkyGolay)
     learned = (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler, PCA)
     if isinstance(step, type):
         step = step()
@@ -51,7 +50,7 @@ def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
         if "required" in step.input_requirements().values():
             raise DagMlUnsupported("Split preprocessing requires an X-only transform")
         return np.asarray(clone(step).fit_transform(features))
-    elif type(step) not in stateless and not (type(step) is StandardNormalVariate and step.axis == 1):
+    elif type(step) not in stateless and not (type(step) is roles.SNV and step.axis == 1):
         raise DagMlUnsupported(
             "Split distances require X-only Methods preprocessing, row-wise SNV, Savitzky-Golay, PCA or a supported sklearn scaler. "
             "Place the splitter before unsupported preprocessing to fit it within each fold."

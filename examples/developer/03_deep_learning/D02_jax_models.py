@@ -30,13 +30,14 @@ Note: Requires JAX and Flax. Install with: pip install jax jaxlib flax
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.utils.backend import JAX_AVAILABLE
 
 # Parse command-line arguments
@@ -118,7 +119,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {
             'model': JaxMLPRegressor(features=[64, 32]),
             'train_params': {
@@ -223,7 +224,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {
             'model': nicon_jax,
             'train_params': {
@@ -258,7 +259,7 @@ Compare JAX architectures:
 pipeline_compare = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-    SNV(),
+    roles.SNV(),
     {"branch": {
         "mlp": [{
             'model': JaxMLPRegressor(features=[64, 32]),

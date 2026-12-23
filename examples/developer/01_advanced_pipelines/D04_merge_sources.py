@@ -43,8 +43,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D04 Merge Sources Example')
@@ -136,7 +134,7 @@ pipeline_source_branch = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "main": [SNV(), MinMaxScaler()],  # Main spectral source
+            "main": [roles.SNV(), MinMaxScaler()],  # Main spectral source
             "auxiliary": [roles.MSC(), StandardScaler()],  # Could be another source
         }
     }},
@@ -172,8 +170,8 @@ pipeline_merge_sources = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "nir": [SNV(), FirstDerivative()],
-            "raman": [roles.MSC(), SavitzkyGolay(window_length=11, polyorder=2)],
+            "nir": [roles.SNV(), FirstDerivative()],
+            "raman": [roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp")],
         }
     }},
     {"merge": {"sources": "concat"}},  # Combine horizontally (unified syntax)
@@ -203,7 +201,7 @@ pipeline_selection = [
         "by_source": True,
         "steps": {
             "spectra": [
-                SNV(),
+                roles.SNV(),
                 VarianceThreshold(threshold=0.01),  # Remove low-variance wavelengths
             ],
             "metadata": [
@@ -242,7 +240,7 @@ pipeline_hybrid = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "nir": [SNV()],
+            "nir": [roles.SNV()],
             "raman": [roles.MSC()],
         }
     }},
@@ -280,7 +278,7 @@ pipeline_weighted = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "nir": [SNV()],
+            "nir": [roles.SNV()],
             "raman": [roles.MSC()],
         }
     }},
@@ -317,7 +315,7 @@ pipeline_selective = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "nir": [SNV()],
+            "nir": [roles.SNV()],
             "raman": [roles.MSC()],
             "markers": [StandardScaler()],
         }
@@ -361,13 +359,13 @@ pipeline_practical = [
         "steps": {
             "portable": [
                 # Portable needs more aggressive preprocessing
-                SNV(),
-                SavitzkyGolay(window_length=11, polyorder=2),
+                roles.SNV(),
+                roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
                 FirstDerivative(),
             ],
             "benchtop": [
                 # Benchtop is more stable
-                SNV(),
+                roles.SNV(),
                 FirstDerivative(),
             ],
         }

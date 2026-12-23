@@ -29,6 +29,8 @@ import gc
 import shutil
 from pathlib import Path
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
@@ -37,7 +39,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Workspace Management Example')
@@ -136,8 +137,8 @@ Compare preprocessing methods efficiently using a session.
 preprocessing_configs = {
     "Baseline": [],
     "MinMax": [MinMaxScaler()],
-    "SNV": [MinMaxScaler(), StandardNormalVariate()],
-    "SavGol": [MinMaxScaler(), SavitzkyGolay(window_length=11)],
+    "SNV": [MinMaxScaler(), roles.SNV()],
+    "SavGol": [MinMaxScaler(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
 }
 
 results = {}
@@ -188,7 +189,7 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
             engine="dag-ml",
             pipeline=[
                 MinMaxScaler(),
-                StandardNormalVariate(),
+                roles.SNV(),
                 ShuffleSplit(n_splits=3, test_size=0.25),
                 {"model": PLSRegression(n_components=n_comp)}
             ],

@@ -28,7 +28,6 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardSca
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.optimization.optuna import stack_params
 from nirs4all.pipeline.dagml.rt import RtError
 
@@ -183,7 +182,7 @@ def test_retired_filter_and_branch_spellings_are_refused_before_any_fit(step: An
 
 # --- Generators, resampling and recommended preprocessing -------------------------------------------
 
-@pytest.mark.parametrize("scalers", [[MinMaxScaler()], [StandardNormalVariate(), FirstDerivative()]], ids=["range", "or-and-range"])
+@pytest.mark.parametrize("scalers", [[MinMaxScaler()], [roles.SNV(), FirstDerivative()]], ids=["range", "or-and-range"])
 def test_generated_variants_match_direct_fits(scalers: list[Any], cohort: Any, tmp_path: Path) -> None:
     """The replaced tests compared a step cache on and off. The public engine has none; direct fits are the reference."""
     x, y = cohort
@@ -280,8 +279,8 @@ def _views(*steps: Any) -> FeatureUnion:
 
 @pytest.mark.parametrize("steps, model", [
     pytest.param([StandardScaler(), SHUFFLE, _forest()], make_pipeline(StandardScaler(), _forest()), id="scaled"),
-    pytest.param([{"feature_augmentation": [Gaussian(), StandardNormalVariate()]}, SHUFFLE, _forest()],
-                 make_pipeline(_views(Gaussian(), StandardNormalVariate()), _forest()), id="augmented-features"),
+    pytest.param([{"feature_augmentation": [Gaussian(), roles.SNV()]}, SHUFFLE, _forest()],
+                 make_pipeline(_views(Gaussian(), roles.SNV()), _forest()), id="augmented-features"),
     pytest.param([{"feature_augmentation": [Gaussian(), FirstDerivative()]}, StandardScaler(), SHUFFLE, _forest()],
                  make_pipeline(_views(Gaussian(), FirstDerivative()), StandardScaler(), _forest()), id="augmented-then-scaled"),
 ])
@@ -348,7 +347,7 @@ TUNED: dict[str, tuple[list[Any], list[Any], dict[str, Any], list[Any]]] = {
              [PLSRegression(count) for count in range(1, 7)]),
     "random": ([], [], {"model": PLSRegression(), "finetune_params": {
         "sampler": "random", "n_trials": 40, "seed": 3, "model_params": {"n_components": ("int", 1, 4)}}}, [PLSRegression(count) for count in range(1, 5)]),
-    "augmented-features": ([{"feature_augmentation": [Gaussian(), StandardNormalVariate()]}], [_views(Gaussian(), StandardNormalVariate())],
+    "augmented-features": ([{"feature_augmentation": [Gaussian(), roles.SNV()]}], [_views(Gaussian(), roles.SNV())],
                            {"model": PLSRegression(), "finetune_params": {"sampler": "grid", "n_trials": 5, "model_params": {"n_components": [1, 2, 3, 4, 5]}}},
                            [PLSRegression(count) for count in range(1, 6)]),
     "stack-params": ([], [], {"model": _stack(1.0), "finetune_params": {

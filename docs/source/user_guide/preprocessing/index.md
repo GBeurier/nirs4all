@@ -84,11 +84,10 @@ Wavelength resampling and interpolation techniques.
 ```python
 from n4m import roles
 from n4m.roles import NorrisWilliams
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 pipeline = [
-    SNV(),                                    # Scatter correction
-    SavitzkyGolay(window_length=15, deriv=1), # First derivative
+    roles.SNV(),                                    # Scatter correction
+    roles.SavitzkyGolay(window_length=15, polyorder=3, deriv=1, mode="interp"), # First derivative
     # ... rest of pipeline
 ]
 

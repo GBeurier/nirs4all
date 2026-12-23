@@ -962,8 +962,7 @@ class TestStatelessDetection:
 
     def test_is_stateless_true_for_snv(self):
         """SNV (StandardNormalVariate) is stateless."""
-        from nirs4all.operators.transforms.scalers import StandardNormalVariate
-        op = StandardNormalVariate()
+        op = roles.SNV()
         assert TransformerMixinController._is_stateless(op)
 
     def test_is_stateless_true_for_lsnv(self):
@@ -988,8 +987,7 @@ class TestStatelessDetection:
 
     def test_is_stateless_true_for_savitzky_golay(self):
         """SavitzkyGolay is stateless."""
-        from nirs4all.operators.transforms.nirs import SavitzkyGolay
-        op = SavitzkyGolay()
+        op = roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")
         assert TransformerMixinController._is_stateless(op)
 
     def test_is_stateless_true_for_signal_conversion(self):

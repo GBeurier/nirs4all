@@ -18,7 +18,6 @@ from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import ShuffleSplit
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
 
@@ -52,7 +51,7 @@ class TestModelSelectionStrategies:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": Ridge(alpha=1.0)}],
             ]},
             {"merge": {
@@ -82,7 +81,7 @@ class TestModelSelectionStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=5)},
                 ],
                 [
@@ -116,7 +115,7 @@ class TestModelSelectionStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
@@ -147,7 +146,7 @@ class TestModelSelectionStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=5)},
                 ],
             ]},
@@ -180,7 +179,7 @@ class TestAggregationStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=5)},
                 ],
                 [
@@ -214,7 +213,7 @@ class TestAggregationStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
@@ -246,7 +245,7 @@ class TestAggregationStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
@@ -281,7 +280,7 @@ class TestMixedStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                 ],
@@ -319,7 +318,7 @@ class TestMixedStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=2)},
                     {"model": PLSRegression(n_components=4)},
                     {"model": PLSRegression(n_components=6)},
@@ -355,7 +354,7 @@ class TestModelRankingMetrics:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                 ],
@@ -385,7 +384,7 @@ class TestModelRankingMetrics:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                 ],
@@ -415,7 +414,7 @@ class TestModelRankingMetrics:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                 ],
@@ -448,7 +447,7 @@ class TestEdgeCases:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=5)},
                 ],
             ]},
@@ -477,7 +476,7 @@ class TestEdgeCases:
             ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
                 ],
@@ -507,7 +506,7 @@ class TestEdgeCases:
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": Ridge(alpha=1.0)}],
             ]},
             {"merge": {

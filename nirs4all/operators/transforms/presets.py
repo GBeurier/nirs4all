@@ -4,10 +4,10 @@ import nirs4all.operators.transforms as pp
 
 
 def id_preprocessing():
-    return pp.IdentityTransformer()
+    return FunctionTransformer()
 
 def savgol_only():
-    return pp.SavitzkyGolay()
+    return roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")
 
 def haar_only():
     from n4m import roles
@@ -18,13 +18,13 @@ def nicon_set():
     from n4m import roles
 
     return [
-        pp.IdentityTransformer(),
-        pp.SavitzkyGolay(window_length=17, polyorder=2, deriv=2),
-        pp.SavitzkyGolay(window_length=5, polyorder=2),
+        FunctionTransformer(),
+        roles.SavitzkyGolay(window_length=17, polyorder=2, deriv=2, mode="interp"),
+        roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"),
         roles.Gaussian(order=1, sigma=2),
         roles.Gaussian(order=2, sigma=1),
         roles.Gaussian(order=0, sigma=2),
-        pp.StandardNormalVariate(),
+        roles.SNV(),
         roles.MSC(),
         roles.Detrend(),
         roles.Derivate(order=1, delta=2),
@@ -36,24 +36,24 @@ def decon_set():
     from n4m import roles
 
     return [
-        pp.IdentityTransformer(),
+        FunctionTransformer(),
         roles.Detrend(),
         roles.MSC(),
         roles.Derivate(order=1, delta=1),
         roles.Derivate(order=2, delta=1),
         roles.Derivate(order=2, delta=2),
-        pp.StandardNormalVariate(),
-        [pp.StandardNormalVariate(), pp.SavitzkyGolay()],
-        [pp.StandardNormalVariate(), roles.Gaussian(order=1, sigma=2)],
-        [pp.StandardNormalVariate(), roles.Gaussian(order=2, sigma=1)],
-        [pp.StandardNormalVariate(), roles.Wavelet(family="haar")],
-        pp.SavitzkyGolay(),
-        [pp.SavitzkyGolay(), roles.Gaussian(order=1, sigma=2)],
-        [pp.SavitzkyGolay(), roles.Gaussian(order=2, sigma=1)],
-        [pp.SavitzkyGolay(), roles.Derivate(order=2, delta=1)],
-        [pp.SavitzkyGolay(), roles.Derivate(order=1, delta=2)],
+        roles.SNV(),
+        [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+        [roles.SNV(), roles.Gaussian(order=1, sigma=2)],
+        [roles.SNV(), roles.Gaussian(order=2, sigma=1)],
+        [roles.SNV(), roles.Wavelet(family="haar")],
+        roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
+        [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.Gaussian(order=1, sigma=2)],
+        [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.Gaussian(order=2, sigma=1)],
+        [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.Derivate(order=2, delta=1)],
+        [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.Derivate(order=1, delta=2)],
         roles.Gaussian(order=1, sigma=2),
-        [roles.Gaussian(order=1, sigma=2), pp.SavitzkyGolay()],
+        [roles.Gaussian(order=1, sigma=2), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
         roles.Gaussian(order=2, sigma=1),
         roles.Wavelet(family="haar"),
         [roles.Wavelet(family="haar"), roles.Gaussian(order=2, sigma=1)],
@@ -64,20 +64,20 @@ def senseen_set():
     from n4m import roles
 
     return [
-        pp.StandardNormalVariate(),
+        roles.SNV(),
         roles.MSC(),
-        pp.SavitzkyGolay(),
+        roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         roles.Gaussian(order=1, sigma=2),
         roles.Gaussian(order=2, sigma=1),
         roles.Wavelet(family="haar"),
-        [pp.StandardNormalVariate(), pp.SavitzkyGolay()],
-        [pp.StandardNormalVariate(), roles.Gaussian(order=1, sigma=2)],
-        [pp.StandardNormalVariate(), roles.Gaussian(order=2, sigma=1)],
-        [pp.StandardNormalVariate(), roles.Wavelet(family="haar")],
-        [pp.SavitzkyGolay(), pp.SavitzkyGolay()],
-        [roles.Gaussian(order=1, sigma=2), pp.SavitzkyGolay()],
-        [roles.Gaussian(order=1, sigma=2), pp.SavitzkyGolay()],
-        [roles.Wavelet(family="haar"), pp.SavitzkyGolay()],
+        [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+        [roles.SNV(), roles.Gaussian(order=1, sigma=2)],
+        [roles.SNV(), roles.Gaussian(order=2, sigma=1)],
+        [roles.SNV(), roles.Wavelet(family="haar")],
+        [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+        [roles.Gaussian(order=1, sigma=2), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+        [roles.Gaussian(order=1, sigma=2), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+        [roles.Wavelet(family="haar"), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
         [roles.Wavelet(family="haar"), roles.Gaussian(order=1, sigma=2)],
         [roles.Wavelet(family="haar"), roles.Gaussian(order=2, sigma=1)],
     ]
@@ -86,8 +86,8 @@ def transf_set():
     from n4m import roles
 
     return [
-        pp.StandardNormalVariate(),
-        pp.SavitzkyGolay(),
+        roles.SNV(),
+        roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         roles.Gaussian(order=1, sigma=2),
         roles.Gaussian(order=2, sigma=1),
         roles.Wavelet(family="haar"),
@@ -103,10 +103,10 @@ def special_set():
     from n4m import roles
 
     return [
-        pp.SavitzkyGolay(),
+        roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         roles.MSC(),
-        pp.StandardNormalVariate(),
-        pp.IdentityTransformer(),
+        roles.SNV(),
+        FunctionTransformer(),
         roles.Detrend(),
         roles.Gaussian(order=1, sigma=2),
         roles.Wavelet(family="haar"),
@@ -116,8 +116,8 @@ def small_set():
     from n4m import roles
 
     return [
-        pp.StandardNormalVariate(),
-        pp.SavitzkyGolay(),
+        roles.SNV(),
+        roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         roles.Wavelet(family="haar"),
         roles.Detrend(),
     ]
@@ -126,8 +126,8 @@ def dumb_set():
     from n4m import roles
 
     pp_list = [
-        ("baseline", pp.StandardNormalVariate()),
-        ("savgol", pp.SavitzkyGolay()),
+        ("baseline", roles.SNV()),
+        ("savgol", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")),
         ("gaussian1", roles.Gaussian(order=1, sigma=2)),
         ("gaussian2", roles.Gaussian(order=2, sigma=1)),
         ("haar", roles.Wavelet(family="haar")),
@@ -152,8 +152,8 @@ def dumb_and_dumber_set():
     from n4m import roles
 
     pp_list = [
-        ("baseline", pp.StandardNormalVariate()),
-        ("savgol", pp.SavitzkyGolay()),
+        ("baseline", roles.SNV()),
+        ("savgol", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")),
         ("gaussian1", roles.Gaussian(order=1, sigma=2)),
         ("gaussian2", roles.Gaussian(order=2, sigma=1)),
         ("haar", roles.Wavelet(family="haar")),
@@ -180,8 +180,8 @@ def dumb_set_2D():
     from n4m import roles
 
     pp_list = [
-        ("baseline", pp.StandardNormalVariate()),
-        ("savgol", pp.SavitzkyGolay()),
+        ("baseline", roles.SNV()),
+        ("savgol", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")),
         ("gaussian1", roles.Gaussian(order=1, sigma=2)),
         ("gaussian2", roles.Gaussian(order=2, sigma=1)),
         ("haar", roles.Wavelet(family="haar")),

@@ -2,18 +2,11 @@
 
 import numpy as np
 import pytest
+from n4m.model_selection.aom_search import AOMPLSRegressor
 from n4m.model_selection.aom_search import AOMPLSRegressor as NativeAOMPLSRegressor
+from n4m.model_selection.aom_search import AOMPLSRegressor as PublicAOMPLSRegressor
 
-from nirs4all.operators.models import AOMPLSRegressor as PublicAOMPLSRegressor
-from nirs4all.operators.models.sklearn.aom_pls import (
-    AOMPLSRegressor,
-    ComposedOperator,
-    DetrendProjectionOperator,
-    IdentityOperator,
-    LinearSpectralOperator,
-    SavitzkyGolayOperator,
-    default_operator_bank,
-)
+from nirs4all.operators.models.sklearn.aom_pls import ComposedOperator, DetrendProjectionOperator, IdentityOperator, LinearSpectralOperator, SavitzkyGolayOperator, default_operator_bank
 
 
 class TestOperatorAdjoint:

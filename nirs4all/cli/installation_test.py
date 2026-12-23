@@ -145,7 +145,7 @@ def test_installation() -> bool:
         logger.success(f"  nirs4all.controllers: OK ({len(CONTROLLER_REGISTRY)} controllers registered)")
 
         # Test operators
-        from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
+        from n4m import roles
         logger.success("  nirs4all.operators.transforms: OK")
 
         # Test backend utils
@@ -197,6 +197,7 @@ def test_integration() -> bool:
 
     try:
         # Import required modules based on examples
+        from n4m import roles
         from sklearn.cross_decomposition import PLSRegression
         from sklearn.ensemble import RandomForestRegressor
         from sklearn.model_selection import ShuffleSplit
@@ -204,7 +205,6 @@ def test_integration() -> bool:
 
         from nirs4all import run
         from nirs4all.data import DatasetConfigs
-        from nirs4all.operators.transforms import StandardNormalVariate
         from nirs4all.pipeline import PipelineConfigs
 
         logger.success("Successfully imported NIRS4ALL modules")
@@ -307,7 +307,7 @@ def test_integration() -> bool:
             # Extended pipeline based on Q2.py example with more models
             pipeline = [
                 MinMaxScaler(feature_range=(0.1, 0.8)),
-                StandardNormalVariate(),
+                roles.SNV(),
                 ShuffleSplit(n_splits=4),  # More folds
                 {"model": PLSRegression(n_components=2)},
                 {"model": PLSRegression(n_components=3)},
@@ -354,7 +354,7 @@ def test_integration() -> bool:
             # Pipeline based on Q2.py example
             pipeline = [
                 MinMaxScaler(),
-                StandardNormalVariate(),
+                roles.SNV(),
                 ShuffleSplit(n_splits=2),  # Fewer splits for speed
                 {
                     "model": nicon,
@@ -398,7 +398,7 @@ def test_integration() -> bool:
             # Extended pipeline based on Q1_finetune.py example with more comprehensive optimization
             pipeline = [
                 MinMaxScaler(),
-                StandardNormalVariate(),
+                roles.SNV(),
                 ShuffleSplit(n_splits=3),  # Keep splits moderate for speed
                 {
                     "model": PLSRegression(),

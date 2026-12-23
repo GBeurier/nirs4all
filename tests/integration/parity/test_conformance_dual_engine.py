@@ -676,7 +676,6 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         # Require the same CV winner and independently reproduce every value.
         from n4m.roles import FirstDerivative
 
-        from nirs4all.operators.transforms import StandardNormalVariate
 
         A.assert_winner(historical, dagml)
         data = dataset.get_dataset_at(0)
@@ -686,7 +685,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         for is_historical, dtype in ((True, np.float32), (False, np.float64)):
             x = np.asarray(data.x(train, layout="2d"), dtype=dtype)
             xt = np.asarray(data.x(test, layout="2d"), dtype=dtype)
-            transforms = [StandardNormalVariate(), FirstDerivative()]
+            transforms = [roles.SNV(), FirstDerivative()]
             if case.name == "generator_or_multistep_pick":
                 transforms.append(roles.Detrend())
             for transform in transforms:

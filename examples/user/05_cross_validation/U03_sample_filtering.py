@@ -38,7 +38,6 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.operators.filters.base import CompositeFilter
 from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Sample Filtering Example')
@@ -154,7 +153,7 @@ result_filtered = nirs4all.run(
         # Show Y distribution after exclusion
         "chart_y",
     
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=5)},
     ],
@@ -260,7 +259,7 @@ pipeline_visual = [
     {"chart_y": {"include_excluded": True, "highlight_excluded": True}},
     {"chart_2d": {"include_excluded": True, "highlight_excluded": True}},
 
-    StandardNormalVariate(),
+    roles.SNV(),
     KFold(n_splits=3),
     {"model": PLSRegression(n_components=5)},
 ]
@@ -295,7 +294,7 @@ Compare model performance with and without filtering.
 result_no = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=10)},
     ],
@@ -308,7 +307,7 @@ result_yes = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=10)},
     ],

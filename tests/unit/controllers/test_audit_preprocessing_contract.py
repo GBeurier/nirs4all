@@ -207,7 +207,6 @@ def test_multisource_merge_cv_matches_independent_fold_oracle_and_replays(tmp_pa
 def test_source_concat_applies_a_non_idempotent_prefix_once(tmp_path):
     from scipy.signal import savgol_filter
 
-    from nirs4all.operators.transforms.nirs import SavitzkyGolay
 
     dataset, sources, y = _dataset(sources=2)
     sources = [np.asarray(source, dtype=np.float32) for source in sources]
@@ -222,7 +221,7 @@ def test_source_concat_applies_a_non_idempotent_prefix_once(tmp_path):
     assert np.max(np.abs(expected - duplicated)) > 1e-2
 
     with nirs4all.run(
-        [SavitzkyGolay(window_length=5, polyorder=2), {"merge": {"sources": "concat"}}, KFold(3), Ridge()],
+        [roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"), {"merge": {"sources": "concat"}}, KFold(3), Ridge()],
         dataset, engine="dag-ml", workspace_path=tmp_path / "project", refit=True, save_charts=False, verbose=0,
     ) as result:
         archive = result.export(tmp_path / "non-idempotent-prefix.n4a")

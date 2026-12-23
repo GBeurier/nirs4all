@@ -40,7 +40,6 @@ from sklearn.model_selection import GroupKFold, KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # =============================================================================
 # SECTION 1: Basic Step Formats
@@ -115,14 +114,14 @@ step_model_named = {
 # --------------------------------------------------------
 # Generate variants by applying different preprocessing options.
 step_feature_augmentation = {
-    "feature_augmentation": [SNV, FirstDerivative, roles.MSC],
+    "feature_augmentation": [roles.SNV, FirstDerivative, roles.MSC],
     "action": "extend"  # "extend" (default) | "add" | "replace"
 }
 
 # With generator syntax:
 step_feature_augmentation_generator = {
     "feature_augmentation": {
-        "_or_": [SNV, FirstDerivative, SecondDerivative, Gaussian, roles.MSC],
+        "_or_": [roles.SNV, FirstDerivative, SecondDerivative, Gaussian, roles.MSC],
         "pick": 2,    # Select combinations of 2
         "count": 5    # Limit to 5 variants
     }
@@ -204,7 +203,7 @@ step_exclude_multiple = {
 # List syntax: Unnamed branches (accessed by index)
 step_branch_list = {
     "branch": [
-        [SNV(), PLSRegression(n_components=10)],         # Branch 0
+        [roles.SNV(), PLSRegression(n_components=10)],         # Branch 0
         [roles.MSC(), RandomForestRegressor(n_estimators=50)], # Branch 1
     ]
 }
@@ -212,7 +211,7 @@ step_branch_list = {
 # Dict syntax: Named branches
 step_branch_dict = {
     "branch": {
-        "pls_path": [SNV(), {"model": PLSRegression(n_components=10)}],
+        "pls_path": [roles.SNV(), {"model": PLSRegression(n_components=10)}],
         "rf_path": [roles.MSC(), {"model": RandomForestRegressor(n_estimators=50)}],
     }
 }
@@ -227,7 +226,7 @@ step_branch_by_metadata = {
     "branch": {
         "by_metadata": "instrument",
         "steps": {
-            "NIR_500": [SNV()],
+            "NIR_500": [roles.SNV()],
             "NIR_700": [roles.MSC()],
         }
     }
@@ -238,7 +237,7 @@ step_branch_by_tag = {
     "branch": {
         "by_tag": "YOutlierFilter",
         # Future rows have no target. Both groups use the same transform.
-        "steps": [SNV()],
+        "steps": [roles.SNV()],
     }
 }
 
@@ -247,7 +246,7 @@ step_branch_by_filter = {
     "branch": {
         "by_filter": roles.YOutlierFilter(method="iqr"),
         # Future rows have no target. Both groups use the same transform.
-        "steps": [SNV()],
+        "steps": [roles.SNV()],
     }
 }
 
@@ -256,7 +255,7 @@ step_branch_by_source = {
     "branch": {
         "by_source": True,
         "steps": {
-            "NIR": [SNV(), FirstDerivative()],
+            "NIR": [roles.SNV(), FirstDerivative()],
             "markers": [StandardScaler()],
         }
     }
@@ -391,16 +390,16 @@ model_saved_pt = "my_pytorch_model.pt"         # PyTorch format
 #
 
 # 6.1 _or_ - Choose between alternatives
-generator_or = {"_or_": [SNV, roles.MSC, roles.Detrend]}  # 3 variants
+generator_or = {"_or_": [roles.SNV, roles.MSC, roles.Detrend]}  # 3 variants
 
 # 6.2 _or_ with selection
 generator_pick = {
-    "_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative],
+    "_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative],
     "pick": 2,   # Combinations of 2: C(4,2) = 6 variants
 }
 
 generator_arrange = {
-    "_or_": [SNV, roles.MSC, roles.Detrend],
+    "_or_": [roles.SNV, roles.MSC, roles.Detrend],
     "arrange": 2,  # Permutations of 2: P(3,2) = 6 variants (order matters)
 }
 
@@ -413,7 +412,7 @@ generator_range = {
 
 # 6.4 count - Limit number of variants
 generator_count = {
-    "_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative, SecondDerivative],
+    "_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative, SecondDerivative],
     "count": 3  # Random sample of 3
 }
 
@@ -435,7 +434,7 @@ pipeline_preprocessing = [
     {"y_processing": MinMaxScaler()},
     {
         "feature_augmentation": {
-            "_or_": [roles.Detrend, FirstDerivative, Gaussian, SNV, roles.MSC],
+            "_or_": [roles.Detrend, FirstDerivative, Gaussian, roles.SNV, roles.MSC],
             "pick": (1, 2),  # 1 or 2 preprocessings
             "count": 5
         }
@@ -451,7 +450,7 @@ pipeline_branching = [
     KFold(n_splits=3, shuffle=True, random_state=42),
     {
         "branch": {
-            "pls": [SNV(), {"model": PLSRegression(n_components=10)}],
+            "pls": [roles.SNV(), {"model": PLSRegression(n_components=10)}],
             "rf": [roles.MSC(), {"model": RandomForestRegressor(n_estimators=100)}],
         }
     },

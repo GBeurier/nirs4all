@@ -39,7 +39,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -64,8 +63,8 @@ pipeline = [
     {"feature_augmentation": [
         roles.MSC,
         Gaussian,
-        StandardNormalVariate,
-        SavitzkyGolay,
+        roles.SNV,
+        roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         Haar,
     ]},
 

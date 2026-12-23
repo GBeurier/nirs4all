@@ -12,14 +12,15 @@
 
 pipeline:
   # Step 1: SNV (Standard Normal Variate) for scatter correction
-  - class: nirs4all.operators.transforms.SNV
+  - class: n4m:preprocessing.scatter.snv
 
   # Step 2: First derivative using Savitzky-Golay filter
-  - class: nirs4all.operators.transforms.SavitzkyGolay
+  - class: n4m:preprocessing.derivatives.savitzky_golay
     params:
       deriv: 1
       window_length: 11
       polyorder: 2
+      mode: interp
 
   # Step 3: Feature scaling
   - class: sklearn.preprocessing.MinMaxScaler

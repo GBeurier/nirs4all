@@ -29,6 +29,8 @@ Note: Requires TensorFlow. Install with: pip install tensorflow
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -36,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.utils.backend import TF_AVAILABLE
 
 # Parse command-line arguments
@@ -114,7 +115,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {
             'model': nicon,
             'train_params': {
@@ -166,7 +167,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {
             'model': decon,
             'train_params': {
@@ -201,7 +202,7 @@ Compare deep learning with traditional methods via branching:
 pipeline_compare = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-    SNV(),
+    roles.SNV(),
     {"branch": {
         "pls": [PLSRegression(n_components=10)],
         "nicon": [{

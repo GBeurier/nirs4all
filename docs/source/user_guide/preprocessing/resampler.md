@@ -51,7 +51,7 @@ target_wl = np.linspace(1000, 2500, 50)
 pipeline = [
     MinMaxScaler(),
     roles.Resampler(target_wavelengths=target_wl, method='linear'),
-    StandardNormalVariate(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5),
     {"y_processing": MinMaxScaler()},
     {"model": PLSRegression(n_components=10)},

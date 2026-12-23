@@ -241,13 +241,13 @@ NIRS4ALL uses a declarative syntax for defining pipelines:
 
 ```python
 from nirs4all.operators.models.pytorch.nicon import nicon  # needs torch
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 
 pipeline = [
     # Preprocessing
     MinMaxScaler(),
-    SNV(),
-    SavitzkyGolay(window_length=11, polyorder=2),
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
 
     # Target scaling
     {"y_processing": MinMaxScaler()},
@@ -274,12 +274,12 @@ Each block below is one step, or a few consecutive steps, of a pipeline.
 
 ```python
 from n4m.roles import FirstDerivative, MSC
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 
 # Feature augmentation: try 3 random pairs of views
 {
     "feature_augmentation": {
-        "_or_": [SNV, FirstDerivative, SavitzkyGolay, MSC],
+        "_or_": [roles.SNV, FirstDerivative, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), MSC],
         "pick": 2,
         "count": 3
     }
@@ -298,7 +298,7 @@ from nirs4all.operators.transforms import SNV, SavitzkyGolay
 [
     {
         "branch": [
-            [SNV(), PLSRegression(n_components=10)],
+            [roles.SNV(), PLSRegression(n_components=10)],
             [MSC(), RandomForestRegressor()]
         ]
     },
@@ -315,10 +315,10 @@ from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 | Transform | Description |
 |-----------|-------------|
-| `SNV` / `StandardNormalVariate` | Standard Normal Variate normalization |
+| `roles.SNV` | Standard Normal Variate normalization |
 | `roles.RNV` | Robust normal variate, less sensitive to outliers |
 | `roles.MSC` | Multiplicative scatter correction |
-| `SavitzkyGolay` | Smoothing and derivatives |
+| `roles.SavitzkyGolay` | Smoothing and derivatives |
 | `roles.FirstDerivative` / `roles.SecondDerivative` | Spectral derivatives |
 | `roles.NorrisWilliams` | Gap derivative with segment smoothing |
 | `roles.WaveletDenoise` | Wavelet denoising |
@@ -328,7 +328,7 @@ from nirs4all.operators.transforms import SNV, SavitzkyGolay
 | `roles.Gaussian` | Gaussian smoothing |
 | `roles.Haar` | Haar approximation and detail coefficients |
 
-Import `SNV` and `SavitzkyGolay` from `nirs4all.operators.transforms`, and the names
+Import `roles.SNV` and `roles.SavitzkyGolay` from `nirs4all.operators.transforms`, and the names
 that start with `roles.` with `from n4m import roles`.
 
 ### Signal Processing

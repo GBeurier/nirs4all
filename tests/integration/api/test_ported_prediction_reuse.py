@@ -13,6 +13,7 @@ from unittest.mock import patch
 import dag_ml
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.base import clone
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSRegression
@@ -23,25 +24,24 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
 
 TRAIN = 50
-VIEWS = {"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay()]}
+VIEWS = {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]}
 SCALED_TARGET = {"y_processing": MinMaxScaler()}
 
 
 def _views() -> FeatureUnion:
-    return FeatureUnion([("raw", FunctionTransformer()), ("snv", StandardNormalVariate()), ("savgol", SavitzkyGolay())])
+    return FeatureUnion([("raw", FunctionTransformer()), ("snv", roles.SNV()), ("savgol", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"))])
 
 
 # Name: SDK steps, equivalent feature transforms, scaled target.
 RECIPES: dict[str, tuple[list[Any], list[Any], bool]] = {
     "plain": ([MinMaxScaler()], [MinMaxScaler()], False),
-    "row-wise": ([MinMaxScaler(), StandardNormalVariate()], [MinMaxScaler(), StandardNormalVariate()], False),
-    "scaled-target": ([MinMaxScaler(), SCALED_TARGET, SavitzkyGolay()], [MinMaxScaler(), SavitzkyGolay()], True),
+    "row-wise": ([MinMaxScaler(), roles.SNV()], [MinMaxScaler(), roles.SNV()], False),
+    "scaled-target": ([MinMaxScaler(), SCALED_TARGET, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")], [MinMaxScaler(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")], True),
     "augmented-features": ([MinMaxScaler(), VIEWS], [MinMaxScaler(), _views()], False),
     "scaled-target-and-augmented-features": ([MinMaxScaler(), SCALED_TARGET, VIEWS], [MinMaxScaler(), _views()], True),
 }

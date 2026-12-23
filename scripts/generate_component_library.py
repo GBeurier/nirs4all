@@ -149,7 +149,7 @@ CLASS_PATHS: dict[str, str] = {
     "baseline": "n4m:preprocessing.scaling.baseline",
     "detrend": "n4m:preprocessing.baselines.detrend",
     "multiplicative_scatter_correction": "n4m:preprocessing.scatter.msc",
-    "standard_normal_variate": "nirs4all.operators.transforms.scalers.StandardNormalVariate",
+    "standard_normal_variate": "n4m:preprocessing.scatter.snv",
     "robust_normal_variate": "n4m:preprocessing.scatter.robust_snv",
     "savitzky_golay": "nirs4all.operators.transforms.nirs.SavitzkyGolay",
     "gaussian_smoothing": "n4m:preprocessing.smoothing.gaussian",

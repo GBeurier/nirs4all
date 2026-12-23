@@ -10,13 +10,13 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 from nirs4all.pipeline.dagml import structural_tuning as structural
 from nirs4all.pipeline.dagml import tuning_adapters as adapters
 from nirs4all.pipeline.dagml.host_search_checkpoint import HostSearchOptimizer
@@ -472,12 +472,12 @@ def test_expected_native_options_keep_pruning_contract_and_exclude_total_budget(
 
 
 @pytest.mark.parametrize("branches", [
-    [None, SNV()],
-    [None, SavitzkyGolay(window_length=4, polyorder=2)],
-    [None, SavitzkyGolay(window_length=5, polyorder=2, deriv=3, delta=-0.5)],
-    [None, StandardScaler(), [SNV(), SavitzkyGolay(window_length=5, polyorder=2)]],
-    [StandardScaler(copy=False), None, [StandardScaler(with_mean=False), SNV(ddof=1), SavitzkyGolay(window_length=3, polyorder=1)]],
-    [None, [SavitzkyGolay(window_length=3, polyorder=1), SavitzkyGolay(window_length=5, polyorder=2), SNV(with_mean=False)]],
+    [None, roles.SNV()],
+    [None, roles.SavitzkyGolay(window_length=4, polyorder=2, mode="interp")],
+    [None, roles.SavitzkyGolay(window_length=5, polyorder=2, deriv=3, delta=-0.5, mode="interp")],
+    [None, StandardScaler(), [roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")]],
+    [StandardScaler(copy=False), None, [StandardScaler(with_mean=False), roles.SNV(ddof=1), roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp")]],
+    [None, [roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp"), roles.SNV(with_mean=False)]],
 ])
 def test_preprocessing_chains_preserve_order_distinct_nodes_and_every_constructor(branches: list[Any]) -> None:
     pipeline = _pipeline()
@@ -503,16 +503,16 @@ def test_preprocessing_chains_preserve_order_distinct_nodes_and_every_constructo
 
 
 @pytest.mark.parametrize("branch", [
-    [], [SNV(), [StandardScaler()]], [SNV(), None], [SNV(), {"preprocessing": StandardScaler()}],
-    [SNV(), Ridge()], SNV, SavitzkyGolay, MinMaxScaler(),
-    SNV(axis=0), SNV(axis=True), SNV(ddof=-1), SNV(ddof=0.5), SNV(ddof=True),
-    SNV(copy=False), SNV(with_mean=1), SNV(with_std=0),
-    SavitzkyGolay(window_length=0, polyorder=0), SavitzkyGolay(window_length=5.0, polyorder=2),  # type: ignore[arg-type]
-    SavitzkyGolay(window_length=True, polyorder=0), SavitzkyGolay(window_length=5, polyorder=-1),
-    SavitzkyGolay(window_length=5, polyorder=5), SavitzkyGolay(window_length=5, polyorder=2.0),  # type: ignore[arg-type]
-    SavitzkyGolay(window_length=5, polyorder=2, deriv=-1), SavitzkyGolay(window_length=5, polyorder=2, deriv=True),
-    SavitzkyGolay(window_length=5, polyorder=2, delta=0), SavitzkyGolay(window_length=5, polyorder=2, delta=True),
-    SavitzkyGolay(window_length=5, polyorder=2, delta=float("nan")), SavitzkyGolay(window_length=5, polyorder=2, delta=float("inf")),
+    [], [roles.SNV(), [StandardScaler()]], [roles.SNV(), None], [roles.SNV(), {"preprocessing": StandardScaler()}],
+    [roles.SNV(), Ridge()], roles.SNV, roles.SavitzkyGolay, MinMaxScaler(),
+    SNV(axis=0), SNV(axis=True), roles.SNV(ddof=-1), roles.SNV(ddof=0.5), roles.SNV(ddof=True),
+    SNV(copy=False), roles.SNV(with_mean=1), roles.SNV(with_std=0),
+    roles.SavitzkyGolay(window_length=0, polyorder=0, mode="interp"), roles.SavitzkyGolay(window_length=5.0, polyorder=2, mode="interp"),  # type: ignore[arg-type]
+    roles.SavitzkyGolay(window_length=True, polyorder=0, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=-1, mode="interp"),
+    roles.SavitzkyGolay(window_length=5, polyorder=5, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2.0, mode="interp"),  # type: ignore[arg-type]
+    roles.SavitzkyGolay(window_length=5, polyorder=2, deriv=-1, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, deriv=True, mode="interp"),
+    roles.SavitzkyGolay(window_length=5, polyorder=2, delta=0, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, delta=True, mode="interp"),
+    roles.SavitzkyGolay(window_length=5, polyorder=2, delta=float("nan"), mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, delta=float("inf"), mode="interp"),
     SavitzkyGolay(window_length=5, polyorder=2, copy=False),
 ])
 def test_invalid_preprocessing_chain_refuses_before_native_import_or_fit(branch: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -522,13 +522,13 @@ def test_invalid_preprocessing_chain_refuses_before_native_import_or_fit(branch:
     pipeline = _pipeline()
     pipeline[1]["_or_"] = [None, branch]
     monkeypatch.setattr(structural.importlib, "import_module", forbidden)
-    for operator in (StandardScaler, SNV, SavitzkyGolay, Ridge, PLSRegression):
+    for operator in (StandardScaler, roles.SNV, roles.SavitzkyGolay, Ridge, PLSRegression):
         monkeypatch.setattr(operator, "fit", forbidden)
     with pytest.raises(ValueError, match="(?i)(structural|scaler|normalvariate|savitzkygolay|preprocessing|chains)"):
         _prepare_structure(pipeline, object(), {"engine": "n4m", "space": {"model.alpha": [0.1], "model.n_components": [2]}}, {})
 
 
-@pytest.mark.parametrize("branches", [[None], [None, None, SNV()], [SNV(), StandardScaler()], (None, SNV())])
+@pytest.mark.parametrize("branches", [[None], [None, None, roles.SNV()], [roles.SNV(), StandardScaler()], (None, roles.SNV())])
 def test_raw_alternative_must_be_present_exactly_once(branches: Any) -> None:
     pipeline = _pipeline()
     pipeline[1]["_or_"] = branches
@@ -537,8 +537,8 @@ def test_raw_alternative_must_be_present_exactly_once(branches: Any) -> None:
 
 
 @pytest.mark.parametrize("operator,match", [
-    (SNV(ddof=6), "ddof.*feature width"),
-    (SavitzkyGolay(window_length=7, polyorder=2), "window_length.*feature width"),
+    (roles.SNV(ddof=6), "ddof.*feature width"),
+    (roles.SavitzkyGolay(window_length=7, polyorder=2, mode="interp"), "window_length.*feature width"),
 ])
 def test_preprocessing_width_refuses_before_native_compile_or_fit(operator: Any, match: str, monkeypatch: pytest.MonkeyPatch) -> None:
     import dag_ml
@@ -555,7 +555,7 @@ def test_preprocessing_width_refuses_before_native_compile_or_fit(operator: Any,
     pipeline[1]["_or_"] = [None, [StandardScaler(), operator]]
     monkeypatch.setattr(dag_ml, "compile_pipeline_dsl_artifact_with_controllers", forbidden)
     monkeypatch.setattr(dag_ml, "prepare_host_hpo_structural_catalogue", forbidden)
-    for cls in (StandardScaler, SNV, SavitzkyGolay, Ridge, PLSRegression):
+    for cls in (StandardScaler, roles.SNV, roles.SavitzkyGolay, Ridge, PLSRegression):
         monkeypatch.setattr(cls, "fit", forbidden)
     with pytest.raises(ValueError, match=match):
         _prepare_structure(pipeline, dataset, {"engine": "n4m", "space": {"model.alpha": [0.1], "model.n_components": [2]}}, {})

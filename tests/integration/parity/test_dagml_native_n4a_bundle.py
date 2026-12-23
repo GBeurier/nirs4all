@@ -40,7 +40,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.transforms.scalers import StandardNormalVariate as SNV
 from nirs4all.pipeline.bundle import BundleLoader
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
@@ -119,7 +118,7 @@ def test_native_n4a_export_exact_and_no_warning(tmp_path: Path) -> None:
     """SNV + PLS with native results ON → ``export(".n4a")`` bundles the CAPTURED refit model; the bundle's
     BundleLoader.predict(X_test) EXACTLY matches the dag-ml run's final-(test) y_pred (1e-6), emits NO
     stochastic warning, and materializes NO legacy bridge. The manifest is marked as a native export."""
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = _run_native(tmp_path, pipeline, random_state=None)  # unseeded → the bridge WOULD warn; native won't
     assert result._dagml_results_dir is not None  # noqa: SLF001
     assert len(result._dagml_refit_artifacts) == 1  # noqa: SLF001
@@ -159,7 +158,7 @@ def test_native_n4a_export_never_refits_on_legacy(tmp_path: Path, monkeypatch: p
     ``nirs4all.api.run.run`` (the sole entry the P1c bridge re-fits through) to RAISE. ``export(".n4a")`` must
     still succeed and reload-predict EXACTLY — proving the native path builds the bundle from the captured
     artifact and never re-runs the pipeline on the legacy engine."""
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = _run_native(tmp_path, pipeline, random_state=42)  # the RUN uses run_via_dagml, not the legacy run()
     assert result._dagml_results_dir is not None and len(result._dagml_refit_artifacts) == 1  # noqa: SLF001
 
@@ -192,7 +191,7 @@ def test_native_n4a_export_applies_y_inverse(tmp_path: Path) -> None:
     """A y_processing (MinMaxScaler on y) run → the native ``.n4a`` bundle applies the inverse y_transform on
     reload, so BundleLoader.predict is in the ORIGINAL target space and matches the run's final-test y_pred."""
     pipeline = [
-        SNV(), {"y_processing": MinMaxScaler()},
+        roles.SNV(), {"y_processing": MinMaxScaler()},
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)},
     ]
     result = _run_native(tmp_path, pipeline, random_state=42)
@@ -218,7 +217,7 @@ def test_no_native_dir_n4a_persists_capture_without_legacy_refit(
 ) -> None:
     """A memory-only dag-ml run persists its captured artifacts for export without calling legacy."""
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline, dataset_path("regression"), workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI), venv_python=sys.executable,
@@ -265,7 +264,7 @@ def test_branch_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monkeyp
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {
             "branch": [
-                [SNV(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
@@ -318,7 +317,7 @@ def test_by_source_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monk
             "branch": {
                 "by_source": True,
                 "steps": [
-                    SNV(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=10)},
                 ],
             }
@@ -382,7 +381,7 @@ def test_branch_stacking_n4a_export_never_refits_on_legacy(tmp_path: Path, monke
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {
             "branch": [
-                [SNV(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
@@ -433,7 +432,7 @@ def test_branch_stacking_n4a_export_never_refits_on_legacy(tmp_path: Path, monke
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_other_formats_are_refused_and_name_the_archive_format(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = _run_native(tmp_path, pipeline, random_state=42)
     _poison_legacy_run(monkeypatch)
     out = tmp_path / "model.py"

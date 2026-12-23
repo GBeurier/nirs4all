@@ -50,7 +50,7 @@ from n4m.roles import FirstDerivative
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {"by_source": True, "steps": {
-        "source_0": [SNV(), FirstDerivative()],
+        "source_0": [roles.SNV(), FirstDerivative()],
         "source_1": [StandardScaler()],
     }}},
     {"merge": {"sources": "concat"}},
@@ -82,7 +82,7 @@ Rules:
 out, load the dataset without it.
 
 Without a source branch, the sources are placed side by side before the first
-step. A step that reads a whole spectrum, such as `SNV()`, then uses the joined
+step. A step that reads a whole spectrum, such as `roles.SNV()`, then uses the joined
 row. To treat each source on its own, use the source branch above.
 
 ## One Model per Source
@@ -94,7 +94,7 @@ out-of-fold predictions:
 pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"branch": {"by_source": True, "steps": {
-        "source_0": [SNV(), PLSRegression(n_components=10)],
+        "source_0": [roles.SNV(), PLSRegression(n_components=10)],
         "source_1": [StandardScaler(), Ridge()],
     }}},
     {"merge": "predictions"},
@@ -113,7 +113,7 @@ best validation score of its own model.
 import nirs4all
 import numpy as np
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import KFold
@@ -129,7 +129,7 @@ def pipeline(model):
     return [
         KFold(n_splits=5, shuffle=True, random_state=42),
         {"branch": {"by_source": True, "steps": {
-            "source_0": [SNV(), FirstDerivative()],
+            "source_0": [roles.SNV(), FirstDerivative()],
             "source_1": [StandardScaler()],
         }}},
         {"merge": {"sources": "concat"}},

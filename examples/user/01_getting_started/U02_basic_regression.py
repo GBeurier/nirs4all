@@ -37,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -81,7 +80,7 @@ pipeline = [
     # This creates multiple variants with different preprocessing chains
     {
         "feature_augmentation": {
-            "_or_": [roles.Detrend, FirstDerivative, Gaussian, SavitzkyGolay, Haar],
+            "_or_": [roles.Detrend, FirstDerivative, Gaussian, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Haar],
             "pick": 2,      # Pick 2 at a time
             "count": 3      # Generate 3 combinations
         }

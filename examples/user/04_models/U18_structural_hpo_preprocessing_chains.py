@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
@@ -23,7 +24,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 
 def make_dataset(seed: int = 17) -> SpectroDataset:
@@ -45,7 +45,7 @@ def make_dataset(seed: int = 17) -> SpectroDataset:
 def make_pipeline() -> list[Any]:
     """Declare each fixed chain as one alternative in the existing public DSL."""
     return [
-        {"_or_": [None, StandardScaler(), [SNV(), SavitzkyGolay(window_length=5, polyorder=2)]]},
+        {"_or_": [None, StandardScaler(), [roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")]]},
         {"split": GroupKFold(3), "group_by": "batch"},
         {"model": {"_or_": [Ridge(), PLSRegression(scale=False)]}},
     ]

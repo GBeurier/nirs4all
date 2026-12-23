@@ -191,7 +191,7 @@ transformer/selector before a regressor/classifier, for the finite recipe.
 A **phase** says why it runs: fold fitting, validation prediction, selection,
 full refit or new-data replay.
 
-Consequently, `SNV` being present in a method catalog does not establish that a
+Consequently, `roles.SNV` being present in a method catalog does not establish that a
 specific controller can apply it to an image tensor. A transform with no learned
 parameters still needs a schema-preserving replay path. A model accepting
 multiple targets must have a declared target ordering and per-target mask

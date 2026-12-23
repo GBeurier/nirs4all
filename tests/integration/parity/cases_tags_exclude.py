@@ -20,7 +20,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
 from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
 
@@ -30,7 +29,7 @@ _TAG_EX = frozenset({"tag_exclude", "slow"})
 def _factory_tag_only() -> list[Any]:
     return [
         {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.5), tag_name="y_iqr_outlier")},
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -60,7 +59,7 @@ register(
 def _factory_exclude_single() -> list[Any]:
     return [
         {"exclude": [roles.YOutlierFilter(method="zscore", threshold=3.0)]},
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -95,7 +94,7 @@ def _factory_exclude_multi_any() -> list[Any]:
             ],
             "mode": "any",
         },
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         # n_components kept low so this passes after the union of both filters
         # has trimmed the sample/feature space.
@@ -133,7 +132,7 @@ def _factory_exclude_multi_all() -> list[Any]:
             ],
             "mode": "all",
         },
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -164,7 +163,7 @@ def _factory_tag_then_exclude() -> list[Any]:
     return [
         {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.0), tag_name="y_iqr_outlier")},
         {"exclude": [roles.YOutlierFilter(method="zscore", threshold=4.0)]},
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -193,7 +192,7 @@ register(
 
 def _factory_preprocessing_explicit() -> list[Any]:
     return [
-        {"preprocessing": SNV()},
+        {"preprocessing": roles.SNV()},
         {"preprocessing": roles.MSC()},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -222,7 +221,7 @@ register(
 
 def _factory_fit_on_all() -> list[Any]:
     return [
-        {"preprocessing": SNV(), "fit_on_all": True},
+        {"preprocessing": roles.SNV(), "fit_on_all": True},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -250,7 +249,7 @@ register(
 
 def _factory_force_layout() -> list[Any]:
     return [
-        {"preprocessing": SNV(), "force_layout": "2d"},
+        {"preprocessing": roles.SNV(), "force_layout": "2d"},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]

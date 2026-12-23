@@ -38,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -101,7 +100,7 @@ Good for small parameter spaces.
 result_grid = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         MinMaxScaler(),
     
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
@@ -195,7 +194,7 @@ from sklearn.linear_model import Ridge
 result_log = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=3, random_state=42),
     
@@ -246,7 +245,7 @@ Seed ensures reproducible optimization results.
 result_pruning = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -296,7 +295,7 @@ accuracy (classification). Use 'metric' and 'direction' to customize:
 result_metric = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -345,7 +344,7 @@ result_grouped = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         {"feature_augmentation": [
-            StandardNormalVariate,
+            roles.SNV,
             roles.Detrend,
         ], "action": "extend"},
     
@@ -394,7 +393,7 @@ result_combined = nirs4all.run(
     
         # Explore preprocessing
         {"feature_augmentation": [
-            StandardNormalVariate,
+            roles.SNV,
             roles.Detrend,
         ], "action": "extend"},
     

@@ -17,9 +17,6 @@ from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
-
 from ._registry import PipelineCase, register
 
 _AUG = frozenset({"augmentation", "slow"})
@@ -27,7 +24,7 @@ _AUG = frozenset({"augmentation", "slow"})
 
 def _factory_sample_aug_gaussian_noise() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         {
             "sample_augmentation": {
                 "transformers": [roles.GaussianNoise(sigma=0.005)],
@@ -64,7 +61,7 @@ register(
 
 def _factory_sample_aug_multiplicative_then_rotate() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         {
             "sample_augmentation": {
                 "transformers": [
@@ -105,7 +102,7 @@ register(
 def _factory_feature_augmentation_replace() -> list[Any]:
     return [
         {
-            "feature_augmentation": [SNV, FirstDerivative, roles.Detrend],
+            "feature_augmentation": [roles.SNV, FirstDerivative, roles.Detrend],
             "action": "replace",
         },
         ShuffleSplit(n_splits=3, random_state=42),
@@ -136,7 +133,7 @@ register(
 
 def _factory_concat_transform_pca_svd_plsr() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         {
             "concat_transform": [
                 PCA(n_components=15, random_state=42),
@@ -170,7 +167,7 @@ register(
 
 def _factory_sample_aug_with_savgol() -> list[Any]:
     return [
-        SavitzkyGolay(window_length=11, polyorder=2, deriv=0),
+        roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp"),
         {
             "sample_augmentation": {
                 "transformers": [roles.GaussianNoise(sigma=0.002)],

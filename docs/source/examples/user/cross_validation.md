@@ -55,7 +55,7 @@ from sklearn.model_selection import KFold
 
 pipeline = [
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
 
     # 5-fold cross-validation
     KFold(n_splits=5, shuffle=True, random_state=42),
@@ -194,7 +194,7 @@ groups = [0]*5 + [1]*5 + [2]*5 + [3]*5 + [4]*5  # 5 groups of 5
 result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
-        SNV(),
+        roles.SNV(),
         GroupKFold(n_splits=5),
         PLSRegression(n_components=10)
     ],
@@ -249,7 +249,7 @@ from n4m import roles
 
 pipeline = [
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
 
     # Leave the outliers out of the training rows
     {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},

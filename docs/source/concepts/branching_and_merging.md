@@ -37,7 +37,7 @@ sub-pipelines:
 ```python
 from n4m import roles
 {"branch": [
-    [SNV(), PLSRegression(10)],
+    [roles.SNV(), PLSRegression(10)],
     [roles.MSC(), RandomForestRegressor()],
 ]}
 ```
@@ -50,7 +50,7 @@ You can also name branches for clearer reporting:
 ```python
 from n4m import roles
 {"branch": {
-    "snv_pls": [SNV(), PLSRegression(10)],
+    "snv_pls": [roles.SNV(), PLSRegression(10)],
     "msc_rf":  [roles.MSC(), RandomForestRegressor()],
 }}
 ```
@@ -65,7 +65,7 @@ different treatment.
 fitted once per value, and `concat` puts the predictions back together:
 
 ```python
-{"branch": {"by_metadata": "site", "steps": [SNV(), PLSRegression(10)]}},
+{"branch": {"by_metadata": "site", "steps": [roles.SNV(), PLSRegression(10)]}},
 {"merge": "concat"},
 ```
 
@@ -78,7 +78,7 @@ again, and one model follows:
 {"branch": {
     "by_tag": "noisy",
     "values": {"clean": False, "flagged": True},
-    "steps": {"clean": [SNV()], "flagged": [StandardScaler()]},
+    "steps": {"clean": [roles.SNV()], "flagged": [StandardScaler()]},
 }},
 {"merge": "concat"},
 PLSRegression(10),
@@ -101,7 +101,7 @@ features before the model:
 
 ```python
 {"branch": {"by_source": True, "steps": {
-    "NIR":     [SNV()],
+    "NIR":     [roles.SNV()],
     "markers": [MinMaxScaler()],
 }}},
 {"merge": {"sources": "concat"}},
@@ -156,7 +156,7 @@ from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": [
-        [SNV(), PLSRegression(10)],
+        [roles.SNV(), PLSRegression(10)],
         [roles.MSC(), RandomForestRegressor()],
     ]},
     {"merge": "predictions"},
@@ -210,7 +210,7 @@ one pipeline per model:
 def per_source(model):
     return [
         {"branch": {"by_source": True, "steps": {
-            "NIR":     [SNV()],
+            "NIR":     [roles.SNV()],
             "markers": [MinMaxScaler()],
         }}},
         {"merge": {"sources": "concat"}},

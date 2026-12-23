@@ -31,6 +31,7 @@ import argparse
 import json
 from typing import Any
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -40,7 +41,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.config.generator import (
     count_combinations,
     expand_spec,
@@ -283,8 +283,8 @@ pipeline = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     # Nested _or_ - each option is a preprocessing sequence
     {"_or_": [
-        SNV(),  # Single step
-        [SNV(), FirstDerivative()],  # Two-step chain
+        roles.SNV(),  # Single step
+        [roles.SNV(), FirstDerivative()],  # Two-step chain
     ]},
     PLSRegression(n_components=5),
 ]

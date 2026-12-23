@@ -26,7 +26,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.run_paths import _apply_sample_augmentation
 
@@ -437,7 +436,7 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
             "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
-        {"_or_": [StandardNormalVariate(), StandardScaler()]},
+        {"_or_": [roles.SNV(), StandardScaler()]},
     ]
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
@@ -498,7 +497,7 @@ def test_public_generator_before_augmentation_matches_legacy_and_replays(
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    choice = {"_or_": [StandardNormalVariate(), StandardScaler()]}
+    choice = {"_or_": [roles.SNV(), StandardScaler()]}
     prefix = [choice, augmentation] if placement == "before" else [augmentation, choice, augmentation]
     pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
     source = dataset_path("regression")
@@ -546,7 +545,7 @@ def test_public_augmented_cv_without_refit_matches_legacy(
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    choice = {"_or_": [StandardNormalVariate(), StandardScaler()]}
+    choice = {"_or_": [roles.SNV(), StandardScaler()]}
     prefix = ([choice] if generator_position == "before" else []) + [augmentation]
     if generator_position == "after":
         prefix.append(choice)
@@ -598,7 +597,7 @@ def test_public_feature_branch_cv_without_refit_matches_legacy(
         }})
     pipeline.extend([
         KFold(n_splits=3, shuffle=True, random_state=42),
-        {"branch": [[StandardNormalVariate()], [StandardScaler()]]},
+        {"branch": [[roles.SNV()], [StandardScaler()]]},
         {"merge": "features"},
         {"model": PLSRegression(n_components=3)},
     ])
@@ -623,7 +622,7 @@ def test_legacy_prefix_before_sample_augmentation_runs_and_replays(tmp_path, pre
     path = str(PARSER_FIXTURES["with_metadata"])
     prefix = {
         "y_processing": {"y_processing": StandardScaler()},
-        "feature_augmentation": {"feature_augmentation": [StandardNormalVariate()]},
+        "feature_augmentation": {"feature_augmentation": [roles.SNV()]},
         "tag": {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.5), tag_name="out")},
     }[prefix_kind]
     augmentation = {"sample_augmentation": {
@@ -697,7 +696,7 @@ def test_pre_augmentation_transform_replays_after_export(tmp_path, with_splitter
             "random_state": 42,
         },
     }
-    pipeline = [StandardNormalVariate(), *([augmentation] * augmentation_count)]
+    pipeline = [roles.SNV(), *([augmentation] * augmentation_count)]
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
@@ -734,7 +733,7 @@ def test_multisource_balanced_augmentation_is_fold_local_and_exportable(tmp_path
         },
     }
     result = nirs4all.run(
-        [StandardNormalVariate(), standard, balanced, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}],
+        [roles.SNV(), standard, balanced, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}],
         path, engine="dag-ml", save_artifacts=False,
     )
     archive = tmp_path / "balanced.n4a"
@@ -881,7 +880,7 @@ def test_interleaved_preprocessing_and_augmentation_replays_after_export(tmp_pat
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    pipeline = [augmentation, StandardNormalVariate(), augmentation]
+    pipeline = [augmentation, roles.SNV(), augmentation]
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
@@ -910,7 +909,7 @@ def test_augmentation_with_duplication_feature_branch_exports(tmp_path, with_spl
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.extend([
-        {"branch": [[StandardNormalVariate()], [StandardScaler()]]},
+        {"branch": [[roles.SNV()], [StandardScaler()]]},
         {"merge": "features"},
         {"model": PLSRegression(n_components=3)},
     ])
@@ -965,7 +964,7 @@ def test_exclude_after_post_augmentation_transform_replays(tmp_path, with_splitt
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    pipeline = [augmentation, StandardNormalVariate(), {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}]
+    pipeline = [augmentation, roles.SNV(), {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}]
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
@@ -1111,7 +1110,7 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
     assert executions == ["PREDICT", "PREDICT"]
 
 
-@pytest.mark.parametrize("transform", [StandardNormalVariate(), StandardScaler(), PCA(n_components=8)])
+@pytest.mark.parametrize("transform", [roles.SNV(), StandardScaler(), PCA(n_components=8)])
 def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, transform) -> None:
     """Each fold fits its own ordered prefix and refit replay predicts from raw spectra."""
     source = PARSER_FIXTURES["with_metadata"]
@@ -1158,7 +1157,7 @@ def test_multisource_fold_local_interleaved_prefix_replays(tmp_path) -> None:
         "transformers": [roles.GaussianNoise(sigma=0.02)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    pipeline = [StandardNormalVariate(), balanced, StandardScaler(), standard,
+    pipeline = [roles.SNV(), balanced, StandardScaler(), standard,
                 KFold(n_splits=3, shuffle=True, random_state=42),
                 {"model": PLSRegression(n_components=3)}]
     result = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False)

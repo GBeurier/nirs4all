@@ -62,7 +62,7 @@ For a recipe that runs in those languages, use {doc}`/guide/languages`.
       "branch": {
         "pls": [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           },
           {
             "model": {
@@ -117,7 +117,7 @@ pipeline:
       random_state: 17
 - branch:
     pls:
-    - class: nirs4all.operators.transforms.StandardNormalVariate
+    - class: n4m:preprocessing.scatter.snv
     - model:
         class: sklearn.cross_decomposition.PLSRegression
         params:
@@ -148,7 +148,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 rng = np.random.default_rng(17)
 X = rng.normal(size=(48, 31))
@@ -163,7 +163,7 @@ dataset.add_targets(y.reshape(-1, 1))
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"branch": {
-        "pls": [SNV(), {"model": PLSRegression(n_components=3)}],
+        "pls": [roles.SNV(), {"model": PLSRegression(n_components=3)}],
         "ridge": [StandardScaler(), {"model": Ridge(alpha=1.0)}],
     }},
     {"merge": "predictions"},
@@ -219,16 +219,17 @@ These branches contain transforms only. The learner comes after the merge.
       "branch": {
         "normalized": [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           }
         ],
         "smoothed": [
           {
-            "class": "nirs4all.operators.transforms.SavitzkyGolay",
+            "class": "n4m:preprocessing.derivatives.savitzky_golay",
             "params": {
               "window_length": 7,
               "polyorder": 2,
-              "deriv": 0
+              "deriv": 0,
+              "mode": "interp"
             }
           }
         ]
@@ -263,13 +264,14 @@ pipeline:
       random_state: 17
 - branch:
     normalized:
-    - class: nirs4all.operators.transforms.StandardNormalVariate
+    - class: n4m:preprocessing.scatter.snv
     smoothed:
-    - class: nirs4all.operators.transforms.SavitzkyGolay
+    - class: n4m:preprocessing.derivatives.savitzky_golay
       params:
         window_length: 7
         polyorder: 2
         deriv: 0
+        mode: interp
 - merge: features
 - model:
     class: sklearn.linear_model.Ridge
@@ -282,14 +284,13 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 pipeline = [{'split': KFold(n_splits=3, shuffle=True, random_state=17)},
- {'branch': {'normalized': [SNV()],
-             'smoothed': [SavitzkyGolay(window_length=7, polyorder=2, deriv=0)]}},
+ {'branch': {'normalized': [roles.SNV()],
+             'smoothed': [roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp")]}},
  {'merge': 'features'},
  {'model': Ridge(alpha=1.0)}]
 ```

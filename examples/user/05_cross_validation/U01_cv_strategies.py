@@ -28,6 +28,7 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import (
@@ -43,7 +44,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 CV Strategies Example')
@@ -95,7 +95,7 @@ result_kfold = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # 5-fold cross-validation
         KFold(n_splits=5, shuffle=True, random_state=42),
@@ -126,7 +126,7 @@ result_shuffle = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # 10 random splits with 25% test
         ShuffleSplit(n_splits=10, test_size=0.25, random_state=42),
@@ -157,7 +157,7 @@ result_repeated = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # 5-fold repeated 3 times = 15 total folds
         RepeatedKFold(n_splits=5, n_repeats=3, random_state=42),
@@ -193,7 +193,7 @@ result_stratified = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # Stratified 3-fold
         StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
@@ -226,7 +226,7 @@ result_strat_shuffle = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # Stratified random splits
         StratifiedShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
@@ -259,7 +259,7 @@ result_timeseries = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # Time series 5-fold
         TimeSeriesSplit(n_splits=5),
@@ -333,7 +333,7 @@ for name, cv in cv_strategies:
         engine="dag-ml",
         pipeline=[
             MinMaxScaler(),
-            StandardNormalVariate(),
+            roles.SNV(),
             cv,
             {"model": PLSRegression(n_components=10)},
         ],

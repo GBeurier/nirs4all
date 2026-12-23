@@ -18,6 +18,7 @@ from typing import Any
 import dag_ml
 import numpy as np
 import pytest
+from n4m import roles
 from scipy.signal import savgol_filter
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
@@ -25,7 +26,6 @@ from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 from nirs4all.pipeline.dagml import node_runner
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
@@ -107,7 +107,7 @@ class _ChainObserver(baseline._NativeObserver):
                 active.reset(token)
 
         monkeypatch.setattr(node_runner, "_run_fitted_transform_node", node)
-        for name, cls in (("StandardNormalVariate", SNV), ("SavitzkyGolay", SavitzkyGolay)):
+        for name, cls in (("StandardNormalVariate", roles.SNV), ("SavitzkyGolay", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"))):
             original_fit = cls.fit
             self.original_fits[name] = original_fit
 
@@ -313,7 +313,7 @@ def test_all_six_native_recipes_have_ordered_identity_and_real_train_only_fits(m
 def test_four_operator_branch_and_repeated_savgol_match_independent_oracle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     dataset = example.make_dataset()
     pipeline = example.make_pipeline()
-    pipeline[0]["_or_"] = [None, [StandardScaler(with_mean=False), SNV(ddof=1), SavitzkyGolay(window_length=3, polyorder=1), SavitzkyGolay(window_length=5, polyorder=2)]]
+    pipeline[0]["_or_"] = [None, [StandardScaler(with_mean=False), roles.SNV(ddof=1), roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")]]
     tuning = {**example.make_tuning(tmp_path / "study"), "n_trials": 2}
     catalogue = _native_catalogue(pipeline, dataset, tuning)
     chained = [entry for entry in catalogue["entries"] if len(_transforms(entry)) == 4]
@@ -347,7 +347,7 @@ def test_resume_rejects_changed_order_or_each_chain_constructor_before_callback(
     elif mutation == "alternative_order":
         pipeline[0]["_or_"].reverse()
     else:
-        chain.append(SavitzkyGolay(window_length=3, polyorder=1))
+        chain.append(roles.SavitzkyGolay(window_length=3, polyorder=1, mode="interp"))
     with pytest.raises(Exception, match="(?i)(checkpoint|fingerprint|contract|catalogue|structur)"):
         _run(dataset, tmp_path / "refused", tuning={**tuning, "resume": True}, pipeline=pipeline)
     assert (len(observer.callbacks), len(observer.entries), len(observer.candidate_factories)) == counts

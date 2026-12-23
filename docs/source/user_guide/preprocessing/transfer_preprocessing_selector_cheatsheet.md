@@ -55,8 +55,8 @@ top_pp = results.to_preprocessing_list(top_k=10)
 from n4m import roles
 preprocessing_spec = {
     "_cartesian_": [
-        {"_or_": [None, SNV(), roles.MSC()]},      # Stage 1: scatter correction
-        {"_or_": [None, SavitzkyGolay()]},   # Stage 2: smoothing
+        {"_or_": [None, roles.SNV(), roles.MSC()]},      # Stage 1: scatter correction
+        {"_or_": [None, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]},   # Stage 2: smoothing
         {"_or_": [None, FirstDerivative()]}, # Stage 3: derivative
     ]
 }
@@ -129,8 +129,8 @@ results = selector.fit(dataset_config)
 from n4m import roles
 GLOBAL_PP = {
     "_cartesian_": [
-        {"_or_": [None, roles.MSC(), SNV(), roles.EMSC()]},
-        {"_or_": [None, SavitzkyGolay(), Gaussian()]},
+        {"_or_": [None, roles.MSC(), roles.SNV(), roles.EMSC()]},
+        {"_or_": [None, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), Gaussian()]},
         {"_or_": [None, FirstDerivative(), SecondDerivative()]},
     ]
 }

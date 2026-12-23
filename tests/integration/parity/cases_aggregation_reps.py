@@ -17,8 +17,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.neighbors import KNeighborsClassifier
 
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
-
 from ._registry import PipelineCase, register
 
 _AGG = frozenset({"aggregation", "slow"})
@@ -27,7 +25,7 @@ _REP = frozenset({"repetition", "slow"})
 
 def _factory_baseline_for_aggregate() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -110,7 +108,7 @@ register(
 
 def _factory_classification_vote_aggregation() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),
         {
             "model": KNeighborsClassifier(n_neighbors=5)
@@ -148,7 +146,7 @@ register(
 def _factory_rep_to_sources() -> list[Any]:
     return [
         {"rep_to_sources": "sample_id"},
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -180,7 +178,7 @@ register(
 def _factory_rep_to_pp() -> list[Any]:
     return [
         {"rep_to_pp": "sample_id"},
-        {"_or_": [SNV, roles.MSC]},
+        {"_or_": [roles.SNV, roles.MSC]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]

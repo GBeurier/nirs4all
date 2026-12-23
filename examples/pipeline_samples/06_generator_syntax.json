@@ -12,7 +12,7 @@
     },
     {
       "_or_": [
-        {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
+        {"class": "n4m:preprocessing.scatter.snv"},
         {"class": "n4m:preprocessing.scatter.msc"},
         {
           "class": "n4m:preprocessing.baselines.detrend",

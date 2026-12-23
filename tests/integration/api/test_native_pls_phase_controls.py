@@ -13,10 +13,9 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
-
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 PROFILE = "n4m.pls_role_pipeline.v1"
 _REQUIRE_ENV = "NIRS4ALL_REQUIRE_NATIVE_PLS_PHASE_CONTROLS"
@@ -61,7 +60,7 @@ def _pipeline(*, components: int = 1, scale: bool = True, smooth: bool = False,
         }
         if resume is not None:
             terminal["finetune_params"]["resume_package"] = resume
-    transforms = [StandardNormalVariate(), SavitzkyGolay(window_length=5, polyorder=2)] if smooth else []
+    transforms = [roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")] if smooth else []
     return [KFold(n_splits=3, shuffle=True, random_state=fold_seed), *transforms, terminal]
 
 

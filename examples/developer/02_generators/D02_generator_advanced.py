@@ -39,9 +39,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import (
-    StandardNormalVariate as SNV,
-)
 from nirs4all.pipeline.config.generator import (
     clear_presets,
     count_combinations,
@@ -343,7 +340,7 @@ nirs4all.run() automatically expands generators.
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"_or_": [SNV(), roles.MSC()]},  # 2 preprocessing options
+    {"_or_": [roles.SNV(), roles.MSC()]},  # 2 preprocessing options
     {"_grid_": {"n_components": [5, 10]}, "model": PLSRegression},  # 2 n_components
 ]
 

@@ -26,8 +26,6 @@ from sklearn.model_selection import ShuffleSplit
 # Import all necessary components
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.transforms import StandardNormalVariate
-
 # Try to import TF models, skip tests if not available
 try:
     from nirs4all.operators.models.tensorflow.nicon import customizable_nicon, nicon
@@ -536,7 +534,7 @@ class TestGeneratorSyntaxes:
     def test_generator_or_with_count(self):
         """Test _or_ with count parameter (random sampling)."""
         step = {
-            "_or_": [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
+            "_or_": [roles.Detrend, FirstDerivative, Gaussian, roles.SNV],
             "pick": [1, 2],
             "count": 3
         }

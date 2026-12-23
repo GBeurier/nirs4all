@@ -3,12 +3,11 @@
 from typing import Any
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
-
-from nirs4all.operators.transforms import StandardNormalVariate
 
 
 def assert_source_local_stacking_profile(result: Any, dataset_config: Any) -> None:
@@ -57,7 +56,7 @@ def assert_source_local_stacking_profile(result: Any, dataset_config: Any) -> No
 
     oof_sources, test_sources, final_train, final_test, validation_scores = [], [], [], [], []
     for branch, (raw_train, raw_test) in enumerate(zip(sources, tests, strict=True)):
-        transform = StandardNormalVariate().fit(raw_train)
+        transform = roles.SNV().fit(raw_train)
         # Methods owns SNV; the existing feature owner stores processing blocks
         # as float32. This reference never calls SDK run/model controllers.
         x = np.asarray(transform.transform(raw_train), dtype=np.float32)

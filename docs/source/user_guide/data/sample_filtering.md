@@ -15,7 +15,6 @@ Sample filtering in nirs4all provides a non-destructive mechanism for identifyin
 ```python
 from n4m import roles
 import nirs4all
-from nirs4all.operators.transforms import SNV
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
@@ -23,7 +22,7 @@ result = nirs4all.run(pipeline=[
     "chart_y",  # Visualize y distribution before filtering
     {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.5)]},
     "chart_y",  # Visualize y distribution after filtering
-    SNV(),
+    roles.SNV(),
     {"split": KFold(n_splits=5)},
     {"model": PLSRegression(n_components=5)},
 ], dataset="my_dataset", name="filtered_pipeline")

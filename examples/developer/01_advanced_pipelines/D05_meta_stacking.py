@@ -41,7 +41,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.sklearn import NIRSPipeline
 
 # Parse command-line arguments
@@ -94,7 +93,7 @@ pipeline_basic = [
 
     # Level 1: Base models
     {"branch": {
-        "pls": [SNV(), PLSRegression(n_components=5)],
+        "pls": [roles.SNV(), PLSRegression(n_components=5)],
         "rf": [roles.MSC(), RandomForestRegressor(n_estimators=50, random_state=42)],
         "ridge": [FirstDerivative(), Ridge(alpha=1.0)],
     }},
@@ -190,7 +189,7 @@ pipeline_cross = [
 
     # Preprocessing branches
     {"branch": {
-        "snv_path": [SNV(), PLSRegression(n_components=5)],
+        "snv_path": [roles.SNV(), PLSRegression(n_components=5)],
         "msc_path": [roles.MSC(), PLSRegression(n_components=5)],
     }},
 
@@ -237,7 +236,7 @@ pipeline_coverage = [
     KFold(n_splits=5, shuffle=True, random_state=42),
 
     {"branch": {
-        "pls": [SNV(), PLSRegression(n_components=5)],
+        "pls": [roles.SNV(), PLSRegression(n_components=5)],
         "rf": [RandomForestRegressor(n_estimators=5, random_state=42)],
     }},
 
@@ -279,8 +278,8 @@ pipeline_3level = [
 
     # Level 1: Base models (diverse algorithms)
     {"branch": {
-        "pls5": [SNV(), PLSRegression(n_components=5)],
-        "pls10": [SNV(), PLSRegression(n_components=10)],
+        "pls5": [roles.SNV(), PLSRegression(n_components=5)],
+        "pls10": [roles.SNV(), PLSRegression(n_components=10)],
         "rf": [roles.MSC(), RandomForestRegressor(n_estimators=5, random_state=42)],
         "gbm": [FirstDerivative(), GradientBoostingRegressor(n_estimators=5, random_state=42)],
     }},
@@ -319,7 +318,7 @@ pipeline_augmented_stacking = [
     KFold(n_splits=3, shuffle=True, random_state=42),
     {"model": StackingRegressor(
         estimators=[
-            ("pls", make_pipeline(MinMaxScaler(), SNV(), PLSRegression(n_components=5))),
+            ("pls", make_pipeline(MinMaxScaler(), roles.SNV(), PLSRegression(n_components=5))),
             ("rf", RandomForestRegressor(n_estimators=50, random_state=42)),
         ],
         final_estimator=Ridge(alpha=0.1),
@@ -383,7 +382,7 @@ pipeline_stacking = [
     MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"branch": {
-        "pls": [SNV(), PLSRegression(n_components=5)],
+        "pls": [roles.SNV(), PLSRegression(n_components=5)],
         "rf": [RandomForestRegressor(n_estimators=5, random_state=42)],
     }},
     {"merge": "predictions"},
@@ -417,9 +416,9 @@ pipeline_heterogeneous = [
 
     {"branch": {
         # Linear models
-        "pls": [SNV(), PLSRegression(n_components=5)],
-        "ridge": [SNV(), Ridge(alpha=1.0)],
-        "elastic": [SNV(), ElasticNet(alpha=0.1, l1_ratio=0.5)],
+        "pls": [roles.SNV(), PLSRegression(n_components=5)],
+        "ridge": [roles.SNV(), Ridge(alpha=1.0)],
+        "elastic": [roles.SNV(), ElasticNet(alpha=0.1, l1_ratio=0.5)],
 
         # Tree models
         "rf": [roles.MSC(), RandomForestRegressor(n_estimators=5, random_state=42)],

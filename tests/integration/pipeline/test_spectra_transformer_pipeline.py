@@ -324,14 +324,13 @@ class TestSpectraTransformerBackwardCompatibility:
 
     def test_nirs4all_existing_transforms_unchanged(self, test_data_manager):
         """Test that existing nirs4all transforms work without changes."""
-        from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
         dataset_config = DatasetConfigs(dataset_folder)
 
         pipeline = [
-            StandardNormalVariate(),
-            SavitzkyGolay(window_length=11, polyorder=2),
+            roles.SNV(),
+            roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -447,14 +446,13 @@ class TestEnvironmentalAugmentersPipeline:
 
     def test_environmental_augmenters_with_preprocessing(self, dataset_config):
         """Test environmental augmenters combined with standard preprocessing."""
-        from nirs4all.operators.transforms import StandardNormalVariate
 
         pipeline = [
             # Apply environmental augmentation first
             {"sample_augmentation": {"transformers": [roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=42)], "count": 1}},
             {"sample_augmentation": {"transformers": [roles.EMSCDistort(mult_low=0.9, mult_high=1.1, seed=43)], "count": 1}},
             # Then preprocessing
-            StandardNormalVariate(),
+            roles.SNV(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]

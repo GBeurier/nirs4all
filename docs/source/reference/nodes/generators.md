@@ -69,7 +69,7 @@ For a recipe that runs in those languages, use {doc}`/guide/languages`.
     {
       "_or_": [
         {
-          "class": "nirs4all.operators.transforms.StandardNormalVariate"
+          "class": "n4m:preprocessing.scatter.snv"
         },
         {
           "class": "sklearn.preprocessing.StandardScaler"
@@ -106,7 +106,7 @@ pipeline:
       shuffle: true
       random_state: 17
 - _or_:
-  - class: nirs4all.operators.transforms.StandardNormalVariate
+  - class: n4m:preprocessing.scatter.snv
   - class: sklearn.preprocessing.StandardScaler
 - model:
     class: sklearn.cross_decomposition.PLSRegression
@@ -129,7 +129,7 @@ from nirs4all.data.dataset import SpectroDataset
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 from nirs4all.pipeline.config import PipelineConfigs
 
 rng = np.random.default_rng(17)
@@ -144,7 +144,7 @@ dataset.add_targets(y.reshape(-1, 1))
 
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
-    {"_or_": [SNV(), StandardScaler()]},
+    {"_or_": [roles.SNV(), StandardScaler()]},
     {"model": {
         "class": PLSRegression,
         "params": {"n_components": {"_range_": [2, 4]}},

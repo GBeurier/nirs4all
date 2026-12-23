@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import KFold, ShuffleSplit
@@ -16,7 +17,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from nirs4all.api.result import RunResult
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.detect import _generation_kind
 from nirs4all.pipeline.dagml.finetune_lowering import (
     _is_supported_native_refit_params_noop,
@@ -93,7 +93,7 @@ def test_native_refit_noop_proof_is_exact_and_preserves_original_config() -> Non
     model = PLSRegression(n_components=8)
     refit_params = {"use_all_partitions": True}
     model_step = {"name": "PLS_with_refit", "model": model, "refit_params": refit_params}
-    pipeline = [SNV(), ShuffleSplit(n_splits=3, random_state=42), model_step]
+    pipeline = [roles.SNV(), ShuffleSplit(n_splits=3, random_state=42), model_step]
 
     assert _is_supported_native_refit_params_noop(pipeline)
     assert pipeline[2] is model_step
@@ -124,7 +124,7 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
     model = PLSRegression(n_components=8)
     refit_params = {"use_all_partitions": True}
     model_step = {"name": "PLS_with_refit", "model": model, "refit_params": refit_params}
-    pipeline = [SNV(), ShuffleSplit(n_splits=3, random_state=42), model_step]
+    pipeline = [roles.SNV(), ShuffleSplit(n_splits=3, random_state=42), model_step]
     captured: dict[str, Any] = {}
     dataset = _four_samples()
 

@@ -744,7 +744,7 @@ Generators allow automatic creation of **multiple pipeline variations** for expe
 
 ```python
 preprocessing_options = [
-    Detrend, FirstDerivative, Gaussian, StandardNormalVariate
+    Detrend, FirstDerivative, Gaussian, roles.SNV
 ]
 
 pipeline = [
@@ -844,7 +844,7 @@ pipeline = [
 [
     [[Detrend], [FirstDerivative]],
     [[Detrend], [Gaussian]],
-    [[FirstDerivative, Detrend], [Gaussian, StandardNormalVariate]],
+    [[FirstDerivative, Detrend], [Gaussian, roles.SNV]],
     ...
 ]
 ```
@@ -913,14 +913,14 @@ Pipeline branching creates parallel processing paths, and merging combines their
 from n4m import roles
 # List syntax (anonymous branches)
 {"branch": [
-    [SNV()],                    # Branch 0
+    [roles.SNV()],                    # Branch 0
     [roles.MSC()],                    # Branch 1
     [FirstDerivative()],        # Branch 2
 ]}
 
 # Dict syntax (named branches)
 {"branch": {
-    "snv": [SNV()],
+    "snv": [roles.SNV()],
     "msc": [roles.MSC()],
     "derivative": [FirstDerivative()],
 }}
@@ -990,7 +990,7 @@ each source on its own, use a `by_source` branch.
 from n4m import roles
 pipeline = [
     {"branch": {"by_source": True, "steps": {
-        "source_0": [SNV(), FirstDerivative()],
+        "source_0": [roles.SNV(), FirstDerivative()],
         "source_1": [roles.MSC()],
     }}},
     {"merge": {"sources": "concat"}},
@@ -1016,7 +1016,7 @@ pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
-        "snv": [SNV()],
+        "snv": [roles.SNV()],
         "msc": [roles.MSC()],
         "derivative": [FirstDerivative()],
     }},
@@ -1032,7 +1032,7 @@ pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
-        "pls": [SNV(), PLSRegression(5)],
+        "pls": [roles.SNV(), PLSRegression(5)],
         "rf": [roles.MSC(), RandomForestRegressor()],
     }},
     {"merge": "predictions"},
@@ -1045,7 +1045,7 @@ pipeline = [
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {"by_source": True, "steps": {
-        "source_0": [SNV(), FirstDerivative()],
+        "source_0": [roles.SNV(), FirstDerivative()],
         "source_1": [StandardScaler()],
     }}},
     {"merge": {"sources": "concat"}},
@@ -1583,12 +1583,12 @@ pipeline = [
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 
 pipeline = [
     MinMaxScaler(),
     {"feature_augmentation": {
-        "_or_": [Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
+        "_or_": [Detrend, FirstDerivative, Gaussian, roles.SNV],
         "pick": (1, 2),  # 1 or 2 preprocessing steps
         "count": 5        # Random sample 5 combinations
     }},

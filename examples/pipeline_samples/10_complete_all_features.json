@@ -26,7 +26,7 @@
       {
         "branch": {
           "pls_path": [
-            {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
+            {"class": "n4m:preprocessing.scatter.snv"},
             {
               "concat_transform": [
                 {"class": "sklearn.decomposition.PCA", "params": {"n_components": 20, "random_state": 42}},
@@ -50,7 +50,7 @@
             }
           ],
           "finetuned_path": [
-            {"class": "nirs4all.operators.transforms.SavitzkyGolay", "params": {"window_length": 11, "polyorder": 2}},
+            {"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 11, "polyorder": 2, "mode": "interp"}},
             {
               "model": {"class": "sklearn.cross_decomposition.PLSRegression"},
               "name": "PLS-Finetuned",

@@ -36,7 +36,7 @@ Displays all spectra as overlaid lines with color gradient based on y values.
 ```python
 pipeline = [
     "chart_2d",              # Raw spectra
-    StandardNormalVariate(),
+    roles.SNV(),
     "chart_2d",              # After preprocessing
     ShuffleSplit(n_splits=3),
     PLSRegression(n_components=10),
@@ -57,8 +57,8 @@ Place `chart_2d` after a preprocessing chain to visualize the transformed spectr
 
 ```python
 pipeline = [
-    StandardNormalVariate(),
-    SavitzkyGolay(window_length=11, polyorder=2),
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
     FirstDerivative(),
     "chart_2d",              # Chart after all preprocessing
     ShuffleSplit(n_splits=3),
@@ -81,7 +81,7 @@ Adds target value as Y-axis for 3D visualization.
 ```python
 pipeline = [
     "chart_3d",              # 3D view with target gradient
-    StandardNormalVariate(),
+    roles.SNV(),
     "chart_3d",
     ShuffleSplit(n_splits=3),
     PLSRegression(n_components=10),
@@ -122,7 +122,7 @@ Show statistical envelopes comparing train vs test distributions.
 ```python
 pipeline = [
     "spectral_distribution",     # Before preprocessing
-    StandardNormalVariate(),
+    roles.SNV(),
     "spectral_distribution",     # After preprocessing
     ShuffleSplit(n_splits=5),
     PLSRegression(n_components=10),
@@ -355,7 +355,7 @@ pipeline = [
     {"exclude": [roles.XOutlierFilter(method='isolation_forest', contamination=0.1)]},
     "exclusion_chart",           # Visualize exclusions
     "chart_2d",                  # After exclusion
-    StandardNormalVariate(),
+    roles.SNV(),
     ShuffleSplit(n_splits=3),
     PLSRegression(n_components=10),
 ]
@@ -451,7 +451,6 @@ import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import StandardNormalVariate
 
 pipeline = [
     # Visualize raw data
@@ -467,7 +466,7 @@ pipeline = [
     "augment_chart",
 
     # Preprocessing
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
     "chart_2d",                  # After preprocessing
 

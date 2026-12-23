@@ -1,6 +1,7 @@
 """The measured diagram uses the same branched REFIT that produced the scores."""
 
 import numpy as np
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -8,7 +9,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.pipeline_diagram import PipelineDiagram, capture_dag_trace
 
 
@@ -28,11 +28,11 @@ def test_measured_stacking_diagram_preserves_scores_and_observes_refit_once(tmp_
 
     def run(name):
         pipeline = [
-            StandardNormalVariate(),
+            roles.SNV(),
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [FirstDerivative(), PLSRegression(n_components=3)],
-                [SavitzkyGolay(), PLSRegression(n_components=4)],
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(n_components=4)],
             ]},
             {"merge": "predictions"},
             {"model": RandomForestRegressor(n_estimators=5, random_state=42)},
@@ -51,8 +51,8 @@ def test_measured_stacking_diagram_preserves_scores_and_observes_refit_once(tmp_
 
         monkeypatch.setattr(owner, method, observed)
 
-    count(StandardNormalVariate, "transform")
-    count(SavitzkyGolay, "transform")
+    count(roles.SNV, "transform")
+    count(roles.SavitzkyGolay, "transform")
     count(PreprocessingPipeline, "transform")
     count(PLSRegression, "fit")
     count(PLSRegression, "predict")

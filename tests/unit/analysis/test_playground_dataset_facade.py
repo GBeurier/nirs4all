@@ -2,13 +2,13 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.model_selection import KFold
 
 from nirs4all.analysis.playground_dataset import extract_playground_dataset, playground_metadata_columns
 from nirs4all.analysis.playground_facade import preview_spectro_dataset
 from nirs4all.analysis.playground_prepare import PreviewStep
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import StandardNormalVariate
 
 
 @pytest.fixture
@@ -55,7 +55,7 @@ def test_dataset_preview_keeps_heldout_rows_outside_cv(multisource_dataset):
         dataset,
         source_index=0,
         target_index=0,
-        steps=[PreviewStep("snv", "preprocessing", "SNV", StandardNormalVariate()),
+        steps=[PreviewStep("snv", "preprocessing", "SNV", roles.SNV()),
                PreviewStep("cv", "splitting", "KFold", KFold(n_splits=3))],
         options={"compute_repetitions": False},
     )

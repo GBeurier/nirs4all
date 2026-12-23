@@ -44,7 +44,6 @@ from sklearn.svm import SVR
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Multi-Model Example')
@@ -92,7 +91,7 @@ Use a model sweep in the pipeline. Each variant will be trained and evaluated.
 
 pipeline_basic = [
     # Preprocessing
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
     StandardScaler(),
 
@@ -138,7 +137,7 @@ More compact than listing each model separately.
 
 pipeline_or = [
     # Preprocessing
-    StandardNormalVariate(),
+    roles.SNV(),
     StandardScaler(),
 
     # Cross-validation
@@ -180,7 +179,7 @@ Compare a wide range of models to find the best for your data.
 
 pipeline_comprehensive = [
     # Preprocessing
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
 
     # Cross-validation
@@ -245,7 +244,7 @@ result_combined = nirs4all.run(
     pipeline=[
         # Explore preprocessing options
         {"feature_augmentation": [
-            StandardNormalVariate,
+            roles.SNV,
             roles.MSC,
             roles.Detrend,
             FirstDerivative,
@@ -290,7 +289,7 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 
 pipeline_classif = [
-    StandardNormalVariate(),
+    roles.SNV(),
     StandardScaler(),
 
     StratifiedKFold(n_splits=3, shuffle=True, random_state=42),

@@ -95,8 +95,6 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
-
 from ._registry import PipelineCase, register
 
 # Shared tags. `slow` gates these under the slow marker (each runs twice — legacy
@@ -123,7 +121,7 @@ _CAPS = (
 
 def _factory_sample_seeded_alpha() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_sample_": {"distribution": "log_uniform", "from": 1e-4, "to": 1e0, "num": 5},
@@ -156,7 +154,7 @@ register(
 
 def _factory_or_pp_yprocessing() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend]},
         {"y_processing": MinMaxScaler()},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -180,7 +178,7 @@ register(
 
 def _factory_or_pp_kfold() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend]},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -205,7 +203,7 @@ def _factory_mixed_or_and_param_range() -> list[Any]:
     # Operator-generator (preprocessing `_or_`) AND a model-param sweep (`_range_`
     # over n_components) in the SAME pipeline: 2 preproc x 3 n_components = 6.
     return [
-        {"_or_": [SNV, roles.MSC]},
+        {"_or_": [roles.SNV, roles.MSC]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},
     ]
@@ -235,7 +233,7 @@ def _factory_cartesian_with_param_range() -> list[Any]:
     # `_cartesian_` of two `_or_` stages (2 x 2 = 4 preprocessing pipelines) PLUS a
     # model `_range_` sweep (3 n_components) -> 4 x 3 = 12 variants.
     return [
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]},
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},
     ]
@@ -260,7 +258,7 @@ def _factory_or_multistep_branch() -> list[Any]:
     # Each `_or_` choice is a MULTI-STEP list (a 2-preprocessor branch), not a
     # single class — `_or_` over branches of differing length/shape.
     return [
-        {"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend]]},
+        {"_or_": [[roles.SNV, FirstDerivative], [roles.MSC, roles.Detrend]]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -285,7 +283,7 @@ def _factory_chain_param_n_components() -> list[Any]:
     # `_chain_` over an explicit list of model param values (n_components),
     # sibling-form sweep — sequential ordered iteration of 3 values.
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_chain_": [5, 10, 15], "param": "n_components", "model": PLSRegression},
     ]
@@ -310,7 +308,7 @@ def _factory_or_arrange_ordered() -> list[Any]:
     # `arrange` is the ORDERED partner of `pick`: permutations, not combinations,
     # so SNV>MSC and MSC>SNV are DISTINCT preprocessing sequences. P(3,2) = 6.
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "arrange": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "arrange": 2},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -345,7 +343,7 @@ def _factory_or_pick_mutex() -> list[Any]:
     # `_mutex_` [[SNV, MSC]]: SNV and MSC cannot co-occur -> the {SNV, MSC} combo
     # is removed -> 6 - 1 = 5 variants.
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_mutex_": [[roles.SNV, roles.MSC]]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -376,7 +374,7 @@ def _factory_or_pick_mutex3() -> list[Any]:
     # >2 mutex CONTRACT (the dag-ml native rule item 1a must later match). Routes via Python-expand
     # on BOTH engines today (constraints not native-routed yet), so it locks the LEGACY semantic.
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_mutex_": [[SNV, roles.MSC, roles.Detrend]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_mutex_": [[roles.SNV, roles.MSC, roles.Detrend]]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -404,7 +402,7 @@ def _factory_or_pick_requires() -> list[Any]:
     # 6 pairs, those containing SNV-without-MSC are removed: {SNV,Detrend},
     # {SNV,1stDer} drop -> 6 - 2 = 4 variants.
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_requires_": [[SNV, roles.MSC]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_requires_": [[roles.SNV, roles.MSC]]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -429,7 +427,7 @@ def _factory_or_pick_exclude() -> list[Any]:
     # `_exclude_` [[SNV, Detrend]]: the specific {SNV, Detrend} combo is removed
     # -> 6 - 1 = 5 variants.
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_exclude_": [[SNV, roles.Detrend]]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_exclude_": [[roles.SNV, roles.Detrend]]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -455,8 +453,8 @@ def _factory_cartesian_exclude() -> list[Any]:
     # removes the pipeline whose stages are exactly {SNV, Detrend} -> 3 variants.
     return [
         {
-            "_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}],
-            "_exclude_": [[SNV, roles.Detrend]],
+            "_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}],
+            "_exclude_": [[roles.SNV, roles.Detrend]],
         },
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -488,7 +486,7 @@ def _factory_or_single_variant() -> list[Any]:
     # generator that expands to one is byte-identical to the no-generator baseline
     # in scores, despite dag-ml emitting an empty config_name for it.
     return [
-        {"_or_": [SNV]},
+        {"_or_": [roles.SNV]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -514,9 +512,9 @@ def _factory_constraint_prunes_to_one() -> list[Any]:
     # {MSC, Detrend} — empty-after-constraint reduced to one variant.
     return [
         {
-            "_or_": [SNV, roles.MSC, roles.Detrend],
+            "_or_": [roles.SNV, roles.MSC, roles.Detrend],
             "pick": 2,
-            "_mutex_": [[SNV, roles.MSC], [SNV, roles.Detrend]],
+            "_mutex_": [[roles.SNV, roles.MSC], [roles.SNV, roles.Detrend]],
         },
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -542,7 +540,7 @@ def _factory_grid_twelve_variants() -> list[Any]:
     # Large grid: 4 n_components x 3 scale = 12 variants. Asserts num_predictions
     # scales with the variant count and the CV-best winner is selected.
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_grid_": {"n_components": [5, 8, 11, 14], "scale": [True, False, True]},
@@ -583,7 +581,7 @@ register(
 
 def _factory_or_models_pls_ridge() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": {"_or_": [PLSRegression(n_components=10), Ridge(alpha=1.0)]}},
     ]
@@ -616,7 +614,7 @@ register(
 
 def _factory_then_pick() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -639,7 +637,7 @@ register(
 
 def _factory_then_arrange() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -672,7 +670,7 @@ register(
 
 def _factory_sample_uniform_alpha() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_sample_": {"distribution": "uniform", "from": 0.1, "to": 5.0, "num": 5}, "_seed_": 42, "param": "alpha", "model": Ridge},
     ]
@@ -695,7 +693,7 @@ register(
 
 def _factory_sample_normal_alpha() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_sample_": {"distribution": "normal", "mean": 1.0, "std": 0.3, "num": 5}, "_seed_": 42, "param": "alpha", "model": Ridge},
     ]
@@ -718,7 +716,7 @@ register(
 
 def _factory_sample_choice_ncomp() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_sample_": {"distribution": "choice", "values": [5, 10, 15, 20], "num": 5}, "_seed_": 42, "param": "n_components", "model": PLSRegression},
     ]
@@ -748,7 +746,7 @@ register(
 
 def _factory_range_dict() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_range_": {"from": 5, "to": 25, "step": 5}, "param": "n_components", "model": PLSRegression},
     ]
@@ -771,7 +769,7 @@ register(
 
 def _factory_log_range_dict() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_log_range_": {"from": 1e-4, "to": 1e0, "num": 5}, "param": "alpha", "model": Ridge},
     ]
@@ -802,7 +800,7 @@ register(
 
 def _factory_grid_nested() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_grid_": {"n_components": {"_range_": [5, 15, 5]}, "scale": [True, False]}, "model": PLSRegression},
     ]
@@ -825,7 +823,7 @@ register(
 
 def _factory_zip_nested() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_zip_": {"n_components": {"_range_": [5, 15, 5]}, "scale": [True, False, True]}, "model": PLSRegression},
     ]
@@ -849,7 +847,7 @@ register(
 def _factory_zip_unequal() -> list[Any]:
     # Unequal lengths: n_components has 3, scale has 2 -> zip truncates to 2.
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_zip_": {"n_components": [5, 10, 15], "scale": [True, False]}, "model": PLSRegression},
     ]
@@ -879,7 +877,7 @@ def _factory_cartesian_pick() -> list[Any]:
     # 2x2 cartesian (4 pipelines), then pick 2 of the complete pipelines -> C(4,2)=6.
     # Each variant is a PAIR of preprocessing pipelines (a multi-branch step).
     return [
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2},
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -905,9 +903,9 @@ def _factory_combined_constraints() -> list[Any]:
     # -> C(4,2)=6 minus {SNV,MSC} minus {Detrend,1stDer} = 4 survivors.
     return [
         {
-            "_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative],
+            "_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative],
             "pick": 2,
-            "_mutex_": [[SNV, roles.MSC]],
+            "_mutex_": [[roles.SNV, roles.MSC]],
             "_exclude_": [[roles.Detrend, FirstDerivative]],
         },
         ShuffleSplit(n_splits=3, random_state=42),
@@ -941,7 +939,7 @@ register(
 
 def _factory_tags_noop() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "_tags_": ["baseline"]},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "_tags_": ["baseline"]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -964,7 +962,7 @@ register(
 
 def _factory_metadata_noop() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "_metadata_": {"author": "conformance"}},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "_metadata_": {"author": "conformance"}},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -997,7 +995,7 @@ register(
 def _factory_cartesian_count_seed() -> list[Any]:
     # 2x2 cartesian (4 pipelines), capped to 2 with seed 7 -> deterministic subset.
     return [
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "count": 2, "_seed_": 7},
+        {"_cartesian_": [{"_or_": [roles.SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "count": 2, "_seed_": 7},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -1028,7 +1026,7 @@ register(
 
 def _factory_or_count_seed() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "count": 3, "_seed_": 7},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "count": 3, "_seed_": 7},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -1051,7 +1049,7 @@ register(
 
 def _factory_weights_count_seed() -> list[Any]:
     return [
-        {"_or_": [SNV, roles.MSC, roles.Detrend], "_weights_": [0.7, 0.2, 0.1], "count": 2, "_seed_": 7},
+        {"_or_": [roles.SNV, roles.MSC, roles.Detrend], "_weights_": [0.7, 0.2, 0.1], "count": 2, "_seed_": 7},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -1101,7 +1099,7 @@ def _factory_or_multistep_choices() -> list[Any]:
     # Each choice is a multi-step sub-pipeline OR a single op; NO selector → each survivor is exactly
     # one choice's flat operator list. 4 survivors x 3 folds; NATIVE operator-SELECT at full parity.
     return [
-        {"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend], SNV, roles.MSC]},
+        {"_or_": [[roles.SNV, FirstDerivative], [roles.MSC, roles.Detrend], roles.SNV, roles.MSC]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -1126,7 +1124,7 @@ def _factory_or_multistep_pick() -> list[Any]:
     # MULTI-STEP choices + pick=2 → NESTED-list survivors (`[[SNV,1stDer], MSC]`) the single-op-per-branch
     # native fingerprint cannot key; DEMOTES to the proven Python-expand (still dag-ml engine).
     return [
-        {"_or_": [[SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2},
+        {"_or_": [[roles.SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -1151,7 +1149,7 @@ def _factory_or_nested() -> list[Any]:
     # A NESTED operator-generator choice. dag-ml rejects nested generators (large engine change), so this
     # DEMOTES fail-closed; legacy FLATTENS `{_or_: [SNV,MSC]}` into the parent → survivors SNV, MSC, Detrend.
     return [
-        {"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend]},
+        {"_or_": [{"_or_": [roles.SNV, roles.MSC]}, roles.Detrend]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -1209,7 +1207,7 @@ def _factory_zip_single_param() -> list[Any]:
     # param-level `_zip_` over ONE model param (n_components paired across 3 values),
     # with-model — the minimal paired-iteration form. 3 variants x 3 folds, FULL parity.
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"_zip_": {"n_components": [3, 7, 11]}, "model": PLSRegression},
     ]
@@ -1235,7 +1233,7 @@ def _factory_chain_multistep_configs() -> list[Any]:
     # list-of-step-lists form) — sequential ordered, each survivor a 2-op sub-pipeline.
     # 2 variants x 3 folds, FULL parity (single concrete downstream model).
     return [
-        {"_chain_": [[SNV(), FirstDerivative()], [roles.MSC(), roles.Detrend()]]},
+        {"_chain_": [[roles.SNV(), FirstDerivative()], [roles.MSC(), roles.Detrend()]]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -1265,7 +1263,7 @@ def _factory_chain_model_configs() -> list[Any]:
     # (47) — winner/best_rmse/winner-y_pred all match (config_53e81da4_refit, the PLS
     # winner). An INTENTIONAL native-vs-legacy divergence (ADR-17 1c), a PASSING parity-note.
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "_chain_": [

@@ -258,7 +258,7 @@ For per-source preprocessing (covered in Developer examples):
 ```python
 # Different preprocessing per source, named in the order of the files
 {"branch": {"by_source": True, "steps": {
-    "source_0": [SNV(), FirstDerivative()],
+    "source_0": [roles.SNV(), FirstDerivative()],
     "source_1": [VarianceThreshold()],
 }}}
 

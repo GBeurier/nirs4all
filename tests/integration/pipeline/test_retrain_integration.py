@@ -12,13 +12,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from tests._legacy_retrainer import StepMode
 from tests._legacy_runner import PipelineRunner
@@ -45,7 +45,7 @@ class TestRetrainIntegration:
         pipeline = [
             MinMaxScaler(),
             {"y_processing": MinMaxScaler()},
-            StandardNormalVariate(),
+            roles.SNV(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5), "name": "PLS_5"},
         ]
@@ -251,7 +251,7 @@ class TestExportBundleIntegration:
 
         pipeline = [
             MinMaxScaler(),
-            StandardNormalVariate(),
+            roles.SNV(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5), "name": "PLS_export"},
         ]
@@ -369,7 +369,7 @@ class TestMultiplePreprocessingRetrain:
         # Train with feature augmentation
         pipeline = [
             MinMaxScaler(),
-            {"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay()]},
+            {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -424,7 +424,7 @@ class TestBundleWithSpecialOperators:
         pipeline = [
             MinMaxScaler(),
             {"y_processing": MinMaxScaler()},  # Critical: y_processing
-            SavitzkyGolay(),
+            roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -465,7 +465,7 @@ class TestBundleWithSpecialOperators:
         # Train pipeline WITH feature_augmentation
         pipeline = [
             MinMaxScaler(),
-            {"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay()]},
+            {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -507,7 +507,7 @@ class TestBundleWithSpecialOperators:
         pipeline = [
             MinMaxScaler(),
             {"y_processing": MinMaxScaler()},
-            {"feature_augmentation": [StandardNormalVariate(), SavitzkyGolay()]},
+            {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]

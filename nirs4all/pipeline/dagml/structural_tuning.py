@@ -11,14 +11,13 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.bands import dataset_bands
-from nirs4all.operators.transforms.nirs import SavitzkyGolay
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml_bridge import controller_manifests, lower_structural_hpo_pipeline
 
 from . import tuning_adapters
@@ -63,7 +62,7 @@ def _validate_preprocessing_alternatives(alternatives: Any, *, n_features: int |
             if type(operator) is StandardScaler:
                 if any(type(operator.get_params()[key]) is not bool for key in ("copy", "with_mean", "with_std")):
                     raise ValueError("StandardScaler constructor controls must be booleans")
-            elif type(operator) is StandardNormalVariate:
+            elif type(operator) is roles.SNV:
                 if (type(operator.axis) is not int or operator.axis != 1
                         or type(operator.ddof) is not int or operator.ddof < 0
                         or any(type(operator.get_params()[key]) is not bool for key in ("copy", "with_mean", "with_std"))
@@ -71,7 +70,7 @@ def _validate_preprocessing_alternatives(alternatives: Any, *, n_features: int |
                     raise ValueError("structural StandardNormalVariate requires axis=1, nonnegative integer ddof, boolean controls and copy=True")
                 if n_features is not None and operator.with_std and operator.ddof >= n_features:
                     raise ValueError("structural StandardNormalVariate ddof must be smaller than the feature width when with_std=True")
-            elif type(operator) is SavitzkyGolay:
+            elif type(operator) is roles.SavitzkyGolay:
                 if (type(operator.window_length) is not int or operator.window_length < 1
                         or type(operator.polyorder) is not int or not 0 <= operator.polyorder < operator.window_length
                         or type(operator.deriv) is not int or operator.deriv < 0

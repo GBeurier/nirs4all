@@ -21,7 +21,6 @@ from sklearn.svm import SVR
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from nirs4all.workspace.store import WorkspaceStore
@@ -49,7 +48,7 @@ class TestNirs4allIntegration:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         # Q1-style pipeline with preprocessing and multiple models
-        list_of_preprocessors = [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate]
+        list_of_preprocessors = [roles.Detrend, FirstDerivative, Gaussian, roles.SNV]
 
         pipeline = [
             MinMaxScaler(),
@@ -128,8 +127,8 @@ class TestNirs4allIntegration:
             roles.Detrend(),
             FirstDerivative(),
             Gaussian(),
-            StandardNormalVariate(),
-            SavitzkyGolay(),
+            roles.SNV(),
+            roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         ]
 
         for transform in transformations:
@@ -158,7 +157,7 @@ class TestNirs4allIntegration:
         # Convert regression to classification using RangeDiscretizer
         pipeline = [
             StandardScaler(),
-            {"feature_augmentation": [Gaussian, StandardNormalVariate]},
+            {"feature_augmentation": [Gaussian, roles.SNV]},
             ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
             {"y_processing": roles.RangeDiscretizer(edges=[15, 25, 35, 45])},  # Convert continuous to categories
             {"model": RandomForestClassifier(max_depth=5, random_state=42)},
@@ -375,7 +374,7 @@ class TestNirs4allIntegration:
         pipeline = [
             MinMaxScaler(),
             {"feature_augmentation": {
-                "_or_": [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
+                "_or_": [roles.Detrend, FirstDerivative, Gaussian, roles.SNV],
                 "pick": (1, 2),
                 "count": 2
             }},
@@ -403,7 +402,7 @@ class TestNirs4allIntegration:
 
         pipeline = [
             MinMaxScaler(),
-            {"feature_augmentation": {"_or_": [Gaussian, StandardNormalVariate], "pick": 1, "count": 2}},
+            {"feature_augmentation": {"_or_": [Gaussian, roles.SNV], "pick": 1, "count": 2}},
             ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
             {"model": {"_or_": [PLSRegression(n_components=5), RandomForestRegressor(n_estimators=3, random_state=42)]}},
         ]

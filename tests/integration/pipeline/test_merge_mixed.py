@@ -24,7 +24,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
 
@@ -71,7 +70,7 @@ class TestMixedFeaturesPredictions:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
                 [roles.MSC(), StandardScaler()],                  # Branch 1: features only
             ]},
             {"merge": {
@@ -97,7 +96,7 @@ class TestMixedFeaturesPredictions:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), PCA(n_components=10)],                        # Branch 0: features only
+                [roles.SNV(), PCA(n_components=10)],                        # Branch 0: features only
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],  # Branch 1: has model
             ]},
             {"merge": {
@@ -123,9 +122,9 @@ class TestMixedFeaturesPredictions:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],   # Branch 0: model
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],   # Branch 0: model
                 [roles.MSC(), PCA(n_components=10)],             # Branch 1: features
-                [SavitzkyGolay(), StandardScaler()],                                    # Branch 2: features
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), StandardScaler()],                                    # Branch 2: features
             ]},
             {"merge": {
                 "predictions": [0],
@@ -150,9 +149,9 @@ class TestMixedFeaturesPredictions:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],   # Branch 0: model
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],   # Branch 0: model
                 [roles.MSC(), {"model": Ridge(alpha=0.5)}],       # Branch 1: model
-                [SavitzkyGolay(), PCA(n_components=20)],                               # Branch 2: features
+                [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PCA(n_components=20)],                               # Branch 2: features
             ]},
             {"merge": {
                 "predictions": [0, 1],  # Predictions from branches 0 and 1
@@ -181,7 +180,7 @@ class TestMixedWithPerBranchConfig:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
@@ -212,7 +211,7 @@ class TestMixedWithPerBranchConfig:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                 ],  # Branch 0: 2 models
@@ -244,7 +243,7 @@ class TestAsymmetricBranches:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
                 [roles.MSC(), StandardScaler()],                  # Branch 1: NO model
             ]},
             {"merge": "predictions"},  # Will fail - branch 1 has no model
@@ -271,7 +270,7 @@ class TestAsymmetricBranches:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
                 [roles.MSC(), StandardScaler()],                  # Branch 1: NO model
             ]},
             {"merge": {
@@ -310,7 +309,7 @@ class TestDifferentFeatureDimensions:
         pipeline = [
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), PCA(n_components=10)],   # Branch 0: 10 features
+                [roles.SNV(), PCA(n_components=10)],   # Branch 0: 10 features
                 [roles.MSC(), PCA(n_components=30)],  # Branch 1: 30 features
             ]},
             {"merge": "features"},  # Total: 40 features
@@ -337,7 +336,7 @@ class TestDifferentFeatureDimensions:
         pipeline = [
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), PCA(n_components=5)],    # Branch 0: 5 features
+                [roles.SNV(), PCA(n_components=5)],    # Branch 0: 5 features
                 [roles.MSC(), PCA(n_components=25)],  # Branch 1: 25 features
             ]},
             {"merge": "features"},  # No on_shape_mismatch needed for 2D concat
@@ -364,7 +363,7 @@ class TestDifferentModelCounts:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
@@ -395,7 +394,7 @@ class TestDifferentModelCounts:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
@@ -433,7 +432,7 @@ class TestMixedWithIncludeOriginal:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), PCA(n_components=10)],
             ]},
             {"merge": {
@@ -470,7 +469,7 @@ class TestComplexAsymmetricScenarios:
             {"branch": [
                 # Spectral branch: preprocessing + models
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     FirstDerivative(delta=1.0, edge_order=2),
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=10)},
@@ -511,7 +510,7 @@ class TestComplexAsymmetricScenarios:
             {"branch": [
                 # Ensemble branch: multiple diverse models
                 [
-                    StandardNormalVariate(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=5)},
                     {"model": Ridge(alpha=0.1)},
                 ],
@@ -547,7 +546,7 @@ class TestMixedMergeOnMissing:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), StandardScaler()],
             ]},
             {"merge": {
@@ -574,7 +573,7 @@ class TestMixedMergeOnMissing:
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
-                [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), StandardScaler()],
             ]},
             {"merge": {

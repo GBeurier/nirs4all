@@ -15,28 +15,24 @@ class TestStandardNormalVariate:
     """Tests for StandardNormalVariate (SNV) transform."""
 
     def test_output_shape(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         Xt = snv.fit_transform(spectra)
         assert Xt.shape == spectra.shape
 
     def test_row_mean_is_zero(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         Xt = snv.fit_transform(spectra)
         row_means = np.mean(Xt, axis=1)
         np.testing.assert_allclose(row_means, 0.0, atol=1e-12)
 
     def test_row_std_is_one(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         Xt = snv.fit_transform(spectra)
         row_stds = np.std(Xt, axis=1)
         np.testing.assert_allclose(row_stds, 1.0, atol=1e-12)
 
     def test_without_centering(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
-        snv = StandardNormalVariate(with_mean=False)
+        snv = roles.SNV(with_mean=False)
         Xt = snv.fit_transform(spectra)
         assert Xt.shape == spectra.shape
         # Row means should NOT be zero
@@ -44,8 +40,7 @@ class TestStandardNormalVariate:
         assert not np.allclose(row_means, 0.0)
 
     def test_without_scaling(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
-        snv = StandardNormalVariate(with_std=False)
+        snv = roles.SNV(with_std=False)
         Xt = snv.fit_transform(spectra)
         assert Xt.shape == spectra.shape
         # Row stds should NOT be 1.0 in general
@@ -53,29 +48,25 @@ class TestStandardNormalVariate:
         assert not np.allclose(row_stds, 1.0)
 
     def test_does_not_mutate_input(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
         X_copy = spectra.copy()
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         snv.fit_transform(spectra)
         np.testing.assert_array_equal(spectra, X_copy)
 
     def test_output_is_finite(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         Xt = snv.fit_transform(spectra)
         assert np.all(np.isfinite(Xt))
 
     def test_single_sample(self):
-        from nirs4all.operators.transforms import StandardNormalVariate
         X = np.array([[1.0, 2.0, 3.0, 4.0, 5.0]])
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         Xt = snv.fit_transform(X)
         assert Xt.shape == X.shape
         np.testing.assert_allclose(np.mean(Xt, axis=1), 0.0, atol=1e-12)
         np.testing.assert_allclose(np.std(Xt, axis=1), 1.0, atol=1e-12)
 
     def test_column_wise_axis(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
         # axis=0 should center/scale column-wise
         snv = StandardNormalVariate(axis=0)
         Xt = snv.fit_transform(spectra)
@@ -84,10 +75,9 @@ class TestStandardNormalVariate:
         np.testing.assert_allclose(col_means, 0.0, atol=1e-12)
 
     def test_fit_then_transform_consistent(self, spectra):
-        from nirs4all.operators.transforms import StandardNormalVariate
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         Xt1 = snv.fit_transform(spectra)
-        snv2 = StandardNormalVariate()
+        snv2 = roles.SNV()
         snv2.fit(spectra)
         Xt2 = snv2.transform(spectra)
         np.testing.assert_array_equal(Xt1, Xt2)

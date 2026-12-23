@@ -939,8 +939,8 @@ class TestBundlePredictWithSpecialOperators:
                 step_idx += 1
                 pipeline_steps.append({"feature_augmentation": ["SNV"]})
                 # Feature augmentation artifact (SNV is stateless, but we still serialize)
-                from nirs4all.operators.transforms import StandardNormalVariate
-                snv = StandardNormalVariate()
+                from n4m import roles
+                snv = roles.SNV()
                 snv.fit(X_fit)
                 artifacts_to_write.append((f"step_{step_idx}_StandardNormalVariate.joblib", snv))
 
@@ -1347,9 +1347,8 @@ class TestBundleEdgeCases:
 
     def test_all_special_operators_interleaved(self, create_edge_case_bundle):
         """Test complex pipeline with all special operators interleaved."""
+        from n4m import roles
         from sklearn.preprocessing import MinMaxScaler, StandardScaler
-
-        from nirs4all.operators.transforms import StandardNormalVariate
 
         n_features = 100
         X_fit = np.random.randn(50, n_features)
@@ -1361,7 +1360,7 @@ class TestBundleEdgeCases:
         y_scaler = StandardScaler()
         y_scaler.fit(y_fit)
 
-        snv = StandardNormalVariate()
+        snv = roles.SNV()
         snv.fit(X_fit)
 
         # After feature_augmentation, features are [original, SNV(original)] = 2*n_features

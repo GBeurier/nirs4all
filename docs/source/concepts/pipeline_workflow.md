@@ -66,7 +66,7 @@ Each expanded variant receives a generated identity.
 ```python
 from n4m import roles
 pipeline = [
-    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},
+    {"_or_": [roles.SNV(), roles.MSC(), roles.Detrend()]},
     {"model": PLSRegression, "n_components": {"_range_": [5, 15, 5]}},
 ]
 
@@ -316,7 +316,7 @@ All samples go to each branch (parallel preprocessing/modeling):
 ```python
 from n4m import roles
 {"branch": [
-    [SNV(), PLSRegression(10)],
+    [roles.SNV(), PLSRegression(10)],
     [roles.MSC(), RandomForestRegressor()],
 ]}
 ```
@@ -328,7 +328,7 @@ from n4m import roles
 Samples are partitioned across branches (by metadata):
 
 ```python
-{"branch": {"by_metadata": "site", "steps": [SNV(), PLSRegression(10)]}},
+{"branch": {"by_metadata": "site", "steps": [roles.SNV(), PLSRegression(10)]}},
 {"merge": "concat"},
 ```
 

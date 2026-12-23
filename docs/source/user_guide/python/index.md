@@ -23,12 +23,12 @@ import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 
 pipeline = [
     MinMaxScaler(),
-    SNV(),
-    SavitzkyGolay(window_length=15, polyorder=2, deriv=1),
+    roles.SNV(),
+    roles.SavitzkyGolay(window_length=15, polyorder=2, deriv=1, mode="interp"),
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ]
@@ -44,11 +44,11 @@ result = nirs4all.run(
 
 ```python
 from n4m.roles import FirstDerivative, SecondDerivative, NorrisWilliams
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 from n4m import roles
 from nirs4all.operators.filters import MetadataFilter
-from nirs4all.operators.models import AOMPLSRegressor, POPPLSRegressor, TabPFNNIRSRegressor
+from n4m.model_selection.aom_search import AOMPLSRegressor, POPPLSRegressor
+from nirs4all.operators.models import TabPFNNIRSRegressor
 
 noise = roles.GaussianNoise(sigma=0.01, seed=5)
 holdout = roles.SPXY(test_size=0.2)
@@ -91,14 +91,13 @@ ignores feature values, so moving it across the scaler keeps its row IDs.
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import SNV
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "NIR": [SNV()],
+            "NIR": [roles.SNV()],
             "MIR": [roles.MSC()],
         },
     }},
@@ -117,15 +116,15 @@ Portable YAML equivalent: {doc}`/reference/nodes/merge`.
 pipeline = [
     {"_cartesian_": {
         "scatter": {"_or_": [
-            {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
+            {"class": "n4m:preprocessing.scatter.snv"},
             {"class": "n4m:preprocessing.scatter.msc"},
             None,
         ]},
         "derivative": {"_or_": [
             None,
             {
-                "class": "nirs4all.operators.transforms.SavitzkyGolay",
-                "params": {"window_length": 15, "polyorder": 2, "deriv": 1},
+                "class": "n4m:preprocessing.derivatives.savitzky_golay",
+                "params": {"window_length": 15, "polyorder": 2, "deriv": 1, "mode": "interp"},
             },
         ]},
     }},

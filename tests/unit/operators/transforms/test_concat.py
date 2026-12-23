@@ -81,8 +81,8 @@ def test_all_stateless_chain_does_not_raise_not_fitted(X):
     """
     fc = FeatureConcat(operations=[
         [
-            _spec("nirs4all.operators.transforms.scalers.StandardNormalVariate"),
-            _spec("nirs4all.operators.transforms.scalers.StandardNormalVariate"),
+            _spec("n4m:preprocessing.scatter.snv"),
+            _spec("n4m:preprocessing.scatter.snv"),
         ],
     ]).fit(X)
     assert fc.transform(X).shape == (20, 8)

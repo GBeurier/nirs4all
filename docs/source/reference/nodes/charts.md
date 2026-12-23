@@ -30,7 +30,7 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
       }
     },
     {
-      "class": "nirs4all.operators.transforms.StandardNormalVariate"
+      "class": "n4m:preprocessing.scatter.snv"
     },
     {
       "chart_2d": {
@@ -72,7 +72,7 @@ pipeline:
 - chart_2d:
     method: pca
     color_by: y
-- class: nirs4all.operators.transforms.StandardNormalVariate
+- class: n4m:preprocessing.scatter.snv
 - chart_2d:
     method: pca
     color_by: y
@@ -93,13 +93,13 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
     {"chart_2d": {"method": "pca", "color_by": "y"}},
-    SNV(),
+    roles.SNV(),
     {"chart_2d": {"method": "pca", "color_by": "y"}},
     KFold(n_splits=3),
     {"fold_chart": {"color_by": "y"}},

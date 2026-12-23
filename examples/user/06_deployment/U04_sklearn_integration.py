@@ -29,6 +29,7 @@ from pathlib import Path
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import ShuffleSplit
@@ -37,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.sklearn import NIRSPipeline
 
 # Parse command-line arguments
@@ -90,7 +90,7 @@ result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, test_size=0.25),
         {"model": PLSRegression(n_components=10)}
     ],

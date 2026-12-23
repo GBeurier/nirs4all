@@ -4,10 +4,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-
-from nirs4all.operators.transforms import StandardNormalVariate
 
 from ._datasets import dataset_path
 
@@ -54,7 +53,7 @@ def assert_repetition_measurement(
         features, inputs = x[train], query
         if profile != "historical_raw":
             width = x.shape[1] // 3 if profile == "historical_first_scan" else x.shape[1]
-            transform = StandardNormalVariate().fit(features[:, :width])
+            transform = roles.SNV().fit(features[:, :width])
             features = np.hstack((transform.transform(features[:, :width]), features[:, width:]))
             inputs = np.hstack((transform.transform(inputs[:, :width]), inputs[:, width:]))
         return PLSRegression(n_components=10).fit(features, y[train]).predict(inputs).ravel()

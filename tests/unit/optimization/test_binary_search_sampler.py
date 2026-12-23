@@ -5,11 +5,11 @@ Tests for BinarySearchSampler integration with OptunaManager.
 from pathlib import Path
 
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
-from nirs4all.operators.transforms import StandardNormalVariate
 from tests import _legacy_oracle
 
 # Get path to sample data relative to project root
@@ -18,7 +18,7 @@ SAMPLE_DATA_PATH = Path(__file__).parent.parent.parent.parent / "examples" / "sa
 def test_binary_sampler_basic():
     """Test basic binary search sampler functionality."""
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.3, random_state=42),
         {
@@ -51,7 +51,7 @@ def test_binary_sampler_basic():
 def test_binary_sampler_with_seed():
     """Test that binary sampler produces reproducible results with seed."""
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=2, random_state=42),
         {
             "model": PLSRegression(),
@@ -77,7 +77,7 @@ def test_binary_sampler_with_seed():
 def test_binary_sampler_multiphase():
     """Test binary sampler in multi-phase configuration."""
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=2, random_state=42),
         {
             "model": PLSRegression(),
@@ -110,7 +110,7 @@ def test_binary_sampler_multiphase():
 def test_binary_sampler_grouped_approach():
     """Test binary sampler with grouped approach (preprocessing variants)."""
     pipeline = [
-        {"feature_augmentation": [StandardNormalVariate, MinMaxScaler], "action": "extend"},
+        {"feature_augmentation": [roles.SNV, MinMaxScaler], "action": "extend"},
         ShuffleSplit(n_splits=2, random_state=42),
         {
             "model": PLSRegression(),
@@ -141,7 +141,7 @@ def test_binary_sampler_grouped_approach():
 def test_binary_sampler_with_categorical():
     """Test binary sampler with mixed parameter types."""
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         ShuffleSplit(n_splits=2, random_state=42),
         {
             "model": PLSRegression(),

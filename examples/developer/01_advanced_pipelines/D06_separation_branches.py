@@ -45,7 +45,6 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D06 Separation Branches Example')
@@ -99,7 +98,7 @@ pipeline_by_tag = [
     # Group by the training tag and keep the inference path shared.
     {"branch": {
         "by_tag": "YOutlierFilter",
-        "steps": [SNV()],
+        "steps": [roles.SNV()],
     }},
     {"merge": "concat"},  # Reassemble in original order
 
@@ -142,7 +141,7 @@ pipeline_by_metadata = [
     # Branch by metadata column
     {"branch": {
         "by_metadata": "farm",  # Assuming dataset has 'farm' column
-        "steps": [SNV()],       # Same preprocessing for all farms
+        "steps": [roles.SNV()],       # Same preprocessing for all farms
     }},
     {"merge": "concat"},
 
@@ -184,8 +183,8 @@ pipeline_per_value = [
     {"branch": {
         "by_metadata": "instrument",
         "steps": {
-            "portable": [SNV(), FirstDerivative()],  # Portable: aggressive
-            "benchtop": [SNV()],                      # Benchtop: minimal
+            "portable": [roles.SNV(), FirstDerivative()],  # Portable: aggressive
+            "benchtop": [roles.SNV()],                      # Benchtop: minimal
         }
     }},
     {"merge": "concat"},
@@ -222,7 +221,7 @@ pipeline_by_filter = [
     # Branch by filter result
     {"branch": {
         "by_filter": roles.YOutlierFilter(method="iqr", threshold=1.5),
-        "steps": [SNV()],
+        "steps": [roles.SNV()],
     }},
     {"merge": "concat"},
 
@@ -263,7 +262,7 @@ pipeline_by_source = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "source_0": [MinMaxScaler(), SNV()],
+            "source_0": [MinMaxScaler(), roles.SNV()],
             "source_1": [MinMaxScaler(), roles.MSC()],
         }
     }},
@@ -304,7 +303,7 @@ pipeline_per_branch_model = [
     # Model inside branch = separate model per group
     {"branch": {
         "by_metadata": "farm",
-        "steps": [SNV(), {"model": PLSRegression(n_components=5)}],
+        "steps": [roles.SNV(), {"model": PLSRegression(n_components=5)}],
     }},
     {"merge": "concat"},  # Concatenate predictions
 ]
@@ -341,8 +340,8 @@ pipeline_combined = [
     {"branch": {
         "by_metadata": "instrument",
         "steps": {
-            "portable": [SNV(), FirstDerivative()],
-            "benchtop": [SNV()],
+            "portable": [roles.SNV(), FirstDerivative()],
+            "benchtop": [roles.SNV()],
         }
     }},
     {"merge": "concat"},

@@ -26,6 +26,8 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import (
@@ -39,7 +41,6 @@ from sklearn.model_selection import (
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Group Splitting Example')
@@ -272,7 +273,7 @@ Without group splitting: often overly optimistic!
 result_no_group = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),  # No group awareness
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
@@ -286,7 +287,7 @@ result_no_group = nirs4all.run(
 result_with_group = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],

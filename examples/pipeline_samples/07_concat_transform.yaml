@@ -33,7 +33,7 @@ pipeline:
 
       # Branch 3: Chained preprocessing + PCA
       # (represented as a list = sequential execution)
-      - - class: nirs4all.operators.transforms.StandardNormalVariate
+      - - class: n4m:preprocessing.scatter.snv
         - class: sklearn.decomposition.PCA
           params:
             n_components: 15

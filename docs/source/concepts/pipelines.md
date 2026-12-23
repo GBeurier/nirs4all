@@ -45,9 +45,9 @@ Any object that follows the sklearn `TransformerMixin` interface
 
 ```python
 from sklearn.preprocessing import MinMaxScaler
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
-pipeline = [MinMaxScaler(), SNV()]
+pipeline = [MinMaxScaler(), roles.SNV()]
 ```
 
 During training, the transformer is fitted on the training partition and then
@@ -138,15 +138,14 @@ splitter define the coordinates used to choose the validation samples.
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import StandardNormalVariate
 from sklearn.cross_decomposition import PLSRegression
 
 # Select by distance between raw spectra.
-raw = [roles.KennardStone(test_size=0.3), StandardNormalVariate(),
+raw = [roles.KennardStone(test_size=0.3), roles.SNV(),
        {"model": PLSRegression(n_components=10)}]
 
 # Select by distance between normalized spectra.
-normalized = [StandardNormalVariate(), roles.KennardStone(test_size=0.3),
+normalized = [roles.SNV(), roles.KennardStone(test_size=0.3),
               {"model": PLSRegression(n_components=10)}]
 ```
 
@@ -206,10 +205,10 @@ Here is a realistic pipeline that uses all four step types:
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.model_selection import ShuffleSplit
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 pipeline = [
-    SNV(),                                   # transformer
+    roles.SNV(),                                   # transformer
     {"y_processing": MinMaxScaler()},        # y-processing
     ShuffleSplit(n_splits=5, test_size=0.2), # splitter
     {"model": PLSRegression(n_components=10)}, # model

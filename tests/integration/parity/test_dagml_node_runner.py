@@ -364,13 +364,13 @@ def test_jsonl_loop_handshake_and_task(slice_fixture) -> None:
 
 def test_fit_cv_applies_upstream_snv_chain(slice_fixture) -> None:
     """A model node with an upstream SNV transform fits the real Pipeline(SNV, PLS) on fold-train (A3)."""
+    from n4m import roles
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import build_dagml_plan
 
     f = slice_fixture
-    plan = build_dagml_plan([StandardNormalVariate(), {"model": PLSRegression(n_components=5)}], plan_id="p", dsl_id="snv_pls").to_dict()
+    plan = build_dagml_plan([roles.SNV(), {"model": PLSRegression(n_components=5)}], plan_id="p", dsl_id="snv_pls").to_dict()
     graph = plan["graph_plan"]["graph"]
     nodes = {node["id"]: node for node in graph["nodes"]}
     model_id = next(node_id for node_id, node in nodes.items() if node["kind"] == "model")
@@ -389,7 +389,7 @@ def test_fit_cv_applies_upstream_snv_chain(slice_fixture) -> None:
     # Compare on the dataset's NATIVE storage dtype (float32): the resolver/node_runner preserve it
     # (no .tolist()/float64 widening), so the oracle fits/predicts X at float32 too — matching dtype
     # AND fold order makes this an exact (FP-level) parity check, not a float32-vs-float64 comparison.
-    expected_pipe = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    expected_pipe = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     expected_pipe.fit(np.asarray(ds.x({"sample": train}, layout="2d")), np.asarray(ds.y({"sample": train}), dtype=float))
     x_val = np.stack([np.asarray(ds.x({"sample": [i]}, layout="2d"))[0] for i in val])
     expected = np.asarray(expected_pipe.predict(x_val), dtype=float).reshape(len(val), -1)
@@ -402,9 +402,9 @@ def test_fit_cv_applies_upstream_snv_chain(slice_fixture) -> None:
 
 def test_retired_switch_does_not_change_python_snv(slice_fixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """Ambient configuration cannot replace a declared Python transformer."""
+    from n4m import roles
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml import node_runner as node_runner_module
     from nirs4all.pipeline.dagml.operator_routing import route_graph_node as real_route_graph_node
     from nirs4all.pipeline.dagml_bridge import build_dagml_plan
@@ -421,7 +421,7 @@ def test_retired_switch_does_not_change_python_snv(slice_fixture, monkeypatch: p
     monkeypatch.setattr(node_runner_module, "route_graph_node", recording_route_graph_node)
 
     f = slice_fixture
-    plan = build_dagml_plan([StandardNormalVariate(), {"model": PLSRegression(n_components=5)}], plan_id="p", dsl_id="methods_snv_pls").to_dict()
+    plan = build_dagml_plan([roles.SNV(), {"model": PLSRegression(n_components=5)}], plan_id="p", dsl_id="methods_snv_pls").to_dict()
     graph = plan["graph_plan"]["graph"]
     nodes = {node["id"]: node for node in graph["nodes"]}
     model_id = next(node_id for node_id, node in nodes.items() if node["kind"] == "model")
@@ -439,11 +439,11 @@ def test_retired_switch_does_not_change_python_snv(slice_fixture, monkeypatch: p
     block = result["predictions"][0]
     assert block["partition"] == "validation"
     assert block["sample_ids"] == [to_wire(i) for i in val]
-    assert routed_transforms == [f"{StandardNormalVariate.__module__}.{StandardNormalVariate.__name__}"]
+    assert routed_transforms == [f"{roles.SNV.__module__}.{roles.SNV.__name__}"]
     got = np.asarray(block["values"], dtype=float)
 
     ds = f["dataset"]
-    expected_pipe = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    expected_pipe = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     x_train = np.asarray(ds.x({"sample": train}, layout="2d"), dtype=np.float64)
     expected_pipe.fit(x_train, np.asarray(ds.y({"sample": train}), dtype=float))
     x_val = np.stack([np.asarray(ds.x({"sample": [i]}, layout="2d"), dtype=np.float64)[0] for i in val])
@@ -458,14 +458,14 @@ def test_fit_cv_applies_snv_and_y_processing_chain(slice_fixture) -> None:
     scalers (MinMaxScaler/StandardScaler) are mathematically no-ops for a linear model's
     inverse-transformed predictions (a useful parity fact, covered by the e2e test).
     """
+    from n4m import roles
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import PowerTransformer
 
-    from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml_bridge import build_dagml_plan
 
     f = slice_fixture
-    pipeline = [StandardNormalVariate(), {"y_processing": PowerTransformer()}, {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), {"y_processing": PowerTransformer()}, {"model": PLSRegression(n_components=5)}]
     plan = build_dagml_plan(pipeline, plan_id="p", dsl_id="vslice").to_dict()
     graph = plan["graph_plan"]["graph"]
     nodes = {node["id"]: node for node in graph["nodes"]}
@@ -486,7 +486,7 @@ def test_fit_cv_applies_snv_and_y_processing_chain(slice_fixture) -> None:
     ds = f["dataset"]
     y_train = np.asarray(ds.y({"sample": train}), dtype=float).reshape(-1, 1)
     ytf = PowerTransformer().fit(y_train)
-    pipe = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    pipe = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
     # X on the dataset's NATIVE storage dtype (float32) — the engine no longer widens to float64, so the
     # oracle must match it for an exact parity check (y stays float64, as the engine feeds y).
     pipe.fit(np.asarray(ds.x({"sample": train}, layout="2d")), ytf.transform(y_train).ravel())

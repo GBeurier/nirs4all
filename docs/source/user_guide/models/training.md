@@ -530,12 +530,11 @@ inputs.
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import StandardNormalVariate
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import MinMaxScaler
 
 pipeline = [
-    StandardNormalVariate(),
+    roles.SNV(),
     roles.KennardStone(test_size=0.25),
     MinMaxScaler(),
     {"model": PLSRegression(n_components=10)},
@@ -558,13 +557,13 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.model_selection import ShuffleSplit
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 
 # Define pipeline
 pipeline = [
     # Preprocessing
     MinMaxScaler(),
-    StandardNormalVariate(),
+    roles.SNV(),
     FirstDerivative(),
 
     # Target scaling

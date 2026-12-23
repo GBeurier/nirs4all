@@ -18,13 +18,13 @@ from typing import Any
 import dag_ml
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.compose import ColumnTransformer
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 from nirs4all.pipeline.dagml import node_runner
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
@@ -260,7 +260,7 @@ def test_every_source_recipe_has_native_identity_and_train_only_ordered_projecti
 def test_selected_source_order_precedes_the_whole_nirs_preprocessing_chain(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     dataset = example.make_dataset()
     pipeline = example.make_pipeline()
-    pipeline[1]["_or_"] = [None, [StandardScaler(with_mean=False), SNV(ddof=1), SavitzkyGolay(window_length=5, polyorder=2)]]
+    pipeline[1]["_or_"] = [None, [StandardScaler(with_mean=False), roles.SNV(ddof=1), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")]]
     tuning = {**example.make_tuning(tmp_path / "study"), "n_trials": 2}
     catalogue = _native_catalogue(pipeline, dataset, tuning)
     selected = [entry for entry in catalogue["entries"] if _selection(entry)[1]["source_indices"] == [2, 0] and len(chains._transforms(entry)) == 4]
@@ -493,7 +493,7 @@ def test_fresh_installed_source_chain_archive_replays_without_fit_or_hpo(monkeyp
         pytest.skip("fresh installed Python is supplied by the qualification gate")
     dataset = example.make_dataset()
     pipeline = example.make_pipeline()
-    pipeline[1]["_or_"] = [None, [SNV(), SavitzkyGolay(window_length=5, polyorder=2)]]
+    pipeline[1]["_or_"] = [None, [roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")]]
     tuning = {**example.make_tuning(tmp_path / "study"), "n_trials": 1}
     catalogue = _native_catalogue(pipeline, dataset, tuning)
     chosen = next(entry for entry in catalogue["entries"] if _selection(entry)[1]["source_indices"] == [2, 0]

@@ -8,11 +8,11 @@ import weakref
 import joblib
 import numpy as np
 import pytest
+from n4m import roles
 from scipy import sparse
 from sklearn.base import clone
 from sklearn.pipeline import Pipeline
 
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.operators.transforms.nirs import savgol
 
 # First two rows copied unchanged from Methods' independent NumPy reference
@@ -90,7 +90,7 @@ def test_snv_unused_denominator_remains_admitted(axis):
 @pytest.mark.parametrize("with_std", [False, True])
 def test_snv_constants_use_mathematical_expectation(with_mean, with_std):
     source = np.full((2, 7), 0.1)
-    actual = StandardNormalVariate(with_mean=with_mean, with_std=with_std, ddof=1).transform(source)
+    actual = roles.SNV(with_mean=with_mean, with_std=with_std, ddof=1).fit_transform(source)
     np.testing.assert_array_equal(actual, np.zeros_like(source) if with_mean else source)
 
 
@@ -147,8 +147,8 @@ def test_savgol_forwards_last_axis_and_fixed_interp(monkeypatch):
 
 
 @pytest.mark.parametrize("cls,params,public_module,owner_name", [
-    (StandardNormalVariate, {"ddof": 1}, "scatter", "SNV"),
-    (SavitzkyGolay, {"window_length": 10, "polyorder": 3, "deriv": 1, "delta": 0.25}, "smoothing", "SavitzkyGolay"),
+    (roles.SNV, {"ddof": 1}, "scatter", "SNV"),
+    (roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), {"window_length": 10, "polyorder": 3, "deriv": 1, "delta": 0.25}, "smoothing", "SavitzkyGolay"),
 ])
 def test_clone_set_params_pickle_joblib_and_owner_lifetime(cls, params, public_module, owner_name, monkeypatch, tmp_path):
     from n4m.transform import scatter, smoothing
@@ -185,7 +185,7 @@ def test_clone_set_params_pickle_joblib_and_owner_lifetime(cls, params, public_m
     assert references and all(reference() is None for reference in references)
 
 
-@pytest.mark.parametrize("cls,module_name,owner_name", [(StandardNormalVariate, "scatter", "SNV"), (SavitzkyGolay, "smoothing", "SavitzkyGolay")])
+@pytest.mark.parametrize("cls,module_name,owner_name", [(roles.SNV, "scatter", "SNV"), (roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), "smoothing", "SavitzkyGolay")])
 def test_owner_error_releases_transient_object(cls, module_name, owner_name, monkeypatch):
     from n4m.transform import scatter, smoothing
 
@@ -205,7 +205,7 @@ def test_owner_error_releases_transient_object(cls, module_name, owner_name, mon
     assert all(reference() is None for reference in references)
 
 
-@pytest.mark.parametrize("cls,module", [(StandardNormalVariate, "n4m.transform.scatter"), (SavitzkyGolay, "n4m.transform.smoothing")])
+@pytest.mark.parametrize("cls,module", [(roles.SNV, "n4m.transform.scatter"), (roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), "n4m.transform.smoothing")])
 @pytest.mark.parametrize("error", [ImportError, OSError])
 def test_owner_unavailability_propagates(cls, module, error, monkeypatch):
     original_import = builtins.__import__
@@ -224,15 +224,15 @@ def test_existing_sparse_finite_axis_and_fit_contracts():
     matrix = sparse.csr_matrix(np.ones((2, 16)))
     for method in ("fit", "transform"):
         with pytest.raises(TypeError, match="sparse"):
-            getattr(StandardNormalVariate(), method)(matrix)
+            getattr(roles.SNV(), method)(matrix)
         with pytest.raises(ValueError, match="[Ss]parse"):
-            getattr(SavitzkyGolay(), method)(matrix)
+            getattr(roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), method)(matrix)
         with pytest.raises(ValueError):
-            getattr(StandardNormalVariate(), method)(np.full((2, 16), np.nan))
+            getattr(roles.SNV(), method)(np.full((2, 16), np.nan))
         with pytest.raises(ValueError, match="axis"):
             getattr(StandardNormalVariate(axis=2), method)(np.ones((2, 16)))
     source = np.arange(32.).reshape(2, 16)
-    pipeline = Pipeline([("snv", StandardNormalVariate()), ("sg", SavitzkyGolay())])
+    pipeline = Pipeline([("snv", roles.SNV()), ("sg", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"))])
     np.testing.assert_array_equal(pickle.loads(pickle.dumps(pipeline)).fit_transform(source), pipeline.fit_transform(source))
 
 

@@ -38,7 +38,6 @@ from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.pipeline_diagram import PipelineDiagram, capture_dag_trace
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
@@ -131,7 +130,7 @@ def generate_multiple_preprocessing_chart():
     dataset = DatasetConfigs(str(DATA_WITH_WAVELENGTHS)).get_dataset_at(0)
     train = dataset.x({"partition": "train"}, layout="2d")
     spectra = dataset.x({}, layout="2d")
-    for transform in (StandardNormalVariate(), FirstDerivative(), SavitzkyGolay()):
+    for transform in (roles.SNV(), FirstDerivative(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")):
         dataset.add_features(transform.fit(train).transform(spectra), [type(transform).__name__], source=0)
     result = run_pipeline(["chart_2d", DummyRegressor()], "MultiPreprocessing", "multi_preproc", dataset, save_charts=True)
     copy_charts(result, {0: "chart_2d_preprocessed"})
@@ -149,7 +148,7 @@ def generate_augmentation_charts():
 
     # Single augmentation with MORE VISIBLE transform (roles.RotateTranslate + higher noise)
     pipeline_single = [
-        StandardNormalVariate(),
+        roles.SNV(),
         {"sample_augmentation": {
             "transformers": [
                 roles.RotateTranslate(p_range=5, y_factor=8),  # More visible rotation/translation
@@ -164,7 +163,7 @@ def generate_augmentation_charts():
 
     # Multiple augmentations with VISIBLE differences
     pipeline_multi = [
-        StandardNormalVariate(),
+        roles.SNV(),
         {"sample_augmentation": {
             "transformers": [
                 roles.RotateTranslate(p_range=5, y_factor=8),       # Visible rotation + translation
@@ -224,11 +223,11 @@ def generate_pipeline_diagram():
 
     # Complex pipeline with branching
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"branch": [
             [FirstDerivative(), PLSRegression(n_components=10)],
-            [SavitzkyGolay(), PLSRegression(n_components=15)],
+            [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(n_components=15)],
         ]},
         {"merge": "predictions"},
         {"model": RandomForestRegressor(n_estimators=10, random_state=42)},
@@ -251,7 +250,7 @@ def generate_prediction_analyzer_charts():
 
     # Regression pipeline
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         FirstDerivative(),
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -275,7 +274,7 @@ def generate_classification_charts():
     print("=" * 60)
 
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         StratifiedKFold(n_splits=4, shuffle=True, random_state=42),
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ]
@@ -296,7 +295,7 @@ def generate_shap_charts():
 
     # Train a model for SHAP
     pipeline = [
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]

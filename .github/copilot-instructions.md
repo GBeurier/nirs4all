@@ -174,7 +174,7 @@ from sklearn.linear_model import Ridge
 
 pipeline = [
     {"branch": [
-        [SNV(), PLSRegression(10)],
+        [roles.SNV(), PLSRegression(10)],
         [MSC(), RandomForestRegressor()],
     ]},
     {"merge": "predictions"},  # OOF predictions as features

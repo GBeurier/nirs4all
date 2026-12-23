@@ -394,11 +394,11 @@ def pytest_configure(config):
 ```python
 def test_snv_transform():
     """Test SNV transformer."""
-    from nirs4all.operators.transforms import SNV
+    from n4m import roles
     import numpy as np
 
     X = np.random.randn(10, 100)
-    snv = SNV()
+    snv = roles.SNV()
 
     # Fit and transform
     X_transformed = snv.fit_transform(X)

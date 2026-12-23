@@ -41,7 +41,7 @@ from sklearn.preprocessing import MinMaxScaler
 from sklearn.model_selection import ShuffleSplit
 from sklearn.cross_decomposition import PLSRegression
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 # Define pipeline
 
@@ -49,7 +49,7 @@ from nirs4all.operators.transforms import SNV
 result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
-        SNV(),
+        roles.SNV(),
         FirstDerivative(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)}

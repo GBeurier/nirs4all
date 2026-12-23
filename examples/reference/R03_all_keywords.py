@@ -21,7 +21,6 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 parser = argparse.ArgumentParser(description="R03 keyword integration checks")
 parser.add_argument("--plots", action="store_true", help="Save plots")
@@ -68,7 +67,7 @@ complex_pipeline = [
     # =========================================================================
     {
         "feature_augmentation": [
-            SNV,
+            roles.SNV,
             FirstDerivative,
         ],
         "action": "replace",
@@ -87,7 +86,7 @@ complex_pipeline = [
         "branch": {
             # Branch 0: PLS with latent features
             "pls_latent": [
-                SNV(),
+                roles.SNV(),
                 # KEYWORD 10: concat_transform
                 {
                     "concat_transform": [

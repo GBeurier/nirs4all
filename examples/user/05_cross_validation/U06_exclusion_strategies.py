@@ -37,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.filters.native import NativeRoleFilter
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U06 Exclusion Strategies Example')
@@ -87,7 +86,7 @@ result_single = nirs4all.run(
         # Single filter exclusion
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -130,7 +129,7 @@ result_any = nirs4all.run(
             "mode": "any",  # Exclude if Y OR X is outlier
         },
     
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -174,7 +173,7 @@ result_all = nirs4all.run(
             "mode": "all",  # Exclude only if Y AND X are outliers
         },
     
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -210,7 +209,7 @@ result_y = nirs4all.run(
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -226,7 +225,7 @@ result_x = nirs4all.run(
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.XOutlierFilter(method="pca_leverage")},
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",
@@ -268,7 +267,7 @@ pipeline_combined = [
     # Exclude only extreme Y outliers
     {"exclude": roles.YOutlierFilter(method="iqr", threshold=3.0)},
 
-    SNV(),
+    roles.SNV(),
     {"model": PLSRegression(n_components=5)},
 ]
 
@@ -298,7 +297,7 @@ result_none = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression",

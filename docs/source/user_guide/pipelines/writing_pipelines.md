@@ -746,7 +746,7 @@ Generators allow automatic creation of **multiple pipeline variations** for expe
 
 ```python
 preprocessing_options = [
-    Detrend, FirstDerivative, Gaussian, StandardNormalVariate
+    Detrend, FirstDerivative, Gaussian, roles.SNV
 ]
 
 pipeline = [
@@ -846,7 +846,7 @@ pipeline = [
 [
     [[Detrend], [FirstDerivative]],
     [[Detrend], [Gaussian]],
-    [[FirstDerivative, Detrend], [Gaussian, StandardNormalVariate]],
+    [[FirstDerivative, Detrend], [Gaussian, roles.SNV]],
     ...
 ]
 ```
@@ -1294,7 +1294,7 @@ All results are collected into a single `RunResult` for unified comparison.
 # Each pipeline uses generators internally
 pipeline_pls = [
     MinMaxScaler(),
-    {"_or_": [SNV, Detrend]},  # 2 preprocessing variants
+    {"_or_": [roles.SNV, Detrend]},  # 2 preprocessing variants
     ShuffleSplit(n_splits=3),
     {"model": PLSRegression(n_components=10)}
 ]  # Expands to 2 configs
@@ -1513,12 +1513,12 @@ pipeline = [
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 
 pipeline = [
     MinMaxScaler(),
     {"feature_augmentation": {
-        "_or_": [Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
+        "_or_": [Detrend, FirstDerivative, Gaussian, roles.SNV],
         "pick": (1, 2),  # 1 or 2 preprocessing steps
         "count": 5        # Random sample 5 combinations
     }},

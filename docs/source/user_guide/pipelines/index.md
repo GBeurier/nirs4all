@@ -89,7 +89,7 @@ Count the variants of a search and make it faster.
 ```python
 pipeline = [
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
     KFold(n_splits=5),
     {"model": PLSRegression(10)}
 ]
@@ -103,7 +103,7 @@ from sklearn.linear_model import Ridge
 pipeline = [
     KFold(n_splits=5),
     {"branch": [
-        [SNV(), PLSRegression(10)],
+        [roles.SNV(), PLSRegression(10)],
         [roles.MSC(), RandomForestRegressor()]
     ]},
     {"merge": "predictions"},  # The predictions of the two models...
@@ -115,7 +115,7 @@ pipeline = [
 ```python
 pipeline = [
     KFold(n_splits=5),
-    {"_or_": [SNV, roles.MSC, roles.Detrend]},  # Try each preprocessing
+    {"_or_": [roles.SNV, roles.MSC, roles.Detrend]},  # Try each preprocessing
     {"_range_": [1, 20, 2], "param": "n_components", "model": PLSRegression}  # Sweep n_components
 ]
 ```

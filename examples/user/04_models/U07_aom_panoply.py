@@ -24,20 +24,14 @@ import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from n4m import roles
+from n4m.model_selection.aom_search import AOMPLSRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
-from nirs4all.operators.models import (
-    AOMPLSRegressor,
-    AOMRidgeAutoSelector,
-    AOMRidgeBlender,
-    AOMRidgeRegressor,
-    FastAOMConfig,
-    FastAOMPLSRidge,
-)
-from nirs4all.operators.transforms import StandardNormalVariate
+from nirs4all.operators.models import AOMRidgeAutoSelector, AOMRidgeBlender, AOMRidgeRegressor, FastAOMConfig, FastAOMPLSRidge
 
 EXAMPLES_ROOT = Path(__file__).resolve().parents[2]
 
@@ -100,7 +94,7 @@ user_split = KFold(n_splits=4, shuffle=True, random_state=42)
 pipeline = [
     MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
-    StandardNormalVariate(),
+    roles.SNV(),
     user_split,
     {"model": PLSRegression(n_components=5, scale=False), "name": "PLS-5"},
     {

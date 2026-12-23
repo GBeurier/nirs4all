@@ -23,7 +23,7 @@ pipeline = [
     ShuffleSplit(n_splits=5),
     MinMaxScaler(),  # Shared - applied once
     {"branch": [
-        [SNV()],           # Branch 0
+        [roles.SNV()],           # Branch 0
         [roles.MSC()],           # Branch 1
         [FirstDerivative()],  # Branch 2
     ]},
@@ -42,7 +42,7 @@ from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
-        "snv_pca": [SNV(), PCA(n_components=10)],
+        "snv_pca": [roles.SNV(), PCA(n_components=10)],
         "msc_detrend": [roles.MSC(), roles.Detrend()],
         "derivative": [FirstDerivative()],
     }},
@@ -62,12 +62,12 @@ pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
         "snv_pca": [
-            SNV(),
+            roles.SNV(),
             PCA(n_components=10),
         ],
         "msc_savgol": [
             roles.MSC(),
-            SavitzkyGolay(window_length=11, polyorder=2),
+            roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
         ],
     }},
     PLSRegression(n_components=5),
@@ -83,7 +83,7 @@ from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
-        "snv_pls": [SNV(), PLSRegression(n_components=5)],
+        "snv_pls": [roles.SNV(), PLSRegression(n_components=5)],
         "msc_pls": [roles.MSC(), PLSRegression(n_components=10)],
         "derivative_rf": [FirstDerivative(), RandomForestRegressor()],
     }},
@@ -101,7 +101,7 @@ from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": [
-        [SNV(), PCA(n_components=10)],
+        [roles.SNV(), PCA(n_components=10)],
         [roles.MSC(), roles.Detrend()],
     ]},
     PLSRegression(n_components=5),  # Trains twice: once per branch
@@ -235,7 +235,7 @@ every preprocessing with every model setting, use generators alone:
 from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=3),
-    {"_or_": [SNV(), roles.MSC(), FirstDerivative()]},                         # 3 options
+    {"_or_": [roles.SNV(), roles.MSC(), FirstDerivative()]},                         # 3 options
     {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},  # 3 options
 ]
 # 9 variants, each fitted on 3 folds
@@ -250,7 +250,7 @@ from n4m import roles
 pipeline = [
     {"split": GroupKFold(n_splits=5), "group_by": "batch"},
     {"branch": [
-        [SNV()],
+        [roles.SNV()],
         [roles.MSC()],
         [FirstDerivative()],
         [SecondDerivative()],
@@ -266,8 +266,8 @@ from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=3),
     {"branch": {
-        "snv_pls5": [SNV(), PLSRegression(n_components=5)],
-        "snv_pls10": [SNV(), PLSRegression(n_components=10)],
+        "snv_pls5": [roles.SNV(), PLSRegression(n_components=5)],
+        "snv_pls10": [roles.SNV(), PLSRegression(n_components=10)],
         "msc_rf": [roles.MSC(), RandomForestRegressor()],
     }},
 ]
@@ -282,12 +282,12 @@ pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
         "raw": [FunctionTransformer()],  # No preprocessing
-        "snv": [SNV()],
+        "snv": [roles.SNV()],
         "msc": [roles.MSC()],
         "d1": [FirstDerivative()],
         "d2": [SecondDerivative()],
-        "savgol_d1": [SavitzkyGolay(deriv=1)],
-        "savgol_d2": [SavitzkyGolay(deriv=2)],
+        "savgol_d1": [roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp")],
+        "savgol_d2": [roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=2, mode="interp")],
     }},
     PLSRegression(n_components=10),
 ]

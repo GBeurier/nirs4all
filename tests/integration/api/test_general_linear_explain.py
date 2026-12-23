@@ -2,12 +2,12 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 
@@ -33,7 +33,7 @@ def _explain(model, X, explainer_type, tmp_path, *, trust_host_state=True):
 
 
 def test_linear_explainer_is_exact_for_a_linear_chain(tmp_path):
-    model, X = _chain(tmp_path, [StandardScaler(), SavitzkyGolay(window_length=7, polyorder=2)])
+    model, X = _chain(tmp_path, [StandardScaler(), roles.SavitzkyGolay(window_length=7, polyorder=2, mode="interp")])
     with pytest.raises(ValueError, match="Reopening a Python workspace REFIT requires trust_host_state=True"):
         _explain({"chain_id": model["chain_id"], "workspace_path": str(tmp_path)}, X, "linear", tmp_path, trust_host_state=False)
     linear = _explain(model, X, "linear", tmp_path)
@@ -56,7 +56,7 @@ def test_linear_explainer_is_exact_for_a_linear_chain(tmp_path):
 
 
 def test_linear_explainer_is_reproducible_with_a_subsampled_background(tmp_path):
-    model, X = _chain(tmp_path, [StandardScaler(), SavitzkyGolay(window_length=7, polyorder=2)])
+    model, X = _chain(tmp_path, [StandardScaler(), roles.SavitzkyGolay(window_length=7, polyorder=2, mode="interp")])
     runs = [nirs4all.explain(model=model, data=X, engine="dag-ml", verbose=0, plots_visible=False, explainer_type="linear",
                              background_samples=10, workspace_path=str(tmp_path), visualizations=[], sample_indices=list(range(8)), trust_host_state=True)
             for _ in range(2)]
@@ -66,7 +66,7 @@ def test_linear_explainer_is_reproducible_with_a_subsampled_background(tmp_path)
 
 
 def test_linear_explainer_refuses_a_nonlinear_chain(tmp_path):
-    model, X = _chain(tmp_path, [StandardNormalVariate()])
+    model, X = _chain(tmp_path, [roles.SNV()])
     with pytest.raises(ValueError, match="linear in its raw inputs"):
         _explain(model, X, "linear", tmp_path)
 

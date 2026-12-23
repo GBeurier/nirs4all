@@ -107,7 +107,7 @@ DAG-ML generator path before routing:
 ```python
 run(
     [
-        StandardNormalVariate(),
+        roles.SNV(),
         KFold(n_splits=5, shuffle=True, random_state=42),
         {
             "model": PLSRegression(),
@@ -2309,7 +2309,7 @@ All branches receive the same samples and process them independently.
 ```python
 from n4m import roles
 {"branch": [
-    [SNV(), PLSRegression(10)],
+    [roles.SNV(), PLSRegression(10)],
     [roles.MSC(), RandomForestRegressor()],
 ]}
 ```
@@ -2334,7 +2334,7 @@ Branches receive disjoint subsets of samples.
 **By source (multi-source datasets):**
 ```python
 {"branch": {"by_source": True, "steps": {
-    "NIR": [SNV(), PLSRegression(10)],
+    "NIR": [roles.SNV(), PLSRegression(10)],
     "markers": [MinMaxScaler(), Ridge()],
 }}}
 ```
@@ -2342,7 +2342,7 @@ Branches receive disjoint subsets of samples.
 **By filter:**
 ```python
 {"branch": {"by_filter": roles.SpectralQualityFilter(min_variance=0.8), "steps": {
-    "passing": [SNV()],
+    "passing": [roles.SNV()],
     "failing": [StandardScaler()],
 }}}
 ```
@@ -2430,15 +2430,15 @@ Creates multiple preprocessing views of the same data. Supports three action mod
 **Syntax:**
 ```python
 from n4m.roles import Gaussian
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 
 # Add mode (default) - transform every active view, keep the earlier ones
-{"feature_augmentation": [SNV(), SavitzkyGolay(deriv=1)]}
+{"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp")]}
 
 # With explicit action mode
-{"feature_augmentation": [SNV(), Gaussian()], "action": "extend"}
-{"feature_augmentation": [SNV(), Gaussian()], "action": "add"}
-{"feature_augmentation": [SNV(), Gaussian()], "action": "replace"}
+{"feature_augmentation": [roles.SNV(), Gaussian()], "action": "extend"}
+{"feature_augmentation": [roles.SNV(), Gaussian()], "action": "add"}
+{"feature_augmentation": [roles.SNV(), Gaussian()], "action": "replace"}
 ```
 
 **Action Modes:**
@@ -2473,7 +2473,7 @@ Applies multiple transforms and concatenates the resulting features horizontally
 **Syntax:**
 ```python
 from n4m import roles
-{"concat_transform": [SNV(), SavitzkyGolay(deriv=1), roles.Detrend()]}
+{"concat_transform": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"), roles.Detrend()]}
 ```
 
 **Behavior:** Each transform is applied independently to the same input. The resulting feature matrices are concatenated along the feature axis, producing a wider feature matrix.
@@ -2566,7 +2566,7 @@ from n4m import roles
 {"exclude": [roles.YOutlierFilter(), roles.XOutlierFilter()], "mode": "any"}
 
 # Feature augmentation with action
-{"feature_augmentation": [SNV(), roles.Detrend()], "action": "extend"}
+{"feature_augmentation": [roles.SNV(), roles.Detrend()], "action": "extend"}
 
 # Branch with steps
 {"branch": {"by_source": True, "steps": {"NIR": [...], "VIS": [...]}}}

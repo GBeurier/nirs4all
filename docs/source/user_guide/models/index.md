@@ -140,7 +140,8 @@ from `nirs4all.operators.models`. The {doc}`/reference/models` page lists their
 parameters.
 
 ```python
-from nirs4all.operators.models import AOMPLSRegressor, AOMRidgeBlender, POPPLSRegressor
+from n4m.model_selection.aom_search import AOMPLSRegressor, POPPLSRegressor
+from nirs4all.operators.models import AOMRidgeBlender
 
 # Native n4m AOM-PLS: select preprocessing and component count by CV
 pipeline = [

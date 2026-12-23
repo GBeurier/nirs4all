@@ -45,14 +45,15 @@ For a recipe that runs in those languages, use {doc}`/guide/languages`.
     {
       "feature_augmentation": [
         {
-          "class": "nirs4all.operators.transforms.StandardNormalVariate"
+          "class": "n4m:preprocessing.scatter.snv"
         },
         {
-          "class": "nirs4all.operators.transforms.SavitzkyGolay",
+          "class": "n4m:preprocessing.derivatives.savitzky_golay",
           "params": {
             "window_length": 7,
             "polyorder": 2,
-            "deriv": 1
+            "deriv": 1,
+            "mode": "interp"
           }
         }
       ],
@@ -83,12 +84,13 @@ pipeline:
       shuffle: true
       random_state: 17
 - feature_augmentation:
-  - class: nirs4all.operators.transforms.StandardNormalVariate
-  - class: nirs4all.operators.transforms.SavitzkyGolay
+  - class: n4m:preprocessing.scatter.snv
+  - class: n4m:preprocessing.derivatives.savitzky_golay
     params:
       window_length: 7
       polyorder: 2
       deriv: 1
+      mode: interp
   action: extend
 - model:
     class: sklearn.cross_decomposition.PLSRegression
@@ -107,7 +109,7 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 
 rng = np.random.default_rng(17)
 X = rng.normal(size=(48, 31))
@@ -122,8 +124,8 @@ dataset.add_targets(y.reshape(-1, 1))
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"feature_augmentation": [
-        SNV(),
-        SavitzkyGolay(window_length=7, polyorder=2, deriv=1),
+        roles.SNV(),
+        roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=1, mode="interp"),
     ], "action": "extend"},
     {"model": PLSRegression(n_components=3)},
 ]
@@ -191,22 +193,24 @@ keeps raw input in each candidate.
       "feature_augmentation": {
         "_or_": [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           },
           {
-            "class": "nirs4all.operators.transforms.SavitzkyGolay",
+            "class": "n4m:preprocessing.derivatives.savitzky_golay",
             "params": {
               "window_length": 7,
               "polyorder": 2,
-              "deriv": 0
+              "deriv": 0,
+              "mode": "interp"
             }
           },
           {
-            "class": "nirs4all.operators.transforms.SavitzkyGolay",
+            "class": "n4m:preprocessing.derivatives.savitzky_golay",
             "params": {
               "window_length": 7,
               "polyorder": 2,
-              "deriv": 1
+              "deriv": 1,
+              "mode": "interp"
             }
           }
         ],
@@ -240,17 +244,19 @@ pipeline:
       random_state: 17
 - feature_augmentation:
     _or_:
-    - class: nirs4all.operators.transforms.StandardNormalVariate
-    - class: nirs4all.operators.transforms.SavitzkyGolay
+    - class: n4m:preprocessing.scatter.snv
+    - class: n4m:preprocessing.derivatives.savitzky_golay
       params:
         window_length: 7
         polyorder: 2
         deriv: 0
-    - class: nirs4all.operators.transforms.SavitzkyGolay
+        mode: interp
+    - class: n4m:preprocessing.derivatives.savitzky_golay
       params:
         window_length: 7
         polyorder: 2
         deriv: 1
+        mode: interp
     pick: 2
   action: extend
 - model:
@@ -264,15 +270,14 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 pipeline = [{'split': KFold(n_splits=3, shuffle=True, random_state=17)},
- {'feature_augmentation': {'_or_': [SNV(),
-                                    SavitzkyGolay(window_length=7, polyorder=2, deriv=0),
-                                    SavitzkyGolay(window_length=7, polyorder=2, deriv=1)],
+ {'feature_augmentation': {'_or_': [roles.SNV(),
+                                    roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp"),
+                                    roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=1, mode="interp")],
                            'pick': 2},
   'action': 'extend'},
  {'model': PLSRegression(n_components=3)}]

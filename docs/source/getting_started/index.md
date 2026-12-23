@@ -169,7 +169,7 @@ A pipeline is a sequence of operations applied to your data:
 ```python
 pipeline = [
     MinMaxScaler(),                    # Preprocessing
-    SNV(),                             # NIRS-specific preprocessing
+    roles.SNV(),                             # NIRS-specific preprocessing
     KFold(n_splits=5),                 # Cross-validation
     {"model": PLSRegression(10)}       # Model training
 ]

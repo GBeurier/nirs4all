@@ -68,7 +68,6 @@ def main(dataset_path: str, verbose: int = 0):
     from sklearn.cross_decomposition import PLSRegression
     from sklearn.model_selection import ShuffleSplit
 
-    from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
     # For multiple instruments, filter each source before joining the blocks.
     gaussian = Gaussian(order=1, sigma=2)
@@ -77,9 +76,9 @@ def main(dataset_path: str, verbose: int = 0):
     pipeline = [
         {"_cartesian_": [
             # Stage 1: Scatter correction
-            {"_or_": [None, StandardNormalVariate(), roles.EMSC(), roles.Detrend()]},
+            {"_or_": [None, roles.SNV(), roles.EMSC(), roles.Detrend()]},
             # Stage 2: Smoothing/filtering
-            {"_or_": [None, roles.EMSC(), SavitzkyGolay(window_length=15), filtering]},
+            {"_or_": [None, roles.EMSC(), roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp"), filtering]},
         ]},
         ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
         {"_range_": [5, 20, 5], "param": "n_components", "model": PLSRegression},

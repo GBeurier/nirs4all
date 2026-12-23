@@ -81,7 +81,7 @@ print(expand_spec(spec))
 
 ::::
 
-**Expanded result:** `SNV`, `MSC`, `raw`: three independent choices.
+**Expanded result:** `roles.SNV`, `MSC`, `raw`: three independent choices.
 
 At pipeline level, put actual importable operator descriptions in place of these labels. To apply several choices together, add `pick` or `arrange` below.
 

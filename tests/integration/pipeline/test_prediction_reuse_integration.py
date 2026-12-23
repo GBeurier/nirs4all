@@ -8,6 +8,7 @@ Based on Q5_predict.py and Q5_predict_NN.py examples.
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor
@@ -15,7 +16,6 @@ from sklearn.model_selection import RepeatedKFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
@@ -42,7 +42,7 @@ class TestPredictionReuseIntegration:
         pipeline = [
             MinMaxScaler(),
             {"y_processing": MinMaxScaler()},
-            {"feature_augmentation": [StandardNormalVariate(), Gaussian()]},
+            {"feature_augmentation": [roles.SNV(), Gaussian()]},
             RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
             {"model": PLSRegression(n_components=5), "name": "PLS_5"},
             {"model": PLSRegression(n_components=7), "name": "PLS_7"},
@@ -199,7 +199,7 @@ class TestPredictionReuseIntegration:
         # Pipeline with multiple preprocessing options
         pipeline = [
             MinMaxScaler(),
-            {"feature_augmentation": [Gaussian(), StandardNormalVariate()]},
+            {"feature_augmentation": [Gaussian(), roles.SNV()]},
             RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]

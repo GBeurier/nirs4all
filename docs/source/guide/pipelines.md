@@ -115,7 +115,7 @@ SNV normalizes each row using its own mean and spread. MSC compares each spectru
     {
       "_or_": [
         {
-          "class": "nirs4all.operators.transforms.StandardNormalVariate"
+          "class": "n4m:preprocessing.scatter.snv"
         },
         {
           "class": "n4m:preprocessing.scatter.msc"
@@ -156,7 +156,7 @@ SNV normalizes each row using its own mean and spread. MSC compares each spectru
 ```yaml
 pipeline:
 - _or_:
-  - class: nirs4all.operators.transforms.StandardNormalVariate
+  - class: n4m:preprocessing.scatter.snv
   - class: n4m:preprocessing.scatter.msc
 - class: sklearn.model_selection.KFold
   params:
@@ -180,12 +180,11 @@ pipeline:
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import SNV
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    {"_or_": [SNV(), roles.MSC()]},
+    {"_or_": [roles.SNV(), roles.MSC()]},
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"model": {"class": PLSRegression,
                "params": {"n_components": {"_range_": [2, 6, 2]}}}},
@@ -271,16 +270,17 @@ Now use **both** normalization and smoothing as inputs to one model. Two paths s
       "branch": {
         "normalized": [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           }
         ],
         "smoothed": [
           {
-            "class": "nirs4all.operators.transforms.SavitzkyGolay",
+            "class": "n4m:preprocessing.derivatives.savitzky_golay",
             "params": {
               "window_length": 7,
               "polyorder": 2,
-              "deriv": 0
+              "deriv": 0,
+              "mode": "interp"
             }
           }
         ]
@@ -313,10 +313,10 @@ pipeline:
       params: {n_splits: 3, shuffle: true, random_state: 17}
   - branch:
       normalized:
-        - class: nirs4all.operators.transforms.StandardNormalVariate
+        - class: n4m:preprocessing.scatter.snv
       smoothed:
-        - class: nirs4all.operators.transforms.SavitzkyGolay
-          params: {window_length: 7, polyorder: 2, deriv: 0}
+        - class: n4m:preprocessing.derivatives.savitzky_golay
+          params: {window_length: 7, polyorder: 2, deriv: 0, mode: interp}
   - merge: features
   - model:
       class: sklearn.linear_model.Ridge
@@ -335,7 +335,7 @@ import nirs4all
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
+from n4m import roles
 
 rng = np.random.default_rng(17)
 X = rng.normal(size=(48, 31))
@@ -350,8 +350,8 @@ dataset.add_targets(y.reshape(-1, 1))
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"branch": {
-        "normalized": [SNV()],
-        "smoothed": [SavitzkyGolay(window_length=7, polyorder=2, deriv=0)],
+        "normalized": [roles.SNV()],
+        "smoothed": [roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=0, mode="interp")],
     }},
     {"merge": "features"},
     {"model": Ridge(alpha=1.0)},
@@ -424,7 +424,7 @@ The next Python tab continues the preceding example and reuses `X`, `y` and its 
       "branch": {
         "pls": [
           {
-            "class": "nirs4all.operators.transforms.StandardNormalVariate"
+            "class": "n4m:preprocessing.scatter.snv"
           },
           {
             "model": {
@@ -480,7 +480,7 @@ pipeline:
       random_state: 17
 - branch:
     pls:
-    - class: nirs4all.operators.transforms.StandardNormalVariate
+    - class: n4m:preprocessing.scatter.snv
     - model:
         class: sklearn.cross_decomposition.PLSRegression
         params:
@@ -517,7 +517,7 @@ stacking_data.add_targets(y.reshape(-1, 1))
 stacking = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"branch": {
-        "pls": [SNV(), {"model": PLSRegression(n_components=3)}],
+        "pls": [roles.SNV(), {"model": PLSRegression(n_components=3)}],
         "ridge": [roles.MSC(), {"model": Ridge(alpha=1.0)}],
     }},
     {"merge": "predictions"},
@@ -594,7 +594,7 @@ Use 31 spectral measurements and three laboratory markers for the same specimens
         "steps": {
           "source_0": [
             {
-              "class": "nirs4all.operators.transforms.StandardNormalVariate"
+              "class": "n4m:preprocessing.scatter.snv"
             }
           ],
           "source_1": [
@@ -648,7 +648,7 @@ pipeline:
       by_source: true
       steps:
         source_0:
-          - class: nirs4all.operators.transforms.StandardNormalVariate
+          - class: n4m:preprocessing.scatter.snv
         source_1:
           - class: sklearn.preprocessing.StandardScaler
   - merge:
@@ -681,7 +681,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import ResidualModel
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 rng = np.random.default_rng(17)
 spectra = rng.normal(size=(48, 31))
@@ -701,7 +701,7 @@ dataset.add_targets(y.reshape(-1, 1))
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"branch": {"by_source": True, "steps": {
-        "source_0": [SNV()],
+        "source_0": [roles.SNV()],
         "source_1": [StandardScaler()],
     }}},
     {"merge": {"sources": "concat"}},

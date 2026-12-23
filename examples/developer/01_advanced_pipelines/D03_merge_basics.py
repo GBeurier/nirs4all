@@ -46,8 +46,6 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D03 Merge Basics Example')
@@ -101,7 +99,7 @@ Use case: Combine multiple preprocessing views into one feature space.
 pipeline_feature_merge = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [MinMaxScaler(), SNV()],
+        "snv": [MinMaxScaler(), roles.SNV()],
         "msc": [MinMaxScaler(), roles.MSC()],
         "derivative": [MinMaxScaler(), FirstDerivative()],
     }},
@@ -150,7 +148,7 @@ pipeline_prediction_merge = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "pls": [SNV(), PLSRegression(n_components=5)],
+        "pls": [roles.SNV(), PLSRegression(n_components=5)],
         "ridge": [roles.MSC(), Ridge(alpha=1.0)],
         "rf": [FirstDerivative(), RandomForestRegressor(n_estimators=50, random_state=42)],
     }},
@@ -189,7 +187,7 @@ pipeline_mixed_merge = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"model": StackingRegressor(
         estimators=[
-            ("snv", make_pipeline(MinMaxScaler(), SNV(), Ridge())),
+            ("snv", make_pipeline(MinMaxScaler(), roles.SNV(), Ridge())),
             ("msc", make_pipeline(MinMaxScaler(), roles.MSC(), Ridge())),
         ],
         final_estimator=Ridge(alpha=0.1),
@@ -222,7 +220,7 @@ Select the desired bodies before constructing the feature merge.
 The two selected branches retain their declared order.
 """)
 
-choices = [SNV(), roles.MSC(), SavitzkyGolay(window_length=11, polyorder=2), FirstDerivative()]
+choices = [roles.SNV(), roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"), FirstDerivative()]
 pipeline_selection = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": [[MinMaxScaler(), choices[i]] for i in (0, 3)]},
@@ -258,7 +256,7 @@ pipeline_aggregation = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": [
         [MinMaxScaler(), transform, {"model": PLSRegression(n_components=5)}]
-        for transform in (SNV(), roles.MSC(), FirstDerivative())
+        for transform in (roles.SNV(), roles.MSC(), FirstDerivative())
     ]},
     {"merge": "mean"},
 ]
@@ -291,8 +289,8 @@ pipeline_nested = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "pls": [make_union(SNV(), roles.MSC()), {"model": PLSRegression(n_components=5)}],
-        "ridge": [make_union(SNV(), roles.MSC()), {"model": Ridge(alpha=1.0)}],
+        "pls": [make_union(roles.SNV(), roles.MSC()), {"model": PLSRegression(n_components=5)}],
+        "ridge": [make_union(roles.SNV(), roles.MSC()), {"model": Ridge(alpha=1.0)}],
     }},
     {"merge": "predictions"},
     {"model": Ridge(alpha=0.1)},
@@ -326,7 +324,7 @@ pipeline_with_original = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "original": [MinMaxScaler(), FunctionTransformer()],
-        "snv": [MinMaxScaler(), SNV()],
+        "snv": [MinMaxScaler(), roles.SNV()],
         "derivative": [MinMaxScaler(), FirstDerivative()],
     }},
     {"merge": "features"},

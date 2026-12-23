@@ -17,7 +17,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 
 from ._dagml_cli import dagml_cli_path
@@ -48,7 +47,7 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
     source = dataset_path("regression")
     path = float32_target_copy(source, tmp_path)
     pipeline = [
-        {"branch": [[StandardNormalVariate()], [StandardScaler()]]},
+        {"branch": [[roles.SNV()], [StandardScaler()]]},
         {"merge": "features"},
         {"sample_augmentation": {
             "transformers": [roles.GaussianNoise(sigma=0.01)],

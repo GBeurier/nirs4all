@@ -7,12 +7,12 @@ Based on Q8_shap.py example.
 
 import matplotlib.pyplot as plt
 import pytest
+from n4m import roles
 from n4m.roles import Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
@@ -157,7 +157,7 @@ class TestShapIntegration:
         pipeline = [
             MinMaxScaler(),
             {"y_processing": MinMaxScaler()},
-            StandardNormalVariate(),
+            roles.SNV(),
             PLSRegression(n_components=8),
         ]
 
@@ -194,7 +194,7 @@ class TestShapIntegration:
 
         pipeline = [
             MinMaxScaler(),
-            SavitzkyGolay(),
+            roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
             PLSRegression(n_components=10),
         ]
 
@@ -245,8 +245,8 @@ class TestShapIntegration:
             MinMaxScaler(),
             {"y_processing": MinMaxScaler()},
             Gaussian(),
-            SavitzkyGolay(),
-            StandardNormalVariate(),
+            roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
+            roles.SNV(),
             PLSRegression(n_components=12),
         ]
 

@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
@@ -10,7 +11,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
-from nirs4all.operators.transforms import StandardNormalVariate
 
 from ._datasets import dataset_path
 
@@ -47,9 +47,9 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch,
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     source = dataset_path("multi_distinct")
     source_steps = (
-        [StandardNormalVariate()]
+        [roles.SNV()]
         if source_style == "shared" else {
-            "source_0": [StandardNormalVariate()],
+            "source_0": [roles.SNV()],
             "source_1": [StandardScaler()],
             "source_2": [MinMaxScaler()],
         }
@@ -96,7 +96,7 @@ def test_named_by_source_residual_learner_search_replays(tmp_path, monkeypatch, 
     )
     pipeline = [
         KFold(2, shuffle=True, random_state=1),
-        {"branch": {"by_source": True, "steps": [StandardNormalVariate()]}},
+        {"branch": {"by_source": True, "steps": [roles.SNV()]}},
         {"merge": "concat"},
         {"model": operator},
     ]

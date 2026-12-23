@@ -37,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Wavelength Handling Example')
@@ -166,7 +165,7 @@ result4 = nirs4all.run(
     
         # Standard preprocessing
         MinMaxScaler(),
-        StandardNormalVariate(),
+        roles.SNV(),
     
         # Cross-validation
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),

@@ -38,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U05 Advanced Finetuning Example')
@@ -85,7 +84,7 @@ exploits promising regions (TPE with prior knowledge).
 result_multiphase = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -134,7 +133,7 @@ for a different objective:
 result_r2 = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -178,7 +177,7 @@ then improves upon it.
 result_force = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -224,7 +223,7 @@ Dict-format parameters offer the most control:
 result_dict = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -284,7 +283,7 @@ useful for models that accept nested configuration dicts
 result_nested = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -412,8 +411,8 @@ search on the training partition and fits the complete stack.
 pipeline_stacking = [
     KFold(n_splits=3, shuffle=True, random_state=42),
     {"branch": [
-        [MinMaxScaler(), StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-        [MinMaxScaler(), StandardNormalVariate(), {"model": RandomForestRegressor(n_estimators=50, random_state=42)}],
+        [MinMaxScaler(), roles.SNV(), {"model": PLSRegression(n_components=5)}],
+        [MinMaxScaler(), roles.SNV(), {"model": RandomForestRegressor(n_estimators=50, random_state=42)}],
     ]},
     {"merge": "predictions"},
     {"model": MetaModel(model=Ridge(), finetune_space={
@@ -453,7 +452,7 @@ result_complex = nirs4all.run(
         # Try multiple preprocessings
         MinMaxScaler(),
         {"feature_augmentation": [
-            StandardNormalVariate(),
+            roles.SNV(),
             roles.Detrend(),
         ], "action": "extend"},
     

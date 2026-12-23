@@ -33,7 +33,6 @@ from nirs4all.api.result import RunResult
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms.scalers import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.native_results import (
     MANIFEST_SCHEMA_VERSION,
     _score_set_hash,
@@ -153,7 +152,7 @@ def test_native_results_round_trip_single(tmp_path: Path) -> None:
     """Enabling native results writes the 3 files; score_set.json is the VERBATIM ScoreSet (hash matches);
     the reader round-trips the direct-block arrays == the RunResult; the manifest header + flags are right."""
     results_root = tmp_path / "results"
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline, dataset_path("regression"), workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI), venv_python=sys.executable, results_path=str(results_root),
@@ -213,7 +212,7 @@ def test_native_results_reader_detects_tampering(tmp_path: Path) -> None:
     """The reader VALIDATES the ScoreSet against the manifest hash — an edited score_set.json raises."""
     results_root = tmp_path / "results"
     run_via_dagml(
-        [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI),
@@ -240,7 +239,7 @@ def test_native_results_off_writes_nothing(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.chdir(tmp_path)
     before = set(os.listdir(tmp_path))
     result = run_via_dagml(
-        [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI),
@@ -258,7 +257,7 @@ def test_public_run_off_is_identical(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
     monkeypatch.chdir(tmp_path)
     result = nirs4all.run(
-        [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         engine="dag-ml",
     )
@@ -273,7 +272,7 @@ def test_public_run_results_path_writes(monkeypatch: pytest.MonkeyPatch, tmp_pat
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
     results_root = tmp_path / "results"
     result = nirs4all.run(
-        [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         engine="dag-ml",
         results_path=str(results_root),
@@ -302,7 +301,7 @@ def test_retired_engine_refuses_before_writing_native_results(monkeypatch: pytes
     results_root = tmp_path / "results"
     with pytest.raises(ExecutionProfileError, match="engine='legacy' is retired") as exception:
         nirs4all.run(
-            [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
+            [roles.SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
             dataset_path("regression"),
             engine="legacy",
             results_path=str(results_root),
@@ -323,7 +322,7 @@ def test_retired_engine_refuses_before_writing_native_results(monkeypatch: pytes
 def test_native_results_sweep_per_variant(tmp_path: Path) -> None:
     """An operator (_or_) SWEEP writes per-variant prediction rows (both variants' configs present)."""
     results_root = tmp_path / "results"
-    pipeline = [{"_or_": [SNV(), MinMaxScaler()]}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [{"_or_": [roles.SNV(), MinMaxScaler()]}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline,
         dataset_path("regression"),
@@ -432,7 +431,7 @@ def test_native_results_model_artifact_round_trip(tmp_path: Path) -> None:
     size_bytes; the reader rehydrates the estimator; the rehydrated estimator's predictions MATCH the
     in-memory captured model's, exactly (round-trip)."""
     results_root = tmp_path / "results"
-    pipeline = [SNV(), {"y_processing": MinMaxScaler()}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), {"y_processing": MinMaxScaler()}, KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline,
         dataset_path("regression"),
@@ -482,7 +481,7 @@ def test_native_results_stacking_replay_manifest(tmp_path: Path) -> None:
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {
             "branch": [
-                [SNV(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
@@ -541,7 +540,7 @@ def test_native_results_model_artifact_tamper_raises_before_load(tmp_path: Path)
     """A content_fingerprint mismatch on a model artifact raises ValueError BEFORE joblib.load (verify-then-load)."""
     results_root = tmp_path / "results"
     run_via_dagml(
-        [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI),
@@ -565,7 +564,7 @@ def test_native_results_subprocess_persists_model_artifact(tmp_path: Path, monke
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
     results_root = tmp_path / "results"
     result = run_via_dagml(
-        [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI),
@@ -658,7 +657,7 @@ def test_native_results_reader_refuses_unknown_backend(tmp_path: Path) -> None:
     BEFORE any joblib.load (only backend=='joblib' is loadable here)."""
     results_root = tmp_path / "results"
     run_via_dagml(
-        [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI),
@@ -683,7 +682,7 @@ def test_native_results_reader_refuses_non_portable_uri(tmp_path: Path, evil_uri
     BEFORE any read_bytes or joblib.load (mirrors dag-ml's portable-URI contract)."""
     results_root = tmp_path / "results"
     run_via_dagml(
-        [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI),

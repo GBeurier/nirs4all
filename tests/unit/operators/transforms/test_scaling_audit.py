@@ -5,8 +5,6 @@ import pytest
 from n4m import N4MError, roles
 from sklearn.preprocessing import MinMaxScaler
 
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
-
 
 @pytest.mark.parametrize("order", [1, 2])
 def test_derivative_uses_wavelength_axis_and_is_batch_invariant(order):
@@ -29,7 +27,7 @@ def test_explicit_trajectory_transposes_and_drops_first_observation():
     np.testing.assert_allclose(roles.Derivate().fit_transform(X.T).T, np.diff(X, axis=0))
 
 
-@pytest.mark.parametrize("transformer", [StandardNormalVariate])
+@pytest.mark.parametrize("transformer", [roles.SNV])
 def test_axis_zero_snv_retains_documented_stateless_batch_statistics(transformer):
     """OPO-11: document transductive behavior without changing statistics."""
     training = np.array([[0., 1.], [1., 3.], [2., 5.]])

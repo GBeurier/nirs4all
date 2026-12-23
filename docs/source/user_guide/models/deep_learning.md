@@ -29,7 +29,7 @@ nirs4all includes specialized architectures designed for spectroscopic data:
 ```python
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 from nirs4all.operators.models.tensorflow.nicon import nicon
 import nirs4all
 
@@ -38,7 +38,7 @@ result = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        SNV(),
+        roles.SNV(),
         {
             'model': nicon,
             'train_params': {
@@ -62,7 +62,7 @@ from nirs4all.operators.models.pytorch.nicon import nicon
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    SNV(),
+    roles.SNV(),
     {
         'model': nicon,
         'train_params': {
@@ -83,7 +83,7 @@ from nirs4all.operators.models.jax.nicon import nicon
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    SNV(),
+    roles.SNV(),
     {
         'model': nicon,
         'train_params': {
@@ -340,7 +340,7 @@ from nirs4all.operators.models.tensorflow.nicon import nicon
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    SNV(),
+    roles.SNV(),
 
     {"branch": {
         "pls": [PLSRegression(n_components=10)],

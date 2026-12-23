@@ -16,19 +16,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
-
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
 
 
 def _factory_round_trip_baseline() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -58,7 +57,7 @@ register(
 
 def _factory_round_trip_with_y_processing() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         {"y_processing": MinMaxScaler()},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": Ridge(alpha=1.0, random_state=42)},
@@ -90,7 +89,7 @@ register(
 
 def _factory_refit_params() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "name": "PLS_with_refit",
@@ -127,7 +126,7 @@ def _factory_explainable_pipeline() -> list[Any]:
     # nirs4all.explain wraps the pipeline as a NIRSPipeline (SHAP-compatible)
     # so the bundle must include preprocessing + model in a form SHAP can call.
     return [
-        SNV(),
+        roles.SNV(),
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -157,7 +156,7 @@ register(
 
 def _factory_retrain_baseline() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -187,7 +186,7 @@ register(
 
 def _factory_session_baseline() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]

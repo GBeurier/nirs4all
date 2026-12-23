@@ -270,7 +270,7 @@ NIRS-specific preprocessing operators and signal conversions.
 | [U03: Sample Augmentation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U03_sample_augmentation.py) | ★★★☆☆ | Data augmentation for training set expansion |
 | [U04: Signal Conversion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U04_signal_conversion.py) | ★★★☆☆ | Convert between absorbance, reflectance, transmittance |
 
-**Key APIs**: `SNV`, `roles.MSC`, `roles.Detrend`, `SavitzkyGolay`, `roles.FirstDerivative`, `roles.ToAbsorbance`, `roles.FromAbsorbance`
+**Key APIs**: `roles.SNV`, `roles.MSC`, `roles.Detrend`, `roles.SavitzkyGolay`, `roles.FirstDerivative`, `roles.ToAbsorbance`, `roles.FromAbsorbance`
 
 ---
 

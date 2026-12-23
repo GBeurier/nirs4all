@@ -24,7 +24,7 @@ This recipe applies **SNV only**, exactly the operation illustrated above. Use t
 {
   "pipeline": [
     {
-      "class": "nirs4all.operators.transforms.StandardNormalVariate"
+      "class": "n4m:preprocessing.scatter.snv"
     }
   ]
 }
@@ -36,7 +36,7 @@ This recipe applies **SNV only**, exactly the operation illustrated above. Use t
 
 ```yaml
 pipeline:
-- class: nirs4all.operators.transforms.StandardNormalVariate
+- class: n4m:preprocessing.scatter.snv
 ```
 :::
 
@@ -44,9 +44,9 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
-pipeline = [SNV()]
+pipeline = [roles.SNV()]
 ```
 :::
 
@@ -58,10 +58,10 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 
 | Problem | Starting operators | What to inspect |
 |---|---|---|
-| Additive/multiplicative scatter | `SNV`, `RNV`, `MSC`, `EMSC` | Relative shape after gain/offset correction |
+| Additive/multiplicative scatter | `roles.SNV`, `RNV`, `MSC`, `EMSC` | Relative shape after gain/offset correction |
 | Noisy neighboring wavelengths | `SavitzkyGolay(deriv=0)`, `roles.Gaussian`, `roles.WaveletDenoise` | Noise reduction and preservation of narrow peaks |
 | Broad background | `roles.Detrend`, `roles.AsLS`, `roles.AirPLS`, `roles.ArPLS`, `roles.SNIP`, `roles.RollingBall` | Background subtraction and weak-band survival |
-| Overlapping bands | `roles.FirstDerivative`, `roles.SecondDerivative`, `roles.NorrisWilliams`, `SavitzkyGolay` | Slopes/curvature, noise amplification and boundary effects |
+| Overlapping bands | `roles.FirstDerivative`, `roles.SecondDerivative`, `roles.NorrisWilliams`, `roles.SavitzkyGolay` | Slopes/curvature, noise amplification and boundary effects |
 | Reflectance to absorbance | `roles.ToAbsorbance`, `roles.ToAbsorbance` | Fractional reflectance 0.1 becomes absorbance 1 |
 | Too many channels | `roles.FlexiblePCA`, `roles.FlexibleSVD`, `roles.CARS`, `roles.UVE` | Component count or selected wavelengths |
 | Different grids | `roles.Resampler`, `roles.ResampleTransformer`, `roles.CropTransformer` | Coordinate units, overlap and new feature count |
@@ -100,7 +100,7 @@ Engine semantics matter here. DAG-ML applies supported learned preprocessing wit
 | Different wavelength grids | Resampler | Coordinate units, overlap and extrapolation |
 | Excessive feature count | PCA or supervised selection | Training-only selection and stability across folds |
 
-Order changes the result: smoothing then differentiation is not generally equivalent to differentiating noisy data then smoothing. For `SavitzkyGolay`, choose an odd `window_length` larger than `polyorder` and no longer than the usable spectrum. `deriv=0` smooths; `deriv=1` emphasizes slopes and band transitions. Physical derivative units also depend on sampling spacing.
+Order changes the result: smoothing then differentiation is not generally equivalent to differentiating noisy data then smoothing. For `roles.SavitzkyGolay`, choose an odd `window_length` larger than `polyorder` and no longer than the usable spectrum. `deriv=0` smooths; `deriv=1` emphasizes slopes and band transitions. Physical derivative units also depend on sampling spacing.
 
 Resampling and feature-selection operators have specialized controllers to maintain wavelength/feature metadata. A required wavelength axis must exist in the dataset; a matrix column index is not automatically a wavelength in nm. These transforms apply to each selected source/view; source-specific recipes belong in {doc}`branch`.
 
@@ -118,9 +118,9 @@ This is an arithmetic illustration of the two spectra in the figure, not a fitte
 
 ```python
 import numpy as np
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 X = np.array([[1., 2., 3.], [3., 5., 7.]])
-print(SNV().fit_transform(X))
+print(roles.SNV().fit_transform(X))
 ```
 :::
 

@@ -42,19 +42,19 @@ scaling and Standard Normal Variate (SNV) scatter correction.
 import nirs4all
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
 result = nirs4all.run(pipeline=[
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
     PLSRegression(n_components=10),
 ], dataset=dataset, verbose=1)
 print(f"RMSE: {result.best_rmse:.4f}")
 ```
 
-Steps execute in order: `MinMaxScaler` scales features to [0, 1], `SNV` removes
+Steps execute in order: `MinMaxScaler` scales features to [0, 1], `roles.SNV` removes
 scatter effects, and then `PLSRegression` trains on the cleaned spectra. You can
 chain as many preprocessing steps as needed.
 
@@ -71,13 +71,13 @@ import nirs4all
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
 result = nirs4all.run(pipeline=[
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ], dataset=dataset, verbose=1)
@@ -109,12 +109,12 @@ import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from n4m.roles import MSC, Detrend
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
 pipeline = [
-    {"_or_": [SNV, MSC, Detrend]},
+    {"_or_": [roles.SNV, MSC, Detrend]},
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ]
@@ -145,12 +145,12 @@ search over PLS component counts without writing a loop.
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
 result = nirs4all.run(pipeline=[
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"n_components": {"_range_": [2, 20, 3]}, "model": PLSRegression},
 ], dataset=dataset, verbose=1)
@@ -169,7 +169,7 @@ candidate:
 
 ```python
 result = nirs4all.run(pipeline=[
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"_or_": [
         {"model": PLSRegression(n_components=n), "name": f"PLS-{n}"}
@@ -201,14 +201,13 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import SNV
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"branch": [
-        [SNV(), PLSRegression(n_components=10)],
+        [roles.SNV(), PLSRegression(n_components=10)],
         [roles.MSC(), RandomForestRegressor(n_estimators=50, random_state=42)],
     ]},
     {"merge": "predictions"},
@@ -244,13 +243,13 @@ import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
 # Train
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 result = nirs4all.run(pipeline=[
     MinMaxScaler(),
-    SNV(),
+    roles.SNV(),
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ], dataset=dataset, verbose=1)

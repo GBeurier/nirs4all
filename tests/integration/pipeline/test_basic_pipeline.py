@@ -21,7 +21,6 @@ from sklearn.svm import SVR
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from tests.fixtures.data_generators import TestDataManager
@@ -153,7 +152,7 @@ class TestBasicPipelineIntegration:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         list_of_preprocessors = [
-            roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate
+            roles.Detrend, FirstDerivative, Gaussian, roles.SNV
         ]
 
         pipeline = [

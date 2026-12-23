@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from nirs4all_core import native_workspace, open_workspace
 from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
@@ -25,7 +26,6 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.core.metrics import infer_ascending as _infer_metric_ascending
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 # =========================================================================
@@ -179,7 +179,7 @@ class TestAggregation:
             assert row["best_params"] is None and chain["best_params"] is None
             (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
             arrays = store.get_prediction(final["prediction_id"], load_arrays=True)
-        transformer = StandardNormalVariate().fit(x[:30])
+        transformer = roles.SNV().fit(x[:30])
         expected = PLSRegression(n_components=10).fit(transformer.transform(x[:30]), y[:30]).predict(transformer.transform(x[30:]))
         actual = np.ravel(arrays["y_pred"])
         by_id = dict(zip(arrays["sample_indices"], actual, strict=True))
@@ -459,7 +459,7 @@ def native_pls(tmp_path_factory):
     dataset.add_samples(x[30:], indexes={"partition": "test"})
     dataset.add_targets(y)
     with nirs4all.run(
-        [StandardNormalVariate(), KFold(2), PLSRegression(n_components=10)], dataset,
+        [roles.SNV(), KFold(2), PLSRegression(n_components=10)], dataset,
         engine="dag-ml", workspace_path=path, refit=True, save_artifacts=True, save_charts=False, verbose=0,
     ) as result:
         (run,) = result.per_dataset.values()

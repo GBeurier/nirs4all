@@ -108,7 +108,7 @@ Feature augmentation does not create new rows. Instead, it creates new
 concatenating the results.
 
 ```python
-{"feature_augmentation": [SNV(), SavitzkyGolay()], "action": "extend"}
+{"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")], "action": "extend"}
 ```
 
 The model receives the raw spectra and every view, side by side: with the two
@@ -138,7 +138,7 @@ several transforms independently and concatenate all results into one wide
 feature matrix.
 
 ```python
-{"concat_transform": [SNV(), SavitzkyGolay(deriv=1), SavitzkyGolay(deriv=2)]}
+{"concat_transform": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, mode="interp"), roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=2, mode="interp")]}
 ```
 
 The example above produces a feature matrix that is three times wider than

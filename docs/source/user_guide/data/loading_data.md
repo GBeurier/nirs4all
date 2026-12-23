@@ -326,7 +326,7 @@ sources are named `source_0`, `source_1`, … in the order of the list:
 ```python
 pipeline = [
     {"branch": {"by_source": True, "steps": {
-        "source_0": [StandardNormalVariate(), FirstDerivative()],  # NIR source
+        "source_0": [roles.SNV(), FirstDerivative()],  # NIR source
         "source_1": [StandardScaler()],                            # Markers source
     }}},
     {"merge": {"sources": "concat"}},  # Combine sources

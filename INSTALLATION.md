@@ -382,12 +382,12 @@ import nirs4all
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m import roles
 
 # Create a simple pipeline
 pipeline = [
     MinMaxScaler(),
-    StandardNormalVariate(),
+    roles.SNV(),
     ShuffleSplit(n_splits=2),
     {"model": PLSRegression(n_components=5)}
 ]

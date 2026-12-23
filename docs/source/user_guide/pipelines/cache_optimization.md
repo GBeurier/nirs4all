@@ -19,15 +19,14 @@ part of the library.
 
 ```python
 from n4m import roles
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
 pipeline = [
     ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
-    {"_or_": [None, StandardNormalVariate(), roles.EMSC(), roles.Detrend()]},
-    {"_or_": [None, SavitzkyGolay(window_length=11), SavitzkyGolay(window_length=15)]},
+    {"_or_": [None, roles.SNV(), roles.EMSC(), roles.Detrend()]},
+    {"_or_": [None, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), roles.SavitzkyGolay(window_length=15, polyorder=3, mode="interp")]},
     {"_range_": [5, 20, 5], "param": "n_components", "model": PLSRegression},
 ]
 

@@ -18,7 +18,7 @@ Read {doc}`nodes/preprocessing` for the worked result figure, expected dimension
 {
   "pipeline": [
     {
-      "class": "nirs4all.operators.transforms.StandardNormalVariate"
+      "class": "n4m:preprocessing.scatter.snv"
     }
   ]
 }
@@ -30,7 +30,7 @@ Read {doc}`nodes/preprocessing` for the worked result figure, expected dimension
 
 ```yaml
 pipeline:
-- class: nirs4all.operators.transforms.StandardNormalVariate
+- class: n4m:preprocessing.scatter.snv
 ```
 :::
 
@@ -38,9 +38,9 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SNV
+from n4m import roles
 
-pipeline = [SNV()]
+pipeline = [roles.SNV()]
 ```
 :::
 
@@ -56,7 +56,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `StandardNormalVariate` (alias: `SNV`) | `axis=1`, `with_mean=True`, `with_std=True`, `ddof=0` | Row-wise centering and scaling to remove scatter effects |
+| `roles.SNV` (alias: `roles.SNV`) | `axis=1`, `with_mean=True`, `with_std=True`, `ddof=0` | Row-wise centering and scaling to remove scatter effects |
 | `roles.LSNV` | `window=11`, `pad_mode="reflect"` | Per-sample local normalization with a sliding window along features |
 | `roles.RNV` | `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
 | `roles.MSC` | No parameters | Corrects scatter by regressing each spectrum against the mean reference |
@@ -71,7 +71,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `SavitzkyGolay` | `window_length=11`, `polyorder=3`, `deriv=0`, `delta=1.0` | Savitzky-Golay polynomial smoothing and optional derivative computation |
+| `roles.SavitzkyGolay` | `window_length=11`, `polyorder=3`, `deriv=0`, `delta=1.0` | Savitzky-Golay polynomial smoothing and optional derivative computation |
 | `roles.Gaussian` | `order=0`, `sigma=1` | Gaussian smoothing. Set order=2 for the former second derivative. |
 | `roles.WaveletDenoise` | `family="db4"`, `level=5`, `mode="periodization"`, `threshold_mode="soft"`, `noise_estimator="median"` | Multi-level wavelet decomposition with thresholding for denoising |
 
@@ -200,7 +200,7 @@ Educational SNV example: `[1, 2, 3]` and `[3, 5, 7]` both become approximately
 `[-1.225, 0, 1.225]`. The mechanism removes gain/offset, not sample identity.
 ```
 
-**Scatter correction.** `StandardNormalVariate` uses each row's mean and
+**Scatter correction.** `roles.SNV` uses each row's mean and
 standard deviation; it does not estimate the population mean spectrum.
 `roles.LSNV` uses local windows and can alter peak contrast
 at window boundaries. `roles.RNV` substitutes median and
@@ -276,7 +276,6 @@ It is a numerical experiment rather than a cross-validation pipeline.
 ```python
 from n4m import roles
 import numpy as np
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 wavelengths = np.linspace(1000, 2200, 241)  # 5 nm spacing
 peak = np.exp(-((wavelengths - 1450) / 100) ** 2)
@@ -288,11 +287,9 @@ corrected_train = msc.transform(X_train)
 corrected_future = msc.transform(X_future)
 assert corrected_future.shape == (1, 241)
 
-snv = SNV().fit_transform(X_train)
+snv = roles.SNV().fit_transform(X_train)
 assert np.allclose(snv.mean(axis=1), 0, atol=1e-12)
-derivative = SavitzkyGolay(
-    window_length=11, polyorder=3, deriv=1, delta=5.0
-).fit_transform(X_train)
+derivative = roles.SavitzkyGolay(window_length=11, polyorder=3, deriv=1, delta=5.0, mode="interp").fit_transform(X_train)
 assert derivative.shape == X_train.shape
 ```
 :::
@@ -310,12 +307,13 @@ can be written as follows; this import-path form is not a portable native ID:
 
 ```yaml
 preprocessing:
-  class: nirs4all.operators.transforms.SavitzkyGolay
+  class: n4m:preprocessing.derivatives.savitzky_golay
   params:
     window_length: 11
     polyorder: 3
     deriv: 1
     delta: 5.0
+    mode: interp
 ```
 :::
 ::::

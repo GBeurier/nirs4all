@@ -17,8 +17,6 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
-
 from ._registry import PipelineCase, register
 
 _MULTI = frozenset({"multi_source", "slow"})
@@ -26,7 +24,7 @@ _MULTI = frozenset({"multi_source", "slow"})
 
 def _factory_multi_source_baseline() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -59,7 +57,7 @@ def _factory_multi_source_per_source_branch_shared() -> list[Any]:
         {
             "branch": {
                 "by_source": True,
-                "steps": [SNV()],  # same preproc per source
+                "steps": [roles.SNV()],  # same preproc per source
             }
         },
         {"merge": "concat"},
@@ -97,7 +95,7 @@ def _factory_multi_source_per_source_distinct() -> list[Any]:
                 "steps": {
                     # sample_data/multi exposes sources as `source_0`, `source_1`, `source_2`
                     # (verified against `examples/developer/01_advanced_pipelines/D06_separation_branches.py`).
-                    "source_0": [SNV()],
+                    "source_0": [roles.SNV()],
                     "source_1": [roles.MSC()],
                     "source_2": [FirstDerivative()],
                 },
@@ -136,7 +134,7 @@ def _factory_multi_source_models_per_source_stacking() -> list[Any]:
             "branch": {
                 "by_source": True,
                 "steps": [
-                    SNV(),
+                    roles.SNV(),
                     {"model": PLSRegression(n_components=10)},
                 ],
             }
@@ -170,7 +168,7 @@ register(
 
 def _factory_multi_source_unified_sources_merge() -> list[Any]:
     return [
-        SNV(),
+        roles.SNV(),
         {"merge": {"sources": "concat"}},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": RandomForestRegressor(n_estimators=20, max_depth=8, random_state=42, n_jobs=1)},

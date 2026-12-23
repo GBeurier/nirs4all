@@ -13,7 +13,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
 from ._dagml_cli import dagml_cli_path
 
@@ -189,7 +188,7 @@ def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, m
         if selector == "cars" else roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
     )
     pipeline = [
-        {"feature_augmentation": [StandardNormalVariate()], "action": "add"},
+        {"feature_augmentation": [roles.SNV()], "action": "add"},
         selection,
         KFold(2),
         {"model": Ridge()},
@@ -216,7 +215,7 @@ def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, monkeyp
         if selector == "cars" else roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
     )
     pipeline = [
-        {"feature_augmentation": [StandardNormalVariate()], "action": "add"},
+        {"feature_augmentation": [roles.SNV()], "action": "add"},
         selection,
         roles.Resampler(target_wavelengths=targets),
         KFold(2),

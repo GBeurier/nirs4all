@@ -10,7 +10,6 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.analysis.playground_steps import augment_batch, sample_batch, transform_batch
 from nirs4all.analysis.playground_types import PreviewBatch, PreviewLimits
 from nirs4all.data.selection.sampling import kmeans_sample, random_sample, stratified_sample
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 
 @pytest.fixture
@@ -49,7 +48,7 @@ def test_missing_targets_stay_missing_and_stratified_policy_is_visible():
 
 
 def test_snv_then_sg_matches_real_owner_and_never_fits_input_instance(batch):
-    snv, sg = StandardNormalVariate(), SavitzkyGolay(window_length=5, polyorder=2)
+    snv, sg = roles.SNV(), roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")
     result = transform_batch(transform_batch(batch, snv), sg)
     expected = sg.fit_transform(snv.fit_transform(batch.x))
     np.testing.assert_allclose(result.x, expected, atol=1e-14, rtol=1e-14)

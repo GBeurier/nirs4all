@@ -29,7 +29,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
 
@@ -45,7 +44,7 @@ def _factory_dup_three_way_predictions() -> list[Any]:
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "branch": {
-                "snv_plsr": [SNV(), {"model": PLSRegression(n_components=10)}],
+                "snv_plsr": [roles.SNV(), {"model": PLSRegression(n_components=10)}],
                 "msc_rf": [
                     roles.MSC(),
                     {"model": RandomForestRegressor(n_estimators=20, max_depth=6, random_state=42)},
@@ -87,7 +86,7 @@ def _factory_dup_two_way_features() -> list[Any]:
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "branch": {
-                "snv": [SNV()],
+                "snv": [roles.SNV()],
                 "msc": [roles.MSC()],
             }
         },
@@ -122,7 +121,7 @@ def _factory_dup_named_with_metamodel() -> list[Any]:
         {
             "branch": {
                 "pls_latent": [
-                    SNV(),
+                    roles.SNV(),
                     {"concat_transform": [PCA(n_components=10, random_state=42), TruncatedSVD(n_components=10, random_state=42)]},
                     {"name": "PLS_Latent", "model": PLSRegression(n_components=10)},
                 ],
@@ -180,7 +179,7 @@ def _factory_sep_by_metadata_auto_discover() -> list[Any]:
         {
             "branch": {
                 "by_metadata": "group",
-                "steps": [SNV()],  # auto-discover unique values, same preproc per branch
+                "steps": [roles.SNV()],  # auto-discover unique values, same preproc per branch
             }
         },
         {"merge": "concat"},
@@ -219,7 +218,7 @@ def _factory_sep_by_tag() -> list[Any]:
                     # Per `examples/developer/01_advanced_pipelines/D06_separation_branches.py`,
                     # by_tag keys are Python bools, not strings.
                     True: [roles.MSC()],
-                    False: [SNV()],
+                    False: [roles.SNV()],
                 },
             }
         },
@@ -256,7 +255,7 @@ def _factory_sep_by_filter() -> list[Any]:
             "branch": {
                 "by_filter": roles.YOutlierFilter(method="iqr", threshold=2.5),
                 "steps": {
-                    "passing": [SNV()],
+                    "passing": [roles.SNV()],
                     "failing": [roles.MSC()],
                 },
             }
@@ -295,7 +294,7 @@ def _factory_merge_all() -> list[Any]:
         ShuffleSplit(n_splits=3, random_state=42),
         {
             "branch": {
-                "snv_plsr": [SNV(), {"model": PLSRegression(n_components=10)}],
+                "snv_plsr": [roles.SNV(), {"model": PLSRegression(n_components=10)}],
                 "msc_pls": [roles.MSC(), {"model": PLSRegression(n_components=8)}],
             }
         },

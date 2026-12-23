@@ -101,7 +101,7 @@ def test_standard_snv_defaults_to_python_route(switch,monkeypatch: pytest.Monkey
     transform = routing.route_graph_node(
         {
             "kind": "transform",
-            "operator": {"class": "nirs4all.operators.transforms.scalers.StandardNormalVariate"},
+            "operator": {"class": "n4m:preprocessing.scatter.snv"},
             "params": {"axis": 1, "with_mean": True, "with_std": True, "ddof": 0, "copy": True},
         }
     )

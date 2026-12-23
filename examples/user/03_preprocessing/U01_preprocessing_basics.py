@@ -37,7 +37,6 @@ from sklearn.model_selection import ShuffleSplit
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Preprocessing Basics Example')
@@ -88,7 +87,7 @@ result_snv = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         "chart_2d",
-        StandardNormalVariate(),
+        roles.SNV(),
         "chart_2d",
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
@@ -159,7 +158,7 @@ print(f"   SecondDerivative - RMSE: {result_d2.best_rmse:.4f}")
 result_sg = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        SavitzkyGolay(window_length=11, polyorder=2, deriv=1),
+        roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp"),
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
@@ -194,7 +193,7 @@ print(f"   Gaussian (sigma=2) - RMSE: {result_gauss.best_rmse:.4f}")
 result_sg_smooth = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        SavitzkyGolay(window_length=11, polyorder=2, deriv=0),
+        roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=0, mode="interp"),
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
@@ -216,7 +215,7 @@ result_combined = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         "chart_2d",
-        StandardNormalVariate(),
+        roles.SNV(),
         FirstDerivative(),
         "chart_2d",
         ShuffleSplit(n_splits=2),
@@ -236,7 +235,7 @@ result_chain = nirs4all.run(
     pipeline=[
         roles.Detrend(),
         roles.MSC(),
-        SavitzkyGolay(window_length=11, polyorder=2, deriv=1),
+        roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp"),
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],

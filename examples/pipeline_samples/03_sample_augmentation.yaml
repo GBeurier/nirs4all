@@ -67,7 +67,7 @@ pipeline:
       random_state: 42
 
   # Step 5: Apply spectral preprocessing after augmentation
-  - class: nirs4all.operators.transforms.StandardNormalVariate
+  - class: n4m:preprocessing.scatter.snv
 
   # Step 6: Model
   - model:

@@ -20,6 +20,8 @@ Difficulty: ★★★☆☆
 import argparse
 import time
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -27,7 +29,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D05 Binary Search Sampler Example')
@@ -73,7 +74,7 @@ start_time = time.time()
 result_binary = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {
@@ -123,7 +124,7 @@ if args.comparison:
     result_tpe = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            StandardNormalVariate(),
+            roles.SNV(),
             MinMaxScaler(),
             ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
             {
@@ -187,7 +188,7 @@ print("-" * 80)
 result_multiphase = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        roles.SNV(),
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {

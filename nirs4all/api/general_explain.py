@@ -64,14 +64,13 @@ _NO_CLASS_PROBABILITIES = (
 
 
 def _is_affine_transform(operator: Any) -> bool:
+    from n4m import roles
     from sklearn.decomposition import PCA
     from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
-    from nirs4all.operators.transforms import SavitzkyGolay
-
     if operator is None or isinstance(operator, str) and operator == "passthrough":
         return True
-    if type(operator) is SavitzkyGolay:
+    if type(operator) is roles.SavitzkyGolay:
         return True
     if not type(operator).__module__.startswith("sklearn.") or isinstance(operator, MinMaxScaler) and operator.clip:
         return False

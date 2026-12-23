@@ -38,7 +38,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.transforms.scalers import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.native_results import _bytes_fingerprint
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.run_backend import run_via_dagml
@@ -108,7 +107,7 @@ def test_native_export_model_exact_and_no_warning(tmp_path: Path) -> None:
     predict(X_test) EXACTLY matches the dag-ml run's final-(test) y_pred (1e-6) AND emits NO stochastic
     warning (contrast: the P1c legacy bridge warns on an unseeded run)."""
     results_root = tmp_path / "results"
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline, dataset_path("regression"), workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI), venv_python=sys.executable, results_path=str(results_root),
@@ -145,7 +144,7 @@ def test_native_export_model_applies_y_inverse(tmp_path: Path) -> None:
     predict is in the ORIGINAL target space and matches the dag-ml run's final-(test) y_pred exactly."""
     results_root = tmp_path / "results"
     pipeline = [
-        SNV(), {"y_processing": MinMaxScaler()},
+        roles.SNV(), {"y_processing": MinMaxScaler()},
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)},
     ]
     result = run_via_dagml(
@@ -181,7 +180,7 @@ def test_native_export_model_applies_y_inverse(tmp_path: Path) -> None:
 def test_no_native_dir_exports_memory_capture_without_legacy_refit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A memory-only dag-ml run persists its captured refit model only on export."""
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline, dataset_path("regression"), workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI), venv_python=sys.executable,
@@ -223,7 +222,7 @@ def test_branch_run_refuses_without_legacy_refit(tmp_path: Path, monkeypatch: py
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {
             "branch": [
-                [SNV(), {"model": PLSRegression(n_components=5)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
@@ -277,7 +276,7 @@ def test_unloadable_artifact_refuses_without_legacy_refit(tmp_path: Path, monkey
     payload raises on unpickle) → export_model refuses and does not call legacy. The broad except around the
     native read makes this a stable refusal, not an escaped exception."""
     results_root = tmp_path / "results"
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline, dataset_path("regression"), workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI), venv_python=sys.executable, results_path=str(results_root),
@@ -324,7 +323,7 @@ def test_non_joblib_format_refuses_without_legacy_refit(tmp_path: Path, monkeypa
     """MUST-FIX 2: export_model(format="cloudpickle") on a native single-artifact run does NOT take the
     joblib-only native path and does NOT invoke the legacy bridge implicitly."""
     results_root = tmp_path / "results"
-    pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = run_via_dagml(
         pipeline, dataset_path("regression"), workdir=tmp_path / "work",
         dagml_cli=str(_DAGML_CLI), venv_python=sys.executable, results_path=str(results_root),

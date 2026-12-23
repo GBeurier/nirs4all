@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from nirs4all_io import MultimodalDataset, TensorSource
 from scipy.optimize import minimize_scalar
 from sklearn.cross_decomposition import PLSRegression
@@ -32,7 +33,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
-from nirs4all.operators.transforms import StandardNormalVariate
 
 torch = pytest.importorskip("torch")
 
@@ -456,7 +456,7 @@ def _merged_branch(case: dict[str, Any]) -> Fit:
 
 def _run_merged(case: dict[str, Any], workspace: Path, order: Rows | None = None, single: bool = False) -> Any:
     return nirs4all.run(
-        [_SPLIT, {"branch": [[StandardNormalVariate()], [StandardScaler()]]}, {"model": PLSRegression(2)}, {"merge": "features"}, {"model": Ridge(0.5)}],
+        [_SPLIT, {"branch": [[roles.SNV()], [StandardScaler()]]}, {"model": PLSRegression(2)}, {"merge": "features"}, {"model": Ridge(0.5)}],
         _table(case, order), **_options(workspace),
     )
 
@@ -477,7 +477,7 @@ def _augmented(case: dict[str, Any]) -> Fit:
 
 def _run_augmented(case: dict[str, Any], workspace: Path, order: Rows | None = None, single: bool = False) -> Any:
     return nirs4all.run(
-        [_SPLIT, {"sample_augmentation": {"transformers": [StandardNormalVariate()], "count": 1, "selection": "all"}}, {"model": Ridge(0.5)}],
+        [_SPLIT, {"sample_augmentation": {"transformers": [roles.SNV()], "count": 1, "selection": "all"}}, {"model": Ridge(0.5)}],
         _table(case, order), **_options(workspace),
     )
 

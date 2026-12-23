@@ -19,7 +19,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.identity import mint_identity
 from tests.integration.parity._datasets import dataset_path
 
@@ -59,7 +58,7 @@ def _pipeline() -> list[Any]:
         KFold(n_splits=3, shuffle=True, random_state=42),
         {
             "branch": [
-                [SNV(), {"model": PLSRegression(n_components=8)}],
+                [roles.SNV(), {"model": PLSRegression(n_components=8)}],
                 [roles.MSC(), {"model": PLSRegression(n_components=8)}],
                 [FirstDerivative(), {"model": PLSRegression(n_components=8)}],
             ]
@@ -89,7 +88,7 @@ def _pipeline_contract() -> dict[str, Any]:
             {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3, "shuffle": True, "random_state": 42}},
             {
                 "branch": [
-                    [{"class": "nirs4all.operators.transforms.StandardNormalVariate"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
+                    [{"class": "n4m:preprocessing.scatter.snv"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
                     [{"class": "n4m:preprocessing.scatter.msc"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
                     [{"class": "n4m:preprocessing.derivatives.first_derivative"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
                 ]
@@ -106,12 +105,12 @@ def _load_multi_dataset() -> Any:
 
 def _branch_specs(pipeline_contract: dict[str, Any]) -> list[dict[str, Any]]:
     transform_factories: dict[str, Callable[[], Any]] = {
-        "nirs4all.operators.transforms.StandardNormalVariate": SNV,
+        "n4m:preprocessing.scatter.snv": roles.SNV,
         "n4m:preprocessing.scatter.msc": roles.MSC,
         "n4m:preprocessing.derivatives.first_derivative": FirstDerivative,
     }
     short_names = {
-        "nirs4all.operators.transforms.StandardNormalVariate": "SNV",
+        "n4m:preprocessing.scatter.snv": "SNV",
         "n4m:preprocessing.scatter.msc": "MSC",
         "n4m:preprocessing.derivatives.first_derivative": "FirstDerivative",
     }

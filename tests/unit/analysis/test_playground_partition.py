@@ -9,7 +9,6 @@ from nirs4all.analysis.playground_partition import filter_batch, select_sample_i
 from nirs4all.analysis.playground_steps import augment_batch, transform_batch
 from nirs4all.analysis.playground_types import PreviewBatch
 from nirs4all.operators.filters import MetadataFilter
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 
 @pytest.fixture
@@ -63,10 +62,10 @@ def test_manual_selection_after_sampling_keeps_input_origins(batch):
 def test_preprocessing_and_cv_both_orders_keep_heldout_outside_folds(batch, order):
     processed = batch
     if order == "after":
-        processed = transform_batch(transform_batch(batch, StandardNormalVariate()), SavitzkyGolay(window_length=5))
+        processed = transform_batch(transform_batch(batch, roles.SNV()), roles.SavitzkyGolay(window_length=5, polyorder=3, mode="interp"))
     actual, messages = split_batch(processed, KFold(n_splits=3, shuffle=True, random_state=8))
     if order == "before":
-        processed = transform_batch(transform_batch(batch, StandardNormalVariate()), SavitzkyGolay(window_length=5))
+        processed = transform_batch(transform_batch(batch, roles.SNV()), roles.SavitzkyGolay(window_length=5, polyorder=3, mode="interp"))
     train_indices = np.flatnonzero(batch.partitions == "train")
     expected = list(KFold(n_splits=3, shuffle=True, random_state=8).split(batch.x[train_indices]))
     for item, (train, val) in zip(actual["folds"], expected, strict=True):
@@ -80,7 +79,7 @@ def test_preprocessing_and_cv_both_orders_keep_heldout_outside_folds(batch, orde
 
 def test_train_only_split_after_filter_and_augmentation_uses_row_partitions(batch):
     selected, _ = select_sample_indices(batch, [0, 1, 2, 4, 6, 7, 9, 10])
-    augmented, _ = augment_batch(selected, StandardNormalVariate(), copies=1)
+    augmented, _ = augment_batch(selected, roles.SNV(), copies=1)
     result, _ = split_batch(augmented, KFold(n_splits=2))
     for fold in result["folds"]:
         for key in ("train_indices", "test_indices"):
