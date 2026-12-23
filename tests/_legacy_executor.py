@@ -368,7 +368,7 @@ class PipelineExecutor:
         """
         # Build chain from trace and save to store
         if trace_recorder is not None and store and pipeline_id:
-            from nirs4all.pipeline.storage.chain_builder import ChainBuilder
+            from tests._legacy_store.chain_builder import ChainBuilder
             relation_replay_manifest = self._relation_replay_manifest_from_dataset(dataset)
             trace = trace_recorder.finalize(
                 preprocessing_chain=dataset.short_preprocessings_str(),

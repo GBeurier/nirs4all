@@ -215,7 +215,6 @@ nirs4all = [
     "py.typed",
     "compatibility_ledger.json",
     "native_capability_matrix.v1.json",
-    "pipeline/storage/contracts/*.json",
 ]
 
 [tool.setuptools.dynamic]

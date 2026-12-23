@@ -32,7 +32,6 @@ from nirs4all.core.metrics import infer_ascending as _infer_ascending_for_metric
 from nirs4all.pipeline.analysis.topology import PipelineTopology
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
 from tests._legacy_refit.config_extractor import RefitConfig
 from tests._legacy_refit.executor import (
     RefitResult,
@@ -40,6 +39,7 @@ from tests._legacy_refit.executor import (
     _inject_best_params,
     _step_is_splitter,
 )
+from tests._legacy_store.store_schema import REFIT_CONTEXT_STACKING
 
 logger = get_logger(__name__)
 

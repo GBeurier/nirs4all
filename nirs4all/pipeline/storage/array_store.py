@@ -5,18 +5,17 @@ sample_indices, weights) in one Parquet file per dataset, with Zstd compression.
 file embeds lightweight metadata columns (model_name, fold_id, partition,
 metric, val_score, task_type) making it self-describing and portable.
 
-The relational metadata (runs, pipelines, chains, full scores) stays in
-SQLite.  This module only manages the array sidecar files.
+This module manages array files only. A workspace keeps its own arrays:
+read them with ``WorkspaceStore.get_prediction(id, load_arrays=True)``.
 
 Classification string/int64 targets use optional versioned JSON label columns,
 with a sorted typed vocabulary and integer positions. These positions describe
 storage only: they never change the model's probability-column class order.
 Purely numerical files retain their historical schema and target representation.
 
-Workspace layout::
+Layout::
 
-    workspace/
-        store.sqlite          # Metadata only
+    folder/
         arrays/
             wheat.parquet     # All prediction arrays for dataset "wheat"
             corn.parquet      # All prediction arrays for dataset "corn"
@@ -552,8 +551,7 @@ class ArrayStore:
     def pending_tombstone_count(self) -> int:
         """Number of deletes pending physical removal.
 
-        Cheap (single small JSON read, no Parquet access) — used to gate the
-        startup reconciliation and the auto-compaction in ``WorkspaceStore``.
+        Cheap: one small JSON read, no Parquet access.
         """
         return len(self._read_tombstones())
 
@@ -568,14 +566,9 @@ class ArrayStore:
         Args:
             dataset_name: If given, compact only that dataset's file.
                 If ``None``, compact all datasets.
-            live_ids: Prediction IDs that are LIVE in committed SQLite metadata.
-                When given, a tombstoned id that is still live is NEVER removed —
-                its stale tombstone is dropped instead. Stale tombstones arise from
-                a crash or rollback between a SQLite write and the matching
-                tombstone write (e.g. the ``save_prediction`` upsert window).
-                When ``None``, tombstones are applied as-is; callers with access to
-                the SQLite metadata should prefer ``WorkspaceStore.compact_arrays``,
-                which also snapshots the live ids under the process lock.
+            live_ids: IDs of the predictions that are still in use. The arrays
+                of such an ID are never removed: its tombstone is dropped instead.
+                When ``None``, all tombstones are applied.
 
         Returns:
             Stats per dataset::
@@ -583,14 +576,6 @@ class ArrayStore:
                 {dataset: {rows_before, rows_after, rows_removed,
                            bytes_before, bytes_after}}
         """
-        return self._compact_unlocked(dataset_name, live_ids)
-
-    def _compact_unlocked(self, dataset_name: str | None = None, live_ids: set[str] | None = None) -> dict[str, dict[str, Any]]:
-        """:meth:`compact` body. The caller MUST hold :meth:`_process_lock` — either
-        via the decorated :meth:`compact`, or explicitly like
-        ``WorkspaceStore.compact_arrays``, which takes the lock BEFORE snapshotting
-        the live SQLite ids so a concurrent delete-then-tombstone cannot make a
-        fresh tombstone look stale (it would be cleared and the arrays leaked)."""
         tombstones = self._read_tombstones()
         tombstone_ids = set(tombstones.keys())
         stale_ids: set[str] = set()

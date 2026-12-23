@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-# Historical v5 summary field retained for the frozen reference assertions.
-KEY = "dagml_target_domain_summaries"
-
 
 class TargetDomainComparisonError(ValueError):
     """Stored results cannot be compared across captured target domains."""

@@ -12,6 +12,10 @@ import sqlite3
 # version-significant way. Stamped into the database via PRAGMA user_version.
 SCHEMA_VERSION: int = 5
 
+# Values of ``refit_context`` in the rows of a final model.
+REFIT_CONTEXT_STANDALONE: str = "standalone"
+REFIT_CONTEXT_STACKING: str = "stacking"
+
 # =========================================================================
 # Table DDL
 # =========================================================================

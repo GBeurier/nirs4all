@@ -1,8 +1,8 @@
 """Splitter (CV) configuration extraction from stored pipeline configs.
 
 Answers "which cross-validation setup did this pipeline use?" from the
-``expanded_config`` JSON the workspace store persists per pipeline — the
-canonical step list written by :meth:`WorkspaceStore.begin_pipeline`.
+``expanded_config`` that the workspace keeps for each pipeline: its list of
+steps.
 
 This inference previously lived in the nirs4all-studio HTTP layer (BV-07 in
 its 2026-06-05 tech-debt closeout): the studio hand-parsed the library's own

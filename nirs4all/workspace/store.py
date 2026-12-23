@@ -35,6 +35,7 @@ from ._project import (
     snapshot_pin,
 )
 from ._results import ResultKind, list_result_rows, read_result
+from ._retired import STORE, missing_attribute
 from ._tables import PREDICTION_COLUMNS, RELATION_COLUMNS
 
 if TYPE_CHECKING:
@@ -213,6 +214,10 @@ class WorkspaceStore:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+    if not TYPE_CHECKING:  # A type checker reports these names as unknown.
+        def __getattr__(self, name: str) -> Any:
+            raise missing_attribute(self, name, STORE)
 
     def check_identity(self, workspace_id: str | None, revision: int | None) -> None:
         """Check optional caller pins against this handle before exposing any records."""

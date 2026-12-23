@@ -228,6 +228,12 @@ class Predictions:
         if db_path is not None:
             self._open_from_path(Path(db_path), dataset_name=dataset_name, load_arrays=load_arrays)
 
+    if not TYPE_CHECKING:  # A type checker reports these names as unknown.
+        def __getattr__(self, name: str) -> Any:
+            from nirs4all.workspace._retired import PREDICTIONS, missing_attribute
+
+            raise missing_attribute(self, name, PREDICTIONS)
+
     # ------------------------------------------------------------------
     # Path auto-detection
     # ------------------------------------------------------------------

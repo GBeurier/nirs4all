@@ -8,7 +8,7 @@ When a pipeline has multiple model steps, the builder produces one chain
 per model step so that each prediction can be resolved independently.
 
 Example:
-    >>> from nirs4all.pipeline.storage.chain_builder import ChainBuilder
+    >>> from tests._legacy_store.chain_builder import ChainBuilder
     >>> chain_builder = ChainBuilder(trace, artifact_registry)
     >>> for chain_data in chain_builder.build_all():
     ...     store.save_chain(pipeline_id=pipeline_id, **chain_data)
