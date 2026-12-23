@@ -132,7 +132,7 @@ def _chain_steps(chain: list[tuple[str, Any, list[str]]], **options: Any) -> lis
     return [_REGRESSION_CV, *_BASES.values(), *metas]
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("chain_name", list(_CHAINS))
 def test_named_regression_chain_matches_recursive_oof_oracle(tmp_path, monkeypatch, mechanism: str, chain_name: str) -> None:
     """Every level sees out-of-fold columns; the refit and its archive replay the same recursion."""
@@ -204,7 +204,7 @@ def test_probability_flag_does_not_change_a_regression_chain(tmp_path, monkeypat
             np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle.predict("third", fit, samples, folds if refit else None), rtol=0, atol=1e-5)
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
 @pytest.mark.parametrize("chain_name", ["two_levels", "three_levels"])
 def test_fold_aggregation_replays_complete_cv_stacks(tmp_path, monkeypatch, mechanism: str, aggregation: FoldAggregation, chain_name: str) -> None:

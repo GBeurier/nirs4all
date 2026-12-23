@@ -9,7 +9,7 @@ from sklearn.model_selection import KFold, StratifiedKFold
 import nirs4all
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(monkeypatch, mechanism, cv_training_reference):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path

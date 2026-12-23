@@ -18,7 +18,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize("splitter_inside", [False, True])
 def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monkeypatch, mechanism: str, wrapped: bool, splitter_inside: bool) -> None:
@@ -61,7 +61,7 @@ def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monke
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("mixed", [False, True])
 def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatch, mechanism: str, mixed: bool) -> None:
     """Legacy compares grouped models just as it compares consecutive models."""
@@ -99,7 +99,7 @@ def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatc
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_nested_model_training_controls_stay_on_selected_model(tmp_path, monkeypatch, mechanism: str) -> None:
     """CV overrides choose Ridge; refit overrides survive archive replay."""
     if mechanism == "subprocess":

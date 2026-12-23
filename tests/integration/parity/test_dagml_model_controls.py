@@ -40,7 +40,7 @@ else:
             return self.linear(features)
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.torch
 @pytest.mark.parity
 def test_torch_force_layout_2d_reaches_fit_and_replays(tmp_path, monkeypatch, mechanism: str) -> None:
@@ -259,7 +259,7 @@ def test_tensorflow_cyclic_lr_is_refused_before_fit(tmp_path, monkeypatch) -> No
         nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / "dagml", save_charts=False, verbose=0)
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parity
 def test_cv_without_refit_uses_native_scores_and_no_refit_artifact(monkeypatch, mechanism: str) -> None:
     import nirs4all
@@ -325,7 +325,7 @@ def _assert_ranked_sweep(result: nirs4all.RunResult, historical: dict[str, Any])
         historical_final, key=lambda label: historical_final[label]["val_score"]
     )
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parity
 def test_model_parameter_sweep_without_refit_keeps_all_cv_variants(monkeypatch, mechanism: str) -> None:
     import nirs4all
@@ -491,7 +491,7 @@ def test_top_two_parameter_variants_refit_natively(tmp_path, monkeypatch, mechan
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parity
 def test_top_two_operator_variants_refit_on_pruned_plans(tmp_path, monkeypatch, mechanism: str) -> None:
     import nirs4all

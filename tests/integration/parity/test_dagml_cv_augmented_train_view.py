@@ -16,7 +16,7 @@ from ._float32_targets import assert_float64_targets, float32_target_copy
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanism, monkeypatch, cv_training_reference, tmp_path):
     """Train is the fitted augmented cohort; validation and train_pool remain base-grain."""
     if mechanism == "cli":

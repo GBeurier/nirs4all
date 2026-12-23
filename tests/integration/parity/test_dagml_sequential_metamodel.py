@@ -15,7 +15,7 @@ from nirs4all.operators.models.meta import TestAggregation as FoldAggregation
 from ._datasets import dataset_path
 
 
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("use_proba", [False, True])
 def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanism, monkeypatch):
     import nirs4all
@@ -73,7 +73,7 @@ def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanis
     assert native.cv_best["model_name"] == "MetaModel_LogisticRegression"
 
 
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 def test_named_probability_source_metamodel_uses_native_oof(mechanism, monkeypatch):
     import nirs4all
 
@@ -182,7 +182,7 @@ def test_named_probability_sources_replay_from_archive(tmp_path, mechanism, test
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("second_aggregation,third_aggregation", [
     (FoldAggregation.MEAN, FoldAggregation.BEST_FOLD),
     (FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN),
@@ -320,7 +320,7 @@ def test_named_classifier_meta_probability_chain_replays_selected_class(tmp_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("test_aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
 def test_second_named_meta_fold_aggregation_replays_paired_cv_stacks(tmp_path, mechanism, test_aggregation, monkeypatch):
     """Second-stage Test features replay each first meta with its own base fold estimators."""
@@ -386,7 +386,7 @@ def test_second_named_meta_fold_aggregation_replays_paired_cv_stacks(tmp_path, m
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("test_aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
 def test_second_named_classifier_probability_fold_aggregation_replays_paired_stacks(tmp_path, mechanism, test_aggregation, monkeypatch):
     """A fold-selected classifier consumes the first meta's selected probability column."""

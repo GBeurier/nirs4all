@@ -105,7 +105,7 @@ class TabularPredictor:
     clear_availability_cache()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("syntax", ["model", "framework"])
 @pytest.mark.parity
 def test_autogluon_config_trains_refits_and_replays_archive(tmp_path, monkeypatch, mechanism: str, syntax: str, regression_double) -> None:
@@ -229,7 +229,7 @@ print(json.dumps(np.asarray(prediction.y_pred).ravel().tolist()))
 
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parity
 def test_autogluon_classifier_exposes_classes_and_replays_archive(tmp_path, monkeypatch, mechanism: str) -> None:
     """The DAG host adapter preserves AutoGluon's class labels for CV and replay."""

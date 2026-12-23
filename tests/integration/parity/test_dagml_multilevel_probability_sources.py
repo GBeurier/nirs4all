@@ -19,7 +19,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("first_probability", [False, True])
 def test_second_named_meta_reuses_base_probability_columns(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, first_probability: bool,

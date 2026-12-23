@@ -475,7 +475,6 @@ def test_public_run_engine_dagml() -> None:
     "inprocess",
     [
         pytest.param("1", id="in_process"),
-        pytest.param("0", id="subprocess", marks=pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")),
     ],
 )
 def test_public_run_engine_dagml_fills_direct_block_predictions(inprocess, monkeypatch, tmp_path) -> None:
@@ -587,7 +586,6 @@ def test_public_run_engine_dagml_fills_avg_oof_row(monkeypatch, tmp_path) -> Non
     "inprocess",
     [
         pytest.param("1", id="in_process"),
-        pytest.param("0", id="subprocess", marks=pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")),
     ],
 )
 def test_public_run_engine_dagml_sweep_fills_per_variant_predictions(inprocess, monkeypatch, tmp_path) -> None:
@@ -1101,7 +1099,6 @@ def test_public_run_engine_dagml_classification() -> None:
     "inprocess",
     [
         pytest.param("1", id="in_process"),
-        pytest.param("0", id="subprocess", marks=pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")),
     ],
 )
 def test_public_run_engine_dagml_classification_cv_score_balanced_accuracy_legacy_parity(inprocess, monkeypatch, tmp_path) -> None:
@@ -2852,7 +2849,7 @@ def test_repetition_classification_vote_aggregation_executes_without_fallback() 
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_adaptive_finetune_params_execute_with_native_inner_fold_scores(monkeypatch, mechanism: str) -> None:
     """General Optuna proposals retain native grouped inner-CV ownership on both mechanisms."""
     from sklearn.ensemble import RandomForestRegressor

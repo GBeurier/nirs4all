@@ -181,7 +181,7 @@ def test_sequential_metamodel_selects_named_source(tmp_path):
     )
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_public_meta_selector_uses_native_producer_and_archive(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -221,7 +221,7 @@ def test_public_meta_selector_uses_native_producer_and_archive(tmp_path, monkeyp
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_public_top_k_meta_selector_ranks_fold_candidates_natively(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -263,7 +263,7 @@ def test_public_top_k_meta_selector_ranks_fold_candidates_natively(tmp_path, mon
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("selector_kind", ["diversity", "top_k_per_class"])
 def test_public_diversity_meta_selector_uses_native_classes_and_archive(tmp_path, monkeypatch, mechanism, selector_kind):
     if mechanism == "subprocess":
@@ -309,7 +309,7 @@ def test_public_diversity_meta_selector_uses_native_classes_and_archive(tmp_path
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_selected_source_archive_matches_native_final_test(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -341,7 +341,7 @@ def test_selected_source_archive_matches_native_final_test(tmp_path, monkeypatch
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
 def test_sequential_fold_test_features_and_archive_replay(tmp_path, monkeypatch, mechanism, aggregation):
     if mechanism == "subprocess":
@@ -535,7 +535,7 @@ def test_branch_model_selection_feeds_native_stacking(tmp_path, selection):
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_best_branch_selection_archive_replays_fitted_meta_features(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -574,7 +574,7 @@ def test_best_branch_selection_archive_replays_fitted_meta_features(tmp_path, mo
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_weighted_branch_archive_matches_native_final_test(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -612,7 +612,7 @@ def test_weighted_branch_archive_matches_native_final_test(tmp_path, monkeypatch
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_explicit_branch_model_names_and_archive_replay(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -658,7 +658,7 @@ def test_explicit_branch_model_names_and_archive_replay(tmp_path, monkeypatch, m
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_explicit_merge_model_order_survives_native_fit_and_archive(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path

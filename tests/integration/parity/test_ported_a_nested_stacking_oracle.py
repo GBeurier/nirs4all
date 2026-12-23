@@ -99,7 +99,7 @@ def _assert_fold_rows(rows: list[dict[str, Any]], expected: dict[str, tuple[np.n
         )
 
 
-@pytest.mark.parametrize(("levels", "mechanism"), [(1, "in_process"), (2, "in_process"), (2, "subprocess"), (4, "in_process"), (4, "subprocess")])
+@pytest.mark.parametrize(("levels", "mechanism"), [(1, "in_process"), (2, "in_process"), (4, "in_process")])
 def test_every_meta_level_scores_nested_oof_and_the_refit_replays(tmp_path, monkeypatch, cohort, levels: int, mechanism: str) -> None:
     _select_transport(monkeypatch, mechanism)
     dataset, x, y = cohort

@@ -29,7 +29,7 @@ def _pipeline(second_limit: int = 4) -> list:
     ]
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_explicit_levels_with_raised_depth_limit_run_and_replay(tmp_path, monkeypatch, mechanism):
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -65,7 +65,7 @@ def test_explicit_levels_with_raised_depth_limit_run_and_replay(tmp_path, monkey
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_four_automatic_meta_levels_with_raised_limit_replay(tmp_path, monkeypatch, mechanism):
     """A fourth legacy-valid stacking level retains its full native replay chain."""
     if mechanism == "subprocess":

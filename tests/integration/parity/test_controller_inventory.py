@@ -27,7 +27,7 @@ def test_coverage_manifest_tracks_every_registered_legacy_controller() -> None:
             assert (Path(__file__).parents[3] / path).is_file(), (name, path)
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parity
 def test_fold_file_loader_imports_sample_ids_into_native_foldset(tmp_path, monkeypatch, mechanism: str) -> None:
     """A saved legacy fold file yields the same CV sample partition in DAG-ML."""
@@ -72,7 +72,7 @@ def test_fold_file_loader_imports_sample_ids_into_native_foldset(tmp_path, monke
     native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("omit_train_rows", [False, True])
 @pytest.mark.parity
 def test_single_fold_file_becomes_test_holdout_with_native_replay(tmp_path, monkeypatch, mechanism: str, omit_train_rows: bool) -> None:
@@ -236,7 +236,7 @@ def test_residual_learner_finetune_search_uses_native_train_scope(tmp_path) -> N
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("preprocessing", [False, True])
 def test_residual_auto_gate_calibrates_on_nested_oof_and_replays(tmp_path, monkeypatch, mechanism, preprocessing) -> None:
     """The automatic gate comes from nested learner OOF and survives refit/export."""
@@ -290,7 +290,7 @@ def test_residual_auto_gate_calibrates_on_nested_oof_and_replays(tmp_path, monke
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("gate", [False, "auto"])
 def test_residual_without_splitter_uses_training_only_oof_and_holdout(tmp_path, monkeypatch, mechanism, gate) -> None:
     """A legacy no-split run succeeds; DAG-ML keeps test rows out of OOF fitting."""

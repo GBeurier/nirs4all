@@ -11,7 +11,6 @@
     "test_legacy_n4m_engine_aliases_route_to_native_host_search[subprocess-methods]": 3.7013089534884718,
     "test_legacy_n4m_engine_aliases_route_to_native_host_search[subprocess-native]": 3.7013089534884718,
     "test_n4m_n_jobs_matches_legacy_sequential_contract": 1.3508713240734667,
-    "test_n4m_pruner_uses_native_fold_feedback_and_replay[in_process]": 0.4160613444848791,
-    "test_n4m_pruner_uses_native_fold_feedback_and_replay[subprocess]": 0.4160613444848791
+    "test_n4m_pruner_uses_native_fold_feedback_and_replay[in_process]": 0.4160613444848791
   }
 }

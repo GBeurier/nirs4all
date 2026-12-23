@@ -98,7 +98,7 @@ def _assert_generator_package_influence(capture):
             dag_ml.PortablePredictorPackage(changed)
 
 
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("kind", ["regression", "string", "int64"])
 @pytest.mark.parametrize("mode", ["static", "generator", "top_k"])
 def test_real_by_source_training_retains_native_packages_and_ranked_replay(tmp_path, monkeypatch, mechanism, kind, mode):

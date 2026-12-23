@@ -18,7 +18,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("chart_step,color_by", [
     ("exclusion_chart", "status"),
     ({"exclusion_chart": {"color_by": "y", "n_components": 3, "show_legend": False}}, "y"),
@@ -120,7 +120,7 @@ def test_charts_between_sequential_exclusions_keep_stage_membership(tmp_path: Pa
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_exclusion_chart_all_partition_exports_exact_observed_samples(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:

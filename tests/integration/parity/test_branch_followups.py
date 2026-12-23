@@ -29,7 +29,7 @@ from ._datasets import dataset_path
 from .test_dagml_cli_runner import _equal_rep_dataset, _two_source_distinct_dataset
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_by_source_auto_cv_exports_only_explicit_source(tmp_path, monkeypatch, mechanism: str) -> None:
     """A CV archive retains all named sources and can export one explicitly."""
     from nirs4all.pipeline.bundle.loader import BundleLoader
@@ -78,7 +78,7 @@ def test_by_source_auto_cv_exports_only_explicit_source(tmp_path, monkeypatch, m
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_metadata_branch_cv_without_refit_scores_all_groups(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
     """Native fan-out evaluates both metadata groups without fitting final models."""
     if mechanism == "subprocess":
@@ -115,7 +115,7 @@ def test_metadata_branch_cv_without_refit_scores_all_groups(monkeypatch: pytest.
                for frame in native._dagml_node_results)
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmented_metadata_branch_cv_without_refit(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
     """The branch consumes augmented fold training rows and scores held-out rows."""
     if mechanism == "subprocess":

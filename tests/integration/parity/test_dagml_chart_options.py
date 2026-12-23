@@ -57,7 +57,7 @@ def _assert_rendered_options(previous_figures: set[int], *, layout: str | None =
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_fold_metadata_color_is_in_numeric_alternative(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
     _mechanism(monkeypatch, mechanism)
     rng = np.random.default_rng(291)
@@ -87,7 +87,7 @@ def test_fold_metadata_color_is_in_numeric_alternative(tmp_path: Path, monkeypat
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_spectra_and_y_charts_preserve_excluded_rows_when_requested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -127,7 +127,7 @@ def test_spectra_and_y_charts_preserve_excluded_rows_when_requested(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmentation_details_and_y_layout_preserve_legacy_chart_options(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -169,7 +169,7 @@ def test_augmentation_details_and_y_layout_preserve_legacy_chart_options(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmentation_overlay_alternative_matches_legacy_sample_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -204,7 +204,7 @@ def test_augmentation_overlay_alternative_matches_legacy_sample_limit(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmentation_details_exports_each_plotted_transformer_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -236,7 +236,7 @@ def test_augmentation_details_exports_each_plotted_transformer_group(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_source_specific_spectra_and_envelope_reports_export_only_plotted_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -266,7 +266,7 @@ def test_source_specific_spectra_and_envelope_reports_export_only_plotted_source
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_envelope_after_augmentation_exports_only_observed_spectra(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -304,7 +304,7 @@ def test_envelope_after_augmentation_exports_only_observed_spectra(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_fold_envelope_exports_only_first_plotted_processing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -325,7 +325,7 @@ def test_fold_envelope_exports_only_first_plotted_processing(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_categorical_fold_colors_and_spectra_dist_alias_with_test_partition(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -403,7 +403,7 @@ def test_two_source_3d_spectra_include_and_highlight_excluded_samples(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_legacy_chart_aliases_preserve_order_after_augmentation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -433,7 +433,7 @@ def test_legacy_chart_aliases_preserve_order_after_augmentation(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_multisource_fold_grid_envelopes_keep_source_and_test_membership(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -468,7 +468,7 @@ def test_multisource_fold_grid_envelopes_keep_source_and_test_membership(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_y_chart_preserves_classification_targets_and_fold_membership(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:

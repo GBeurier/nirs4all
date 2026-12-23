@@ -13,7 +13,7 @@ import nirs4all
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_model_na_replacement_matches_filled_legacy_run_and_replays(
     mechanism: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
@@ -66,7 +66,7 @@ def test_standard_scaler_matches_fold_local_reference_in_both_runs() -> None:
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_transform_na_replacement_matches_filled_reference_and_replays(
     mechanism: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:

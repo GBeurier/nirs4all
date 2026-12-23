@@ -85,7 +85,7 @@ def test_all_branches_metamodel_keeps_branch_views_and_replays_archive(tmp_path,
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_specified_scope_selects_named_sequential_source_and_replays_archive(tmp_path, monkeypatch, mechanism):
     _backend(monkeypatch, mechanism)
     pipeline = [

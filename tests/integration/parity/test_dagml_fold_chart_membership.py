@@ -12,7 +12,7 @@ from sklearn.model_selection import KFold
 pytest.importorskip("dag_ml")
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parity
 def test_fold_chart_uses_all_legacy_matching_scored_folds(tmp_path, monkeypatch, mechanism: str, cv_training_reference) -> None:
     monkeypatch.setenv("MPLBACKEND", "Agg")

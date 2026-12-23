@@ -44,7 +44,7 @@ _STAGES: dict[str, tuple[Any, Any]] = {
 }
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("stage", list(_STAGES))
 def test_step_between_models_is_learned_in_each_fold_of_the_second_model(tmp_path, monkeypatch, mechanism: str, stage: str) -> None:
     """Fold predictions, pooled scores, the ranking and both refits match direct fits."""

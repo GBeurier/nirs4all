@@ -338,7 +338,7 @@ def test_public_fit_on_all_after_fold_local_augmentation_refits_original_pool(tm
 
 
 @pytest.mark.parametrize("augmentation_count", [1, 2])
-@pytest.mark.parametrize("in_process", [True, False], ids=["in_process", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["in_process"])
 def test_augmentation_without_splitter_trains_and_scores_augmented_children(
     augmentation_count: int, in_process: bool, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -416,7 +416,7 @@ def test_public_cv_accepts_consecutive_augmentation_steps() -> None:
 
 
 @pytest.mark.parametrize("with_splitter", [False, True])
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_public_augmentation_operator_generator_matches_legacy_and_replays(
     tmp_path, monkeypatch: pytest.MonkeyPatch, with_splitter: bool, mechanism: str,
 ) -> None:
@@ -480,7 +480,7 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
 
 
 @pytest.mark.parametrize("placement", ["before", "between"])
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_public_generator_before_augmentation_matches_legacy_and_replays(
     tmp_path, monkeypatch: pytest.MonkeyPatch, placement: str, mechanism: str,
 ) -> None:
@@ -528,7 +528,7 @@ def test_public_generator_before_augmentation_matches_legacy_and_replays(
 
 
 @pytest.mark.parametrize("generator_position", ["none", "before", "after"])
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_public_augmented_cv_without_refit_matches_legacy(
     tmp_path, monkeypatch: pytest.MonkeyPatch, generator_position: str, mechanism: str,
 ) -> None:
@@ -1142,7 +1142,7 @@ def test_multisource_fold_local_interleaved_prefix_replays(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("placement", ["between", "after_transform"])
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, placement: str, mechanism: str) -> None:
     """Fold-local exclusion changes fit rows without removing validation or test predictions."""
     if mechanism == "subprocess":

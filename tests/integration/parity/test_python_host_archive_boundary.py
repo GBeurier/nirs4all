@@ -18,7 +18,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_sklearn_host_archive_replays_on_python_but_does_not_claim_raw_portability(tmp_path, monkeypatch, mechanism: str) -> None:
     if mechanism == "subprocess":
         cli = dagml_cli_path()

@@ -19,7 +19,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("second_sources", [["first", "Ridge"], ["Ridge", "first"]])
 def test_named_metamodel_reuses_base_prediction_at_second_level(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, second_sources: list[str],

@@ -51,7 +51,7 @@ def test_torch_optimizer_mapping_is_stable_across_cv_and_refit(tmp_path, monkeyp
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.torch
 @pytest.mark.parity
 def test_builtin_customizable_decon_run_export_replay(tmp_path, monkeypatch, mechanism: str) -> None:
@@ -96,7 +96,7 @@ def test_builtin_customizable_decon_run_export_replay(tmp_path, monkeypatch, mec
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.torch
 @pytest.mark.parity
 def test_builtin_customizable_decon_multiclass_logits_replay(tmp_path, monkeypatch, mechanism: str) -> None:

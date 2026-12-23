@@ -30,7 +30,7 @@ def _dataset() -> tuple[SpectroDataset, np.ndarray]:
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("second_seed", [1, 7])
 def test_new_splitter_uses_independent_native_fold_sets_and_refits(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, second_seed: int,

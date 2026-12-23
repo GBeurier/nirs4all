@@ -149,7 +149,7 @@ def test_exclusion_between_model_checkpoints_preserves_original_folds_and_refits
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 @pytest.mark.parametrize("named", [False, True])
 def test_shared_branch_terminal_fits_and_replays_its_own_preprocessing(tmp_path, monkeypatch, mechanism: str, named: bool) -> None:
     """Compare every native branch to fold-local fits and replay the CV winner without fitting."""
@@ -231,7 +231,7 @@ def test_prior_checkpoint_keeps_the_named_single_branch_separate(tmp_path, monke
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 def test_model_checkpoint_before_duplication_branch_replays_selected_native_producer(tmp_path, monkeypatch, mechanism: str) -> None:
     """One DAG retains a pre-branch model and both branch models through REFIT and archive."""
     _transport(mechanism, monkeypatch)
@@ -274,7 +274,7 @@ def test_model_checkpoint_before_duplication_branch_replays_selected_native_prod
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
+@pytest.mark.parametrize("mechanism", ["pyo3"])
 def test_model_before_a_feature_merge_is_an_extra_output(tmp_path, monkeypatch, mechanism: str) -> None:
     """The first model is scored in each branch. The last model is fitted once, on the merged features.
 

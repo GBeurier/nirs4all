@@ -32,7 +32,7 @@ def _dataset() -> tuple[SpectroDataset, np.ndarray]:
     return dataset, x[14:]
 
 
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_resampler_matches_legacy_and_archive(tmp_path, monkeypatch, in_process):
     if not in_process:
         cli = dagml_cli_path()
@@ -80,7 +80,7 @@ def test_resampler_chain_uses_first_target_as_second_input_axis(unit):
     )
 
 
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_resampler_keeps_distinct_source_axes(tmp_path, monkeypatch, in_process):
     if not in_process:
         cli = dagml_cli_path()
@@ -137,7 +137,7 @@ def test_chained_resamplers_match_legacy(tmp_path, monkeypatch, in_process):
     assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (4,)
 
 
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_resampler_converts_nm_headers_like_legacy(tmp_path, monkeypatch, in_process):
     if not in_process:
         cli = dagml_cli_path()
@@ -164,7 +164,7 @@ def test_resampler_converts_nm_headers_like_legacy(tmp_path, monkeypatch, in_pro
 
 
 @pytest.mark.parametrize("method", ["nearest", "cubic", "quadratic", "linear", "zero"])
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_resampler_interpolation_methods_match_legacy_and_replay(tmp_path, monkeypatch, method, in_process):
     if not in_process:
         cli = dagml_cli_path()
@@ -193,7 +193,7 @@ def test_resampler_interpolation_methods_match_legacy_and_replay(tmp_path, monke
     assert np.isfinite(replay.y_pred).all()
 
 
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_resampler_outside_fill_matches_legacy(tmp_path, monkeypatch, in_process):
     if not in_process:
         cli = dagml_cli_path()

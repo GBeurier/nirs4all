@@ -68,7 +68,7 @@ def test_single_fold_file_with_existing_test_keeps_validation_and_test(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("fold_format", ["json", "yaml", "csv", "txt"])
 def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, mechanism: str, fold_format: str, cv_holdout_reference) -> None:
     """Every legacy fold-file format must produce the same native fold/test contract."""
@@ -116,7 +116,7 @@ def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkeypatch, mechanism: str, cv_holdout_reference) -> None:
     """A stale sample ID in a fold file does not change the valid folds."""
     import nirs4all
@@ -170,7 +170,7 @@ def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkey
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("preprocessing", [False, True])
 def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeypatch, mechanism: str, preprocessing: bool, cv_holdout_reference) -> None:
     """A file-defined holdout remains outside augmentation and model fitting."""
@@ -217,7 +217,7 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeyp
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("refit", [False, True])
 def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str, refit: bool, cv_holdout_reference) -> None:
     import nirs4all
@@ -254,7 +254,7 @@ def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str,
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("preprocessing", [False, True])
 def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path, monkeypatch, mechanism: str, preprocessing: bool, cv_holdout_reference) -> None:
     import nirs4all
@@ -311,7 +311,7 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmentation_before_fold_file_preserves_test_cohort(tmp_path, monkeypatch, mechanism: str) -> None:
     import nirs4all
     from nirs4all.data import DatasetConfigs

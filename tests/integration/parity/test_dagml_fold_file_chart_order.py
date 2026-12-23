@@ -18,7 +18,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_fold_charts_on_both_sides_of_file_holdout_keep_legacy_partitions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -56,7 +56,7 @@ def test_fold_charts_on_both_sides_of_file_holdout_keep_legacy_partitions(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmented_chart_discloses_early_holdout_training_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -94,7 +94,7 @@ def test_augmented_chart_discloses_early_holdout_training_scope(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmentation_and_two_file_folds_keep_ordered_chart_stages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:

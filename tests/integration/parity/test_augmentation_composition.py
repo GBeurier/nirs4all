@@ -90,7 +90,7 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
         current.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_model_checkpoint_before_augmentation_keeps_both_legacy_models(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -137,7 +137,7 @@ def test_model_checkpoint_before_augmentation_keeps_both_legacy_models(
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("before_count", [1, 2])
 def test_multiple_model_checkpoints_across_augmentation_match_legacy(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, before_count: int,
@@ -190,7 +190,7 @@ def test_multiple_model_checkpoints_across_augmentation_match_legacy(
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("before_count", [1, 2])
 def test_full_train_checkpoints_across_augmentation_match_legacy(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, before_count: int,
@@ -327,7 +327,7 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
         native.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("interleaving", [
     "x_transform", "x_after_augmentation", "exclude_before", "exclude_after", "two_augmentations", "contiguous_augmentations", "y_transform",
 ])

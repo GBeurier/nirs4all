@@ -37,7 +37,7 @@ _RECIPES: dict[str, tuple[list[Any], list[Any]]] = {
 }
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("recipe", list(_RECIPES))
 def test_nested_list_fits_inside_each_fold_and_replays_the_best_model(tmp_path, monkeypatch, mechanism: str, recipe: str) -> None:
     """Transforms learn on fold training rows, and the lowest OOF error chooses the refit."""

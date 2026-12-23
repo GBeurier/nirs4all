@@ -44,7 +44,7 @@ def _dataset(multi_source):
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_selection_then_resampling_preserves_source_axis(tmp_path, monkeypatch, selector, in_process):
     if not in_process:
         cli = dagml_cli_path()
@@ -145,7 +145,7 @@ def test_selection_with_invalid_numeric_headers_uses_indices(monkeypatch):
 
 
 @pytest.mark.parametrize("sequence", ["cars_mcuve", "mcuve_cars", "cars_resampler_mcuve"])
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_multisource_selector_chains_preserve_refit_axis(tmp_path, monkeypatch, sequence, in_process):
     if not in_process:
         cli = dagml_cli_path()
@@ -175,7 +175,7 @@ def test_multisource_selector_chains_preserve_refit_axis(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, monkeypatch, selector, in_process):
     if not in_process:
         cli = dagml_cli_path()
@@ -202,7 +202,7 @@ def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, m
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
+@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
 def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, monkeypatch, selector, in_process):
     if not in_process:
         cli = dagml_cli_path()

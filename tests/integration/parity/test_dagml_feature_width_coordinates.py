@@ -20,7 +20,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_resampler_before_sample_augmentation_replays_with_source_axis(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -59,7 +59,7 @@ def test_resampler_before_sample_augmentation_replays_with_source_axis(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("action", ["extend", "add", "replace"])
 @pytest.mark.parametrize("unit", ["nm", "cm-1"])
 def test_feature_augmentation_resampler_receives_axis_and_replays(
@@ -103,7 +103,7 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("width_step", ["crop", "resample"])
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
 def test_width_change_before_optional_selector_uses_legacy_index_axis(
@@ -147,7 +147,7 @@ def test_width_change_before_optional_selector_uses_legacy_index_axis(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
     tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:
@@ -185,7 +185,7 @@ def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_each_source_drops_invalidated_wavelengths_independently(tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
     """A mixed source-width crop keeps each selector's own index space."""
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")

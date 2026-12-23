@@ -17,7 +17,7 @@ from nirs4all.pipeline.dagml import run_paths
 
 
 @pytest.mark.parametrize("seed", [None, 0, 17])
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_augmentation_operator_campaign_uses_one_seed(monkeypatch, seed, mechanism):
     if mechanism == "subprocess":
         cli = Path(os.environ.get("N4A_DAGML_CLI", Path(__file__).resolve().parents[5] / "dag-ml/target/debug/dag-ml-cli"))

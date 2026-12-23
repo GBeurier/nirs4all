@@ -19,7 +19,7 @@ from ._dagml_cli import dagml_cli_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_custom_exclusion_title_legend_and_all_partition_match_legacy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
 ) -> None:

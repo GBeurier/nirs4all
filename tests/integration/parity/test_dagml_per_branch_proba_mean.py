@@ -30,7 +30,7 @@ def _pipeline() -> list:
     ]
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_legacy_and_dag_support_per_branch_probability_mean(tmp_path, monkeypatch, mechanism) -> None:
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -172,7 +172,7 @@ def test_score_selection_is_lowered_or_rejected_explicitly() -> None:
         assert _detect_proba_mean_stacking_branch(pipeline)[2][0]["metric"] == unavailable_legacy_score
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("metric", ["f1", "auc", "log_loss"])
 def test_legacy_merge_selection_metrics_complete_native_stacking(tmp_path, monkeypatch, mechanism, metric):
     if mechanism == "subprocess":

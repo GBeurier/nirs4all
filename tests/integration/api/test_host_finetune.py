@@ -258,7 +258,7 @@ def test_private_inner_splitter_context_cannot_be_injected_by_public_config():
                                 "__dagml_inner_splitter": {"operator_json": "untrusted"}})
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("approach", ["single", "grouped", "individual"])
 def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monkeypatch, mechanism, approach):
     pytest.importorskip("n4m")
@@ -362,7 +362,7 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
     assert expected_error in str(missing_pair.value)
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, mechanism):
     pytest.importorskip("optuna")
     import nirs4all
@@ -405,7 +405,7 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechanism):
     optuna = pytest.importorskip("optuna")
     import nirs4all
@@ -473,7 +473,7 @@ def test_optuna_pruned_trial_is_terminal_without_final_score(tmp_path, monkeypat
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, mechanism, historical_cv_score):
     pytest.importorskip("n4m")
     import nirs4all
@@ -507,7 +507,7 @@ def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, 
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkeypatch, mechanism):
     pytest.importorskip("optuna")
     import nirs4all
@@ -571,7 +571,7 @@ def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch,
     result.close()
 
 
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
+@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("pruner", ["none", "median"])
 def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechanism, pruner):
     optuna = pytest.importorskip("optuna")

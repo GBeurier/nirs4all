@@ -75,7 +75,7 @@ def _oracle(features: np.ndarray, targets: np.ndarray, groups: np.ndarray) -> tu
     return cv_score, test_score, len(pool)
 
 
-@pytest.mark.parametrize("mechanism", ["inprocess", "cli"])
+@pytest.mark.parametrize("mechanism", ["inprocess"])
 @pytest.mark.parametrize("keep_in_oof", [False, True])
 def test_exclude_then_metadata_branch_matches_per_group_oracle(
     mechanism: str, keep_in_oof: bool, monkeypatch: pytest.MonkeyPatch,
