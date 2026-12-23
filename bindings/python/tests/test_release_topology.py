@@ -596,7 +596,7 @@ class ReleaseTopologyManifestTests(unittest.TestCase):
             "dag-ml-wasm": "^0.13.0",
             "dag-ml-data-wasm": "^0.3.0",
             "@nirs4all/formats-wasm": "^0.5.0",
-            "@nirs4all/io-wasm": "^0.7.0",
+            "@nirs4all/io-wasm": "^0.8.0",
             "@nirs4all/datasets-wasm": "^0.4.0",
         }
         for peer in upstream_peers:
@@ -612,7 +612,7 @@ class ReleaseTopologyManifestTests(unittest.TestCase):
             self.assertEqual(package["devDependencies"][peer], version)
         self.assertEqual(package["devDependencies"]["dag-ml-wasm"], "^0.13.0")
         # The IO facade tests run the published owner module; it stays an optional peer for consumers.
-        self.assertEqual(package["devDependencies"]["@nirs4all/io-wasm"], "^0.7.0")
+        self.assertEqual(package["devDependencies"]["@nirs4all/io-wasm"], "^0.8.0")
 
         typescript = lock["packages"]["node_modules/typescript"]
         self.assertEqual(typescript["version"], package["devDependencies"]["typescript"])
@@ -669,7 +669,7 @@ class ReleaseTopologyManifestTests(unittest.TestCase):
         self.assertIn("pls4all>=1.10,<1.11", extras["methods"])
         self.assertIn("scikit-learn>=1.3", extras["methods"])
         self.assertIn("nirs4all-formats>=0.5,<0.6", all_extra)
-        self.assertIn("nirs4all-io>=0.7,<0.8", all_extra)
+        self.assertIn("nirs4all-io>=0.8,<0.9", all_extra)
         self.assertIn("dag-ml>=0.13,<0.14", all_extra)
         self.assertIn("dag-ml-data>=0.3,<0.4", all_extra)
         self.assertIn("nirs4all-methods>=1.10.1,<1.11", all_extra)

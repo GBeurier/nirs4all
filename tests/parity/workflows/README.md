@@ -82,16 +82,19 @@ Set `NIRS4ALL_R_SOURCE` to the corresponding R test checkout when running
 locally. Evidence is written to `canonical-n4a/` and `canonical-n4a.log`.
 
 After publication, run [Installed Linux workflow parity](../../../.github/workflows/installed-parity.yml)
-from the Core revision that contains the tests to qualify. Supply the five
-exact release versions without tag prefixes. The expanded tests require
-the corrected Core, SDK and R split-order implementations. Use SDK 1.10
-for the ordered truth checks and the Core recipe ID
-`nirs4all.operators.splitters.KennardStoneSplitter`. For the earlier
+from the Core revision that contains the tests to qualify. Supply exact
+release versions without tag prefixes for Core 0.11.x, Python SDK 1.11.x,
+R SDK 0.12.x, DAG-ML 0.13.x, IO 0.8.x and Methods 1.10.x (at least 1.10.1).
+Supply the SHA-256 digests of the matching Methods R source and MATLAB/Octave
+archives. The workflow pins DAG-ML Data 0.3.2 and Formats 0.5.0.
+Use the Core recipe ID `nirs4all.operators.splitters.KennardStoneSplitter`
+for the ordered truth checks. For the earlier
 274 observations with SDK 1.9, use [the previous runner](https://github.com/GBeurier/nirs4all-core/tree/e9bb4c34a13dac13afeab82c6d783b3b576f2d52/tests/parity/workflows).
 To reproduce
 the 166 historical checks for Core 0.9.0, SDK 1.8.0 and R 0.10.0, use
-the workflow at the Core 0.9.0 tag. The workflow also selects Methods 1.10.0, DAG-ML Data 0.3.1 and
-Formats 0.5.0. It has read-only repository access and never publishes.
+the workflow at the Core 0.9.0 tag, which selected Methods 1.10.0, DAG-ML
+Data 0.3.1 and Formats 0.5.0. The installed parity workflow has read-only
+repository access and never publishes.
 
 The runner installs released Python wheels, npm clients and the Core CLI
 from the published crate with its packaged lock. DAG-ML and IO must match

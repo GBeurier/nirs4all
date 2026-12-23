@@ -1,8 +1,10 @@
 # Connect a published IO data provider to DAG-ML
 
-Run this example from this directory. Cargo resolves the IO and DMD libraries
-and the IO release's own test fixtures from crates.io. The standalone
-workspace keeps these example dependencies out of the DAG runtime.
+Run this example from this directory with a sibling DAG-ML 0.13 checkout.
+Cargo uses the sibling checkout's `dag-ml-core` crate and resolves the IO
+0.8 and DAG-ML Data 0.3 dependencies from crates.io. The example uses the
+fixtures shipped by the resolved `nirs4all-io-dagml` crate. Its standalone
+workspace keeps these dependencies out of the Core workspace.
 
 ```bash
 fixtures=$(cargo metadata --locked --format-version 1 | python3 -c '
@@ -23,4 +25,4 @@ materialized.
 
 The predictions in this example are diagnostic. For cross-validation,
 OOF scoring and cold replay with a synthetic host, see the
-[opaque input contract](../../docs/contracts/OPAQUE_NAMED_INPUTS.md).
+[opaque input contract](https://github.com/GBeurier/dag-ml/blob/main/docs/contracts/OPAQUE_NAMED_INPUTS.md).

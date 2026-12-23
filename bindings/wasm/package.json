@@ -73,7 +73,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@nirs4all/io-wasm": "^0.7.0",
+    "@nirs4all/io-wasm": "^0.8.0",
     "@tensorflow/tfjs": "^3.21.0",
     "dag-ml-wasm": "^0.13.0",
     "ml": "^8.0.0",
@@ -84,7 +84,7 @@
   "peerDependencies": {
     "@nirs4all/datasets-wasm": "^0.4.0",
     "@nirs4all/formats-wasm": "^0.5.0",
-    "@nirs4all/io-wasm": "^0.7.0",
+    "@nirs4all/io-wasm": "^0.8.0",
     "@nirs4all/methods": "~1.10.0",
     "@tensorflow/tfjs": "^3.21.0",
     "dag-ml-data-wasm": "^0.3.0",

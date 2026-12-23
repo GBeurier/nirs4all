@@ -218,10 +218,13 @@ See [`LICENSING.md`](LICENSING.md), [`LICENSES/`](LICENSES/), and [`THIRD_PARTY_
 
 ## Dependency cohort
 
-Core 0.10.0 targets Methods 1.10 (ABI 2.31, Rust `n4m` 0.7), DAG-ML 0.12,
-DAG-ML Data 0.3, Formats 0.5 and IO 0.6. IO's DAG bridge uses the DMD 0.3
-types and its Rust facade uses Formats 0.5. The owner parity refs and tested
-versions are recorded in `compat/upstreams.toml`. New PLS models
+Core 0.11 targets DAG-ML 0.13, IO 0.8, DAG-ML Data 0.3.2, Formats 0.5 and
+Methods 1.10.1 (ABI 2.32.0, Rust `n4m` 0.7) for the installed Linux cohort.
+The same workflow uses Python SDK 1.11 and R SDK 0.12. The installed gate,
+its requirements and the resulting evidence are described in the
+[workflow guide](tests/parity/workflows/README.md#installed-linux-release-check).
+The owner parity refs and intended versions are recorded in
+[`compat/upstreams.toml`](compat/upstreams.toml). New PLS models
 use N4MM format 3 with an explicit ABI minimum and an exact content-bound
 descriptor. Embedded preprocessing remains
 attested by Methods. Historical format 1/2 archives keep their wire formats and
