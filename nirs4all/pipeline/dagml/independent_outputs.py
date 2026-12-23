@@ -228,11 +228,11 @@ def run_outputs(outputs: list[Output], pipeline: list[Any], dataset: Any, option
 
     spectro = _materialize_dataset(dataset)
     named = outputs[0].branch_id is not None
-    if named and options.get("random_state") is not None:
+    if named:
         # The seed of the run also fixes the folds of an unseeded splitter.
-        from nirs4all.pipeline.random_state import init_global_random_state
+        from nirs4all.pipeline.random_state import seed_run
 
-        init_global_random_state(options["random_state"])
+        seed_run(options.get("random_state"))
     recipes = share_model_folds([output.steps for output in outputs], spectro)
     children: list[RunResult] = []
     waiting: list[HostPublication] = []

@@ -46,6 +46,7 @@ def captured_training_spec(
                 "source_workspace_id": experiment.workspace_id, "source_run_sha256": experiment.sha256,
                 "source_artifact_fingerprint": loaded["archive_fingerprint"],
                 "source_integrity_verified": loaded["artifact_integrity_verified"],
+                "source_random_state": loaded["manifest"].get("random_state"),
             }
         else:
             if not isinstance(workspace, (str, Path)) or not isinstance(chain_id, str) or not chain_id:
@@ -75,6 +76,7 @@ def captured_training_spec(
             "source_bundle_sha256": loaded["archive_fingerprint"].removeprefix("sha256:"),
             "source_artifact_fingerprint": loaded["artifact"]["content_fingerprint"],
             "source_integrity_verified": loaded["artifact_integrity_verified"],
+            "source_random_state": loaded["manifest"].get("random_state"),
         }
     else:
         return None

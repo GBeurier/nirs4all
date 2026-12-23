@@ -14,10 +14,11 @@ Example:
     >>> print(f"Best RMSE: {result.best_rmse:.4f}")
 """
 
+import functools
 import inspect
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeAlias, Union, cast
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeAlias, TypeVar, Union, cast
 
 import numpy as np
 
@@ -27,6 +28,7 @@ from nirs4all.pipeline import PipelineConfigs
 from nirs4all.pipeline.engine import (
     resolve_engine,
 )
+from nirs4all.pipeline.random_state import default_run_generators, init_global_random_state
 
 from .result import RunResult
 from .session import Session
@@ -35,6 +37,9 @@ if TYPE_CHECKING:
     from nirs4all_io import DataProvider, MultimodalDataset
 
     from .tuning import TunedSingleEstimatorConformalResult
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 class _RunOptionDefault:
@@ -264,6 +269,20 @@ def _run_strict_product(
     )
 
 
+def _with_default_seed(function: Callable[P, R]) -> Callable[P, R]:
+    """Run without random_state on the default seed, and leave the global generators of the caller unchanged."""
+
+    @functools.wraps(function)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        session = cast("Session | None", kwargs.get("session"))
+        seed = _session_run_option(session, "random_state", kwargs.get("random_state", _RUN_DEFAULT_NONE), None)
+        with default_run_generators(seed is None):
+            return function(*args, **kwargs)
+
+    return wrapper
+
+
+@_with_default_seed
 def run(
     pipeline: PipelineSpec,
     dataset: DatasetSpec,
@@ -341,8 +360,11 @@ def run(
         plots_visible: Whether to display plots interactively.
             Default: False
 
-        random_state: Random seed for reproducibility.
-            Default: None (no seeding)
+        random_state: Random seed of the run. Pass it to choose the seed:
+            ``np.random.seed(...)`` called before ``run`` has no effect on the run.
+            Default: None. The run uses seed 0, so it gives the same results each time,
+            and it leaves the global Python, NumPy and PyTorch generators of the caller unchanged.
+            The archive records the seed, and ``retrain`` uses it.
 
         refit: Refit configuration. After cross-validation selects the
             winning pipeline variant(s), retrain on the full training set.
@@ -755,6 +777,8 @@ def run(
             return cast(RunResult, run_multimodal_tuning(
                 pipeline, dataset, tuning, run_options=tuning_run_options,
             ))
+        if random_state is not None:
+            init_global_random_state(random_state)
         return _run_single_estimator_tuning_subset(
             pipeline,
             dataset,

@@ -357,7 +357,7 @@ Create a stateful session for pipeline management.
 - `verbose` (int): Verbosity level (0-3). Default: 1
 - `save_artifacts` (bool): Save artifacts to workspace. Default: True
 - `workspace_path` (str|Path): Workspace directory path
-- `random_state` (int): Random seed for reproducibility
+- `random_state` (int): Seed of the run. Default: 0. `np.random.seed(...)` before the run has no effect
 - `plots_visible` (bool): Show plots during training
 
 **Returns:** Session object

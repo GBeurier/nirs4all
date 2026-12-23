@@ -13,6 +13,7 @@ import numpy as np
 
 from nirs4all.api.result import RunResult
 from nirs4all.pipeline.config.component_serialization import serialize_component
+from nirs4all.pipeline.random_state import run_seed
 from nirs4all.utils.transform_output import SpectralTransform
 
 if TYPE_CHECKING:
@@ -182,7 +183,7 @@ def describe_run(
         "created_at": started_at.isoformat(), "completed_at": datetime.now(UTC).isoformat(),
         "config": {"engine": result.execution_engine, "pipeline": serialize_component(pipeline),
                    "resolved_recipes": resolved_recipes,
-                   "report_naming": report_naming, "random_state": random_state},
+                   "report_naming": report_naming, "random_state": run_seed(random_state)},
         "dataset": {"name": dataset.name, "hash": dataset.content_hash(),
                     "repetition": data.repetition_column, "aggregate": data.aggregate_column,
                     "aggregate_method": data.aggregate_method, "aggregate_exclude_outliers": data.aggregate_exclude_outliers},

@@ -87,7 +87,7 @@ result = nirs4all.run(
 | `dataset` | Folder path, `(X, y)`, dict, or dataset object |
 | `name` | Run name for logs/workspace |
 | `verbose` | `0` quiet, `1` normal, `2` debug |
-| `random_state` | Seed |
+| `random_state` | Seed of the run. Default: 0. `np.random.seed(...)` before the run has no effect |
 | `refit` | Refit best models on full train set after CV |
 | `save_artifacts` | Persist artifacts in the workspace |
 | `workspace_path` | Workspace root |

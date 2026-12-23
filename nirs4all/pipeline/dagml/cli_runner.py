@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from nirs4all.pipeline.dagml_bridge import build_dagml_plan, controller_manifests, named_model_input_spec, pipeline_to_dsl
+from nirs4all.pipeline.random_state import run_seed
 
 from .dataset import _require_prepared_dataset_transport
 from .envelope import build_fold_set
@@ -414,12 +415,8 @@ def run_cv_refit_bundle(
         env["N4A_DAGML_SAMPLE_META_PATH"] = str(workdir / "sample_meta.json")
     else:
         env.pop("N4A_DAGML_SAMPLE_META_PATH", None)
-    # Per-call seed for the fresh-python worker (no os.environ mutation): set ONLY for a seeded run,
-    # explicitly DROP it otherwise so a value inherited via {**os.environ} cannot leak a stale seed.
-    if random_state is not None:
-        env["N4A_RANDOM_STATE"] = str(random_state)
-    else:
-        env.pop("N4A_RANDOM_STATE", None)
+    # Per-call seed for the fresh-python worker (no os.environ mutation).
+    env["N4A_RANDOM_STATE"] = str(run_seed(random_state))
     from .resources import current_execution_resources
 
     resources = current_execution_resources()
@@ -505,10 +502,7 @@ def run_refit_phase_cli(
     else:
         (workdir / "sample_meta.json").write_text(json.dumps(sample_metadata))
         env["N4A_DAGML_SAMPLE_META_PATH"] = str(workdir / "sample_meta.json")
-    if random_state is None:
-        env.pop("N4A_RANDOM_STATE", None)
-    else:
-        env["N4A_RANDOM_STATE"] = str(random_state)
+    env["N4A_RANDOM_STATE"] = str(run_seed(random_state))
     from .resources import current_execution_resources
 
     resources = current_execution_resources()

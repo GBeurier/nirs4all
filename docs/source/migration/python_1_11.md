@@ -313,6 +313,24 @@ assert np.isclose(result.cv_best_score, validation_rmse, rtol=1e-6)
 
 See {doc}`/user_guide/data/loading_data`.
 
+### Runs without a seed
+
+**What you see.** A run without `random_state` gives the same result each time.
+`np.random.seed(...)` before `nirs4all.run` has no effect on it.
+
+**Why.** Such a run now uses seed 0. The archive records the seed, so that
+`retrain` can repeat the run. The run leaves the generators of your session as
+they were.
+
+**What to do.** To choose the seed, pass it to the run.
+
+```python
+# np.random.seed(7) before the run no longer fixes the result.
+forest = [KFold(3, shuffle=True), {"model": RandomForestRegressor(20)}]
+with nirs4all.run(forest, data, random_state=7, **quiet) as result:
+    print(result.cv_best_score)
+```
+
 ### Seeded random search
 
 **What you see.** A `_sample_` or weighted `_or_` search with `random_state` runs

@@ -119,6 +119,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.validation import check_is_fitted
 
+from nirs4all.pipeline.random_state import seeded_generator
+
 
 def _check_jax_available():
     """Check if JAX is available for GPU acceleration."""
@@ -270,7 +272,7 @@ class RBFFeaturizer(BaseEstimator, TransformerMixin):
 
         gamma = self.gamma if self.gamma is not None else 1.0 / n_features
 
-        rng = np.random.default_rng(self.random_state)
+        rng = seeded_generator(self.random_state)
 
         # Sample from Gaussian with std = sqrt(2 * gamma)
         self.random_weights_ = rng.normal(
@@ -366,7 +368,7 @@ def _oklmpls_fit_numpy(
         W = W_init.copy()
     else:
         # Random initialization with orthogonalization
-        rng = np.random.default_rng(random_state)
+        rng = seeded_generator(random_state)
         W = rng.normal(size=(d, r))
         W, _ = np.linalg.qr(W)
 
@@ -627,7 +629,7 @@ def _oklmpls_fit_jax(
     if W_init is not None:
         W = jnp.asarray(W_init)
     else:
-        rng = np.random.default_rng(random_state)
+        rng = seeded_generator(random_state)
         W_np = rng.normal(size=(d, r))
         W_np, _ = np.linalg.qr(W_np)
         W = jnp.asarray(W_np)

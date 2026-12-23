@@ -50,7 +50,7 @@ sample_augmentation:
 | `max_factor` | float | None | Maximum augmentation multiplier (balanced mode) |
 | `ref_percentage` | float | None | Target as percentage of majority class |
 | `selection` | str | "random" | "random" or "all" - how to assign transformers |
-| `random_state` | int | None | Random seed for reproducibility |
+| `random_state` | int | None | Seed of the step. Without it, the random choices follow the seed of the run |
 
 ## Usage Modes
 

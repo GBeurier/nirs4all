@@ -20,6 +20,8 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
+import numpy as np
+
 from .pipeline_objective import PipelineObjective
 from .tuning_contracts import DagMLTuningSpec, TrialResult, TuningResult, tcv1_sha256
 
@@ -534,12 +536,14 @@ def _import_n4m_optimizer() -> Any:
 
 
 def _make_optuna_sampler(optuna: Any, tuning: DagMLTuningSpec, categorical_codecs: Mapping[str, _CategoricalCodec]) -> Any:
+    # Without its own seed, the sampler follows the global generator, which the run seeds.
+    seed = np.random.randint(2**31) if tuning.seed is None else tuning.seed
     if tuning.sampler in {None, "auto", "tpe"}:
-        return optuna.samplers.TPESampler(seed=tuning.seed)
+        return optuna.samplers.TPESampler(seed=seed)
     if tuning.sampler == "random":
-        return optuna.samplers.RandomSampler(seed=tuning.seed)
+        return optuna.samplers.RandomSampler(seed=seed)
     if tuning.sampler == "grid":
-        return optuna.samplers.GridSampler(_grid_search_space(tuning.space, categorical_codecs), seed=tuning.seed)
+        return optuna.samplers.GridSampler(_grid_search_space(tuning.space, categorical_codecs), seed=seed)
     raise ValueError(f"Optuna PipelineObjective adapter does not support sampler={tuning.sampler!r} yet")
 
 

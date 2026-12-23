@@ -140,7 +140,7 @@ class SeededConstructor(torch.nn.Module if use_torch else BaseEstimator):
         super().__init__()
         observed.append((np.random.random(),random.random(),torch.rand(3)))
 torch.manual_seed(73);np.random.seed(73);random.seed(73)
-expected_seed=73 if seed is None else seed
+expected_seed=0 if seed is None else seed  # A run without a seed uses the default seed, not the state of the caller.
 generator=torch.Generator().manual_seed(expected_seed)
 expected_torch=torch.rand(3,generator=generator)
 expected_numpy=np.random.RandomState(expected_seed).random_sample()

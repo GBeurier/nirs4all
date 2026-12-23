@@ -247,7 +247,7 @@ result = nirs4all.run(
     save_artifacts=True,  # Save model artifacts
     save_charts=True,   # Save visualization charts
     plots_visible=False,  # Show plots interactively
-    random_state=None,  # Random seed for reproducibility
+    random_state=None,  # Seed of the run; None uses seed 0
     engine="dag-ml",    # General Python pipeline
 )
 ```
@@ -264,7 +264,7 @@ result = nirs4all.run(
 | `save_artifacts` | `bool` | Whether to save model artifacts |
 | `save_charts` | `bool` | Whether to save charts |
 | `plots_visible` | `bool` | Whether to display plots interactively |
-| `random_state` | `int` | Random seed for reproducibility |
+| `random_state` | `int` | Seed of the run. Default: 0. `np.random.seed(...)` before the run has no effect |
 
 **Returns:** `RunResult` containing predictions and convenience accessors.
 

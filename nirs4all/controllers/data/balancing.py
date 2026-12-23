@@ -4,9 +4,12 @@ Balancing utilities for sample augmentation.
 This module provides utilities to calculate augmentation counts for balanced datasets
 and to apply random transformer selection strategies.
 """
+from functools import cache
 from typing import Any, Optional
 
 import numpy as np
+
+from nirs4all.pipeline.random_state import seeded_generator
 
 
 class BalancingCalculator:
@@ -115,7 +118,7 @@ class BalancingCalculator:
         majority_size = max(all_class_counts.values()) if all_class_counts else 0
 
         # Setup random number generator for remainder distribution
-        rng = np.random.default_rng(random_state)
+        rng = cache(lambda: seeded_generator(random_state))
 
         # Calculate augmentations per BASE sample
         augmentation_map = {}
@@ -150,7 +153,7 @@ class BalancingCalculator:
 
                 # Randomly select which samples get the remainder augmentations
                 if remainder > 0:
-                    remainder_indices = rng.choice(base_count, size=remainder, replace=False)
+                    remainder_indices = rng().choice(base_count, size=remainder, replace=False)
                     for idx in remainder_indices:
                         augmentation_map[base_samples[idx]] += 1
 
@@ -240,7 +243,7 @@ class BalancingCalculator:
             target_size_per_class = None
 
         majority_size = max(all_class_counts.values()) if all_class_counts else 0
-        rng = np.random.default_rng(random_state)
+        rng = cache(lambda: seeded_generator(random_state))
 
         augmentation_map = {}
 
@@ -278,7 +281,7 @@ class BalancingCalculator:
                 # Randomly select which values get the remainder
                 value_list = list(value_to_samples.keys())
                 if remainder_values > 0:
-                    remainder_value_indices = rng.choice(num_unique_values, size=remainder_values, replace=False)
+                    remainder_value_indices = rng().choice(num_unique_values, size=remainder_values, replace=False)
                     remainder_value_set = {value_list[i] for i in remainder_value_indices}
                 else:
                     remainder_value_set = set()
@@ -299,7 +302,7 @@ class BalancingCalculator:
 
                     # Randomly select which samples in this value get remainder
                     if remainder_samples > 0:
-                        remainder_sample_indices = rng.choice(num_samples_in_value, size=remainder_samples, replace=False)
+                        remainder_sample_indices = rng().choice(num_samples_in_value, size=remainder_samples, replace=False)
                         for idx in remainder_sample_indices:
                             augmentation_map[samples_in_value[idx]] += 1
 
@@ -316,7 +319,7 @@ class BalancingCalculator:
         Args:
             transformers: List of transformer instances (e.g., [SavGol(), Gaussian(), SNV()])
             augmentation_counts: sample_id → number of augmentations to create
-            random_state: Random seed for reproducibility. None = non-deterministic
+            random_state: Random seed for reproducibility. None follows the global NumPy generator, which the run seeds
 
         Returns:
             Dictionary mapping sample_id → list of transformer indices
@@ -337,7 +340,8 @@ class BalancingCalculator:
         if not transformers:
             raise ValueError("transformers list cannot be empty")
 
-        rng = np.random.default_rng(random_state)
+        # One transformer leaves no choice, so it takes no number from the global generator.
+        rng = np.random.default_rng(0) if len(transformers) == 1 else seeded_generator(random_state)
         transformer_selection = {}
 
         for sample_id, count in augmentation_counts.items():

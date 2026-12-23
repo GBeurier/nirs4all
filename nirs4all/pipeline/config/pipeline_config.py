@@ -10,6 +10,7 @@ from typing import Any, Optional, TypeGuard, Union
 import yaml
 
 from nirs4all.data.relations import check_repetition_exclusivity
+from nirs4all.pipeline.random_state import run_seed
 
 from ._generator.keywords import GENERATION_KEYWORDS
 from .component_serialization import serialize_component
@@ -56,7 +57,7 @@ class PipelineConfigs:
 
         ## Parse / Format / Validate the configuration
         self.description = description
-        self.random_state = (
+        self.random_state = run_seed(
             random_state
             if random_state is not None
             else self._extract_random_state(definition)

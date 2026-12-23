@@ -18,7 +18,7 @@ import cloudpickle
 
 def execute(request: dict[str, Any]) -> dict[str, Any]:
     """Run one campaign with a worker-local view store and resource context."""
-    from nirs4all.pipeline.random_state import init_global_random_state
+    from nirs4all.pipeline.random_state import init_global_random_state, run_seed
 
     from .generated_views import GeneratedViewStore
     from .in_process_runner import _load_dataset, run_cv_refit_bundle
@@ -29,8 +29,7 @@ def execute(request: dict[str, Any]) -> dict[str, Any]:
     )
     if getattr(dataset, "_generated_view_store", None) is not None:
         raise ValueError("generated worker PLAN dataset unexpectedly contains a live view store")
-    if request["random_state"] is not None:
-        init_global_random_state(request["random_state"])
+    init_global_random_state(run_seed(request["random_state"]))
     dataset._generated_view_store = GeneratedViewStore(request["provider"])
     token = bind_execution_resources(request["resources"])
     try:

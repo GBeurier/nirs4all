@@ -205,6 +205,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The class probabilities of a group have one column for each class of the
   training rows. A class that the group lacks has probability zero.
 
+### Runs without a seed
+
+- **Compare again runs made without `random_state`.** Such a run now uses seed
+  0. A forest, a network, a shuffled splitter, `PCA(5)` on more than 500
+  columns or a `_sample_` search gives the same result each time. In SDK 1.10.0
+  each run gave another result.
+  - *What changes.* `np.random.seed(...)` before `nirs4all.run` no longer
+    decides the run. In one example, a forest after `np.random.seed(7)` had an
+    RMSECV of 1.179. It now has 1.062, whatever the caller did before.
+  - *What to do.* To choose the seed, pass `random_state`.
+  - *What stays.* Runs with `random_state` and runs without a random step keep
+    their results, except in the cases below. So do native PLS searches, Methods
+    multimodal models and `tuning.seed`, which had a fixed seed already.
+- A run without `random_state` leaves the Python, NumPy and PyTorch generators
+  of your session as they were.
+- The workspace and the `.n4a` archive record the seed. `retrain` uses it,
+  unless you pass `random_state`. SDK 1.10.0 reads these archives. An archive
+  written by SDK 1.10.0 holds no seed: `retrain` uses 0.
+- **Compare again runs with `random_state` that use one of these steps.** SDK
+  1.10.0 ignored the seed there, and the result changed at every run:
+  - `sample_augmentation` with several transformers, or with `balance`, and
+    no `random_state` of its own;
+  - `OKLMPLS` and `RBFFeaturizer` without `random_state`;
+  - several models after one shuffled splitter without a seed;
+  - `run(tuning=...)` with `score_data`, for models without a seed and for the
+    Optuna sampler without `tuning.seed`.
+- `nirs4all.generate`, its variants, and `random_sample`, `stratified_sample`
+  and `kmeans_sample` have seed 0 by default. Pass `random_state=None`
+  (`seed=None` for the samplers) to get other values at each call.
+
 ### Loading files
 
 - **`target_column` works.** The documentation shows it in five places, but SDK

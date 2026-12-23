@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
+from nirs4all.pipeline.random_state import seed_run
 
 from .errors import DagMlExportRefusal
 
@@ -307,6 +308,8 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         if successive is None:
             return run_via_dagml(single_pipeline, single_dataset, **child_options)
         spectro = _materialize_dataset(single_dataset)
+        # The seed of the run also fixes the folds of an unseeded splitter.
+        seed_run(child_options.get("random_state"))
         # A request-local FoldSet is resolved once before any child executes.
         # Recursion only expands the now single-model requests, never retries.
         children = share_model_folds([steps for _, steps in successive], spectro)

@@ -457,10 +457,11 @@ def run_via_dagml(
     # SUBPROCESS path (Mechanism A) the adapter re-execs a FRESH python whose global RNG is unseeded, so
     # `random_state` is THREADED down to cli_runner, which puts it in the PER-CALL child env dict only
     # (no os.environ mutation → no leak / concurrency hazard) so the adapter seeds the same way at startup.
-    if random_state is not None and not _random_numbers_continue:
-        from nirs4all.pipeline.random_state import init_global_random_state
+    # Without random_state the default seed applies, but random_state stays None: some routes have their own fixed seed.
+    if not _random_numbers_continue:
+        from nirs4all.pipeline.random_state import seed_run
 
-        init_global_random_state(random_state)
+        seed_run(random_state)
 
     # Fail before execution if neither DAG mechanism is installed. Ordinary
     # operator errors later propagate untouched; no execution is retried.
@@ -838,7 +839,9 @@ def _attach_export_spec(result: RunResult, pipeline: Any, dataset: Any, name: st
     """Freeze the authoring steps used in the bundle without retaining a second training cohort."""
     import copy
 
-    result._dagml_export_spec = {"pipeline": copy.deepcopy(pipeline), "name": name, "random_state": random_state}
+    from nirs4all.pipeline.random_state import run_seed
+
+    result._dagml_export_spec = {"pipeline": copy.deepcopy(pipeline), "name": name, "random_state": run_seed(random_state)}
 
 
 def _derive_config_name(pipeline: Any, name: str) -> str:

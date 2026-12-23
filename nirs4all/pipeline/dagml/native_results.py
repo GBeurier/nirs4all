@@ -1171,6 +1171,8 @@ def _manifest_header(result: RunResult, predictions: Predictions, score_set: dic
             "predictions": "predictions.parquet",
         },
     }
+    if spec := getattr(result, "_dagml_export_spec", None):
+        manifest["random_state"] = spec["random_state"]
     if (training_bands := getattr(result, "_dagml_training_bands", None)) is not None:
         manifest["training_bands"] = training_bands
     stacking_replay = _stacking_replay_manifest(

@@ -37,6 +37,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle.loader import BundleLoader as HeldBundleLoader
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
+from nirs4all.pipeline.random_state import default_run_generators
 
 from .result import RunResult
 from .retrain_capabilities import (
@@ -222,11 +223,18 @@ def _native_full_retrain(
             "source_bundle_sha256": source_sha256, "source_training_spec_sha256": spec_sha256,
             "learned_state_reused": False,
         }
+        with open_n4a_source(source_path) if opened_source is None else nullcontext(opened_source) as opened:
+            lineage["source_random_state"] = (opened.require_host().bundle_manifest or {}).get("random_state")
+
+    # Without a seed from the caller, use the one of the source. An archive of SDK 1.10.0 holds none: the default applies.
+    unseeded = options.get("random_state") is None
+    if unseeded:
+        options["random_state"] = lineage["source_random_state"]
 
     from .run import run
 
     # A transfer keeps the preprocessing that was fitted on the bands of the source model.
-    with frozen_bands(training_bands) if mode == "transfer" else nullcontext():
+    with frozen_bands(training_bands) if mode == "transfer" else nullcontext(), default_run_generators(unseeded):
         result = cast(
             RunResult,
             run(

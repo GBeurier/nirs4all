@@ -22,7 +22,7 @@ def test_direct_run_inherits_session_options_and_explicit_false_wins(tmp_path, c
             verbose=1, save_artifacts=True, random_state=None,
         )
         assert second._dagml_results_dir is not None
-        assert second._dagml_export_spec["random_state"] is None
+        assert second._dagml_export_spec["random_state"] == 0  # None overrides the session: the default seed applies.
         assert "Training pipeline" in capsys.readouterr().out
         assert not hasattr(session, "_runner")
 
