@@ -221,12 +221,13 @@ def run_full_train(
         message = "No splitter or test set provided: fitting all training rows once; scores are training resubstitution only, not independent validation."
     if base_fit_model_count:
         message += " The last declared checkpoint is the terminal model. No checkpoint is selected by score."
-    from .methods_lane import _role, _run_native_methods, bind_branches, reads_channels, record_execution_lane
+    from .methods_lane import _role, _run_native_methods, bind_branches, record_execution_lane, runs_in_python
 
     steps, dsl = bind_branches(steps, dsl)
     roles = [_role(step) for step in steps]
-    if any(role is not None for role in roles) and not reads_channels(roles, dsl):
-        if base_fit_model_count or named_inputs is not None:
+    separate_tables = bool(base_fit_model_count) or named_inputs is not None
+    if any(role is not None for role in roles) and not runs_in_python(steps, roles, dsl, spectro, separate_tables=separate_tables):
+        if separate_tables:
             raise DagMlUnsupported("full Methods refit requires one identified feature chain")
         dsl["root_seed"] = random_state if random_state is not None else 0
         warnings.warn(message, NoSplitEvaluationWarning, stacklevel=2)

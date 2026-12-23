@@ -469,12 +469,19 @@ def test_mixed_target_scaling_and_channel_order(spectra, monkeypatch, channels):
 
 
 def test_target_processing_is_never_dropped_from_a_methods_graph(spectra, monkeypatch):
-    from sklearn.preprocessing import StandardScaler
+    from sklearn.compose import TransformedTargetRegressor
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import QuantileTransformer
 
     x, y, *_ = spectra
-    pipeline = [roles.SNV(), {"y_processing": StandardScaler()}, KFold(3), {"model": roles.CPPLS(n_components=3)}]
-    with pytest.raises(ValueError, match="target transformation"):
-        run(pipeline, (x, y), monkeypatch, native_lane=True)
+    scaler = QuantileTransformer(n_quantiles=20)
+    pipeline = [roles.SNV(), {"y_processing": scaler}, KFold(3), {"model": roles.CPPLS(n_components=3)}]
+    result = run(pipeline, (x, y), monkeypatch, native_lane=True)
+    expected = TransformedTargetRegressor(make_pipeline(roles.SNV(), roles.CPPLS(n_components=3)), transformer=scaler)
+    rows = x.astype(np.float32).astype(np.float64)
+    for fold, (fit, validation) in enumerate(KFold(3).split(x)):
+        (row,) = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected.fit(rows[fit], y[fit]).predict(rows[validation])), atol=1e-6)
 
 
 def test_host_tuning_after_fixed_row_transforms(spectra, monkeypatch):
@@ -490,18 +497,6 @@ def test_host_tuning_after_fixed_row_transforms(spectra, monkeypatch):
     assert np.isfinite(result.cv_best_score)
     scaled = run([StandardScaler(), *steps[1:]], (x, y), monkeypatch, native_lane=True)
     assert scaled.execution_lane == "mixed" and np.isfinite(scaled.cv_best_score)
-
-
-@pytest.mark.parametrize("host", [False, True])
-def test_host_tuning_cannot_bypass_inner_methods_fits(spectra, monkeypatch, host):
-    from sklearn.linear_model import Ridge
-
-    x, y, *_ = spectra
-    parameters = {"alpha": ("float", 0.1, 2.0)} if host else {"n_components": ("int", 1, 3)}
-    tuning = {"sampler": "tpe", "n_trials": 2, "seed": 42, "approach": "single", "model_params": parameters}
-    pipeline = [roles.MSC(), KFold(3), {"model": Ridge() if host else roles.CPPLS(), "finetune_params": tuning}]
-    with pytest.raises(ValueError, match="native nested training"):
-        run(pipeline, (x, y), monkeypatch, native_lane=True)
 
 
 def test_methods_constructor_overrides_reach_the_controller(spectra, monkeypatch):

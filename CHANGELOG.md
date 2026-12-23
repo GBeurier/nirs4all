@@ -705,6 +705,21 @@ SDK 1.10.0 refused these recipes before the first fit.
   `sample_augmentation` or a search on the parameters of the model; merged
   features of one branch only; an empty branch; and `feature_augmentation`
   before `auto_transfer_preproc`.
+- An `n4m.roles` step after a learned step and `sample_augmentation`, before
+  branches or a second augmentation; a learned `n4m.roles` step, such as `MSC()`,
+  before a model with `finetune_params`; steps between a feature merge and the
+  model; two `y_processing` steps; and several sources without a splitter.
+- An `n4m.roles` model in branches, in a stack, under a `MetaModel`, on several
+  sources, and with `y_processing`, `finetune_params` or `train_params`. A model
+  that keeps its training rows, such as `KernelPLS`, is still refused there.
+- One n4m filter in `exclude` with `finetune_params`, `feature_augmentation`,
+  `concat_transform`, two `y_processing` steps, or `y_processing` or
+  `train_params` on an `n4m.roles` model. A list with this filter already ran.
+- An `n4m.roles` model before `sample_augmentation` learns from the measured rows
+  only. In 1.10.0 it also learned from the copies made after it.
+- With several sources and `sample_augmentation`, a step after the augmentation
+  reads the joined row of the sources, as in a recipe without augmentation. In
+  1.10.0 a scikit-learn step was fitted on each source apart.
 - `_zip_`, or a `_grid_` with keys in any order, beside a model with fixed
   `params`. The fixed values stay, and a swept value replaces a fixed one.
 

@@ -249,11 +249,11 @@ def test_ignore_repetition_changes_no_fold_and_says_so() -> None:
     assert result.cv_best_score == expected.cv_best_score
 
 
-def test_a_native_model_in_a_branch_is_refused_before_the_run() -> None:
+def test_a_model_that_keeps_its_rows_is_refused_in_a_branch_before_the_run() -> None:
     from n4m import roles
 
-    pipeline = [KFold(3), {"branch": [[{"model": roles.PLSRegression(n_components=2)}], [Ridge()]]}, {"merge": "predictions"}, Ridge()]
-    with pytest.raises(RtError, match="PLSRegression cannot be fitted in a pipeline with a branch"):
+    pipeline = [KFold(3), {"branch": [[{"model": roles.KernelPLS(n_components=2)}], [Ridge()]]}, {"merge": "predictions"}, Ridge()]
+    with pytest.raises(RtError, match="KernelPLS cannot be fitted in a pipeline with a branch"):
         _run(pipeline, _dataset(24, {"sample": list(range(30))}))
 
 

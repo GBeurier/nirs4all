@@ -266,8 +266,14 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
     from nirs4all.operators.filters.native import NativeRoleFilter, as_sample_filter
 
     from .detect import _is_constrained_operator_generator, _is_unconstrained_operator_generator
+    from .methods_lane import _leaves, _role
 
     others = [step for step in pipeline if not _is_exclude_step(step)]
+    # Core holds the filter node only in a recipe that it takes, see methods_lane.runs_in_python.
+    models = [step for step in _leaves(others) if hasattr(_role(step), "predict")]
+    targets = sum(isinstance(step, dict) and "y_processing" in step for step in others)
+    options = any(isinstance(step, dict) and {"train_params", "refit_params"} & set(step) for step in models)
+    in_graph = not (_keeps_filters_out(others) or targets > 1 or models and (targets or options))
     combined = _is_constrained_operator_generator(others) or _is_unconstrained_operator_generator(others)
     blocker = "several sources" if spectro.n_sources > 1 else _keeps_filters_out(others) or ("combined transforms" if combined else None)
 
@@ -281,7 +287,8 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
             operator = filters[0]  # A list of one filter, or its mode, changes nothing.
         # A pre-existing child inherits its origin's exclusion. Only
         # base rows may fit the filter, including at full-train refit.
-        if isinstance(operator, NativeRoleFilter) and _base_pool_ints(spectro, train_ints) == train_ints:
+        if (isinstance(operator, NativeRoleFilter) and (in_graph or before is not None and _reads_spectra(operator))
+                and _base_pool_ints(spectro, train_ints) == train_ints):
             return operator.role
         if before is not None and any(_reads_spectra(item) for item in filters):
             advice = (

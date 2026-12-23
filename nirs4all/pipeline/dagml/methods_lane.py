@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 
+from .errors import DagMlUnsupported
+
 NATIVE_METHODS_LANE = "native_methods"
 HOST_CALLBACK_LANE = "host_callback"
 MIXED_LANES = "mixed"
@@ -135,12 +137,33 @@ def _core_joins(dsl: dict[str, Any], chains: int) -> bool:
     return chains > 1 and fixed and not augmented
 
 
-def reads_channels(roles: list[Any], dsl: dict[str, Any]) -> bool:
-    """Whether a step reads the channels of the fitted feature augmentation before it: only the Python chain holds both."""
-    from n4m.roles import NativeSelector, NativeTransformer
+def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spectro: Any, *, separate_tables: bool = False) -> bool:
+    """Whether the n4m steps of a recipe run as Python steps that call n4m, because Core does not take the recipe.
 
-    return (any("nirs4all_upstream_processing_channels" in step.get("metadata", {}) for step in dsl.get("pipeline", []))
-            and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) for role in roles))
+    Core reads one feature table. It has no binding for separate tables (``separate_tables``: one for each fold or for each
+    model), for the table of each source or feature channel, for a search that must fit a learned n4m step or a wavelength
+    grid again, for more than one target transform, or for a target transform, a search or training options on an n4m model.
+    """
+    from n4m.roles import NativeTransformer
+
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
+    from .methods_operands import runs_as_python_step
+    from .steps import _needs_wavelength_injection
+
+    used = [role for role in roles if role is not None]
+    if not used or any(isinstance(step, dict) and step.get("fit_inputs") for step in steps) or not all(map(runs_as_python_step, used)):
+        return False
+    controls = {key for step in _leaves(dsl.get("pipeline", [])) if isinstance(step, dict) for key in step.get("metadata", {})}
+    learned = any((_methods_descriptor(role) or {}).get("state_format") != "width" for role in used)
+    targets = sum("y_processing" in step for step in steps if isinstance(step, dict))
+    model = any(role is not None and isinstance(step, dict) and "model" in step for step, role in zip(steps, roles, strict=True))
+    # A leading block transformer reads all sources together: Core gets their widths.
+    joins_sources = isinstance(roles[0], NativeTransformer) and roles[0].input_requirements()["blocks"] != "none"
+    return (separate_tables or targets > 1 or "nirs4all_upstream_processing_channels" in controls
+            or spectro.n_sources > 1 and not joins_sources
+            or "nirs4all_finetune_params" in controls and (learned or any(map(_needs_wavelength_injection, used)))
+            or model and bool(targets or controls & {"nirs4all_train_params", "nirs4all_refit_params"}))
 
 
 def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
@@ -209,10 +232,8 @@ def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dic
     flat = [item for chain in chains for item in chain]
     if not any(_role(item) is not None for item in [*flat, *steps[1:]]):
         return steps, dsl
-    if not all(chains) or not _core_joins(dsl, len(chains)):
+    if steps[0].merge_mode != "features" or len(steps) != 2 or not all(chains) or not _core_joins(dsl, len(chains)):
         return steps, dsl
-    if steps[0].merge_mode != "features" or len(steps) != 2:
-        raise ValueError("Methods feature joins require transform branches and a single downstream model")
     branches = []
     for index, branch in enumerate(steps[0].branches):
         body = [{"id": f"branch{index}:step{i}", "operator": {"class": item["class"]}, "params": item["params"]} for i, item in enumerate(branch["steps"])]
@@ -262,11 +283,11 @@ def run_cv_refit_lane(
     refit_top_k: int,
     run_callback: Callable[[], dict[str, Any]],
     training_sample_ids: list[str] | None = None,
+    separate_tables: bool = False,
 ) -> dict[str, Any]:
     """Bind each operator once. Host-only campaigns keep the DAG host registry."""
     from n4m.roles import NativeSelector, NativeTransformer
 
-    from .methods_operands import requires_blocks
     from .steps import _needs_wavelength_injection, _nested_x_operators
 
     # FeatureConcat owns the channel layout and any mask shared between
@@ -291,16 +312,7 @@ def run_cv_refit_lane(
     declarations = [step.get("fit_inputs", {}) if isinstance(step, dict) else {} for step in steps]
     if any(values and role is None for values, role in zip(declarations, roles, strict=True)):
         raise ValueError("fit_inputs requires a Methods node")
-    # A host search must rebuild physical grids on each inner training view.
-    # Route those declarations through the same source-local DAG tasks as
-    # multi-source prefixes. Each task gives Core the raw columns and axis.
-    local_axis_search = local_search and any(_needs_wavelength_injection(role) for role in roles)
-    # A leading block transformer reads all sources together: the native lane gives it their widths.
-    joins_sources = isinstance(roles[0], NativeTransformer) and roles[0].input_requirements()["blocks"] != "none"
-    if ((multi_source or local_axis_search or reads_channels(roles, dsl)) and not joins_sources and any(role is not None for role in roles)
-            and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) or requires_blocks(role) for role in roles)):
-        if any(declarations):
-            raise ValueError("Source-local axes come from the individual source headers")
+    if runs_in_python(steps, roles, dsl, spectro, separate_tables=separate_tables):
         outcome = run_callback()
         outcome["execution_lane"] = lane_record(MIXED_LANES)
         return outcome
@@ -308,6 +320,8 @@ def run_cv_refit_lane(
         outcome = run_callback()
         outcome["execution_lane"] = lane_record(HOST_CALLBACK_LANE)
         return outcome
+    if separate_tables:
+        raise DagMlUnsupported("Core Methods requires a binding for the distinct per-fold host feature tables")
     from .progress import execution_progress
 
     observer = execution_progress()
@@ -531,10 +545,15 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
         raise ValueError("a Methods graph requires a supported target transformation contract")
     heads = _head_node_ids(graph)
     native["data_bindings"] = data_bindings_for_nodes(heads, envelope)
-    for binding in dsl.get("data_bindings", []):
+    # The recipe binds each model to its rows: a model before an augmentation reads no copies. Core binds the first node of its chain.
+    sources = {edge["target"]["node_id"]: edge["source"]["node_id"] for edge in graph.get("edges", [])}
+    rows = {binding["node_id"]: binding for binding in native["data_bindings"]}
+    for binding, node in zip(dsl.get("data_bindings", []), [node["id"] for node in graph["nodes"] if node["kind"] == "model"], strict=False):
+        while node in sources:
+            node = sources[node]
         policy = binding.get("view_policy", {})
-        if policy.get("include_augmented_cv_train_predictions"):
-            native["data_bindings"][0]["view_policy"] = {**policy, "include_augmented_train": True}
+        if "include_augmented_train" in policy or policy.get("include_augmented_cv_train_predictions"):
+            rows[node]["view_policy"] = {"include_augmented_train": True, **policy}
     return native, graph, heads
 
 

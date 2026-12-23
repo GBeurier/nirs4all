@@ -1,0 +1,162 @@
+"""A recipe that runs with a scikit-learn step runs with the n4m step that computes the same values, and predicts the same."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import pytest
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.decomposition import PCA
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+import nirs4all
+from nirs4all.data.dataset import SpectroDataset
+from nirs4all.operators.models import MetaModel
+
+roles = pytest.importorskip("n4m.roles")
+pytestmark = pytest.mark.methods
+
+TRAIN, WIDTH = 48, 14
+
+
+class HostSNV(TransformerMixin, BaseEstimator):
+    """Each spectrum centred and divided by its own standard deviation."""
+
+    def fit(self, X: Any, y: Any = None) -> HostSNV:
+        self.n_features_in_ = np.shape(X)[1]
+        return self
+
+    def transform(self, X: Any) -> np.ndarray:
+        X = np.asarray(X, np.float64)
+        return (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
+
+
+class HostMSC(TransformerMixin, BaseEstimator):
+    """Each spectrum corrected by its least-squares line on the mean training spectrum."""
+
+    def fit(self, X: Any, y: Any = None) -> HostMSC:
+        self.reference_ = np.asarray(X, np.float64).mean(axis=0)
+        return self
+
+    def transform(self, X: Any) -> np.ndarray:
+        X = np.asarray(X, np.float64)
+        centred = self.reference_ - self.reference_.mean()
+        rows = X - X.mean(axis=1, keepdims=True)
+        return rows / (rows @ centred / (centred @ centred))[:, None] + self.reference_.mean()
+
+
+def _data() -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(3)
+    x = (np.cumsum(rng.normal(size=(60, 23)), axis=1) / 5 + 6).astype(np.float32)
+    x[:, WIDTH:] += 5
+    return x, x[:, 5] - 0.5 * x[:, 20] + rng.normal(scale=0.1, size=60)
+
+
+X, Y = _data()
+CV = KFold(3, shuffle=True, random_state=42)
+GRID = {"engine": "optuna", "sampler": "grid", "n_trials": 2}
+
+
+def _dataset(sources: bool) -> SpectroDataset:
+    data = SpectroDataset("shapes")
+    for partition, rows in (("train", slice(0, TRAIN)), ("test", slice(TRAIN, None))):
+        data.add_samples([X[rows, :WIDTH], X[rows, WIDTH:]] if sources else X[rows], {"partition": partition})
+        data.add_targets(Y[rows])
+    return data
+
+
+def _copies() -> dict[str, Any]:
+    """One copy of each row, without noise: a learned step before it draws other copies for each fold."""
+    return {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=1e-12)], "count": 1, "selection": "all", "random_state": 42}}
+
+
+def _outliers() -> dict[str, Any]:
+    return {"exclude": roles.YOutlierFilter(method="zscore", threshold=1.5)}
+
+
+def _tuned(model: Any, **params: Any) -> dict[str, Any]:
+    return {"model": model, "finetune_params": {**GRID, "model_params": params}}
+
+
+# Each recipe takes the constructors of a row-wise step, a learned step and a model.
+SHAPES: dict[str, Callable[..., list[Any]]] = {
+    "copies-after-a-learned-step": lambda snv, msc, pls: [CV, StandardScaler(), _copies(), snv(), Ridge()],
+    "model-on-copies-after-a-learned-step": lambda snv, msc, pls: [CV, StandardScaler(), _copies(), pls()],
+    "copies-before-and-after-a-learned-step": lambda snv, msc, pls: [CV, _copies(), snv(), PCA(4, random_state=0), _copies(), Ridge()],
+    "branches-on-copies-after-a-step": lambda snv, msc, pls: [CV, _copies(), msc(), {"branch": [[PCA(3, random_state=0)], [StandardScaler()]]}, {"merge": "features"}, Ridge()],
+    "two-models-around-a-step-on-copies": lambda snv, msc, pls: [CV, _copies(), {"y_processing": StandardScaler()}, Ridge(50.0), msc(), Ridge()],
+    "model-before-copies": lambda snv, msc, pls: [CV, pls(), _copies(), Ridge()],
+    "model-with-target-scaling": lambda snv, msc, pls: [CV, snv(), {"y_processing": StandardScaler()}, pls()],
+    "two-target-steps": lambda snv, msc, pls: [CV, snv(), {"y_processing": MinMaxScaler()}, {"y_processing": StandardScaler()}, Ridge()],
+    "search-after-a-learned-step": lambda snv, msc, pls: [CV, msc(), _tuned(Ridge(), alpha=[0.1, 30.0])],
+    "search-on-the-model": lambda snv, msc, pls: [CV, msc(), _tuned(pls(), n_components=[1, 4])],
+    "model-options": lambda snv, msc, pls: [CV, snv(), {"model": pls(), "train_params": {"n_components": 2}}],
+    "exclusion-and-target-scaling": lambda snv, msc, pls: [CV, _outliers(), snv(), {"y_processing": StandardScaler()}, pls()],
+    "exclusion-and-search": lambda snv, msc, pls: [CV, _outliers(), msc(), _tuned(Ridge(), alpha=[0.1, 30.0])],
+    "steps-after-a-feature-merge": lambda snv, msc, pls: [CV, {"branch": [[snv()], [StandardScaler()]]}, {"merge": "features"}, snv(), Ridge()],
+    "models-in-branches": lambda snv, msc, pls: [CV, {"branch": [[snv(), pls()], [Ridge()]]}, {"merge": "mean"}],
+    "stacked-models": lambda snv, msc, pls: [CV, {"branch": [[msc(), pls()], [Ridge()]]}, {"merge": "predictions"}, Ridge()],
+    "models-under-a-metamodel": lambda snv, msc, pls: [CV, pls(), Ridge(), {"model": MetaModel(Ridge())}],
+    "sources-model": lambda snv, msc, pls: [CV, snv(), pls()],
+    "sources-copies": lambda snv, msc, pls: [CV, _copies(), msc(), Ridge()],
+    "sources-without-a-splitter": lambda snv, msc, pls: [msc(), Ridge()],
+}
+
+
+def _final(result: Any) -> list[np.ndarray]:
+    """The validation predictions of each fold and the final test predictions of each model, in the order of the rows."""
+    rows = result.predictions.filter_predictions(load_arrays=True)
+    return [np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])] for row in rows
+            if (row["partition"], str(row["fold_id"])) in {("val", "0"), ("val", "1"), ("val", "2"), ("test", "final")}]
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("name", SHAPES)
+def test_an_n4m_step_runs_where_a_python_step_runs(tmp_path, name: str) -> None:
+    predictions = []
+    for snv, msc, pls in ((HostSNV, HostMSC, lambda: PLSRegression(3)), (roles.SNV, roles.MSC, lambda: roles.PLSRegression(n_components=3))):
+        workspace = tmp_path / snv.__name__
+        with nirs4all.run(SHAPES[name](snv, msc, pls), _dataset(name.startswith("sources")), workspace_path=workspace, save_charts=False, verbose=0) as result:
+            replay = nirs4all.predict(result.export(workspace / "model.n4a"), X[TRAIN:]).y_pred
+            predictions.append([*_final(result), np.ravel(replay), result.best_score])
+    assert len(predictions[0]) == len(predictions[1]) > 2
+    for expected, measured in zip(*predictions, strict=True):
+        np.testing.assert_allclose(measured, expected, atol=2e-5)
+
+
+def _mean_line(rows: np.ndarray, targets: np.ndarray, new: np.ndarray) -> np.ndarray:
+    return np.ravel(make_pipeline(HostMSC(), Ridge()).fit(rows, targets).predict(new))
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_recipes_in_python_match_independent_fits() -> None:
+    """Fits on the training rows only: a scaled target, sources side by side with copies, and a model before the copies."""
+    x = X.astype(np.float64)
+    train, new, targets = x[:TRAIN], x[TRAIN:], Y[:TRAIN]
+    twice, both = np.vstack([train, train]), np.tile(targets, 2)
+
+    def final(steps: list[Any], sources: bool = False) -> list[np.ndarray]:
+        return _final(nirs4all.run(steps, _dataset(sources), save_artifacts=False, save_charts=False, verbose=0))
+
+    pls = roles.PLSRegression(n_components=3)
+    folds = list(CV.split(train))
+    scaled = TransformedTargetRegressor(make_pipeline(HostSNV(), PLSRegression(3)), transformer=MinMaxScaler())
+    measured = final([CV, roles.SNV(), {"y_processing": MinMaxScaler()}, pls])
+    for fold, (fit, validation) in enumerate(folds):
+        assert min(np.abs(row - np.ravel(scaled.fit(train[fit], targets[fit]).predict(train[validation]))).max() for row in measured if len(row) == 16) < 1e-6, fold
+    # Without a source branch, a step reads the joined row of the sources, with or without copies.
+    for step in (HostMSC(), roles.MSC()):
+        (joined,) = [row for row in final([CV, _copies(), step, Ridge()], sources=True) if len(row) == 12]
+        np.testing.assert_allclose(joined, _mean_line(twice, both, new), atol=1e-5)
+    # A model before the augmentation learns from the 48 measured rows alone. Its noisy copies would change it.
+    noisy = {"sample_augmentation": {**_copies()["sample_augmentation"], "transformers": [roles.GaussianNoise(sigma=0.5)]}}
+    result = nirs4all.run([CV, pls, noisy, Ridge()], _dataset(False), save_artifacts=False, save_charts=False, verbose=0)
+    (row,) = (row for row in result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True) if row["model_name"] == "PLSRegression")
+    np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], np.ravel(PLSRegression(3).fit(train, targets).predict(new)), atol=1e-5)

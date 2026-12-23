@@ -17,6 +17,19 @@ def requires_blocks(model: Any) -> bool:
     return isinstance(model, roles.NativeRegressor) and model.input_requirements()["blocks"] != "none"
 
 
+def runs_as_python_step(role: Any) -> bool:
+    """Whether a Python step can fit this Methods role with X and y alone and store it without training rows."""
+    from n4m import roles
+
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
+    if not isinstance(role, (roles.NativeSelector, roles.NativeTransformer, roles.NativeRegressor, roles.NativeClassifier)):
+        return False
+    required = {name for name, need in role.input_requirements().items() if need == "required"}
+    keeps_rows = "retains_training_rows" in (_methods_descriptor(role) or {}).get("capabilities", ())
+    return requires_blocks(role) or required <= {"y", "labels", "axis"} and not keeps_rows
+
+
 def fit_encoded_blocks(model: Any, blocks: list[np.ndarray], y: Any, **options: Any) -> Any:
     """Bind the host encoders' training outputs and widths to one Core recipe."""
     from n4m import roles

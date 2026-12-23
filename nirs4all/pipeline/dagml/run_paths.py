@@ -1311,7 +1311,7 @@ def _apply_pre_augmentation_steps(pre_aug_steps: list[Any], spectro: Any, contex
 
     if context is None:
         context = ExecutionContext(
-            selector=DataSelector(partition=None, processing=[["raw"]] * spectro.features_sources()),
+            selector=DataSelector(partition=None, processing=[list(spectro.features_processings(index)) for index in range(spectro.features_sources())]),
             state=PipelineState(),
             metadata=StepMetadata(),
         )
@@ -1812,11 +1812,12 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     aug_index, after_aug = aug_indices[0], aug_indices[-1] + 1
     from .methods_lane import _role
 
-    # Leave downstream transforms in the same graph as the Methods nodes.
-    # A late exclusion still needs its ordered feature prefix.
+    # Leave downstream transforms in the same graph as the Methods nodes. The sources of a dataset
+    # are also joined in that graph. A late exclusion or a branch still needs its ordered feature prefix.
     tail = pipeline[after_aug:]
     late_exclusion_length = _post_augmentation_exclusion_prefix_length(tail)
-    if any(_role(step) is not None for step in tail) and not any(_is_exclude_step(step) for step in tail):
+    if ((spectro.n_sources > 1 or any(_role(step) is not None for step in tail))
+            and not any(_is_exclude_step(step) or isinstance(step, dict) and "branch" in step for step in tail)):
         late_exclusion_length = 0
     prefix_end = after_aug + late_exclusion_length
     first_learned = next((i for i, step in enumerate(pipeline[:prefix_end]) if learns(step)), prefix_end)
@@ -2060,8 +2061,6 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             refit=refit,
         )
 
-    if fold_local and any(_role(step) is not None for step in steps):
-        raise DagMlUnsupported("Core Methods requires a binding for the distinct per-fold host feature tables")
     outcome = run_cv_refit_lane(
         steps=steps,
         dsl=dsl,
@@ -2072,11 +2071,12 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
         selection_metric=metric,
         refit=refit,
         refit_top_k=1,
-        run_callback=run_callback,
+        run_callback=run_callback, separate_tables=fold_local,
     )
     if outcome["returncode"] != 0:
         _raise_run_failure(outcome, "dag-ml augmentation run failed")
 
+    model_ids = outcome.get("model_ids", model_ids)
     authored_models = [step for step in steps if isinstance(step, dict) and "model" in step]
     if checkpoint_steps or len(authored_models) == len(model_ids) > 1:
         from .result import _variant_cv_score
@@ -2407,10 +2407,10 @@ def _refuse_native_branch_model(lowered: dict[str, Any]) -> None:
     name = str(lowered["model"])
     if not name.startswith("n4m.roles."):
         return
-    from .methods_operands import requires_blocks
+    from .methods_operands import runs_as_python_step
     from .operator_routing import _import_class
 
-    if not requires_blocks(_import_class(name)(**lowered.get("params", {}))):
+    if not runs_as_python_step(_import_class(name)(**lowered.get("params", {}))):
         raise DagMlUnsupported(
             f"{name} cannot be fitted in a pipeline with a branch yet. Run it in a pipeline without a branch, or use a scikit-learn model here"
         )
