@@ -88,7 +88,10 @@ def test_native_prediction_filters_page_and_reopen_exact_fold_arrays(published):
             assert {row["prediction_id"] for row in rows} == expected_ids
             timestamp = [row["created_at"] for row in rows]
             assert all(isinstance(stamp, datetime) for stamp in timestamp)
-            assert timestamp == sorted(timestamp, reverse=True)
+            # Measured on 1.10.0 with this recipe, this call and both orders of the branches (12 runs):
+            # the rows of one run have one time and come in the order of writing, the first branch first.
+            assert [row["branch_name"] for row in rows] == ["standard", "minmax"]
+            assert timestamp == sorted(timestamp)
             assert [
                 store.query_predictions(**filters, limit=1, offset=offset)["prediction_id"].item()
                 for offset in range(2)
