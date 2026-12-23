@@ -1,5 +1,6 @@
 """Fold-local filter and tag routing, including target-free archive replay."""
 
+import copy
 import warnings
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from nirs4all.api.result import RunResult
 from nirs4all.operators.filters.base import SampleFilter
 from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.pipeline.dagml.filter_routing import FilterRouter, make_filter_router
+from nirs4all.pipeline.dagml.rt import UnsupportedShapeError
 
 
 class _AboveMean(SampleFilter):
@@ -121,6 +123,34 @@ def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, mon
     X = np.random.default_rng(42).normal(size=(30, 5))
     with pytest.raises(DagMlRuntimeError, match="without targets"):
         nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
+
+
+@pytest.mark.parametrize("by_tag", [False, True])
+@pytest.mark.parametrize("role", [roles.XOutlierFilter, roles.YOutlierFilter])
+def test_a_filter_that_cannot_route_new_rows_is_refused_before_training(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool, role: Any) -> None:
+    monkeypatch.setattr(Ridge, "fit", lambda *_args, **_options: pytest.fail("A model was trained"))
+    X = np.random.default_rng(42).normal(size=(30, 5))
+    with pytest.raises(UnsupportedShapeError, match=f"{role.__name__} cannot choose the branch of new rows.*Use HighLeverageFilter"):
+        nirs4all.run(_pipeline(NativeRoleFilter(role(), tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
+
+
+def test_an_x_outlier_filter_excludes_rows_before_an_augmentation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run fits a copy: a fitted X outlier filter has no stored form, and the recipe of the user must stay storable."""
+    X = np.random.default_rng(42).normal(size=(40, 5)).astype("f")
+    X[3] += 50
+    fit, largest = Ridge.fit, []
+
+    def track(model: Ridge, features: np.ndarray, targets: np.ndarray, **options: Any) -> Ridge:
+        largest.append(np.max(features))
+        return fit(model, features, targets, **options)
+
+    monkeypatch.setattr(Ridge, "fit", track)
+    predicate = roles.XOutlierFilter(method="mahalanobis", threshold=3.0)
+    pipeline = [KFold(3), {"exclude": predicate}, {"sample_augmentation": {"transformers": [MinMaxScaler()], "count": 1}}, Ridge()]
+    with nirs4all.run(pipeline, (X, X[:, 0], {"train": 30}), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        assert np.isfinite(result.best_score)
+    assert len(largest) == 4 and max(largest) < 40
+    copy.deepcopy(predicate)
 
 
 class _Below(SampleFilter):

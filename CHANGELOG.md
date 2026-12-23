@@ -659,6 +659,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A chart after `exclude` no longer stops the run. After a transform it is drawn.
   Where the chart cannot know the excluded rows, for example after a single
   `n4m` filter, a warning says that it is not drawn.
+- `XOutlierFilter` in `by_filter` or `by_tag`, with different steps for the two
+  groups, is refused before training. SDK 1.10.0 trained the model, then stopped
+  because the filter cannot be stored. Use `HighLeverageFilter` or
+  `SpectralQualityFilter` there, or `{"exclude": filter}`.
+- `XOutlierFilter` in `exclude` runs together with `sample_augmentation`.
 
 ### Recipes that now run
 

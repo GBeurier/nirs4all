@@ -2923,8 +2923,8 @@ def _lower_filter_preprocessing(pipeline: list[Any], branch: dict[str, Any], bod
         if "by_filter" in criterion:
             replacement = [{"tag": predicate}, *replacement]
     else:
-        if isinstance(predicate, NativeRoleFilter) and predicate.role.input_requirements()["y"] == "required":
-            raise DagMlUnsupported("Distinct filter branches require an inference routing mask independent of the target")
+        if isinstance(predicate, NativeRoleFilter) and (predicate.role._method_id == "filters.x_outlier" or predicate.role.input_requirements()["y"] == "required"):
+            raise DagMlUnsupported(f"{type(predicate.role).__name__} cannot choose the branch of new rows: it needs y, or cannot be stored. Use HighLeverageFilter or SpectralQualityFilter, or {{'exclude': filter}}")
         replacement = [make_filter_router(
             predicate, _separation_preproc_steps_for_branch(body, passing), _separation_preproc_steps_for_branch(body, failing), (passing, failing),
         )]

@@ -12,6 +12,7 @@ import sys
 from typing import Any
 
 import numpy as np
+from sklearn.base import clone
 
 from .base import SampleFilter
 
@@ -65,5 +66,5 @@ def as_sample_filter(obj: Any) -> SampleFilter | None:
     # A role instance implies n4m.roles is loaded; nothing to import otherwise.
     roles = sys.modules.get("n4m.roles")
     if roles is not None and isinstance(obj, roles.NativeSampleFilter):
-        return NativeRoleFilter(obj)
+        return NativeRoleFilter(clone(obj))  # The run fits its own copy: a fitted X outlier filter cannot be copied.
     return None
