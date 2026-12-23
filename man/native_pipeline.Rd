@@ -15,7 +15,7 @@ nirs4all_run_pipeline(dataset, pipeline, source_id = "spectra",
  methods_library = Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")),
  run_id = paste0("run:r:pipeline:", basename(tempfile())),
  cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
- operands = NULL, prediction_names = NULL)
+ operands = NULL, prediction_names = NULL, folds = NULL)
 nirs4all_run_procedure_charts(X, sample_ids, operation = NULL, axis = NULL,
  recipe = NULL, training_envelope = NULL, bindings = list(),
  package_id = paste0("package:r:", basename(tempfile())),
@@ -46,6 +46,7 @@ nirs4all_pipeline_retrain(object, dataset,
 \item{pipeline}{A named list of steps and candidates, a stack specification with bases, or exact JSON. Steps carry method_id, role, params, fit_inputs and applicable execution policies. Use lists for singleton arrays and exact JSON for integers outside the safe range of R doubles.}
 \item{operands}{Core metadata, feature or domain tables keyed by identity. Supply fresh operands when retraining.}
 \item{prediction_names}{Optional names of output columns, in output order.}
+\item{folds}{Optional list of folds, each a list with \code{fold_id}, \code{train_sample_ids} and \code{validation_sample_ids}. A row may be validated several times or never: its out-of-fold value is the mean over its visits. A row that no fold names is not used, and a warning in the outcome counts these rows. Do not declare \code{fold_ids} in the dataset as well.}
 \item{operation}{A typed procedure request with optional targets, paired or independent inputs and recorded draws. For a role request, choose fit, apply or select.}
 \item{axis}{Optional spectral coordinates in column order.}
 \item{recipe,training_envelope}{Paths to a chart recipe and training envelope when no single operation is supplied.}

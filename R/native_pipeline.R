@@ -39,16 +39,20 @@ nirs4all_run_pipeline <- function(dataset, pipeline, source_id = "spectra",
     methods_library = Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")),
     run_id = paste0("run:r:pipeline:", basename(tempfile())),
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
-    operands = NULL, prediction_names = NULL) {
+    operands = NULL, prediction_names = NULL, folds = NULL) {
   if (inherits(dataset, "nirs4all_dataset")) dataset <- dataset$record
   recipe <- .nirs4all_pipeline_recipe_json(pipeline)
   stack <- !is.null(if (is.character(pipeline))
     jsonlite::fromJSON(recipe, simplifyVector = FALSE)$bases else pipeline$bases)
+  # One sample ID stays a JSON array.
+  if (!is.null(folds)) for (side in c("train_sample_ids", "validation_sample_ids"))
+    folds <- lapply(folds, function(fold) replace(fold, side, list(as.list(unname(fold[[side]])))))
   request <- paste0('{"dataset":', .nirs4all_json(dataset),
     if (stack) ',"stack":' else ',"pipeline":', recipe,
     if (!is.null(operands)) paste0(',"operands":', .nirs4all_json(operands)),
     if (!is.null(prediction_names)) paste0(',"prediction_names":',
-      .nirs4all_json(as.list(prediction_names))), '}')
+      .nirs4all_json(as.list(prediction_names))),
+    if (!is.null(folds)) paste0(',"folds":', .nirs4all_json(folds)), '}')
   result <- .nirs4all_workflow_native_call("pipeline-run", list(source_id = source_id,
     methods_library = methods_library, run_id = run_id), .nirs4all_pipeline_record(request), cli)
   if (!is.null(result$blocks)) return(result)

@@ -25,13 +25,13 @@ observe <- function(plan, work) {
   cell <- function(value) if (is.null(value)) NA_real_ else as.numeric(value)
   rows <- function(query) do.call(rbind, lapply(query$x, function(row) vapply(row, cell, 0)))
   if (identical(plan$route, "fold-cv")) {
-    # No public R function takes a fold list yet: this one takes a number of folds.
+    # nirs4all_run_pipeline() takes a fold list, for catalog models. This function takes a number of folds.
     fold_set <- jsonlite::fromJSON(read_text(plan$folds), simplifyVector = FALSE)
     data <- jsonlite::fromJSON(data_text)
     pipeline <- nirs4all_pipeline(learner = nirs4all_pls(plan$recipe$params$n_components))
     nirs4all_dag_cv_refit_predict(pipeline, data$x, data$y, folds = fold_set$folds, sample_ids = data$sample_ids,
                                   cli = Sys.getenv("NIRS4ALL_DAGML_CLI"))
-    stop("the R launcher does not read the result of a fold list yet")
+    stop("the R launcher does not read the result of a fold list")
   }
   if (identical(plan$route, "host")) stop("the R SDK has no public function for this recipe")
   if (identical(plan$route, "portable")) {
@@ -103,8 +103,8 @@ observe <- function(plan, work) {
   }
   if (!plan$route %in% c("native", "native-stack")) stop("unknown route ", plan$route)
   # The R API detects a stack recipe from its content.
-  model <- if (is.null(operands)) nirs4all_run_pipeline(data_text, to_json(plan$recipe)) else
-    nirs4all_run_pipeline(data_text, to_json(plan$recipe), operands = operands)
+  folds <- if (!is.null(plan$folds)) jsonlite::fromJSON(read_text(plan$folds), simplifyVector = FALSE)$folds
+  model <- nirs4all_run_pipeline(data_text, to_json(plan$recipe), operands = operands, folds = folds)
   fit <- owner(model)
   if ("export" %in% plan$operations) {
     archive <- file.path(work, paste0(host, ".model.json"))
