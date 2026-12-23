@@ -455,7 +455,7 @@ def test_refit_candidate_failure_cannot_return_successful_cv_result(transfer_vie
     }
     dataset = _candidate_failure_dataset(transfer_views)
     if stacking:
-        with pytest.raises(RtError, match="this richer stacking shape is not yet wired") as error:
+        with pytest.raises(RtError, match="This branch does not run with these steps") as error:
             nirs4all.run(pipeline, dataset, **request)
         assert error.value.cause == "unsupported_shape"
         assert observed == failed == []

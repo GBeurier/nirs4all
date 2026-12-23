@@ -92,7 +92,7 @@ def test_distinct_y_filter_branches_refuse_target_dependent_inference(case_name:
     from nirs4all.pipeline.dagml.rt import RtError
 
     case = get(case_name)
-    with pytest.raises(RtError, match="inference routing mask"):
+    with pytest.raises(RtError, match="YOutlierFilter cannot choose the branch of new rows"):
         nirs4all.run(case.pipeline, make_dataset(case), engine="dag-ml", verbose=0)
 
 
