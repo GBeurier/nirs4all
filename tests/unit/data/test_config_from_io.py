@@ -9,6 +9,9 @@ These tests auto-skip when ``nirs4all-io`` is not installed, so the suite stays
 green where the bridge is absent.
 """
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -73,6 +76,47 @@ def test_from_io_matches_default_loader_dict_config(tmp_path):
     mine = DatasetConfigs.from_io(dict(cfg)).get_dataset_at(0)  # opt-in nirs4all-io path
 
     _assert_dataset_equivalent(ref, mine, ("train", "test"))
+
+
+@pytest.mark.parametrize("held_out", [("val", "test"), ("val",)])
+@pytest.mark.parametrize("form", ["keys", "aliases", "json", "preview"])
+def test_from_io_keeps_the_declared_validation_partition(tmp_path, held_out, form):
+    """``val_x`` is not another name of ``test_x``: each file keeps its own partition."""
+    from nirs4all.api.dataset_inspection import load_dataset_for_analysis, preview_dataset
+
+    rng = np.random.default_rng(0)
+    cfg = {"global_params": {"delimiter": ";", "has_header": True}}
+    for part, rows in (("train", 20), ("val", 6), ("test", 8)):
+        if part != "train" and part not in held_out:
+            continue
+        _write(tmp_path / f"{part}_x.csv", pd.DataFrame(rng.random((rows, 10)) + 0.3, columns=[str(1000 + i) for i in range(10)]))
+        _write(tmp_path / f"{part}_y.csv", pd.DataFrame({"y": rng.random(rows) * 50}))
+        _write(tmp_path / f"{part}_m.csv", pd.DataFrame({"batch": [f"{part}{i}" for i in range(rows)]}))
+        cfg |= {f"{part}_{role}": str(tmp_path / f"{part}_{name}.csv") for role, name in (("x", "x"), ("y", "y"), ("group", "m"))}
+    ref = DatasetConfigs(dict(cfg)).get_dataset_at(0)
+    if form == "preview":
+        mine, _ = load_dataset_for_analysis(cfg)
+        preview = preview_dataset(cfg)
+        assert preview["summary"]["val_samples"] == 6
+        assert preview["target_distribution_by_partition"].keys() == {"train", *held_out, "all"}
+    elif form == "json":
+        (tmp_path / "data.json").write_text(json.dumps({key: Path(value).name if isinstance(value, str) else value for key, value in cfg.items()}))
+        mine = DatasetConfigs.from_io(str(tmp_path / "data.json")).get_dataset_at(0)
+    else:
+        given = {{"val_x": "X_val", "val_y": "validation_y"}.get(key, key): value for key, value in cfg.items()} if form == "aliases" else cfg
+        mine = DatasetConfigs.from_io(given).get_dataset_at(0)
+    _assert_dataset_equivalent(ref, mine, ("train", *held_out))
+    for part in ("train", "val", "test"):
+        rows = {"train": 20, "val": 6, "test": 8}[part] if part in ("train", *held_out) else 0
+        assert len(mine.x({"partition": part}, layout="2d")) == rows
+        if rows:
+            assert mine.metadata_column("batch", {"partition": part}).tolist() == [f"{part}{i}" for i in range(rows)]
+    assert mine._validation_measures == ref._validation_measures == ("test" not in held_out)
+
+
+def test_from_io_refuses_validation_features_without_targets(tmp_path):
+    with pytest.raises(ValueError, match="requires both val_x and val_y"):
+        DatasetConfigs.from_io({"train_x": "x.csv", "train_y": "y.csv", "val_x": "v.csv"})
 
 
 def test_from_io_matches_default_loader_folder(tmp_path):

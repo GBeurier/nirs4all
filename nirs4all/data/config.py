@@ -19,9 +19,52 @@ from nirs4all.data.dataset import SpectroDataset
 
 logger = get_logger(__name__)
 from nirs4all.data.bands import SourceBands, project
-from nirs4all.data.config_parser import _load_config_from_file, parse_config
+from nirs4all.data.config_parser import _load_config_from_file, _normalizer, parse_config
 from nirs4all.data.loaders.loader import _reject_unloadable_relation_config, _reject_unsupported_positional_options, handle_data, refuses_missing_targets
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
+
+
+def _is_holdout(config: dict[str, Any]) -> bool:
+    """Whether the configuration declares validation rows beside training rows."""
+    val_targets = config.get("val_y") is not None or config.get("val_y_filter") is not None
+    # Without training rows, ``val_x`` holds rows to predict and needs no target.
+    holdout = config.get("val_x") is not None and config.get("train_x") is not None
+    if holdout and not val_targets or val_targets and config.get("val_x") is None:
+        raise ValueError("A declared validation partition requires both val_x and val_y (or val_y_filter for embedded targets)")
+    return holdout
+
+
+def load_with_io(config: Any, *, base_dir: Any = None, conventions: list[str] | None = None, **options: Any) -> SpectroDataset:
+    """Load through nirs4all-io, with ``val_x`` as the validation partition.
+
+    IO reads the flat key ``val_x`` as another name of ``test_x``, but its sources carry
+    a validation partition. IO translates the validation keys as those of a test
+    partition, and the resulting sources then take their own partition.
+    """
+    import nirs4all_io as nio
+
+    parsed: Any = config
+    if isinstance(config, (str, Path)) and Path(config).suffix.lower() in {".json", ".yaml", ".yml"}:
+        parsed = _load_config_from_file(str(config))[0]
+    keys = _normalizer._apply_key_aliases(parsed) if isinstance(parsed, dict) else {}
+    validation = {key: value for key, value in keys.items() if key.startswith("val_") and value is not None}
+    if not validation.keys() & {"val_x", "val_y"}:
+        dataset: SpectroDataset = nio.load(config, target="spectrodataset", conventions=conventions, base_dir=base_dir, **options)
+        return dataset
+    _is_holdout(keys)
+    if parsed is not config and base_dir is None:
+        base_dir = Path(config).resolve().parent
+    shared = {key: value for key, value in keys.items() if not key.startswith(("train_", "val_", "test_")) and key != "folds"}
+    held_out = nio.to_spec({**shared, **{f"test_{key[4:]}": value for key, value in validation.items()}}, conventions)["sources"]
+    for source in held_out:
+        source.update(id=f"val_{source['id'][5:]}", partition="val")
+        if source.get("join"):
+            source["join"].update({side: f"val_{source['join'][side][5:]}" for side in ("left", "right")})
+    spec = nio.to_spec({key: value for key, value in keys.items() if key not in validation}, conventions)
+    spec["sources"] = [*spec.get("sources", []), *held_out]
+    dataset = nio.load(dict(spec), target="spectrodataset", conventions=conventions, base_dir=base_dir, **options)
+    dataset._validation_measures = keys.get("test_x") is None
+    return dataset
 
 
 class DatasetConfigs:
@@ -360,20 +403,14 @@ class DatasetConfigs:
             ImportError: If ``nirs4all-io`` is not installed.
         """
         try:
-            import nirs4all_io as nio
+            import nirs4all_io  # noqa: F401
         except ImportError as e:
             raise ImportError(
                 "DatasetConfigs.from_io requires the optional 'nirs4all-io' package; "
                 "install it from the sibling repository (pip install -e ../nirs4all-io)."
             ) from e
 
-        dataset: SpectroDataset = nio.load(
-            inp,
-            target="spectrodataset",
-            conventions=conventions,
-            base_dir=base_dir,
-            name=name,
-        )
+        dataset = load_with_io(inp, conventions=conventions, base_dir=base_dir, name=name)
 
         # nio bakes config-level aggregation/repetition state directly into the
         # materialized SpectroDataset, whereas __init__'s _load_dataset leaves it
@@ -686,11 +723,7 @@ class DatasetConfigs:
         cache_key = self._make_cache_key(name, config)
 
         dataset = SpectroDataset(name=name)
-        val_targets = config.get("val_y") is not None or config.get("val_y_filter") is not None
-        # Without training rows, ``val_x`` holds rows to predict and needs no target.
-        holdout = config.get("val_x") is not None and config.get("train_x") is not None
-        if holdout and not val_targets or val_targets and config.get("val_x") is None:
-            raise ValueError("A declared validation partition requires both val_x and val_y (or val_y_filter for embedded targets)")
+        holdout = _is_holdout(config)
         cached = self.cache.get(cache_key)
         if cached is None:
             bands: dict[str, list[SourceBands]] = {part: [] for part in ("train", "val", "test") if config.get(f"{part}_x") is not None}

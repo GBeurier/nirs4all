@@ -18,7 +18,7 @@ import pandas as pd
 from nirs4all.api.dataset_documents import _io_dataset_spec_references, is_io_dataset_spec, normalize_dataset_document
 
 _NATIVE_SUFFIXES = (".csv", ".tsv", ".txt", ".csv.gz", ".csv.zip", ".parquet", ".pq")
-_DATA_KEYS = frozenset(f"{partition}_{role}" for partition in ("train", "test") for role in ("x", "y", "group"))
+_DATA_KEYS = frozenset(f"{partition}_{role}" for partition in ("train", "val", "test") for role in ("x", "y", "group"))
 
 
 def load_prediction_file(
@@ -117,6 +117,8 @@ def load_dataset_for_analysis(
     file configurations use the existing registered library loaders. The
     returned dataset retains all sources, partitions, targets and metadata.
     """
+    from nirs4all.data.config import DatasetConfigs, load_with_io
+
     config = normalize_dataset_document(config)
     declared = is_io_dataset_spec(config)
     paths = list(dict.fromkeys(_io_dataset_spec_references(config) if declared else _references(config)))
@@ -139,13 +141,12 @@ def load_dataset_for_analysis(
         nio = importlib.import_module("nirs4all_io")
         # Do not silently import the source oracle and claim native budgets.
         importlib.import_module("nirs4all_io._native")
-        dataset = nio.load(config, target="spectrodataset", limits=load_limits)
+        dataset = load_with_io(config, limits=load_limits)
         reader.update({"backend": "nirs4all-io.native", "version": nio.__version__,
                        "native_load_limits_applied": True, "load_limits": load_limits or "native_defaults"})
     else:
         if load_limits is not None:
             raise ValueError("Native LoadLimits cannot be guaranteed by non-native format loaders")
-        from nirs4all.data.config import DatasetConfigs
         # Nested ``na`` is the native IO policy; registered loaders read the
         # flat NA options and would forward ``na`` to their format reader.
         config = {key: ({name: item for name, item in value.items() if name != "na"}
@@ -239,14 +240,15 @@ def preview_dataset(
     if type(max_response_bytes) is not int or max_response_bytes <= 0:
         raise ValueError("max_response_bytes must be a positive integer")
     dataset, reader = load_dataset_for_analysis(config, load_limits=load_limits, max_input_bytes=max_input_bytes)
-    train, test = _sources(dataset, "train"), _sources(dataset, "test")
+    cohorts = {partition: _sources(dataset, partition) for partition in ("train", "val", "test")}
+    train, val, test = cohorts.values()
     # Admit presentation cardinality before duplicating partition/source arrays
     # into historical response aliases. This is not a process RSS guarantee;
     # hosts must additionally bound streaming JSON bytes during serialization.
     estimated_bytes = 65536
     for source, source_train in enumerate(train):
-        for partition, count in (("train", len(source_train)), ("test", len(test[source])),
-                                 ("all", len(source_train) + len(test[source]))):
+        for partition, count in (*((name, len(arrays[source])) for name, arrays in cohorts.items()),
+                                 ("all", sum(len(arrays[source]) for arrays in cohorts.values()))):
             if count:
                 sample_count = min(count, max_samples)
                 cells = source_train.shape[1] * (5 + min(5, sample_count)) + sample_count
@@ -258,7 +260,7 @@ def preview_dataset(
         raise ValueError("Dataset preview exceeds presentation byte budget before array construction")
     per_source: dict[int, dict[str, Any]] = {}
     for source in range(dataset.n_sources):
-        partitions = {name: arrays[source] for name, arrays in (("train", train), ("test", test)) if len(arrays[source])}
+        partitions = {name: arrays[source] for name, arrays in cohorts.items() if len(arrays[source])}
         if not partitions:
             continue
         partitions["all"] = np.concatenate(list(partitions.values()), axis=0)
@@ -268,7 +270,7 @@ def preview_dataset(
     target_distributions: dict[str, dict[str, Any]] = {}
     has_targets = dataset.describe()["has_targets"]
     if has_targets:
-        for partition, sources in (("train", train), ("test", test)):
+        for partition, sources in cohorts.items():
             partition_count = len(sources[0])
             # Targets' legacy empty-index selection means "all targets".
             # An absent X cohort must never acquire the training targets.
@@ -289,6 +291,7 @@ def preview_dataset(
                "content_hash": dataset.content_hash(),
                "n_sources": dataset.n_sources, "features_per_source": [values.shape[1] for values in train],
                "train_samples": len(train[0]), "test_samples": len(test[0]),
+               **({"val_samples": len(val[0])} if len(val[0]) else {}),
                "has_targets": has_targets, "has_metadata": bool(dataset.metadata_columns),
                "metadata_columns": dataset.metadata_columns, "header_unit": dataset.header_unit(0),
                "signal_type": dataset.signal_types[0].value if dataset.signal_types else None}
@@ -304,8 +307,8 @@ def preview_dataset(
 
 def dataset_statistics(config: dict[str, Any], *, partition: str = "train", **load_options: Any) -> dict[str, Any]:
     """Compute historical first-source global statistics with reader evidence."""
-    if partition not in {"train", "test", "all"}:
-        raise ValueError("partition must be train, test or all")
+    if partition not in {"train", "val", "test", "all"}:
+        raise ValueError("partition must be train, val, test or all")
     dataset, reader = load_dataset_for_analysis(config, **load_options)
     sources = dataset.x({} if partition == "all" else {"partition": partition}, layout="2d", concat_source=False)
     values = np.asarray(sources[0] if isinstance(sources, list) else sources)
