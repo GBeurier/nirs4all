@@ -5,7 +5,7 @@ families: [T03, T06]
 origin:
   kind: legacy
   ref: "nirs4all/tests/integration/parity/cases_generators.py::generator_log_range_alpha"
-  adaptation: "Three declared folds replace ShuffleSplit(3), whose random and overlapping folds a dataset record cannot declare. 28 bands, so fewer components. `_log_range_` is written as its five values; generator syntax is covered by portable.pending.log_range."
+  adaptation: "Three declared folds replace ShuffleSplit(3), whose random and overlapping folds a dataset record cannot declare. 28 bands, so fewer components. `_log_range_` is written as its five values; generator syntax is covered by native.generator.log_range."
 route: native
 data: data/native_spectra_40x28.json
 query: data/native_spectra_40x28.query.json

@@ -1,5 +1,5 @@
 """Data and anchors of the composition scenarios: residual, transfer, search over
-topologies, generator constraints and a source that is absent.
+topologies, generators of the DAG-ML DSL and a source that is absent.
 
     python derive_composition_scenarios.py [<scenarios-dir>]
 
@@ -13,6 +13,8 @@ from __future__ import annotations
 import copy
 import itertools
 import json
+import math
+import random
 import sys
 from pathlib import Path
 
@@ -265,6 +267,16 @@ class FirstDerivative(Rowwise):
         return np.gradient(x, axis=1, edge_order=2)
 
 
+class Msc(Rowwise):
+    def fit(self, x):
+        self.mean = x.mean(0)
+        return self
+
+    def transform(self, x):
+        slope, offset = np.polyfit(self.mean, x.T, 1)
+        return (x - offset[:, None]) / slope[:, None]
+
+
 class Branches:
     """Columns of several chains, side by side."""
 
@@ -293,15 +305,18 @@ def apply_chain(fitted, x):
     return x
 
 
-def generators(root: Path, anchors: Path) -> None:
-    record = json.loads((root / "data/native_dense_14x3.json").read_text())
-    query = json.loads((root / "data/native_dense_14x3.query.json").read_text())
+def training_rows(record):
     ds = record["dataset"]
     train = [i for i, part in enumerate(ds["partitions"]["values"]) if part == "train"]
     x = np.asarray(ds["sources"][0]["array"]["values"], dtype=float)[train]
     y = np.asarray(ds["y"]["values"], dtype=float)[train]
-    ids = [ds["sample_ids"][i] for i in train]
-    folds = np.array([record["fold_ids"][i] for i in train])
+    return [ds["sample_ids"][i] for i in train], x, y, np.array([record["fold_ids"][i] for i in train])
+
+
+def generators(root: Path, anchors: Path) -> None:
+    record = json.loads((root / "data/native_dense_14x3.json").read_text())
+    query = json.loads((root / "data/native_dense_14x3.query.json").read_text())
+    ids, x, y, folds = training_rows(record)
 
     def predict(chain, rows, new):
         fitted = fit_chain(chain, x[rows])
@@ -352,6 +367,94 @@ def generators(root: Path, anchors: Path) -> None:
             super().__init__([StandardScaler], [FirstDerivative])
 
     anchor("native.generator.topology", [[Snv], [Both]], 1, "NumPy preprocessing and scikit-learn Ridge on each topology")
+    # `scale_x: true` of the Methods Ridge is a scaler before the model.
+    anchor("native.generator.or_preprocessing", [[Snv, StandardScaler], [StandardScaler, StandardScaler]], 1, "NumPy SNV, scikit-learn StandardScaler and Ridge on each choice")
+
+
+def kennard_stone(x, n_train):
+    """Classic Kennard-Stone: the two farthest rows, then the row farthest from the chosen ones."""
+    d = np.sqrt(((x[:, None] - x[None]) ** 2).sum(-1))
+    chosen = [int(i) for i in np.unravel_index(d.argmax(), d.shape)]
+    while len(chosen) < n_train:
+        rest = [i for i in range(len(x)) if i not in chosen]
+        chosen.append(rest[int(np.argmax([d[i, chosen].min() for i in rest]))])
+    return sorted(chosen)
+
+
+def pls(n_components, scale=True):
+    # One response: NIPALS converges in one step, so `tol` does not matter.
+    return lambda: PLSRegression(n_components, scale=scale)
+
+
+def expanded_recipes(root: Path, anchors: Path) -> None:
+    """One generator keyword per scenario, on the 40 shared spectra. The tool writes the
+    pipelines that the keyword must give, in their order, without a DSL reader."""
+    declared = json.loads((root / "data/native_spectra_40x28.json").read_text())
+    query = json.loads((root / "data/native_spectra_40x28.query.json").read_text())
+    ids, x, y, folds = training_rows(declared)
+    everything = np.arange(len(y))
+    by_label = [(everything[folds != f], everything[folds == f]) for f in sorted(set(folds))]
+    kept = np.array(kennard_stone(x, len(y) - math.ceil(0.3 * len(y))))
+    held_out = [(kept, np.setdiff1d(everything, kept))]
+
+    def predict(chain, model, rows, new):
+        fitted = fit_chain(chain, x[rows])
+        return model().fit(apply_chain(fitted, x[rows]), y[rows]).predict(apply_chain(fitted, new)).ravel()
+
+    def anchor(name, pipelines, split=held_out):
+        """`pipelines`: label, preprocessing steps and model, in the order of the expansion."""
+        runs = []
+        for label, chain, model in pipelines:
+            oof = {int(i): v for fit, valid in split for i, v in zip(valid, predict(chain, model, fit, x[valid]), strict=True)}
+            runs.append((rmse([v - y[i] for i, v in oof.items()]), label, oof))
+        scores = [run[0] for run in runs]
+        assert min(np.diff(sorted(scores))) > 1e-6, (name, "no tie", scores)
+        best = int(np.argmin(scores))
+        assert best > 0, (name, "a run that keeps the first pipeline must fail", scores)
+        _, chain, model = pipelines[best]
+        refit = kept if split is held_out else everything
+        out = {
+            "provenance": provenance("NumPy preprocessing, scikit-learn model, pipelines written by the tool"),
+            "selection": {"ranked_scores": sorted(scores)},
+            "pipelines": [{"steps": label, "rmse": score} for score, label, _ in runs],
+            "selected_pipeline": best,
+            "oof": {ids[i]: float(v) for i, v in sorted(runs[best][2].items())},
+            "replay": {"sample_ids": query["sample_ids"], "values": predict(chain, model, refit, np.asarray(query["x"], dtype=float)).tolist()},
+        }
+        if split is held_out:
+            out["folds"] = [sorted(ids[i] for i in held_out[0][1])]
+        write(anchors / f"{name}.json", out, 1)
+        print(name, runs[best][1], scores)
+
+    steps = {"snv": Snv, "msc": Msc, "detrend": Detrend, "first_derivative": FirstDerivative}
+
+    def chains(names, n_components=4):
+        return [(" + ".join(chain), [steps[s] for s in chain], pls(n_components)) for chain in names]
+
+    anchor("native.generator.or_three_steps", chains([("msc",), ("snv",), ("detrend",)]), by_label)
+    anchor("native.generator.chain", chains([("msc",), ("detrend",), ("snv",)]), by_label)
+    anchor("native.generator.cartesian", chains(itertools.product(("snv", "msc"), ("detrend", "first_derivative"))), by_label)
+    anchor("native.generator.or_arrange", chains(itertools.permutations(("snv", "msc", "detrend"), 2)), by_label)
+    pairs = [pair for pair in itertools.combinations(steps, 2) if pair != ("snv", "msc")]
+    anchor("native.generator.or_pick", chains(pairs), by_label)
+
+    def models(choices):
+        return [("snv, " + label, [Snv], model) for label, model in choices]
+
+    anchor("native.generator.grid", models(
+        (f"pls n_components={n} scale_x={scale}", pls(n, scale)) for n, scale in itertools.product((2, 4), (True, False))
+    ))
+    anchor("native.generator.zip", models((f"pls n_components={n} scale_x={scale}", pls(n, scale)) for n, scale in ((2, True), (4, False))))
+    anchor("native.generator.range_dict", models((f"pls n_components={n}", pls(n)) for n in (2, 4, 6)))
+    anchor("native.generator.or_models", models([("pls n_components=2", pls(2)), ("ridge alpha=0.1", lambda: Ridge(0.1))]))
+
+    def ridges(alphas):
+        return models((f"ridge alpha={alpha}", lambda alpha=alpha: Ridge(alpha)) for alpha in alphas)
+
+    anchor("native.generator.log_range", ridges((1e-4, 1e-3, 1e-2, 1e-1, 1.0)))
+    # Draws of Python's `random.Random(123)`, uniform in the logarithm, with 12 significant digits.
+    draw = random.Random(123)
+    anchor("native.generator.sample_seeded", ridges(float(f"{math.exp(draw.uniform(math.log(1e-4), 0.0)):.12g}") for _ in range(5)))
 
 
 # ---------------------------------------------------------------- absent source
@@ -447,6 +550,7 @@ def main() -> None:
     transfer(data, anchors)
     topology_search(data, anchors)
     generators(root, anchors)
+    expanded_recipes(root, anchors)
     absent_source(data, anchors)
 
 

@@ -1,26 +1,31 @@
 schema: nirs4all.test-scenario.v0
 id: native.generator.or_preprocessing
-title: _or_ over preprocessing operators before PLS
+title: "`_or_` over two preprocessing steps before Ridge"
 families: [T03]
 origin:
   kind: legacy
-  ref: nirs4all/tests/integration/parity/cases_generators.py::generator_or_preprocessing
+  ref: "nirs4all/tests/integration/parity/cases_generators.py::generator_or_preprocessing"
+  adaptation: "Ridge replaces PLS, and the two declared folds replace the splitter."
 route: native
 data: data/native_dense_14x3.json
-operations: [fit]
+query: data/native_dense_14x3.query.json
+operations: [fit, export, load, predict]
 recipe:
-  steps:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
     - _or_:
-        - {method_id: preprocessing.scatter.snv, role: transformer}
-        - {method_id: preprocessing.scaling.standard_scale, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: true}}
-  candidates:
-    - {alpha: 1.0}
+        - {class: "n4m:preprocessing.scatter.snv"}
+        - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: true}}}
 expect:
-  # Not a pass: the generator grammar is owned by DAG-ML, but no Core public
-  # recipe route accepts _or_ yet. The scenario records the gap and turns into
-  # an executed scenario once Core routes the DAG-ML DSL.
-  outcome:
-    pending:
-      refused: "unknown field `_or_`"
-      gap: "Core native and portable recipe routes do not lower DAG-ML _or_ generators"
+  outcome: run
+  anchor: anchors/native.generator.or_preprocessing.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: declared_folds
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
