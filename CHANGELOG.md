@@ -250,7 +250,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     such as `remove_sample`.
   - *What stays.* The same gap in every file, a file that never held the removed
     band, and files without gaps give the same results. A gap in only one of the
-    train and test files is still refused.
+    train and test files is still refused. Names that differ without showing
+    another band, such as `1000` and `X1000`, give a warning.
 - **Check every result on a file that holds spectra and target, when the target
   was chosen with `train_y_filter`, `val_y_filter` or `test_y_filter` and the
   policy was `remove_feature` or `replace`.** SDK 1.10.0 applied the policy
@@ -292,7 +293,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     changes nothing; with `header_unit: "nm"` it changed test spectra by up
     to 0.09. Declare the unit. The configuration page wrongly gave `"auto"`
     as the default.
-  - The train, validation and test files name different bands. Columns are
+  - The train, validation and test files, or the training data and the new data
+    of `predict`, `explain` and a transfer, name different bands. Columns are
     matched by position, so the warning shows the first names that differ.
 
 ### Folds, groups and tuning

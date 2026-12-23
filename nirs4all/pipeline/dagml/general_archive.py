@@ -350,7 +350,7 @@ def predict_general_archive(
     output: str | None = None,
 ) -> PredictResult:
     """Replay a captured aggregate model; no old executor or retraining is used."""
-    from nirs4all.data.bands import check_prediction_bands
+    from nirs4all.data.bands import check_prediction_bands, source_read
 
     from .dataset import _materialize_dataset
     from .general_replay import predict_captured_artifact
@@ -442,6 +442,7 @@ def predict_general_archive(
                   "pipeline": [{"model": adapter}]}
     source_sample_ids = None
     sample_ids = None
+    axis_checked = False
     if initial_package is None and isinstance(data, Mapping) and isinstance(named_outputs, list):
         if output is None:
             raise ValueError("archive has multiple named outputs; pass output= to nirs4all.predict")
@@ -449,6 +450,8 @@ def predict_general_archive(
         assert isinstance(model, _NamedOutputAdapter)
         named_data = data
         data = model.model.aligned_source_matrix(named_data)
+        # The model compares each axis with its own. The matrix has no band names left to check.
+        axis_checked = all("feature_axis_cm1" in payload for payload in named_data["sources"].values())
         source_sample_ids = list(named_data["sample_ids"])
         sample_ids = source_sample_ids
     elif isinstance(data, Mapping) and "sample_ids" in data and (initial_package is None or "sources" not in data):
@@ -465,7 +468,8 @@ def predict_general_archive(
         )
     else:
         spectro = _materialize_dataset(data)
-        check_prediction_bands(loaded["manifest"].get("training_bands"), spectro)
+        if not axis_checked:
+            check_prediction_bands(loaded["manifest"].get("training_bands"), spectro, source_read(loaded["manifest"], output))
         values, metadata = predict_captured_artifact(
             loaded["artifact"], spectro, pipeline=loaded["pipeline"],
             target_names=loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,

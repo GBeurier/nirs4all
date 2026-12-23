@@ -223,6 +223,191 @@ def test_tuning_checks_the_bands_of_the_score_data(tmp_path):
         _tune(tmp_path / "other", "1100")
 
 
+def _train(folder, frame, gap="1300", **options):
+    """Train on ``frame`` and return the archive of the model."""
+    folder.mkdir(exist_ok=True)
+    with _run({**_data(folder, "train", frame, TRAIN_Y, gap), "global_params": REMOVE, **options}, folder) as result:
+        return str(result.export(folder / "model.n4a"))
+
+
+def _named(frame, names):
+    return frame.set_axis(names, axis=1)
+
+
+def _position_warnings(caught):
+    return [str(item.message) for item in caught if "matched by position" in str(item.message)]
+
+
+# Two sources whose second one lost band 2300 in training. Each target is a sum over the bands of one source.
+SECOND = ["2000", "2100", "2200", "2300", "2400"]
+
+
+@pytest.fixture(scope="module")
+def one_source_models(tmp_path_factory):
+    """The archives of a model for each source, and the spectra of the second source."""
+    folder = tmp_path_factory.mktemp("by_source")
+    second, second_new = _named(_cohort(24, 5)[0], SECOND), _named(_cohort(8, 6)[0], SECOND)
+    dataset = {
+        "train_x": [_file(folder / "x0.csv", TRAIN), _file(folder / "x1.csv", second, "2300")],
+        "train_y": _file(folder / "y.csv", pd.DataFrame({"y": TRAIN_Y})), "global_params": REMOVE,
+    }
+    steps = {"source_0": [{"model": LinearRegression()}], "source_1": [{"model": Ridge(1e-3)}]}
+    pipeline = [KFold(3), {"branch": {"by_source": True, "steps": steps}}, {"merge": "auto"}]
+    archives = []
+    with nirs4all.run(pipeline, dataset, workspace_path=folder / "workspace", save_charts=False, verbose=0) as result:
+        rows = [row for row in result.predictions.filter_predictions(load_arrays=True) if row["fold_id"] == "final"]
+        for source in (0, 1):
+            row = next(row for row in rows if row["branch_id"] == source)
+            archives.append(str(result.export(folder / f"source_{source}.n4a", source=row)))
+    kept = [band for band in SECOND if band != "2300"]
+    expected = [_expected(None), Ridge(1e-3).fit(second[kept].to_numpy(), TRAIN_Y).predict(second_new[kept].to_numpy())]
+    return archives, second_new, expected
+
+
+@pytest.mark.parametrize("source", [0, 1])
+def test_a_model_of_one_source_checks_that_source_only(one_source_models, tmp_path, source):
+    """D1: the gap of the second source is no reason to refuse data for the first one."""
+    archives, second_new, expected = one_source_models
+    frame, gap = ((NEW, None), (second_new, "2300"))[source]
+
+    def predict(first, second=None):
+        paths = [_file(tmp_path / f"{index}.csv", *item) for index, item in enumerate((first, second)) if item is not None]
+        return nirs4all.predict(archives[source], {"test_x": paths if second else paths[0], "global_params": REMOVE}).y_pred
+
+    def right(predicted):
+        np.testing.assert_allclose(np.ravel(predicted), expected[source], atol=1e-3)
+
+    right(predict((frame, gap)))
+    right(predict((NEW, None), (second_new, "2300")))
+    joined = pd.concat([NEW, second_new], axis=1)
+    right(predict((joined, "2300")))
+    right(nirs4all.predict(archives[source], frame.drop(columns=[gap] if gap else []).to_numpy()).y_pred)
+    nirs4all.explain(archives[source], {"test_x": _file(tmp_path / "own.csv", frame, gap), "global_params": REMOVE}, n_samples=4, verbose=0, visualizations=[])
+    if source == 0:
+        right(predict((NEW, None), (second_new, "2100")))
+    else:
+        for data in (((second_new, "2100"),), ((NEW, None), (second_new, "2100")), ((joined, "2100"),)):
+            with pytest.raises(ValueError, match="does not hold the bands of the model"):
+                predict(*data)
+
+
+@pytest.mark.parametrize(("training", "new"), [("nm", None), (None, "nm"), ("nm", "cm-1")])
+def test_an_undeclared_unit_converts_no_band_names(tmp_path, training, new):
+    """D2: the unit that the loader assumes is not a declared one. Units that contradict each other only warn."""
+    declared = {part: {} if unit is None else {f"{part}_x_params": {"header_unit": unit}} for part, unit in (("train", training), ("test", new))}
+    archive = _train(tmp_path / "train", TRAIN, **declared["train"])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        predicted = nirs4all.predict(archive, {**_new(tmp_path, "1300"), **declared["test"]})
+    np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected("1300"), atol=1e-3)
+    messages = _position_warnings(caught)
+    if training and new:
+        assert "4 of 4 columns: 1000 nm / 1000 cm-1" in messages[0]
+    else:
+        assert not messages
+    with pytest.raises(ValueError, match="does not hold the bands of the model"):
+        nirs4all.predict(archive, {**_new(tmp_path, "1100"), **declared["test"]})
+
+
+EXACT = ["1000.37", "1100.42", "1200.46", "1300.51", "1400.55"]
+
+
+@pytest.mark.parametrize(("training", "new", "warns"), [
+    (EXACT, ["1000.4", "1100.4", "1200.5", "1300.5", "1400.6"], False),
+    (EXACT, ["1000", "1100", "1200", "1301", "1401"], False),
+    (list(COEFFICIENTS), [f"X{band}" for band in COEFFICIENTS], True),
+    (list(COEFFICIENTS), [f"{band} nm" for band in COEFFICIENTS], True),
+])
+@pytest.mark.parametrize("never_held", [False, True])
+def test_the_same_bands_under_other_names_are_accepted(tmp_path, training, new, warns, never_held):
+    """D3: other names are no other bands, whether the new file lost the band or never held it."""
+    archive = _train(tmp_path / "train", _named(TRAIN, training), training[3])
+    frame = _named(NEW, new)
+    data = _new(tmp_path, frame=frame.drop(columns=new[3])) if never_held else _new(tmp_path, new[3], frame)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        predicted = nirs4all.predict(archive, data)
+    np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected("1300"), atol=1e-3)
+    messages = _position_warnings(caught)
+    assert len(messages) == warns and all("The column names of the new data differ" in message for message in messages)
+    with pytest.raises(ValueError, match="does not hold the bands of the model"):
+        nirs4all.predict(archive, _new(tmp_path, new[1], frame))
+
+
+def test_a_first_row_that_looks_like_an_axis_refuses_no_equal_gap(tmp_path):
+    """D3: without a header row, the values of the first sample rise with the band and are taken for names."""
+    def headerless(config, partition):
+        path = Path(config[f"{partition}_x"])
+        path.write_text("".join(path.read_text().splitlines(keepends=True)[1:]))
+        return {**config, "global_params": REMOVE}
+
+    training = headerless(_data(tmp_path, "train", TRAIN, TRAIN_Y[1:], "1300"), "train")
+    with _run(training, tmp_path) as result:
+        archive = str(result.export(tmp_path / "model.n4a"))
+    bands = ["1000", "1100", "1200", "1400"]
+    expected = LinearRegression().fit(TRAIN[bands].to_numpy()[1:], TRAIN_Y[1:]).predict(NEW[bands].to_numpy()[1:])
+    predicted = nirs4all.predict(archive, headerless(_new(tmp_path, "1300"), "test"))
+    np.testing.assert_allclose(np.ravel(predicted.y_pred), expected, atol=1e-3)
+    with pytest.raises(ValueError, match="does not hold the bands of the model"):
+        nirs4all.predict(archive, headerless(_new(tmp_path, "1100"), "test"))
+
+
+def test_a_model_of_unnamed_data_reads_a_named_file_with_a_warning(tmp_path):
+    """D4: without names on one side nothing can be checked, and nothing shows another band."""
+    training = TRAIN.to_numpy(copy=True)
+    training[1, 3] = np.nan
+    with _run({"train_x": training, "train_y": TRAIN_Y, "global_params": REMOVE}, tmp_path) as result:
+        archive = str(result.export(tmp_path / "model.n4a"))
+    with pytest.warns(UserWarning, match="cannot check the bands of source 0"):
+        predicted = nirs4all.predict(archive, _new(tmp_path, frame=NEW.drop(columns="1300")))
+    np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected("1300"), atol=1e-3)
+    with pytest.raises(ValueError, match="does not hold the bands of the model"):
+        nirs4all.predict(archive, _new(tmp_path, "1100"))
+
+
+@pytest.mark.parametrize("bands", [["1000.000", "1000.005", "1000.010", "1000.015", "1000.020"], ["200000", "200001", "200002", "200003", "200004"]])
+def test_close_bands_are_different_bands(tmp_path, bands):
+    """D5: the distance between bands sets the tolerance, not their value."""
+    archive = _train(tmp_path / "train", _named(TRAIN, bands), bands[3])
+    new = _named(NEW, bands)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, _new(tmp_path, bands[3], new)).y_pred), _expected("1300"), atol=1e-3)
+    with pytest.raises(ValueError, match="does not hold the bands of the model"):
+        nirs4all.predict(archive, _new(tmp_path, bands[1], new))
+
+
+def test_other_bands_without_a_recorded_removal_warn(tmp_path):
+    """D5: ``from_io`` and files that never held a band record no removal. Only the names can show the difference."""
+    pytest.importorskip("nirs4all_io")
+    training = DatasetConfigs.from_io({**_data(tmp_path, "train", TRAIN, TRAIN_Y, "1300"), "global_params": REMOVE})
+    with _run(training, tmp_path) as result:
+        archive = str(result.export(tmp_path / "model.n4a"))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        predicted = nirs4all.predict(archive, DatasetConfigs.from_io(_new(tmp_path, "1300")).get_dataset_at(0))
+    np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected("1300"), atol=1e-3)
+    assert not _position_warnings(caught)
+    shifted = "2 of 4 columns: 1100 / 1200, 1200 / 1300"
+    for data in (DatasetConfigs.from_io(_new(tmp_path, "1100")).get_dataset_at(0), _new(tmp_path, frame=NEW.drop(columns="1100"))):
+        with pytest.warns(UserWarning, match=f"The column names of the new data differ.*{shifted}"):
+            nirs4all.predict(archive, data)
+        with pytest.warns(UserWarning, match=f"The column names of the new data differ.*{shifted}"):
+            nirs4all.explain(archive, data, n_samples=4, verbose=0, visualizations=[])
+
+
+def test_transfer_accepts_the_same_bands_under_other_names(tmp_path, monkeypatch):
+    """The checks of a transfer follow the rule of ``predict``."""
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "train"
+    folder.mkdir()
+    with _run({**_data(folder, "train", TRAIN, TRAIN_Y, "1300"), "global_params": REMOVE}, folder) as result:
+        archive = str(result.export(folder / "model.n4a"))
+    renamed = _named(NEW, [f"X{band}" for band in NEW])
+    with pytest.warns(UserWarning, match="1000 / X1000"):
+        nirs4all.retrain(archive, {**_data(tmp_path, "train", renamed, NEW_Y, "X1300"), "global_params": REMOVE}, mode="transfer", engine="dag-ml").close()
+    with pytest.raises(ValueError, match="does not hold the bands of the model"):
+        nirs4all.retrain(archive, {**_data(tmp_path, "train", renamed, NEW_Y, "X1100"), "global_params": REMOVE}, mode="transfer", engine="dag-ml")
+
+
 def test_complete_files_store_their_bands_without_a_warning(tmp_path):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

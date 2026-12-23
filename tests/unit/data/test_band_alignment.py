@@ -148,6 +148,21 @@ def test_the_same_headers_written_differently_do_not_warn(tmp_path, written):
     assert not _header_warnings(_config(tmp_path, train=_spectra(4), test=test))[1]
 
 
+@pytest.mark.parametrize("decimals", [2, 1, 0])
+def test_rounded_headers_do_not_warn(tmp_path, decimals):
+    bands = np.linspace(3999.64, 11995.49, 5)
+    test = _spectra(3, bands=bands).set_axis([f"{band:.{decimals}f}" for band in bands], axis=1)
+    assert not _header_warnings(_config(tmp_path, train=_spectra(4, bands=bands), test=test))[1]
+
+
+def test_close_bands_are_compared_by_their_distance(tmp_path):
+    bands = [1000.0, 1000.005, 1000.01, 1000.015, 1000.02]
+    with pytest.raises(ValueError, match=r"train: 1000.015; test: 1000.005.*Column 2 is 1000.005 .* and 1000.01 "):
+        _load(_config(tmp_path, train=_spectra(4, 1000.015, bands=bands), test=_spectra(3, 1000.005, bands=bands)))
+    _, messages = _header_warnings(_config(tmp_path, train=_spectra(4, bands=bands), test=_spectra(3, bands=bands[::-1])))
+    assert "4 of 5 columns" in messages[0]
+
+
 def test_generated_and_missing_headers_do_not_warn(tmp_path):
     config = _config(tmp_path, train=_spectra(4))
     config.update(test_x=_spectra(3).to_numpy(), test_y=np.arange(3.0))
