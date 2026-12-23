@@ -39,7 +39,8 @@ in `nirs4all.run`. To compare two languages, give every parameter explicitly.
 Limits of the shared functions:
 
 - `run_pipeline` takes an ordered list of Methods steps and a list of candidate
-  parameters for the final model. It has no branches and no `_or_` alternatives.
+  parameters for the final model. Branches, merges and `_or_` alternatives need a
+  recipe with the schema `dag-ml.pipeline-dsl.v1`.
 - `run` takes one complete numeric source and one regression target. It compares 2 to
   32 numbers of components on two folds (more in JavaScript), on the raw spectra or after SNV and
   Savitzky-Golay.

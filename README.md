@@ -116,7 +116,7 @@ only extracts names from supplied content; it does not list executable operators
 and package APIs retain their separately documented owner contracts.
 
 The retained Core portable runner is the MATLAB/Octave
-`nirs4all.runPortablePipeline()` route through the upstream `+n4m` MEX shims.
+`nirs4all.runPortablePipeline()` route through the Core executable.
 Its KS/SNV/Savitzky-Golay/PLS fixtures and full-Python oracle remain unchanged,
 including Savitzky-Golay boundary modes and the training-count refusal.
 The retired JS runner has no execution or coefficient-replay export. Its original
@@ -198,8 +198,8 @@ cargo test -p nirs4all rust_binding_execution_matches_full_python_nirs4all_oracl
 The historical R-vs-Python reference belongs to `nirs4all-r`; its portable
 JSON/YAML fixtures remain under `tests/parity` here.
 
-Strict MATLAB/Octave-vs-full-`nirs4all` execution parity needs the
-`nirs4all-methods` `+n4m` MEX shims on the Octave/MATLAB path:
+Strict MATLAB/Octave-vs-full-`nirs4all` execution parity needs
+`NIRS4ALL_CORE_CLI` and `N4M_LIBRARY_PATH`:
 
 ```bash
 make test-matlab-parity

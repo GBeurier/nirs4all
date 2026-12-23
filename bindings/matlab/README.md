@@ -7,9 +7,8 @@ surface keeps the bare `nirs4all` namespace and is attached to releases as
 `nirs4all-matlab-octave-<version>.zip`.
 
 The MATLAB/Octave binding exposes the top-level `nirs4all` aggregate namespace.
-It parses the same portable JSON/YAML pipeline envelope as the other bindings
-and delegates numerical execution to the upstream `nirs4all-methods` `+n4m`
-MEX shims.
+It reads the same portable JSON/YAML pipelines as the other bindings. The
+`nirs4all-core-archive` executable runs them with the Methods library.
 
 `dag_ml` and `methods` have MATLAB/Octave runtime candidates (`+dagml` and
 `+n4m`). The other upstream domains are kept in `nirs4all.upstreams()` as
@@ -23,7 +22,7 @@ MATLAB/Octave execution support.
 - `nirs4all.portableClassNames(definition)` returns the operator classes in the
   definition.
 - `nirs4all.runPortablePipeline(source, dataset)` executes the portable
-  Kennard-Stone/SNV/Savitzky-Golay/PLS subset through `n4m`.
+  Kennard-Stone/SNV/Savitzky-Golay/PLS subset through the Core executable.
 - `nirs4all.executionProfiles()` and `nirs4all.capabilityManifest()` publish
   the native `native-workflow@1`, `native-conformal@1` and `native-n4a-canonical@1`
   profiles with
@@ -197,17 +196,21 @@ nor an admission.
 
 ## Requirements
 
-Build and put the `nirs4all-methods` MATLAB/Octave binding on the path first:
+Add this binding to the path. `/path/to` is the folder of your checkout; in the
+release ZIP, add the folder `nirs4all`. Then set `NIRS4ALL_CORE_CLI` and
+`N4M_LIBRARY_PATH`.
+
+```matlab
+addpath('/path/to/nirs4all-core/bindings/matlab')
+```
+
+Two parts need another package on the path: `nirs4all.MultimodalPredictor`
+needs the compiled `+n4m` of `nirs4all-methods`, and
+`nirs4all.localImplementationRegistry()` needs the `+dagml` of `dag-ml`.
 
 ```matlab
 addpath('/path/to/nirs4all-methods/bindings/matlab')
 addpath('/path/to/dag-ml/bindings/matlab')
-```
-
-Then add this binding:
-
-```matlab
-addpath('/path/to/nirs4all-core/bindings/matlab')
 ```
 
 ## Checks
@@ -226,6 +229,12 @@ Every Methods node, called directly, in a pipeline and from a saved model
 
 ```bash
 octave --quiet --eval "addpath('bindings/matlab', 'bindings/matlab/tests', getenv('NIRS4ALL_METHODS_MATLAB')); node_battery()"
+```
+
+The examples of this README and of the `docs/` pages:
+
+```bash
+octave --quiet --eval "addpath('bindings/matlab/tests'); page_examples()"
 ```
 
 Parser smoke:

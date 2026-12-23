@@ -5,7 +5,7 @@ directory = tempname(); mkdir(directory);
 cleanup = onCleanup(@() rmdir(directory, 's')); %#ok<NASGU>
 names = {'procedure_charts_native', 'catalog_native', 'native_sdk', 'native_runtime', 'workflow_native', ...
     'tuning_native', 'result_view', 'workspace_sdk', 'workspace_experiment', 'masked_predictions', ...
-    'conformal_sdk', 'workspace_score_summaries', 'workspace_retained_inputs', 'multimodal_content_sdk'};
+    'conformal_sdk', 'workspace_score_summaries', 'workspace_retained_inputs', 'multimodal_content_sdk', 'page_examples'};
 % Inputs that some tests read from an environment variable. A variable that is
 % already set keeps its value.
 provide('NIRS4ALL_TUNING_DATASET', @() fullfile(here, 'fixtures', 'workflow_dense.json'));

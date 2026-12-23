@@ -184,7 +184,7 @@ paths. Every `n4a-*` command accepts `--memory-budget-bytes <decimal u64>`.
 - The JS portable runner, its coefficient DTOs and execution exports are retired.
   Original source/tests remain non-executable historical references under
   `tests/parity/reference/core-js-runner/`; no compatibility replay is provided.
-- [`runBrowserPortablePipeline`](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/README.md#evaluate-a-portable-regression-recipe)
+- [`runBrowserPortablePipeline`](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/README.md#evaluate-a-portable-recipe)
   evaluates the dense Core regression profile over IO, DAG-ML and Methods WASM.
   The result contains per-candidate evidence and the selection decision.
   Use the native workflow entrypoints for persistence and replay.
@@ -233,9 +233,8 @@ Set `NIRS4ALL_CORE_CLI`, `N4M_LIBRARY_PATH` and
 - Keep Octave compatibility in the public subset unless a function is marked
   MATLAB-only.
 - The retained Core portable runner is MATLAB/Octave-only. Its
-  KS/SNV/Savitzky-Golay/PLS subset executes through `nirs4all.runPortablePipeline()` by delegating to the `nirs4all-methods`
-  `+n4m` MEX shims. The aggregate binding still owns only parsing,
-  orchestration, and result-shape translation.
+  KS/SNV/Savitzky-Golay/PLS subset executes through `nirs4all.runPortablePipeline()`, which calls the Core
+  executable. The binding owns only the transport and the shape of the result.
 - `nirs4all.upstreams()` keeps metadata rows for `dag_ml`, `dag_ml_data`,
   `formats`, `io`, and `datasets`. The `dag_ml` row resolves to `+dagml`, and
   `nirs4all.localImplementationRegistry()` returns the upstream process-local

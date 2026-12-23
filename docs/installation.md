@@ -64,7 +64,7 @@ datasets API (it pulls in no extra compiled dependency):
 
 ```toml
 [dependencies]
-nirs4all = { version = "0.1", features = ["datasets"] }
+nirs4all = { version = "0.11", features = ["datasets"] }
 ```
 
 For attested native Archive V2 prediction, supply a canonical absolute regular
@@ -118,14 +118,16 @@ remain optional; see `nirs4all-r` for current dependency and controller details.
 
 The MATLAB/Octave binding ships the `+nirs4all` namespace as a zip attached to
 the GitHub Release (`nirs4all-matlab-octave-<version>.zip`). Unzip it and add the
-directory to your path:
+folder `nirs4all` that it holds to your path:
 
 ```matlab
-addpath('/path/to/nirs4all-matlab-octave')
+addpath('/path/to/nirs4all')
 ```
 
-The public subset is Octave-safe. Strict-parity execution additionally requires
-the `nirs4all-methods` `+n4m` MEX shims on the MATLAB/Octave path.
+The public subset is Octave-safe. Set `NIRS4ALL_CORE_CLI` to the
+`nirs4all-core-archive` executable and `N4M_LIBRARY_PATH` to the Methods library.
+Only `nirs4all.MultimodalPredictor` needs the compiled `+n4m` package of
+`nirs4all-methods` on the path.
 Local custom losses and metrics require the DAG-ML `+dagml` package on that
 path. Other upstream domains are listed as aggregate metadata only; the MATLAB/Octave
 package does not advertise npm/WASM package names as runtime candidates.

@@ -317,8 +317,8 @@ using the shared JSON/YAML fixtures and Python oracle retained here:
 Rscript ../nirs4all-r/tests/portable-json-yaml.R
 ```
 
-Run the strict MATLAB/Octave parity gate after building the `nirs4all-methods`
-`+n4m` MEX shims:
+Run the strict MATLAB/Octave parity gate with `NIRS4ALL_CORE_CLI` and
+`N4M_LIBRARY_PATH` set:
 
 ```bash
 NIRS4ALL_CORE_PARITY_ORACLE=$PWD/tests/parity/expected/portable_python_oracle.json \
