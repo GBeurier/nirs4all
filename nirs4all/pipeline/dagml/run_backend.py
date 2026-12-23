@@ -561,14 +561,18 @@ def run_via_dagml(
     # skips the in-memory ones, so `_materialize_dataset` wraps them with the legacy normalization.
     inputs = None
     if retain_inputs:
+        from .identity import mint_identity
         from .workspace_inputs import capture_inputs
 
         if generated_view_store is not None or any(
-            _is_augmentation_step(step) or isinstance(step, dict) and {"rep_to_sources", "rep_to_pp"} & set(step)
-            for step in pipeline
+            isinstance(step, dict) and {"rep_to_sources", "rep_to_pp"} & set(step) for step in pipeline
         ):
-            raise ValueError("retain_inputs does not support generated, augmented or reshaped rows")
+            raise ValueError("retain_inputs does not support generated or reshaped rows")
         inputs = capture_inputs(spectro)
+        augmented_rows = any(_is_augmentation_step(step) for step in pipeline) or spectro.index_column("sample", {}) != spectro.index_column("origin", {})
+        if augmented_rows:
+            # The new rows change the fingerprint in the generated IDs. The original rows keep the IDs of their inputs.
+            spectro._dagml_observed_ids = {row.sample_int: row.observation_id for row in mint_identity(spectro).identities}
     if native_inventory is not None and methods_model is None and generated_view_store is not None:
         raise ValueError("Generated views require a workspace generation manifest and controller")
     from nirs4all.pipeline.dagml_bridge import named_model_input_spec
@@ -799,6 +803,8 @@ def run_via_dagml(
 
                         if isinstance(spectro, MultimodalSpectroDataset):
                             header["dataset"]["input_format"] = "io_multimodal"
+                        if augmented_rows:
+                            header["dataset"]["augmented_rows"] = True
                     publication = HostPublication(publish if retain_state else publish_report, workspace_path, native_inventory, result, header,
                                                   inputs, contextvars.copy_context())
                     if _waiting is None:

@@ -1454,7 +1454,7 @@ class WorkspaceStore:
                 current = row["native_run_id"]
                 inputs = RetainedInputs.open(self._project, current)
             if inputs is not None:
-                row.update(inputs.select(row["sample_ids"]))
+                row.update(inputs.select(row["sample_ids"], row["partition"]))
                 evidence: dict[str, Any] = {"input_dataset": dict(inputs.reference)}
                 if row.get("X") is not None:
                     evidence["X"] = "prediction_arrays.X"
@@ -1481,7 +1481,8 @@ class WorkspaceStore:
         observation ID. Dense inputs are returned in ``X``. Named multimodal
         sources are returned as an IO ``Dataset`` in ``input_dataset``, with
         the source axes and presence masks intact. No model is loaded and
-        folds never inherit the final refit.
+        folds never inherit the final refit. Training predictions with
+        augmented rows have no ``X``, since these rows are not inputs.
         Set ``measurements_only=False`` to include linked unscored inference
         (partition ``"prediction"``, refit context ``"unscored_prediction"``).
         Both modes exclude display aliases such as full-training test scores
@@ -1526,7 +1527,7 @@ class WorkspaceStore:
                 if metadata["workspace_run"] != locator:
                     raise ValueError("The prediction does not match the published workspace run")
                 evidence = metadata.get("robustness_evidence") or {}
-                if row.get("input_dataset") is None and (row.get("X") is None or evidence.get("X") != "prediction_arrays.X"):
+                if "input_dataset" not in evidence:
                     raise ValueError("The run has no retained inputs for this prediction")
                 status = _evaluation_result(row).spectral_replay_evidence_status
                 receipts.append({

@@ -810,6 +810,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   `trust_host_state=True`, because no model would be loaded.
 - `WorkspaceStore.replay_chain` requires `trust_host_state=True`. In SDK 1.10.0
   it stopped with an error on every run of `nirs4all.run`.
+- `run(..., retain_inputs=True)` accepts `sample_augmentation` and keeps the
+  inputs of the original rows. Training predictions with augmented rows have none.
 - **The calls that wrote or maintained the store of SDK 1.10.0 piece by piece
   are retired.** They are `begin_pipeline`, `save_chain`, `save_prediction`,
   `save_artifact`, `load_artifact`, `create_project`, `gc_artifacts`, `vacuum`,

@@ -250,3 +250,26 @@ def test_trusted_workspace_replay_checks_the_baseline_before_perturbing(tmp_path
         audit(final, trust_host_state=True, save_to_workspace=True)
     assert len(calls) == 1
     assert native_workspace(project, "list", read_only=True) == before
+
+
+def test_an_augmented_run_keeps_the_inputs_of_its_original_rows(tmp_path, spectra):
+    X, dataset = spectra
+    root = tmp_path / "project"
+    augmentation = {"sample_augmentation": {"transformers": [StandardScaler()], "count": 2, "random_state": 0}}
+    with nirs4all.run([KFold(3), augmentation, Ridge()], dataset=dataset, workspace_path=root, retain_inputs=True, verbose=0) as result:
+        with WorkspaceStore.open_readonly(root) as store:
+            receipts = {row["prediction_id"]: row for row in store.retained_input_evidence(result.predictions)}
+            rows = list(store.iter_prediction_records(include_inputs=True))
+    fold_training = [row for row in rows if row["partition"] == "train" and row["fold_id"] in {"0", "1", "2"}]
+    assert len(rows) == len(receipts) == 17 and len(fold_training) == 3
+    for row in rows:
+        missing = receipts[row["prediction_id"]]["missing"]
+        if row["prediction_id"] in {item["prediction_id"] for item in fold_training}:
+            assert row["n_samples"] == 72 and "X" not in row
+            assert "row_aligned_executable_X_or_spectra" in missing
+            continue
+        # The targets are a function of the spectra, so they show the alignment of the rows.
+        np.testing.assert_allclose(row["X"][:, 0] + row["X"][:, 5] - row["X"][:, 8], np.ravel(row["y_true"]), rtol=1e-5)
+        assert missing == ([] if row["fold_id"] == "final" else ["predictor_bundle"])
+    final, = (row for row in rows if row["partition"] == "test" and row["fold_id"] == "final")
+    np.testing.assert_array_equal(final["X"], X[36:])

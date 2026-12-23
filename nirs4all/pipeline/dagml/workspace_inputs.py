@@ -40,10 +40,9 @@ def capture_inputs(dataset: Any) -> bytes:
         return json.dumps(Dataset(features_only).to_dict(), separators=(",", ":"), allow_nan=False).encode()
     if dataset.n_sources != 1 or len(dataset.features_processings(0)) != 1:
         raise ValueError("retain_inputs requires one dense SpectroDataset source with one processing")
-    identity = mint_identity(dataset)
-    if any(row.augmented for row in identity.identities):
-        raise ValueError("retain_inputs requires original observations without augmentation")
-    features = dataset.x_rows([row.sample_int for row in identity.identities], layout="2d")
+    # Augmented rows are products of the recipe, not inputs.
+    originals = [row for row in mint_identity(dataset).identities if not row.augmented]
+    features = dataset.x_rows([row.sample_int for row in originals], layout="2d")
     if np.ma.isMaskedArray(features) or not isinstance(features, np.ndarray) or features.ndim != 2 or not np.isfinite(features).all():
         raise ValueError("retain_inputs requires a complete finite dense input matrix")
     headers = dataset.headers(0)
@@ -57,7 +56,7 @@ def capture_inputs(dataset: Any) -> bytes:
             options["representations"] = {"X": "signal_1d"}
             options["axis_coordinates"] = {"X": {"wavelength": axis["values"]}}
             options["axis_units"] = {"X": {"wavelength": axis["unit"]}}
-    data = Dataset.from_sources({"X": features}, sample_ids=identity.observation_ids(), **options)
+    data = Dataset.from_sources({"X": features}, sample_ids=[row.observation_id for row in originals], **options)
     return json.dumps(data.to_dict(), separators=(",", ":"), allow_nan=False).encode()
 
 
@@ -99,6 +98,7 @@ class RetainedInputs:
     reference: dict[str, str]
     values: np.ndarray | Dataset
     positions: dict[str, int]
+    augmented: bool = False
 
     @classmethod
     def open(cls, project: Workspace, run_id: str) -> RetainedInputs | None:
@@ -126,16 +126,23 @@ class RetainedInputs:
                 raise ValueError("Retained dataset differs from the experiment reference")
             data = Dataset.from_dict(json.loads(path.read_bytes()))
         ids = data.sample_ids
-        if json.loads(record["payload_json"])["dataset"].get("input_format") == "io_multimodal":
-            return cls(reference, data, {})
         positions = {key: i for i, key in enumerate(ids)}
+        described = json.loads(record["payload_json"])["dataset"]
+        augmented = described.get("augmented_rows", False)
+        if described.get("input_format") == "io_multimodal":
+            return cls(reference, data, positions, augmented)
         arrays = input_arrays(data, None, len(ids))
         if set(arrays) != {"X"} or len(positions) != len(ids):
             raise ValueError("Retained input requires one dense X matrix with unique observation IDs")
-        return cls(reference, arrays["X"], positions)
+        return cls(reference, arrays["X"], positions, augmented)
 
-    def select(self, sample_ids: Sequence[str]) -> dict[str, Any]:
-        """Gather in prediction order. Positions in a prediction are never join keys."""
+    def select(self, sample_ids: Sequence[str], partition: str) -> dict[str, Any]:
+        """Gather in prediction order. Positions in a prediction are never join keys.
+
+        A training prediction that holds augmented rows has no complete input.
+        """
+        if self.augmented and partition == "train" and not self.positions.keys() >= set(sample_ids):
+            return {}
         if not isinstance(self.values, np.ndarray):
             return {"input_dataset": self.values.take(sample_ids)}
         try:

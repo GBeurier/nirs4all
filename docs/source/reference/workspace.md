@@ -206,7 +206,9 @@ over an IO `MultimodalDataset`, `row["input_dataset"]` is an IO `Dataset`
 containing the named sources, axes, units, partitions and presence masks.
 It contains no targets. These rows remain separate sources and require
 a matching multimodal consumer. They do not qualify for the dense
-spectral replay above. Generated, augmented and reshaped rows are refused.
+spectral replay above. Generated and reshaped rows are refused. With
+`sample_augmentation`, the inputs of the original rows are kept. A training
+prediction that holds augmented rows has no `X`.
 
 Read-only queries never load fitted Python state. Spectral replay requires
 the selected final regression output, measured targets, retained spectral
