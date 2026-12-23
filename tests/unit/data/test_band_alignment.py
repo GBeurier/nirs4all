@@ -104,6 +104,56 @@ def test_an_array_without_band_names_is_matched_by_position_with_a_warning(tmp_p
         assert _bands_read(_load(config), "test") == [[1000, 1100, 1200, 1400]]
 
 
+def _header_warnings(config):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        configs = DatasetConfigs(config)
+        dataset = configs.get_dataset_at(0)
+        configs.get_dataset_at(0)  # The second dataset comes from the cache.
+    return dataset, _band_warnings(caught)
+
+
+def test_different_headers_warn_once_and_keep_the_values(tmp_path):
+    test = _spectra(3, bands=[1000, 1100, 1250, 1350, 1400])
+    dataset, messages = _header_warnings(_config(tmp_path, train=_spectra(4), test=test))
+    assert len(messages) == 1
+    assert "Source 0, train / test, 2 of 5 columns: 1200 / 1250, 1300 / 1350." in messages[0]
+    np.testing.assert_array_equal(dataset.x({"partition": "test"}, layout="2d"), test.to_numpy(np.float32))
+    assert dataset.headers(0) == [str(band) for band in BANDS]
+
+
+def test_only_the_first_different_headers_are_shown(tmp_path):
+    bands = list(range(1000, 1010))
+    _, messages = _header_warnings(_config(tmp_path, train=_spectra(4, bands=bands), test=_spectra(3, bands=bands[::-1])))
+    assert "10 of 10 columns: 1000 / 1009, 1001 / 1008, 1002 / 1007, 1003 / 1006, 1004 / 1005 and 5 more." in messages[0]
+
+
+def test_the_warning_names_the_source_and_text_headers(tmp_path):
+    other = _spectra(3).rename(columns={"1100": "moisture"})
+    _, messages = _header_warnings(_config(tmp_path, train=[_spectra(4), _spectra(4)], test=[_spectra(3), other]))
+    assert len(messages) == 1
+    assert "Source 1, train / test, 1 of 5 columns: 1100 / moisture." in messages[0]
+
+
+def test_the_same_removed_position_under_other_headers_warns(tmp_path):
+    test = _spectra(3, 1300).rename(columns={"1200": "1210"})
+    dataset, messages = _header_warnings(_config(tmp_path, train=_spectra(4, 1300), test=test))
+    assert _bands_read(dataset, "test") == [[1000, 1100, 1200, 1400]]
+    assert "1 of 4 columns: 1200 / 1210." in messages[0]
+
+
+@pytest.mark.parametrize("written", ["{}.0", "{}.004", " {}", "{}.0000"])
+def test_the_same_headers_written_differently_do_not_warn(tmp_path, written):
+    test = _spectra(3).rename(columns=written.format)
+    assert not _header_warnings(_config(tmp_path, train=_spectra(4), test=test))[1]
+
+
+def test_generated_and_missing_headers_do_not_warn(tmp_path):
+    config = _config(tmp_path, train=_spectra(4))
+    config.update(test_x=_spectra(3).to_numpy(), test_y=np.arange(3.0))
+    assert not _header_warnings(config)[1]
+
+
 def test_a_dataset_pickled_by_an_earlier_version_has_no_removed_bands(tmp_path):
     dataset = _load(_config(tmp_path, train=_spectra(4, 1300)))
     assert pickle.loads(pickle.dumps(dataset))._removed_bands[0]["removed"] == [[3, "1300"]]

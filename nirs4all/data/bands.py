@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from typing import Any, TypeAlias
 
 from nirs4all.data._features.feature_constants import AssumedUnit
+from nirs4all.data.loaders.base import HEADER_IS_DATA
 
 # One source, as JSON values: ``names`` of the kept columns, whether they come from the
 # data (``named``), their declared ``unit``, the original ``width`` and the ``removed``
@@ -33,23 +34,23 @@ def _made_up(names: Sequence[str]) -> bool:
     return all(name in (f"feature_{position}", str(position)) for position, name in enumerate(names))
 
 
-def loaded_bands(columns: Sequence[str], na_report: dict[str, Any], unit: Any, dropped: Sequence[str] = ()) -> SourceBands:
+def loaded_bands(columns: Sequence[str], report: dict[str, Any], unit: Any, dropped: Sequence[str] = ()) -> SourceBands:
     """Describe a feature table after its missing-value policy.
 
     Args:
         columns: Column names after the policy.
-        na_report: The ``na_handling`` report of the loader.
+        report: The report of the loader. A first row that it takes for a sample names no bands.
         unit: Header unit of the table.
         dropped: Columns that are targets and not features.
     """
     names = [str(name) for name in columns]
-    removed = {position: str(name) for position, name in na_report.get("removed_columns", ())}
+    removed = {position: str(name) for position, name in (report.get("na_handling") or {}).get("removed_columns", ())}
     for position in sorted(removed):
         names.insert(position, removed[position])
     features = [(position, name) for position, name in enumerate(names) if name not in dropped]
     return {
         "names": [name for position, name in features if position not in removed],
-        "named": not _made_up(names),
+        "named": not _made_up(names) and HEADER_IS_DATA not in report.get("warnings", ()),
         "unit": None if isinstance(unit, AssumedUnit) else str(unit),
         "width": len(features),
         "removed": [[index, name] for index, (position, name) in enumerate(features) if position in removed],
@@ -156,7 +157,7 @@ def _difference_text(first_label: str, first: SourceBands, other_label: str, oth
 
 
 def check_partition_bands(partitions: dict[str, list[SourceBands]]) -> None:
-    """Refuse partitions that lost different bands.
+    """Refuse partitions that lost different bands, and warn about headers that differ.
 
     Partitions with another number of sources or columns are left to the loader, which refuses them.
 
@@ -166,7 +167,7 @@ def check_partition_bands(partitions: dict[str, list[SourceBands]]) -> None:
     if not partitions:
         return
     (first_part, first_sources), *others = partitions.items()
-    notes = []
+    unnamed, renamed = [], []
     for part, sources in others:
         for source, (first, other) in enumerate(zip(first_sources, sources, strict=False)):
             if len(first["names"]) != len(other["names"]):
@@ -179,13 +180,17 @@ def check_partition_bands(partitions: dict[str, list[SourceBands]]) -> None:
                         f"{_difference_text(first_part, first, part, other)} {_ADVICE}"
                     )
                 if reason == "unknown":
-                    notes.append(f"Source {source}: {_removals(first_part, first, part, other)}")
-    if notes:
+                    unnamed.append(f"Source {source}: {_removals(first_part, first, part, other)}")
+            if first["named"] and other["named"] and (positions := _differences(first, other)):
+                pairs = [f"{first['names'][position]} / {other['names'][position]}" for position in positions]
+                renamed.append(f"Source {source}, {first_part} / {part}, {len(positions)} of {len(first['names'])} columns: {_shown(pairs)}.")
+    advice = "Columns are matched by position. Check that each column holds the same band in every partition."
+    if unnamed:
         warnings.warn(
-            f"nirs4all cannot check the bands, because one partition has no band names. {' '.join(notes)} Columns are matched by position. "
-            "Check that each column holds the same band in every partition.",
-            UserWarning, stacklevel=4,
+            f"nirs4all cannot check the bands, because one partition has no band names. {' '.join(unnamed)} {advice}", UserWarning, stacklevel=4,
         )
+    if renamed:
+        warnings.warn(f"The column names of the partitions differ. {' '.join(renamed)} {advice}", UserWarning, stacklevel=4)
 
 
 @contextmanager

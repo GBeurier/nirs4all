@@ -271,6 +271,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     changes nothing; with `header_unit: "nm"` it changed test spectra by up
     to 0.09. Declare the unit. The configuration page wrongly gave `"auto"`
     as the default.
+  - The train, validation and test files name different bands. Columns are
+    matched by position, so the warning shows the first names that differ.
 
 ### Folds, groups and tuning
 

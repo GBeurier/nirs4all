@@ -145,6 +145,28 @@ def test_an_archive_without_recorded_bands_warns(trained, tmp_path, monkeypatch)
     np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected("1300"), atol=1e-3)
 
 
+@pytest.mark.filterwarnings("ignore:.*first row holds only numbers")
+def test_files_without_a_header_are_matched_by_the_removed_position(tmp_path):
+    """The first row is read as column names, but its values name no band: the same gap keeps predicting."""
+    def shuffled(folder, partition, frame, y=None, gap=None):
+        # Bands in an order that rules out a spectral axis, and a first row of numbers.
+        folder.mkdir()
+        config = _data(folder, partition, frame[["1200", "1000", "1400", "1300", "1100"]], y, gap)
+        path = Path(config[f"{partition}_x"])
+        path.write_text("".join(path.read_text().splitlines(keepends=True)[1:]))
+        return {**config, "global_params": REMOVE}
+
+    # The row lost as column names has its target removed too.
+    with _run(shuffled(tmp_path / "train", "train", TRAIN, TRAIN_Y[1:], "1300"), tmp_path) as result:
+        archive = str(result.export(tmp_path / "model.n4a"))
+    bands = ["1200", "1000", "1400", "1100"]
+    expected = LinearRegression().fit(TRAIN[bands][1:], TRAIN_Y[1:]).predict(NEW[bands][1:])
+    predicted = nirs4all.predict(archive, shuffled(tmp_path / "same", "test", NEW, gap="1300"))
+    np.testing.assert_allclose(np.ravel(predicted.y_pred), expected, atol=1e-3)
+    with pytest.raises(ValueError, match="does not hold the bands of the model"):
+        nirs4all.predict(archive, shuffled(tmp_path / "other", "test", NEW, gap="1100"))
+
+
 def test_session_predict_checks_the_bands(tmp_path):
     with nirs4all.session(pipeline=[KFold(3), {"model": LinearRegression()}], name="bands", workspace_path=tmp_path / "workspace", verbose=0) as session:
         session.run({**_data(tmp_path, "train", TRAIN, TRAIN_Y, "1300"), "global_params": REMOVE})
