@@ -126,6 +126,8 @@ def query(store: WorkspaceStore, sql: str) -> pl.DataFrame:
 
 def stats(store: WorkspaceStore) -> dict[str, Any]:
     """Count the rows of each table and the stored prediction arrays."""
+    from nirs4all.api._native_prediction import _sdk_payload, standalone_records
+
     datasets: dict[str, dict[str, int]] = {}
     files: dict[str, int] = {}
     for entry, run in store._runs().values():
@@ -137,6 +139,8 @@ def stats(store: WorkspaceStore) -> dict[str, Any]:
         if digest not in files:
             files[digest] = (store.workspace_path / "objects" / digest).stat().st_size
             counts["bytes"] += files[digest]
+    for record in standalone_records(store):  # Saved without a run, so without an array file.
+        datasets.setdefault((_sdk_payload(record) or {}).get("dataset_name") or "", {"rows": 0, "bytes": 0})["rows"] += 1
     return {
         "db_file_bytes": (store.workspace_path / "catalog.sqlite").stat().st_size,
         "tables": {

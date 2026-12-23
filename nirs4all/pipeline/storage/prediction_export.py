@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import zipfile
-from collections.abc import Collection, Generator
+from collections.abc import Generator
 from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,18 +17,19 @@ MAX_EXPORT_BYTES = 24 * 1024 * 1024
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
 
 
-def _selected_datasets(names: Collection[str], selected: list[str] | None, export_format: str) -> list[str]:
-    datasets = list(dict.fromkeys(selected)) if selected is not None else sorted(set(names))
+def _selected_datasets(by_dataset: dict[str, list[dict[str, Any]]], selected: list[str] | None, export_format: str) -> list[str]:
+    datasets = list(dict.fromkeys(selected)) if selected is not None else sorted(by_dataset)
+    if any(name not in by_dataset for name in datasets):
+        raise ValueError("not_found: Selected prediction dataset does not exist")
+    datasets = [name for name in datasets if by_dataset[name]]
     if not datasets:
         raise ValueError("not_found: No prediction datasets are available")
-    if any(name not in names for name in datasets):
-        raise ValueError("not_found: Selected prediction dataset does not exist")
     if export_format == "parquet" and len(datasets) != 1:
         raise ValueError("Parquet export requires exactly one dataset")
     return datasets
 
 
-def _native_frames(workspace: Path, selected: list[str] | None, export_format: str) -> Generator[tuple[str, pl.DataFrame], None, None]:
+def _native_frames(workspace: Path, selected: list[str] | None, export_format: str, filters: dict[str, str]) -> Generator[tuple[str, pl.DataFrame], None, None]:
     import numpy as np
     import polars as pl
 
@@ -42,13 +43,17 @@ def _native_frames(workspace: Path, selected: list[str] | None, export_format: s
         store.load_predictions(target, dataset_name=None, load_arrays=True)
     by_dataset: dict[str, list[dict[str, Any]]] = {}
     for row in target.to_dicts():
+        # The requested rows decide which datasets count. A dataset without one is known but not exported.
+        rows = by_dataset.setdefault(row["dataset_name"], [])
+        if any(row[field] != value for field, value in filters.items()):
+            continue
         row["prediction_id"] = row["id"]
         row["sample_metadata"] = row.get("metadata")
         for key in ("sample_indices", "weights"):
             if row.get(key) is not None:
                 row[key] = np.asarray(row[key])
-        by_dataset.setdefault(row["dataset_name"], []).append(row)
-    for name in _selected_datasets(by_dataset.keys(), selected, export_format):
+        rows.append(row)
+    for name in _selected_datasets(by_dataset, selected, export_format):
         table = prediction_records_to_table(by_dataset[name])
         # Native rows have no per-dataset source file to measure.
         if table.nbytes > MAX_SOURCE_BYTES:
@@ -72,17 +77,13 @@ def export_prediction_arrays(workspace_path: str, request: dict[str, Any]) -> di
     for field in ("partition", "model_name"):
         if field in request and (not isinstance(request[field], str) or not request[field] or len(request[field]) > 256):
             raise ValueError(f"Invalid prediction export {field}")
-    import polars as pl
-
     workspace = Path(workspace_path)
+    filters: dict[str, str] = {field: request[field] for field in ("partition", "model_name") if field in request}
     members: list[tuple[str, bytes]] = []
     seen_paths: set[str] = set()
     total = 0
-    with closing(_native_frames(workspace, selected, export_format)) as datasets:
+    with closing(_native_frames(workspace, selected, export_format, filters)) as datasets:
         for index, (member, frame) in enumerate(datasets):
-            for field in ("partition", "model_name"):
-                if field in request:
-                    frame = frame.filter(pl.col(field) == request[field])
             buffer = io.BytesIO()
             frame.write_parquet(buffer, compression="zstd")
             data = buffer.getvalue()
