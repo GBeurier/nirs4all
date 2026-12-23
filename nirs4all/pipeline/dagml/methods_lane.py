@@ -126,6 +126,23 @@ def result_lane_record(result: Any) -> dict[str, Any]:
     return merge_lane_records([lane_record(metadata.get("execution_lane", HOST_CALLBACK_LANE), metadata.get("execution_lane_reason")) for metadata in result.per_dataset.values()])
 
 
+def _core_joins(dsl: dict[str, Any], chains: int) -> bool:
+    """Core joins two or more chains of measured rows before fixed steps. Any other join stays one Python transformer."""
+    fixed = not any(step.get("kind") == "generator" or {"_or_", "_cartesian_", "generators"} & set(step)
+                    or set(step.get("metadata", {})) - {_ALLOW_TRAINING_ROWS} for step in dsl["pipeline"])
+    policies = [binding.get("view_policy", {}) for binding in dsl.get("data_bindings", [])]
+    augmented = any({"include_augmented_cv_train_predictions", "include_augmented_refit_predictions"} & set(policy) for policy in policies)
+    return chains > 1 and fixed and not augmented
+
+
+def reads_channels(roles: list[Any], dsl: dict[str, Any]) -> bool:
+    """Whether a step reads the channels of the fitted feature augmentation before it: only the Python chain holds both."""
+    from n4m.roles import NativeSelector, NativeTransformer
+
+    return (any("nirs4all_upstream_processing_channels" in step.get("metadata", {}) for step in dsl.get("pipeline", []))
+            and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) for role in roles))
+
+
 def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
     """Expose the bridge's ordered channel chains as native branch nodes."""
     from sklearn.preprocessing import FunctionTransformer
@@ -140,8 +157,6 @@ def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], di
     for index, declared in enumerate(native.pop("pipeline")):
         name = f"step{index}"
         if declared.get("class") != _qualname(FeatureConcat):
-            if declared.get("generators"):
-                raise ValueError("Methods feature joins require fixed downstream parameters")
             node = _canonical_branch_step(declared, name)
             if "metadata" in declared:
                 node["metadata"] = declared["metadata"]
@@ -170,6 +185,9 @@ def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], di
 
 def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
     """Expose each feature branch as a DAG chain instead of fitting a nested Methods role inside a host transformer."""
+    from nirs4all.operators.transforms.concat import FeatureConcat
+    from nirs4all.pipeline.dagml_bridge import _qualname
+
     from .run_paths import DuplicationBranchMergeTransformer
     from .steps import _nested_x_operators
 
@@ -183,23 +201,24 @@ def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dic
     if channels and (any(_role(step) is not None for step in steps) or any(
         _role(item) is not None for step in channels for item in _nested_x_operators(step)
     )):
-        return _bind_channels(steps, dsl)
+        joins = [step["params"]["operations"] for step in dsl["pipeline"] if step.get("class") == _qualname(FeatureConcat)]
+        return _bind_channels(steps, dsl) if _core_joins(dsl, min(map(len, joins), default=0)) else (steps, dsl)
     if not steps or not isinstance(steps[0], DuplicationBranchMergeTransformer):
         return steps, dsl
     chains = steps[0].authoring_steps
     flat = [item for chain in chains for item in chain]
     if not any(_role(item) is not None for item in [*flat, *steps[1:]]):
         return steps, dsl
-    if steps[0].merge_mode != "features" or len(steps) != 2 or not all(chains):
-        raise ValueError("Methods feature joins require nonempty transform branches and a single downstream model")
+    if not all(chains) or not _core_joins(dsl, len(chains)):
+        return steps, dsl
+    if steps[0].merge_mode != "features" or len(steps) != 2:
+        raise ValueError("Methods feature joins require transform branches and a single downstream model")
     branches = []
     for index, branch in enumerate(steps[0].branches):
         body = [{"id": f"branch{index}:step{i}", "operator": {"class": item["class"]}, "params": item["params"]} for i, item in enumerate(branch["steps"])]
         branches.append({"id": f"branch{index}", "steps": body})
     native = dict(dsl)
     _, model = native.pop("pipeline")
-    if model.get("generators") or set(model.get("metadata", {})) - {_ALLOW_TRAINING_ROWS}:
-        raise ValueError("Methods feature joins require a fixed model without training controls")
     native["steps"] = [
         {"id": "join", "kind": "concat_transform", "branches": branches},
         {"id": "model:main", "kind": "model", "operator": model["model"], "params": model["params"],
@@ -278,7 +297,7 @@ def run_cv_refit_lane(
     local_axis_search = local_search and any(_needs_wavelength_injection(role) for role in roles)
     # A leading block transformer reads all sources together: the native lane gives it their widths.
     joins_sources = isinstance(roles[0], NativeTransformer) and roles[0].input_requirements()["blocks"] != "none"
-    if ((multi_source or local_axis_search) and not joins_sources and any(role is not None for role in roles)
+    if ((multi_source or local_axis_search or reads_channels(roles, dsl)) and not joins_sources and any(role is not None for role in roles)
             and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) or requires_blocks(role) for role in roles)):
         if any(declarations):
             raise ValueError("Source-local axes come from the individual source headers")

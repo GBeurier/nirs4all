@@ -86,6 +86,7 @@ FEATURES: dict[str, Case] = {
     "three": Case(_shuffle(3), [SNV_ONLY, MSC_ONLY, SG_ONLY], "features", [Ridge()], [("features", 0), ("features", 1), ("features", 2)]),
     "two-of-three": Case(_shuffle(3), [SNV_ONLY, MSC_ONLY, SG_ONLY], {"features": [0, 2]}, [Ridge()], [("features", 0), ("features", 2)]),
     "one-of-two": Case(_shuffle(3), [SNV_ONLY, MSC_ONLY], {"features": [0]}, [Ridge()], [("features", 0)]),
+    "one-methods-chain-of-two": Case(_shuffle(3), [MSC_ONLY, Branch([roles.SNV(), StandardScaler()])], {"features": [1]}, [Ridge()], [("features", 1)]),
     "chains": Case(_shuffle(3), [Branch([SNV, StandardScaler()]), Branch([MSC, MinMaxScaler()])], "features", [Ridge()],
                    [("features", 0), ("features", 1)]),
     "different-widths": Case(_shuffle(3), [Branch([SNV, PCA(4)]), Branch([MSC, PCA(9)])], "features", [Ridge()],

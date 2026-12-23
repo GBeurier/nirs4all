@@ -699,6 +699,11 @@ SDK 1.10.0 refused these recipes before the first fit.
   these models can be exported: `result.export(path, source=row)`.
 - Several models after a merge. Each one is trained and scored on the same
   folds.
+- An `n4m.roles` step in these recipes, which ran with a scikit-learn step:
+  merged feature branches, `feature_augmentation` or `concat_transform` with a
+  `sample_augmentation` or a search on the parameters of the model; merged
+  features of one branch only; an empty branch; and `feature_augmentation`
+  before `auto_transfer_preproc`.
 - `_zip_`, or a `_grid_` with keys in any order, beside a model with fixed
   `params`. The fixed values stay, and a swept value replaces a fixed one.
 

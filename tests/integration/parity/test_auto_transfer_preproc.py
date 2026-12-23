@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
@@ -260,6 +261,37 @@ def test_auto_transfer_multi_source_selects_jointly_and_replays_source_local_tra
     archive = native.export(tmp_path / "auto_transfer_multi_source.n4a")
     x_test = dataset.x({"partition": "test"}, layout="2d")
     np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel(), direct["native_replay"], atol=1e-6)
+
+
+@pytest.mark.parametrize("prefix", [[], [roles.MSC()]], ids=["first-step", "after-a-methods-step"])
+def test_auto_transfer_fits_each_channel_of_a_methods_feature_augmentation(tmp_path, prefix) -> None:
+    """The choice reads all channels together. The chosen steps are then fitted on each channel of the training rows."""
+    rng = np.random.default_rng(3)
+    x = (np.cumsum(rng.normal(size=(60, 30)), axis=1) / 5 + 2).astype(np.float32)
+    y = x[:, 5] - 0.5 * x[:, 20] + rng.normal(scale=0.1, size=60)
+    train, test = x[:48].astype(np.float64), x[48:].astype(np.float64)
+    for step in prefix:
+        fitted = deepcopy(step).fit(train)
+        train, test = fitted.transform(train), fitted.transform(test)
+    channels = [(train, test), (roles.SNV().fit_transform(train), roles.SNV().fit_transform(test))]
+    selected = TransferPreprocessingSelector(preset="fast", verbose=0).fit(
+        np.hstack([rows for rows, _ in channels]), np.hstack([rows for _, rows in channels]), y[:48], None)
+    outputs = []
+    for fit_rows, test_rows in channels:
+        for component in selected.to_pipeline_spec(top_k=1).split(">"):
+            transform = deepcopy(get_base_preprocessings()[component]).fit(fit_rows)
+            fit_rows, test_rows = transform.transform(fit_rows), transform.transform(test_rows)
+        outputs.append((fit_rows, test_rows))
+    model = PLSRegression(3).fit(np.hstack([rows for rows, _ in outputs]), y[:48])
+    expected = np.ravel(model.predict(np.hstack([rows for _, rows in outputs])))
+
+    pipeline = [*prefix, {"feature_augmentation": [roles.SNV()]},
+                {"auto_transfer_preproc": {"preset": "fast", "apply_recommendation": True, "top_k": 1, "verbose": 0}}, PLSRegression(3)]
+    with pytest.warns(NoSplitEvaluationWarning, match="No splitter"):
+        result = nirs4all.run(pipeline, (x, y, {"train": 48}), engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0)
+    np.testing.assert_allclose(_test_prediction(result), expected, atol=1e-6)
+    archive = result.export(tmp_path / "transfer.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[48:]).y_pred), expected, atol=1e-6)
 
 
 @pytest.mark.parity

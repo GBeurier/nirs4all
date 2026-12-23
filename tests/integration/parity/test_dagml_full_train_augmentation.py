@@ -928,6 +928,36 @@ def test_augmentation_with_duplication_feature_branch_exports(tmp_path, with_spl
 
 
 @pytest.mark.parametrize("with_splitter", [False, True])
+def test_merged_methods_branches_learn_from_the_augmented_rows(tmp_path, with_splitter: bool) -> None:
+    """Every branch and the model learn from the training rows and their noisy copies, and from no other row."""
+    rng = np.random.default_rng(3)
+    x = (np.cumsum(rng.normal(size=(60, 30)), axis=1) / 5 + 2).astype(np.float32)
+    y = x[:, 5] - 0.5 * x[:, 20] + rng.normal(scale=0.1, size=60)
+    train, test = np.arange(48), np.arange(48, 60)
+    noisy = roles.GaussianNoise(sigma=0.05, seed=7).augment(x[train].astype(np.float64)).astype(np.float32)
+
+    def oracle(fit: np.ndarray, evaluate: np.ndarray) -> np.ndarray:
+        rows, targets = np.vstack([x[fit], noisy[fit]]).astype(np.float64), np.tile(y[fit], 2)
+        scaler = StandardScaler().fit(rows)
+        model = PLSRegression(3).fit(np.hstack([roles.SNV().fit_transform(rows), scaler.transform(rows)]), targets)
+        points = x[evaluate].astype(np.float64)
+        return np.ravel(model.predict(np.hstack([roles.SNV().fit_transform(points), scaler.transform(points)])))
+
+    folds = KFold(3, shuffle=True, random_state=42)
+    pipeline = [{"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.05, seed=7)], "count": 1, "selection": "all"}},
+                *([folds] if with_splitter else []), {"branch": [[roles.SNV()], [StandardScaler()]]}, {"merge": "features"}, {"model": PLSRegression(3)}]
+    with nirs4all.run(pipeline, (x, y, {"train": 48}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        rows = {(row["partition"], str(row["fold_id"])): row for row in result.predictions.to_dicts()}
+        for fold, (fit, validation) in enumerate(folds.split(x[train]) if with_splitter else []):
+            row = rows["val", str(fold)]
+            expected = dict(zip(validation, oracle(fit, validation), strict=True))
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), [expected[index] for index in row["sample_indices"]], atol=1e-6)
+        np.testing.assert_allclose(np.ravel(rows["test", "final"]["y_pred"]), oracle(train, test), atol=1e-6)
+        archive = result.export(tmp_path / "branches.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[test]).y_pred), oracle(train, test), atol=1e-6)
+
+
+@pytest.mark.parametrize("with_splitter", [False, True])
 def test_exclude_after_post_augmentation_transform_replays(tmp_path, with_splitter: bool) -> None:
     """An exclusion filter sees transformed spectra and export replays that transform."""
     path = dataset_path("regression")

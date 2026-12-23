@@ -2496,6 +2496,38 @@ def test_concat_transform_model_param_sweeps_run_natively() -> None:
     assert np.isfinite(result.cv_best_score)
 
 
+def test_methods_step_before_concat_and_parameter_search_matches_independent_fits() -> None:
+    """The search fits the Methods step and both projections again in each fold and for each alpha."""
+    from sklearn.linear_model import Ridge
+    from sklearn.metrics import root_mean_squared_error
+    from sklearn.pipeline import make_pipeline, make_union
+
+    import nirs4all
+
+    rng = np.random.default_rng(3)
+    x = (np.cumsum(rng.normal(size=(60, 30)), axis=1) / 5 + 2).astype(np.float32)
+    y = x[:, 5] - 0.5 * x[:, 20] + rng.normal(scale=0.1, size=60)
+    folds = KFold(n_splits=3, shuffle=True, random_state=42)
+
+    def predict(alpha: float, fit: np.ndarray, evaluate: np.ndarray) -> np.ndarray:
+        union = make_union(PCA(n_components=5, random_state=42), TruncatedSVD(n_components=3, random_state=42))
+        model = make_pipeline(roles.SNV(), union, Ridge(alpha=alpha)).fit(x[fit].astype(np.float64), y[fit])
+        return np.ravel(model.predict(x[evaluate].astype(np.float64)))
+
+    alphas = [0.001, 0.101, 0.201, 0.301]
+    scores = [np.mean([root_mean_squared_error(y[val], predict(alpha, fit, val)) for fit, val in folds.split(x[:48])]) for alpha in alphas]
+    pipeline = [roles.SNV(), {"concat_transform": [PCA(n_components=5, random_state=42), TruncatedSVD(n_components=3, random_state=42)]},
+                folds, {"model": Ridge(), "alpha": {"_range_": [0.001, 0.301, 0.1]}}]
+    result = nirs4all.run(pipeline, (x, y, {"train": 48}), engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0)
+    measured = {row["config_name"]: [] for row in result.predictions.to_dicts() if row["partition"] == "val"}
+    for row in result.predictions.to_dicts():
+        if row["partition"] == "val" and str(row["fold_id"]) in "012":
+            measured[row["config_name"]].append(row["val_score"])
+    np.testing.assert_allclose(sorted(np.mean(values) for values in measured.values()), sorted(scores), atol=1e-6)
+    final = next(row for row in result.predictions.to_dicts() if row["partition"] == "test" and row["fold_id"] == "final")
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), predict(alphas[int(np.argmin(scores))], np.arange(48), np.arange(48, 60)), atol=1e-6)
+
+
 # ---------------------------------------------------------------------------
 # feature_augmentation (backlog #31 / slice S6): extend/add/replace grow the dataset's PROCESSING axis
 # (parallel preprocessing layers on the same samples). For a 2D model that axis is materialized by the
