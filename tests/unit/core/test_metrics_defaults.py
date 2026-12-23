@@ -82,6 +82,17 @@ class TestMetricsDefaults:
         assert all(isinstance(s, float) for s in scores)
 
 
+@pytest.mark.parametrize("label", [0, 1])
+def test_binary_report_accepts_probabilities_of_rows_from_one_class(label: int) -> None:
+    truth = np.full(6, label)
+    positive = np.array([0.1, 0.2, 0.6, 0.7, 0.4, 0.9])
+    expected = np.mean((positive > 0.5) == label)
+    for scores in (positive, np.column_stack([1 - positive, positive])):
+        report = evaluator.eval_multi(truth, scores, "binary_classification")
+        assert report["accuracy"] == pytest.approx(expected)
+        assert np.isnan(report["roc_auc"])
+
+
 def test_singleton_prediction_report_preserves_defined_scores() -> None:
     truth = np.array([[1.0, 3.0]])
     predicted = np.array([[1.25, 3.25]])

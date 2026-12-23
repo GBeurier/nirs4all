@@ -246,6 +246,10 @@ def eval_multi(y_true: np.ndarray, y_pred: np.ndarray, task_type: str, *, class_
         raise ValueError("Expected arrays of observations")
     if len(truth) != len(predicted):
         raise ValueError(f"Length mismatch: y_true({len(truth)}) vs y_pred({len(predicted)})")
+    if (task == "binary_classification" and class_labels is None and evaluation.probabilities
+            and truth.dtype.kind in "biuf" and (np.all(truth == 0) or np.all(truth == 1))):
+        # Rows of a single class do not name the other class of a binary task.
+        evaluation.class_labels = (0, 1)
     if task == "regression":
         if len(truth) == 1:
             names = [name for name in names if name not in ("pearson_r", "spearman_r")]
