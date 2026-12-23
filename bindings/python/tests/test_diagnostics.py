@@ -288,6 +288,15 @@ def test_validation_folds_with_different_class_lists_pool_by_label(second):
     assert pooled == pytest.approx(metrics.roc_auc_score(observed, dense, multi_class="ovr", average="weighted"))
 
 
+def test_a_class_seen_only_in_validation_counts_as_errors():
+    metrics = pytest.importorskip("sklearn.metrics")
+    truth, predicted = list("abcabcab"), list("abaabbab")
+    folds = [{"truth": truth, "predicted": predicted, "class_labels": ["a", "b"]}]
+    for metric, score in (("accuracy", metrics.accuracy_score), ("balanced_accuracy", metrics.balanced_accuracy_score)):
+        pooled, _ = nirs4all_core.validation_diagnostics(folds, task="multiclass_classification", metric=metric)
+        assert pooled == pytest.approx(score(truth, predicted))
+
+
 def test_validation_folds_refuse_columns_that_do_not_match_their_class_list():
     import numpy as np
 

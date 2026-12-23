@@ -197,7 +197,11 @@ def validation_diagnostics(
 
     Folds may list different classes in ``class_labels``, for example when a
     training fold misses a rare class. Columns are then matched by label. A
-    class that a fold model never saw has probability zero in that fold.
+    class that a fold model never saw has probability zero in that fold. In a
+    report on labels, a class seen only in validation counts as errors.
+
+    For ``task="regression"`` the pooled value is always the RMSE of all
+    target cells, whatever ``metric`` names the fold scores.
     """
     import dag_ml
     import numpy as np
@@ -258,6 +262,8 @@ def validation_diagnostics(
             truth, np.concatenate(estimates), prediction_kind="probabilities", class_labels=labels
         )
     else:
+        if labels is not None:
+            labels = list(dict.fromkeys([*labels, *_labels(truth)]))
         scores = classification_diagnostics(
             truth, np.concatenate(estimates, dtype=object),
             class_labels=labels, multiclass=task == "multiclass_classification"
