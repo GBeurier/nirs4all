@@ -556,7 +556,7 @@ def run_scoped_finetune(
         phase = next((phase for phase, end in enumerate(accumulate(item["n_trials"] for item in phases)) if index < end), None)
         if phase not in (None, active_phase):
             # Another seed for each phase: with the same one, a phase starts with the values of the phase before.
-            study.sampler = manager._create_sampler(phases[phase].get("sampler", "tpe"), params, seed + phase)  # noqa: SLF001
+            study.sampler = manager._create_sampler(phases[phase].get("sampler", "tpe"), params, None if seed is None else seed + phase)  # noqa: SLF001
             active_phase = phase
         return study.sampler
 

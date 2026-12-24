@@ -512,7 +512,7 @@ column says so when something else is needed.
 | An AutoGluon classifier | Predictions could be class numbers. | Predictions are your labels. | Remove your own conversion. |
 | A network that classifies | Predictions were class numbers 0, 1, 2..., without probabilities. | Predictions are your labels, with the probability of each class. The scores of the folds and of the final model do not change. The average of the folds uses the probabilities instead of a vote. | Remove your own conversion. An exported file of 1.10.0 keeps the numbers: use `retrain`. |
 | A PyTorch network that classifies, without `loss` | `MSELoss` on the class number. Balanced accuracy of an example with three classes: 0.524. | `CrossEntropyLoss`: 0.857. One output for two classes uses `BCEWithLogitsLoss`. | Train again from your recipe. `retrain` of a file of 1.10.0 keeps `MSELoss`, with a warning. |
-| A PyTorch network with another number of outputs than the classes of the training rows | It was trained. | The run is refused. | Give one output per class, or one output for two classes. |
+| A PyTorch network with several outputs, but fewer than the classes of the training rows | It was trained, and could never predict the last classes. | The run is refused. Other numbers of outputs run, with a warning when they do not fit the classes. | Give one output per class, or one output for two classes. |
 | `SparsePLSRegression` or `SparsePLSDAClassifier` of Methods with `sparsity_lambda` | The option had no effect. | It is applied, as in the R package `spls`. | Train again. |
 
 ## Classes that moved to n4m

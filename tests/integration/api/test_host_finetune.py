@@ -436,6 +436,7 @@ def test_each_optuna_phase_tries_values_of_its_own():
     values = tried(n_trials=8, phases=[phase, phase])
     assert len(set(values)) == 8
     assert values[:4] == tried(n_trials=4, sampler="random")
+    assert len(tried(n_trials=8, phases=[phase, phase], seed=None)) == 8
 
 
 @pytest.mark.parametrize("mechanism", ["in_process"])

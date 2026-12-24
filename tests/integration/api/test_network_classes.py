@@ -103,14 +103,36 @@ def test_a_classifier_without_a_loss_learns_with_the_cross_entropy(tmp_path, out
         assert final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own.argmax(axis=1)))
 
 
-def test_a_loss_for_measured_values_warns_and_a_wrong_number_of_outputs_is_refused(tmp_path):
+def test_more_outputs_than_classes_predict_the_known_classes_with_a_warning(tmp_path):
+    X, codes, _ = _rows(3)
+    own = _own_probabilities(_network(5), X, codes, X[TRAIN:])[:, :3]
+    with pytest.warns(UserWarning, match="5 outputs and the training rows have 3 classes"), _run(tmp_path, _network(5), X, codes, loss="CrossEntropyLoss") as result:
+        final = result.best_final
+        np.testing.assert_allclose(final["y_proba"], own / own.sum(axis=1, keepdims=True), atol=1e-5)
+        assert final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own.argmax(axis=1)))
+
+
+@pytest.mark.parametrize("loss", [{}, {"loss": "MSELoss"}], ids=["no loss", "MSELoss"])
+def test_one_output_for_three_classes_fits_the_class_number_with_a_warning(tmp_path, loss):
+    X, codes, _ = _rows(3)
+    weight, bias = (value.detach().numpy().astype(float) for value in _network(1)[1].parameters())
+    for _ in range(EPOCHS):
+        error = X[:TRAIN] @ weight.T + bias - codes[:TRAIN, None]
+        weight, bias = weight - RATE * 2 * error.T @ X[:TRAIN] / TRAIN, bias - RATE * 2 * error.mean(axis=0)
+    own = np.clip(np.rint(X[TRAIN:] @ weight.T + bias), 0, 2).ravel()
+    with pytest.warns(UserWarning, match="MSELoss fits every output"), _run(tmp_path, _network(1), X, np.array([1, 3, 5])[codes], **loss) as result:
+        assert result.best_final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own))
+        assert np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TRAIN:], verbose=0).y_pred).tolist() == np.array([1, 3, 5])[own.astype(int)].tolist()
+
+
+def test_a_loss_for_measured_values_warns_and_fewer_outputs_than_classes_are_refused(tmp_path):
     X, codes, _ = _rows(3)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _run(tmp_path, _network(3), X, codes, loss="MSELoss").close()
     assert any("MSELoss fits every output" in str(item.message) and "'CrossEntropyLoss'" in str(item.message) for item in caught)
     with pytest.raises(dag_ml.DagMlRuntimeError, match="the training rows have 3 classes. Give it one output per class, with the loss 'CrossEntropyLoss'"):
-        _run(tmp_path, _network(1), X, codes)
+        _run(tmp_path, _network(2), X, codes)
 
 
 def test_tensorflow_and_jax_classifiers_share_the_rule(monkeypatch):

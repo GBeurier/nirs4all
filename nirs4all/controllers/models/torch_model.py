@@ -97,18 +97,27 @@ def _classification_loss(model: Any, outputs: Any, loss: Any, num_classes: int |
         A function of the outputs and the column of class numbers.
 
     Raises:
-        ValueError: If the network has neither one output per class nor one output for two classes.
+        ValueError: If the network has several outputs, but fewer than classes.
     """
     width = outputs.shape[1] if outputs.ndim == 2 else 0
-    if num_classes and width != num_classes and (width, num_classes) != (1, 2):
+    if num_classes and width != 1 and width < num_classes:
         raise ValueError(f"The network gives outputs of shape {tuple(outputs.shape)} for {len(outputs)} rows, and the training rows have {num_classes} classes. Give it one output "
                          "per class, with the loss 'CrossEntropyLoss'. For two classes, one output with the loss 'BCEWithLogitsLoss' is also possible.")
+    model._nirs4all_classes = num_classes
+    if num_classes and width > num_classes:
+        warnings.warn(f"The network has {width} outputs and the training rows have {num_classes} classes: the predictions use the first {num_classes} outputs only.",
+                      UserWarning, stacklevel=2)
+    one_output_for_all = width == 1 and (num_classes or 0) > 2  # It can only learn the class number.
+    if one_output_for_all and loss is None:
+        loss = nn.MSELoss()
     # The last operation says it, also for a sigmoid that is written in forward().
     normalized = type(outputs.grad_fn).__name__.startswith(("Sigmoid", "Softmax"))
     measured = isinstance(loss, (nn.MSELoss, nn.L1Loss, nn.SmoothL1Loss, nn.HuberLoss))
     if measured:
         warnings.warn(f"{type(loss).__name__} fits every output of the network to the class number (0, 1, 2...), as if it were a measured value. For a classification, "
                       "use 'CrossEntropyLoss' with one output per class, or 'BCEWithLogitsLoss' with one output for two classes.", UserWarning, stacklevel=2)
+    if one_output_for_all:  # Its predictions are the nearest class numbers, without probabilities.
+        return loss
     model._nirs4all_probabilities = normalized or (width == 1 and (measured or isinstance(loss, nn.BCELoss)))
     if loss is not None:
         return loss
@@ -425,10 +434,13 @@ class PyTorchModelController(BaseModelController):
         # Multiple columns are also valid regression targets. Only explicit
         # classification context authorizes converting logits to class labels.
         task_type = getattr(model, '_nirs4all_task_type', None)
+        classes = getattr(model, '_nirs4all_classes', None)
         if task_type in ('binary_classification', 'multiclass_classification') and predictions.ndim == 2 and predictions.shape[1] > 1:
-            predictions = np.argmax(predictions, axis=1).reshape(-1, 1).astype(np.float32)
+            predictions = np.argmax(predictions[:, :classes], axis=1).reshape(-1, 1).astype(np.float32)
         elif task_type == 'binary_classification' and hasattr(model, '_nirs4all_probabilities'):  # One output for two classes.
             predictions = (predictions > (0.5 if model._nirs4all_probabilities else 0.0)).astype(np.float32)
+        elif task_type == 'multiclass_classification' and classes:  # One output for all classes: the nearest class number.
+            predictions = np.clip(np.rint(predictions), 0, classes - 1)
         elif predictions.ndim == 1:
             predictions = predictions.reshape(-1, 1)
 
@@ -467,6 +479,7 @@ class PyTorchModelController(BaseModelController):
             # Check if this looks like classification output
             if logits.ndim == 1:
                 logits = logits.unsqueeze(1)
+            logits = logits[:, :getattr(model, '_nirs4all_classes', None)]
 
             normalized = getattr(model, '_nirs4all_probabilities', False)
             if logits.shape[1] == 1:

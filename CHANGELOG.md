@@ -1009,8 +1009,9 @@ refused now get a message that says what to write instead.
   networks use the same decoder.
 - **Breaking:** without `loss`, a PyTorch classifier uses the cross-entropy
   instead of `MSELoss`. In an example, the balanced accuracy goes from 0.52 to
-  0.86. A written loss is obeyed, and `MSELoss` gives a warning. A number of
-  outputs that does not match the training classes is refused.
+  0.86. A written loss is obeyed, and `MSELoss` gives a warning. A network with
+  several outputs, but fewer than classes, is refused: it could never predict
+  the last classes.
 
 ### Workspaces
 

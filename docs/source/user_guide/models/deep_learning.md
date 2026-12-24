@@ -162,7 +162,10 @@ the probability of each class.
 | One per class | `CrossEntropyLoss`, also when the network ends with a softmax |
 | One, for two classes | `BCEWithLogitsLoss`, or `BCELoss` when the network ends with a sigmoid |
 
-Another number of outputs is refused. Classes are counted on the training rows. A
+With more outputs than classes, the predictions use the first outputs only, and a
+warning says so. One output for three classes or more fits the number of the
+class, with `MSELoss` when you give no loss and a warning. Several outputs, but
+fewer than classes, are refused. Classes are counted on the training rows. A
 `loss` in `train_params` is used as you write it. `MSELoss` gives a warning,
 because it fits the outputs to the number of the class as if it were a measured
 value. In one example with three classes, the balanced accuracy was 0.52 with
