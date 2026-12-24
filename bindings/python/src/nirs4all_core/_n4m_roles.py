@@ -309,7 +309,8 @@ class N4mRolePipeline:
                 if not 0 <= class_id < len(class_names):
                     raise ValueError(f"class id {class_id} has no entry in class_names ({len(class_names)} labels)")
             pipeline = _roles().RolePipeline.from_states(steps, payloads, feature_names, class_names)
-        return cls(recipe, pipeline)
+        # The steps name the former defaults that a state of release 1.10 holds.
+        return cls({**recipe, "pipeline": pipeline.steps}, pipeline)
 
     def to_json(self, file: str | Path | None = None, *, allow_training_rows: bool = False) -> str:
         """The v8 envelope; also written to ``file`` when given.

@@ -19,6 +19,8 @@
   [native workspaces](docs/native_workspace.md).
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
+- `N4mRolePipeline.recipe` (Python) of an envelope saved up to release 1.10 names the
+  former defaults that its states hold, when the envelope did not write them.
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
