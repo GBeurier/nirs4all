@@ -59,7 +59,9 @@ coordinate units, coordinates and feature names, as described in
 {doc}`multimodal`. Fixed shapes are declared by the actual inputs rather than
 by U07's synthetic dimensions. PCA component counts are positive integers and
 must fit both the source width and each fold's training row count. Recorded
-PCA seeds are integers from 0 through `2**32 - 1`. NIR, RGB image and series
+PCA seeds are integers from 0 through `2**32 - 1`. The PCA of large images is
+the complete one, which a seed does not change; scikit-learn may take its
+approximate solver there. NIR, RGB image and series
 retain their original rank and declared float32/float64 dtype. A source's
 non-sample shape product is at most 1,048,576; native raw/encoded/fused buffers
 have a 16,777,216-value budget. Metadata may be an original

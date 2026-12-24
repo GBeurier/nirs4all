@@ -70,6 +70,9 @@ original incumbent remains in the checkpoint, with the same best score.
 The profile keeps centering enabled and the native NIPALS solver. Keep
 `copy=True`, `max_iter=500` and `tol=1e-6` on the declaration; other values,
 `epochs`, `warm_start`, and native flag aliases are refused.
+With several targets, scikit-learn stops at `tol=1e-6` and n4m goes on, so their
+predictions differ, by up to 0.025 standard deviation in our tests; n4m is the
+closer one to the converged solution.
 
 Supported recipes are PLS alone or `roles.SNV()` followed by
 `roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")` and PLS. Savitzky–Golay smoothing
