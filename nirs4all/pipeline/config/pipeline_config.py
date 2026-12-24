@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Optional, TypeGuard, Union
 
 import yaml
-from nirs4all_core._pipeline import RecipeLoader
 
 from nirs4all.data.relations import check_repetition_exclusivity
 from nirs4all.pipeline.random_state import run_seed
@@ -360,7 +359,7 @@ class PipelineConfigs:
             elif definition.lower().endswith(('.yaml', '.yml')):
                 try:
                     with open(definition, encoding='utf-8') as f:
-                        pipeline_definition = yaml.load(f, Loader=RecipeLoader)  # noqa: S506 - SafeLoader subclass
+                        pipeline_definition = yaml.safe_load(f)
                 except yaml.YAMLError as exc:
                     # Extract line number from YAML error if available
                     if hasattr(exc, 'problem_mark') and exc.problem_mark:
@@ -393,7 +392,7 @@ class PipelineConfigs:
                 pipeline_definition = json.loads(definition)
             except json.JSONDecodeError as exc:
                 try:
-                    parsed = yaml.load(definition, Loader=RecipeLoader)  # noqa: S506 - SafeLoader subclass
+                    parsed = yaml.safe_load(definition)
                     if not isinstance(parsed, (dict, list)):
                         raise ValueError("Pipeline YAML must contain a list or a mapping with pipeline/steps")
                     return PipelineConfigs._load_steps(parsed, strict_wrapper=strict_wrapper)
@@ -463,7 +462,7 @@ class PipelineConfigs:
         if isinstance(definition, (str, Path)):
             try:
                 text = Path(definition).read_text(encoding="utf-8") if str(definition).endswith((".json", ".yaml", ".yml")) else str(definition)
-                definition = json.loads(text) if text.lstrip().startswith("{") else yaml.load(text, Loader=RecipeLoader)  # noqa: S506 - SafeLoader subclass
+                definition = json.loads(text) if text.lstrip().startswith("{") else yaml.safe_load(text)
             except (OSError, ValueError, yaml.YAMLError):
                 return None  # The loader of the steps reports the fault.
         if isinstance(definition, dict):

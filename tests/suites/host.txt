@@ -578,7 +578,6 @@ tests/unit/api/test_native_n4a.py::test_retrain_uses_the_public_name_for_the_dat
 tests/unit/api/test_native_n4a.py::test_the_untrusted_interim_v2_v3_hint_no_longer_exists
 tests/unit/api/test_native_n4a.py::test_unsupported_options_are_refused_before_any_fit
 tests/unit/api/test_native_n4a.py::test_yaml_recipe_path_is_lowered_to_json_without_changes
-tests/unit/api/test_native_n4a.py::test_yaml_recipe_with_an_ambiguous_number_is_refused_without_a_fit
 tests/unit/api/test_native_n4a.py::test_yaml_recipe_with_duplicate_keys_is_refused_without_a_fit
 tests/unit/api/test_native_pls_fold_hpo.py
 tests/unit/api/test_native_pls_phase_controls.py

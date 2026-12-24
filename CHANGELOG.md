@@ -844,9 +844,6 @@ refused now get a message that says what to write instead.
 - `run` names an unknown step keyword and lists the known ones.
 - `run` and `config validate` warn when a member of `_mutex_`, `_requires_` or
   `_exclude_` matches no choice of its generator, and list the choices.
-- A YAML pipeline with an unquoted number such as `010`, `1_000` or `1:30` is
-  refused: Python read `010` as 8 and `1:30` as 90, and other languages read
-  another value. Write plain decimal digits, or quotes for a text.
 
 ### Calibration and prediction
 

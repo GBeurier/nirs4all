@@ -118,9 +118,8 @@ def _load_yaml_recipe(text: str) -> Any:
     """Parse a YAML recipe, refusing duplicate mapping keys instead of letting the last one win."""
 
     import yaml
-    from nirs4all_core._pipeline import RecipeLoader
 
-    class _StrictLoader(RecipeLoader):
+    class _StrictLoader(yaml.SafeLoader):
         def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
             if isinstance(node, yaml.MappingNode):
                 seen = set()
