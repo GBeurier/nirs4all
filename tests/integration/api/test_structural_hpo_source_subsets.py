@@ -510,7 +510,7 @@ def test_fresh_installed_source_chain_archive_replays_without_fit_or_hpo(monkeyp
         from sklearn.preprocessing import StandardScaler
         from n4m.model_selection.optimizer import Optimizer
         from nirs4all.data import SpectroDataset
-        from nirs4all.operators.transforms import SNV, SavitzkyGolay
+        from n4m.roles import SNV, SavitzkyGolay
         from nirs4all.pipeline.dagml.general_archive import load_general_archive
         from nirs4all.pipeline.dagml.host_search_checkpoint import HostSearchOptimizer
         expected = json.loads(pathlib.Path(sys.argv[3]).read_text())

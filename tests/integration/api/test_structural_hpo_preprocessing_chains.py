@@ -413,7 +413,7 @@ def test_fresh_installed_chain_winner_replays_without_fit_hpo_or_training_worksp
     shutil.rmtree(tmp_path / "study")
     np.save(tmp_path / "X.npy", X_new)
     source_names = ["pipeline/dagml_bridge.py", "pipeline/dagml/structural_tuning.py", "pipeline/dagml/node_runner.py",
-                    "pipeline/dagml/general_archive.py", "operators/transforms/scalers.py", "operators/transforms/nirs.py"]
+                    "pipeline/dagml/general_archive.py", "operators/transforms/nirs.py"]
     package = Path(nirs4all.__file__).resolve().parent
     extension = importlib.import_module("dag_ml._dag_ml")
     expected = {"prediction": expected_prediction.tolist(), "evidence": evidence, "graph": graph,
@@ -428,7 +428,7 @@ def test_fresh_installed_chain_winner_replays_without_fit_hpo_or_training_worksp
         from sklearn.linear_model import Ridge
         from sklearn.preprocessing import StandardScaler
         from n4m.model_selection.optimizer import Optimizer
-        from nirs4all.operators.transforms import SNV, SavitzkyGolay
+        from n4m.roles import SNV, SavitzkyGolay
         from nirs4all.pipeline.dagml.general_archive import load_general_archive
         from nirs4all.pipeline.dagml.host_search_checkpoint import HostSearchOptimizer
         expected = json.loads(pathlib.Path(sys.argv[3]).read_text())
