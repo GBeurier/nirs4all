@@ -804,6 +804,18 @@ def test_real_core_update_preserves_order_and_overwrites_in_place(real_core: Any
     assert after - before == {"model.n4a", "updated.n4a"} and before <= after, "only the two containers were added; no staging entry remains"
 
 
+def test_a_container_that_is_still_open_can_be_replaced(real_core: Any, tmp_path: Path) -> None:
+    path = _real_write(tmp_path, members=_members())
+    other = tmp_path / "other.n4a"
+    write_host_container(other, [HostMember("conformal/state.json", b"{}", "result", JSON_CONTENT_TYPE)], entrypoint=False)
+    before = _listing(tmp_path)
+    with open_n4a_source(path) as loaded, open_n4a_source(other) as source:
+        source.require_host().copy_to(path)
+        assert loaded.require_host().read("artifacts/sub10.joblib") == b"ten", "the loaded model keeps its own file"
+    assert path.read_bytes() == other.read_bytes()
+    assert _listing(tmp_path) == before
+
+
 def test_real_core_conformal_only_container_and_exact_copy(real_core: Any, tmp_path: Path) -> None:
     path = tmp_path / "conformal.n4a"
     write_host_container(path, [HostMember("conformal/state.json", b'{"q": 1}', "result", JSON_CONTENT_TYPE)], entrypoint=False)

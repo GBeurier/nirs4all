@@ -509,7 +509,7 @@ class PredictionResultsList(list[PredictionResult]):
                     writer.writerow(row)
 
         # Write to file
-        with open(filepath, 'w', newline='') as f:
+        with open(filepath, 'w', newline='', encoding='utf-8') as f:
             f.write(output.getvalue())
 
         output.close()

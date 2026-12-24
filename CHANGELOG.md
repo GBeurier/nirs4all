@@ -1220,6 +1220,12 @@ refused now get a message that says what to write instead.
   `output="output:source_0"` or the chain ID of one model to predict.
 - `plot_top_k` draws the models of the same name of each branch. The residual
   axis says predicted - true.
+- On Windows, `export` and `session.save` can replace an `.n4a` file that a loaded
+  session still reads. SDK 1.10.0 stopped with `PermissionError: [WinError 5]`.
+- On Windows, `predictions.top(...).save(...)` writes UTF-8 as on Linux. SDK 1.10.0
+  stopped on a name with a character outside the code page, such as a Greek letter.
+- The commands `nirs4all workspace` and `nirs4all artifacts` print their results. In
+  SDK 1.10.0, `list-runs`, `stats` and `query-best` printed nothing.
 
 ### Methods come from `n4m`
 

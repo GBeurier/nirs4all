@@ -29,6 +29,7 @@ import re
 import tempfile
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -90,6 +91,28 @@ def _core() -> Any:
     return core
 
 
+def replace_file(staged: Path, target: Path) -> None:
+    """``os.replace`` that also works on Windows while a loaded model reads ``target``.
+
+    Windows refuses to replace an open file but can move it away. The open handle then
+    keeps the previous model, as on POSIX.
+    """
+    try:
+        os.replace(staged, target)
+    except PermissionError:
+        if os.name != "nt" or not target.is_file():
+            raise
+        previous = staged.with_name(f"{staged.name}.previous")
+        os.rename(target, previous)
+        try:
+            os.replace(staged, target)
+        except OSError:
+            os.replace(previous, target)
+            raise
+        with suppress(OSError):
+            previous.unlink()
+
+
 def _publish(target: Path, fill: Callable[[Path], None]) -> None:
     """Fill a NEW staged path inside an SDK-owned scratch directory, then replace ``target``.
 
@@ -100,7 +123,7 @@ def _publish(target: Path, fill: Callable[[Path], None]) -> None:
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as scratch:
         staged = Path(scratch) / _STAGED_NAME
         fill(staged)
-        os.replace(staged, target)
+        replace_file(staged, target)
 
 
 @dataclass(frozen=True)

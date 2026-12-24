@@ -3,6 +3,7 @@ Main CLI entry point for nirs4all.
 """
 
 import argparse
+import logging
 import sys
 
 
@@ -27,6 +28,21 @@ def get_version():
                 return pkg_resources.get_distribution("nirs4all").version
             except Exception:
                 return "unknown"
+
+
+def _show_messages():
+    """Print the messages of the commands: information on stdout, warnings and errors on stderr."""
+    for stream in (sys.stdout, sys.stderr):
+        # The code page of Windows lacks many characters: print \u03b2, also valid in JSON, instead of failing.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    information, problems = logging.StreamHandler(sys.stdout), logging.StreamHandler(sys.stderr)
+    information.addFilter(lambda record: record.levelno < logging.WARNING)
+    problems.setLevel(logging.WARNING)
+    commands = logging.getLogger("nirs4all.cli")
+    commands.handlers[:] = [information, problems]
+    commands.setLevel(logging.INFO)
+    commands.propagate = False
 
 
 def main():
@@ -118,6 +134,7 @@ def main():
         sys.exit(0 if result else 1)
     # Handle subcommands
     elif hasattr(args, "func"):
+        _show_messages()
         try:
             args.func(args)
         except KeyboardInterrupt:

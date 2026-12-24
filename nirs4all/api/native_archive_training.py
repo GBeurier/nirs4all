@@ -14,7 +14,6 @@ from __future__ import annotations
 import copy
 import importlib
 import json
-import os
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -25,6 +24,7 @@ import numpy as np
 
 from nirs4all.pipeline.dagml.core_archive_replay import _resolve_methods_library_path
 from nirs4all.pipeline.dagml.fit_identity import normalize_fit_identity
+from nirs4all.pipeline.dagml.host_container import replace_file
 from nirs4all.pipeline.dagml.raw_training_lowerer import lower_raw_array_training_contracts
 from nirs4all.pipeline.dagml.result import _scores_to_run_result
 
@@ -295,7 +295,7 @@ class NativeMethodsArchiveRunResult(RunResult):
                 archive_id = reference["archive_id"]
                 archive_sha256 = reference["archive_sha256"]
                 validation = validate_core_methods_archive_v2(candidate, methods_library_path=self._methods_library_path)
-                os.replace(candidate, path)
+                replace_file(candidate, path)
         except Exception as error:
             raise NativeArchiveTrainingError("DAG-ML/Core refused native Package V2 publication") from error
         self._native_archive_reference = {

@@ -11,7 +11,7 @@ def _run(args: argparse.Namespace) -> None:
     from nirs4all.api.public_tuning import generate_variants, tune_native
     record = json.loads(Path(args.input).read_text(encoding="utf-8"))
     if args.tuning_command == "generate":
-        constraints = json.loads(Path(args.constraints).read_text()) if args.constraints else None
+        constraints = json.loads(Path(args.constraints).read_text(encoding="utf-8")) if args.constraints else None
         result: dict[str, Any] = {"schema": "nirs4all.generation.v1", "variants": generate_variants(
             record, strategy=args.strategy, constraints=constraints, seed=args.seed, count=args.count,
             max_variants=args.max_variants, cli=args.cli)}

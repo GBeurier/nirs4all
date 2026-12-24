@@ -414,10 +414,11 @@ class MethodsMultimodalRunResult(RunResult):
     def export(self, output_path: str | Path, format: str = "n4a", source: dict[str, Any] | None = None,
                chain_id: str | None = None, *, compatibility: str | None = None) -> Path:
         """Publish the captured encoder/Ridge state without training again."""
-        import os
         import tempfile
 
         from nirs4all.api.portable_archive import read_portable_predictor_archive_v2, write_portable_predictor_archive_v2
+
+        from .host_container import replace_file
 
         if format != "n4a" or source is not None or chain_id is not None or compatibility is not None:
             raise ValueError("Methods multimodal export supports the captured Core Archive V2 only")
@@ -430,7 +431,7 @@ class MethodsMultimodalRunResult(RunResult):
             write_portable_predictor_archive_v2(candidate, archive_id="archive:nirs4all.methods.multimodal",
                                                 outcome=self._methods_multimodal_outcome, package=self._methods_multimodal_package)
             read_portable_predictor_archive_v2(candidate)
-            os.replace(candidate, path)
+            replace_file(candidate, path)
         return path
 
     def close(self) -> None:

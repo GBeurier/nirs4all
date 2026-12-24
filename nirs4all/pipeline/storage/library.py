@@ -270,7 +270,7 @@ class PipelineLibrary:
             manifest_file = pipeline_dir / "manifest.yaml"
             if manifest_file.exists():
                 import yaml
-                with open(manifest_file) as f:
+                with open(manifest_file, encoding='utf-8') as f:
                     manifest = yaml.safe_load(f)
                     # Extract any metrics stored in manifest
                     metrics = manifest.get('metrics', {})

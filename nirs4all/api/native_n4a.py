@@ -33,7 +33,7 @@ from typing import Any, cast
 import numpy as np
 
 from nirs4all.pipeline.dagml.core_archive_replay import CANONICAL_N4A_V1, _resolve_methods_library_identity
-from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
+from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source, replace_file
 from nirs4all.pipeline.dagml.result import _scores_to_run_result
 
 from .result import PredictResult, RunResult
@@ -318,7 +318,7 @@ class CanonicalN4aRunResult(RunResult):
                 stream.write(self._archive_bytes)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(staged, path)
+            replace_file(Path(staged), path)
         except BaseException:
             Path(staged).unlink(missing_ok=True)
             raise

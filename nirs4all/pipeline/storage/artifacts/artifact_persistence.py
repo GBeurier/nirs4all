@@ -241,12 +241,12 @@ def to_bytes(obj: Any, format_hint: str | None = None) -> tuple[bytes, str]:
             import json
             import tempfile
 
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.json', delete=False) as tmp:
                 tmp_path = tmp.name
 
             try:
                 obj.save_model(tmp_path)
-                with open(tmp_path) as f:
+                with open(tmp_path, encoding='utf-8') as f:
                     json_str = f.read()
                 return json_str.encode('utf-8'), 'xgboost_json'
             finally:
@@ -271,12 +271,12 @@ def to_bytes(obj: Any, format_hint: str | None = None) -> tuple[bytes, str]:
         elif format == 'lightgbm_txt':
             import tempfile
 
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.txt', delete=False) as tmp:
                 tmp_path = tmp.name
 
             try:
                 obj.save_model(tmp_path)
-                with open(tmp_path) as f:
+                with open(tmp_path, encoding='utf-8') as f:
                     text = f.read()
                 return text.encode('utf-8'), 'lightgbm_txt'
             finally:
@@ -363,7 +363,7 @@ def from_bytes(data: bytes, format: str) -> Any:
 
             import xgboost as xgb
 
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.json', delete=False) as tmp:
                 tmp.write(data.decode('utf-8'))
                 tmp_path = tmp.name
 
@@ -397,7 +397,7 @@ def from_bytes(data: bytes, format: str) -> Any:
 
             import lightgbm as lgb
 
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.txt', delete=False) as tmp:
                 tmp.write(data.decode('utf-8'))
                 tmp_path = tmp.name
 

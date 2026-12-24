@@ -406,7 +406,7 @@ def _load_csv_dataset(
     import csv
 
     data = []
-    with open(filepath) as f:
+    with open(filepath, encoding="utf-8") as f:
         reader = csv.reader(f)
         header = next(reader)
         for row in reader:
