@@ -719,9 +719,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `finetune_params` runs with folds that you declare (`PredefinedSplit`, a fold
   file or `set_folds`): each search validates on the other declared folds. With
   two declared folds it holds out 20 % of the training rows once.
-- `PredefinedSplit` runs on data with repetitions or `group_by`. When declared
-  folds separate the rows of one sample or group, a warning gives the number of
-  samples. The folds are used as they are.
+- `PredefinedSplit` runs on data with repetitions or `group_by`.
+- **Breaking:** folds that you declare (`PredefinedSplit`, `set_folds` or a fold
+  file) are refused when they put rows of one sample or group in both parts of
+  a fold. The validation score was too good. The message names up to five
+  samples. Put all rows of one sample in the same part of each fold, or use a
+  splitter such as `KFold`, which keeps them together. R, Octave, JavaScript
+  and Rust refuse such folds too. This concerns datasets with a `repetition`
+  column and splitters with `group_by`.
 - `finetune_params` with `storage`: `resume` runs the interrupted trial again,
   and a larger `n_trials` tries new values, the same as one longer search.
 - **Breaking:** each phase of `phases` has its own seed. Before, a random phase

@@ -115,7 +115,7 @@ def test_rows_in_no_declared_fold_stay_out_of_the_search(tmp_path):
 
 @pytest.mark.parametrize("group_by", [False, True], ids=["repetition", "group_by"])
 def test_declared_folds_with_repeated_samples(tmp_path, group_by):
-    """The folds name rows. They are used as they are, for the outer folds and for the search."""
+    """Folds that keep the rows of each sample together are used as they are, for the outer folds and for the search."""
     order = np.argsort(PLANT, kind="stable")
     specimen = np.empty(len(PLANT), dtype=int)
     specimen[order] = np.arange(len(PLANT)) // 3
@@ -126,21 +126,31 @@ def test_declared_folds_with_repeated_samples(tmp_path, group_by):
     _assert_nested(PLANT, _run([split, StandardScaler(), {"model": Ridge(), "finetune_params": SEARCH}], dataset, tmp_path))
 
 
-@pytest.mark.parametrize("form", ["predefined", "file"])
-def test_declared_folds_that_separate_repeated_samples_give_a_warning(tmp_path, form):
-    """The user names the folds: they are used, and the warning counts the samples on both sides."""
-    dataset = _dataset(np.arange(len(PLANT)) // 3)
-    dataset.set_repetition("specimen")
-    split = PredefinedSplit(PLANT)
+@pytest.mark.parametrize("form", ["predefined", "group_by", "file", "set_folds"])
+def test_declared_folds_that_separate_repeated_samples_are_refused(tmp_path, form):
+    """The message names up to five samples that are on both sides, and what to do."""
+    specimen = np.arange(len(PLANT)) // 3
+    dataset = _dataset(specimen)
+    if form != "group_by":
+        dataset.set_repetition("specimen")
+    steps = [Ridge()]
     if form == "file":
-        split = tmp_path / "folds.json"
-        split.write_text(json.dumps(_rows(PLANT, np.ones(len(PLANT), dtype=bool))))
-        split = {"split": str(split)}
-    with pytest.warns(UserWarning, match="of 22 are in both the training and the validation part of a fold"):
-        result = nirs4all.run([split, Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
-    with result:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
-        held_out = {int(row["fold_id"]): np.ravel(row["y_pred"]) for row in rows if str(row["fold_id"]).isdigit()}
-    assert sorted(held_out) == [0, 1, 2, 3]
-    for k, predicted in held_out.items():
-        np.testing.assert_allclose(predicted, Ridge().fit(X[PLANT != k], Y[PLANT != k]).predict(X[PLANT == k]), rtol=0, atol=1e-9)
+        path = tmp_path / "folds.json"
+        path.write_text(json.dumps(_rows(PLANT)))
+        steps.insert(0, {"split": str(path)})
+    elif form == "set_folds":
+        dataset.set_folds([(item["train"], item["val"]) for item in _rows(PLANT)])
+    else:
+        steps.insert(0, {"split": PredefinedSplit(PLANT), "group_by": "specimen"} if form == "group_by" else PredefinedSplit(PLANT))
+    leaked = [name for name in range(22) if len(set(PLANT[specimen == name])) > 1]
+    names = ", ".join(f"`{name}`" for name in leaked[:5])
+    expected = f"leak {len(leaked)} of 22 samples or groups across train/validation: {names} and {len(leaked) - 5} more. .* or use a splitter such as KFold"
+    with pytest.raises(ValueError, match=expected):
+        nirs4all.run(steps, dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
+
+
+def test_declared_folds_on_independent_rows_are_not_checked(tmp_path):
+    """Without a repetition or a group, a column that repeats a value does not refuse the folds."""
+    dataset = _dataset(np.arange(len(PLANT)) // 3)
+    with nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace") as result:
+        assert np.isfinite(result.cv_best_score)

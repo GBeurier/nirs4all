@@ -220,7 +220,7 @@ A file with one fold and a recipe without choices give a holdout: the model lear
 
 `finetune_params` uses declared folds inside each training part too: a fold file, `set_folds` or scikit-learn's `PredefinedSplit`. The search of one outer fold validates on the other declared folds, without the rows of the outer validation part. A separation that you declared, for example by plant or by instrument, thus also holds for the choice of the parameters. The search for the final model uses all declared folds. With two declared folds, one inner fold is left: the search then holds out 20 % of the training rows once, as in a recipe without a splitter, and keeps repetitions and declared groups together.
 
-`PredefinedSplit` takes one entry for each training row, also when a sample has several rows. When folds that you declare, in any of these forms, put rows of one sample or group in both parts of a fold, they are used as they are and a warning gives the number of samples: the scores can be too good.
+`PredefinedSplit` takes one entry for each training row, also when a sample has several rows. When the dataset has a `repetition` column, or a `PredefinedSplit` has `group_by`, folds that you declare must keep all rows of one sample or group in the same part of each fold. Other folds are refused, because the validation score would be too good, and the message names up to five samples. Correct the folds, or use a splitter such as `KFold`, which keeps these rows together.
 
 **Worked source:** [sample filtering and CV](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py). See {doc}`/guide/evaluation` for metric interpretation.
 

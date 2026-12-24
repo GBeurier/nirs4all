@@ -318,8 +318,8 @@ def _fold_file_folds(splitter: FoldFileDagMlSplitStep, spectro: Any, pool: list[
     return [([int(sample) for sample in train if sample not in excluded], [int(sample) for sample in val]) for train, val in folds]
 
 
-def _warn_about_separated_samples(splitter: Any, spectro: Any, pool: list[int], folds: list[tuple[list[int], list[int]]]) -> None:
-    """Declared folds are used as they are, also when they separate rows of one sample or group."""
+def _refuse_separated_samples(splitter: Any, spectro: Any, pool: list[int], folds: list[tuple[list[int], list[int]]]) -> None:
+    """Refuse declared folds that put rows of one sample or group in both parts of a fold, with the words of DAG-ML."""
     from nirs4all.controllers.splitters.split import _freeze_group_value
 
     groups = _blocks_for_pool(splitter, spectro, pool)
@@ -328,11 +328,12 @@ def _warn_about_separated_samples(splitter: Any, spectro: Any, pool: list[int], 
     label = dict(zip(pool, map(_freeze_group_value, groups), strict=True))
     separated = {group for train, val in folds for group in {label[row] for row in train} & {label[row] for row in val}}
     if separated:
-        warnings.warn(
-            f"The declared folds separate rows of the same sample or group: {len(separated)} of {len(set(label.values()))} are in both the training and "
-            "the validation part of a fold. The folds are used as they are, and the scores can be too good. To avoid it, put all rows of one sample "
-            "in the same fold.",
-            UserWarning, stacklevel=2,
+        names = [f"`{group}`" for group in dict.fromkeys(map(_freeze_group_value, groups)) if group in separated]
+        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+        raise ValueError(
+            f"The declared folds leak {len(names)} of {len(set(label.values()))} samples or groups across train/validation: {', '.join(names[:5])}{more}. "
+            "The validation score would be too good. Put all rows of one sample or group in the same part of each fold, or use a splitter such as KFold, "
+            "which keeps them together."
         )
 
 
@@ -724,7 +725,7 @@ def _build_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int
             for train_idx, val_idx in _split_pool(splitter, spectro, pool)
         ]
     if names_its_rows(splitter):
-        _warn_about_separated_samples(splitter, spectro, pool, folds)
+        _refuse_separated_samples(splitter, spectro, pool, folds)
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     if isinstance(spectro, MultimodalSpectroDataset) and spectro.is_classification:
