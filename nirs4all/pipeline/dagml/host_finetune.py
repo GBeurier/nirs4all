@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from hashlib import sha256
+from itertools import accumulate
 from math import prod
 from typing import Any, cast
 
@@ -31,8 +32,8 @@ def _content_fingerprint(values: np.ndarray) -> str:
     return digest.hexdigest()
 
 
-def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any]) -> dict[str, Any]:
-    """Pair a prepared native terminal and fail unfinished concurrent work."""
+def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any], *, rerun: bool) -> dict[str, Any]:
+    """Pair a prepared native terminal and fail unfinished work, or leave it to a sequential search to ``rerun``."""
     import dag_ml
     from optuna.trial import TrialState
 
@@ -46,6 +47,8 @@ def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any]) -> dict
             raise RuntimeError("Optuna native prepared terminal has a non-contiguous trial index")
     elif prepared is not None:
         raise RuntimeError("Optuna native prepared terminal is malformed")
+    if rerun and prepared is not None and prepared["trials"][-1]["state"] == "failed" and study.trials[-1].state == TrialState.RUNNING:
+        prepared = None  # Ctrl-C stopped this trial: a model that fails also fails the Optuna trial.
     first_orphan = len(terminal) + int(prepared is not None)
     observed = study.trials
     if len(observed) < first_orphan:
@@ -58,6 +61,8 @@ def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any]) -> dict
         trial = observed[index]
         if trial.number != index or trial.state not in (TrialState.RUNNING, TrialState.FAIL):
             raise RuntimeError("Optuna has an unpaired completed trial without native score evidence")
+        if rerun and trial.state == TrialState.RUNNING:
+            continue
         values = pending.get(str(index), trial.params)
         if not isinstance(values, dict):
             raise RuntimeError("Optuna native pending proposal is malformed")
@@ -86,6 +91,31 @@ def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any]) -> dict
     study.set_user_attr(_NATIVE_PREPARED_ATTR, None)
     study.set_user_attr(_NATIVE_PENDING_ATTR, {})
     return recovered
+
+
+def _replay_optuna_sampler(study: Any, sampler_at: Callable[[int], Any], sample: Callable[[Any], Any]) -> None:
+    """Bring the new sampler of a resumed study to its state after the stored trials.
+
+    Optuna stores the trials but not the random stream of the sampler, which would
+    propose its first values a second time. The trials are asked and told again on
+    a copy in memory, without any fit.
+    """
+    import optuna
+
+    copy = optuna.create_study(study_name=study.study_name, direction=study.direction, pruner=study.pruner)
+    copy.stop = lambda: None  # type: ignore[method-assign]  # a full grid asks to stop the search
+    for past in study.trials:
+        copy.sampler = sampler_at(past.number)
+        if "fixed_params" in past.system_attrs:
+            copy.enqueue_trial(past.system_attrs["fixed_params"])
+        trial = copy.ask()
+        sample(trial)
+        if past.state.is_finished():
+            for step, value in past.intermediate_values.items():
+                trial.report(value, step)
+            copy.tell(trial, past.value if past.state == optuna.trial.TrialState.COMPLETE else None, state=past.state)
+    if hasattr(getattr(study.sampler, "_search_space", None), "_study_id"):
+        study.sampler._search_space._study_id = None  # The sampler accepts one study only: release it from the copy.
 
 
 def split_trial_fit_overrides(params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -446,6 +476,7 @@ def run_scoped_finetune(
     manager: Any
     study: Any = None
     optimizer = None
+    interrupted: dict[int, Any] = {}
     if engine == "n4m":
         from nirs4all.optimization import n4m_engine
 
@@ -494,12 +525,12 @@ def run_scoped_finetune(
                     "DAG host Optuna resume requires a paired native DAG trial checkpoint; "
                     "an existing optimizer study cannot be replayed as new candidate evidence"
                 )
-            if params.get("n_jobs", 1) != 1:
-                saved_checkpoint = _recover_interrupted_optuna_study(study, saved_checkpoint)
+            saved_checkpoint = _recover_interrupted_optuna_study(study, saved_checkpoint, rerun=params.get("n_jobs", 1) == 1)
+            interrupted = {trial.number: trial for trial in study.trials if trial.state.name == "RUNNING"}
             terminal = saved_checkpoint.get("trials", [])
-            if len(terminal) != len(study.trials) or any(
+            if len(terminal) + len(interrupted) != len(study.trials) or any(
                 observed.number != index or observed.state.name.lower() != {"failed": "fail"}.get(native.get("state"), native.get("state"))
-                for index, (observed, native) in enumerate(zip(study.trials, terminal, strict=True))
+                for index, (observed, native) in enumerate(zip(study.trials, terminal, strict=False))
             ):
                 raise RuntimeError("Optuna study and native DAG trial checkpoint terminal states disagree")
         elif forced:
@@ -520,14 +551,25 @@ def run_scoped_finetune(
     phases = params.get("phases", [])
     active_phase: int | None = None
 
-    def optimizer_callback(request: dict[str, Any]) -> Any:
+    def sampler_at(index: int) -> Any:
         nonlocal active_phase
+        phase = next((phase for phase, end in enumerate(accumulate(item["n_trials"] for item in phases)) if index < end), None)
+        if phase not in (None, active_phase):
+            study.sampler = manager._create_sampler(phases[phase].get("sampler", "tpe"), params, seed)  # noqa: SLF001
+            active_phase = phase
+        return study.sampler
+
+    if study is not None and params.get("resume"):
+        _replay_optuna_sampler(study, sampler_at, lambda trial: manager.sample_hyperparameters(trial, params))
+
+    def optimizer_callback(request: dict[str, Any]) -> Any:
         index = request["trial_index"]
         if request["operation"] == "report_intermediate":
             trial = pending[index]
             if optimizer is not None:
                 return bool(optimizer.tell_intermediate(trial.id, request["step"], request["score"]))
-            trial.report(request["score"], request["step"])
+            if index not in interrupted or request["step"] not in interrupted[index].intermediate_values:
+                trial.report(request["score"], request["step"])
             return bool(trial.should_prune())
         if request["operation"] == "pruned":
             trial = pending.pop(index)
@@ -548,17 +590,17 @@ def run_scoped_finetune(
             return None
         if request["operation"] == "ask":
             if optimizer is None:
-                phase_index = request.get("phase_index")
-                if phases:
-                    if type(phase_index) is not int or not 0 <= phase_index < len(phases):
-                        raise ValueError("Native DAG optimizer phase index is missing or invalid")
-                    if phase_index != active_phase:
-                        phase_sampler = phases[phase_index].get("sampler", "tpe")
-                        study.sampler = manager._create_sampler(phase_sampler, params, seed)  # noqa: SLF001
-                        active_phase = phase_index
-                if stopped or (hasattr(study.sampler, "is_exhausted") and study.sampler.is_exhausted(study)):
+                sampler_at(index)
+                if phases and request.get("phase_index") != active_phase:
+                    raise ValueError("Native DAG optimizer phase index is missing or invalid")
+                if index in interrupted:
+                    from optuna.trial import Trial
+
+                    trial = Trial(study, interrupted[index]._trial_id)  # noqa: SLF001 -- same trial, with its stored parameters
+                elif stopped or (hasattr(study.sampler, "is_exhausted") and study.sampler.is_exhausted(study)):
                     return None
-                trial = study.ask()
+                else:
+                    trial = study.ask()
                 values, train_params = manager.sample_hyperparameters(trial, params)
             else:
                 trial = optimizer.ask()

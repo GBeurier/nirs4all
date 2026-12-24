@@ -945,10 +945,14 @@ def _run_single_estimator_tuning_subset(
             raise ValueError("run(tuning.resume=True) requires workspace_path and tuning.workspace_tuning_id")
         from nirs4all.api.tuning import load_workspace_tuning_result
 
-        resume_tuning_result = load_workspace_tuning_result(workspace_path, workspace_tuning_id)
+        try:
+            resume_tuning_result = load_workspace_tuning_result(workspace_path, workspace_tuning_id)
+        except KeyError as exc:
+            raise ValueError(f"run(tuning.resume=True) found no finished search {workspace_tuning_id!r} in {str(workspace_path)!r}. It reuses a finished search and cannot continue "
+                             "an interrupted one: run it again without resume and with a new tuning.study_name. finetune_params with storage can continue an interrupted search.") from exc
         execution_tuning_spec = parse_tuning_spec({**tuning_spec_payload, "resume": False})
         if resume_tuning_result.tuning.fingerprint != execution_tuning_spec.fingerprint:
-            raise ValueError("workspace tuning result does not match the requested run(tuning=...) contract")
+            raise ValueError("workspace tuning result does not match the requested run(tuning=...) contract: resume needs the same settings, n_trials included")
     try:
         result = tune_single_estimator(
             pipeline,

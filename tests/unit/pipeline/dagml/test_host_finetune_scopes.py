@@ -133,3 +133,32 @@ def test_local_user_study_rejects_changed_science_without_new_study_or_fit(
     saved = optuna.load_study(study_name=name, storage=config["storage"])
     assert len(saved.trials) == 1
     assert saved.user_attrs["nirs4all_dagml_host_hpo_checkpoint_v1"] == checkpoint
+
+
+@pytest.mark.parametrize("sampler", ["random", "tpe", "binary", "grid"])
+@pytest.mark.parametrize("stop", ["interruption", "budget"])
+def test_a_resumed_search_tries_the_values_of_a_search_without_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sampler: str, stop: str,
+) -> None:
+    x, y, config, scope = _local_inputs(tmp_path)
+    space = {"binary": {"max_iter": ["int", 1, 60]}, "grid": {"alpha": [2.0**power for power in range(12)]}}
+    config |= {"sampler": sampler, "n_trials": 12, "model_params": space.get(sampler, {"alpha": ("float_log", 1e-2, 1e3)})}
+    winner, whole = _local_search(x, y, {key: value for key, value in config.items() if key not in ("storage", "study_name")}, scope)
+    if stop == "budget":
+        _local_search(x, y, {**config, "n_trials": 5}, scope)
+    else:
+        fit, calls = Ridge.fit, []
+
+        def interrupted_fit(self: Ridge, *args: Any, **kwargs: Any) -> Ridge:
+            calls.append(self)
+            if len(calls) == 12:  # Second fold of the sixth trial.
+                raise KeyboardInterrupt
+            return fit(self, *args, **kwargs)
+
+        with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+            patch.setattr(Ridge, "fit", interrupted_fit)
+            _local_search(x, y, config, scope)
+    selected, resumed = _local_search(x, y, {**config, "resume": True}, scope)
+    assert [(trial["params"], trial["score"]) for trial in resumed["trials"]] == [(trial["params"], trial["score"]) for trial in whole["trials"]]
+    assert len(resumed["trials"]) == 12
+    assert selected == winner

@@ -2457,6 +2457,28 @@ def test_run_tuning_single_estimator_resume_reuses_workspace_result(tmp_path, mo
     assert resumed.tuning_result.to_dict() == first.tuning_result.to_dict()
 
 
+def test_run_tuning_resume_without_a_finished_search_says_what_to_do(tmp_path) -> None:
+    run_module = importlib.import_module("nirs4all.api.run")
+
+    with pytest.raises(ValueError, match="no finished search 'stopped'.*without resume and with a new tuning.study_name"):
+        run_module.run(
+            pipeline=[{"model": _RunTuningEstimator()}],
+            dataset=(np.asarray([[1.0], [2.0]]), np.asarray([1.0, 2.0])),
+            engine="dag-ml",
+            workspace_path=tmp_path / "workspace",
+            tuning={
+                "engine": "optuna",
+                "space": {"alpha": [0.2]},
+                "sampler": "grid",
+                "n_trials": 1,
+                "resume": True,
+                "workspace_tuning_id": "stopped",
+                "score_data": {"X": [[10.0]], "y": [0.0]},
+            },
+            verbose=0,
+        )
+
+
 def test_run_tuning_resume_requires_workspace_identifier() -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 

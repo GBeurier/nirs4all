@@ -285,6 +285,36 @@ Use `seed` for deterministic optimization results:
 }
 ```
 
+### Stop and Resume
+
+With the Optuna engine, `storage` and `study_name` keep the search on disk. After an
+interruption (Ctrl-C or a killed process), run the same pipeline again with
+`resume: True`:
+
+```python
+finetune_params={
+    "n_trials": 50,
+    "seed": 42,
+    "storage": "sqlite:///study.db",
+    "study_name": "ridge",
+    "resume": True,
+    "model_params": {"alpha": ("float_log", 1e-3, 1e3)},
+}
+```
+
+- The finished trials are kept. The interrupted trial runs again with the same values.
+- `n_trials` is the total. A larger value continues the search: 4 trials and then
+  `n_trials=8` try the same values as one search of 8 trials.
+- The data, the pipeline, the seed and the search space must stay the same. Any other
+  change is refused.
+- With `n_jobs` other than 1, the trials that were running count as failed and are not
+  run again. The next values are new, but they can differ from those of a search
+  without a stop.
+- `engine="n4m"` has no `storage`: such a search starts again from its first trial.
+
+`run(tuning=...)` differs: its `resume=True` only reuses a finished search with the same
+settings, `n_trials` included.
+
 ### Stack Helper (Stacking Model Optimization)
 
 For sklearn `StackingRegressor` and `StackingClassifier`, use the `stack_params()` helper to easily finetune the final estimator (metamodel):
