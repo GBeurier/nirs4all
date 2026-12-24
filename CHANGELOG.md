@@ -20,7 +20,10 @@
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
 - `N4mRolePipeline.recipe` (Python) of an envelope saved up to release 1.10 names the
-  former defaults that its states hold, when the envelope did not write them.
+  former defaults that its states hold, when the envelope did not write them. In R,
+  JavaScript, Octave and Rust the recipe keeps its text: predictions are those of 1.10,
+  and a retrain uses the defaults of Methods 1.11. Write the former values in the recipe
+  to keep them; the changelog of Methods 1.11 names them.
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
