@@ -63,7 +63,7 @@ jobs:
           [[ $R_VERSION =~ ^0\.12\.(0|[1-9][0-9]*)$ ]]
           [[ $DAG_VERSION =~ ^0\.13\.(0|[1-9][0-9]*)$ ]]
           [[ $IO_VERSION =~ ^0\.8\.(0|[1-9][0-9]*)$ ]]
-          [[ $METHODS_VERSION =~ ^1\.10\.[1-9][0-9]*$ ]]
+          [[ $METHODS_VERSION =~ ^1\.11\.(0|[1-9][0-9]*)$ ]]
           [[ $METHODS_R_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
           [[ $METHODS_MATLAB_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
       - uses: actions/checkout@v7.0.0
@@ -152,11 +152,11 @@ jobs:
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
           N4M_R_LINK_PREBUILT=1 R CMD INSTALL -l "$R_LIBS_USER" n4m
           for archive in "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz" \
-                         dagmldata_0.3.2.tar.gz nirs4allformats_0.5.0.tar.gz; do
+                         dagmldata_0.3.3.tar.gz nirs4allformats_0.5.1.tar.gz; do
             curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
             sha256sum "$archive" >> "$GITHUB_WORKSPACE/evidence/sources.txt"
           done
-          R CMD INSTALL -l "$R_LIBS_USER" dagmldata_0.3.2.tar.gz nirs4allformats_0.5.0.tar.gz \
+          R CMD INSTALL -l "$R_LIBS_USER" dagmldata_0.3.3.tar.gz nirs4allformats_0.5.1.tar.gz \
             "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"
           R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
           echo "NIRS4ALL_MATLAB=$PWD/nirs4all" >> "$GITHUB_ENV"
