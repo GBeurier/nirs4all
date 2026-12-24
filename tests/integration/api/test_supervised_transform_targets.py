@@ -11,7 +11,7 @@ from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline, make_pipeline, make_union
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -109,13 +109,51 @@ class _Correlated(_OptionalTarget):
         return self
 
 
-@pytest.mark.parametrize("transform", [_Centre(), _OptionalTarget(), _Correlated()], ids=["ignores-y", "reads-y", "reads-y-in-a-comprehension"])
+def _undocumented(function: Any) -> Any:
+    """A decorator without ``functools.wraps`` hides the arguments of ``fit``."""
+    def call(*args: Any, **options: Any) -> Any:
+        return function(*args, **options)
+    return call
+
+
+class _Decorated(_OptionalTarget):
+    fit = _undocumented(_OptionalTarget.fit)
+
+
+class _OtherName(_OptionalTarget):
+    def fit(self, X: np.ndarray, target: np.ndarray | None = None) -> Any:
+        return super().fit(X, target)
+
+
+class _Arguments(_OptionalTarget):
+    def fit(self, X: np.ndarray, *args: Any) -> Any:
+        return super().fit(X, args[0])
+
+
+class _Weights(_OptionalTarget):
+    """The Pipeline of scikit-learn gives ``y`` here too: it is the second argument."""
+
+    def fit(self, X: np.ndarray, sample_weight: np.ndarray | None = None) -> Any:
+        self.shift_ = np.average(X, axis=0, weights=None if sample_weight is None else np.square(np.ravel(sample_weight)))
+        return self
+
+
+class _UnusedArguments(_Centre):
+    def fit(self, X: np.ndarray, *args: Any) -> Any:
+        return super().fit(X)
+
+
+@pytest.mark.parametrize("transform", [
+    _Centre(), _UnusedArguments(), make_pipeline(_Centre()), _OptionalTarget(), _Correlated(),
+    _OtherName(), _Decorated(), _Arguments(), _Weights(), make_pipeline(_OptionalTarget()), make_union(_Centre(), _OtherName()),
+], ids=["ignores-y", "ignores-args", "pipeline-ignores-y", "reads-y", "reads-y-in-a-comprehension",
+        "other-name", "decorated", "args", "sample-weight", "pipeline", "union"])
 def test_fit_on_all_uses_all_spectra_unless_the_transform_reads_the_targets(transform: Any) -> None:
     X, y = _data(1)
     X[60:] += 5.0
     y[60:] = 1000.0
-    reads_y = not isinstance(transform, _Centre)
-    fitted = clone(transform).fit(X[:60], y[:60]) if reads_y else clone(transform).fit(X)
+    reads_y = not isinstance(transform[-1] if isinstance(transform, Pipeline) else transform, _Centre)
+    fitted = clone(transform).fit(X[:60], y[:60, 0]) if reads_y else clone(transform).fit(X)
     expected = LinearRegression().fit(fitted.transform(X[:60]), y[:60]).predict(fitted.transform(X[60:]))
     with warnings.catch_warnings(record=True) as given:
         warnings.simplefilter("always")

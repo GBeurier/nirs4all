@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 from n4m import roles
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Ridge
 
 import nirs4all
@@ -25,6 +26,27 @@ def _generated(tmp_path, monkeypatch, **step) -> tuple[np.ndarray, np.ndarray]:
     monkeypatch.undo()
     rows, targets = max(fits, key=lambda item: len(item[0]))
     return rows[24:], np.round(targets[24:] - 0.25).astype(int)
+
+
+class _GainInPlace(TransformerMixin, BaseEstimator):
+    """Writes its result into the array that it receives."""
+
+    def __init__(self, gain: float = 1.5) -> None:
+        self.gain = gain
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        X *= self.gain
+        return X
+
+
+def test_an_augmenter_that_changes_its_input_leaves_the_others_alone(tmp_path, monkeypatch) -> None:
+    gains = [1.5, 0.5, 2.0]
+    rows, origins = _generated(tmp_path, monkeypatch, transformers=[_GainInPlace(gain) for gain in gains], selection="all", count=3)
+    np.testing.assert_array_equal(origins, np.tile(np.arange(24), 3))
+    np.testing.assert_allclose(rows, np.vstack([gain * SPECTRA for gain in gains]), rtol=1e-5)
 
 
 @pytest.mark.parametrize("noise_first", [True, False])

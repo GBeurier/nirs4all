@@ -2,8 +2,9 @@
 
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import VotingClassifier
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier
@@ -60,6 +61,26 @@ def test_a_saved_mean_of_classifiers_no_longer_predicts():
     saved.__setstate__({"members": members})
     with pytest.raises(ValueError, match="average.* class numbers"):
         saved.predict(X[TRAIN:])
+
+
+class _RegressorWithClasses(BaseEstimator, RegressorMixin):
+    def fit(self, X, y):
+        self.fitted_ = Ridge().fit(X, y)
+        self.classes_ = np.array([0, 1])
+        return self
+
+    def predict(self, X):
+        return self.fitted_.predict(X)
+
+
+def test_a_mean_of_regressors_with_an_attribute_classes_predicts(tmp_path):
+    rng = np.random.default_rng(4)
+    X = rng.normal(size=(60, 5))
+    y = X @ np.arange(5) + rng.normal(size=60)
+    with _run([KFold(3), {"branch": [[_RegressorWithClasses()], [Ridge(50.0)]]}, {"merge": "mean"}], (X[:45], y[:45]), tmp_path) as result:
+        predicted = nirs4all.predict(model=result.export(tmp_path / "model.n4a"), data=X[45:]).y_pred
+    expected = np.mean([Ridge(alpha).fit(X[:45], y[:45]).predict(X[45:]) for alpha in (1.0, 50.0)], axis=0)
+    np.testing.assert_allclose(np.ravel(predicted), expected, rtol=1e-4)
 
 
 @pytest.mark.parametrize("voting", ["hard", "soft"])

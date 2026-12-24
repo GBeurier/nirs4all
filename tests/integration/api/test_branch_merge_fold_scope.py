@@ -6,10 +6,10 @@ from typing import Any
 
 import numpy as np
 import pytest
-from sklearn.base import clone
+from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
@@ -261,6 +261,29 @@ def test_prediction_feature_cv_only_does_not_fit_full_training_pool(spectra, tmp
         assert not result.cv_best["branch_name"]
     finally:
         result.close()
+
+
+class _SquareInPlace(TransformerMixin, BaseEstimator):
+    """Writes its result into the array that it receives."""
+
+    def fit(self, X: np.ndarray, y: Any = None) -> "_SquareInPlace":
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        X **= 2
+        return X
+
+
+@pytest.mark.parametrize("in_place_first", [True, False])
+def test_a_step_that_changes_its_input_leaves_the_other_branches_alone(spectra, tmp_path, in_place_first):
+    X, y = spectra
+    steps = [_SquareInPlace(), StandardScaler()] if in_place_first else [StandardScaler(), _SquareInPlace()]
+    with nirs4all.run([KFold(3), {"branch": [[step] for step in steps]}, {"merge": "features"}, Ridge()], (X, y, {"train": _TRAIN_ROWS}),
+                      save_charts=False, verbose=0, workspace_path=tmp_path) as result:
+        (row,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    columns = np.hstack([X ** 2, StandardScaler().fit(X[:_TRAIN_ROWS]).transform(X)][::1 if in_place_first else -1])
+    expected = Ridge().fit(columns[:_TRAIN_ROWS], y[:_TRAIN_ROWS]).predict(columns[_TRAIN_ROWS:])
+    np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=1e-4)
 
 
 def test_merge_of_predictions_needs_a_splitter(spectra, tmp_path):

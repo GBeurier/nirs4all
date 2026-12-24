@@ -1,13 +1,16 @@
 """Class probabilities of an exported classifier on new rows, against direct fits."""
 
+import warnings
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from n4m import roles
+from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
@@ -109,6 +112,47 @@ def test_classifier_on_joined_sources(spectra: Any, tmp_path: Path) -> None:
         ColumnTransformer([("first", StandardScaler(), slice(0, 3)), ("second", MinMaxScaler(), slice(3, None))]), LogisticRegression(),
     ).fit(x, y)
     check(path, new, direct.predict_proba(new), direct.classes_, 1e-5)
+
+
+class _Scores(ClassifierMixin, BaseEstimator):
+    """A logistic regression with a ``predict_proba`` that is not a distribution over ``classes_``."""
+
+    def __init__(self, kind: str = "sum") -> None:
+        self.kind = kind
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "_Scores":
+        self.fitted_ = LogisticRegression().fit(X, y)
+        if self.kind != "no classes_":
+            self.classes_ = self.fitted_.classes_
+        return self
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return self.fitted_.predict(X)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        values = self.fitted_.predict_proba(X)
+        return values[:, -1] if self.kind == "one column" else 3 * values
+
+
+@pytest.mark.parametrize("last", [False, True], ids=["model", "last model of a stack"])
+@pytest.mark.parametrize("kind", ["no classes_", "one column", "sum"])
+def test_an_unusual_predict_proba_is_left_out(spectra: Any, tmp_path: Path, kind: str, last: bool) -> None:
+    x, y, new = spectra
+    folds = StratifiedKFold(3)
+    steps: list[Any] = [folds, _Scores(kind)]
+    if last:
+        steps = [folds, {"branch": [[LogisticRegression()], [LogisticRegression(C=0.1)]]}, {"merge": "predictions"}, _Scores(kind)]
+    with warnings.catch_warnings(record=True) as given:
+        warnings.simplefilter("always")
+        with nirs4all.run(steps, (x, y), verbose=0, save_charts=False, workspace_path=tmp_path / "run") as result:
+            assert sum("probabilities of _Scores are left out" in str(item.message) for item in given) == 1
+            score = result.cv_best_score
+            predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), new)
+    if not last:
+        assert score == pytest.approx(balanced_accuracy_score(y, cross_val_predict(LogisticRegression(), x, y, cv=folds)))
+        np.testing.assert_array_equal(np.ravel(predicted.y_pred), LogisticRegression().fit(x, y).predict(new))
+    assert set(np.ravel(predicted.y_pred)) <= set(y)
+    assert predicted.y_proba is None
 
 
 @pytest.mark.parametrize("model", [LinearSVC(), Ridge()], ids=["no predict_proba", "regressor"])

@@ -1931,12 +1931,29 @@ def _probability_block(
         expanded = np.zeros((len(values), len(training_classes)), dtype=float)
         expanded[:, [columns[label] for label in labels]] = values
         labels, values = list(training_classes), expanded.tolist()
+    rows = np.asarray(values, dtype=float)
+    if not (np.all((rows >= 0) & (rows <= 1)) and np.allclose(rows.sum(axis=1), 1, rtol=0, atol=_PROBABILITY_SUM_TOLERANCE)):
+        raise ValueError("Classifier probabilities must be finite, non-negative and sum to one")
     return {
         **{key: point[key] for key in ("producer_node", "producer_port", "partition", "fold_id", "sample_ids") if key in point},
         "class_labels": labels,
         "values": values,
         "point_is_class_label": hard,
     }
+
+
+@contextmanager
+def _optional_probabilities(node_id: str, estimator: Any, model_store: MutableMapping[Any, Any], *, required: bool) -> Any:
+    """Leave out the probabilities of an unusual ``predict_proba``, with one warning, when nothing else reads them."""
+    try:
+        yield
+    except Exception as error:  # noqa: BLE001 - predict_proba is code of the user
+        if required:
+            raise
+        model_store["no_class_probabilities", node_id] = True
+        name = type(getattr(estimator, "_final_estimator", estimator)).__name__
+        warnings.warn(f"The class probabilities of {name} are left out: {error}. `predict_proba` must give one column for each class of `classes_`. "
+                      "The predicted classes and their scores stay the same.", stacklevel=3)
 
 
 def run_model_node(
@@ -1964,10 +1981,8 @@ def run_model_node(
     ``branch_view`` selector: train/predict ids are restricted to the partition, and the held-out
     TEST prediction (the refit best_rmse path) is likewise restricted to the branch's partition.
     """
-    from sklearn.base import is_regressor
-
     from .prediction_targets import _bin_count
-    from .target_capture import CategoricalTargetTransform, TwoClassRegressor, _predicts_encoded_classes, has_categorical_target_output
+    from .target_capture import CategoricalTargetTransform, TwoClassRegressor, _predicts_encoded_classes, declares_task, has_categorical_target_output
 
     node_plan = task["node_plan"]
     node_id = node_plan["node_id"]
@@ -2114,7 +2129,7 @@ def run_model_node(
         source_concat = isinstance(estimator, _SourceConcatEstimator)
     else:
         model = route_graph_node(graph_node, variant_overrides=_variant_overrides(task, node_id))
-        if getattr(resolver._dataset, "_regressors_choose_class", False) and is_regressor(model):
+        if getattr(resolver._dataset, "_regressors_choose_class", False) and declares_task(model, "regression"):
             model = TwoClassRegressor(model)
         if named_input is not None and not isinstance(model, DagMLNamedTorchEstimator):
             raise ValueError("named model ports require the named Torch runtime adapter")
@@ -2743,31 +2758,32 @@ def run_model_node(
         capture = (not proba_output and len(fitted_names) == 1 and target_domain_policy is None
                    and not (votes_over_folds and partition == "validation")
                    and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
-                   and callable(getattr(estimator, "predict_proba", None)))
+                   and callable(getattr(estimator, "predict_proba", None)) and ("no_class_probabilities", node_id) not in model_store)
         if target_domain_policy is not None and phase == "REFIT" and partition == "final" and callable(getattr(estimator, "predict_proba", None)):
             from .target_domains import NO_LEARNED_BIN_PROBABILITIES
 
             warnings.warn(NO_LEARNED_BIN_PROBABILITIES, stacklevel=2)
         if dual_probability_output or capture:
-            distribution = _predict(spec_ids, spec_include_augmented, view_partition, features, options, full_probabilities=True)
-            if dual_probability_output:
-                predictions.append({
-                    **point, "prediction_id": f"{point['prediction_id']}:proba", "producer_port": "proba",
-                    "values": distribution,
-                    "target_names": [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_],
-                })
-            if capture:
-                classes = None
-                binned = isinstance(y_transform, CategoricalTargetTransform)
-                if binned:
-                    # A bin without any training sample keeps its column, with zero mass.
-                    classes = tuple(map(float, range(_bin_count(y_transform))))
-                elif resolver._dataset.is_classification and (phase == "FIT_CV" or _branch_selector(task) is not None):
-                    # A fold or a group may lack a class. Its column stays, with zero mass.
-                    classes = resolver.training_class_ids
-                classification_probabilities.append(_probability_block(
-                    point, estimator, distribution, training_classes=classes, y_transform=None if binned else y_transform,
-                ))
+            with _optional_probabilities(node_id, estimator, model_store, required=dual_probability_output):
+                distribution = _predict(spec_ids, spec_include_augmented, view_partition, features, options, full_probabilities=True)
+                if dual_probability_output:
+                    predictions.append({
+                        **point, "prediction_id": f"{point['prediction_id']}:proba", "producer_port": "proba",
+                        "values": distribution,
+                        "target_names": [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_],
+                    })
+                if capture:
+                    classes = None
+                    binned = isinstance(y_transform, CategoricalTargetTransform)
+                    if binned:
+                        # A bin without any training sample keeps its column, with zero mass.
+                        classes = tuple(map(float, range(_bin_count(y_transform))))
+                    elif resolver._dataset.is_classification and (phase == "FIT_CV" or _branch_selector(task) is not None):
+                        # A fold or a group may lack a class. Its column stays, with zero mass.
+                        classes = resolver.training_class_ids
+                    classification_probabilities.append(_probability_block(
+                        point, estimator, distribution, training_classes=classes, y_transform=None if binned else y_transform,
+                    ))
         if phase != "PREDICT" and not residual_mode and not proba_output:
             target_block = resolver.resolve_targets(resolver.target_sample_ids(spec_ids))
             true_values = np.asarray(target_block["values"], dtype=float).reshape(len(spec_ids), -1)
@@ -3036,11 +3052,10 @@ def run_meta_model_node(
     def prediction_blocks(estimator: Any, features: np.ndarray, sample_ids: list[str],
                           partition: str, fold_id: str | None, target_names: list[str],
                           *, trace_specs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        distribution = None
-        if probability_output or dual_probability_output or (
-            resolver._dataset.is_classification and callable(getattr(estimator, "predict_proba", None))
-        ):
-            distribution = _probability_matrix(estimator, features, len(sample_ids))
+        required = probability_output or dual_probability_output
+        capture = required or (resolver._dataset.is_classification and callable(getattr(estimator, "predict_proba", None))
+                               and ("no_class_probabilities", node_id) not in model_store)
+        distribution = _probability_matrix(estimator, features, len(sample_ids)) if required else None
         if probability_output:
             # Scalar projection for the next stack, never a nominal decision.
             assert distribution is not None
@@ -3055,13 +3070,15 @@ def run_meta_model_node(
             values, target_names,
             producer_port="oof" if dual_probability_output else None,
         )
-        if (distribution is not None and (phase != "PREDICT" or not probability_output)
+        if (capture and (phase != "PREDICT" or not probability_output)
                 and not (votes_over_folds and partition == "validation")):
             fixed = phase == "FIT_CV" and resolver._dataset.is_classification and not probability_output
-            fold_class_probabilities.append(_probability_block(
-                primary, estimator, distribution.tolist(), hard=not probability_output,
-                training_classes=resolver.training_class_ids if fixed else None,
-            ))
+            with _optional_probabilities(node_id, estimator, model_store, required=required):
+                rows = _probability_matrix(estimator, features, len(sample_ids)) if distribution is None else distribution
+                fold_class_probabilities.append(_probability_block(
+                    primary, estimator, rows.tolist(), hard=not probability_output,
+                    training_classes=resolver.training_class_ids if fixed else None,
+                ))
         if not dual_probability_output:
             return [primary]
         assert distribution is not None

@@ -83,3 +83,42 @@ def test_by_repetition_uses_the_method_of_the_dataset(tmp_path: Path) -> None:
         }
     assert rmse[None] == rmse["median"] == pytest.approx(declared["val_score"], abs=1e-6)
     assert abs(rmse["mean"] - rmse[None]) > 1e-3
+
+
+def _named_scans(names: np.ndarray) -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
+    """24 scans with these names, their targets and the out-of-fold predictions of scikit-learn."""
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(24, 5))
+    y = x[:, 0] * 3 + rng.normal(size=24)
+    dataset = SpectroDataset("names")
+    dataset.add_samples(x, {"partition": "train"})
+    dataset.add_targets(y)
+    dataset.add_metadata(names.reshape(-1, 1), headers=["sid"])
+    predicted = np.empty(24)
+    for train, validation in KFold(3).split(x):
+        predicted[validation] = Ridge().fit(x[train], y[train]).predict(x[validation])
+    return dataset, y, predicted
+
+
+@pytest.mark.parametrize("empty", [[], [3, 8]], ids=["all names", "two empty names"])
+def test_aggregate_puts_the_empty_names_in_one_group(empty: list[int]) -> None:
+    names = np.array([f"s{index // 2:02d}" for index in range(24)], dtype=object)
+    names[empty] = None
+    dataset, y, predicted = _named_scans(names)
+    dataset.set_aggregate("sid")
+    result = nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, save_artifacts=False, save_charts=False)
+    assert result.cv_best_score == pytest.approx(_rmse(y, predicted), abs=1e-6)
+    groups = [[row for row in range(24) if names[row] == name] for name in dict.fromkeys(names)]
+    row, = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] == "avg_agg"]
+    expected = _rmse(np.array([y[rows].mean() for rows in groups]), np.array([predicted[rows].mean() for rows in groups]))
+    assert row["val_score"] == pytest.approx(expected, abs=1e-6)
+
+
+def test_the_workspace_stores_numpy_numbers_as_names(tmp_path: Path) -> None:
+    names = np.empty(24, dtype=object)
+    names[:] = list(np.arange(24) // 2 + 1)
+    assert isinstance(names[0], np.int64)
+    dataset, y, predicted = _named_scans(names)
+    dataset.set_repetition("sid")
+    result = nirs4all.run([KFold(3), Ridge()], dataset, verbose=0, workspace_path=tmp_path, save_charts=False)
+    assert result.cv_best_score == pytest.approx(_rmse(y, predicted), abs=1e-6)

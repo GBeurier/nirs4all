@@ -23,6 +23,7 @@ from .identity import mint_replay_identity
 from .node_runner import (
     _build_result,
     _MultiBlockEstimator,
+    _optional_probabilities,
     _probability_block,
     _probability_matrix,
     _source_index,
@@ -209,6 +210,7 @@ def predict_captured_artifact(
         probability_classes = _probability_classes(estimator)
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
+        nonlocal probability_classes
         if task["phase"] != "PREDICT":
             raise ValueError("captured-artifact replay cannot execute a training phase")
         if late_contract is not None:
@@ -277,11 +279,14 @@ def predict_captured_artifact(
         }
         probabilities: list[dict[str, Any]] = []
         if probability_classes is not None:
-            if isinstance(estimator, _DagmlNativeStackingModel):
-                distribution = estimator.predict_proba_numeric(x, **options)
-            else:
-                distribution = _probability_matrix(estimator, x, len(ids), **options)
-            probabilities.append(_probability_block(block, _final_estimator(estimator), distribution.tolist()))
+            with _optional_probabilities(model_id, _final_estimator(estimator), {}, required=late_contract is not None):
+                if isinstance(estimator, _DagmlNativeStackingModel):
+                    distribution = estimator.predict_proba_numeric(x, **options)
+                else:
+                    distribution = _probability_matrix(estimator, x, len(ids), **options)
+                probabilities.append(_probability_block(block, _final_estimator(estimator), distribution.tolist()))
+            if not probabilities:
+                probability_classes = None
         result = _build_result(task, [block], [], {}, classification_probabilities=probabilities)
         if captured_domain is not None:
             validated = validate_captured_bin_domain(y_transform)
@@ -382,7 +387,7 @@ def _probability_classes(estimator: Any) -> list[float] | None:
         return None
     classes = np.asarray(getattr(final, "classes_", None), dtype=float)
     if classes.ndim != 1 or len(classes) < 2 or not np.isfinite(classes).all() or len(np.unique(classes)) != len(classes):
-        raise ValueError("captured classifier probabilities require one fixed fitted class axis")
+        return []  # The replay finds no column for these classes, and leaves the probabilities out.
     return [float(label) for label in classes]
 
 

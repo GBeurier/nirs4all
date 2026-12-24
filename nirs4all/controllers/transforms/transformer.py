@@ -122,7 +122,7 @@ class TransformerMixinController(OperatorController):
             return True
         # A Pipeline, FeatureUnion or ColumnTransformer needs y when one of its members does.
         members = [item for name in ("steps", "transformer_list", "transformers") for item in (getattr(operator, name, None) or [])]
-        if any(isinstance(item, tuple) and len(item) > 1 and TransformerMixinController._uses_y(item[1]) for item in members):
+        if any(isinstance(item, (tuple, list)) and len(item) > 1 and TransformerMixinController._uses_y(item[1]) for item in members):
             return True
         # sklearn's univariate selectors expose their supervised callback as
         # score_func.  Passing y is part of that callback contract even when a
@@ -143,9 +143,16 @@ class TransformerMixinController(OperatorController):
                 if parameter is not None and parameter.default is inspect.Parameter.empty:
                     return True
                 # The usual fit(X, y=None) of a user learns from y when its code reads y, also in a comprehension.
-                # scikit-learn itself reads y only to check it.
+                # scikit-learn itself reads y only to check it. As in its Pipeline, y is the second argument, whatever
+                # its name, or a part of *args, for example under a decorator. Only wavelengths are given by name.
                 code = getattr(inspect.unwrap(function), "__code__", None)
-                if parameter is not None and code is not None and function.__module__.partition(".")[0] not in {"sklearn", "nirs4all", "n4m"}:
+                if code is None or function.__module__.partition(".")[0] in {"sklearn", "nirs4all", "n4m"}:
+                    continue
+                positional = [item for item in parameters.values() if item.kind not in (item.KEYWORD_ONLY, item.VAR_KEYWORD)]
+                parameter = next(iter(positional[1:] or [item for item in positional if item.kind is item.VAR_POSITIONAL]), None)
+                if parameter is not None and not (parameter.name == "wavelengths" and TransformerMixinController._needs_wavelengths(operator)):
+                    if parameter.kind is not parameter.VAR_POSITIONAL and parameter.default is parameter.empty:
+                        return True
                     read = [name for item in dis.get_instructions(code) if "LOAD_FAST" in item.opname for name in np.atleast_1d(item.argval)]
                     if parameter.name in {*read, *code.co_cellvars}:
                         return True

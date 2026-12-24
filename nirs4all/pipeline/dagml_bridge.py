@@ -143,10 +143,20 @@ def _qualname(obj: Any) -> str:
 
 def _json_safe_params(obj: Any) -> dict[str, Any]:
     """Constructor parameters as JSON, preserving nested sklearn components."""
-    if isinstance(obj, type) or not hasattr(obj, "get_params"):
-        return {}
     from nirs4all.pipeline.dagml.operator_parameters import encode_constructor_value
 
+    if isinstance(obj, type):
+        return {}
+    if not hasattr(obj, "get_params"):
+        from nirs4all.pipeline.config.component_serialization import _changed_kwargs
+
+        try:
+            # A class of the user without get_params: its arguments, when it keeps them as given under their names.
+            arguments = _changed_kwargs(obj) if hasattr(obj, "fit") else {}
+            given, kept = (json.dumps(encode_constructor_value(values)) for values in (arguments, _changed_kwargs(type(obj)(**arguments)) if arguments else {}))
+            return cast(dict[str, Any], json.loads(given)) if given == kept else {}
+        except (TypeError, ValueError):
+            return {}
     # Deep sklearn params contain aliases such as final_estimator__alpha which
     # are set_params inputs, not constructor keywords. The component itself
     # carries its constructor state, including non-default nested parameters.

@@ -94,8 +94,10 @@ def _probability_columns(probabilities: dict[str, Any], axis: list[Any] | None, 
     if axis is None:
         raise ValueError("captured class probabilities require the fitted classifier class axis")
     classes = np.asarray(probabilities["class_labels"], dtype=float)
-    labels = transformer.decode(classes.reshape(-1, 1)) if isinstance(transformer, CapturedTargetTransform) else classes
-    position = {label: index for index, label in enumerate(axis)}
+    decoded = isinstance(transformer, CapturedTargetTransform)
+    labels = transformer.decode(classes.reshape(-1, 1)) if decoded else classes
+    # A class of the user may keep the numbers of ``classes_`` as text.
+    position = {label if decoded else float(label): index for index, label in enumerate(axis)}
     try:
         class_ids = [position[label] for label in np.asarray(labels).reshape(-1).tolist()]
     except KeyError as exc:

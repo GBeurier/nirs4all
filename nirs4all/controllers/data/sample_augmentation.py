@@ -795,7 +795,7 @@ class SampleAugmentationController(OperatorController):
 
                     for source_idx in range(n_sources):
                         source_origin = all_origin_data[source_idx]
-                        sample_data = source_origin[local_idx:local_idx + 1]  # (1, procs, feats)
+                        sample_data = source_origin[local_idx:local_idx + 1].copy()  # (1, procs, feats), shared with the other augmenters
 
                         transformed_procs = []
                         for proc_idx in range(n_processings):

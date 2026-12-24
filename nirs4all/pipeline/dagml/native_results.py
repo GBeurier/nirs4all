@@ -500,10 +500,9 @@ def _workspace_rows(
     A retained stack has one replayable terminal and may also expose measured
     branch outputs. Their reports and arrays stay with the original producers.
     """
-    from sklearn.base import is_classifier, is_regressor
-
     from .node_runner import _artifact_id
     from .result import _index_sample_blocks, _ordered_concat_block, _scores_to_run_result
+    from .target_capture import declares_task
 
     reports = {tuple(r.get(key) for key in _REPORT_FIELDS): r for r in scores["reports"]}
     if len(reports) != len(scores["reports"]):
@@ -562,8 +561,7 @@ def _workspace_rows(
                     raise ValueError("Mixed REFIT requires a captured stacking model")
                 estimator = estimator.meta_member.estimator
             if (task not in ("classification", "regression")
-                    or (task == "classification" and is_regressor(estimator))
-                    or (task == "regression" and is_classifier(estimator))):
+                    or declares_task(estimator, "regression" if task == "classification" else "classification")):
                 raise ValueError("Workspace results must match the fitted task")
         first = projected[0]
         with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"],

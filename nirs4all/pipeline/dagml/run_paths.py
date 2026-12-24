@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+import pandas as pd
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 
 from nirs4all.api.result import RunResult
@@ -73,15 +74,14 @@ class DuplicationBranchMergeTransformer:
 
     def fit(self, X: Any, y: Any = None) -> DuplicationBranchMergeTransformer:
         self._validate()
-        self._fitted_branches = [self._fit_branch(np.asarray(X), y, branch) for branch in self.branches]
+        self._fitted_branches = [self._fit_branch(np.array(X), y, branch) for branch in self.branches]
         return self
 
     def fit_transform(self, X: Any, y: Any = None, **fit_params: Any) -> np.ndarray:  # noqa: ARG002 - sklearn signature
         return self.fit(X, y).transform(X)
 
     def transform(self, X: Any) -> np.ndarray:
-        X_arr = np.asarray(X)
-        blocks = [self._transform_branch_features(X_arr, fitted["transforms"]) for fitted in self._fitted_branches]
+        blocks = [self._transform_branch_features(np.array(X), fitted["transforms"]) for fitted in self._fitted_branches]
         if self.merge_mode == "all":
             blocks += [self._as_2d(fitted["model"].predict(block)) for fitted, block in zip(self._fitted_branches, blocks, strict=True)]
         return np.concatenate(blocks, axis=1)
@@ -142,9 +142,8 @@ class DuplicationFusionEstimator(RegressorMixin, DuplicationBranchMergeTransform
         return hasattr(self, "_fitted_branches")
 
     def predict(self, X: Any) -> np.ndarray:
-        x = np.asarray(X)
         predictions = [
-            self._as_2d(branch["model"].predict(self._transform_branch_features(x, branch["transforms"])))
+            self._as_2d(branch["model"].predict(self._transform_branch_features(np.array(X), branch["transforms"])))
             for branch in self._fitted_branches
         ]
         return np.asarray(np.mean(predictions, axis=0))
@@ -995,6 +994,8 @@ def _aggregate_entry_payload(
         raise ValueError(f"Missing observation labels for aggregate column {aggregate!r}")
     if not any(isinstance(label, str) for label in labels):
         labels = [np.nan if label is None else label for label in labels]  # The workspace stores a NaN label as null.
+    elif any(label is None for label in labels):
+        labels = pd.factorize(np.asarray(labels, dtype=object), sort=True, use_na_sentinel=False)[0]  # NumPy cannot sort None and text.
     group_ids = np.asarray(labels)
     if len(np.unique(group_ids)) == len(y_pred):
         return None

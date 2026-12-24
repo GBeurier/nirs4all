@@ -13,7 +13,7 @@ import warnings
 from typing import Any
 
 import numpy as np
-from sklearn.base import BaseEstimator, ClassifierMixin, TransformerMixin, clone
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone, is_classifier, is_regressor
 
 from .errors import DagMlUnsupported
 
@@ -84,10 +84,21 @@ class TwoClassRegressor(ClassifierMixin, BaseEstimator):
         return np.asarray(np.where(values >= self.classes_.mean(), self.classes_[-1], self.classes_[0]))
 
 
+def declares_task(estimator: Any, task: str) -> bool:
+    """Whether a model says that it is a regressor or a classifier.
+
+    scikit-learn reads tags. ``class M(BaseEstimator, RegressorMixin)``, the usual order before
+    scikit-learn 1.7, hides the tag of its mixin, and a class without ``BaseEstimator`` has no tags.
+    """
+    mixin, is_task = (ClassifierMixin, is_classifier) if task == "classification" else (RegressorMixin, is_regressor)
+    try:
+        return isinstance(estimator, mixin) or bool(is_task(estimator))
+    except (AttributeError, TypeError):
+        return False
+
+
 def _predicts_encoded_classes(estimator: Any) -> bool:
     """Whether a fitted estimator's ``predict`` output is a class index."""
-    from sklearn.base import is_classifier
-
     candidates = [estimator]
     seen: set[int] = set()
     while candidates:
@@ -95,13 +106,9 @@ def _predicts_encoded_classes(estimator: Any) -> bool:
         if candidate is None or id(candidate) in seen:
             continue
         seen.add(id(candidate))
-        try:
-            # A network of the SDK declares its task, not scikit-learn tags.
-            if is_classifier(candidate) or "classification" in str(getattr(candidate, "task_type", None)):
-                return True
-        except (AttributeError, TypeError):
-            # SDK wrappers need not implement sklearn tags; inspect their model.
-            pass
+        # A network of the SDK declares its task, not scikit-learn tags.
+        if declares_task(candidate, "classification") or "classification" in str(getattr(candidate, "task_type", None)):
+            return True
         candidates.extend(getattr(candidate, name, None) for name in ("model", "_model", "_final_estimator"))
     return False
 
@@ -203,8 +210,6 @@ def _executable_steps(value: Any) -> Any:
 
 def _model_task(model: Any) -> str | None:
     """The task of one model, or None when the model does not say it."""
-    from sklearn.base import is_regressor
-
     from nirs4all.operators.models.residual import ResidualModel
     from nirs4all.pipeline.config.component_serialization import deserialize_component
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -226,11 +231,8 @@ def _model_task(model: Any) -> str | None:
         if candidate is None or id(candidate) in seen:
             continue
         seen.add(id(candidate))
-        try:
-            if isinstance(candidate, ResidualModel) or is_regressor(candidate):
-                return "regression"
-        except (AttributeError, TypeError):
-            pass
+        if isinstance(candidate, ResidualModel) or declares_task(candidate, "regression"):
+            return "regression"
         candidates.extend(getattr(candidate, name, None) for name in ("model", "_model"))
     return None
 
@@ -387,6 +389,10 @@ def with_measured_targets(spectro: Any, pipeline: Any = None) -> Any:
                     "of the labels, 0, 1, 2..., as quantities, and the scores are errors on these numbers. For a classification, use a classifier: "
                     "for PLS-DA, PLSDA of n4m.roles.", UserWarning, stacklevel=2,
                 )
+            if (raw.shape[1] > 1 and spectro.is_classification and not spectro._targets.task_type_forced
+                    and (pipeline is None or pipeline_task_type(pipeline, fallback) == "regression")):
+                spectro = copy.deepcopy(spectro)
+                spectro._targets._task_type = TaskType.REGRESSION  # set_task_type would read the labels as numbers.
             return spectro
         fallback = "classification" if detect_task_type(values).is_classification else "regression"
     elif spectro.is_classification:

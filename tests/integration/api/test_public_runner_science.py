@@ -8,12 +8,46 @@ from nirs4all_core import open_workspace
 from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import LinearRegression
-from sklearn.model_selection import ShuffleSplit
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.model_selection import KFold, ShuffleSplit, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+
+
+class _PlainRidge:
+    """A model without a base class of scikit-learn, and without ``get_params``."""
+
+    def __init__(self, alpha: float = 1.0) -> None:
+        self.alpha = alpha
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "_PlainRidge":
+        self.fitted_ = Ridge(alpha=self.alpha).fit(X, y)
+        return self
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return self.fitted_.predict(X)
+
+
+class _DoubledRidge(_PlainRidge):
+    """The attribute is not the argument, so the argument cannot be read back."""
+
+    def __init__(self, alpha: float = 1.0) -> None:
+        self.alpha = 2 * alpha
+
+
+@pytest.mark.parametrize(("model", "alpha"), [(_PlainRidge(), 1.0), (_PlainRidge(50.0), 50.0), (_DoubledRidge(), 2.0)], ids=["default", "argument", "changed-argument"])
+def test_a_model_without_a_base_class_runs_with_folds(model: _PlainRidge, alpha: float, tmp_path: Path) -> None:
+    rng = np.random.default_rng(7)
+    x = rng.normal(size=(50, 6))
+    y = x @ np.arange(6) + rng.normal(size=50)
+    reference = Ridge(alpha=alpha)
+    validated = cross_val_predict(reference, x[:40], y[:40], cv=KFold(4))
+    with nirs4all.run([KFold(4), model], (x, y, {"train": 40}), workspace_path=tmp_path / "run", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((validated - y[:40]) ** 2)), rel=1e-5)
+        predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), x[40:]).y_pred
+    np.testing.assert_allclose(np.ravel(predicted), reference.fit(x[:40], y[:40]).predict(x[40:]), rtol=1e-4)
 
 
 @pytest.mark.parametrize("width", [1, 1000], ids=["one_band", "wide_pls"])

@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from n4m import roles
 from nirs4all_io import MultimodalDataset
 from nirs4all_io.multimodal import TensorSource
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, StratifiedKFold
@@ -59,7 +61,26 @@ def _pair(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(row["y_true"], dtype=float).squeeze(), np.asarray(row["y_pred"], dtype=float).squeeze()
 
 
+class _OwnRegressor(BaseEstimator, RegressorMixin):
+    """The bases in the usual order before scikit-learn 1.7, which hides the tag of the mixin."""
+
+    model = Ridge
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> Any:
+        self.fitted_ = self.model().fit(X, np.ravel(y))
+        return self
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return self.fitted_.predict(X)
+
+
+class _OwnClassifier(BaseEstimator, ClassifierMixin):
+    model = LogisticRegression
+    fit, predict = _OwnRegressor.fit, _OwnRegressor.predict
+
+
 REFERENCES = {
+    "own regressor": (lambda: [_OwnRegressor()], lambda: Ridge(), MOISTURE),
     "ridge": (lambda: [Ridge()], lambda: Ridge(), MOISTURE),
     "scaled target": (lambda: [{"y_processing": MinMaxScaler()}, SVR()], None, MOISTURE),
     "class by path": (lambda: [{"model": "sklearn.svm.SVR"}], lambda: SVR(), MOISTURE),
@@ -138,6 +159,14 @@ def test_every_route_gives_the_results_of_the_declared_regression(route: str, tm
         assert row["partition"] == "train" or truth.min() >= 5
         for actual, expected in zip((truth, predicted), _pair(declared[key]), strict=True):
             np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("labels", [["low", "mid", "high"], [5, 8, 11]], ids=["text", "numbers"])
+def test_an_archive_of_an_own_classifier_predicts_the_labels(labels: list[Any], tmp_path: Path) -> None:
+    y = np.array(labels)[np.digitize(MOISTURE, [27, 33])]
+    with nirs4all.run([KFold(3), _OwnClassifier()], _dataset(y=y), workspace_path=tmp_path / "run", save_charts=False, verbose=0) as result:
+        predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TEST]).y_pred
+    np.testing.assert_array_equal(np.ravel(predicted), LogisticRegression().fit(X[TRAIN], y[TRAIN]).predict(X[TEST]))
 
 
 def test_durable_tuning_scores_the_measured_values(tmp_path: Path) -> None:
@@ -289,3 +318,25 @@ def test_a_choice_written_in_the_params_of_a_model_learns_the_measured_values(tm
         errors.append(np.sqrt(np.mean(np.concatenate(folds) ** 2)))
     result = nirs4all.run(steps, (X, MOISTURE), verbose=0, save_charts=False, workspace_path=tmp_path / "w")
     assert result.cv_best_score == pytest.approx(min(errors), rel=1e-5)
+
+
+@pytest.mark.parametrize("first", [pytest.param(MOISTURE, id="numbers and text"), pytest.param(np.where(SITE == "a", "dry", "wet"), id="two texts")])
+def test_a_regressor_learns_whole_numbers_beside_a_text_target(tmp_path: Path, first: np.ndarray) -> None:
+    """The text column has the numbers of its labels, and the measured column keeps its values."""
+    grade = np.array(["low", "mid", "high"])[(GRADE - 5) // 2]
+    data = DatasetConfigs({"train_x": X, "train_y": pd.DataFrame({"first": first, "grade": grade})})
+    numbers = np.column_stack([column if column.dtype.kind == "i" else pd.factorize(column, sort=True)[0] for column in (first, grade)]).astype(float)
+    expected = np.empty_like(numbers)
+    for train, validation in KFold(3).split(X):
+        expected[validation] = Ridge().fit(X[train], numbers[train]).predict(X[validation])
+    rows = _rows([KFold(3), Ridge()], data, tmp_path)
+    truth, predicted = _pair(next(row for (_, partition, fold, _), row in rows.items() if (partition, fold) == ("val", "avg")))
+    np.testing.assert_allclose(truth, numbers)
+    np.testing.assert_allclose(predicted, expected, atol=1e-4)
+
+
+def test_a_classifier_keeps_whole_numbers_beside_a_text_target_as_classes(tmp_path: Path) -> None:
+    grade = np.array(["low", "mid", "high"])[(GRADE - 5) // 2]
+    data = DatasetConfigs({"train_x": X, "train_y": pd.DataFrame({"moisture": MOISTURE, "grade": grade})})
+    with pytest.raises(ValueError, match="need only the classes 0 and 1"):
+        nirs4all.run([KFold(3), RandomForestClassifier(5)], data, workspace_path=tmp_path, save_charts=False, verbose=0)

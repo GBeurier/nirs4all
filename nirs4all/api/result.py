@@ -652,7 +652,9 @@ class _DagmlNativeFusionModel:
         """Use the DAG cohort IDs, or a request-local axis for a bare matrix."""
         import dag_ml
 
-        if any(getattr(member.estimator, "classes_", None) is not None for member in self.members):
+        from nirs4all.pipeline.dagml.target_capture import _predicts_encoded_classes
+
+        if any(getattr(member.estimator, "classes_", None) is not None and _predicts_encoded_classes(member.estimator) for member in self.members):
             from nirs4all.pipeline.dagml.run_paths import MEAN_OF_CLASS_NUMBERS
 
             raise ValueError(f"This model was saved by nirs4all 1.10 or older. {MEAN_OF_CLASS_NUMBERS}")

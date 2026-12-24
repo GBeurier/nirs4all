@@ -43,13 +43,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     refused such a cell. It is now read in the same way.
   - *Separators.* A regression refuses a target column written entirely as
     `1,234.5` or `1234,5`. SDK 1.10.0 trained on ranks: the RMSECV was 7.3 in
-    one example, where the right value is 210.7. Write `1234.5`.
+    one example, where the right value is 210.7. Write `1234.5`. Targets in a
+    file such as `0,57` or `2,0e+01` are refused too. For the first form, declare
+    `decimal_separator: ","`. Write the second one `2.0e+01`.
   - *What stays.* A classifier keeps its text labels. A regressor on text
     without any number, such as `"low"` and `"high"`, still learns the label
     numbers.
 - The model decides the task and the default metric: a regressor is scored
   with RMSE and a classifier with balanced accuracy, whatever the target
   values. Networks and AutoGluon follow the task of the dataset.
+- **Recheck your own models written `class MyModel(BaseEstimator, RegressorMixin)`**,
+  the usual order before scikit-learn 1.7. On whole-number targets SDK 1.10.0 took
+  them for classifiers. In one example the predictions were 17.0 and 7.5, and are
+  now 38.5 and 28.3. After a new training, the `.n4a` file of a classifier with the
+  bases in this order predicts your labels, `mid` where SDK 1.10.0 gave 2.0. A model without
+  `RegressorMixin` or `ClassifierMixin`, and `GridSearchCV` around your own model,
+  still need `task_type="regression"` in the dataset.
+- A regressor on whole numbers beside a text target, such as moisture and a grade
+  `low`, `mid`, `high`, learns the measured numbers, as in SDK 1.10.0.
+- `bool` targets are stored as the whole numbers 0 and 1.
 - Bins declared in `y_processing`, such as `RangeDiscretizer(edges=...)`, cut
   the measured values. On integer targets SDK 1.10.0 cut the label numbers.
 - `{"model": {"_or_": [PLSRegression(3), LogisticRegression()]}}` on **two
@@ -156,6 +168,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It is now drawn inside each training fold.
 - A sample augmenter that learns from data no longer learns from the rows
   that it has just generated.
+- **Recheck runs with your own sample augmenter that learns from targets.** SDK
+  1.10.0 gave it no targets. It now receives those of the training rows. In one
+  example the RMSECV goes from 1.365 to 1.448.
+- **Recheck runs with several augmenters when one of them changes `X` in place**,
+  for example with `X *= 1.1`. The others could receive the changed spectra. Each
+  one now gets its own copy. In one example the RMSECV goes from 1.4772 to 1.4755.
 - `fit_inputs` accepts `target_source` and `target_partition` in native
   Methods runs (DS, PDS, SAPS, local centering, domain-invariant PLS).
 - Kernel, Gaussian process and local PLS models store training spectra. They
@@ -181,6 +199,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     also given as `final_score`, because these rows made the choice.
   - *Tuples.* A tuple that declares `val` needs an explicit `test` selector to
     keep other rows for testing.
+- `val_x` without `val_y` beside training data is refused. SDK 1.10.0 loaded these
+  rows as test rows.
+- **Recheck runs on `(X, y, {"train": 18})`, and on masks or slices in this form,
+  when `y` is a pandas Series.** SDK 1.10.0 chose the rows of `y` by their index, so
+  after `train_test_split` the targets belonged to other spectra: an RMSECV of 1.989
+  in one example, where the right value is 1.464. X and `y` are now paired by
+  position, as in `(X, y)` and in the dict form. A DataFrame, refused before, works.
 - `DatasetConfigs.from_io_infer` now shows the warnings of its plan, for example
   when a folder holds both validation and test files and neither is loaded.
 - `DatasetConfigs.from_io` and the dataset preview read `val_x`, `val_y` and
@@ -238,6 +263,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What stays.* Runs with `random_state` and runs without a random step keep
     their results, except in the cases below. So do native PLS searches, Methods
     multimodal models and `tuning.seed`, which had a fixed seed already.
+  - *Your own classes.* A class that draws random numbers must take its seed from
+    its parameter `random_state`. With `np.random.default_rng()` or
+    `default_rng(None)` in its code, each run still gives another result.
 - A run without `random_state` leaves the Python, NumPy and PyTorch generators
   of your session as they were.
 - The workspace and the `.n4a` archive record the seed. `retrain` uses it,
@@ -309,9 +337,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *Who is affected.* CSV and Excel files whose first row holds only numbers,
     with `header_unit: none` and without `has_header`.
   - *What changes.* The first row is a sample. The dataset has one more row,
-    so scores change.
-  - *What stays.* A real header is still read as a header, and `has_header`
-    still decides when it is declared.
+    so scores change. This includes a first row of X that rises or falls steadily.
+    Band names that lie among the values of the spectra are then a sample too.
+  - *What stays.* Names of text, evenly spaced band names and the names 0, 1, 2...
+    that pandas writes are still a header, and `has_header` still decides when it
+    is declared.
+- **Load a CSV file again if it has a title line above the band names.** SDK 1.10.0
+  kept only the last band and read the band names as a sample, without a message:
+  an RMSECV of 322.28 in one example, where the right value is 1.234. Such a file is
+  now refused, and the message names `skiprows`. A title of a file with one or two
+  columns is not recognized.
 - **Check every result whose training, test or new data name other bands, or the
   same bands in another order.** SDK 1.10.0 matched the columns by position,
   without a message. In one example the test RMSE was 60.48 when the test file
@@ -501,6 +536,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   form one group, but a fold can still separate them from labelled rows of
   the same sample. This happens if only the first scan of a sample has a
   label. `run` now gives a warning with the number of these rows.
+- An empty sample name in the training data and one in the test data are no longer
+  the same sample: the run works.
 - **Recheck cross-validation scores with NaN labels in a numeric grouping
   column.** SDK 1.10.0 treated each of these rows as a group of its own with
   splitters such as `KFold`, so replicates of one sample could be in training
@@ -544,6 +581,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   This includes your own class with `fit(self, X, y=None)` when its code reads
   `y`, also when it only checks `y` or passes it on. If the step does not learn
   from `y`, do not read `y` in `fit`: it then fits on all rows, without `y`.
+  As in a scikit-learn `Pipeline`, `y` is the second argument of `fit`, whatever
+  its name. The rule also holds for `*args`, for a `fit` under a decorator and for
+  a member of `make_pipeline` or `FeatureUnion`.
+- **Recheck recipes where a step in a branch changes `X` in place before
+  `{"merge": "features"}`.** The next branches received the changed spectra. Each
+  branch now gets its own copy. In one example the RMSECV goes from 5.088 to 1.466.
+- **Recheck runs with your own model class that has no `get_params`.** `MyModel(50.0)`
+  ran with the default of its argument, without a message. It now runs with 50.0 when the
+  class keeps the argument under its name (`self.alpha = alpha`): the RMSECV of
+  one example goes from 1.345 to 2.625. Such a class still runs with `fit` and
+  `predict` only, with or without a splitter.
 - **Recheck multi-target runs that combine a supervised transform with sample
   augmentation or `fit_on_all`.** The transform received the first target
   only. It now receives all of them, as on the other routes. A selector that
@@ -596,6 +644,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2 to 1.354.
 - A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
   rows. SDK 1.10.0 ignored the setting, also with one target.
+- `aggregate` accepts a text column with empty names, also from files. The rows
+  without a name are one group, as in a column of numbers.
 - **Recheck runs of `DatasetConfigs.from_io` and `from_io_infer` on data with
   several scans for each `sample_id`.** SDK 1.10.0 put scans of one sample in
   several folds unless you gave `repetition`, so the scores were too good. The
@@ -697,6 +747,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck runs that place a supervised step before an `n4m` multi-block
   model**, if the step accepts a fit without targets. It received no target. It
   now receives the training targets, as before other models.
+- **Recheck runs with your own step that reads `y` in a `by_source` branch before
+  `{"merge": "concat"}`.** It received no target either, and now receives the
+  training targets. In one example the RMSECV goes from 1.433 to 1.642.
 
 - **Recheck `best_score` of `run(tuning=...)` with a `winner`.** SDK 1.10.0
   reported the number typed in `winner.score`, whatever the predictions were.
@@ -1106,7 +1159,8 @@ refused now get a message that says what to write instead.
     class that no branch chose.
   - *What to use.* `{"merge": "predictions"}` followed by a classifier, or one
     scikit-learn `VotingClassifier`. Regressors keep their results.
-  - *Saved models.* An archive of such a merge no longer predicts.
+  - *Saved models.* An archive of such a merge no longer predicts. A mean of
+    regressors still does, also when a regressor has an attribute `classes_`.
 - **Run SHAP again for a classifier whose labels are not 0, 1, 2, ... or are bins.** With
   labels 10, 20 and 40, SDK 1.10.0 explained the label number of the predicted
   class: the values and the base summed to a number from 10 to 40. It refused
@@ -1150,6 +1204,10 @@ refused now get a message that says what to write instead.
   classifier without other steps. The scores are the same, except in the rows
   `avg` and `w_avg` after a join of sources. These rows now use the mean
   probability instead of a vote, as in every other recipe.
+- A classifier whose `predict_proba` does not give one column for each class of
+  `classes_`, with rows that sum to one, still runs without a splitter, and now also
+  with one. A warning says that its probabilities are left out. A stack that learns
+  from these probabilities stays refused.
 - **Recheck classifications whose targets were added with several calls of
   `add_targets`.** Two classes that first appeared in two different later calls
   became one class. With a new class between the first ones, the workspace did
@@ -1192,6 +1250,8 @@ refused now get a message that says what to write instead.
   and `preprocessings` names the steps of a plain recipe (it was empty). Each
   prediction of `by_source` branches joined by `concat` is stored once, not twice.
   The scores are the same.
+- A run whose sample names are NumPy whole numbers in an object array is stored, as
+  in SDK 1.10.0.
 - A stored model still opens after an update of Python, nirs4all or another
   package. `predict`, `explain` and `retrain` then give one warning with the
   old and the new version of each changed package. They refuse a model when
