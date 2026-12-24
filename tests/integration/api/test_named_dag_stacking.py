@@ -103,3 +103,29 @@ def test_every_view_of_a_run_holds_the_best_model_when_a_stack_is_involved(tmp_p
     np.testing.assert_allclose(np.ravel(nirs4all.predict(reopened, new, verbose=0).y_pred), expected, atol=1e-6)
     with nirs4all.retrain(archive, (X, y), verbose=0, save_charts=False) as again:
         np.testing.assert_allclose(np.ravel(nirs4all.predict(again.export(tmp_path / "again.n4a"), new, verbose=0).y_pred), expected, atol=1e-6)
+
+
+def test_a_stack_of_averages_is_exported_when_it_is_the_best_pipeline(tmp_path):
+    """This stack has no final row without test rows. Compared with scikit-learn."""
+    import nirs4all
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(60, 6))
+    y = X[:, 0] + 2 * np.abs(X[:, 1]) + 0.3 * rng.normal(size=60)
+    new = rng.normal(size=(4, 6))
+    merge = {"merge": {"predictions": [{"branch": 0}, {"branch": 1, "select": "all", "aggregate": "mean"}]}}
+    stack = [KFold(3), {"branch": [[Ridge(1.0)], [KNeighborsRegressor(5), KNeighborsRegressor(9)]]}, merge, {"model": Ridge(0.1), "name": "M"}]
+    models = [Ridge(1.0), KNeighborsRegressor(5), KNeighborsRegressor(9)]
+
+    def inputs(columns):
+        return np.column_stack([columns[0], (columns[1] + columns[2]) / 2])
+
+    oof = np.zeros((3, 60))
+    for train, held_out in KFold(3).split(X):
+        for column, model in enumerate(models):
+            oof[column, held_out] = model.fit(X[train], y[train]).predict(X[held_out])
+    expected = Ridge(0.1).fit(inputs(oof), y).predict(inputs([model.fit(X, y).predict(new) for model in models]))
+    with nirs4all.run([stack, [KFold(3), {"model": Ridge(1000.0), "name": "flat"}]], (X, y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        assert (result.best["model_name"], result.best["partition"]) == ("M", "val")
+        archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new, verbose=0).y_pred), expected, atol=1e-6)

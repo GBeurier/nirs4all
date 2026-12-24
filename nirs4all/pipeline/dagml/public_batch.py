@@ -200,6 +200,10 @@ class DagMLBatchResult(RunResult):
             self._validate_cv_target_contexts()
             ranked = cast(list[dict[str, Any]], self._refit_predictions().top(n=1, score_scope="refit"))
             return ranked[0] if ranked and ranked[0].get("refit_context") != "full_train" else {}
+        winner = self.cv_best
+        run = next((run for run in self.runs if winner and _find_row(run, winner["id"]) is not None), None)
+        if run is not None and not run.predictions.filter_predictions(fold_id="final", load_arrays=False):
+            return {}  # The best pipeline has no final row. ``best`` is then its validation row, not a model of another pipeline.
         return super().best_final
 
     def _source_run(self, source: dict[str, Any] | None, chain_id: str | None = None) -> RunResult:

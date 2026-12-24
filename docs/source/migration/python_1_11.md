@@ -133,6 +133,13 @@ Version 1.10 put the final models in the order of their test score. The first ro
 cross-validation: 6.68 in one example, where the best had 1.81. All rows now follow the validation score. If you took
 your model from the first row, look again. `result.best` was right.
 
+### Errors computed from the best row of a stack
+
+A stack without test rows now has a `final` row, as any other model, and `result.best` is this row. Its `y_pred` are the
+predictions of the training rows. In version 1.10 they were the out-of-fold ones, so an error computed from them was
+1.177 in one example and is now 0.681. Use `result.cv_best_score`, or the row of the stack with `partition="val"` and
+`fold_id="avg"`.
+
 ### Test predictions compared with your own `y`
 
 Version 1.10 could return row 100 before row 99. The scores it printed were right, but not the ones you computed from

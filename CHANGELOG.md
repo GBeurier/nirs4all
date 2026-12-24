@@ -841,9 +841,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What stays.* All scores, `cv_best`, and a stack with test rows that is the only
     pipeline.
   - *New row.* A stack without test rows now has a `final` row with its predictions
-    of the training rows, as any other model. `result.best` gives this row, where it
-    gave the out-of-fold predictions; they are in `result.cv_best`. With
-    `N4A_DAGML_INPROCESS=0` this row is still missing: export with `source=row`.
+    of the training rows, as any other model. With `N4A_DAGML_INPROCESS=0`, with an
+    `aggregate` in the merge or with `use_proba=True`, this row is missing. `result.best`
+    is then the validation row, and the file of `result.export` holds the stack.
+- **Recheck an error that you compute from `result.best["y_pred"]` of a stack without
+  test rows.** `result.best` is now the `final` row, as for any other model. Its
+  predictions are those of the training rows and no longer the out-of-fold ones: in one
+  example the error goes from 1.177 to 0.681. The out-of-fold predictions are in the row
+  of the stack with `partition="val"` and `fold_id="avg"`, and `cv_best_score` stays the same.
 - A merge with `aggregate: "weighted_mean"` and `proba: True` says in a warning
   that the models count equally, because class probabilities have no validation
   score. The result is the one of SDK 1.10.0.

@@ -100,6 +100,7 @@ def test_a_first_row_that_rises_or_falls_steadily_is_a_sample(tmp_path, suffix):
     pytest.param(["1", "2", "3", "4"], 1, id="bands above the values"),
     pytest.param(["1", "2", "3", "4"], 5, id="bands among the values"),
     pytest.param(["3.86", "7.72", "11.57", "15.43"], 20, id="rounded to two decimals"),
+    pytest.param(["950.0", "950.3", "950.6", "951.0"], 1000, id="rounded to one decimal"),
 ])
 @pytest.mark.parametrize("target", ["0", "protein"])
 def test_evenly_spaced_bands_stay_a_header(tmp_path, bands, scale, target):

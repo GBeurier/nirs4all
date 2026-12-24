@@ -66,7 +66,7 @@ def first_row_looks_like_data(data: pd.DataFrame, data_type: str, decimal_separa
     All names are numbers, their median lies near the values below them, and
     for features they do not rise or fall steadily, as the axis of a spectrum does.
     The ``header_unit`` "none" declares that there is no axis: a steady row is then
-    a sample, unless its steps are equal within 1 % (names written with two decimals).
+    a sample, unless its steps are equal up to the last decimal that is written.
     """
 
     def number(name: str) -> float | None:
@@ -82,7 +82,9 @@ def first_row_looks_like_data(data: pd.DataFrame, data_type: str, decimal_separa
         return False
     row = np.array(values, dtype=float)
     steps = np.diff(row)
-    if data_type == "x" and ((steps > 0).all() or (steps < 0).all()) and (header_unit != "none" or len(steps) > 1 and np.allclose(steps, steps[0], rtol=0.01)):
+    # The steps of a regular axis differ by one unit of the last decimal at most.
+    unit = 10.0 ** -max(len(name.replace(decimal_separator, ".").partition(".")[2]) for name in names)
+    if data_type == "x" and ((steps > 0).all() or (steps < 0).all()) and (header_unit != "none" or len(steps) > 1 and np.allclose(steps, steps[0], rtol=1e-5, atol=1.01 * unit)):
         return False
     cells = data.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     cells = cells[np.isfinite(cells)]
