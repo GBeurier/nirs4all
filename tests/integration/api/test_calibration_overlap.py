@@ -171,3 +171,65 @@ def test_test_rows_that_can_choose_or_fit_do_not_calibrate_without_folds(pipelin
                 calibrated = _calibrate(dataset, "test", {"predictor_result": row, "workspace_path": tmp_path}, cohorts)
             assert calibrated.conformal_guarantee_status["status"] == "invalidated"
     assert rows
+
+
+def _tune_and_calibrate(cohorts, workspace, score, winner, *, ids=True, metric="rmse", **score_options) -> tuple[Any, Ridge]:
+    """Search ``alpha`` on the score rows, and calibrate the best model on the winner rows. Scikit-learn does the same search."""
+    x, y = cohorts
+    names = np.array([f"sample_{row}" for row in range(len(x))])
+    fitted = [Ridge(alpha).fit(x[:TRAIN], y[:TRAIN]) for alpha in (1e-3, 1e4)]
+    best = min(fitted, key=lambda model: np.mean((model.predict(x[score]) - y[score]) ** 2))
+
+    def named(rows):
+        return {"sample_ids": names[rows].tolist()} if ids else {}
+
+    result = nirs4all.run(
+        [{"model": Ridge()}], (x[:TRAIN], y[:TRAIN], names[:TRAIN].tolist(), None, None) if ids else (x[:TRAIN], y[:TRAIN]),
+        engine="dag-ml", workspace_path=workspace, verbose=0,
+        tuning={"engine": "optuna", "sampler": "grid", "n_trials": 2, "space": {"alpha": [1e-3, 1e4]}, "metric": metric, "direction": "minimize",
+                "score_data": {"X": x[score], "y": y[score], **named(score), **score_options},
+                "winner": {"X": x[winner], "y_true": y[winner], "score": float(np.sqrt(np.mean((best.predict(x[winner]) - y[winner]) ** 2))),
+                           "metric": "rmse", **named(winner)}},
+        calibration={"y_pred": best.predict(x[-NEW:]), "prediction_sample_ids": [f"new_{row}" for row in range(NEW)], "coverage": 0.9,
+                     "as_predict_result": False, **({} if ids else {"calibration_sample_ids": names[winner].tolist()})},
+    )
+    assert result.run.tuning_best_params == {"alpha": best.alpha}
+    return result.calibrated, best
+
+
+SCORE, WINNER = np.arange(80, 120), np.arange(120, 160)
+
+
+@pytest.mark.parametrize("ids", [True, False], ids=["sample IDs", "equal spectra"])
+@pytest.mark.parametrize(("winner", "known"), [
+    (np.arange(80), 80), (SCORE, 40), (np.r_[np.arange(60, 80), np.arange(110, 150)], 30), (WINNER, 0),
+], ids=["training rows", "score rows", "mixture", "separate rows"])
+def test_rows_that_trained_or_chose_a_tuned_model_invalidate_its_guarantee(winner, known, ids, cohorts, tmp_path) -> None:
+    x, y = cohorts
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        calibrated, best = _tune_and_calibrate(cohorts, tmp_path, SCORE, winner, ids=ids)
+    messages = [str(entry.message) for entry in caught if "calibration samples were used" in str(entry.message)]
+    status = calibrated.conformal_guarantee_status
+    if known:
+        first = winner[np.isin(winner, np.arange(120))][0]
+        assert len(messages) == 1
+        assert messages[0].startswith(f"{known} of {len(winner)} calibration samples were used to train or select this model: sample_{first}, ")
+        assert (status["status"], status["invalidation_reasons"]) == ("invalidated", ["calibration samples were used to train or select the model"])
+    else:
+        assert not messages and status["status"] == "active"
+    errors = np.sort(np.abs(best.predict(x[winner]) - y[winner]))
+    radius = errors[int(np.ceil((len(winner) + 1) * 0.9)) - 1]
+    np.testing.assert_allclose(calibrated.prediction.interval(0.9).qhat, radius, rtol=1e-6)
+    covered = float(np.mean(np.abs(best.predict(x[-NEW:]) - y[-NEW:]) <= radius))
+    assert nirs4all.conformal_metrics(calibrated, y_true=y[-NEW:])[0.9].observed_coverage == pytest.approx(covered)
+    assert covered < 0.5 if known == 80 else covered > 0.75
+
+
+def test_rows_that_calibrated_the_trials_also_chose_the_model(cohorts, tmp_path) -> None:
+    """With a conformal metric, a second cohort takes part in the score of each trial."""
+    x, y = cohorts
+    trials = {"X": x[WINNER], "y": y[WINNER], "sample_ids": [f"sample_{row}" for row in WINNER]}
+    with pytest.warns(UserWarning, match="40 of 40 calibration samples were used to train or select this model: sample_120"):
+        calibrated, _ = _tune_and_calibrate(cohorts, tmp_path, SCORE, WINNER, metric="conformal_mean_width", conformal_calibration=trials)
+    assert calibrated.conformal_guarantee_status["status"] == "invalidated"

@@ -854,6 +854,10 @@ refused now get a message that says what to write instead.
   - *Recipes with `sample_augmentation`.* Their training samples are recognized
     too. The original rows now keep the generated sample IDs of the dataset.
     These IDs changed when synthetic rows were added. Predictions do not change.
+  - *`run(tuning=..., calibration=...)`.* The `winner` rows are compared with
+    the training rows and with the rows that scored the trials, by sample ID,
+    or by equal spectra without IDs. With training rows as `winner`, intervals
+    asked for 90 % held 43 % of new samples, and nothing said so.
   - *One model without a splitter.* Its test rows remain valid calibration
     samples: they neither trained nor chose it. With several models, only the
     test scores can compare them, so the guarantee is `invalidated`.

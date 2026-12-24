@@ -2321,7 +2321,8 @@ def test_run_tuning_spectro_winner_can_chain_integrated_conformal_result(tmp_pat
     assert result.run.best["metadata"]["group"] == ["train-g1", "train-g2"]
     assert result.run.best["metadata"]["site"] == ["train-1", "train-2"]
     assert result.calibrated.conformal_guarantee_status is not None
-    assert result.calibrated.conformal_guarantee_status["status"] == "active"
+    # The winner rows have the spectra of the two training rows, so their residuals carry no guarantee.
+    assert result.calibrated.conformal_guarantee_status["status"] == "invalidated"
     np.testing.assert_allclose(result.calibrated.interval(0.5).lower, [0.2, 1.2])
     np.testing.assert_allclose(result.calibrated.interval(0.5).upper, [1.8, 2.8])
     restored_calibrated = nirs4all.load_workspace_calibrated_result(tmp_path / "workspace", "run-spectro-calibrated-conformal")

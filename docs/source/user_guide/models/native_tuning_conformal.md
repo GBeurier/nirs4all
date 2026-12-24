@@ -1132,6 +1132,9 @@ validation samples of the model if the model comes from a run result, a
 prediction row or a workspace chain. If they overlap, it gives a warning that
 names the samples, and the guarantee status is `invalidated`. The comparison uses
 declared sample IDs, or the content of the dataset if no ID is declared.
+`run(tuning=..., calibration=...)` compares the `winner` rows with the training
+rows and with the rows that scored the trials. It uses the sample IDs, or equal
+spectra if one side has no IDs.
 
 Without a splitter, the test rows can calibrate the only model of a run. If the
 run has several models or choices, only the test scores can compare them, and
@@ -1143,7 +1146,9 @@ It cannot find these overlaps:
 - the model is an archive, an estimator or an array of predictions, which do
   not record the training samples;
 - the same samples come from another dataset and have no declared ID;
-- other scans of a training sample have a different ID.
+- other scans of a training sample have a different ID;
+- your own `score_extractor` chose the parameters: only the training rows are
+  compared.
 
 In these cases the status stays `active`, and you must keep the cohorts apart.
 Native calibration in DAG-ML refuses an overlap itself.

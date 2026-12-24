@@ -300,7 +300,7 @@ def calibrate(
             invalidation_reasons = ("calibration samples were used to train or select the model",)
             names = ", ".join(map(str, known[:5])) + (f", ... (+{len(known) - 5} more)" if len(known) > 5 else "")
             warnings.warn(
-                f"{len(known)} of {len(known if extracted['sample_ids'] is None else extracted['sample_ids'])} calibration samples were used to train or select this model: {names}. "
+                f"{len(known)} of {len(np.atleast_1d(cast(Any, y_true)))} calibration samples were used to train or select this model: {names}. "
                 "Its errors on them are too small, so the intervals can cover far fewer new samples than requested. The coverage "
                 "guarantee is marked as invalidated. Calibrate on samples that the model never saw.", UserWarning, stacklevel=2)
         if (calibration_replay_source or {}).get("kind") in {"dataset_predictor", "dataset_predictor_bundle"}:
@@ -619,7 +619,7 @@ def _extract_replayed_array_calibration_data(calibration_data: Mapping[str, Any]
     return {
         "calibration_replay_source": _calibration_replay_source("replayed_arrays"),
         "groups": groups,
-        "known_samples": list(rows) if fitted and rows is not None else [],
+        "known_samples": list(rows) if fitted and rows is not None else list(calibration_data.get("known_samples", ())),
         "metadata": metadata,
         "predictor_fingerprint": calibration_data.get("predictor_fingerprint"),
         "sample_ids": sample_ids,

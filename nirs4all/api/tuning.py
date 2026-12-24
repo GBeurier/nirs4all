@@ -9,6 +9,8 @@ from numbers import Real
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
+
 from nirs4all.api.result import PredictResult, RunResult
 from nirs4all.optimization.optuna import (
     VALID_APPROACHES,
@@ -827,11 +829,37 @@ def tune_single_estimator(
         },
     )
     calibration_kwargs["result_metadata"] = result_metadata_payload
+    # The scorers of this module name the rows that chose the parameters. A callable of the user does not.
+    used = [(X, sample_ids), *getattr(score_extractor, "cohorts", ())]
+    names = winner_sample_ids if winner_sample_ids is not None else calibration_kwargs.get("calibration_sample_ids")
     calibrated = calibrate(
-        calibration_data=run_result.best,
+        calibration_data={**run_result.best, "known_samples": _rows_known_to_model(winner_x, winner_sample_ids, used, names)},
         **calibration_kwargs,
     )
     return TunedSingleEstimatorConformalResult(run=run_result, calibrated=calibrated)
+
+
+def _rows_known_to_model(X: Any, sample_ids: Any, used: Sequence[tuple[Any, Any]], names: Any) -> list[Any]:
+    """Name the rows of ``X`` that are in a ``(X, sample IDs)`` cohort which trained or chose the model.
+
+    The sample IDs identify the rows. If one side has none, rows with equal values are the same.
+    """
+
+    def keys(X: Any, sample_ids: Any, by_id: bool) -> list[Any]:
+        if by_id:
+            return [str(sample) for sample in sample_ids]
+        values = np.asarray(X.toarray() if hasattr(X, "toarray") else X)
+        if values.dtype.kind in "biuf":
+            return [row.tobytes() for row in values.astype(float) + 0.0]  # -0.0 becomes 0.0.
+        return [repr(np.asarray(row).tolist()) for row in values]
+
+    known: set[int] = set()
+    for used_x, used_ids in used:
+        by_id = sample_ids is not None and used_ids is not None
+        seen = set(keys(used_x, used_ids, by_id))
+        known.update(index for index, key in enumerate(keys(X, sample_ids, by_id)) if key in seen)
+    named = dict(enumerate(() if names is None else names))
+    return [named.get(index, index) for index in sorted(known)]
 
 
 def save_workspace_tuning_result(

@@ -13,7 +13,7 @@ import inspect
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from sklearn import get_config
@@ -229,6 +229,7 @@ def make_prediction_score_extractor(
             raise TypeError("prediction score extractor expects a single metric, not a metric list")
         return float(score)
 
+    cast(Any, _extractor).cohorts = ((X_score, sample_ids),)
     return _extractor
 
 
@@ -343,6 +344,7 @@ def make_conformal_prediction_score_extractor(
             return 1.0 - float(metric_set.observed_coverage)
         return float(getattr(metric_set, field))
 
+    cast(Any, _extractor).cohorts = ((X_score, sample_ids), (X_cal, calibration_sample_ids))
     return _extractor
 
 
