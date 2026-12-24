@@ -614,8 +614,8 @@ selected target, and the refit model predicts it: the run result carries a
 `"prediction"` row for these samples and records them in
 `result.per_dataset[name]["target_missing"]`.
 
-An empty text (`""` or blanks) in an array of targets is a missing target, like an empty
-cell of a file. It is not a class. A warning gives the number of these rows.
+An empty text (`""` or blanks) or the text `"nan"` in an array of targets is a missing
+target, like an empty cell of a file. It is not a class. A warning gives the number of these rows.
 
 In a regression, a target cell with a text that is no number is a missing target too.
 The run finds it after loading, when the model is known: `"abort"` refuses it, and

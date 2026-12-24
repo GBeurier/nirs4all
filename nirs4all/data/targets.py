@@ -375,9 +375,12 @@ class Targets:
         elif targets.ndim != 2:
             raise ValueError(f"Targets must be 1D or 2D array, got {targets.ndim}D")
         if targets.dtype.kind in "OSU":
-            empty = np.array([isinstance(cell, (str, bytes)) and not cell.strip() for cell in targets.flat], dtype=bool).reshape(targets.shape)
+            if any(isinstance(cell, bytes) for cell in targets.flat):  # Text from a file that was not decoded, such as HDF5. Archives hold text.
+                targets = np.array([cell.decode() if isinstance(cell, bytes) else cell for cell in targets.flat], dtype=object).reshape(targets.shape)
+            # NumPy writes a missing value as "nan" when it makes a text array.
+            empty = np.array([isinstance(cell, str) and cell.strip() in ("", "nan", "NaN") for cell in targets.flat], dtype=bool).reshape(targets.shape)
             if empty.any():  # An empty cell of a file is a missing target: an empty text in an array is the same.
-                warnings.warn(f"{int(empty.any(axis=1).sum())} rows have an empty text as target. This is a missing target, not a class: "
+                warnings.warn(f"{int(empty.any(axis=1).sum())} rows have an empty text or 'nan' as target. This is a missing target, not a class: "
                               "these rows take no part in the fits and scores. If it is a class, give it a name.", UserWarning, stacklevel=2)
                 targets = targets.astype(object)
                 targets[empty] = np.nan

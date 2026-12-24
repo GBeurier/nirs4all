@@ -236,7 +236,26 @@ class TestTargetsRefactoredIntegration:
     def test_empty_text_is_a_missing_target_and_not_a_class(self, dtype):
         """An empty text in an array is missing, like an empty cell of a file."""
         targets = Targets()
-        with pytest.warns(UserWarning, match="2 rows have an empty text as target"):
+        with pytest.warns(UserWarning, match="2 rows have an empty text or 'nan' as target"):
             targets.add_targets(np.array(["b", "", "a", "  "], dtype=dtype))
         assert targets.num_classes == 2
         np.testing.assert_array_equal(targets.get_targets("numeric").ravel(), [1, np.nan, 0, np.nan])
+
+    def test_the_text_nan_is_a_missing_target_and_not_a_class(self):
+        """NumPy turns a missing value into this text, and files read it as missing."""
+        targets = Targets()
+        with pytest.warns(UserWarning, match="2 rows have an empty text or 'nan' as target"):
+            targets.add_targets(np.array(["pear", np.nan, "apple", "NaN", "Nan"]))  # "Nan" is a name, in files too.
+        np.testing.assert_array_equal(targets.get_targets("numeric").ravel(), [2, np.nan, 1, np.nan, 0])
+        with pytest.warns(UserWarning, match="1 rows"):
+            targets.add_targets(np.array(["nan", "apple"], dtype=object))
+        assert targets.num_classes == 3
+        np.testing.assert_array_equal(targets.get_targets("numeric").ravel(), [2, np.nan, 1, np.nan, 0, np.nan, 1])
+
+    @pytest.mark.parametrize("dtype", ["S", object])
+    def test_bytes_targets_are_text(self, dtype):
+        targets = Targets()
+        with pytest.warns(UserWarning, match="1 rows"):
+            targets.add_targets(np.array(["poire séchée".encode(), b"apple", b""], dtype=dtype))
+        assert targets.get_targets("raw").ravel()[:2].tolist() == ["poire séchée", "apple"]
+        np.testing.assert_array_equal(targets.get_targets("numeric").ravel(), [1, 0, np.nan])

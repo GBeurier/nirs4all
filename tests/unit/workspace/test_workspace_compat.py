@@ -4,8 +4,12 @@ import sqlite3
 import subprocess
 import sys
 
+import numpy as np
 import pytest
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 
+import nirs4all
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.workspace.compat import UnsupportedWorkspace, inspect_workspace_format
 
@@ -116,6 +120,27 @@ def test_workspace_store_refuses_filesystem_legacy_workspace(tmp_path):
     assert caught.value.detected_format == "fs-runs-legacy"
     assert manifest.read_text(encoding="utf-8") == "run_id: run-1\n"
     assert not (workspace / "store.sqlite").exists()
+
+
+def test_a_run_in_the_folder_of_an_old_script_says_how_to_choose_another_one(tmp_path, monkeypatch):
+    monkeypatch.delenv("NIRS4ALL_WORKSPACE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    old = tmp_path / "workspace" / "store.sqlite"
+    old.parent.mkdir()
+    sqlite3.connect(old).close()
+    content = old.read_bytes()
+    X = np.random.default_rng(0).normal(size=(12, 3))
+    data = X, X @ [1.0, 2.0, 3.0]
+
+    with pytest.raises(UnsupportedWorkspace) as caught:
+        nirs4all.run([KFold(2), Ridge()], data, save_charts=False, verbose=0)
+    for name in ("nirs4all 1.10", ".n4a", "workspace_path=", "NIRS4ALL_WORKSPACE", str(old.parent)):
+        assert name in str(caught.value)
+    nirs4all.run([KFold(2), Ridge()], data, save_charts=False, verbose=0, workspace_path=tmp_path / "new").close()
+    monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "newer"))
+    nirs4all.run([KFold(2), Ridge()], data, save_charts=False, verbose=0).close()
+    assert (tmp_path / "new" / "catalog.sqlite").exists() and (tmp_path / "newer" / "catalog.sqlite").exists()
+    assert old.read_bytes() == content
 
 
 def test_first_list_of_runs_does_not_load_the_training_api(tmp_path):

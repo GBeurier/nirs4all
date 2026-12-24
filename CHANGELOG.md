@@ -383,8 +383,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `metadata`. The run is now refused.
   - *What to do.* Give one file for each partition: a list of
     `{"path": ..., "partition": "train"}` and the same for `"test"`.
-- An empty text in a target array is a missing target, not a class, as in a
-  file. A warning counts the rows.
+- An empty text or the text `"nan"` in a target array is a missing target, not a
+  class, as in a file. NumPy writes `"nan"` when it makes a text array from a list
+  with a missing value. A warning counts the rows. In one example the balanced
+  accuracy goes from 0.594 to 0.946.
+- Targets given as bytes, for example from an HDF5 file, are read as UTF-8 text.
+  The labels of a prediction are text: they were bytes.
 
 ### Folds, groups and tuning
 

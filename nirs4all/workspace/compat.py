@@ -35,8 +35,9 @@ class UnsupportedWorkspace(RtError, ValueError):
         super().__init__(
             "replay",
             "unsupported_capability",
-            f"Cannot open workspace at {info.path} ({info.format}). {info.message}",
-            mitigation="Keep the source intact and choose a new project directory.",
+            f"Cannot open workspace at {info.path} ({info.format}). {info.message} Give a new folder with workspace_path=, "
+            "or with the environment variable NIRS4ALL_WORKSPACE. The old folder stays unchanged.",
+            mitigation="Give a new folder with workspace_path=, or with the environment variable NIRS4ALL_WORKSPACE.",
             unsupported_capability="unsupported_workspace_format",
         )
 
@@ -98,7 +99,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
     if sqlite_path.exists():
         if _sqlite_has_prediction_arrays(sqlite_path):
             return WorkspaceFormatInfo(root, "sqlite-workspace-legacy-arrays", False, "Embedded prediction arrays are unsupported.")
-        return WorkspaceFormatInfo(root, "sqlite-workspace-v2", False, "SDK SQLite workspaces are unsupported. Choose a new Core project.")
+        return WorkspaceFormatInfo(root, "sqlite-workspace-v2", False, "SDK SQLite workspaces are unsupported: nirs4all 1.10 or an earlier version wrote this one. To keep a model, export it to .n4a with that version.")
 
     if _has_legacy_runs_tree(root):
         return WorkspaceFormatInfo(root, "fs-runs-legacy", False, "Filesystem run manifests are unsupported.")
