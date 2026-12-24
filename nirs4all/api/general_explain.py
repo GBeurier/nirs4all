@@ -66,11 +66,15 @@ _NO_CLASS_PROBABILITIES = (
 def _is_affine_transform(operator: Any) -> bool:
     from n4m import roles
     from sklearn.decomposition import PCA
-    from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
+    from sklearn.preprocessing import FunctionTransformer, MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
+
+    from nirs4all.pipeline.bundle.archived_classes import SavitzkyGolay as ArchivedSavitzkyGolay
 
     if operator is None or isinstance(operator, str) and operator == "passthrough":
         return True
-    if type(operator) is roles.SavitzkyGolay:
+    if type(operator) in (roles.SavitzkyGolay, ArchivedSavitzkyGolay) or type(operator).__name__ == "_Float64FeatureEdge":
+        return True
+    if type(operator) is FunctionTransformer and operator.func is np.asarray:  # the float32 rounding after a step before an augmentation
         return True
     if not type(operator).__module__.startswith("sklearn.") or isinstance(operator, MinMaxScaler) and operator.clip:
         return False

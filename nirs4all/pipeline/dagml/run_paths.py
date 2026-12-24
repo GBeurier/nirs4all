@@ -1463,10 +1463,14 @@ def _attach_pre_augmentation_replay(result: RunResult, stages: list[Any]) -> Run
     if not stages:
         return result
     from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import FunctionTransformer
 
+    # The run stores the result of each of these steps as float32. The exported model rounds in the same way.
     pre_steps = [
-        (f"pre_augmentation_{index}", stage if isinstance(stage, _SourcePreAugmentationReplay) else stage.steps[0][1])
-        for index, stage in enumerate(stages)
+        step for index, stage in enumerate(stages) for step in (
+            (f"pre_augmentation_{index}", stage if isinstance(stage, _SourcePreAugmentationReplay) else stage.steps[0][1]),
+            (f"pre_augmentation_{index}_float32", FunctionTransformer(np.asarray, kw_args={"dtype": np.float32})),
+        )
     ]
     for artifact in result._dagml_refit_artifacts:  # noqa: SLF001 - captured host artifact contract
         artifact["estimator"] = Pipeline([*pre_steps, ("model", artifact["estimator"])])
