@@ -383,13 +383,10 @@ PROBE_PROGRAM = textwrap.dedent(
 
     import numpy as np
 
-    from nirs4all.operators import methods
+    import n4m
+    from n4m import roles
 
-    status = methods.methods_binding_status()
-    if not status["available"]:
-        raise AssertionError(f"installed n4m proof is unavailable: {status}")
-    if methods.METHODS_AVAILABLE is not True:
-        raise AssertionError("methods.METHODS_AVAILABLE is not True")
+    status = {"abi_version": n4m.abi_version(), "library_path": str(n4m.library_path()), "module_path": n4m.__file__}
 
     prefix = Path(os.environ["N4A_PROOF_VENV"]).resolve()
     module_path = Path(str(status["module_path"])).resolve()
@@ -419,15 +416,15 @@ PROBE_PROGRAM = textwrap.dedent(
     )
     y = X[:, 0] - 0.25 * X[:, 2] + 0.1 * X[:, 5]
 
-    Xs = methods.MethodsSNV().fit_transform(X)
+    Xs = roles.SNV().fit_transform(X)
     np.testing.assert_allclose(Xs.mean(axis=1), 0.0, atol=1e-12)
     np.testing.assert_allclose(Xs.std(axis=1, ddof=0), 1.0, atol=1e-12)
 
-    pred = methods.MethodsPLS(n_components=2, cv=2, scale_x=True).fit(Xs, y).predict(Xs)
+    pred = np.ravel(roles.PLSRegression(n_components=2, scale_x=True).fit(Xs, y).predict(Xs))
     if pred.shape != (X.shape[0],):
-        raise AssertionError(f"unexpected MethodsPLS prediction shape: {pred.shape}")
+        raise AssertionError(f"unexpected PLSRegression prediction shape: {pred.shape}")
     if not np.all(np.isfinite(pred)):
-        raise AssertionError("MethodsPLS produced non-finite predictions")
+        raise AssertionError("PLSRegression produced non-finite predictions")
 
     print(
         json.dumps(

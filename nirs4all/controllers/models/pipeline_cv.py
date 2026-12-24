@@ -161,17 +161,9 @@ def make_pipeline_fold_splitter(
 
 
 def is_aom_estimator(estimator: Any) -> bool:
-    """Return whether an estimator belongs to the vendored AOM family."""
+    """Return whether an estimator belongs to the AOM family."""
 
-    cls = estimator.__class__
-    module = str(getattr(cls, "__module__", "")).lower()
-    name = str(getattr(cls, "__name__", "")).lower()
-    return (
-        "aom" in name
-        or "._aom_nirs." in module
-        or ".sklearn.aom_" in module
-        or module.endswith(".aom_pls_aomlib")
-    )
+    return "aom" in estimator.__class__.__name__.lower()
 
 
 def pipeline_cv_policy_enabled(policy: Any) -> bool:

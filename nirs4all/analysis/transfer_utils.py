@@ -15,7 +15,6 @@ from itertools import combinations, permutations
 from typing import Any
 
 import numpy as np
-from n4m import roles
 from sklearn.preprocessing import FunctionTransformer
 
 # Type alias for preprocessing items (object or string)
@@ -32,9 +31,9 @@ def get_transform_name(obj: Any) -> str:
         Human-readable name for the transform.
 
     Example:
-        >>> get_transform_name(StandardNormalVariate())
-        'StandardNormalVariate'
-        >>> get_transform_name(SavitzkyGolay(window_length=15))
+        >>> get_transform_name(roles.SNV())
+        'SNV'
+        >>> get_transform_name(roles.SavitzkyGolay(window_length=15))
         'SavitzkyGolay'
     """
     if obj is None:
@@ -96,8 +95,8 @@ def get_transform_signature(obj: Any) -> str:
         Unique signature string.
 
     Example:
-        >>> get_transform_signature(SavitzkyGolay(window_length=15))
-        'SavitzkyGolay(polyorder=3,window_length=15)'
+        >>> get_transform_signature(roles.SavitzkyGolay(window_length=15))
+        'SavitzkyGolay(window_length=15)'
     """
     if obj is None:
         return "None"
@@ -138,10 +137,10 @@ def normalize_preprocessing(
         ValueError: If string name not found in registry.
 
     Example:
-        >>> normalize_preprocessing(StandardNormalVariate())
-        StandardNormalVariate()
+        >>> normalize_preprocessing(roles.SNV())
+        roles.SNV()
         >>> normalize_preprocessing("snv")  # looks up in base preprocessings
-        StandardNormalVariate()
+        roles.SNV()
     """
     if item is None:
         return None
@@ -236,8 +235,8 @@ def apply_pipeline(X: np.ndarray, transforms: list[Any]) -> np.ndarray:
 
     Example:
         >>> from n4m.roles import FirstDerivative
-        >>> from nirs4all.operators.transforms import StandardNormalVariate
-        >>> transforms = [StandardNormalVariate(), FirstDerivative()]
+        >>> from n4m import roles
+        >>> transforms = [roles.SNV(), FirstDerivative()]
         >>> X_transformed = apply_pipeline(X, transforms)
     """
     X_out = X.copy()
@@ -266,9 +265,9 @@ def apply_preprocessing_objects(
 
     Example:
         >>> from n4m.roles import FirstDerivative
-        >>> from nirs4all.operators.transforms import StandardNormalVariate
-        >>> X_t = apply_preprocessing_objects(X, [StandardNormalVariate(), FirstDerivative()])
-        >>> X_t = apply_preprocessing_objects(X, StandardNormalVariate())  # single
+        >>> from n4m import roles
+        >>> X_t = apply_preprocessing_objects(X, [roles.SNV(), FirstDerivative()])
+        >>> X_t = apply_preprocessing_objects(X, roles.SNV())  # single
     """
     if transforms is None:
         return X.copy()
@@ -394,7 +393,7 @@ def apply_stacked_pipeline(
 
     Example:
         >>> # Object-based (recommended)
-        >>> apply_stacked_pipeline(X, [StandardNormalVariate(), FirstDerivative()])
+        >>> apply_stacked_pipeline(X, [roles.SNV(), FirstDerivative()])
         >>> # String-based (legacy)
         >>> apply_stacked_pipeline(X, "snv>d1")
     """
@@ -463,11 +462,11 @@ def generate_object_stacked_pipelines(
         List of (display_name, transforms_list) tuples.
 
     Example:
-        >>> transforms = [StandardNormalVariate(), FirstDerivative()]
+        >>> transforms = [roles.SNV(), FirstDerivative()]
         >>> pipelines = generate_object_stacked_pipelines(transforms, max_depth=2)
-        >>> # Returns: [("StandardNormalVariate", [SNV()]),
+        >>> # Returns: [("SNV", [roles.SNV()]),
         >>> #           ("FirstDerivative", [D1()]),
-        >>> #           ("StandardNormalVariate>FirstDerivative", [SNV(), D1()]),
+        >>> #           ("SNV>FirstDerivative", [roles.SNV(), D1()]),
         >>> #           ...]
     """
     pipelines = []
@@ -529,7 +528,7 @@ def apply_augmentation(
 
     Example:
         >>> # Object-based (recommended)
-        >>> apply_augmentation(X, [StandardNormalVariate(), [MSC(), FirstDerivative()]])
+        >>> apply_augmentation(X, [roles.SNV(), [MSC(), FirstDerivative()]])
         >>> # String-based (legacy)
         >>> apply_augmentation(X, ["snv", "msc>d1"])
     """

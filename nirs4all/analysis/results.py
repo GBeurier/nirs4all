@@ -88,9 +88,9 @@ class TransferResult:
     Result from evaluating a single preprocessing for transfer.
 
     Attributes:
-        name: Pipeline display name (e.g., 'StandardNormalVariate>FirstDerivative').
+        name: Pipeline display name (e.g., 'SNV>FirstDerivative').
         pipeline_type: Type of pipeline ('single', 'stacked', or 'augmented').
-        components: List of component names (e.g., ['StandardNormalVariate', 'FirstDerivative']).
+        components: List of component names (e.g., ['SNV', 'FirstDerivative']).
         transfer_score: Combined transfer metric score (higher is better).
         metrics: Dictionary of individual metric values.
         improvement_pct: Percentage improvement over raw baseline.
@@ -250,12 +250,12 @@ class TransferSelectionResults:
         Returns:
             List of preprocessing pipelines, where each pipeline is a list
             of transformer instances. For stacked pipelines like SNV>D1,
-            returns [[SNV(), D1()], ...].
+            returns [[roles.SNV(), D1()], ...].
 
         Example:
             >>> results = selector.fit(X_train, X_test)
             >>> pp_list = results.to_preprocessing_list(top_k=5)
-            >>> # pp_list = [[SNV()], [MSC()], [SNV(), D1()], ...]
+            >>> # pp_list = [[roles.SNV()], [MSC()], [roles.SNV(), D1()], ...]
             >>>
             >>> # Use in pipeline:
             >>> pipeline = [

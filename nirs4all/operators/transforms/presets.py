@@ -1,12 +1,13 @@
 from sklearn.pipeline import Pipeline
-
-import nirs4all.operators.transforms as pp
+from sklearn.preprocessing import FunctionTransformer
 
 
 def id_preprocessing():
     return FunctionTransformer()
 
 def savgol_only():
+    from n4m import roles
+
     return roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")
 
 def haar_only():

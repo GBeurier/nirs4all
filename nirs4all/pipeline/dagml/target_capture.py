@@ -263,7 +263,7 @@ def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
         raise DagMlUnsupported(
             "One native graph cannot mix classification and regression target domains. "
             + ("With three classes or more, a regressor learns the class numbers as quantities. For PLS-DA, use a classifier: "
-               "AOMPLSClassifier or POPPLSClassifier of nirs4all.operators.models, or PLSDA of n4m.roles. "
+               "PLSDA of n4m.roles. "
                if fallback == "classification" and not two_classes else "")
             + "Run these models as separate pipelines; top-level successive checkpoints are dispatched separately."
         )

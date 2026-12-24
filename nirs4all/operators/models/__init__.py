@@ -6,9 +6,9 @@ TensorFlow and PyTorch models are loaded lazily to avoid importing heavy
 frameworks at package load time.
 """
 import sys
-from importlib import import_module
 from typing import TYPE_CHECKING
 
+from .._removed_names import missing_name
 from .base import BaseModelOperator
 
 # TensorFlow models are loaded lazily to avoid importing TensorFlow at startup
@@ -33,42 +33,6 @@ from .sklearn.fckpls import FCKPLS, FractionalConvFeaturizer
 from .sklearn.oklmpls import OKLMPLS, IdentityFeaturizer, PolynomialFeaturizer, RBFFeaturizer
 from .sklearn.tabpfn_nirs import TabPFNNIRSRegressor
 
-_SKLEARN_LAZY_EXPORTS = {
-    "AOMPLSRegressor",
-    "POPPLSRegressor",
-    "LinearSpectralOperator",
-    "IdentityOperator",
-    "SavitzkyGolayOperator",
-    "DetrendProjectionOperator",
-    "ComposedOperator",
-    "NorrisWilliamsOperator",
-    "FiniteDifferenceOperator",
-    "WhittakerOperator",
-    "default_operator_bank",
-    "default_bank",
-    "compact_bank",
-    "extended_bank",
-    "bank_by_name",
-    "AOMPLSClassifier",
-    "POPPLSClassifier",
-    "AOMRidgeRegressor",
-    "AOMRidgeClassifier",
-    "AOMRidgeBlender",
-    "AOMRidgeAutoSelector",
-    "AOMRidgePLS",
-    "AOMRidgePLSCV",
-    "AOMMultiKernelRidge",
-    "AOMKernelizer",
-    "AOMMultiBranchMKL",
-    "AOMLocalRidge",
-    "FastAOMPLSRidge",
-    "FastAOMConfig",
-    "SingleChainPLSRidge",
-    "HardAOMChainPLSRidge",
-    "SoftAOMChainPLSRidge",
-    "SparseMultiKernelRidge",
-}
-
 # Lazy loading for TensorFlow models
 _tensorflow_exports = None
 
@@ -89,15 +53,11 @@ def _get_tensorflow_exports():
     return _tensorflow_exports
 
 def __getattr__(name):
-    """Lazy attribute access for native AOM/POP and TensorFlow models."""
-    if name in _SKLEARN_LAZY_EXPORTS:
-        value = getattr(import_module(".sklearn", __name__), name)
-        globals()[name] = value
-        return value
+    """Lazy attribute access for TensorFlow models."""
     tf_exports = _get_tensorflow_exports()
     if name in tf_exports:
         return tf_exports[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return missing_name(__name__)(name)
 
 __all__ = [
     "BaseModelOperator",
@@ -110,43 +70,6 @@ __all__ = [
     "RBFFeaturizer",
     "FCKPLS",
     "FractionalConvFeaturizer",
-    # AOM-PLS
-    "AOMPLSRegressor",
-    "POPPLSRegressor",
-    "LinearSpectralOperator",
-    "IdentityOperator",
-    "SavitzkyGolayOperator",
-    "DetrendProjectionOperator",
-    "ComposedOperator",
-    "NorrisWilliamsOperator",
-    "FiniteDifferenceOperator",
-    "WhittakerOperator",
-    "default_operator_bank",
-    "default_bank",
-    "compact_bank",
-    "extended_bank",
-    "bank_by_name",
-    # Classifiers
-    "AOMPLSClassifier",
-    "POPPLSClassifier",
-    # AOM-Ridge family
-    "AOMRidgeRegressor",
-    "AOMRidgeClassifier",
-    "AOMRidgeBlender",
-    "AOMRidgeAutoSelector",
-    "AOMRidgePLS",
-    "AOMRidgePLSCV",
-    "AOMMultiKernelRidge",
-    "AOMKernelizer",
-    "AOMMultiBranchMKL",
-    "AOMLocalRidge",
-    # FastAOM family
-    "FastAOMPLSRidge",
-    "FastAOMConfig",
-    "SingleChainPLSRidge",
-    "HardAOMChainPLSRidge",
-    "SoftAOMChainPLSRidge",
-    "SparseMultiKernelRidge",
     # TabPFN NIRS-tuned regressor (fixed AGG preprocessing, no HPO)
     "TabPFNNIRSRegressor",
     # Meta-model stacking

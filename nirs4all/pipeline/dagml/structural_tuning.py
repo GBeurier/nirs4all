@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
-from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
@@ -50,6 +49,8 @@ def is_structural_tuning_pipeline(pipeline: Any) -> bool:
 
 def _validate_preprocessing_alternatives(alternatives: Any, *, n_features: int | None = None) -> None:
     """Check declared chains without expanding native recipes or fitting operators."""
+    from n4m import roles
+
     if not isinstance(alternatives, list) or len(alternatives) < 2 or sum(item is None for item in alternatives) != 1:
         raise ValueError("structural preprocessing alternatives require exactly one None and at least one nonempty operator branch")
     for alternative in alternatives:
@@ -63,26 +64,24 @@ def _validate_preprocessing_alternatives(alternatives: Any, *, n_features: int |
                 if any(type(operator.get_params()[key]) is not bool for key in ("copy", "with_mean", "with_std")):
                     raise ValueError("StandardScaler constructor controls must be booleans")
             elif type(operator) is roles.SNV:
-                if (type(operator.axis) is not int or operator.axis != 1
-                        or type(operator.ddof) is not int or operator.ddof < 0
-                        or any(type(operator.get_params()[key]) is not bool for key in ("copy", "with_mean", "with_std"))
-                        or operator.copy is not True):
-                    raise ValueError("structural StandardNormalVariate requires axis=1, nonnegative integer ddof, boolean controls and copy=True")
+                if (type(operator.ddof) is not int or operator.ddof < 0
+                        or any(type(operator.get_params()[key]) is not bool for key in ("with_mean", "with_std"))
+                        or operator.zero_spread != "unscaled"):
+                    raise ValueError("structural SNV requires nonnegative integer ddof, boolean controls and zero_spread='unscaled'")
                 if n_features is not None and operator.with_std and operator.ddof >= n_features:
-                    raise ValueError("structural StandardNormalVariate ddof must be smaller than the feature width when with_std=True")
+                    raise ValueError("structural SNV ddof must be smaller than the feature width when with_std=True")
             elif type(operator) is roles.SavitzkyGolay:
                 if (type(operator.window_length) is not int or operator.window_length < 1
                         or type(operator.polyorder) is not int or not 0 <= operator.polyorder < operator.window_length
                         or type(operator.deriv) is not int or operator.deriv < 0
                         or isinstance(operator.delta, bool) or not isinstance(operator.delta, (int, float))
-                        or not math.isfinite(operator.delta) or operator.delta == 0
-                        or operator.copy is not True):
+                        or not math.isfinite(operator.delta) or operator.delta == 0):
                     raise ValueError("structural SavitzkyGolay requires a positive integer window_length, integer polyorder in [0, window_length), "
-                                     "nonnegative integer deriv, finite nonzero delta and copy=True")
+                                     "nonnegative integer deriv and finite nonzero delta")
                 if n_features is not None and operator.window_length > n_features:
                     raise ValueError("structural SavitzkyGolay window_length must not exceed the training feature width")
             else:
-                raise ValueError("structural preprocessing supports only StandardScaler, StandardNormalVariate and SavitzkyGolay instances in flat chains")
+                raise ValueError("structural preprocessing supports only StandardScaler, n4m.roles.SNV and n4m.roles.SavitzkyGolay instances in flat chains")
 
 
 def validate_structural_profile(pipeline: Any) -> tuple[list[Any], Any]:

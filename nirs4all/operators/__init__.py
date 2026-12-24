@@ -1,26 +1,12 @@
+from ._removed_names import missing_name
 from .base import SpectraTransformerMixin
 from .filters import SampleFilter
-from .transforms import IdentityTransformer, SavitzkyGolay, StandardNormalVariate, savgol
 
+__getattr__ = missing_name(__name__)
 __all__ = [
     # Base classes
     "SpectraTransformerMixin",
 
-
     # Sample filtering
     "SampleFilter",
-
-    # NIRS transformations
-    "SavitzkyGolay",
-    "savgol",
-
-    # Scalers
-
-    # Signal processing
-
-    # Features
-
-    # Sklearn aliases
-    "IdentityTransformer",
-    "StandardNormalVariate",
 ]

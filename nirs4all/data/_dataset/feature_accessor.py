@@ -289,8 +289,8 @@ class FeatureAccessor:
 
         Examples:
             >>> # After preprocessing
-            >>> from nirs4all.preprocessing import SavitzkyGolay
-            >>> sg = SavitzkyGolay(window=11, polyorder=2)
+            >>> from n4m import roles
+            >>> sg = roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp")
             >>> X_sg = sg.fit_transform(dataset.x({}))
             >>> dataset.add_features(
             ...     X_sg, ["SavitzkyGolay_11_2"], source=0

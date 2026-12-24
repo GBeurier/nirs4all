@@ -79,9 +79,9 @@ pipeline = [MinMaxScaler(), ShuffleSplit(n_splits=5, test_size=0.25, random_stat
     + """
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
+from n4m import roles
 dataset = synth(300, 300)
-pipeline = [StandardNormalVariate(), SavitzkyGolay(window_length=11, polyorder=2), ShuffleSplit(n_splits=3, test_size=0.25, random_state=0), {"model": PLSRegression(n_components=8)}]
+pipeline = [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"), ShuffleSplit(n_splits=3, test_size=0.25, random_state=0), {"model": PLSRegression(n_components=8)}]
 """,
     # Generator sweep (4 variants x 3 folds): measures variant scheduling/amortization.
     "sweep_or": _CASE_COMMON

@@ -93,7 +93,7 @@ def route_operator(
         declaration = _import_class(fqn)(**merged)
         if has_categorical_target_output(declaration):
             return declaration
-    if fqn.startswith(("n4m.roles.", "n4m.feature_selection.", "nirs4all.operators.methods.")):
+    if fqn.startswith(("n4m.roles.", "n4m.feature_selection.")):
         raise ValueError(f"{fqn} requires a Core Methods controller")
     cls = _import_class(fqn)
     if fqn in {

@@ -883,23 +883,15 @@
       "label": "Standard Normal Variate",
       "shortName": "SNV",
       "subcategoryId": "scatter_correction",
-      "description": "Row-wise standardization (StandardNormalVariate)",
+      "description": "Row-wise standardization (n4m.roles.SNV)",
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "axis": 1,
         "with_mean": true,
         "with_std": true,
-        "ddof": 0,
-        "copy": true
+        "ddof": 0
       },
       "editableParams": [
-        {
-          "name": "axis",
-          "type": "integer",
-          "description": "",
-          "default": 1
-        },
         {
           "name": "with_mean",
           "type": "boolean",
@@ -917,16 +909,10 @@
           "type": "integer",
           "description": "",
           "default": 0
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.scalers.StandardNormalVariate"
+      "classPath": "n4m:preprocessing.scatter.snv"
     },
     {
       "id": "birch",
@@ -15009,7 +14995,7 @@
         "polyorder": 3,
         "deriv": 0,
         "delta": 1.0,
-        "copy": true
+        "mode": "interp"
       },
       "editableParams": [
         {
@@ -15037,14 +15023,14 @@
           "default": 1.0
         },
         {
-          "name": "copy",
-          "type": "boolean",
+          "name": "mode",
+          "type": "string",
           "description": "",
-          "default": true
+          "default": "interp"
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.nirs.SavitzkyGolay"
+      "classPath": "n4m:preprocessing.derivatives.savitzky_golay"
     },
     {
       "id": "random_x_operation",

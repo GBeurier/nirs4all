@@ -3,7 +3,6 @@ name: Methods installed package ABI
 'on':
   pull_request:
     paths:
-    - nirs4all/operators/methods/**
     - nirs4all/api/native_*.py
     - nirs4all/api/run.py
     - nirs4all/pipeline/dagml/**

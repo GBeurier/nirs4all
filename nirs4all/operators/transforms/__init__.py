@@ -1,5 +1,6 @@
+from .._removed_names import missing_name
 from .features import FlattenPreprocessing
-from .nirs import PYBASELINES_METHODS, PyBaselineCorrection, SavitzkyGolay, pybaseline_correction, savgol
+from .nirs import PYBASELINES_METHODS, PyBaselineCorrection, pybaseline_correction
 from .presets import (
     decon_set,
     dumb_and_dumber_set,
@@ -18,25 +19,12 @@ from .presets import (
     special_set,
     transf_set,
 )
-
-# Import the remaining host scalers.
-from .scalers import IdentityTransformer, StandardNormalVariate
 from .sequence import RaggedSeriesEncoder
 
-# Common shorthand aliases used throughout docs, examples, and README
-SNV = StandardNormalVariate
-
+__getattr__ = missing_name(__name__)
 __all__ = [
     "RaggedSeriesEncoder",
 
-    # Sklearn aliases
-    "IdentityTransformer",  # sklearn.preprocessing.FunctionTransformer alias
-    "StandardNormalVariate",
-    "SNV",
-
-    # NIRS transformations
-    "SavitzkyGolay",
-    "savgol",
     # Baseline correction (pybaselines wrapper)
     "PYBASELINES_METHODS",
     "pybaseline_correction",

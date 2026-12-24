@@ -35,7 +35,6 @@ Requirements
 from __future__ import annotations
 
 import numpy as np
-from n4m import roles
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.preprocessing import StandardScaler
 
@@ -139,6 +138,7 @@ class TabPFNNIRSRegressor(RegressorMixin, BaseEstimator):
         return X[:, self.subsample_idx_]
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> TabPFNNIRSRegressor:
+        from n4m import roles
         from tabpfn import TabPFNRegressor
 
         X = np.asarray(X, dtype=np.float64)
@@ -147,8 +147,6 @@ class TabPFNNIRSRegressor(RegressorMixin, BaseEstimator):
 
         self.sg_ = roles.SavitzkyGolay(window_length=self.sg_window_length, polyorder=self.sg_polyorder, deriv=self.sg_deriv, mode="interp")
         X_sg = self.sg_.fit_transform(X)
-
-        from n4m import roles
 
         self.osc_ = roles.OSC(n_components=self.osc_n_components)
         self.osc_.fit(X_sg, y)

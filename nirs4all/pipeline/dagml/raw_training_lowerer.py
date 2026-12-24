@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 import numpy as np
-from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
 from nirs4all.data.dataset import SpectroDataset
@@ -391,23 +390,22 @@ def _supported_linear_steps(pipeline: Any) -> tuple[list[Any], Any, dict[str, st
 
 def _portable_methods_pls_params(steps: list[Any]) -> dict[str, Any]:
     """Normalize raw PLS or the published SNV -> Savitzky-Golay -> PLS lane."""
+    from n4m import roles
 
     native_pipeline: dict[str, Any] | None = None
     if len(steps) == 1:
         model_step = steps[0]
     elif len(steps) == 3:
-        snv = _exact_public_operator(steps[0], roles.SNV, "StandardNormalVariate")
-        savgol = _exact_public_operator(steps[1], roles.SavitzkyGolay, "SavitzkyGolay")
+        snv = _exact_public_operator(steps[0], roles.SNV, "n4m.roles.SNV")
+        savgol = _exact_public_operator(steps[1], roles.SavitzkyGolay, "n4m.roles.SavitzkyGolay")
         if (
-            type(snv.axis) is not int
-            or snv.axis != 1
-            or snv.with_mean is not True
+            snv.with_mean is not True
             or snv.with_std is not True
             or type(snv.ddof) is not int
             or snv.ddof != 0
-            or snv.copy is not True
+            or snv.zero_spread != "unscaled"
         ):
-            raise ValueError("portable Methods StandardNormalVariate parameters are outside the native contract")
+            raise ValueError("portable Methods SNV parameters are outside the native contract")
         window = savgol.window_length
         polyorder = savgol.polyorder
         if (
@@ -421,9 +419,9 @@ def _portable_methods_pls_params(steps: list[Any]) -> dict[str, Any]:
             or isinstance(savgol.delta, bool)
             or not isinstance(savgol.delta, (int, float))
             or float(savgol.delta) != 1.0
-            or savgol.copy is not True
+            or savgol.mode != "interp"
         ):
-            raise ValueError("portable Methods SavitzkyGolay requires parameters inside the native contract")
+            raise ValueError("portable Methods SavitzkyGolay requires mode='interp' and parameters inside the native contract")
         native_pipeline = {
             "schema_version": 1,
             "pipeline_type": "n4m.snv_savgol_smooth.v1",
@@ -434,7 +432,7 @@ def _portable_methods_pls_params(steps: list[Any]) -> dict[str, Any]:
     else:
         raise ValueError(
             "portable Methods training supports PLSRegression or the exact "
-            "StandardNormalVariate -> SavitzkyGolay -> PLSRegression order"
+            "n4m.roles.SNV -> n4m.roles.SavitzkyGolay -> PLSRegression order"
         )
 
     if not isinstance(model_step, Mapping) or set(model_step) != {"model"}:
