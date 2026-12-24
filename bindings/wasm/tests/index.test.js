@@ -365,6 +365,18 @@ test('R-shaped train augmentation normalizes from JSON and YAML with role recipe
   ] }, { methods: roleMethods }), /outside the current/);
 });
 
+test('YAML scalars with two readings are refused, exact texts are kept', () => {
+  const load = (value) => loadPipelineDefinition(`value: ${value}\npipeline: []`);
+  for (const text of ['010', '-010', '+07', '08', '1_000', '1_0.5', '1.0_5', '1:30', '1:30:45', '1:30.5', 'yes', 'No', 'ON', 'off']) {
+    for (const value of [text, `[1, ${text}]`, `{${text}: 1}`]) {
+      assert.throws(() => load(value), (error) => error.message.startsWith(`ambiguous YAML value '${text}'`), value);
+    }
+    for (const value of [`'${text}'`, `"${text}"`, `!!str ${text}`]) assert.doesNotThrow(() => load(value), value);
+  }
+  for (const text of ['2026-12-24', '10:75', '1.2.3_4', 'y', '10', '0', '0.5', 'true']) assert.doesNotThrow(() => load(text), text);
+  assert.throws(() => load('[1'), /flow/i);
+});
+
 test('historical shared parity fixtures keep JSON and YAML in lockstep', () => {
   const fixtureDir = new URL('../../../tests/parity/fixtures/', import.meta.url);
   const names = readdirSync(fixtureDir)
