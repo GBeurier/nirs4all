@@ -132,17 +132,8 @@ This runs three different pipeline types:
 - **TensorFlow Pipeline** - Tests neural network functionality
 - **Optuna Pipeline** - Tests hyperparameter optimization
 
-**Expected output**:
-```
-🧪 NIRS4ALL Integration Test...
-==================================================
-✅ PLSRegression - completed successfully (5.4s)
-✅ NICON Neural Network - completed successfully (8.0s)
-✅ Optuna Optimization - completed successfully (1.2s)
-
-🎉 Integration test PASSED!
-🚀 NIRS4ALL is ready for use!
-```
+The last line says how many tests passed. A framework that is not installed is skipped: without
+TensorFlow, the test ends with `Partial success: 2/3 tests passed`.
 
 ### Verify GPU Support
 

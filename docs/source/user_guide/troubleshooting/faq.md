@@ -60,15 +60,18 @@ dataset = DatasetConfigs({
 ### How do I handle multiple data sources?
 
 ```python
-dataset = DatasetConfigs([
-    {"path": "nir.csv", "source_name": "NIR"},
-    {"path": "raman.csv", "source_name": "Raman"},
-])
+dataset = DatasetConfigs({
+    "train_x": ["nir.csv", "raman.csv"],
+    "train_y": "targets.csv",
+})
 ```
 
-### Error: "Could not infer target column"
+The rows of all files must be in the same order. The sources are named `source_0` and
+`source_1`. See {doc}`/user_guide/pipelines/multi_source` to choose the names.
 
-Your dataset doesn't have a clear target column. Specify it explicitly via `global_params`:
+### Error: "Target array contains only NaN values. The dataset has no target"
+
+Declare a targets file with `train_y`. If the target is a column of the feature file, name it:
 
 ```python
 dataset = DatasetConfigs({
@@ -77,12 +80,12 @@ dataset = DatasetConfigs({
 })
 ```
 
-### Error: "Sample count mismatch between X and y"
+### Error: "Row count mismatch: X(...) Y(...)"
 
 Your feature matrix and target array have different numbers of samples. Check your data file for:
-- Missing values
-- Misaligned rows
-- Header issues
+- Missing rows in one of the files
+- A file without a header line: the first row is read as the header
+- A file with a header line that you declared without one
 
 ---
 
@@ -106,10 +109,11 @@ result = nirs4all.run(
 
 ### Why do I need cross-validation in my pipeline?
 
-Cross-validation (e.g., `ShuffleSplit`, `KFold`) is required to:
-- Split data into train/test sets
-- Evaluate model generalization
-- Generate out-of-fold predictions
+A splitter (for example `ShuffleSplit` or `KFold`) is used to:
+- Measure each model on rows that it did not learn, and select the best one
+- Generate out-of-fold predictions, which stacking and some branches need
+
+Without a splitter, the pipeline runs, and `result.cv_best_score` is `nan`.
 
 ### How do I save my results?
 
@@ -126,9 +130,10 @@ result = nirs4all.run(
 )
 ```
 
-### Error: "No splitter found in pipeline"
+### Warning: `NoSplitEvaluationWarning`
 
-Add a cross-validation splitter before your model:
+The pipeline has several candidates and no splitter, so no validation score can compare
+them. Add a splitter before your model:
 
 ```python
 pipeline = [
@@ -137,7 +142,7 @@ pipeline = [
 ]
 ```
 
-### Error: "Pipeline must contain at least one model step"
+### Error: "The pipeline has no model step"
 
 Add a model to your pipeline:
 
@@ -233,9 +238,9 @@ Use `finetune_params`:
 
 See {doc}`/user_guide/models/hyperparameter_tuning` for details.
 
-### Error: "Model does not support classification"
+### Which model for classification?
 
-Some models are regression-only. For classification, use:
+A regressor given text labels learns them as numbers. For classification, use a classifier:
 - `nicon_classification` instead of `nicon`
 - `RandomForestClassifier` instead of `RandomForestRegressor`
 
@@ -309,7 +314,6 @@ for pred in result.top(5):
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 analyzer = PredictionAnalyzer(result.predictions)
-analyzer.plot_scatter()
 analyzer.plot_top_k(k=10)
 analyzer.plot_heatmap(x_var="model_name", y_var="preprocessings")
 ```

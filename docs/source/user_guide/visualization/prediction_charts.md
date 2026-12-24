@@ -241,9 +241,6 @@ fig = analyzer.plot_heatmap(
     rank_metric='rmse',
     rank_partition='val',
     rank_agg='best',          # Select best model per cell
-```
-
-![Heatmap Chart](../../assets/heatmap.png)
     display_metric='r2',
     display_partition='test',
     display_agg='mean',       # Show mean R2 in cell
@@ -251,6 +248,8 @@ fig = analyzer.plot_heatmap(
     show_counts=True
 )
 ```
+
+![Heatmap Chart](../../assets/heatmap.png)
 
 **Title Format**:
 - `"{display_agg} {display_metric} in {display_partition} (rank on {rank_agg} {rank_metric} in {rank_partition})"`

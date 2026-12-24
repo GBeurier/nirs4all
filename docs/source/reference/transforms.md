@@ -73,7 +73,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 |-------|---------------|-------------|
 | `roles.SavitzkyGolay` | `window_length=5`, `polyorder=2`, `deriv=0`, `delta=1.0`, `mode="mirror"` | Savitzky-Golay polynomial smoothing and optional derivative computation |
 | `roles.Gaussian` | `order=0`, `sigma=1` | Gaussian smoothing. Set order=2 for the former second derivative. |
-| `roles.WaveletDenoise` | `family="db4"`, `level=5`, `mode="periodization"`, `threshold_mode="soft"`, `noise_estimator="median"` | Multi-level wavelet decomposition with thresholding for denoising |
+| `roles.WaveletDenoise` | `family="db4"`, `level=3`, `mode="periodization"`, `threshold_mode="soft"`, `noise_estimator="median"` | Multi-level wavelet decomposition with thresholding for denoising |
 
 ---
 
@@ -121,7 +121,7 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `roles.OSC` | `n_components=1`, `scale=True` | Orthogonal Signal Correction -- removes Y-orthogonal variation from X (supervised, requires y) |
-| `roles.EPO` | `differences="design"`, `scale=True` | External Parameter Orthogonalization -- removes variation correlated with external parameters (e.g., temperature) |
+| `roles.EPO` | `differences="regression"`, `scale=True` | External Parameter Orthogonalization -- removes variation correlated with external parameters (e.g., temperature) |
 
 ```{note}
 `roles.OSC` requires `y` during `fit()`. `roles.EPO` takes the training design as its second argument in `fit(X_train, D_train)` with `differences="design"`.
@@ -148,9 +148,9 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 |-------|---------------|-------------|
 | `roles.Wavelet` | `family="haar"`, `mode="periodization"` | Single-level Discrete Wavelet Transform |
 | `roles.Haar` | *(none)* | Approximation followed by detail coefficients. Odd lengths repeat the final value. |
-| `roles.WaveletFeatures` | `family="db4"`, `max_level=5`, `n_coeffs_per_level=10` | Extracts statistical features from wavelet decomposition at multiple scales |
-| `roles.WaveletPCA` | `family="db4"`, `max_level=4`, `per_level=True`, `n_components=3`, `whiten=True` | Multi-scale PCA on wavelet coefficients for compact multi-resolution representation |
-| `roles.WaveletSVD` | `family="db4"`, `max_level=4`, `per_level=True`, `n_components=3` | Multi-scale SVD on wavelet coefficients (no centering, works for sparse data) |
+| `roles.WaveletFeatures` | `family="haar"`, `max_level=3`, `n_coeffs_per_level=0` | Extracts statistical features from wavelet decomposition at multiple scales |
+| `roles.WaveletPCA` | `family="haar"`, `max_level=2`, `per_level=False`, `n_components=5`, `whiten=False` | Multi-scale PCA on wavelet coefficients for compact multi-resolution representation |
+| `roles.WaveletSVD` | `family="haar"`, `max_level=2`, `per_level=False`, `n_components=5` | Multi-scale SVD on wavelet coefficients (no centering, works for sparse data) |
 
 ---
 
@@ -158,10 +158,10 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `roles.CARS` | `n_components=10`, `n_runs=50`, `n_variables_ratio_start=1.0`, `n_variables_ratio_end=0.1`, `n_folds=5`, `fit_samples_ratio=0.8` | Competitive Adaptive Reweighted Sampling for wavelength selection (requires y) |
-| `roles.UVE` | `n_components=10`, `resampling="monte_carlo"`, `n_runs=100`, `ratio=0.8`, `threshold_percentile=99` | Monte-Carlo Uninformative Variable Elimination (requires y) |
-| `roles.FlexiblePCA` | `n_components=0.95`, `whiten=False`, `svd_solver="full"` | PCA with flexible specification: int for count, float in (0,1) for variance ratio |
-| `roles.FlexibleSVD` | `n_components=0.95`, `algorithm="full"` | Truncated SVD with flexible specification: int for count, float in (0,1) for variance ratio |
+| `roles.CARS` | `n_components=2`, `n_runs=50`, `n_variables_ratio_start=1.0`, `n_variables_ratio_end=0`, `n_folds=5`, `fit_samples_ratio=0.9` | Competitive Adaptive Reweighted Sampling for wavelength selection (requires y) |
+| `roles.UVE` | `n_components=2`, `resampling="plan"`, `n_runs=3`, `ratio=0.75`, `threshold_percentile=-1` | Uninformative Variable Elimination (requires y). `resampling="monte_carlo"` draws random subsets |
+| `roles.FlexiblePCA` | `n_components=5`, `whiten=False`, `svd_solver="auto"` | PCA with flexible specification: int for count, float in (0,1) for variance ratio |
+| `roles.FlexibleSVD` | `n_components=5`, `algorithm="auto"` | Truncated SVD with flexible specification: int for count, float in (0,1) for variance ratio |
 
 ---
 

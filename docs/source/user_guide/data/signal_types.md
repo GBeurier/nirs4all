@@ -38,8 +38,8 @@ nirs4all can automatically detect the signal type using value range analysis and
 ```python
 from nirs4all.data import DatasetConfigs
 
-# Load data (signal type detected automatically)
-dataset = DatasetConfigs("path/to/data")
+# Load the data
+dataset = DatasetConfigs("path/to/data").get_dataset_at(0)
 
 # Check detected signal type
 signal_type, confidence, reason = dataset.detect_signal_type(src=0)
@@ -68,7 +68,7 @@ The detection algorithm uses multiple heuristics:
 
 ## Manual Signal Type Setting
 
-Override automatic detection when you know the signal type:
+Override automatic detection when you know the signal type. Then give `dataset` to `nirs4all.run`:
 
 ```python
 from nirs4all.data.signal_type import SignalType
@@ -223,7 +223,7 @@ from nirs4all.data import DatasetConfigs
 dataset = DatasetConfigs({
     "train_x": ["nir_spectra.csv", "vis_spectra.csv"],
     "train_y": "targets.csv"
-})
+}).get_dataset_at(0)
 
 # Check signal types for each source
 for src_idx in range(2):

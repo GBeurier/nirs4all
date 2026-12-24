@@ -314,7 +314,7 @@ from n4m import roles
 
 # Resample to match training wavelengths
 resampler = roles.Resampler(target_wavelengths=training_wavelengths)
-X_aligned = resampler.fit(X_new, wavelengths=new_wavelengths).transform(X_new)
+X_aligned = resampler.fit(X_new, axis=new_wavelengths).transform(X_new)
 
 preds = nirs4all.predict(model="model.n4a", data=X_aligned)
 ```

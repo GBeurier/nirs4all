@@ -155,6 +155,10 @@ models require independent inner folds and are refused on this route.
 
 ### CSV Configuration
 
+By default, a CSV file has `;` between the columns, `.` as decimal point and a first
+row of column names. These settings are not detected. Declare what your file uses,
+in `train_x_params` for one file or in `global_params` for all files:
+
 ```python
 dataset = DatasetConfigs({
     "train_x": "spectra.csv",
@@ -162,10 +166,23 @@ dataset = DatasetConfigs({
         "delimiter": ";",           # Column separator
         "decimal_separator": ",",   # Decimal point
         "has_header": True,         # First row is header
-        "na_policy": "drop"         # Handle missing values
+        "na_policy": "remove_sample"  # Drop rows with a missing value
     }
 })
+
+# For a folder
+dataset = DatasetConfigs({
+    "folder": "path/to/data/",
+    "global_params": {"delimiter": ";", "decimal_separator": ","}
+})
 ```
+
+With a wrong setting, the cells are not read as numbers, and the run stops with
+`NA values detected and na_policy is 'abort'`. Two cases are common:
+
+- the message names a long column such as `1000,1010,1020`: declare `"delimiter": ","`;
+- the message names your first band: declare `"decimal_separator": ","`. A column of
+  sample names among the spectra gives the same message. Move it to a metadata file.
 
 ### Excel Configuration
 
@@ -325,6 +342,7 @@ sources are named `source_0`, `source_1`, … in the order of the list:
 
 ```python
 pipeline = [
+    KFold(n_splits=5),  # This branch needs a splitter
     {"branch": {"by_source": True, "steps": {
         "source_0": [roles.SNV(), FirstDerivative()],  # NIR source
         "source_1": [StandardScaler()],                            # Markers source
@@ -559,6 +577,7 @@ dataset = DatasetConfigs({
 })
 ```
 
+(handle-missing-values)=
 ### Handle Missing Values
 
 ```python

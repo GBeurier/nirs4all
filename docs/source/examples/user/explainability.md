@@ -213,8 +213,9 @@ shap.plots.waterfall(shap_values[0])
 wavelengths = np.linspace(1000, 2500, X.shape[1])
 feature_names = [f"{w:.0f}nm" for w in wavelengths]
 
-# Use with SHAP
-shap.plots.beeswarm(shap_values, feature_names=feature_names)
+# Use with SHAP: the plots read the names from the explanation
+shap_values.feature_names = feature_names
+shap.plots.beeswarm(shap_values)
 ```
 
 ---

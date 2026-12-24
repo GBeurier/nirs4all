@@ -143,7 +143,7 @@ No dataset? Generate synthetic NIRS spectra to get started:
 import nirs4all
 
 # Generate realistic synthetic NIRS data
-dataset = nirs4all.generate.regression(
+dataset = nirs4all.generate(
     n_samples=500,
     components=["water", "protein", "lipid"],
     complexity="realistic",

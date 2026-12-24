@@ -1,99 +1,54 @@
 # Logging System User Guide
 
-This guide explains how to use the nirs4all logging system for structured, configurable output.
+This guide explains what `nirs4all.run` prints, and how to use the logger of nirs4all in your own scripts.
 
 ## Overview
 
-The nirs4all logging system provides:
+The logger of nirs4all provides:
 
-- **Human-readable console output** optimized for researchers
-- **Machine-parseable file logging** for automation and analysis
-- **Progress bars** with TTY-aware display
+- **Console output** with a level that you choose
+- **Log files** for the messages of your own scripts, as text or JSON Lines
+- **Progress bars** that adapt to the terminal
 - **Context tracking** for runs, branches, and sources
-- **ASCII-safe output** for HPC/cluster environments
+- **ASCII output** for HPC and cluster terminals
 
 ## Quick Start
 
 ```python
 import nirs4all
 
-# Basic usage - logging is configured automatically
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
-
-# With logging options
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    verbose=2,              # Detailed output
-    log_file=True,          # Write to workspace/logs/
-    log_format="pretty",    # Human-readable format
-    use_unicode=True,       # Use Unicode symbols
-    use_colors=True,        # ANSI colors
-)
 ```
+
+A run prints one line at the start and one line at the end:
+
+```
+[INFO] Training pipeline with engine='dag-ml'
+[SUCCESS] DAG-ML completed: RMSECV=0.3810
+```
+
+The scores of all models are in the result, not in the log. See
+{doc}`/user_guide/predictions/analyzing_results`.
 
 ## Verbosity Levels
 
-| Level | Name | Use Case |
+`verbose` sets the lowest level that is printed.
+
+| `verbose` | Level | What a run prints |
 |-------|------|----------|
-| 0 | Quiet | Silent operation, errors only. Best for production/notebooks |
-| 1 | Standard | Key milestones and results. **Recommended for research** |
-| 2 | Debug | Detailed operation, troubleshooting |
-| 3 | Trace | Full trace with per-fold/per-step details |
-
-### What you see at each level
-
-**verbose=0 (Quiet)**
-```
-Only warnings and errors - no progress information.
-```
-
-**verbose=1 (Standard)**
-```
-> Loading data...
-  [OK] Loaded dataset: 3,482 samples x 2,150 features
-
-> Evaluating pipelines...
-  * Progress: 21/42 (50%) -- best RMSE: 0.389
-  [OK] Evaluation complete
-
-> Training best model...
-  [OK] Model trained: CV_RMSE=0.381
-```
-
-**verbose=2 (Debug)**
-```
-Everything from verbose=1, plus:
-- Configuration details (seeds, versions)
-- Pipeline generation/pruning statistics
-- Cache hits/misses
-- Per-pipeline evaluation summaries
-- Memory/GPU usage warnings
-```
+| 0 | WARNING | Warnings and errors only |
+| 1 | INFO | The start line and the end line, with the validation score |
+| 2 | DEBUG | Same as 1, and the debug messages of your own loggers |
+| 3 | TRACE | Same as 2 |
 
 ## Configuration Options
 
 ### nirs4all.run() Parameters
 
-```python
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-
-    # Verbosity
-    verbose=1,              # 0-3, controls log level
-
-    # File logging
-    log_file=True,          # Write logs to files
-    log_format="pretty",    # "pretty", "minimal", or "json"
-    json_output=False,      # Also write JSON Lines file
-
-    # Display settings
-    use_unicode=True,       # Unicode symbols (False for ASCII)
-    use_colors=True,        # ANSI colors (auto-detect TTY)
-    show_progress_bar=True, # Show progress bars
-)
-```
+`verbose` is the only logging option of `run`. `run` refuses `log_file`, `log_format`,
+`json_output`, `use_unicode`, `use_colors` and `show_progress_bar=True`. Set the first
+five with `configure_logging`, as shown in [File Logging](#file-logging), or use the
+environment variables.
 
 ### Environment Variables
 
@@ -182,54 +137,36 @@ with spinner("Loading large dataset") as s:
 
 ## File Logging
 
-### Log File Location
-
-When `log_file=True`, logs are written to:
-```
-{workspace}/logs/{run_id}.log      # Human-readable
-{workspace}/logs/{run_id}.jsonl    # JSON Lines (if json_output=True)
-```
-
-### Log Rotation
-
-Logs are automatically rotated based on:
-
-- **Count**: Keep last N runs (default: 100)
-- **Age**: Remove logs older than N days (default: 30)
-- **Size**: Rotate when file exceeds N bytes (optional)
-
-Old logs are compressed with gzip to save space.
+`configure_logging` writes the messages of the nirs4all loggers to files. Give `log_dir`:
+without it, no file is written.
 
 ```python
-from nirs4all.core.logging import configure_logging
+from nirs4all.core.logging import configure_logging, get_logger
 
 configure_logging(
     log_file=True,
     log_dir="./workspace/logs",
-    max_log_runs=50,        # Keep last 50 runs
-    max_log_age_days=14,    # Remove after 14 days
-    max_log_bytes=10_000_000,  # Rotate at 10MB
-    compress_logs=True,     # Gzip old logs
+    json_output=True,          # Also write JSON Lines
+    max_log_runs=50,           # Keep the last 50 log files (default: 100)
+    max_log_age_days=14,       # Remove files older than 14 days (default: 30)
+    max_log_bytes=10_000_000,  # Start a new file at 10 MB (default: no limit)
+    compress_logs=True,        # Compress old files with gzip
 )
+get_logger("my_script").info("Spectra checked")
 ```
 
-### JSON Lines Format
+The files are:
 
-For integration with log aggregation systems (ELK, Loki, etc.):
-
-```python
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    log_file=True,
-    json_output=True,  # Write .jsonl file
-)
+```
+{log_dir}/{run_id}.log      # Text
+{log_dir}/{run_id}.jsonl    # JSON Lines, with json_output=True
 ```
 
-JSON log entries look like:
-```json
-{"ts": "2025-12-16T19:12:03.041+01:00", "level": "INFO", "run_id": "R-20251216-191203", "message": "Loading data...", "phase": "data"}
-{"ts": "2025-12-16T19:12:05.882+01:00", "level": "INFO", "run_id": "R-20251216-191203", "message": "Data loaded", "samples": 3482, "features": 2150}
+```{note}
+`nirs4all.run` sets the logging again from `verbose`, and this closes the log file. The
+file does not receive the messages of the run. Call `configure_logging` again after
+the run to write more messages. To keep the console output of a script, redirect it:
+`python my_script.py > run.log 2>&1`.
 ```
 
 ## Context Tracking
@@ -298,89 +235,18 @@ def my_function():
 
 ## HPC/Cluster Environments
 
-For HPC systems without Unicode support:
+For terminals without Unicode or colors, set the environment variables before Python starts:
 
-```python
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    use_unicode=False,  # ASCII-only symbols
-    use_colors=False,   # No ANSI escape codes
-)
-```
-
-Or set environment variables:
 ```bash
 export NIRS4ALL_ASCII_ONLY=1
 export NIRS4ALL_NO_COLOR=1
-```
-
-## Example Output
-
-### Standard Run (verbose=1)
-
-```
-================================================================================
-  nirs4all run: wheat_protein_analysis
-  Started: 2025-12-16 19:12:03
-================================================================================
-
-> Loading data...
-  [OK] Loaded wheat_nir: 3,482 samples x 2,150 features
-
-> Building cross-validation splits...
-  [OK] 5-fold GroupKFold ready
-
-> Evaluating pipelines...
-  * Progress: 21/42 (50%) -- best RMSE: 0.389
-  [OK] Evaluation complete
-
-> Training best model...
-  [OK] Model trained: CV_RMSE=0.381
-
-================================================================================
-  [OK] Run completed in 2m 5.9s
-
-  Best pipeline: SavGol(w=11) -> PCA(n=150) -> TabPFN
-  Metrics: RMSE=0.381  R2=0.82
-================================================================================
-```
-
-### With Branching (verbose=2)
-
-```
-> Entering branch block (4 branches)...
-  |
-  |-- [branch:snv] SNV preprocessing
-  |   * fold 1/5: RMSE=0.412
-  |   * fold 2/5: RMSE=0.398
-  |   [OK] CV_RMSE=0.405
-  |
-  |-- [branch:msc] MSC preprocessing
-  |   [OK] CV_RMSE=0.392
-  |
-  |-- [branch:savgol] Savitzky-Golay
-  |   [OK] CV_RMSE=0.381  <- best
-  |
-
-> Branch comparison:
-  +------------+----------+-------+
-  | Branch     | CV_RMSE  | Rank  |
-  +------------+----------+-------+
-  | savgol     | 0.381    | 1     |
-  | msc        | 0.392    | 2     |
-  | snv        | 0.405    | 3     |
-  +------------+----------+-------+
 ```
 
 ## Troubleshooting
 
 ### Logs not appearing
 
-Check verbosity level:
-```python
-result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)  # INFO level
-```
+Check the verbosity level: `verbose=0` prints warnings and errors only.
 
 ### Progress bars not working
 
@@ -388,16 +254,8 @@ Progress bars require a TTY. In non-interactive environments (notebooks, CI), th
 
 ### Unicode errors on cluster
 
-```python
-result = nirs4all.run(pipeline=pipeline, dataset=dataset, use_unicode=False)
-```
+Set `NIRS4ALL_ASCII_ONLY=1`, see [HPC/Cluster Environments](#hpc-cluster-environments).
 
 ### Finding log files
 
-```python
-from nirs4all.core.logging import get_config
-
-config = get_config()
-if config._file_handler:
-    print(f"Log file: {config._file_handler.get_log_file_path()}")
-```
+They are in the `log_dir` given to `configure_logging`.

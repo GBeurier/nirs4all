@@ -490,9 +490,10 @@ from a raw feature matrix alone.
 
 Estimators including POPPLS retain their own internal CV by default. To
 require the pipeline split, set `{"fit_inputs": {"fold_ids": "pipeline"}}`
-on the model or preprocessing step. For AOM and POP models, set
-`train_params.use_pipeline_folds_for_aom` to `"required"` for the same
-guarantee, `"auto"` for optional forwarding, or `False` to disable forwarding.
+on the model or preprocessing step. For `AOMPLSRegressor` of
+`n4m.model_selection.aom_search`, set `train_params.use_pipeline_folds_for_aom`
+to `"required"` for the same guarantee, `"auto"` for optional forwarding, or
+`False` to disable forwarding. The AOM nodes of `n4m.roles` make their own folds.
 Full-training refits can reuse the original folds.
 
 Each fit slice numbers surviving folds from zero. Roles declaring

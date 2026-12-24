@@ -59,7 +59,7 @@ NIRS4ALL bridges the gap between spectroscopic data and machine learning by prov
 - **Advanced PLS Models** — AOM-PLS, POP-PLS, OPLS, DiPLS, MBPLS, and 15+ PLS variants with automatic operator selection
 - **Multi-Backend ML** — Seamless integration with scikit-learn, TensorFlow, PyTorch, and JAX
 - **Declarative Pipelines** — Define complex workflows with simple, readable syntax
-- **Parallel Execution** — Multi-core pipeline variant execution via joblib
+- **Parallel Execution** — Several cores for the scikit-learn models that accept `n_jobs`
 - **Hyperparameter Tuning** — Built-in Optuna integration for automated optimization
 - **Rich Visualizations** — Performance heatmaps, candlestick plots, SHAP explanations
 - **Model Deployment** — Export trained pipelines as portable `.n4a` bundles
@@ -165,38 +165,44 @@ result = nirs4all.run(
 )
 
 # Access results
-print(f"Best RMSE: {result.best_rmse:.4f}")
-print(f"Best R²: {result.best_r2:.4f}")
+print(f"Validation RMSE: {result.cv_best_score:.4f}")
+print(f"Test RMSE: {result.best_rmse:.4f}")
+print(f"Test R²: {result.best_r2:.4f}")
 
 # Export for deployment
 result.export("exports/best_model.n4a")
 ```
+
+`best_rmse` and `best_r2` are measured on the test rows of the dataset. Without test rows, they are `nan`: use
+`cv_best_score`. Files are read with `;` between columns, a decimal point and a header line. For another format, see
+[loading data](docs/source/user_guide/data/loading_data.md).
 
 ### Session for Multiple Runs
 
 ```python
 import nirs4all
 from sklearn.preprocessing import MinMaxScaler
+from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 
 with nirs4all.session(verbose=1, save_artifacts=True) as s:
     # Compare models with shared configuration
     pls_result = nirs4all.run(
-        pipeline=[MinMaxScaler(), PLSRegression(n_components=10)],
+        pipeline=[MinMaxScaler(), KFold(5), PLSRegression(n_components=10)],
         dataset="data/wheat",
         name="PLS",
         session=s
     )
 
     rf_result = nirs4all.run(
-        pipeline=[MinMaxScaler(), RandomForestRegressor(n_estimators=100)],
+        pipeline=[MinMaxScaler(), KFold(5), RandomForestRegressor(n_estimators=100)],
         dataset="data/wheat",
         name="RandomForest",
         session=s
     )
 
-    print(f"PLS: {pls_result.best_rmse:.4f} | RF: {rf_result.best_rmse:.4f}")
+    print(f"PLS: {pls_result.cv_best_score:.4f} | RF: {rf_result.cv_best_score:.4f}")
 ```
 
 ### sklearn Integration with SHAP

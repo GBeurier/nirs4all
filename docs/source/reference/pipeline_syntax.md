@@ -989,6 +989,7 @@ each source on its own, use a `by_source` branch.
 ```python
 from n4m import roles
 pipeline = [
+    KFold(n_splits=5),
     {"branch": {"by_source": True, "steps": {
         "source_0": [roles.SNV(), FirstDerivative()],
         "source_1": [roles.MSC()],
@@ -998,7 +999,7 @@ pipeline = [
 ]
 ```
 
-Name every source. The sources of a list are named `source_0`, `source_1`, … in
+Different steps for each source need a splitter. Name every source. The sources of a list are named `source_0`, `source_1`, … in
 order. A list under `steps` applies the same steps to each source. `concat` joins
 the prepared sources side by side: shape `(n, sum_of_features)`.
 

@@ -92,8 +92,10 @@ ignores feature values, so moving it across the scaler keeps its row IDs.
 ```python
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
 
 pipeline = [
+    KFold(n_splits=5),  # This branch needs a splitter
     {"branch": {
         "by_source": True,
         "steps": {
@@ -114,20 +116,21 @@ Portable YAML equivalent: {doc}`/reference/nodes/merge`.
 
 ```python
 pipeline = [
-    {"_cartesian_": {
-        "scatter": {"_or_": [
+    {"_cartesian_": [
+        {"_or_": [  # scatter correction
             {"class": "n4m:preprocessing.scatter.snv"},
             {"class": "n4m:preprocessing.scatter.msc"},
             None,
         ]},
-        "derivative": {"_or_": [
+        {"_or_": [  # derivative
             None,
             {
                 "class": "n4m:preprocessing.derivatives.savitzky_golay",
                 "params": {"window_length": 15, "polyorder": 2, "deriv": 1, "mode": "interp"},
             },
         ]},
-    }},
+    ]},
+    {"split": {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 5}}},
     {"model": {
         "class": "sklearn.cross_decomposition.PLSRegression",
         "params": {"n_components": {"_range_": [5, 15, 5]}},
@@ -180,6 +183,7 @@ pred = nirs4all.predict(
     chain_id="stored-chain-id",
     data=X_new,
     workspace_path="workspace",
+    trust_host_state=True,  # Loading the model can run Python code: trust the workspace
 )
 ```
 

@@ -89,6 +89,7 @@ dataset = DatasetConfigs(
     configurations,              # Path(s) or configuration dict(s)
     task_type="auto",            # Force task type
     signal_type=None,            # Override signal type
+    repetition=None,             # Metadata column that names the physical sample
     aggregate=None,              # Aggregation column or True
     aggregate_method=None,       # Aggregation method
     aggregate_exclude_outliers=None  # Exclude outliers before aggregation
@@ -102,6 +103,7 @@ dataset = DatasetConfigs(
 | `configurations` | str, dict, list | *required* | Path, config dict, or list of either |
 | `task_type` | str, list | `"auto"` | Task type per dataset |
 | `signal_type` | str, list | `None` | Signal type override |
+| `repetition` | str, list | `None` | Metadata column of the physical sample. Its scans stay in one fold |
 | `aggregate` | str, bool, list | `None` | Aggregation setting |
 | `aggregate_method` | str, list | `None` | Method: "mean", "median", "vote" |
 | `aggregate_exclude_outliers` | bool, list | `None` | Exclude outliers via T² |
@@ -137,7 +139,7 @@ dataset = DatasetConfigs(
 | `has_header` | bool | `True` | First row is header |
 | `header_unit` | str | `"cm-1"` | Unit of the column names. Declare `"nm"` for wavelengths: the unit is not detected |
 | `signal_type` | str | `"auto"` | Spectral signal type |
-| `na_policy` | str | `"drop"` | Missing value handling |
+| `na_policy` | str | `"auto"` | Missing value handling |
 | `target_column` | str | `None` | Target column name (combined files) |
 | `sheet_name` | str | first sheet | Excel sheet name |
 | `key` | str | first array | Array name in an `.npz` file |
@@ -169,10 +171,14 @@ dataset = DatasetConfigs(
 
 | Value | Description |
 |-------|-------------|
-| `"drop"` | Drop rows with missing values |
-| `"fill_mean"` | Fill with column mean |
-| `"fill_median"` | Fill with column median |
-| `"fill_zero"` | Fill with zeros |
+| `"auto"` | Same as `"abort"` |
+| `"abort"` | Stop with an error on a missing value |
+| `"remove_sample"` | Drop the rows with a missing value |
+| `"remove_feature"` | Drop the bands with a missing value |
+| `"replace"` | Fill as `na_fill_config` says, with 0 by default |
+| `"ignore"` | Keep the missing values for a later step |
+
+See {ref}`handle-missing-values` for the details.
 
 ### Task Type Options
 

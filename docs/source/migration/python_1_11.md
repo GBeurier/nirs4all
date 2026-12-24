@@ -31,12 +31,15 @@ replacement. Write `from n4m import roles` at the top of your script, then copy 
 | `AOMRidgeBlender()`, `AOMRidgeAutoSelector()`, `FastAOMPLSRidge()` | `roles.AOMRidgeBlender()`, or a [recipe to copy](../user_guide/models/aom_models.md#recipes-for-removed-models) | no |
 
 The other AOM classes, the operators and their banks have no replacement. Where the last column says "no", train again
-and compare the scores. Four points need care:
+and compare the scores. Five points need care:
 
 - Write `window_length`, `polyorder` and `mode` for `roles.SavitzkyGolay`. Its own defaults are 5, 2 and `"mirror"`,
   not those of 1.10.
 - `n4m.model_selection.AOMPLSRegressor`, without `aom_search`, is another algorithm. `AOMPLSAomlibRegressor` becomes
   the `AOMPLSRegressor` of `aom_search` too, with `max_components` in place of `n_components`.
+- The AOM classes of `n4m.roles` take other arguments: `AOMRidgeBlender(outer_cv=4, inner_cv=4)` becomes
+  `roles.AOMRidgeBlender(cv=4)`. Remove `use_pipeline_folds_for_aom` from `train_params`: these classes make their own
+  folds. The table of {doc}`/reference/models` gives the arguments.
 - `StandardNormalVariate(axis=0)` has no equal. `StandardScaler()` of scikit-learn is the usual choice, but it is
   another method: it keeps the mean and deviation of the training rows.
 - `roles.SNV` and `roles.SavitzkyGolay` return 64-bit numbers. In a recipe, predictions can then move after the fifth

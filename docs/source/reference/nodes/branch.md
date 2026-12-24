@@ -389,7 +389,7 @@ provides complete data construction and prediction replay.
 
 With a `site` metadata column containing `site_a` and `site_b`, each cohort can
 receive different preprocessing. The following fragment assumes equal output
-widths and uses the Python legacy lane for metadata separation.
+widths.
 
 ::::{tab-set}
 :sync-group: language
@@ -497,8 +497,7 @@ columns are not joined side by side with site B's columns.
 A tag records a flag without removing rows. This example flags spectra whose
 variance is below 0.8 in the synthetic data's arbitrary units, then gives them a
 different transform. The threshold is a demonstration, not a universal spectral
-quality criterion. Use this fragment with the synthetic dataset above and the
-Python legacy lane.
+quality criterion. Use this fragment with the synthetic dataset above.
 
 ::::{tab-set}
 :sync-group: language

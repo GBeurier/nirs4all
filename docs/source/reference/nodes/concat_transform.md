@@ -144,7 +144,7 @@ learned feature constructions.
 | Transformer | One parallel block |
 | Nested list | Sequential chain forming one parallel block |
 | Nested `concat_transform` | Parallel concatenation inside a block |
-| `null` / Python `None` | Pass through incoming features |
+| `FunctionTransformer` of scikit-learn | Pass through incoming features. `run` refuses `null` / Python `None` |
 
 Keep 31 raw wavelengths and add three PCA scores **after SNV**:
 
@@ -169,7 +169,9 @@ Keep 31 raw wavelengths and add three PCA scores **after SNV**:
     },
     {
       "concat_transform": [
-        null,
+        {
+          "class": "sklearn.preprocessing.FunctionTransformer"
+        },
         [
           {
             "class": "n4m:preprocessing.scatter.snv"
@@ -208,7 +210,7 @@ pipeline:
       shuffle: true
       random_state: 17
 - concat_transform:
-  - null
+  - class: sklearn.preprocessing.FunctionTransformer
   - - class: n4m:preprocessing.scatter.snv
     - class: sklearn.decomposition.PCA
       params:
@@ -228,9 +230,10 @@ from n4m import roles
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import FunctionTransformer
 
 pipeline = [{'split': KFold(n_splits=3, shuffle=True, random_state=17)},
- {'concat_transform': [None, [roles.SNV(), PCA(n_components=3)]]},
+ {'concat_transform': [FunctionTransformer(), [roles.SNV(), PCA(n_components=3)]]},
  {'model': Ridge(alpha=1.0)}]
 ```
 :::

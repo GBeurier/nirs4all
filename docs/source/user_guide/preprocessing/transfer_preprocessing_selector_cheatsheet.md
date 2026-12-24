@@ -163,7 +163,7 @@ results = selector.fit(X_train, X_test)
 
 # Get rankings
 results.best                    # Top TransferResult
-results.top(k=10)               # Top 10 results
+results.ranking[:10]            # Top 10 results
 results.ranking                 # All results (sorted)
 
 # Export

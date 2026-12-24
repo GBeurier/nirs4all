@@ -54,6 +54,7 @@ dataset = nirs4all.generate.regression(n_samples=500)
 dataset = nirs4all.generate.regression(
     n_samples=1000,
     target_range=(0, 100),           # Scale targets to 0-100
+    complexity="realistic",          # The default "simple" has no protein
     target_component="protein",       # Use protein concentration as target
     distribution="lognormal",         # Lognormal concentration distribution
     random_state=42
@@ -243,23 +244,22 @@ Temperature variations cause peak shifts, intensity changes, and band broadening
 
 ```python
 from nirs4all.synthesis import (
-    SyntheticDatasetBuilder,
     EnvironmentalEffectsConfig,
+    SyntheticNIRSGenerator,
     TemperatureConfig,
 )
 
-dataset = (
-    SyntheticDatasetBuilder(n_samples=1000, random_state=42)
-    .with_features(complexity="realistic")
-    .with_targets(component=0, range=(0, 100))
-    .with_environmental_effects(
+generator = SyntheticNIRSGenerator(
+    complexity="realistic",
+    environmental_config=EnvironmentalEffectsConfig(
         temperature=TemperatureConfig(
-            sample_temperature=35.0,      # °C above reference (25°C)
+            sample_temperature=35.0,      # °C (reference: 25 °C)
             temperature_variation=5.0,    # Sample-to-sample variation
         ),
-    )
-    .build()
+    ),
+    random_state=42,
 )
+X, C, E = generator.generate(n_samples=1000)  # spectra, concentrations, pure spectra
 ```
 
 | Effect | Description | Impact on Spectra |
@@ -273,20 +273,20 @@ dataset = (
 Water content and activity affect hydrogen bonding and water band shapes:
 
 ```python
-from nirs4all.synthesis import MoistureConfig
+from nirs4all.synthesis import EnvironmentalEffectsConfig, MoistureConfig, SyntheticNIRSGenerator
 
-dataset = (
-    SyntheticDatasetBuilder(n_samples=1000, random_state=42)
-    .with_features(complexity="realistic")
-    .with_environmental_effects(
+generator = SyntheticNIRSGenerator(
+    complexity="realistic",
+    environmental_config=EnvironmentalEffectsConfig(
         moisture=MoistureConfig(
             water_activity=0.65,          # Water activity (0-1)
             moisture_content=0.12,        # Fractional moisture
             free_water_fraction=0.4,      # Fraction of free water
         ),
-    )
-    .build()
+    ),
+    random_state=42,
 )
+X, C, E = generator.generate(n_samples=1000)
 ```
 
 ### Particle Size Effects (Scattering)
@@ -295,15 +295,15 @@ Particle size affects scattering in diffuse reflectance measurements:
 
 ```python
 from nirs4all.synthesis import (
-    ScatteringEffectsConfig,
     ParticleSizeConfig,
     ParticleSizeDistribution,
+    ScatteringEffectsConfig,
+    SyntheticNIRSGenerator,
 )
 
-dataset = (
-    SyntheticDatasetBuilder(n_samples=1000, random_state=42)
-    .with_features(complexity="realistic")
-    .with_scattering_effects(
+generator = SyntheticNIRSGenerator(
+    complexity="realistic",
+    scattering_effects_config=ScatteringEffectsConfig(
         particle_size=ParticleSizeConfig(
             distribution=ParticleSizeDistribution(
                 mean_size_um=50.0,        # Mean particle size (μm)
@@ -311,9 +311,10 @@ dataset = (
                 distribution="lognormal", # Distribution type
             ),
         ),
-    )
-    .build()
+    ),
+    random_state=42,
 )
+X, C, E = generator.generate(n_samples=1000)
 ```
 
 ### Combined Effects
@@ -344,7 +345,7 @@ generator = SyntheticNIRSGenerator(
         particle_size=ParticleSizeConfig(
             distribution=ParticleSizeDistribution(mean_size_um=60.0)
         ),
-        emsc=EMSCConfig(multiplicative_range=(0.85, 1.15)),
+        emsc=EMSCConfig(multiplicative_scatter_std=0.15, additive_scatter_std=0.05),
     ),
     random_state=42,
 )
@@ -372,7 +373,7 @@ Evaluate how realistic your synthetic data is compared to real reference data us
 ```python
 from nirs4all.synthesis import compute_spectral_realism_scorecard
 
-# Compare synthetic data to real reference data
+# X_real: your spectra, X_synth: synthetic spectra on the same wavelengths
 score = compute_spectral_realism_scorecard(
     real_spectra=X_real,
     synthetic_spectra=X_synth,
@@ -434,7 +435,7 @@ from nirs4all.synthesis import AcceleratedGenerator
 # Automatically uses GPU if available (JAX/CuPy)
 gen = AcceleratedGenerator(random_state=42)
 
-# Generate large batch efficiently
+# wavelengths, E and C: generator.wavelengths and the outputs of generator.generate()
 X = gen.generate_batch(
     n_samples=100000,
     wavelengths=wavelengths,
@@ -666,21 +667,26 @@ For detailed band assignments with literature references, see {doc}`/developer/s
 
 ```python
 # Single component target with scaling
-dataset = nirs4all.generate.builder(n_samples=1000)
+dataset = (
+    nirs4all.generate.builder(n_samples=1000)
+    .with_features(complexity="realistic")  # "simple" has no protein
     .with_targets(
         component="protein",       # Use one component
         range=(0, 100),            # Scale to percentage
         distribution="lognormal"
     )
     .build()
+)
 
 # Multi-output regression (all components as targets)
-dataset = nirs4all.generate.builder(n_samples=1000)
+dataset = (
+    nirs4all.generate.builder(n_samples=1000)
     .with_targets(
         component=None,            # Use all components
         range=(0, 1),              # Normalize
     )
     .build()
+)
 ```
 
 ## Exporting Synthetic Data
@@ -769,9 +775,8 @@ my_component = SpectralComponent(
 )
 
 # Create library with custom and predefined components
-library = ComponentLibrary()
+library = ComponentLibrary.from_predefined(["water", "protein"])
 library.add_component(my_component)
-library.add_from_predefined(["water", "protein"])
 
 # Generate with custom library
 generator = SyntheticNIRSGenerator(
@@ -859,8 +864,8 @@ for preproc in [MinMaxScaler(), StandardScaler(), roles.SNV(), roles.MSC(), Firs
 | `ComponentLibrary` | Collection of spectral components |
 | `SpectralComponent` | Single chemical component definition |
 | `NIRBand` | Single absorption band (Voigt profile) |
-| `NonLinearTargetProcessor` | Non-linear target complexity |
-| `NonLinearTargetConfig` | Configuration for target complexity |
+| `targets.NonLinearTargetProcessor` | Non-linear target complexity |
+| `targets.NonLinearTargetConfig` | Configuration for target complexity |
 
 ### Environmental & Scattering Classes (Phase 3)
 
@@ -869,13 +874,11 @@ for preproc in [MinMaxScaler(), StandardScaler(), roles.SNV(), roles.MSC(), Firs
 | `TemperatureConfig` | Temperature effect configuration |
 | `MoistureConfig` | Moisture/water activity configuration |
 | `EnvironmentalEffectsConfig` | Combined environmental effects |
-| `EnvironmentalEffectsSimulator` | Apply temperature and moisture effects |
 | `ParticleSizeConfig` | Particle size distribution configuration |
 | `ParticleSizeDistribution` | Sample particle size distributions |
 | `EMSCConfig` | EMSC-style scattering configuration |
 | `ScatteringCoefficientConfig` | Scattering coefficient generation |
 | `ScatteringEffectsConfig` | Combined scattering effects |
-| `ScatteringEffectsSimulator` | Apply particle size and scattering effects |
 
 ### Validation & Benchmarking Classes (Phase 4)
 

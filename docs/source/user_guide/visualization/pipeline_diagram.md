@@ -23,28 +23,9 @@ Pipeline Diagram with Branching Structure
 
 ## Basic Usage
 
-### From Execution Trace
-
-The recommended way to create a pipeline diagram is from an execution trace, which captures actual runtime shapes:
-
-```python
-from nirs4all.visualization import PipelineDiagram
-
-# Run your pipeline
-result = nirs4all.run(pipeline, dataset, verbose=1)
-
-# Get the execution trace
-trace = result.execution_trace
-
-# Create diagram from trace
-diagram = PipelineDiagram.from_trace(trace, result.predictions)
-fig = diagram.render(title="My Pipeline Structure")
-fig.savefig("pipeline_diagram.png", dpi=150, bbox_inches='tight')
-```
-
 ### From Pipeline Definition
 
-You can also create a diagram from a pipeline definition (without runtime shapes):
+Create a diagram from a pipeline definition. `initial_shape` gives the shape of the dataset, and the diagram follows it from step to step:
 
 ```python
 from nirs4all.visualization import PipelineDiagram
@@ -130,6 +111,7 @@ The diagram automatically handles branched pipelines:
 from n4m import roles
 pipeline = [
     MinMaxScaler(),
+    ShuffleSplit(n_splits=5),
     {"branch": [
         [roles.SNV(), PLSRegression(n_components=10)],
         [roles.Detrend(), PLSRegression(n_components=8)],
@@ -153,6 +135,7 @@ Multi-source datasets with per-source preprocessing:
 ```python
 from n4m import roles
 pipeline = [
+    ShuffleSplit(n_splits=5),
     {"branch": {"by_source": True, "steps": {
         "source_0": [roles.SNV(), FirstDerivative()],
         "source_1": [roles.MSC(), roles.Detrend()],
@@ -229,8 +212,8 @@ For quick visualization:
 from nirs4all.visualization import plot_pipeline_diagram
 
 fig = plot_pipeline_diagram(
-    trace=execution_trace,
-    predictions=predictions,
+    pipeline_steps=pipeline,
+    predictions=result.predictions,
     show_shapes=True,
     title="My Pipeline"
 )
@@ -238,7 +221,7 @@ fig = plot_pipeline_diagram(
 
 ## Best Practices
 
-1. **Use execution traces**: They provide accurate runtime shapes
+1. **Give `initial_shape`**: The diagram can then show the shape after each step
 2. **Enable show_shapes**: Helps understand data flow
 3. **Save high DPI**: Use `dpi=150` or higher for presentations
 4. **Add titles**: Descriptive titles help document experiments

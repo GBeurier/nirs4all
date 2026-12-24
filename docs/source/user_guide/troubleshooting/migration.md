@@ -279,8 +279,8 @@ sources:
     params:
       header_unit: cm-1
 
-targets:
-  path: data/targets.csv
+train_y: data/Y_train.csv
+test_y: data/Y_test.csv
 
 task_type: regression
 ```
@@ -298,11 +298,14 @@ variations:
     train_x: data/X_snv_train.csv
     test_x: data/X_snv_test.csv
 
-variation_mode: compare
-targets:
-  path: data/Y.csv
+variation_mode: concat
+train_y: data/Y_train.csv
+test_y: data/Y_test.csv
 task_type: regression
 ```
+
+`concat` reads each variation as one source. To compare the variations, run the pipeline
+once for each file: `variation_mode: compare` is refused.
 
 ### Converting Configurations
 
@@ -337,8 +340,8 @@ sources:
       - path: data/sensor2_test.csv
         partition: test
 
-targets:
-  path: data/Y.csv
+train_y: data/Y_train.csv
+test_y: data/Y_test.csv
 ```
 
 ### Validation Commands

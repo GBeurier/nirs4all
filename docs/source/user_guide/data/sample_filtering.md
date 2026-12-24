@@ -386,6 +386,9 @@ Preview filtering effects before applying:
 ```python
 report = report_gen.create_report(
     filters=[...],
+    X=X_train,
+    y=y_train,
+    sample_indices=sample_indices,
     dry_run=True  # Don't actually exclude
 )
 report.print_report()
