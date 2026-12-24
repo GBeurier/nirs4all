@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from nirs4all.pipeline.steps.parser import ParsedStep
     from nirs4all.spectra.spectra_dataset import SpectroDataset
 
+import dis
 import inspect
 import sys
 import warnings
@@ -141,6 +142,13 @@ class TransformerMixinController(OperatorController):
                 parameter = parameters.get("y") or parameters.get("Y")
                 if parameter is not None and parameter.default is inspect.Parameter.empty:
                     return True
+                # The usual fit(X, y=None) of a user learns from y when its code reads y, also in a comprehension.
+                # scikit-learn itself reads y only to check it.
+                code = getattr(inspect.unwrap(function), "__code__", None)
+                if parameter is not None and code is not None and function.__module__.partition(".")[0] not in {"sklearn", "nirs4all", "n4m"}:
+                    read = [name for item in dis.get_instructions(code) if "LOAD_FAST" in item.opname for name in np.atleast_1d(item.argval)]
+                    if parameter.name in {*read, *code.co_cellvars}:
+                        return True
             except (TypeError, ValueError):
                 pass
         return False

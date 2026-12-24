@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
 import pytest
 from n4m import roles
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
@@ -92,14 +93,35 @@ def test_fit_on_all_never_gives_test_targets_to_a_supervised_transform(steps: li
         np.testing.assert_allclose(predictions, expected.reshape(18, 1), atol=1e-4)
 
 
-def test_fit_on_all_fits_an_unsupervised_transform_on_all_spectra_without_targets() -> None:
+class _Centre(_OptionalTarget):
+    """Takes ``y`` as scikit-learn asks, and does not read it."""
+
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> _Centre:
+        self.shift_ = np.mean(X, axis=0)
+        return self
+
+
+class _Correlated(_OptionalTarget):
+    """Weight the columns by their covariance with the target, read in a comprehension."""
+
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> _Correlated:
+        self.shift_ = np.array([0.0 if y is None else np.mean(column * np.ravel(y)) for column in np.asarray(X).T])
+        return self
+
+
+@pytest.mark.parametrize("transform", [_Centre(), _OptionalTarget(), _Correlated()], ids=["ignores-y", "reads-y", "reads-y-in-a-comprehension"])
+def test_fit_on_all_uses_all_spectra_unless_the_transform_reads_the_targets(transform: Any) -> None:
     X, y = _data(1)
     X[60:] += 5.0
     y[60:] = 1000.0
-    transform = _OptionalTarget().fit(X)
-    expected = LinearRegression().fit(transform.transform(X[:60]), y[:60]).predict(transform.transform(X[60:]))
-    predictions = _final_test_predictions([KFold(3), {"preprocessing": _OptionalTarget(), "fit_on_all": True}, LinearRegression()], X, y)
+    reads_y = not isinstance(transform, _Centre)
+    fitted = clone(transform).fit(X[:60], y[:60]) if reads_y else clone(transform).fit(X)
+    expected = LinearRegression().fit(fitted.transform(X[:60]), y[:60]).predict(fitted.transform(X[60:]))
+    with warnings.catch_warnings(record=True) as given:
+        warnings.simplefilter("always")
+        predictions = _final_test_predictions([KFold(3), {"preprocessing": transform, "fit_on_all": True}, LinearRegression()], X, y)
     np.testing.assert_allclose(predictions, expected, rtol=1e-3)
+    assert any("`fit_on_all` has no effect" in str(item.message) for item in given) == reads_y
 
 
 def test_a_supervised_transform_learns_from_targets_before_a_multi_block_model() -> None:

@@ -539,9 +539,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   groups. A repetition that is in both is still refused.
 - **Recheck runs with `fit_on_all: True` on a step that learns from
   targets**, such as a supervised selector. The final model received the test
-  targets, and its test score was too good: an RMSE of 0.881 in one example is
-  now 1.106. Such a step now fits on the training rows only. A step that learns
-  from the spectra alone still fits on all rows, and no longer receives `y`.
+  targets, so its test score could be too good. Such a step now fits on the
+  training rows only, and a warning says so. This includes your own class with
+  `fit(self, X, y=None)` when its code reads `y`. A step that learns from the
+  spectra alone still fits on all rows, and no longer receives `y`.
 - **Recheck multi-target runs that combine a supervised transform with sample
   augmentation or `fit_on_all`.** The transform received the first target
   only. It now receives all of them, as on the other routes. A selector that
