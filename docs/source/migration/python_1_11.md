@@ -593,15 +593,15 @@ Give the same operators, folds and penalties: the default banks are not the same
 The two classifiers are new implementations, and their results are not those of 1.10.0.
 The page of each method in the Methods documentation lists the differences.
 
-Three classes have no equal, but another form gives the same errors. The errors were
-measured on 8 datasets with 3 random splits each. A ratio below 1 means a smaller error
+Three classes have no equal, but another form has errors as low on average. The errors
+were measured on 9 datasets with 3 random splits each. A ratio below 1 means a smaller error
 than the class of 1.10.0.
 
 | Class of 1.10.0 | What to write | Error, new / old |
 | --- | --- | --- |
-| `AOMRidgeBlender` | The stack below | 0.91 (0.79 to 1.01) |
-| `AOMRidgeAutoSelector` | The search below | 0.94 (0.80 to 1.05) |
-| `FastAOMPLSRidge`, `FastAOMConfig` | `roles.AOMPLS(max_components=15)` | 1.00 (0.86 to 1.17) |
+| `AOMRidgeBlender` | The stack below | 0.91 (0.81 to 1.00) |
+| `AOMRidgeAutoSelector` | The search below | 0.94 (0.81 to 1.03) |
+| `FastAOMPLSRidge`, `FastAOMConfig` | `{"_or_": [None, roles.SNV()]}`, then `roles.AOMPLS()` | 0.89 (0.84 to 0.94) |
 
 ```python
 import numpy as np
@@ -633,7 +633,7 @@ search = [folds, {"_or_": [None, roles.SNV(), roles.MSC(), roles.AsLS()]},
 ```
 
 `roles.AOMRidgeBlender` has the same name as the old class and blends other candidates.
-It is about 70 times faster, with an error 9 % larger (1 % to 20 %).
+It is about 70 times faster, with an error 7 % larger (-1 % to 17 %).
 These classes were removed and have no replacement: `AOMMultiBranchMKL`, `AOMLocalRidge`,
 `SparseMultiKernelRidge` and the operators with their banks.
 
