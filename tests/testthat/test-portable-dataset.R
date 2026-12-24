@@ -11,12 +11,11 @@ kennard_stone <- function(X, n_train) {
   }
   unname(chosen)
 }
-# Ridge with the declared Methods defaults: centred y, X centred and divided by
-# its population standard deviation.
+# Ridge with the defaults of `n4m.Ridge`: X and y centred, X not scaled.
 ridge <- function(X, y, X_new, alpha) {
-  Z <- scale(X, scale = apply(X, 2L, stats::sd) * sqrt(1 - 1 / nrow(X)))
+  Z <- scale(X, scale = FALSE)
   beta <- solve(crossprod(Z) + alpha * diag(ncol(X)), crossprod(Z, y - mean(y)))
-  as.vector(scale(X_new, attr(Z, "scaled:center"), attr(Z, "scaled:scale")) %*% beta) + mean(y)
+  as.vector(scale(X_new, attr(Z, "scaled:center"), FALSE) %*% beta) + mean(y)
 }
 
 fixture <- function() {

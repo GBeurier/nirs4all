@@ -21,6 +21,9 @@
   default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,
   which the class paths of the Python SDK keep. Write the values in the recipe to
   keep the old numbers. Saved models and `nirs4all_savgol()` do not change.
+- **Changed results.** In `nirs4all_run_portable_pipeline()`, `n4m.Ridge` no longer
+  scales the features by default, as in `nirs4all_fit()` and scikit-learn. Write
+  `scale_x = TRUE` to keep the old numbers.
 - `nirs4all_run_portable_pipeline()` accepts every recipe that Core accepts, as
   Python and JavaScript do. R had its own shorter list of models, selectors and
   parameters: it refused `n4m:models.pls.pcr`, `n4m:selection.uve` or
