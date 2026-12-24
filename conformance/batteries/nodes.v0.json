@@ -4,7 +4,7 @@
  "methods": {
   "package": "1.10.1",
   "abi": "2.32.0",
-  "library_sha256": "61909c2e96cab999b2e04ebec44206cde884930b29cf1b8eede619c3a2b6d2ad"
+  "library_sha256": "4eba641076ee569648d47566b4de12713c97406861a72efaddc196fa53fc7dc2"
  },
  "downstream": {
   "regression": {
@@ -15,15 +15,15 @@
   }
  },
  "counts": {
-  "nodes": 220,
-  "cases": 342,
+  "nodes": 222,
+  "cases": 346,
   "cases_by_role": {
    "transform": 149,
    "filter": 5,
    "augmenter": 45,
    "splitter": 19,
    "regressor": 106,
-   "classifier": 12,
+   "classifier": 16,
    "multi_source": 6
   },
   "excluded": 48
@@ -326,7 +326,21 @@
      "type": "int_array",
      "required": false,
      "default": [
-      2
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
      ],
      "min": 1
     },
@@ -1072,7 +1086,7 @@
      "name": "max_components",
      "type": "int",
      "required": false,
-     "default": 3,
+     "default": 15,
      "min": 1
     },
     {
@@ -1081,13 +1095,13 @@
      "required": false,
      "default": [
       0,
-      7,
-      7,
       8,
       8,
       9,
       9,
-      10,
+      9,
+      7,
+      7,
       15
      ],
      "min": 0,
@@ -1100,12 +1114,12 @@
      "default": [
       0,
       0,
-      1,
       2,
       4,
-      6,
-      9,
-      12,
+      7,
+      10,
+      13,
+      14,
       15,
       16
      ],
@@ -1116,21 +1130,21 @@
      "type": "double_array",
      "required": false,
      "default": [
+      11,
+      2,
+      21,
+      3,
+      11,
+      2,
       1,
-      2,
-      5,
-      2,
-      7,
-      2,
-      7,
-      2,
+      21,
+      3,
       1,
       11,
       2,
       2,
-      5,
-      5,
       1,
+      2,
       1
      ]
     },
@@ -1138,7 +1152,7 @@
      "name": "cv",
      "type": "int",
      "required": false,
-     "default": 3,
+     "default": 5,
      "min": 2
     },
     {
@@ -1148,19 +1162,7 @@
      "default": true
     },
     {
-     "name": "scale_x",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
      "name": "center_y",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
-     "name": "scale_y",
      "type": "bool",
      "required": false,
      "default": true
@@ -1199,6 +1201,174 @@
      },
      "compare": [
       "predict"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
+   "id": "aom_pop.aom_pls_da",
+   "roles": [
+    "classifier"
+   ],
+   "node_kinds": [
+    "model"
+   ],
+   "capabilities": [
+    "predict_proba",
+    "decision_function",
+    "predict_labels",
+    "serializable"
+   ],
+   "state_format": "classifier",
+   "inputs": {
+    "labels": "required",
+    "fold_ids": "optional"
+   },
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "selection",
+     "type": "enum",
+     "required": false,
+     "default": "global",
+     "choices": [
+      "global",
+      "per_component"
+     ]
+    },
+    {
+     "name": "n_components",
+     "type": "int",
+     "required": false,
+     "default": 0,
+     "min": 0
+    },
+    {
+     "name": "max_components",
+     "type": "int",
+     "required": false,
+     "default": 15,
+     "min": 1
+    },
+    {
+     "name": "op_kinds",
+     "type": "int_array",
+     "required": false,
+     "default": [
+      0,
+      8,
+      8,
+      9,
+      9,
+      9,
+      7,
+      7,
+      15
+     ],
+     "min": 0,
+     "max": 18
+    },
+    {
+     "name": "param_offsets",
+     "type": "int_array",
+     "required": false,
+     "default": [
+      0,
+      0,
+      2,
+      4,
+      7,
+      10,
+      13,
+      14,
+      15,
+      16
+     ],
+     "min": 0
+    },
+    {
+     "name": "op_params",
+     "type": "double_array",
+     "required": false,
+     "default": [
+      11,
+      2,
+      21,
+      3,
+      11,
+      2,
+      1,
+      21,
+      3,
+      1,
+      11,
+      2,
+      2,
+      1,
+      2,
+      1
+     ]
+    },
+    {
+     "name": "cv",
+     "type": "int",
+     "required": false,
+     "default": 5,
+     "min": 2
+    },
+    {
+     "name": "C",
+     "type": "double",
+     "required": false,
+     "default": 1,
+     "min": 1e-300
+    },
+    {
+     "name": "max_iter",
+     "type": "int",
+     "required": false,
+     "default": 500,
+     "min": 1
+    }
+   ],
+   "refusals": [
+    {
+     "without_input": "labels",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required fit input 'labels'"
+    }
+   ],
+   "cases": [
+    {
+     "id": "aom_pop.aom_pls_da#classifier.binary",
+     "role": "classifier",
+     "fixture": "classification_binary",
+     "parameters": {},
+     "inputs": {
+      "labels": "labels"
+     },
+     "compare": [
+      "predict_labels",
+      "predict_proba"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "aom_pop.aom_pls_da#classifier.multiclass",
+     "role": "classifier",
+     "fixture": "classification_multiclass",
+     "parameters": {},
+     "inputs": {
+      "labels": "labels"
+     },
+     "compare": [
+      "predict_labels",
+      "predict_proba"
      ],
      "direct": {
       "outcome": "run"
@@ -1290,7 +1460,21 @@
      "type": "int_array",
      "required": false,
      "default": [
-      2
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
      ],
      "min": 1
     },
@@ -1497,6 +1681,173 @@
    ]
   },
   {
+   "id": "aom_pop.aom_ridge_classifier",
+   "roles": [
+    "classifier"
+   ],
+   "node_kinds": [
+    "model"
+   ],
+   "capabilities": [
+    "predict_proba",
+    "decision_function",
+    "predict_labels",
+    "serializable"
+   ],
+   "state_format": "classifier",
+   "inputs": {
+    "labels": "required",
+    "fold_ids": "optional"
+   },
+   "required_when": [],
+   "parameters": [
+    {
+     "name": "op_kinds",
+     "type": "int_array",
+     "required": false,
+     "default": [
+      0,
+      8,
+      8,
+      9,
+      9,
+      9,
+      7,
+      7,
+      15
+     ],
+     "min": 0,
+     "max": 18
+    },
+    {
+     "name": "param_offsets",
+     "type": "int_array",
+     "required": false,
+     "default": [
+      0,
+      0,
+      2,
+      4,
+      7,
+      10,
+      13,
+      14,
+      15,
+      16
+     ],
+     "min": 0
+    },
+    {
+     "name": "op_params",
+     "type": "double_array",
+     "required": false,
+     "default": [
+      11,
+      2,
+      21,
+      3,
+      11,
+      2,
+      1,
+      21,
+      3,
+      1,
+      11,
+      2,
+      2,
+      1,
+      2,
+      1
+     ]
+    },
+    {
+     "name": "alpha_grid_low",
+     "type": "double",
+     "required": false,
+     "default": -6,
+     "min": -300,
+     "max": 300
+    },
+    {
+     "name": "alpha_grid_high",
+     "type": "double",
+     "required": false,
+     "default": 6,
+     "min": -300,
+     "max": 300
+    },
+    {
+     "name": "alpha_grid_size",
+     "type": "int",
+     "required": false,
+     "default": 50,
+     "min": 1
+    },
+    {
+     "name": "cv",
+     "type": "int",
+     "required": false,
+     "default": 5,
+     "min": 2
+    },
+    {
+     "name": "C",
+     "type": "double",
+     "required": false,
+     "default": 1,
+     "min": 1e-300
+    },
+    {
+     "name": "max_iter",
+     "type": "int",
+     "required": false,
+     "default": 500,
+     "min": 1
+    }
+   ],
+   "refusals": [
+    {
+     "without_input": "labels",
+     "status": "INVALID_ARGUMENT",
+     "detail": "missing required fit input 'labels'"
+    }
+   ],
+   "cases": [
+    {
+     "id": "aom_pop.aom_ridge_classifier#classifier.binary",
+     "role": "classifier",
+     "fixture": "classification_binary",
+     "parameters": {},
+     "inputs": {
+      "labels": "labels"
+     },
+     "compare": [
+      "predict_labels",
+      "predict_proba"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    },
+    {
+     "id": "aom_pop.aom_ridge_classifier#classifier.multiclass",
+     "role": "classifier",
+     "fixture": "classification_multiclass",
+     "parameters": {},
+     "inputs": {
+      "labels": "labels"
+     },
+     "compare": [
+      "predict_labels",
+      "predict_proba"
+     ],
+     "direct": {
+      "outcome": "run"
+     }
+    }
+   ]
+  },
+  {
    "id": "aom_pop.aom_ridge_pls_superblock",
    "roles": [
     "regressor"
@@ -1580,7 +1931,21 @@
      "type": "int_array",
      "required": false,
      "default": [
-      2
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
      ],
      "min": 1
     },
@@ -2391,30 +2756,6 @@
      "required": false,
      "default": 0,
      "min": 0
-    },
-    {
-     "name": "center_x",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
-     "name": "scale_x",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
-     "name": "center_y",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
-     "name": "scale_y",
-     "type": "bool",
-     "required": false,
-     "default": true
     }
    ],
    "refusals": [
@@ -2483,7 +2824,7 @@
      "name": "max_components",
      "type": "int",
      "required": false,
-     "default": 3,
+     "default": 15,
      "min": 1
     },
     {
@@ -2492,13 +2833,13 @@
      "required": false,
      "default": [
       0,
-      7,
-      7,
       8,
       8,
       9,
       9,
-      10,
+      9,
+      7,
+      7,
       15
      ],
      "min": 0,
@@ -2511,12 +2852,12 @@
      "default": [
       0,
       0,
-      1,
       2,
       4,
-      6,
-      9,
-      12,
+      7,
+      10,
+      13,
+      14,
       15,
       16
      ],
@@ -2527,21 +2868,21 @@
      "type": "double_array",
      "required": false,
      "default": [
+      11,
+      2,
+      21,
+      3,
+      11,
+      2,
       1,
-      2,
-      5,
-      2,
-      7,
-      2,
-      7,
-      2,
+      21,
+      3,
       1,
       11,
       2,
       2,
-      5,
-      5,
       1,
+      2,
       1
      ]
     },
@@ -2549,32 +2890,8 @@
      "name": "cv",
      "type": "int",
      "required": false,
-     "default": 3,
+     "default": 5,
      "min": 2
-    },
-    {
-     "name": "center_x",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
-     "name": "scale_x",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
-     "name": "center_y",
-     "type": "bool",
-     "required": false,
-     "default": true
-    },
-    {
-     "name": "scale_y",
-     "type": "bool",
-     "required": false,
-     "default": true
     }
    ],
    "refusals": [
@@ -7277,7 +7594,7 @@
      "name": "threshold",
      "type": "double",
      "required": false,
-     "default": 1.5
+     "default": 0
     },
     {
      "name": "lower_percentile",
@@ -8121,8 +8438,8 @@
      "name": "features_per_subspace",
      "type": "int",
      "required": false,
-     "default": 10,
-     "min": 1
+     "default": 0,
+     "min": 0
     },
     {
      "name": "seed",
@@ -8395,7 +8712,7 @@
      "name": "lambda_in_similarity",
      "type": "double",
      "required": false,
-     "default": 0,
+     "default": 1,
      "min": 0,
      "active_when": {
       "parameter": "mode",
@@ -9252,6 +9569,16 @@
      "default": 0.5,
      "min": 0,
      "max": 1
+    },
+    {
+     "name": "preset",
+     "type": "enum",
+     "required": false,
+     "default": "none",
+     "choices": [
+      "none",
+      "pls_2_8_5"
+     ]
     }
    ],
    "refusals": [
@@ -10488,14 +10815,14 @@
      "name": "huber_k",
      "type": "double",
      "required": false,
-     "default": 1.345,
+     "default": 0,
      "min": 0
     },
     {
      "name": "max_irls_iter",
      "type": "int",
      "required": false,
-     "default": 5,
+     "default": 30,
      "min": 1
     },
     {
@@ -10546,6 +10873,33 @@
        "tukey"
       ]
      }
+    },
+    {
+     "name": "centring",
+     "type": "enum",
+     "required": false,
+     "default": "l1_median",
+     "choices": [
+      "l1_median",
+      "column_median"
+     ],
+     "active_when": {
+      "parameter": "weighting",
+      "values": [
+       "prm"
+      ]
+     }
+    },
+    {
+     "name": "preset",
+     "type": "enum",
+     "required": false,
+     "default": "none",
+     "choices": [
+      "none",
+      "chemometrics_1_4_4",
+      "chemometrics_1_4_4_l1m"
+     ]
     }
    ],
    "refusals": [
@@ -10989,7 +11343,7 @@
      "name": "classifier",
      "type": "enum",
      "required": false,
-     "default": "indicator",
+     "default": "lda",
      "choices": [
       "indicator",
       "lda"
@@ -17183,7 +17537,7 @@
      "name": "n_components",
      "type": "int",
      "required": false,
-     "default": 2,
+     "default": 10,
      "min": 1
     },
     {
@@ -19347,7 +19701,7 @@
      "name": "vip_threshold",
      "type": "double",
      "required": false,
-     "default": 1
+     "default": 0.5
     },
     {
      "name": "n_repeats",
@@ -20223,7 +20577,7 @@
      "name": "n_components",
      "type": "int",
      "required": false,
-     "default": 2,
+     "default": 10,
      "min": 1
     },
     {
