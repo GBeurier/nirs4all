@@ -62,3 +62,24 @@ def test_top_without_aggregation_scores_scans(scans: tuple[Any, np.ndarray, np.n
 def test_top_warns_about_an_unknown_aggregation_column(scans: tuple[Any, np.ndarray, np.ndarray]) -> None:
     with pytest.warns(UserWarning, match="'nothing' not found"):
         _top(scans[0], aggregate="nothing")
+
+
+def test_by_repetition_uses_the_method_of_the_dataset(tmp_path: Path) -> None:
+    rng = np.random.default_rng(3)
+    x, y = rng.normal(size=(42, 5)), np.repeat(rng.normal(size=14), 3)
+    dataset = SpectroDataset("median")
+    dataset.add_samples(x, {"partition": "train"})
+    dataset.add_targets(y)
+    dataset.add_metadata(np.repeat([f"s{index:02d}" for index in range(14)], 3).astype(object)[:, None], headers=["sid"])
+    dataset.set_repetition("sid")
+    dataset.set_aggregate("sid")
+    dataset.set_aggregate_method("median")
+    with nirs4all.run([KFold(3), {"model": Ridge()}], dataset, workspace_path=tmp_path, verbose=0, save_charts=False) as result:
+        declared, = result.predictions.filter_predictions(partition="val", fold_id="0_agg")
+        rmse = {
+            method: next(row["rmse"] for row in result.top(3, score_scope="folds", by_repetition="sid", display_metrics=["rmse"],
+                                                           display_partition="val", repetition_method=method) if str(row["fold_id"]) == "0")
+            for method in (None, "median", "mean")
+        }
+    assert rmse[None] == rmse["median"] == pytest.approx(declared["val_score"], abs=1e-6)
+    assert abs(rmse["mean"] - rmse[None]) > 1e-3

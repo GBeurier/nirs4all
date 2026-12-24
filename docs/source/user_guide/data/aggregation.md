@@ -314,7 +314,8 @@ dataset = DatasetConfigs(
 )
 ```
 
-These options change the `_agg` rows only. The folds, the models and the scores
+These options change the `_agg` rows, and `top(by_repetition="sample_id")`
+unless you pass `repetition_method`. The folds, the models and the scores
 per spectrum stay the same.
 
 ## Properties and Methods Reference

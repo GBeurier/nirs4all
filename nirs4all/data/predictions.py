@@ -708,8 +708,9 @@ class Predictions:
                 - ``str``: Explicit column name or ``"y"`` for target grouping.
                 - ``False``/``None`` (default): No aggregation.
                 ``aggregate`` is accepted as another name, as in the charts.
-            repetition_method: Aggregation method for repetitions.
-                ``"mean"`` (default), ``"median"``, or ``"vote"``.
+            repetition_method: Aggregation method for repetitions:
+                ``"mean"``, ``"median"``, or ``"vote"``. By default, the method
+                that the dataset declares for this column, else ``"mean"``.
                 ``aggregate_method`` is accepted as another name.
             repetition_exclude_outliers: If ``True``, exclude outlier
                 measurements before aggregating within each group.
@@ -848,7 +849,8 @@ class Predictions:
         Returns the effective ``(by_repetition, repetition_method,
         repetition_exclude_outliers)`` triple.  ``by_repetition=True`` resolves
         to the dataset's repetition column, or to ``None`` (with a warning) when
-        no column is available.  The other two are passed through unchanged.
+        no column is available.  Without a method, the column of the dataset is
+        aggregated as the dataset declares, like the ``_agg`` rows.
         """
         effective_by_repetition: bool | str | None = by_repetition
         if effective_by_repetition is True:
@@ -862,6 +864,9 @@ class Predictions:
             else:
                 effective_by_repetition = self._dataset_repetition
         return effective_by_repetition, repetition_method, repetition_exclude_outliers
+        if repetition_method is None and effective_by_repetition and effective_by_repetition in (self._dataset_repetition, self._dataset_aggregate):
+            repetition_method = self._dataset_aggregate_method
+            repetition_exclude_outliers = repetition_exclude_outliers or self._dataset_aggregate_exclude_outliers
 
     def _resolve_evaluation_scope_grouping(
         self,
