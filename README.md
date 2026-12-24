@@ -345,7 +345,7 @@ preprocessing. Its recipe uses the low-level Methods NIPALS kernel with
 centered X/Y and `scale_x = scale_y = FALSE`. The native fit returns
 original-scale coefficients and a separate intercept; held-out prediction
 is `X %*% coefficients + intercept`. The Python
-`pls4all.sklearn.MBPLSRegression` class defaults to scaling X/Y, so its
+`pls4all.sklearn.MBPLSRegression` class scales X and not Y by default, so its
 default fit is a different recipe. The R JSON/YAML and v5 trained envelopes
 carry the block layout for refitting; the N4MM model carries affine prediction
 only and cannot attest the fit algorithm or block layout. Cross-language
