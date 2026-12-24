@@ -46,6 +46,17 @@
   gave, rewards the difference of prevalence between targets.
 - `query` accepts `arrays: false`, to list scores without the values of each
   sample. A write returns after its files and their folder are on the disk.
+- A YAML recipe with an unquoted number such as `010`, `1_000` or `1:30` is refused on
+  every host: `n_components: 010` trained 8 components in Python and 10 in JavaScript and
+  Octave. Write plain decimal digits, or quotes for a text. JavaScript, Octave and Rust
+  also refuse an unquoted `yes`, `no`, `on` or `off`, which they read as a text; Python
+  still reads a Boolean.
+- In Node, `runPipeline`, `runMultimodal` and `retrain` refuse a recipe or operand with an
+  integer above 2^53 given as a number, which JavaScript has already rounded. Supply a `BigInt`.
+- In Octave, rows predicted by a native pipeline without `sampleIds` are named `predict:0`,
+  `predict:1`, ... as in Python and JavaScript. The names started at `predict:1`.
+- In Python, a role envelope (`nirs4all.n4m.trained_pipeline.v8`) whose state lacks a
+  field is refused with the name of the field. It stopped with a `KeyError`.
 - Python, R, Octave and JavaScript warn about the runs of a project that
   another version of nirs4all wrote. The other runs stay readable.
 - Octave opens the results of a search whose reports include one without a
