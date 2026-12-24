@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
@@ -116,3 +117,18 @@ def test_unseen_samples_keep_the_guarantee(kind, own_dataset, trained, cohorts) 
     assert calibrated.conformal_guarantee_status["status"] == "active"
     assert "training_overlap" not in calibrated.conformal_guarantee_status
     assert nirs4all.conformal_metrics(calibrated, y_true=y[-NEW:])[0.9].observed_coverage > 0.85
+
+
+AUGMENTATION = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.05)], "count": 1, "random_state": 1}}
+
+
+@pytest.mark.parametrize("steps", [[KFold(4), AUGMENTATION], [AUGMENTATION, KFold(4)], [AUGMENTATION]], ids=["after the folds", "before the folds", "no folds"])
+def test_training_samples_of_an_augmented_recipe_invalidate_the_guarantee(steps, cohorts, tmp_path) -> None:
+    dataset = _dataset(*cohorts, {"train": TRAIN, "test": HELD_OUT})
+    with nirs4all.run([*steps, {"model": Ridge(1e-3)}], dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        with pytest.warns(UserWarning, match="80 of 80 calibration samples were used to train or select this model: sample_0, sample_1"):
+            trained_on = _calibrate(dataset, "train", {"predictor_result": result}, cohorts)
+        held_out = _calibrate(dataset, "test", {"predictor_result": result}, cohorts)
+    assert [trained_on.conformal_guarantee_status["status"], held_out.conformal_guarantee_status["status"]] == ["invalidated", "active"]
+    coverages = [nirs4all.conformal_metrics(calibrated, y_true=cohorts[1][-NEW:])[0.9].observed_coverage for calibrated in (trained_on, held_out)]
+    assert coverages[0] < 0.8 and coverages[1] > 0.85

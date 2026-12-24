@@ -8,6 +8,7 @@ dag-ml path a pipeline takes (and reject anything not exactly handled).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from .steps import _RESERVED_STEP_KEYS, _is_split_step, _taggers_from_step
@@ -19,6 +20,13 @@ def _is_exclude_step(step: Any) -> bool:
 
 def _is_augmentation_step(step: Any) -> bool:
     return isinstance(step, dict) and "sample_augmentation" in step
+
+
+def _has_step(value: Any, matches: Callable[[Any], bool]) -> bool:
+    """Look for a step at any depth: in a branch, a choice or a sub-pipeline."""
+    if isinstance(value, dict):
+        return matches(value) or any(_has_step(item, matches) for item in value.values())
+    return isinstance(value, (list, tuple)) and any(_has_step(item, matches) for item in value)
 
 
 # Stands for the synthetic rows a dataset already holds when a run starts. It

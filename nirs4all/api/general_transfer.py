@@ -77,20 +77,15 @@ def training_row_steps(pipeline: Any) -> list[Any] | str:
     from nirs4all.controllers.data.exclude import ExcludeController
     from nirs4all.pipeline.config.component_serialization import serialize_component
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-    from nirs4all.pipeline.dagml.detect import _is_augmentation_step, _is_exclude_step
+    from nirs4all.pipeline.dagml.detect import _has_step, _is_augmentation_step, _is_exclude_step
     from nirs4all.pipeline.dagml.exclude import _reads_spectra, _step_before
-
-    def nested(value: Any) -> bool:
-        if isinstance(value, dict):
-            return _is_exclude_step(value) or _is_augmentation_step(value) or any(map(nested, value.values()))
-        return isinstance(value, (list, tuple)) and any(map(nested, value))
 
     rows: list[Any] = []
     others: list[Any] = []
     for step in pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(pipeline):  # noqa: SLF001
         exclude = _is_exclude_step(step)
         changes_rows = exclude or _is_augmentation_step(step)
-        if nested(step) and (not changes_rows or PipelineConfigs._has_gen_keys(step)):  # noqa: SLF001
+        if _has_step(step, lambda item: _is_exclude_step(item) or _is_augmentation_step(item)) and (not changes_rows or PipelineConfigs._has_gen_keys(step)):  # noqa: SLF001
             return "an exclude or sample_augmentation step is part of a branch or a choice"
         if not changes_rows:
             others.append(step)

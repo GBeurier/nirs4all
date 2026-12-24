@@ -63,6 +63,7 @@ from .detect import (
     _detect_stacking_branch,
     _fusion_merge_aggregate,
     _generation_kind,
+    _has_step,
     _is_augmentation_step,
     _is_constrained_operator_generator,
     _is_duplication_branch_step,
@@ -569,7 +570,6 @@ def run_via_dagml(
     # skips the in-memory ones, so `_materialize_dataset` wraps them with the legacy normalization.
     inputs = None
     if retain_inputs:
-        from .identity import mint_identity
         from .workspace_inputs import capture_inputs
 
         if generated_view_store is not None or any(
@@ -577,10 +577,12 @@ def run_via_dagml(
         ):
             raise ValueError("retain_inputs does not support generated or reshaped rows")
         inputs = capture_inputs(spectro)
-        augmented_rows = any(_is_augmentation_step(step) for step in pipeline) or spectro.index_column("sample", {}) != spectro.index_column("origin", {})
-        if augmented_rows:
-            # The new rows change the fingerprint in the generated IDs. The original rows keep the IDs of their inputs.
-            spectro._dagml_observed_ids = {row.sample_int: row.observation_id for row in mint_identity(spectro).identities}
+    augmented_rows = _has_step(pipeline, _is_augmentation_step) or spectro.index_column("sample", {}) != spectro.index_column("origin", {})
+    if augmented_rows:
+        from .identity import mint_identity
+
+        # The new rows change the fingerprint in the generated IDs. The original rows keep the IDs of the dataset.
+        spectro._dagml_observed_ids = {row.sample_int: row.observation_id for row in mint_identity(spectro).identities}
     if native_inventory is not None and methods_model is None and generated_view_store is not None:
         raise ValueError("Generated views require a workspace generation manifest and controller")
     from nirs4all.pipeline.dagml_bridge import named_model_input_spec

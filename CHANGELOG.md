@@ -851,6 +851,9 @@ refused now get a message that says what to write instead.
   estimator or an array. With `predictor=` or `predictor_bundle=`, a warning
   says so, and `conformal_guarantee_status` has a `training_overlap` entry.
   The intervals do not change.
+  - *Recipes with `sample_augmentation`.* Their training samples are recognized
+    too. The original rows now keep the generated sample IDs of the dataset.
+    These IDs changed when synthetic rows were added. Predictions do not change.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`. `data={"X": X, "sample_ids": ids}`
   names the rows. When the names do not identify each row, for example one name
