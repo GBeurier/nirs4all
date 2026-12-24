@@ -100,7 +100,8 @@ def training_row_steps(pipeline: Any) -> list[Any] | str:
         if before is not None and (not exclude or len(filters) == 1 and _reads_spectra(filters[0])):
             return f"its {'exclude' if exclude else 'sample_augmentation'} step works on the spectra after {before}"
         rows.append(serialize_component(step))
-    return write_defaults(rows)
+    written: list[Any] = write_defaults(rows)
+    return written
 
 
 def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None) -> list[dict[str, Any]]:
