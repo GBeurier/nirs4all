@@ -227,7 +227,7 @@ def test_refuse_unsupported_dag_blocks_before_filtering(tmp_path, field, value, 
     rows = table.to_pylist()
     assert len(rows) > 2
     rows[-1][field] = value
-    parquet.write_table(type(table).from_pylist(rows, schema=table.schema), path)
+    parquet.write_table(type(table).from_pylist(rows, schema=table.schema), path, compression="none")
     import_results(workspace, triple)
     with pytest.raises(RuntimeError, match=reason):
         query(workspace, ["first"], limit=1)
