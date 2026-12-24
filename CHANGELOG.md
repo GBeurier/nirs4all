@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number, where `predict` now returns the class.
 - The same choice on **three classes or more** is refused. SDK 1.10.0 fitted the
   regressor on the class numbers as a quantity (balanced accuracy 0.557, against
-  0.760 for PLS-DA). Use a classifier, such as `AOMPLSClassifier`.
+  0.760 for PLS-DA). Use a classifier, such as `PLSDA` of `n4m.roles`.
 - A classifier of two classes behind `{"y_processing": StandardScaler()}` now
   has the right test score for the mean of the folds. SDK 1.10.0 read the scaled
   numbers -1 and 1 as classes (balanced accuracy 0.300 instead of 0.689 on 90
@@ -1015,6 +1015,36 @@ refused now get a message that says what to write instead.
   the tables of the old store. `studio_run_detail_http_inputs_v1` stays.
 - See the [migration guide](docs/source/migration/python_1_11.md) for every
   retired call and its replacement.
+
+### Methods come from `n4m`
+
+- **Breaking:** the SDK no longer has its own copy of a method that `n4m` has.
+  `StandardNormalVariate`, `SavitzkyGolay`, `savgol` and `IdentityTransformer` of
+  `nirs4all.operators.transforms`, `nirs4all.operators.methods` (`MethodsSNV`,
+  `MethodsPLS`) and the AOM and POP models of `nirs4all.operators.models` are
+  removed. The
+  [migration guide](docs/source/migration/python_1_11.md#classes-that-moved-to-n4m)
+  gives the Methods ID and the parameters that replace each name.
+- A stored recipe (JSON, YAML, dict) that names a removed class still runs when
+  `n4m` has the same method. The class of `n4m` is read, with the defaults of
+  1.10.0, and one warning for each old name says what to write. Any other removed
+  name is refused, and the message gives the replacement or says that there is
+  none. The error of an import such as
+  `from nirs4all.operators.transforms import SNV` says the same, also from a module
+  that is gone, such as `nirs4all.operators.transforms.scalers`.
+- `roles.SNV` and `roles.SavitzkyGolay` return float64. The removed classes
+  returned the type of their input, so the predictions of a recipe that you
+  rewrite move by rounding. A model that is sensitive to rounding moves more: up to
+  2 units, for targets up to 128, with `Ridge` and a very small `alpha`.
+- A recipe that names `n4m:preprocessing.derivatives.savitzky_golay` without
+  `window_length`, `polyorder` or `mode` gives a warning: the defaults are those of
+  Methods (5, 2, `mirror`).
+- An archive of 1.10.0 with one of the two transforms, `AOMPLSRegressor` or
+  `POPPLSRegressor` predicts the same values. An archive with another model of the
+  Python AOM copy is refused. The message names the version that exported it and,
+  when there is one, the model of `n4m.roles` to train again.
+- An exported model with a transform of `n4m` before a sample augmentation now
+  predicts exactly as its run. Its scores differed by about 1e-7.
 
 ### Python classes of the former engine
 

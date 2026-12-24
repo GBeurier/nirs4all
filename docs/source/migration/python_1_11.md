@@ -32,6 +32,7 @@ What to check first:
 | Branches with a model before `{"merge": "features"}` | [A model before a feature merge](#a-model-before-a-feature-merge) |
 | `by_source` with a choice in several sources | [A choice inside each source](#a-choice-inside-each-source) |
 | Groups, replicates, stacks, augmentation, tuning or calibration | [Other changes, by subject](#other-changes-by-subject) |
+| `StandardNormalVariate`, `SavitzkyGolay` of nirs4all, or a model whose name starts with `AOM` | [Classes that moved to n4m](#classes-that-moved-to-n4m) |
 | Code that predicts from a workspace | [Reopened models need your trust](#reopened-models-need-your-trust) |
 
 The examples share these data:
@@ -480,6 +481,99 @@ column says so when something else is needed.
 | The spectral SHAP figure, when the last bin does not end on the last channel | The remaining channels were missing. | A shorter last bin shows them. The SHAP values do not change. | Draw the figure again. |
 | An AutoGluon classifier | Predictions could be class numbers. | Predictions are your labels. | Remove your own conversion. |
 | `SparsePLSRegression` or `SparsePLSDAClassifier` of Methods with `sparsity_lambda` | The option had no effect. | It is applied, as in the R package `spls`. | Train again. |
+
+## Classes that moved to n4m
+
+nirs4all no longer has its own copy of a method that `n4m` has. Import it from `n4m`.
+The parameters below are the defaults of 1.10.0: write them to keep the same method.
+
+| Removed name | Methods ID | Write now |
+| --- | --- | --- |
+| `StandardNormalVariate()` | `n4m:preprocessing.scatter.snv` | `roles.SNV()` |
+| `StandardNormalVariate(axis=0)` | none | `StandardScaler()` of scikit-learn is the usual choice. It is another method: it keeps the mean and the deviation of the training rows. |
+| `SavitzkyGolay()` | `n4m:preprocessing.derivatives.savitzky_golay` | `roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")` |
+| `savgol(spectra)` | `n4m:preprocessing.derivatives.savitzky_golay` | `roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp").fit_transform(spectra)` |
+| `MethodsSNV()` | `n4m:preprocessing.scatter.snv` | `roles.SNV()` |
+| `IdentityTransformer()` | none | `FunctionTransformer()` of scikit-learn, the same class |
+| `MethodsPLS(n_components=k)` | `n4m:models.pls.pls_regression` | `roles.PLSRegression(n_components=k, scale_x=True)` |
+| `AOMPLSRegressor`, `POPPLSRegressor` | none | The same classes, imported from `n4m.model_selection.aom_search` |
+| `AOMPLSAomlibRegressor` | none | `AOMPLSRegressor` of `n4m.model_selection.aom_search` |
+| Other `AOM...`, `POP...` and `FastAOM...` classes, operator banks and operators | see [below](#models-of-the-python-aom-copy) | see below |
+
+`roles` is imported with `from n4m import roles`.
+
+:::{warning}
+`n4m.model_selection.AOMPLSRegressor` is another algorithm with the same name.
+The class of 1.10.0 is in `n4m.model_selection.aom_search`.
+:::
+
+What is different:
+
+- **The output is always float64.** In 1.10.0 it had the type of the input, and spectra
+  are read as float32. Predictions usually move after the fifth digit. They move more
+  when the model itself is sensitive to rounding, for example `Ridge` with a very small
+  `alpha`.
+- **The defaults of `roles.SavitzkyGolay` are those of Methods**: a window of 5, order 2
+  and `mode="mirror"`. A recipe that names `n4m:preprocessing.derivatives.savitzky_golay`
+  without its window, order or mode gives a warning.
+- **A spectrum with a missing value** gives a row of missing values with `roles.SNV`.
+  `StandardNormalVariate` refused it.
+- `axis` and `copy` do not exist. Call `fit` before `transform`.
+
+```python
+from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
+
+spectra = 1 + np.cumsum(np.abs(X), axis=1)
+smooth = roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")
+result = nirs4all.run([roles.SNV(), smooth, KFold(3), PLSRegression(2)], (spectra, y), **quiet)
+print(result.cv_best_score)
+```
+
+A stored recipe (JSON, YAML, dict) of 1.10.0 does not have to be rewritten for
+`StandardNormalVariate`, `SNV`, `SavitzkyGolay`, `MethodsSNV`, `IdentityTransformer`,
+`AOMPLSRegressor` and `POPPLSRegressor`. It runs as the rewritten recipe, with the
+defaults of 1.10.0, and a warning says what to write:
+
+```text
+nirs4all.operators.transforms.SavitzkyGolay left nirs4all in 1.11. Use
+n4m.roles.SavitzkyGolay(window_length=11, polyorder=3, mode='interp'). This recipe is
+read in this way, with the values that it gives.
+```
+
+`axis=0` and the other removed names are refused, with the name to write or the sentence
+`It has no replacement.` An import of a removed name gives the same text.
+
+An archive of 1.10.0 that holds `StandardNormalVariate`, `SavitzkyGolay`,
+`AOMPLSRegressor`, `POPPLSRegressor` or `AOMPLSAomlibRegressor` still predicts, with the
+same values. `nirs4all.retrain` writes the new names in the recipe. It refuses
+`axis=0` and `AOMPLSAomlibRegressor`.
+
+### Models of the Python AOM copy
+
+An archive that holds another AOM model is refused:
+
+```text
+This archive was exported by nirs4all 1.10.0 and holds AOMRidgePLS. This class belonged
+to the Python copy of AOM, which nirs4all no longer has. Train again with
+n4m.roles.AOMRidgePLSSuperblock(ridge_space='scores').
+```
+
+To predict with that archive, use the version of nirs4all that the message names.
+
+| Class of 1.10.0 | In `n4m.roles` |
+| --- | --- |
+| `AOMRidgeRegressor` | `AOMRidgeSuperblock`. For another `selection`: `AOMRidgeGlobal`, `AOMRidgeActiveSuperblock` or `AOMRidgeMKLSuperblock` |
+| `AOMRidgePLS` | `AOMRidgePLSSuperblock(ridge_space="scores")`, for `block_scaling="none"` |
+| `AOMMultiKernelRidge` | `AOMRidgeMKLSuperblock(block_scaling="trace")`, for the weights `uniform` and `kta` |
+| `SingleChainPLSRidge`, `HardAOMChainPLSRidge`, `SoftAOMChainPLSRidge` | `AOMChainRidgePLS` with `policy="single"`, `"hard"` or `"soft"` |
+
+Give the same operators, folds and penalties: the default banks are not the same.
+These classes were removed and have no equal: `AOMPLSClassifier`, `POPPLSClassifier`,
+`AOMRidgeClassifier`, `AOMRidgePLSCV`, `AOMRidgeAutoSelector`, `AOMRidgeBlender`,
+`AOMMultiBranchMKL`, `AOMLocalRidge`, `AOMKernelizer`, `SparseMultiKernelRidge`,
+`FastAOMPLSRidge`, `FastAOMConfig` and the operators with their banks.
+`roles.AOMRidgeBlender` has the same name and blends other candidates.
 
 ## Workspaces
 
