@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 from n4m import roles
 from PIL import Image
+from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
@@ -495,3 +496,22 @@ def test_y_chart_preserves_classification_targets_and_fold_membership(
     assert {int(row["sample_index"]): int(float(row["target_0"])) for row in rows} == dict(enumerate(y))
     assert set(native.predictions.get_folds()) >= {"0", "1"}
     native.close()
+
+
+@pytest.mark.parity
+@pytest.mark.parametrize(("step", "limits"), [(StandardScaler(), (1100.0, 2500.0)), (PCA(8), (0.0, 7.0))])
+def test_spectra_chart_keeps_the_wavelengths_until_a_step_replaces_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: object, limits: tuple[float, float],
+) -> None:
+    _mechanism(monkeypatch, "in_process")
+    x = np.random.default_rng(297).normal(size=(24, 8))
+    samples = SpectroDataset("wavelengths")
+    samples.add_samples(x, {"partition": "train"}, headers=[str(band) for band in range(1100, 2501, 200)], header_unit="nm")
+    samples.add_targets(x[:, 0])
+    previous = set(plt.get_fignums())
+    pipeline = [step, "chart_2d", KFold(3), {"model": Ridge()}]
+    nirs4all.run(pipeline, samples, workspace_path=tmp_path, save_charts=True, plots_visible=True, save_artifacts=False, verbose=0).close()
+    figure, = [plt.figure(number) for number in set(plt.get_fignums()) - previous]
+    drawn = figure.axes[0].lines[0].get_xdata() if figure.axes[0].lines else figure.axes[0].collections[0].get_segments()[0][:, 0]
+    plt.close(figure)
+    assert (min(drawn), max(drawn)) == limits

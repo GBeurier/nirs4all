@@ -76,9 +76,18 @@ def _folds_from_scores(result: Any) -> list[tuple[list[int], list[int]]]:
     return [(group["train"], group["val"]) for group in groups.values() if "train" in group and "val" in group]
 
 
-def _apply_refit_prefix(values: np.ndarray, fitted_steps: list[tuple[str, Any]], prefix: int) -> np.ndarray:
-    """Apply the requested operators and their captured mixed feature-edge conversions."""
+def _apply_refit_prefix(values: np.ndarray, fitted_steps: list[tuple[str, Any]], prefix: int, headers: list[str] | None) -> tuple[np.ndarray, list[str] | None]:
+    """Apply the requested operators, and follow the wavelengths until a step replaces them."""
+    from n4m import roles
+
+    from nirs4all.analysis.playground_steps import _output_axis
+
     from .methods_lane import _Float64FeatureEdge
+
+    try:
+        axis = np.asarray(headers, dtype=float) if headers and len(headers) == values.shape[1] else None
+    except ValueError:  # Named columns, not wavelengths.
+        axis = None
 
     pending = prefix
     for _, transformer in fitted_steps:
@@ -87,9 +96,15 @@ def _apply_refit_prefix(values: np.ndarray, fitted_steps: list[tuple[str, Any]],
                 break
             pending -= 1
         values = transformer.transform(values)
+        operator = getattr(transformer, "operator", transformer)
+        if axis is not None:
+            bands: Any = SimpleNamespace(wavelengths=axis, axis_kind="wavelength", header_unit=None)
+            axis, kind, _ = _output_axis(operator, bands, values.shape[1])
+            # A resampler works in cm-1, whatever the unit of the headers.
+            axis = axis if kind == "wavelength" and len(axis) == values.shape[1] and not isinstance(operator, roles.Resampler) else None
     if pending:
         raise RuntimeError("Chart transform prefix is missing from the scored refit artifact.")
-    return values
+    return values, None if axis is None else [str(band) for band in axis.tolist()]
 
 
 def _write_alternative(directory: Path, stem: str, snapshot: Any, context: Any, summary: str, image_name: str, *,
@@ -233,8 +248,10 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
         snapshot.set_folds(_folds_from_scores(result) if after_split else [])
         pending_prefix = 0 if materialized_stage is not None else (prefix - prefix_at_last_augmentation if augmentation_count else prefix)
         if pending_prefix:
-            values = _apply_refit_prefix(np.asarray(snapshot.x({}, layout="2d", include_excluded=True)), fitted_steps, pending_prefix)
+            unit = snapshot.header_unit(0) if snapshot.header_unit_recorded(0) else None
+            values, headers = _apply_refit_prefix(np.asarray(snapshot.x({}, layout="2d", include_excluded=True)), fitted_steps, pending_prefix, snapshot.headers(0))
             snapshot.add_merged_features(values, processing_name=f"refit_stage_{pending_prefix}")
+            snapshot._features.sources[0].set_headers(headers, unit=unit)  # noqa: SLF001
             if result.execution_lane == "mixed" and values.dtype == np.float64:
                 # The standard SpectroDataset reset stores float32. Retain the
                 # detached mixed view so the image and CSV use the scored precision.
