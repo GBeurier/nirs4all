@@ -981,6 +981,11 @@ mod tests {
             data: numbers(&oracle["y_train"]),
             cols: 1,
         };
+        // The defaults of robust PLS changed in Methods 1.11: these values give the fit of 1.10.
+        let params = &mut envelope["recipe"]["pipeline"][2]["params"];
+        params["preset"] = "chemometrics_1_4_4".into();
+        params["huber_k"] = 1.345.into();
+        params["max_irls_iter"] = 5.into();
         let refit = N4mRolePipeline::fit_recipe(&envelope["recipe"], &x, n, p, None, &y).unwrap();
         let expected = numbers(&candidate["r_refit"]["predict"]);
         let diff = max_diff(&values(refit.predict(&x_test, m, None).unwrap()), &expected);
