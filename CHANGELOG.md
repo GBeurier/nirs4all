@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.0 (unreleased)
+## [0.11.0] - Unreleased
 
 - Native projects can publish and reopen complete snapshots across hosts.
   Inspection of run history, scores and typed records does not load fitted
