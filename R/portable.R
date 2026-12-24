@@ -173,28 +173,9 @@ nirs4all_portable_yaml_int <- function(x) {
   # yaml replaces a handler error by its own conversion, so the caller refuses.
   if (abs(number) >= 2^53) structure(number, class = "nirs4all_rounded") else number
 }
-# Plain numbers that YAML 1.1 and YAML 1.2 readers decode differently.
-.nirs4all_yaml_ambiguous <- paste0("^[-+]?(0[0-9_]+|[0-9]+_[0-9_]*(\\.[0-9_]*)?|[0-9]+\\.[0-9]*_[0-9_]*",
-                                   "|[0-9][0-9_]*(:[0-5]?[0-9])+(\\.[0-9_]*)?)$")
 .nirs4all_yaml_load <- function(value, ...) {
-  ambiguous <- NULL
-  plain <- function(x) {
-    if (grepl(.nirs4all_yaml_ambiguous, x)) ambiguous <<- c(ambiguous, x)
-    x
-  }
-  # yaml reads some of these numbers as text without telling the quoting: look
-  # for the text without quotes in the source.
-  text <- function(x) {
-    if (grepl(.nirs4all_yaml_ambiguous, x) &&
-        grepl(paste0("(?m)(^|[,\\[{]|[:?-]\\s)\\s*(&\\S+\\s+)?\\Q", x, "\\E\\s*([],}#]|:\\s|$)"), value, perl = TRUE)) plain(x)
-    x
-  }
   parsed <- yaml::yaml.load(value, eval.expr = FALSE,
-                            handlers = list(int = nirs4all_portable_yaml_int, str = text, `int#oct` = plain,
-                                            `int#base60` = plain, `float#base60` = plain, ...))
-  if (length(ambiguous))
-    stop(sprintf("ambiguous YAML value '%s': write a number in plain decimal digits, and a text in quotes",
-                 ambiguous[[1L]]), call. = FALSE)
+                            handlers = list(int = nirs4all_portable_yaml_int, ...))
   rounded <- function(x) if (is.list(x)) any(vapply(x, rounded, logical(1))) else
     inherits(x, "nirs4all_rounded")
   if (rounded(parsed)) .nirs4all_portable_rounded()
@@ -500,9 +481,7 @@ nirs4all_export_pipeline <- function(pipeline, format = c("json", "yaml"),
       all(signif(numbers, digits) == numbers), logical(1))
     # YAML 1.2, read by Rust and JavaScript, takes the default `yes` and `no` as text.
     yaml::as.yaml(definition, precision = c(7L, 15L, 16L, 17L)[match(TRUE, c(exact, TRUE))],
-                  handlers = list(logical = yaml::verbatim_logical,
-                                  character = function(x) if (any(grepl(.nirs4all_yaml_ambiguous, x)))
-                                    structure(x, quoted = TRUE) else x))
+                  handlers = list(logical = yaml::verbatim_logical))
   }
   if (!is.null(file)) writeLines(serialized, file, useBytes = TRUE)
   if (is.null(file)) serialized else invisible(serialized)
