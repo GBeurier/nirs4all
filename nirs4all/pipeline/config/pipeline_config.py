@@ -288,6 +288,9 @@ class PipelineConfigs:
 
         With ``strict_wrapper`` a mapping must hold exactly one ``pipeline`` or ``steps`` key and nothing else.
         """
+        from nirs4all.operators._removed_names import use_n4m
+
+        definition = use_n4m(definition)
         if isinstance(definition, str):
             return PipelineConfigs._load_str_steps(definition, strict_wrapper=strict_wrapper)
         elif isinstance(definition, list):

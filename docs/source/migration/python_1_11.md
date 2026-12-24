@@ -6,12 +6,16 @@ with the rare cases and the reasons. Version 1.11 is not released yet.
 
 **Before you upgrade**, export the models you still need with 1.10: see [Saved work](#saved-work).
 
-## What stops at once
+## What stops at once, or in 1.12
 
 ### Classes that moved to n4m
 
-These methods now come from `n4m`, which is installed with nirs4all. An old import gives an error that names the
-replacement. Write `from n4m import roles` at the top of your script, then copy the middle column:
+These methods now come from `n4m`, which is installed with nirs4all. For `StandardNormalVariate`, `SNV`, `MethodsSNV`,
+`SavitzkyGolay`, `IdentityTransformer`, `AOMPLSRegressor` and `POPPLSRegressor`, an old import still works in 1.11, with
+a warning that names the replacement, and stops in 1.12. Call `fit` before `transform`, also for SNV and
+Savitzky-Golay. For the other names, an old import gives an error that names the replacement.
+
+Write `from n4m import roles` at the top of your script, then copy the middle column:
 
 | 1.10 | 1.11 | Same values |
 | --- | --- | --- |

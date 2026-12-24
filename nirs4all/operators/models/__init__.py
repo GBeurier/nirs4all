@@ -57,7 +57,7 @@ def __getattr__(name):
     tf_exports = _get_tensorflow_exports()
     if name in tf_exports:
         return tf_exports[name]
-    return missing_name(__name__)(name)
+    return missing_name(__name__, stacklevel=3)(name)
 
 __all__ = [
     "BaseModelOperator",

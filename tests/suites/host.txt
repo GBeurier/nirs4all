@@ -924,6 +924,7 @@ tests/unit/data/test_metadata.py::TestMetadataEdgeCases
 tests/unit/data/test_metadata.py::TestMetadataModification
 tests/unit/data/test_metadata.py::TestMetadataNumericConversion
 tests/unit/data/test_metadata.py::TestMetadataRetrieval
+tests/unit/data/test_metadata_row_count.py
 tests/unit/data/test_metadata_row_id_collision.py
 tests/unit/data/test_multimodal_adapter.py::test_full_dense_content_hash_passes_the_source_buffer_to_hashlib
 tests/unit/data/test_native_prediction_store_audit.py
@@ -995,6 +996,7 @@ tests/unit/operators/models/test_pytorch.py
 tests/unit/operators/models/test_tabpfn_nirs.py
 tests/unit/operators/splitters/test_grouped_wrapper.py::TestPerformanceBenchmark
 tests/unit/operators/test_augmentation_splitter_audit.py::test_repetition_explicit_lists_fail_clearly_and_templates_work
+tests/unit/operators/test_old_import_names.py
 tests/unit/operators/test_removed_names.py
 tests/unit/operators/transforms/test_resampler_catalog.py::test_controller_preserves_none_and_accepts_flat_json_wavelength_lists
 tests/unit/optimization/test_audit_fold_preprocessing.py::test_meta_tuning_preserves_reconstructed_oof_features

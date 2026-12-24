@@ -72,13 +72,12 @@ def test_an_old_class_without_an_equal_is_refused(blob: Any, message: str) -> No
 
 
 @pytest.mark.parametrize("module,names", [
-    ("nirs4all.operators", "IdentityTransformer SavitzkyGolay StandardNormalVariate savgol"),
-    ("nirs4all.operators.transforms", "IdentityTransformer SNV SavitzkyGolay StandardNormalVariate savgol"),
-    ("nirs4all.operators.transforms.nirs", "SavitzkyGolay savgol"),
-    ("nirs4all.operators.transforms.scalers", "StandardNormalVariate"),
-    ("nirs4all.operators.methods", "MethodsSNV MethodsPLS"),
+    ("nirs4all.operators", "savgol"),
+    ("nirs4all.operators.transforms", "savgol"),
+    ("nirs4all.operators.transforms.nirs", "savgol"),
+    ("nirs4all.operators.methods", "MethodsPLS"),
     ("nirs4all.operators.models.sklearn.aom_ridge", "AOMRidgePLS AOMRidgeBlender"),
-    *((module, "AOMPLSRegressor POPPLSRegressor LinearSpectralOperator IdentityOperator SavitzkyGolayOperator DetrendProjectionOperator ComposedOperator "
+    *((module, "LinearSpectralOperator IdentityOperator SavitzkyGolayOperator DetrendProjectionOperator ComposedOperator "
        "NorrisWilliamsOperator FiniteDifferenceOperator WhittakerOperator default_operator_bank default_bank compact_bank extended_bank bank_by_name "
        "AOMPLSClassifier POPPLSClassifier AOMRidgeRegressor AOMRidgeClassifier AOMRidgeBlender AOMRidgeAutoSelector AOMRidgePLS AOMRidgePLSCV "
        "AOMMultiKernelRidge AOMKernelizer AOMMultiBranchMKL AOMLocalRidge FastAOMPLSRidge FastAOMConfig SingleChainPLSRidge HardAOMChainPLSRidge "

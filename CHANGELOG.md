@@ -1190,8 +1190,15 @@ refused now get a message that says what to write instead.
   1.10.0, and one warning for each old name says what to write. Any other removed
   name is refused, and the message gives the replacement or says that there is
   none. The error of an import such as
-  `from nirs4all.operators.transforms import SNV` says the same, also from a module
-  that is gone, such as `nirs4all.operators.transforms.scalers`.
+  `from nirs4all.operators.models import AOMRidgeRegressor` says the same, also from
+  a module that is gone, such as `nirs4all.operators.models.sklearn.aom_ridge`.
+- **Deprecated:** scripts can still import `StandardNormalVariate`, `SNV`,
+  `MethodsSNV`, `SavitzkyGolay`, `IdentityTransformer`, `AOMPLSRegressor` and
+  `POPPLSRegressor` from their old place in 1.11, with a `FutureWarning` that says
+  what to write. They take the arguments and defaults of 1.10 and give an object of
+  the class that replaces them, so archives name that class. These imports stop in
+  1.12. Two uses stop now: `transform` without `fit`, and a class that inherits from
+  an old name.
 - `roles.SNV` and `roles.SavitzkyGolay` return float64. The removed classes
   returned the type of their input, so the predictions of a recipe that you
   rewrite move by rounding. A model that is sensitive to rounding moves more: up to

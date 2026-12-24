@@ -549,9 +549,12 @@ def run(
         - :func:`nirs4all.session`: Create execution session for resource reuse
     """
 
+    from nirs4all.operators._removed_names import use_n4m
+
     from .catalog import is_catalog_recipe
     from .run_selection import select_run_engine
 
+    pipeline = use_n4m(pipeline)
     project = _session_run_option(session, "project", project, None)
     if project is not None and not isinstance(project, str):
         raise TypeError("project must be a string run label or None; use workspace_path for a workspace directory")
