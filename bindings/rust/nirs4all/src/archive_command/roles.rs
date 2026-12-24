@@ -221,7 +221,8 @@ pub(super) fn run(command: &str, text: &str) -> Result<Value> {
         .last()
         .ok_or("Missing terminal step")?
         .role;
-    let mut result = json!({});
+    // The recipe of a retrain: it names the former defaults that the states hold.
+    let mut result = json!({"recipe": model.recipe()});
     if role == roles::ROLE_CLASSIFIER {
         result["classes"] = json!(pipeline.classes()?);
     } else if role != roles::ROLE_REGRESSOR {
@@ -310,4 +311,30 @@ fn predict_sealed_signal(
     _: Option<&[&str]>,
 ) -> Result<Value> {
     Err("Sealed signal transport requires little-endian Linux".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Octave and the command line take the recipe of a retrain from `role-apply`.
+    #[test]
+    fn role_apply_gives_the_recipe_with_the_values_of_1_10() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var_os("NIRS4ALL_METHODS_LIB").unwrap();
+        crate::methods::configure_methods_runtime_for_source(library.as_ref()).unwrap();
+        let published: Value = serde_json::from_str(include_str!(
+            "../../tests/parity/fixtures/portable_roles_v8_published_1_10.json"
+        ))
+        .unwrap();
+        let envelope = &published["cases"]["sparse_pls_da"]["envelope"];
+        let applied = run("role-apply", &json!({"fitted": envelope}).to_string()).unwrap();
+        assert_eq!(
+            applied["recipe"],
+            json!({"pipeline": [{"class": "n4m:models.sparse.sparse_pls_da",
+                                 "params": {"classifier": "indicator"}}]})
+        );
+    }
 }

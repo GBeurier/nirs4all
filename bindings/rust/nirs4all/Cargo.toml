@@ -57,11 +57,13 @@ include = [
     "tests/parity/fixtures/n4m_roles_v8_r_trained.json",
     "tests/parity/fixtures/n4m_roles_v8_python_named.json",
     "tests/parity/fixtures/n4m_role_pipeline_methods.json",
+    "tests/parity/fixtures/portable_roles_v8_published_1_10.json",
     "tests/parity/expected/portable_python_oracle.json",
     "tests/parity/expected/portable_split_order.json",
     "tests/parity/expected/n4m_roles_v8_r_trained_oracle.json",
     "tests/parity/expected/n4m_roles_v8_named_refit_methods139.json",
     "tests/parity/expected/n4m_roles_methods110.json",
+    "tests/parity/expected/portable_roles_v8_published_1_10_refit.json",
 ]
 
 [lib]

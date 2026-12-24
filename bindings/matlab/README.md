@@ -316,6 +316,9 @@ a valid field name.
 
 `nirs4all.roleOperation('fit', request)` fits one training view. The request may
 be a struct with matrices in `x`, `y` and `target_domain.values`.
+`nirs4all.roleOperation('apply', request)` returns the `recipe` of the fitted
+model. Use it to train again, not the text in the model: for a model saved up to
+release 1.10 it names the former defaults that the model was trained with.
 
 Set `NIRS4ALL_CORE_CLI` to read a closed experiment from a live native
 workspace. The reader needs no Methods library or fitted state.

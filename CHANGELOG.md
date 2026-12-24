@@ -19,11 +19,17 @@
   [native workspaces](docs/native_workspace.md).
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
-- `N4mRolePipeline.recipe` (Python) of an envelope saved up to release 1.10 names the
-  former defaults that its states hold, when the envelope did not write them. In R,
-  JavaScript, Octave and Rust the recipe keeps its text: predictions are those of 1.10,
-  and a retrain uses the defaults of Methods 1.11. Write the former values in the recipe
-  to keep them; the changelog of Methods 1.11 names them.
+- A role envelope (`nirs4all.n4m.trained_pipeline.v8`) saved up to release 1.10 is
+  trained again with the values it was trained with. `N4mRolePipeline.recipe` (Python),
+  `N4mRolePipeline::recipe()` (Rust) and the `recipe` that `role-apply` now returns
+  (command line, `nirs4all.roleOperation('apply', ...)` in Octave) name the former
+  defaults that the states hold, when the envelope did not write them. Robust PLS also
+  changed its centring in Methods 1.11, which the states do not hold: add
+  `preset="chemometrics_1_4_4"` to its recipe for the numbers of 1.10. In JavaScript
+  the recipe keeps its text, and a `.n4a` archive that leaves such a parameter out is
+  trained again with the defaults of Methods 1.11 in every language. Write the former
+  values in the recipe to keep them; the changelog of Methods 1.11 names them. A sample
+  filter keeps no state: write `threshold` for `filters.y_outlier`.
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
