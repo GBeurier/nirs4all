@@ -11,7 +11,7 @@ use dag_ml_core::{
 };
 use dag_ml_core::{
     calibrate_attached_training_replay_with_derived_context, execute_attached_training_replay,
-    execute_training, parse_typed_json, ArtifactLoadMode, AttachedTrainingReplayInput, BundleId,
+    execute_training, ArtifactLoadMode, AttachedTrainingReplayInput, BundleId,
     ConformalCalibrationTruth, ConformalMultiTargetPolicy, ConformalSmallSamplePolicy, DataBinding,
     DataMaterializationRequest, DataViewRequest, EnvelopeAttestedRuntimeDataProvider,
     ExternalDataPlanEnvelope, FittedArtifactMode, HandleRef, InMemoryArtifactStore,
@@ -2427,11 +2427,6 @@ pub(crate) fn parse_strict_json<T>(json: &str, label: &str) -> PyResult<T>
 where
     T: DeserializeOwned + Serialize,
 {
-    parse_typed_json(json).map_err(|error| {
-        py_core_error(dag_ml_core::DagMlError::CampaignValidation(format!(
-            "{label} is not strict TCV1 JSON: {error}"
-        )))
-    })?;
     dag_ml_core::deserialize_external_contract(
         json,
         label,
@@ -2771,6 +2766,28 @@ pub fn run_cv_refit_methods_in_process<'py>(
     ))
 }
 
+/// Identities, row-major values and width of one partition. The values are a
+/// writable `memoryview` of doubles, which NumPy reads without a Python object per value.
+fn host_rows<'py>(
+    py: Python<'py>,
+    rows: &NumericView,
+) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, usize)> {
+    let values = &rows.x.values;
+    let bytes = pyo3::types::PyByteArray::new_with(py, size_of_val(values.as_slice()), |out| {
+        for (slot, value) in out.chunks_exact_mut(8).zip(values) {
+            slot.copy_from_slice(&value.to_ne_bytes());
+        }
+        Ok(())
+    })?;
+    let view = py.import("builtins")?.getattr("memoryview")?;
+    let view = view.call1((bytes,))?.call_method1("cast", ("d",))?;
+    Ok((
+        pythonize::pythonize(py, &rows.sample_ids)?,
+        view,
+        rows.x.cols,
+    ))
+}
+
 struct HostOperator {
     id: ControllerId,
     store: nirs4all::methods::FeatureStore,
@@ -2794,14 +2811,11 @@ impl dag_ml_core::RuntimeController for HostOperator {
         self.store
             .invoke_host(task, provider, |fit, validation, test, columns| {
                 Python::attach(|py| {
-                    fn view(rows: &NumericView) -> (&[SampleId], &[f64], usize) {
-                        (&rows.sample_ids, &rows.x.values, rows.x.cols)
-                    }
                     let result = self.callback.bind(py).call1((
                         pythonize::pythonize(py, task)?,
-                        pythonize::pythonize(py, &view(fit))?,
-                        pythonize::pythonize(py, &validation.map(view))?,
-                        pythonize::pythonize(py, &test.map(view))?,
+                        host_rows(py, fit)?,
+                        validation.map(|rows| host_rows(py, rows)).transpose()?,
+                        test.map(|rows| host_rows(py, rows)).transpose()?,
                         columns,
                     ))?;
                     type Matrix = (Vec<f64>, usize, usize);
