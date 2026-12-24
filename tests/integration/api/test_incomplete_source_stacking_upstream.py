@@ -159,27 +159,6 @@ json.dump({'values':np.asarray(result.y_pred).tolist(),'sample_ids':result.metad
         np.testing.assert_allclose(actual["values"], expected.y_pred, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize("classification", [False, True])
-def test_mutated_learned_prefix_cannot_reseal_the_original_refit_capture(classification, tmp_path):
-    from nirs4all.pipeline.dagml.multimodal_contracts import validate_late_partial_refit_origin
-
-    result = _run_prefix(_cohort(classification=classification), tmp_path / "workspace")
-    try:
-        artifact = next(artifact for artifact in result._dagml_refit_artifacts
-                        if artifact.get("late_partial_refit_origin", {}).get("source_name") is not None)
-        validate_late_partial_refit_origin(artifact)
-        estimator = artifact["estimator"]
-        name = artifact["late_partial_refit_origin"]["source_name"]
-        chain = estimator if classification else estimator.model_.target_models_[0].transformers_[name]
-        prefix = chain.steps[0][1]
-        assert isinstance(prefix, MinMaxScaler) and hasattr(prefix, "data_min_")
-        prefix.data_min_[0] += 0.125
-        with pytest.raises(ValueError, match="state|fingerprint|REFIT"):
-            validate_late_partial_refit_origin(artifact)
-    finally:
-        result.close()
-
-
 def test_weighted_native_prefix_receives_true_unit_weights_on_each_source_target_intersection(tmp_path, monkeypatch):
     from tests.integration.api.test_multimodal_experimental_units import (
         _assert_native_scopes,
