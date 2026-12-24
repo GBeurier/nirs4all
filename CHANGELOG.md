@@ -557,6 +557,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2 to 1.354.
 - A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
   rows. SDK 1.10.0 ignored the setting, also with one target.
+- **Recheck runs of `DatasetConfigs.from_io` with an `aggregate` block.** SDK 1.10.0
+  dropped the block of an IO specification, such as `"aggregate": {"by": "sample_id"}`,
+  without a message: scores were per scan, and folds could separate the scans of one
+  sample. It now does the same as `aggregate="sample_id"`. An `outlier_threshold`
+  other than 0.95 is refused. A run refuses an `aggregate` or `repetition` that is
+  no metadata column before it trains, and lists the columns. `aggregate="y"` means
+  the target value, as `True` does; it stopped the run.
 - `aggregate_method: "median"` with class labels now reports the most frequent
   label of each sample, and gives a warning. SDK 1.10.0 took the median of the
   class numbers, so two scans with labels 0 and 1 gave 0.5, which is no class.

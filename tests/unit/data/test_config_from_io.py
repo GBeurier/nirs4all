@@ -396,6 +396,73 @@ def test_from_io_unset_exclude_outliers_inherits_config_true(tmp_path):
     _assert_agg_state_equal(ref, mine)
 
 
+def _io_spec(cfg, **settings):
+    """The files of ``_config_with_groups`` as an IO specification."""
+    roles = {"train_x": "features", "train_y": "targets", "train_m": "metadata"}
+    sources = [{"id": key, "role": role, "input": cfg[key], "partition": "train"} for key, role in roles.items()]
+    return {"name": "scans", "task_type": "regression", "sources": sources, **settings}
+
+
+@pytest.mark.parametrize(("block", "flat"), [
+    ({"by": "sample_id"}, {"aggregate": "sample_id", "aggregate_method": "mean"}),
+    ({"by": "sample_id", "method": "median", "exclude_outliers": True},
+     {"aggregate": "sample_id", "aggregate_method": "median", "aggregate_exclude_outliers": True}),
+    ({"by": "y"}, {"aggregate": "y", "aggregate_method": "mean"}),
+    ({"method": "median"}, {"aggregate": True, "aggregate_method": "median"}),
+])
+def test_from_io_applies_the_aggregate_block_of_a_specification(tmp_path, block, flat):
+    """The block was dropped without a message, so the scores stayed per scan."""
+    cfg = _config_with_groups(tmp_path)
+    spec = _io_spec(cfg, aggregate=block)
+    document = tmp_path / "spec.json"
+    document.write_text(json.dumps(spec))
+    ref = DatasetConfigs({**cfg, **flat}).get_dataset_at(0)
+    assert (ref.repetition, ref.aggregate) == (("sample_id",) * 2 if block.get("by") == "sample_id" else (None, "y"))
+    for source in (spec, str(document)):
+        _assert_agg_state_equal(ref, DatasetConfigs.from_io(source).get_dataset_at(0))
+
+
+def test_from_io_aggregation_keeps_the_declared_samples_together(tmp_path):
+    cfg = _config_with_groups(tmp_path)
+    identity = {"by": "id", "key": "sample_id", "observation_id": "scan"}
+    pd.read_csv(cfg["train_m"], sep=";").assign(scan=np.arange(24)).to_csv(cfg["train_m"], sep=";", index=False)
+    spec = _io_spec(cfg, sample_index=identity, aggregate={"by": "batch"})
+    dataset = DatasetConfigs.from_io(spec).get_dataset_at(0)
+    assert (dataset.repetition, dataset.aggregate) == ("sample_id", "batch")
+
+
+def test_from_io_refuses_an_outlier_threshold_that_the_scores_do_not_use(tmp_path):
+    spec = _io_spec(_config_with_groups(tmp_path), aggregate={"by": "sample_id", "exclude_outliers": True, "outlier_threshold": 0.5})
+    with pytest.raises(ValueError, match="aggregate.outlier_threshold: 0.5 is not supported"):
+        DatasetConfigs.from_io(spec)
+
+
+def test_run_scores_per_sample_and_refuses_an_aggregate_that_is_no_column(tmp_path):
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
+
+    import nirs4all
+
+    cfg = _config_with_groups(tmp_path)
+
+    def run(dataset, name):
+        return nirs4all.run([KFold(3), Ridge()], dataset, workspace_path=tmp_path / name, verbose=0, save_artifacts=False)
+
+    def sample_scores(result):
+        rows = result.predictions.filter_predictions(partition="val")
+        return {row["fold_id"]: (row["n_samples"], row["val_score"]) for row in rows if str(row["fold_id"]).endswith("_agg")}
+
+    per_sample = sample_scores(run(DatasetConfigs({**cfg, "aggregate": "sample_id"}), "dict"))
+    assert per_sample["0_agg"][0] == 4  # 8 scans
+    assert sample_scores(run(DatasetConfigs.from_io(_io_spec(cfg, aggregate={"by": "sample_id"})), "io")) == per_sample
+    assert sample_scores(run(DatasetConfigs({**cfg, "aggregate": "y"}), "y")) == {}
+
+    # With a right ``repetition``, SDK 1.10.0 reported the scores per scan as scores per sample.
+    for settings in ({}, {"repetition": "sample_id"}):
+        with pytest.raises(ValueError, match=r"'smaple_id' is not a column of the metadata; columns: \['sample_id', 'batch'\]"):
+            run(DatasetConfigs({**cfg, **settings, "aggregate": "smaple_id"}), "wrong")
+
+
 # --------------------------------------------------------------------------- #
 # Slice 3 (ADR-17 D-io RESIDUAL): multi-source / joins / convention-gated      #
 # shapes / nio.infer. Each is parity-gated where the default loader builds an  #

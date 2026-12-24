@@ -88,6 +88,7 @@ from .folds import (
     _build_folds,
     _is_repetition_dataset,
     _repetition_groups_for_pool,
+    check_repetition_columns,
     lower_fold_file_holdout,
     use_attached_folds,
     use_declared_groups,
@@ -509,6 +510,7 @@ def run_via_dagml(
     from .target_capture import with_measured_targets
 
     materialized = _materialize_dataset(dataset)
+    check_repetition_columns(materialized)
     from nirs4all.data.bands import align_transfer_data, dataset_bands
 
     if (aligned := align_transfer_data(materialized)) is not materialized:

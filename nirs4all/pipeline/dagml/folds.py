@@ -466,6 +466,13 @@ def _is_repetition_dataset(spectro: Any) -> bool:
     return bool(_repetition_column(spectro) or declared_split_columns(spectro))
 
 
+def check_repetition_columns(spectro: Any) -> None:
+    """Refuse a ``repetition`` or ``aggregate`` name that is no metadata column, before a model is trained. ``y`` is the target value."""
+    for name in (spectro.repetition, None if spectro.aggregate == "y" else spectro.aggregate):
+        if name and name not in spectro.metadata_columns:
+            raise ValueError(f"repetition or aggregate: {name!r} is not a column of the metadata; columns: {spectro.metadata_columns}")
+
+
 def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> None:
     """Reject the same physical sample on both sides of an external evaluation."""
     from nirs4all.controllers.splitters.split import _repetition_column, declared_split_columns, split_identities

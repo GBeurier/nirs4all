@@ -184,7 +184,7 @@ class DatasetConfigs:
                     config_aggregate_exclude_outliers = parsed_config.get("aggregate_exclude_outliers")
                     config_repetition = parsed_config.get("repetition")
                     # If repetition not in config but aggregate is a string, use it as repetition
-                    if config_repetition is None and isinstance(config_aggregate, str):
+                    if config_repetition is None and isinstance(config_aggregate, str) and config_aggregate != "y":
                         config_repetition = config_aggregate
                 self._config_task_types.append(config_task_type)
                 self._config_aggregates.append(config_aggregate)
@@ -419,6 +419,8 @@ class DatasetConfigs:
         # below are the single source of aggregation state — matching the default
         # loader exactly (and letting an explicit override, e.g.
         # aggregate_exclude_outliers=False, cancel a config-level True).
+        io_aggregate = dataset.aggregate, dataset.aggregate_method, dataset.aggregate_exclude_outliers
+        threshold = dataset.aggregate_outlier_threshold
         dataset.set_aggregate(None)
         dataset.set_aggregate_method(None)
         dataset.set_aggregate_exclude_outliers(False)
@@ -435,6 +437,10 @@ class DatasetConfigs:
         # or JSON/YAML config file); directories / file lists / arrays carry
         # none, so the config-level values default to None there.
         cfg_tt, cfg_agg, cfg_meth, cfg_excl, cfg_rep = cls._io_config_level_settings(inp)
+        if isinstance(cfg_agg, dict):  # The aggregate block of an IO specification: take what IO has read.
+            cfg_agg, cfg_meth, cfg_excl = io_aggregate
+            if cfg_excl and aggregate_exclude_outliers is not False and threshold != 0.95:
+                raise ValueError(f"aggregate.outlier_threshold: {threshold} is not supported; the scores per sample always use 0.95")
 
         # task_type (mirror lines for the constructor str branch): constructor
         # value wins unless it is the "auto" sentinel, in which case fall back to
@@ -580,6 +586,7 @@ class DatasetConfigs:
             parsed = None
         if not isinstance(parsed, dict):
             return None, None, None, None, None
+        parsed = parsed.get("resolved_spec") or parsed  # An IO plan holds the specification that IO loads.
         cfg_tt = parsed.get("task_type")
         cfg_agg = parsed.get("aggregate")
         cfg_meth = parsed.get("aggregate_method")
@@ -587,7 +594,7 @@ class DatasetConfigs:
         cfg_rep = parsed.get("repetition")
         # If repetition not in config but aggregate is a string, seed repetition
         # from it (same rule as __init__).
-        if cfg_rep is None and isinstance(cfg_agg, str):
+        if cfg_rep is None and isinstance(cfg_agg, str) and cfg_agg != "y":
             cfg_rep = cfg_agg
         return cfg_tt, cfg_agg, cfg_meth, cfg_excl, cfg_rep
 
@@ -645,15 +652,15 @@ class DatasetConfigs:
         # Apply aggregation settings if specified
         if aggregate is not None:
             dataset.set_aggregate(aggregate)
-            # Auto-enable repetition grouping with same column if not explicitly set
-            if repetition is None and isinstance(aggregate, str):
+            # Auto-enable repetition grouping with same column if neither the user nor the data declare it
+            if repetition is None and isinstance(aggregate, str) and aggregate != "y" and dataset.repetition is None:
                 dataset.set_repetition(aggregate)
         if aggregate_method is not None:
             dataset.set_aggregate_method(aggregate_method)
         if aggregate_exclude_outliers:
             dataset.set_aggregate_exclude_outliers(True)
 
-        column = next((value for value in (repetition, aggregate) if isinstance(value, str)), None)
+        column = next((value for value in (repetition, aggregate) if isinstance(value, str) and value != "y"), None)
         if column is not None and dataset.n_sources > 1 and "_preloaded_dataset" not in config:
             warnings.warn(
                 f"{column!r} describes the rows of all {dataset.n_sources} sources of dataset {name!r}. The sources are paired by position: "
