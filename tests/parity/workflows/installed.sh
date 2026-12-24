@@ -48,7 +48,7 @@ stopifnot(as.character(packageVersion("nirs4all")) == Sys.getenv("R_VERSION"),
           as.character(packageVersion("dagml")) == Sys.getenv("DAG_VERSION"),
           as.character(packageVersion("nirs4allio")) == Sys.getenv("IO_VERSION"),
           as.character(packageVersion("dagmldata")) == "0.3.3",
-          as.character(packageVersion("nirs4allformats")) == "0.5.1",
+          as.character(packageVersion("nirs4allformats")) == "0.6.0",
           identical(as.integer(n4m::n4m_abi_version()), c(2L, 32L, 0L)),
           all(c("nirs4all_native_workspace", "nirs4all_native_workspace_capabilities",
                 "nirs4all_open_workspace_experiment") %in% getNamespaceExports("nirs4all")))

@@ -254,7 +254,7 @@ To open a file made in another language, use `model <- nirs4all_n4a_inspect("mod
 
 ```bash
 npm install nirs4all @nirs4all/methods@~1.11.0 @nirs4all/io-wasm@~0.8.0 \
-  @nirs4all/formats-wasm@~0.5.0 dag-ml-wasm@~0.13.0
+  @nirs4all/formats-wasm@~0.6.0 dag-ml-wasm@~0.13.0
 ```
 
 ```js

@@ -115,7 +115,7 @@ dag_ml_data_crate = { package = "dag-ml-data", version = "0.3.2" }
 dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.3" }
 libloading = { version = "0.8", optional = true }
 n4m = { version = "0.8", default-features = false }
-nirs4all_formats_crate = { package = "nirs4all-formats", version = "0.5", default-features = false }
+nirs4all_formats_crate = { package = "nirs4all-formats", version = "0.6", default-features = false }
 nirs4all_io_crate = { package = "nirs4all-io", version = "0.8" }
 nirs4all-io-core = "0.8"
 nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.8" }

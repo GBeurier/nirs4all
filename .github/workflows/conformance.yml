@@ -155,7 +155,7 @@ jobs:
           export N4M_INCLUDE_DIR="$PWD/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$PWD/n4m/src/vendor/generated"
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
           N4M_R_LINK_PREBUILT=1 R CMD INSTALL -l "$R_LIBS_USER" n4m
-          for archive in dagmldata_0.3.3.tar.gz nirs4allformats_0.5.1.tar.gz \
+          for archive in dagmldata_0.3.3.tar.gz nirs4allformats_0.6.0.tar.gz \
                          "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"; do
             curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
             R CMD INSTALL -l "$R_LIBS_USER" "$archive"

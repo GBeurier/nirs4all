@@ -200,6 +200,8 @@
   default. Refusals of the WASM module are `Error` objects.
 - Typed-array rows and integers beyond 2^53 keep their exact values in the
   JavaScript calls that use the native command.
+- Adopt DAG-ML 0.13, IO 0.8, Formats 0.6 and Methods 1.11. Formats 0.6 opens a file
+  with several signals on a spectrum of the sample.
 
 ## 0.10.0 (2026-12-19)
 
