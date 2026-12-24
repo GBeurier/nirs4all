@@ -6,7 +6,10 @@ import pytest
 from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold
 
+import nirs4all
 from nirs4all.controllers.charts.targets import YChartController
 from nirs4all.data import SpectroDataset
 from nirs4all.data.predictions import Predictions
@@ -139,6 +142,19 @@ def test_heatmap_refit_scope_without_validation_scores_reports_missing_data():
     assert cv.axes[0].images
 
 
+def test_heatmap_shows_the_test_score_of_refit_models_by_default():
+    predictions = Predictions()
+    for name, score in (('A', 3.), ('B', 7.)):
+        _add(predictions, 'data', name, fold_id=0)
+        predictions.add_prediction(
+            dataset_name='data', model_name=name, fold_id='final', partition='test', metric='rmse',
+            test_score=score, task_type='regression', scores={'test': {'rmse': score}},
+            y_true=np.zeros(4), y_pred=np.full(4, score),
+        )
+    fig = HeatmapChart(predictions).render('model_name', 'preprocessings', rank_metric='rmse')
+    assert [text.get_text() for text in fig.axes[0].texts] == ['3.000', '7.000']
+
+
 @pytest.mark.parametrize('kind', ['heatmap', 'candlestick', 'histogram'])
 def test_scope_filter_preserves_empty_chart_message(kind):
     predictions = Predictions()
@@ -164,6 +180,20 @@ def test_confusion_matrix_ticks_show_actual_class_labels(labels):
     fig = ConfusionMatrixChart(predictions).render(k=1, rank_metric='accuracy', score_scope='cv', show_scores=False)
     assert [tick.get_text() for tick in fig.axes[0].get_xticklabels()] == [str(label) for label in labels]
     assert [tick.get_text() for tick in fig.axes[0].get_yticklabels()] == [str(label) for label in labels]
+
+
+@pytest.mark.parametrize('classes', [[1, 3, 5], ['clay', 'loam', 'sand']])
+def test_confusion_matrix_ticks_show_the_classes_of_the_user(tmp_path, classes):
+    rng = np.random.default_rng(0)
+    codes = np.arange(45) % 3
+    x = rng.normal(scale=.1, size=(45, 3)) + np.eye(3)[codes]
+    result = nirs4all.run(
+        [StratifiedKFold(3), {'model': LogisticRegression()}], (x, np.asarray(classes)[codes], {'train': 30}),
+        workspace_path=tmp_path, save_charts=False, verbose=0,
+    )
+    fig = ConfusionMatrixChart(result.predictions).render(k=1)
+    assert [tick.get_text() for tick in fig.axes[0].get_xticklabels()] == [str(name) for name in classes]
+    assert [tick.get_text() for tick in fig.axes[0].get_yticklabels()] == [str(name) for name in classes]
 
 
 def test_boxplot_uses_matplotlib_37_compatible_signature(monkeypatch):

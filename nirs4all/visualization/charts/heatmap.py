@@ -587,16 +587,17 @@ class HeatmapChart(BaseChart):
         elif is_partition_grouped:
             # If partition grouped, we join rank info (for selection) onto all rows
             # This allows selecting the "best fold" based on val, but showing all partitions for that fold
-            combined = df_disp.join(df_rank.select(join_cols + ["rank_score"]), on=join_cols, how="inner")
+            combined = df_disp.join(df_rank.select(join_cols + ["rank_score"]), on=join_cols, how="left")
         else:
-            combined = df_disp.join(df_rank.select(join_cols + ["rank_score"]), on=join_cols, how="inner")
+            combined = df_disp.join(df_rank.select(join_cols + ["rank_score"]), on=join_cols, how="left")
 
         # 5. Group and Aggregate
         # We need to group by (x_var, y_var)
         # And aggregate: select best model based on rank_score, then take its display_score
 
-        # Filter out nulls
-        combined = combined.filter(pl.col("rank_score").is_not_null() & pl.col("display_score").is_not_null())
+        # Filter out nulls. A refit model has no validation rows, so it needs no rank score.
+        ranked = pl.col("rank_score").is_not_null() | (pl.col("fold_id").cast(pl.String) == "final")
+        combined = combined.filter(ranked & pl.col("display_score").is_not_null())
 
         if combined.height == 0:
             return self._create_empty_figure(

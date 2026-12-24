@@ -1,7 +1,7 @@
 """
 ConfusionMatrixChart - Confusion matrix visualizations for classification models.
 """
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -210,8 +210,13 @@ class ConfusionMatrixChart(BaseChart):
                         y_pred = (y_pred > 0.5).astype(int)
 
                 # Compute confusion matrix
-                labels = np.union1d(y_true, y_pred)
+                labels: Any = np.union1d(y_true, y_pred)
                 cm = sk_confusion_matrix(y_true, y_pred, labels=labels)
+                # The rows hold class IDs. Show the classes of the user.
+                axis = ((partition_data.get('result_metadata') or {}).get('dagml_projection') or {}).get('classification_axis') or {}
+                names = [*axis.get('label_names', []), *axis.get('held_out_label_names', [])]
+                if names and all(label in range(len(names)) for label in labels):
+                    labels = [names[int(label)] for label in labels]
 
                 # Display confusion matrix
                 im = ax.imshow(cm, interpolation='nearest', cmap='Blues')
