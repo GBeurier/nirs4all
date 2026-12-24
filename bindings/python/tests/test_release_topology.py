@@ -597,7 +597,7 @@ class ReleaseTopologyManifestTests(unittest.TestCase):
             "dag-ml-data-wasm": "^0.3.0",
             "@nirs4all/formats-wasm": "^0.5.0",
             "@nirs4all/io-wasm": "^0.8.0",
-            "@nirs4all/datasets-wasm": "^0.4.0",
+            "@nirs4all/datasets-wasm": "^0.5.0",
         }
         for peer in upstream_peers:
             self.assertEqual(package["peerDependencies"][peer], pinned_peers.get(peer, "*"))
@@ -663,7 +663,7 @@ class ReleaseTopologyManifestTests(unittest.TestCase):
         self.assertFalse(
             any(dependency.startswith("nirs4all-datasets") for dependency in all_extra)
         )
-        self.assertEqual(extras["datasets"], ["nirs4all-datasets>=0.4,<0.5"])
+        self.assertEqual(extras["datasets"], ["nirs4all-datasets>=0.5,<0.6"])
         self.assertEqual(extras["dag-ml"], ["dag-ml>=0.13,<0.14"])
         self.assertIn("nirs4all-methods>=1.11,<1.12", extras["methods"])
         self.assertIn("pls4all>=1.11,<1.12", extras["methods"])
