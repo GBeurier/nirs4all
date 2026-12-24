@@ -479,7 +479,9 @@ nirs4all_export_pipeline <- function(pipeline, format = c("json", "yaml"),
     numbers <- as.numeric(rapply(definition, as.vector, classes = "numeric", how = "unlist"))
     exact <- vapply(c(7L, 15L, 16L), function(digits)
       all(signif(numbers, digits) == numbers), logical(1))
-    yaml::as.yaml(definition, precision = c(7L, 15L, 16L, 17L)[match(TRUE, c(exact, TRUE))])
+    # YAML 1.2, read by Rust and JavaScript, takes the default `yes` and `no` as text.
+    yaml::as.yaml(definition, precision = c(7L, 15L, 16L, 17L)[match(TRUE, c(exact, TRUE))],
+                  handlers = list(logical = yaml::verbatim_logical))
   }
   if (!is.null(file)) writeLines(serialized, file, useBytes = TRUE)
   if (is.null(file)) serialized else invisible(serialized)
