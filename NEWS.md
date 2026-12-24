@@ -37,6 +37,11 @@
   `nirs4all.experiment.v2` and refuses the directories written with nirs4all
   Core 0.10. `nirs4all_open_workspace()` warns about the runs that another
   version of nirs4all wrote.
+- **Breaking:** `nirs4all_open_workspace()` and `nirs4all_import_workspace()` read
+  Core projects, which the Python SDK writes since 1.11, with the Core command.
+  Their argument `python` is now `cli`, and `NIRS4ALL_WORKSPACE_PYTHON` is not
+  read. They no longer open the former `store.sqlite` workspaces of the Python
+  SDK. In `nirs4all_workspace_runs()`, `native_run_id` is now `run_id`.
 - `nirs4all_run_pipeline()` and `nirs4all_pipeline_retrain()` say what to pass
   when `dataset` is a file path or comes from `nirs4all_from_formats()`.
 - `nirs4all_n4a_produce()` accepts `prediction_names`, to archive a survival
