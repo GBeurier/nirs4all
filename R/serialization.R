@@ -93,6 +93,20 @@ nirs4all_load <- function(file) {
     on.exit(close(connection), add = TRUE)
     fitted$state$module <- torch::torch_load(connection, device = "cpu")
   }
+  # The file does not name the defaults of its writer, and a retrain must use them.
+  if (isTRUE(fitted$learner$format %in% c("n4mm", "n4mm_affine", "n4mm_sparse_pls_da"))) {
+    bytes <- saved$fitted$state
+    recipe <- nirs4all_portable_writer_defaults(
+      list(steps = fitted$steps, learner = fitted$learner),
+      if (is.raw(bytes)) bytes else bytes$native_model)
+    fitted$steps <- recipe$steps
+    fitted$learner <- recipe$learner
+  }
+  if (identical(fitted$preprocessing_owner, "n4m_roles"))
+    fitted$recipe$pipeline <- nirs4all_role_former_values(
+      fitted$recipe$pipeline, n4m::n4m_role_pipeline_steps(fitted$role_pipeline),
+      lapply(n4m::n4m_role_pipeline_export(fitted$role_pipeline, allow_training_rows = TRUE),
+             `[[`, "n4me"))
   fitted
 }
 

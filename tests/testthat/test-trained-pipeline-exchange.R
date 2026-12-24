@@ -100,6 +100,13 @@ test_that("the ABI of the model in the file selects the defaults of a retrain", 
   expect_retrained(edited(name, FALSE, unnamed), name, list(),
                    subspace(features_per_subspace = 10L))
   expect_retrained(edited(name, TRUE, unnamed), name, list(), subspace())
+  # The file of nirs4all_save() holds the same model and the recipe as written.
+  old <- edited(name, FALSE, unnamed)
+  old$learner <- subspace()
+  old$state <- jsonlite::base64_dec(exchange$cases[[name]]$r$envelope$model$payload)
+  file <- tempfile(fileext = ".rds")
+  saveRDS(list(schema = 1L, fitted = old), file)
+  expect_retrained(nirs4all_load(file), name, list(), subspace(features_per_subspace = 10L))
   # A value that the recipe names is kept.
   expect_retrained(edited(name, FALSE), name, list(), subspace(features_per_subspace = 5L))
   expect_retrained(edited("robust_pls", TRUE), "robust_pls", list(),
@@ -141,6 +148,12 @@ test_that("a role envelope of 1.10 predicts as before and names its values", {
                  label = name)
     written <- nirs4all_export_trained_pipeline(imported, allow_training_rows = TRUE)
     expect_equal(nirs4all_import_trained_pipeline(written)$recipe, imported$recipe)
+
+    # nirs4all_save() of 1.10 kept the text of the recipe.
+    saved <- imported
+    saved$recipe <- list(pipeline = case$envelope$recipe$pipeline)
+    nirs4all_save(saved, file <- tempfile(fileext = ".rds"))
+    expect_equal(nirs4all_load(file)$recipe, imported$recipe)
 
     # Refits by the published 1.10; the values of a classifier are its decision function.
     refit <- nirs4all_retrain(imported, train,

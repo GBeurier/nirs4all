@@ -11,9 +11,17 @@
   Sorted IDs keep every result, and saved models predict as before.
 - A trained pipeline saved with n4m 1.10 predicts as before, and `nirs4all_retrain()`
   fits it with the values it was trained with, also when a later version wrote it again.
+  This holds for the files of `nirs4all_save()` and for the exported envelopes.
   One exception: write `threshold = 1.5` for `filters.y_outlier`, whose old value no
   file holds. To use the new defaults, fit the recipe with `nirs4all_fit()`; NEWS of
-  n4m 1.11 names the changed values.
+  n4m 1.11 names the changed values. A file of `nirs4all_save()` with an n4m selector and
+  a learner of another package, such as glmnet, does not say which version wrote it: its
+  retrain takes the new defaults. A saved role recipe that names a parameter which n4m 1.11
+  removed is refused.
+- An archive of `nirs4all_dag_export()` is read by the version that wrote it, so this version
+  refuses those of 0.11.1. Train and export again, or keep the former library for them.
+- `nirs4all_dag_cv_refit_predict()` and `nirs4all_result_compare()` give the `final` row
+  last, after `avg` and `w_avg`. Select the rows by `partition`, not by position.
 - `nirs4all_n4m_method("random_subspace_pls")` runs on fewer than 10 columns: without
   `features_per_subspace`, each model draws half of the columns.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
@@ -54,7 +62,7 @@
   dataset (it ignored them and reported positional identities) and forwards
   `axis`, `metadata` and `provenance`. A field that has no effect is
   named in a warning. It refuses what it used to misread: a factor target of a regression recipe (its level codes were
-  fitted), ragged or null cells (recycled), two target columns, and names of
+  fitted), a target given as text or as `TRUE`/`FALSE` (use `as.numeric()`), ragged or null cells (recycled), two target columns, and names of
   `X` or `y` that contradict the declared rows.
 - `nirs4all_export_pipeline()` writes every number exactly. JSON recipes were
   rounded to 4 decimals and YAML recipes to 7 digits, so a small penalty could
@@ -70,7 +78,7 @@
 - Portable recipes accept the PLS parameters `scale` and `solver`, which Core
   already ran for the other hosts. Contradictory values are refused.
 - Sample IDs may be strings, factors or integers on every native prediction,
-  calibration and workspace route. An integer of 2^53 or more, which R rounds,
+  calibration and workspace route. Decimal numbers such as 1.5 are refused. An integer of 2^53 or more, which R rounds,
   is refused and must be given as a string. Names of `X`, or of the targets
   given to `nirs4all_conformal_metrics()`, `nirs4all_robustness()` and
   `nirs4all_fit_role_recipe()`, that name other rows are refused.
