@@ -265,6 +265,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Loading files
 
+- **Recheck a model trained on instrument files that you read with
+  `nirs4all_formats` without naming the signal.** A file can hold several signals.
+  Formats 0.5 opened some files on a reference, not on the sample.
+  - *Who is affected.* Avantes `.Raw8` and `.IRR8` files, and Ocean Optics `.jdx`,
+    `.JazIrrad` and `.jaz` files: they gave the dark reference. Spectral Evolution
+    `.sed` files gave the counts of the white reference in three of our samples.
+    SCIO `.csv` exports and ARM MFRSR `.nc` files gave raw counts.
+  - *What changes.* Formats 0.6 opens the spectrum of the sample.
+  - *What to do.* Read the files again and train again. A model trained on the former
+    signal needs the same signal for new files: name it, for example
+    `to_numpy(signal="dark_reference")`.
+  - *What stays.* Files with one signal, and each call that names its signal.
 - **`target_column` works.** The documentation shows it in five places, but SDK
   1.10.0 refused it for CSV and Excel files with an error about pandas, and
   ignored it at the root of the configuration. The named column is now the
@@ -1317,9 +1329,7 @@ refused now get a message that says what to write instead.
 
 ### Minimum versions of the dependencies
 
-- Use Core 0.11, DAG-ML 0.13, IO 0.8, Formats 0.6 and Methods 1.11. Formats 0.6
-  opens a file with several signals on a spectrum of the sample: for some Avantes,
-  Ocean Optics and Spectral Evolution files it was the dark reference.
+- Use Core 0.11, DAG-ML 0.13, IO 0.8, Formats 0.6 and Methods 1.11.
 - The declared minimum versions are now versions that work with NumPy 2.0 and
   with nirs4all: polars 1.32.0, pyarrow 16.0.0, h5py 3.11.0, PyWavelets 1.6.0,
   optuna 3.1.0, joblib 1.3.2, referencing 0.31.0, pydantic 2.0.1, ikpls 1.2.5 and
