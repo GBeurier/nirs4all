@@ -189,6 +189,64 @@ class N4mRoleRecipeTests(unittest.TestCase):
         replayed = n4core.N4mRolePipeline.from_json(fitted.to_json())
         self.assertEqual(replayed.predict(METHODS["x_test"]).tolist(), predicted.tolist())
 
+    def test_memory_order_does_not_change_the_result(self) -> None:
+        import numpy as np
+
+        x, y = np.array(METHODS["x_train"]), np.array(METHODS["y2_train"])
+        x_test = np.array(METHODS["x_test"])
+        recipe = {"pipeline": METHODS_CASES["multi_target_supervised_transformer"]["steps"]}
+        expected = [v for row in METHODS110["multi_target"]["predict"] for v in row]
+
+        def strided(values):
+            wide = np.full((2 * values.shape[0], 3 * values.shape[1]), 9.0)
+            wide[::2, 1::3] = values
+            return wide[::2, 1::3]
+
+        def reversed_rows(values):
+            return values[::-1].copy()[::-1]
+
+        for layout in (np.asfortranarray, strided, reversed_rows):
+            with self.subTest(layout.__name__):
+                self.assertFalse(layout(x).flags["C_CONTIGUOUS"])
+                fitted = n4core.N4mRolePipeline.fit_recipe(recipe, layout(x), layout(y))
+                self.assertLessEqual(_max_abs_diff(fitted.predict(layout(x_test)).ravel(), expected), 1e-9)
+
+    def test_refuses_missing_and_infinite_cells(self) -> None:
+        import numpy as np
+
+        x, y, x_test = (np.array(METHODS[name]) for name in ("x_train", "y2_train", "x_test"))
+        recipe = {"pipeline": METHODS_CASES["multi_target_supervised_transformer"]["steps"]}
+        fitted = n4core.N4mRolePipeline.fit_recipe(recipe, x, y)
+        for cell in (np.nan, np.inf, -np.inf):
+            bad_x, bad_y, bad_test = x.copy(), y.copy(), x_test.copy()
+            bad_x[2, 3] = bad_y[3, 1] = bad_test[1, 2] = cell
+            with self.subTest(cell=cell):
+                with self.assertRaisesRegex(Exception, "X contains NaN or Inf at row 2 col 3"):
+                    n4core.N4mRolePipeline.fit_recipe(recipe, bad_x, y)
+                with self.assertRaisesRegex(Exception, "Y contains NaN or Inf at row 3 col 1"):
+                    n4core.N4mRolePipeline.fit_recipe(recipe, x, bad_y)
+                with self.assertRaisesRegex(Exception, "X contains NaN or Inf at row 1 col 2"):
+                    fitted.predict(bad_test)
+
+    def test_a_seed_beyond_2_53_is_kept_exactly(self) -> None:
+        x, x_test = METHODS["x_train"], METHODS["x_test"]
+        y = [row[0] for row in METHODS["y2_train"]]
+
+        def fit(seed):
+            recipe = {"pipeline": [{"class": "n4m:models.ensembles.bagging_pls", "params": {"seed": seed}}]}
+            return n4core.N4mRolePipeline.fit_recipe(recipe, x, y)
+
+        seed = 2**53 + 1  # a double rounds it to 2**53
+        fitted = fit(seed)
+        text = fitted.to_json()
+        predicted = fitted.predict(x_test).tolist()
+        self.assertEqual(json.loads(text)["recipe"]["pipeline"][0]["params"]["seed"], seed)
+        self.assertEqual(n4core.N4mRolePipeline.from_json(text).predict(x_test).tolist(), predicted)
+        self.assertEqual(fit(seed).predict(x_test).tolist(), predicted)
+        self.assertNotEqual(fit(2**53).predict(x_test).tolist(), predicted)
+        with self.assertRaisesRegex(Exception, "9007199254740993 in the state but 9007199254740992 in the recipe"):
+            n4core.N4mRolePipeline.from_json(text.replace(str(seed), str(2**53)))
+
     def test_transform_only_pipeline_requires_a_model_for_prediction(self) -> None:
         steps = METHODS_CASES["missing_terminal"]["steps"]
         fitted = n4core.N4mRolePipeline.fit_recipe({"pipeline": steps}, METHODS["x_train"], METHODS["y_train"])

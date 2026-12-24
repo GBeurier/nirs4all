@@ -17,7 +17,6 @@ from nirs4all_core import (
     inspect_methods_archive_v2_predictors,
     predict_methods_archive_v2_matrix,
     read_portable_predictor_package_v2,
-    read_portable_refit_package_v3,
     replay_methods_archive_v2,
     replay_methods_archive_v2_conformal_presentation_v1,
     replay_methods_archive_v2_conformal_presentation_v2,
@@ -102,63 +101,15 @@ class ArchiveFacadeTests(unittest.TestCase):
             [MODEL_PATH, METHODS_LIBRARY_PATH, "c" * 64],
         )
 
-    def test_returns_exact_native_package_bytes(self) -> None:
-        observed: list[str] = []
-
-        def read(path: str) -> bytes:
-            observed.append(path)
-            return b'{"schema_version":2}'
-
-        module = types.SimpleNamespace(read_portable_predictor_package_v2=read)
-        with _mock_native_bridge(module):
-            result = read_portable_predictor_package_v2(MODEL_PATH)
-
-        self.assertEqual(result, b'{"schema_version":2}')
-        self.assertEqual(observed, [MODEL_PATH])
-
     def test_missing_native_bridge_fails_closed(self) -> None:
         with _mock_native_bridge(None):
             with self.assertRaises(NativeArchiveUnavailableError):
                 read_portable_predictor_package_v2(MODEL_PATH)
 
-    def test_returns_exact_native_refit_package_v3_bytes(self) -> None:
-        observed: list[str] = []
-
-        def read(path: str) -> bytes:
-            observed.append(path)
-            return b'{"schema_version":3}'
-
-        module = types.SimpleNamespace(read_portable_refit_package_v3=read)
-        with _mock_native_bridge(module):
-            result = read_portable_refit_package_v3(MODEL_PATH)
-
-        self.assertEqual(result, b'{"schema_version":3}')
-        self.assertEqual(observed, [MODEL_PATH])
-
     def test_v3_view_missing_native_bridge_fails_closed(self) -> None:
         with _mock_native_bridge(None):
             with self.assertRaises(NativeArchiveUnavailableError):
                 read_archive_v3_view(MODEL_PATH)
-
-    def test_returns_native_v3_host_view_without_python_archive_logic(self) -> None:
-        observed: list[str] = []
-        expected = {
-            "archive_id": "archive:v3-test",
-            "schema_version": 3,
-            "replay": {"execution_status": "requires_native_artifact_executor"},
-            "methods": {"n4mm": []},
-        }
-
-        def view(path: str) -> dict[str, object]:
-            observed.append(path)
-            return expected
-
-        module = types.SimpleNamespace(read_archive_v3_view=view)
-        with _mock_native_bridge(module):
-            result = read_archive_v3_view(MODEL_PATH)
-
-        self.assertEqual(result, expected)
-        self.assertEqual(observed, [MODEL_PATH])
 
     def test_v2_replay_forwards_strict_json_without_callbacks(self) -> None:
         observed: list[object] = []
@@ -397,30 +348,6 @@ class ArchiveFacadeTests(unittest.TestCase):
                 )
         self.assertFalse(called)
 
-    def test_native_package_writers_forward_exact_json_bytes_without_zip_logic(self) -> None:
-        observed: list[object] = []
-
-        def write_v2(path: str, outcome: bytes, package: bytes, *, container_id: str) -> tuple[str, str]:
-            observed.extend([path, outcome, package, container_id])
-            return ("archive:v2", "a" * 64)
-
-        def write_v3(path: str, package: bytes, *, container_id: str, memory_budget_bytes: int) -> tuple[str, str]:
-            observed.extend([path, package, container_id, memory_budget_bytes])
-            return ("archive:v3", "b" * 64)
-
-        module = types.SimpleNamespace(write_native_predictor_package=write_v2, write_native_refit_package=write_v3)
-        with _mock_native_bridge(module):
-            first = write_native_predictor_package(MODEL_PATH, b'{"outcome":1}', b'{"schema_version":2}', container_id="archive:v2")
-            second = write_native_refit_package(REFIT_PATH, b'{"schema_version":3}', container_id="archive:v3", memory_budget_bytes=1024)
-
-        self.assertEqual(first, ("archive:v2", "a" * 64))
-        self.assertEqual(second, ("archive:v3", "b" * 64))
-        self.assertEqual(
-            observed,
-            [MODEL_PATH, b'{"outcome":1}', b'{"schema_version":2}', "archive:v2",
-             REFIT_PATH, b'{"schema_version":3}', "archive:v3", 1024],
-        )
-
     def test_native_package_writers_reject_non_bytes_before_native_call(self) -> None:
         with self.assertRaises(TypeError, msg="non-byte payload must be refused"):
             write_native_predictor_package(MODEL_PATH, "{}", b"{}", container_id="archive:v2")  # type: ignore[arg-type]
@@ -432,17 +359,3 @@ class ArchiveFacadeTests(unittest.TestCase):
             write_native_predictor_package(MODEL_PATH, b"{}", "{}", container_id="archive:v2")  # type: ignore[arg-type]
         with self.assertRaises(TypeError):
             write_native_refit_package(REFIT_PATH, "{}", container_id="archive:v3")  # type: ignore[arg-type]
-
-    def test_readers_forward_selection_and_a_retained_native_package(self) -> None:
-        observed: list[tuple[object, dict[str, object]]] = []
-
-        def read(path: object, **selection: object) -> bytes:
-            observed.append((path, selection))
-            return b'{"schema_version":2}'
-
-        retained = object()
-        module = types.SimpleNamespace(read_portable_predictor_package_v2=read)
-        with _mock_native_bridge(module):
-            read_portable_predictor_package_v2(retained, entrypoint="predict-external", memory_budget_bytes=2048)
-        self.assertEqual(observed, [(retained, {"entrypoint": "predict-external", "memory_budget_bytes": 2048})])
-

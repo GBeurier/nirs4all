@@ -1119,6 +1119,81 @@ mod tests {
     }
 
     #[test]
+    fn missing_and_infinite_cells_are_refused() {
+        if !configured() {
+            return;
+        }
+        let shared = methods_fixture();
+        let case = methods_case(&shared, "multi_target_supervised_transformer");
+        let recipe = json!({"pipeline": case["steps"]});
+        let (x, n, p) = rows(&shared["x_train"]);
+        let (x_test, m, _) = rows(&shared["x_test"]);
+        let (y, _, q) = rows(&shared["y2_train"]);
+        let fit = |x: &[f64], y: &[f64]| {
+            let target = RoleTarget::Values {
+                data: y.to_vec(),
+                cols: q,
+            };
+            N4mRolePipeline::fit_recipe(&recipe, x, n, p, None, &target)
+        };
+        let fitted = fit(&x, &y).unwrap();
+        for cell in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let with = |values: &[f64], index: usize| {
+                let mut values = values.to_vec();
+                values[index] = cell;
+                values
+            };
+            let error = fails(fit(&with(&x, 2 * p + 3), &y));
+            assert_refused(&error, "X contains NaN or Inf at row 2 col 3");
+            let error = fails(fit(&x, &with(&y, 3 * q + 1)));
+            assert_refused(&error, "Y contains NaN or Inf at row 3 col 1");
+            let error = fitted
+                .predict(&with(&x_test, p + 2), m, None)
+                .expect_err("the call must be refused");
+            assert_refused(&error, "X contains NaN or Inf at row 1 col 2");
+        }
+    }
+
+    #[test]
+    fn a_seed_beyond_2_53_is_kept_exactly() {
+        if !configured() {
+            return;
+        }
+        let shared = methods_fixture();
+        let (x, n, p) = rows(&shared["x_train"]);
+        let (x_test, m, _) = rows(&shared["x_test"]);
+        let y = numbers(&shared["y_train"]);
+        let fit = |seed: i64| {
+            let recipe = json!({"pipeline": [{"class": "n4m:models.ensembles.bagging_pls",
+                                              "params": {"seed": seed}}]});
+            let target = RoleTarget::Values {
+                data: y.clone(),
+                cols: 1,
+            };
+            N4mRolePipeline::fit_recipe(&recipe, &x, n, p, None, &target).unwrap()
+        };
+        let predict = |model: &N4mRolePipeline| model.predict(&x_test, m, None).unwrap();
+        // A double rounds this seed to 2^53.
+        let seed = (1_i64 << 53) + 1;
+        let fitted = fit(seed);
+        let text = fitted.to_json(false).unwrap();
+        let document: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            document["recipe"]["pipeline"][0]["params"]["seed"].as_i64(),
+            Some(seed)
+        );
+        let replayed = N4mRolePipeline::from_json(&text).unwrap();
+        assert_eq!(predict(&replayed), predict(&fitted));
+        assert_eq!(predict(&fit(seed)), predict(&fitted));
+        assert_ne!(predict(&fit(1_i64 << 53)), predict(&fitted));
+        let rounded = text.replace("9007199254740993", "9007199254740992");
+        assert_refused(
+            &fails(N4mRolePipeline::from_json(&rounded)),
+            "9007199254740993 in the state but 9007199254740992 in the recipe",
+        );
+    }
+
+    #[test]
     fn invalid_recipes_are_refused() {
         if !configured() {
             return;

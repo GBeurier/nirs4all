@@ -8,7 +8,6 @@ These guard three properties of the slice:
 4. neither import root shadows the full Python ``nirs4all`` library.
 """
 
-import importlib
 import unittest
 from pathlib import Path
 
@@ -20,11 +19,6 @@ FIXTURE_DIR = Path(__file__).resolve().parents[3] / "tests" / "parity" / "fixtur
 
 
 class FacadeImportSurfaceTests(unittest.TestCase):
-    def test_canonical_aggregate_import_is_nirs4all_core(self) -> None:
-        self.assertEqual(n4core.__name__, "nirs4all_core")
-        self.assertTrue(hasattr(n4core, "upstreams"))
-        self.assertTrue(hasattr(n4core, "load_pipeline_definition"))
-
     def test_aggregate_public_surface_is_explicit(self) -> None:
         expected_exports = [
             "NativePipeline",
@@ -163,19 +157,6 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             {"missing_public_exports": (), "missing_execution_exports": ()},
         )
 
-    def test_core_re_exports_core_contract_objects(self) -> None:
-        for name in n4core.core_facade_exports():
-            with self.subTest(name=name):
-                self.assertIs(getattr(nirs4all_core, name), getattr(n4core, name))
-
-    def test_core_exposes_execution_imports_directly(self) -> None:
-        from nirs4all_core import run_portable_pipeline
-
-        self.assertIs(run_portable_pipeline, n4core.run_portable_pipeline)
-        for name in n4core.execution_engine_exports():
-            with self.subTest(name=name):
-                self.assertIs(getattr(nirs4all_core, name), getattr(n4core, name))
-
     def test_facades_point_at_the_shipped_aggregate(self) -> None:
         for facade in (n4a, nirs4all_core):
             with self.subTest(facade=facade.__name__):
@@ -222,11 +203,6 @@ class FacadeBehaviourParityTests(unittest.TestCase):
                     facade.portable_class_names(reference),
                     n4core.portable_class_names(reference),
                 )
-
-    def test_facades_are_importable_by_name(self) -> None:
-        for module_name in ("n4a", "nirs4all_core"):
-            with self.subTest(module=module_name):
-                self.assertIsNotNone(importlib.import_module(module_name))
 
 
 if __name__ == "__main__":

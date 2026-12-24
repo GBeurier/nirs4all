@@ -213,6 +213,41 @@ test('multi-target Y reaches supervised transformers (F06)', async (t) => {
   replayed.dispose();
 });
 
+test('the storage of a matrix does not change the result', async (t) => {
+  const methods = await loadMethods(t);
+  if (!methods) return;
+  const recipe = { pipeline: cases.multi_target_supervised_transformer.steps };
+  // A view that starts inside its buffer: its byteOffset must be read.
+  const view = (values) => {
+    const buffer = new Float64Array(values.length + 5).fill(9);
+    buffer.set(values, 3);
+    return buffer.subarray(3, 3 + values.length);
+  };
+  for (const store of [(values) => values, Float64Array.from.bind(Float64Array), view]) {
+    const data = (rows) => ({ X: store(rows.flat()), rows: rows.length, cols: rows[0].length });
+    const fitted = await N4mRolePipeline.fit(recipe, { ...data(shared.x_train), y: shared.y2_train }, { methods });
+    const predicted = fitted.predict(data(shared.x_test));
+    assert.ok(maxAbsDiff(predicted.data, methods110.multi_target.predict.flat()) <= 1e-9);
+    fitted.dispose();
+  }
+});
+
+test('missing and infinite numbers are refused, and so is a disposed model', async (t) => {
+  const methods = await loadMethods(t);
+  if (!methods) return;
+  const recipe = { pipeline: cases.multi_target_supervised_transformer.steps };
+  const fit = (X, y) => N4mRolePipeline.fit(recipe, { ...matrix(X), y }, { methods });
+  const put = (rows, i, j, cell) => rows.with(i, rows[i].with(j, cell));
+  const fitted = await fit(shared.x_train, shared.y2_train);
+  for (const cell of [Number.NaN, Infinity, -Infinity]) {
+    await assert.rejects(fit(put(shared.x_train, 2, 3, cell), shared.y2_train), /X contains NaN or Inf at row 2 col 3/);
+    await assert.rejects(fit(shared.x_train, put(shared.y2_train, 3, 1, cell)), /Y contains NaN or Inf at row 3 col 1/);
+    assert.throws(() => fitted.predict(matrix(put(shared.x_test, 1, 2, cell))), /X contains NaN or Inf at row 1 col 2/);
+  }
+  fitted.dispose();
+  assert.throws(() => fitted.predict(matrix(shared.x_test)), /not fitted/);
+});
+
 test('invalid recipes are refused (F05)', async (t) => {
   const methods = await loadMethods(t);
   if (!methods) return;

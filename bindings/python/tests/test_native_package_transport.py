@@ -1,8 +1,9 @@
 """Native bridge transport over unchanged DAG native scientific fixtures.
 
 Run with the coordinator's rebuilt extension; no Methods runtime is required.
-These tests intentionally exercise the native bridge directly so facade policy
-and optional imports cannot mask bridge signature or handle-lifecycle defects.
+Most tests exercise the native bridge directly so facade policy and optional
+imports cannot mask bridge signature or handle-lifecycle defects. The last one
+reads and writes the same packages through the public functions.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+
+import nirs4all_core as n4core
 
 try:
     from nirs4all_core import _native
@@ -117,3 +120,34 @@ class NativePackageTransportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     _native.read_portable_predictor_package_v2(handle)
 
+    def test_public_functions_write_and_read_the_same_bytes(self) -> None:
+        outcome = (FIXTURES / "training_outcome.json").read_bytes()
+        package = (FIXTURES / "predictor_package.json").read_bytes()
+        child = (FIXTURES / "child_refit_v3.json").read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            path, child_path = Path(directory) / "model.n4a", Path(directory) / "child.n4a"
+            written = n4core.write_native_predictor_package(path, outcome, package, container_id="python:public")
+            self.assertEqual(written, ("python:public", hashlib.sha256(path.read_bytes()).hexdigest()))
+            written = n4core.write_native_refit_package(
+                child_path, child, container_id="python:public-child", memory_budget_bytes=2**24)
+            self.assertEqual(written, ("python:public-child", hashlib.sha256(child_path.read_bytes()).hexdigest()))
+            refused = Path(directory) / "refused.n4a"
+            with self.assertRaises(ValueError):
+                n4core.write_native_refit_package(refused, child, container_id="python:refused", memory_budget_bytes=1)
+            self.assertFalse(refused.exists())
+
+            view = n4core.read_archive_v3_view(child_path)
+            self.assertEqual((view["package_schema_version"], view["root_artifact"]), (3, "full_refit"))
+            for read, source, expected in (
+                (n4core.read_portable_predictor_package_v2, path, package),
+                (n4core.read_portable_refit_package_v3, child_path, child),
+            ):
+                with n4core.open_n4a_file(source) as handle:
+                    retained = n4core.open_native_package(handle)
+                for form in (str(source), source, retained):
+                    self.assertEqual(read(form), expected)
+                    self.assertEqual(read(form, entrypoint="predict-external", memory_budget_bytes=2**24), expected)
+                    with self.assertRaises(ValueError):
+                        read(form, entrypoint="missing")
+                    with self.assertRaises(ValueError):
+                        read(form, memory_budget_bytes=1)
