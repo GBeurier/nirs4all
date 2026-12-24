@@ -441,6 +441,38 @@ def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
     assert sum(map(len, held_out)) == len(set().union(*held_out)) == len(set(units[train]))
 
 
+@pytest.mark.parametrize("metric", ["rmse", "mae"])
+def test_tuning_scores_each_candidate_on_the_units(metric: str, tmp_path: Path) -> None:
+    """A trial fits with one total weight per unit, and scores the mean prediction of each held-out unit."""
+    cohort, values = _cohort(), [0.05, 3., 300.]
+    train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
+    units, truth, groups = (np.asarray(column)[train] for column in (cohort.independent_unit_ids, np.ravel(cohort.y), cohort.groups))
+    blocks = [block[train] for block in cohort.source_values(source_names=["nir", "metadata"])]
+    weights = _weight_oracle(cohort, [cohort.sample_ids[row] for row in train])
+
+    def score(alpha: float) -> float:
+        folds = []
+        for fit, held_out in GroupKFold(3).split(truth, groups=groups):
+            encoders = [StandardScaler().fit(block[fit], sample_weight=weights[fit]) for block in blocks]
+            encoded = np.hstack([encoder.transform(block) for encoder, block in zip(encoders, blocks, strict=True)])
+            predicted = Ridge(alpha=alpha).fit(encoded[fit], truth[fit], sample_weight=weights[fit]).predict(encoded)
+            errors = np.array([np.mean((predicted - truth)[held_out][units[held_out] == unit]) for unit in np.unique(units[held_out])])
+            folds.append(np.sqrt(np.mean(errors ** 2)) if metric == "rmse" else np.mean(np.abs(errors)))
+        return float(np.mean(folds))
+
+    result = nirs4all.run(_pipeline(), cohort, engine="dag-ml", save_charts=False, verbose=0, random_state=0, workspace_path=tmp_path, tuning={
+        "engine": "n4m", "sampler": "random", "seed": 3, "n_trials": 8, "metric": metric, "space": {"model__alpha": values},
+    })
+    try:
+        trials = {next(iter(trial.params.values())): trial.value for trial in result.tuning_result.trials}
+        best = result.tuning_best_params
+    finally:
+        result.close()
+    assert set(trials) == set(values)
+    assert trials == pytest.approx({alpha: score(alpha) for alpha in values}, rel=1e-9)
+    assert list(best.values()) == [min(values, key=score)]
+
+
 @pytest.mark.parametrize("case", ["unsupported_encoder", "conflicting_truth"])
 def test_unit_contract_refusals_precede_all_numerical_fit(case: str, tmp_path: Path,
                                                         monkeypatch: pytest.MonkeyPatch) -> None:

@@ -222,6 +222,9 @@ def run_multimodal_tuning(pipeline: Any, cohort: Any, tuning: Any, *, run_option
         search_step = {"model": clone(model), **copy.deepcopy(model_controls)}
         search_step = attach_host_finetune_splitter([splitter, search_step])[1]
         dsl = assemble_cv_refit_dsl([search_step], identity, envelope, folds, dsl_id="multimodal-hpo", n_splits=len(folds))
+        from .run_paths import _bind_experimental_unit_design
+
+        _bind_experimental_unit_design(dsl, dataset, identity, pool)
         if generated_store is not None:
             dsl["root_seed"] = operator_seed
         if methods_backend:

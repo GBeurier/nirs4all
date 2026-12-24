@@ -455,6 +455,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A multimodal cohort with independent units runs with an ordinary splitter,
   such as `KFold`. The rows of a unit stay in one fold. SDK 1.10.0 refused
   the run when a fold cut a unit.
+- `run(tuning=...)` accepts `independent_unit_ids` with early fusion
+  (`MultimodalRegressor`, `MultimodalClassifier`), as the run without tuning
+  does. Each trial gives every unit the same weight and is scored on the units.
 - When a dataset has a repetition column and the splitter has `group_by`, or a
   multimodal cohort declares units and groups, a fold keeps together the rows
   that share any of them, on every route.
