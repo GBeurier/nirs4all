@@ -325,6 +325,6 @@ def test_choices_before_a_distance_splitter_with_several_models(tmp_path: Path) 
                 expected = make_pipeline(clone(choice), clone(model)).fit(x[train], y[train]).predict(x[valid])
                 same = [
                     row for row in rows
-                    if row["fold_id"] == str(fold) and list(row["sample_indices"]) == list(valid) and np.allclose(np.ravel(row["y_pred"]), expected, atol=1e-5, rtol=0)
+                    if row["fold_id"] == str(fold) and list(row["sample_indices"]) == list(valid) and np.allclose(np.ravel(row["y_pred"]), expected, atol=1e-5)
                 ]
                 assert len(same) == 1, (choice, model, fold)

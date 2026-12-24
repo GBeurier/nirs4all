@@ -5,7 +5,7 @@ import pytest
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.model_selection import StratifiedKFold
 
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models import MetaModel
@@ -40,15 +40,23 @@ def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanis
 
     native = nirs4all.run(pipeline, (features, targets), engine="dag-ml", refit=False,
                          save_artifacts=False, save_charts=False, verbose=0)
-    if not use_proba:
-        # From one label column, the meta-model returns the label of its base model.
-        base = cross_val_predict(LogisticRegression(max_iter=300), features.astype(np.float32), targets, cv=pipeline[0])
-        assert native.cv_best_score == pytest.approx(balanced_accuracy_score(targets, base), abs=1e-8)
-    else:
-        # Direct scikit-learn fits on the same nested halves also give 0.7. The score differs
-        # from the label score above, so the probabilities do reach the meta-model.
-        # test_ported_b_stacking_nested_oof recomputes such stacks row by row.
-        assert native.cv_best_score == pytest.approx(0.7)
+    # The same stack with scikit-learn. DAG-ML deals the training rows of each class to the two inner folds
+    # in turn, in the order of their IDs, which are texts ("0", "1", "10", "2").
+    x, expected = features.astype(np.float32), np.empty(30, dtype=int)
+    for train, valid in pipeline[0].split(x, targets):
+        ordered = sorted(train, key=lambda row: (targets[row], str(row)))
+        halves = [np.asarray(ordered[start::2]) for start in (0, 1)]
+        levels = {}
+        for fit, rows in ((halves[1], halves[0]), (halves[0], halves[1]), (train, valid)):
+            base = LogisticRegression(max_iter=300).fit(x[fit], targets[fit])
+            values = base.predict_proba(x[rows])[:, 1] if use_proba else base.predict(x[rows])
+            levels.update(zip(rows, values, strict=True))
+        meta = LogisticRegression(max_iter=300).fit([[levels[row]] for row in train], targets[train])
+        expected[valid] = meta.predict([[levels[row]] for row in valid])
+    row = next(row for row in native.predictions.filter_predictions(partition="val", load_arrays=True) if row["fold_id"] == "avg")
+    np.testing.assert_array_equal(np.ravel(row["y_pred"]), expected[row["sample_indices"]])
+    assert native.cv_best_score == pytest.approx(balanced_accuracy_score(targets, expected), abs=1e-8)
+    if use_proba:
         if mechanism == "pyo3":
             probability_blocks = [
                 block for node in native._dagml_node_results

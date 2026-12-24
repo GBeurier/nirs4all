@@ -275,7 +275,8 @@ def _nested_folds(fitted_rows: set[frozenset[int]], fit: np.ndarray, y: np.ndarr
     """Find the two complementary fits inside one training scope and check their class balance."""
     scope = frozenset(int(row) for row in fit)
     half = next(rows for rows in fitted_rows if rows < scope and scope - rows in fitted_rows)
-    left, right = np.asarray(sorted(half)), np.asarray(sorted(scope - half))
+    # In the order of DAG-ML, that of the row IDs as texts: these models compute in 32 bits, where the order changes the rounding.
+    left, right = np.asarray(sorted(half, key=str)), np.asarray(sorted(scope - half, key=str))
     assert np.abs(np.bincount(y[left], minlength=y.max() + 1) - np.bincount(y[right], minlength=y.max() + 1)).max() <= 1
     return [(left, right), (right, left)]
 

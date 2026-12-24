@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import importlib
-import logging
+import subprocess
+import sys
 
-from nirs4all.pipeline.config import pipeline_config as pipeline_config_module
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
 
@@ -61,12 +60,10 @@ class TestPipelineConfig:
         assert config.names[0].endswith(config_display_hash)
 
     def test_import_has_no_root_logger_side_effects(self):
-        """Reloading module must not mutate root logger handlers or level."""
-        root = logging.getLogger()
-        handlers_before = tuple(root.handlers)
-        level_before = root.level
-
-        importlib.reload(pipeline_config_module)
-
-        assert tuple(root.handlers) == handlers_before
-        assert root.level == level_before
+        """The first import must not change the handlers or the level of the root logger."""
+        # In a new process: a reload here would leave two PipelineConfigs classes for the next tests.
+        code = (
+            "import logging; root = logging.getLogger(); before = (root.handlers[:], root.level); "
+            "import nirs4all.pipeline.config.pipeline_config; assert (root.handlers[:], root.level) == before"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True, timeout=300)
