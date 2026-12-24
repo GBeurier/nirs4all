@@ -4,7 +4,8 @@ AOM models are spectroscopy-specific estimators that search over linear
 preprocessing operators inside the calibration model. All of them come from
 `n4m`, the numerical library `nirs4all-methods`. The Python classes that
 nirs4all 1.10 had under `nirs4all.operators.models` are listed with their
-replacement in {doc}`/migration/python_1_11`.
+replacement in {doc}`/migration/python_1_11`, and
+[below](#recipes-for-removed-models) for those that need a recipe.
 
 The runnable example `examples/user/04_models/U07_aom_panoply.py` compares them.
 
@@ -64,3 +65,50 @@ instead of falling back.
 the AOM paper), `cv` (5), `fold_ids`, `center_x` and `center_y`. Older Python-only arguments
 such as `n_components="auto"`, `operator_bank`, `criterion`, `auto_select`,
 `bank`, `repeats`, and `backend` are not accepted and are not silently ignored.
+
+## Recipes for Removed Models
+
+Three classes of nirs4all 1.10 have no equal in `n4m`. Another form has errors as low
+on average. The ratios were measured on 9 datasets with 3 random splits each. Below 1, the
+error is smaller than with the class of 1.10.
+
+| Class of 1.10 | What to write | Error, new / old |
+|---------------|---------------|------------------|
+| `AOMRidgeBlender` | `roles.AOMRidgeBlender()`, about 60 times faster. It blends other candidates | 0.99 (0.88 to 1.11) |
+| | or the stack below | 0.91 (0.81 to 1.00) |
+| `AOMRidgeAutoSelector` | The search below | 0.94 (0.81 to 1.03) |
+| `FastAOMPLSRidge`, `FastAOMConfig` | `{"_or_": [None, roles.SNV()]}`, then `roles.AOMPLS()` | 0.89 (0.84 to 0.94) |
+
+```python
+import numpy as np
+from n4m import roles
+from sklearn.ensemble import StackingRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+
+penalties = tuple(np.logspace(-6, 4, 21))
+folds = KFold(5, shuffle=True, random_state=0)
+
+def ridge(*steps):
+    return make_pipeline(*steps, roles.AOMRidgeGlobal(ridge_lambdas=penalties))
+
+def aom_pls():
+    return roles.AOMPLS(max_components=10)
+
+# In place of AOMRidgeBlender
+stack = [folds, {"model": StackingRegressor(
+    [("raw", ridge()), ("snv", ridge(roles.SNV())), ("msc", ridge(roles.MSC())),
+     ("asls", ridge(roles.AsLS())), ("aompls", aom_pls())],
+    final_estimator=LinearRegression(positive=True), cv=5)}]
+
+# In place of AOMRidgeAutoSelector
+search = [folds, {"_or_": [None, roles.SNV(), roles.MSC(), roles.AsLS()]},
+          {"model": {"_or_": [roles.AOMRidgeGlobal(ridge_lambdas=penalties),
+                              roles.AOMRidgeSuperblock(alphas=penalties), aom_pls()]}}]
+```
+
+`AOMKernelizer` becomes `roles.AOMRidgeMKLSuperblock(block_scaling="trace",
+weight_strategy="uniform", mkl_top_k=9, return_kernels=True)`. Give the same operators, folds
+and penalties when you compare a model with its old class: the default operators differ.
+`AOMMultiBranchMKL`, `AOMLocalRidge` and `SparseMultiKernelRidge` have no replacement.

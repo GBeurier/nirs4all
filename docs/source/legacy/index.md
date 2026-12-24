@@ -75,7 +75,7 @@ Architecture, internals, the controller pattern, and contribution guidelines.
 :link-type: doc
 :class-card: sd-bg-light
 
-Results that change, old workspaces, refused calls and new abilities for Python users.
+Old imports, results that change, new default settings and saved work for Python users.
 
 +++
 {bdg-warning}`Migration`

@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.11.0] — Unreleased
+## [1.11.0] - Unreleased
 
 ### Integer targets
 
@@ -1130,8 +1130,12 @@ refused now get a message that says what to write instead.
   `workspace_store_read_contract`, `workspace_store_results_summary_contract`
   and `studio_run_detail_http_contract` with their JSON files. They described
   the tables of the old store. `studio_run_detail_http_inputs_v1` stays.
-- See the [migration guide](docs/source/migration/python_1_11.md) for every
-  retired call and its replacement.
+- See [Artifacts and storage](docs/source/developer/artifacts.md) for every retired
+  call and its replacement.
+- `project=` of `nirs4all.run` is a text label. A path is refused before the run: use
+  `workspace_path`.
+- A stored run with several final models, for example one per source, needs
+  `output="output:source_0"` or the chain ID of one model to predict.
 - `plot_top_k` draws the models of the same name of each branch. The residual
   axis says predicted - true.
 
@@ -1143,7 +1147,7 @@ refused now get a message that says what to write instead.
   `MethodsPLS`) and the AOM and POP models of `nirs4all.operators.models` are
   removed. The
   [migration guide](docs/source/migration/python_1_11.md#classes-that-moved-to-n4m)
-  gives the Methods ID and the parameters that replace each name.
+  gives the class and the parameters that replace each name.
 - A stored recipe (JSON, YAML, dict) that names a removed class still runs when
   `n4m` has the same method. The class of `n4m` is read, with the defaults of
   1.10.0, and one warning for each old name says what to write. Any other removed
@@ -1182,6 +1186,14 @@ refused now get a message that says what to write instead.
     setting gives them back. `preset="chemometrics_1_4_4"` gives the values of the
     R package `chemometrics`.
     The recipe name `n4m.RobustPLS` also does up to 30 iterations; it did 20.
+  - `AOMPLSRegressor`, `POPPLSRegressor`, `roles.AOMPLS` and `roles.POPPLS`: up to 15
+    components, 5 folds and the compact bank of the AOM paper, instead of 3
+    components, 3 folds and other operators. The error of `AOMPLS` goes from 0.149 to
+    0.133. The migration guide has the old settings. `scale_x` and `scale_y`, which
+    had no effect, are refused.
+  - `roles.AOMRidgePLSSuperblock`, `roles.AOMPLSSuperblock` and
+    `roles.AOMChainRidgePLS`: 1 to 15 components are tried, not 2 only.
+    `pls_components=(2,)` gives the old choice.
 - **Do not use the predictions of `POPPLSClassifier` of earlier versions.** Its
   classifier was trained on one set of scores and applied to another, so its
   classes could be wrong. The class is removed. Train again with

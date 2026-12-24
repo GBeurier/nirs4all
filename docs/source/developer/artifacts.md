@@ -13,8 +13,8 @@ read the same project through Core.
 
 `WorkspaceStore` reads this project, removes runs or predictions from it, and stores
 calibration, robustness and tuning results. It has no call that writes one pipeline, one
-model or one prediction row. Version 1.10.0 had such calls: the
-{doc}`migration guide </migration/python_1_11>` lists them with what to use instead.
+model or one prediction row. Version 1.10.0 had such calls: see
+[Calls of 1.10](#calls-of-110-that-no-longer-exist).
 
 ## Read, replay and export
 
@@ -112,6 +112,39 @@ from nirs4all_core import native_workspace
 
 native_workspace("workspace", "backup", read_only=True, destination="workspace-small")
 ```
+
+## Calls of 1.10 that no longer exist
+
+Each removed call stops with an `AttributeError` that names what to use instead.
+`hasattr(store, "vacuum")` is `False`, so code that asks before the call still works.
+
+| In 1.10.0 | In 1.11 |
+| --- | --- |
+| `from nirs4all.pipeline.storage import WorkspaceStore` | The same import works. `nirs4all.workspace.store` is the module that defines it. |
+| `store.begin_pipeline`, `complete_pipeline`, `fail_pipeline`, `save_chain`, `save_prediction`, `Predictions.flush` | Removed. `nirs4all.run` writes the project. Use `nirs4all.save_workspace_predict_result` for a prediction made elsewhere, and `nirs4all.load_workspace_predict_result` to read it. |
+| `store.save_artifact`, `save_artifact_with_cache_key`, `register_existing_artifact` | Removed. `nirs4all.run` stores the fitted model. Save another object with `joblib`. |
+| `store.load_artifact`, `get_raw_input_predictor` | Removed. Use `nirs4all.predict(data=X, chain_id=..., workspace_path=..., trust_host_state=True)`, or `store.export_chain(chain_id, "model.n4a")`. |
+| A prediction saved with `save_workspace_predict_result` or `predict(..., save_to_workspace=True)` | `Predictions.from_workspace`, `store.query_predictions` and `store.get_prediction(id)` give it as before. It has `partition="prediction"` and now `refit_context="standalone_prediction"`, and `run_id`, `chain_id` and `fold_id` are empty: 1.10.0 made a run and a chain for it. No ranking lists it. |
+| `store.get_artifact_path` | Removed. `Predictions(store=store).query("SELECT artifact_id, artifact_path FROM artifacts")` lists the files. |
+| `store.array_store` | Removed. `store.get_prediction(prediction_id, load_arrays=True)` gives the arrays of a row. |
+| `store.gc_artifacts`, `vacuum`, `compact_arrays`, `AUTO_COMPACT_TOMBSTONE_THRESHOLD`, `Predictions.compact` | Removed. To free disk space, copy the project without its unused files: `nirs4all_core.native_workspace("project", "backup", read_only=True, destination="smaller")`. |
+| `store.transaction`, `cleanup_transient_artifacts`, `Predictions.clean_dead_links` | Removed, with nothing to do instead. A run is stored complete or not at all. |
+| `store.find_cached_artifact`, `update_artifact_cache_key`, `invalidate_dataset_cache`, `log_step` | Removed, without an equivalent. |
+| `Predictions.register_store_backend(store)` | Removed. Write `Predictions(store=store)`. |
+| `store.replay_chain(chain_id, X)`, `replay_chain(store, chain_id, X)` | `store.replay_chain(chain_id, X, trust_host_state=True)`, `replay_chain(store, chain_id, X, trust_host_state=True)`, or `nirs4all.predict` with the same argument. |
+| `store.create_project`, `get_or_create_project`, `update_project`, `delete_project`, `set_run_project` | Removed. Give a text label with `run(..., project="wheat")`. A label cannot be renamed or removed. `list_projects`, `get_project` and `get_project_by_name` read these labels. |
+| `store.delete_prediction`, `Predictions.remove_bottom` | The same calls. The scores of the chain do not change when one of its rows is removed. |
+| `Predictions.merge_stores` | The same call. A merged run keeps its name, date, scores and model. A run that you removed from the target cannot be merged into it again. |
+| `Predictions.query` | The same call. A statement that writes is an error. Dates in the results of store readers have a time zone (UTC). |
+| `store.list_pipelines()["best_val"]` | The same value: the score of all out-of-fold predictions together. |
+| `nirs4all workspace convert`, `nirs4all workspace copy-v5` | Removed. There is no conversion. |
+| `ChainBuilder`, `workspace_store_read_contract`, `workspace_store_results_summary_contract` and `studio_run_detail_http_contract` of `nirs4all.pipeline.storage`, and the JSON files in its `contracts` folder | Removed. They described the tables of the old store. `query_chain_summaries`, `query_top_chains` and `studio_run_detail_http_inputs_v1` read a project. |
+
+`query_top_chains` lists the chains of several datasets together, as before, and
+now warns that their raw errors are not comparable. Filter the query to one dataset
+before you choose a model. A workspace with several metrics needs one call for each
+metric, for example `store.query_top_chains(metric="balanced_accuracy")`: version 1.10.0
+sorted them together and could place the worst classifier first.
 
 ## See Also
 

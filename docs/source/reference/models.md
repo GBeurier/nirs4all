@@ -108,9 +108,9 @@ These nodes of `n4m.roles` extend Ridge and PLS-Ridge calibration with banks of 
 | `roles.AOMRidgeSuperblock` | `alphas=(1e-4, 0.01, 1, 100)`, `block_scaling="rms"`, `cv=5` | Ridge on all operators together |
 | `roles.AOMRidgeActiveSuperblock` | `active_top_m=20`, `cv=5` | Ridge on the operators kept by a screening |
 | `roles.AOMRidgeMKLSuperblock` | `weight_strategy="kta"`, `mkl_top_k=6`, `cv=5` | Ridge with a learned weight for each operator |
-| `roles.AOMRidgePLSSuperblock` | `pls_components=(2,)`, `ridge_lambdas=(0, 0.1, 1, 10)`, `cv=5` | PLS on all operators with a ridge penalty |
+| `roles.AOMRidgePLSSuperblock` | `pls_components=(1, 2, ..., 15)`, `ridge_lambdas=(0, 0.1, 1, 10)`, `cv=5` | PLS on all operators with a ridge penalty |
 | `roles.AOMRidgeBlender` | `profile="compact"`, `regularizer=0.01`, `cv=5` | Convex blend of AOM-Ridge variants |
-| `roles.AOMChainRidgePLS` | `pls_components=(2,)`, `policy="grid"`, `cv=5` | PLS-Ridge on chains of operators |
+| `roles.AOMChainRidgePLS` | `pls_components=(1, 2, ..., 15)`, `policy="grid"`, `cv=5` | PLS-Ridge on chains of operators |
 
 Usage:
 
