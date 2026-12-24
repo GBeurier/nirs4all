@@ -113,3 +113,17 @@ def test_run_keeps_live_native_pipeline_identity(captured_native_run):
     assert run(pipeline, DATASET, engine="native", verbose=0) is sentinel
     assert seen["pipeline"] is pipeline
     assert seen["pipeline"][0] is splitter and seen["pipeline"][1]["model"] is model
+
+
+def test_yaml_numbers_with_two_readings_are_refused_and_boolean_words_are_kept(tmp_path):
+    recipe = "random_state: 7\npipeline:\n  - class: sklearn.preprocessing.StandardScaler\n    params: {{with_mean: no, with_std: {}}}\n"
+    path = tmp_path / "recipe.yaml"
+    for value in ("010", "1_000", "1:30"):
+        path.write_text(recipe.format(value))
+        for source in (str(path), recipe.format(value)):
+            with pytest.raises(ValueError, match=f"ambiguous YAML value '{value}'"):
+                PipelineConfigs(source)
+    path.write_text(recipe.format("yes"))
+    for source in (str(path), recipe.format("yes")):
+        assert PipelineConfigs._load_steps(source)[0]["params"] == {"with_mean": False, "with_std": True}
+        assert PipelineConfigs._extract_random_state(source) == 7
