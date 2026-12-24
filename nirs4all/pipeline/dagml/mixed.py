@@ -9,6 +9,12 @@ import numpy as np
 from .resolver import MaterializationResolver
 
 
+def matrix_bytes(values: Any) -> tuple[Any, ...]:
+    """Row-major little-endian doubles, rows and columns: an independent copy, for any memory order and numeric type."""
+    x = np.asarray(values, dtype="<f8")
+    return x.tobytes(), *x.shape
+
+
 class _EdgeResolver(MaterializationResolver):
     search_edges: list[dict[str, Any]] = []
 
@@ -78,8 +84,7 @@ class HostOperators:
             if view is None:
                 return None
             _, values, width = view
-            x = np.asarray(transformer.transform(np.asarray(values).reshape(-1, width)), dtype=float)
-            return x.ravel().tolist(), *x.shape
+            return matrix_bytes(transformer.transform(np.asarray(values).reshape(-1, width)))
 
         names = getattr(transformer, "get_feature_names_out", None)
         aligned = columns is not None and callable(names) and list(names(columns)) == columns

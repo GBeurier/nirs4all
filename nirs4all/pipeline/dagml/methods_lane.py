@@ -409,12 +409,13 @@ def _run_native_methods(
         sample_ids.extend(test_ids)
         x = np.concatenate((x, test_x))
         y = np.concatenate((y, test_y))
-    raw = {"operands": operands, "sample_ids": sample_ids, "x": x.tolist(), "y": y.tolist(), "target_names": list(names)}
-    # Each branch head reads the same rows: encode the matrix once.
+    # The heads share X and y as bytes. Values that JSON refuses keep the JSON form, for the same refusal at the same place.
+    finite = bool(np.isfinite(x).all() and np.isfinite(y).all())
+    raw = {"operands": operands, "sample_ids": sample_ids, "x": [] if finite else x.tolist(), "y": None if finite else y.tolist(), "target_names": list(names)}
     rows = json.dumps(raw)
     inputs = "{" + ", ".join(f'{json.dumps(f"{head}.x")}: {rows}' for head in heads) + "}"
     methods = importlib.import_module("nirs4all_core.methods")
-    from .mixed import HostOperators
+    from .mixed import HostOperators, matrix_bytes
     from .node_runner import collect_cv_searches
 
     host = HostOperators(graph, resolver, (native_dsl.get("split_invocation") or {}).get("fold_set")) if hosts else None
@@ -429,6 +430,7 @@ def _run_native_methods(
         refit_top_k,
         json.dumps(hosts) if hosts else None,
         host,
+        matrices=(matrix_bytes(x), matrix_bytes(y)) if finite else None,
         **({"training_sample_ids": training_sample_ids} if training_sample_ids is not None else {}),
     )
     payload = json.loads(payload_json)

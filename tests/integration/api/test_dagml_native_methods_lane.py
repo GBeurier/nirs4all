@@ -577,3 +577,70 @@ def test_source_channels_apply_methods_before_concatenation(spectra, monkeypatch
     features = np.hstack([channels(source) for source in sources])
     expected = Ridge().fit(features[:48], y[:48]).predict(features[48:])
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, atol=1e-6)
+
+
+@pytest.mark.parametrize("case", ["native", "joined", "mixed"])
+def test_matrices_as_bytes_equal_the_json_form_bit_by_bit(spectra, monkeypatch, case):
+    import json
+
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+
+    x, y, *_ = spectra
+    call, forms = methods.run_cv_refit_methods_in_process, []
+
+    def json_form(dsl, envelope, inputs, *args, matrices, **kwargs):
+        x_rows, y_rows = (np.frombuffer(data, "<f8").reshape(shape).tolist() for data, *shape in matrices)
+        heads = {key: {**value, "x": x_rows, "y": y_rows} for key, value in json.loads(inputs).items()}
+        forms.append(len(heads))
+        return call(dsl, envelope, json.dumps(heads), *args, **kwargs)
+
+    def execute(features):
+        pipeline = {
+            "native": [roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}],
+            "joined": [{"branch": [[roles.SNV()], [roles.FirstDerivative()]]}, {"merge": "concat"}, KFold(3), {"model": roles.CPPLS(n_components=3)}],
+            "mixed": [roles.SNV(), StandardScaler(), KFold(3), {"model": Ridge()}],
+        }[case]
+        return run(pipeline, (features, y, {"train": 45}), monkeypatch, native_lane=True, save_artifacts=True)
+
+    def bits(result):
+        arrays = {key: [np.asarray(row[name], dtype=float).tobytes() for name in ("y_pred", "y_true") if row.get(name) is not None] for key, row in rows(result).items()}
+        return arrays, json.dumps(result._dagml_score_set, sort_keys=True)
+
+    expected = bits(execute(x))
+    wide = np.zeros((len(x), 2 * x.shape[1]))
+    wide[:, ::2] = x
+    for layout in (np.asfortranarray(x), wide[:, ::2]):
+        assert bits(execute(layout)) == expected
+    monkeypatch.setattr(methods, "run_cv_refit_methods_in_process", json_form)
+    assert bits(execute(x)) == expected
+    assert forms and set(forms) == {2 if case == "joined" else 1}
+
+
+def test_matrix_bytes_keep_the_numbers_of_any_layout(spectra):
+    from nirs4all.pipeline.dagml.mixed import matrix_bytes
+
+    x = spectra[0].copy()
+    x[0, :3] = [-0.0, 5e-324, 0.1 + 0.2]
+    for values in (x, np.asfortranarray(x), x[::-1, ::3], x.astype(np.float32), np.asfortranarray(x.astype(np.float32))[1::2], x.astype(">f8")):
+        data, *shape = matrix_bytes(values)
+        assert (type(data), tuple(shape)) == (bytes, values.shape)
+        assert np.frombuffer(data, "<f8").tolist() == [float(value) for row in values for value in row]
+        assert np.array_equal(np.signbit(np.frombuffer(data, "<f8").reshape(shape)), np.signbit(values))
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_non_finite_rows_keep_the_refusal_of_the_json_form(spectra, monkeypatch, value):
+    x, y, *_ = spectra
+    x = x.copy()
+    x[4, 5] = value
+    call, seen = methods.run_cv_refit_methods_in_process, []
+
+    def record(*args, matrices, **kwargs):
+        seen.append(matrices)
+        return call(*args, **kwargs)
+
+    monkeypatch.setattr(methods, "run_cv_refit_methods_in_process", record)
+    with pytest.raises(Exception, match="native Methods input map is not a strict TCV1 JSON document|is not strict TCV1 JSON"):
+        run([roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}], (x, y), monkeypatch, native_lane=True)
+    assert seen == [None]
