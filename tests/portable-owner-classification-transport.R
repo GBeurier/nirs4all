@@ -154,12 +154,12 @@ stopifnot(identical(training$mode, "training"), identical(training$split$kind, "
 write_response(owner_response())
 
 # 4. Numeric codes keep their type and their sorted-unique order.
-y_double <- c(10.5, 20.5, 30.5)[rep(1:3, 4L)]
+y_double <- c(10, 20, 30)[rep(1:3, 4L)]
 reset(); doubles <- run(recipe(), list(X = X, y = y_double))
 stopifnot(identical(unlist(request()$dataset$y), rep(0:2, 4L)),
-          is.double(doubles$targets), identical(doubles$targets, c(10.5, 20.5, 30.5)),
-          identical(doubles$variants[[1L]]$predictions, c(10.5, 20.5, 20.5)),
-          identical(doubles$class_values, c(10.5, 20.5, 30.5)))
+          is.double(doubles$targets), identical(doubles$targets, c(10, 20, 30)),
+          identical(doubles$variants[[1L]]$predictions, c(10, 20, 20)),
+          identical(doubles$class_values, c(10, 20, 30)))
 y_integer <- rep(c(5L, 3L, 9L), 4L)                       # sorted unique: 3, 5, 9
 reset(); integers <- run(recipe(), list(X = X, y = y_integer))
 stopifnot(identical(unlist(request()$dataset$y), match(y_integer, c(3L, 5L, 9L)) - 1L),
@@ -167,14 +167,14 @@ stopifnot(identical(unlist(request()$dataset$y), match(y_integer, c(3L, 5L, 9L))
           identical(integers$class_values, c(3L, 5L, 9L)))
 # Presentation keeps the legacy `unname` semantics: decoded labels are values only,
 # also when the class domain carries names; the stored domain is not altered.
-y_named <- stats::setNames(c(10.5, 20.5, 30.5)[rep(1:3, 4L)], sprintf("row-%02d", 1:12))
+y_named <- stats::setNames(c(10, 20, 30)[rep(1:3, 4L)], sprintf("row-%02d", 1:12))
 reset(); named_run <- run(recipe(), list(X = X, y = y_named))
-stopifnot(is.null(names(named_run$targets)), identical(named_run$targets, c(10.5, 20.5, 30.5)),
+stopifnot(is.null(names(named_run$targets)), identical(named_run$targets, c(10, 20, 30)),
           is.null(names(named_run$variants[[1L]]$predictions)))
-named_domain <- c(a = 10.5, b = 20.5, c = 30.5)
+named_domain <- c(a = 10, b = 20, c = 30)
 projected <- nirs4all:::.nirs4all_portable_project(roundtrip(owner_response()),
   classification_profile, named_domain)
-stopifnot(is.null(names(projected$targets)), identical(projected$targets, c(10.5, 20.5, 30.5)),
+stopifnot(is.null(names(projected$targets)), identical(projected$targets, c(10, 20, 30)),
           is.null(names(projected$selected$predictions)),
           is.null(names(projected$variants[[2L]]$predictions)),
           identical(projected$class_values, named_domain))

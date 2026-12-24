@@ -88,9 +88,12 @@ stopifnot(is.integer(by_integer$targets), identical(by_integer$targets, integer_
           all(vapply(by_integer$variants, function(variant)
             is.integer(variant$predictions) &&
               all(variant$predictions %in% unique(integer_codes)), logical(1))))
-double_codes <- c(10.5, 20.5, 30.5)[as.integer(y)]
+double_codes <- c(10, 20, 30)[as.integer(y)]
 by_double <- run(portable, list(X = X, y = double_codes))
 stopifnot(is.double(by_double$targets), identical(by_double$targets, double_codes))
+# Decimal numbers are a measured quantity, not classes, as in Python.
+decimal <- tryCatch(run(portable, list(X = X, y = double_codes + 0.5)), error = conditionMessage)
+stopifnot(is.character(decimal), grepl("holds decimal numbers, not classes", decimal, fixed = TRUE))
 
 # 4. Formats-backed categorical dataset: declared IDs, axis, metadata retained.
 ids <- sprintf("sample-%02d", seq_len(nrow(X)))

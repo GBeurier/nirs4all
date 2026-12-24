@@ -23,12 +23,25 @@ y <- 1.3 + 0.7 * X[, 2L] - 0.4 * X[, 6L]
 expected <- list(
   ridge = c(1.119585507454503, 2.2247502591042467, 0.8880639379404299),
   ridge_pls = c(1.0183856539647425, 2.164229001896515, 0.9228238984475714),
-  robust_pls = c(1.2000108169670543, 1.5460522175157725, 0.7548630520848121),
+  # R chemometrics 1.4.4: prm(X, y, a = 2, fairct = 4, opt = "l1m"), whose line
+  # `dt <- T - mt` is `dt <- sweep(T, 2L, mt)` (each score loses its own median, as
+  # published) and whose L1 median (pcaPP 2.0.5) is finished by Newton steps.
+  # Same reference as Methods: benchmarks/cross_binding/model_references/prm_l1m.R.
+  robust_pls = c(1.2314111850379676, 2.1488078167932296, 0.5127906190571911),
   cppls = c(0.9908421322688001, 2.2185030364862115, 0.9364520576202219),
   sparse_simpls = c(0.9908421322687999, 2.2185030364862115, 0.9364520576202217),
   ecr = c(1.1953068770625324, 2.0055006340124004, 0.4704252881332379),
   continuum_regression = c(1.0601251478760563, 2.285195247718287, 0.919738050799327),
-  mir_pls = c(1.184521178890891, 2.2497913086895096, 0.26128963080778034))
+  # Base R: the slopes a of each column on y, then the inverse of one target,
+  # mean(y) + (x - mean(X)) a / (1.000001 a'a).
+  mir_pls = local({
+    centre <- colMeans(X)
+    a <- crossprod(sweep(X, 2L, centre), y - mean(y)) / sum((y - mean(y))^2)
+    mean(y) + drop(sweep(X_test, 2L, centre) %*% a) / (1.000001 * sum(a^2))
+  }))
+# On these data the weights of robust_pls have not settled when it stops: a
+# change of 1e-12 in the L1 median of the reference moves the result by 9e-8.
+tolerance <- list(robust_pls = 1e-6)
 classes <- c(
   ridge = "n4m.Ridge", ridge_pls = "n4m.RidgePLS",
   robust_pls = "n4m.RobustPLS", cppls = "n4m.CPPLS",
@@ -50,7 +63,8 @@ for (method in names(expected)) {
     imported <- nirs4all_pipeline_from_portable(recipe)
     stopifnot(identical(imported$learner$spec, original$learner$spec))
     prediction <- predict(nirs4all_fit(imported, X, y), X_test)
-    stopifnot(max(abs(prediction - expected[[method]])) < 1e-10)
+    stopifnot(max(abs(prediction - expected[[method]])) <
+                max(1e-10, tolerance[[method]]))
     if (core_available) {
       result <- nirs4all_run_portable_pipeline(recipe, list(X = X, y = y))
       stopifnot(length(result$variants) == 1L,
@@ -58,6 +72,10 @@ for (method in names(expected)) {
     }
   }
 }
+# The same reference after 5 iterations, where rounding has no such effect.
+five <- nirs4all_n4m_method("robust_pls", params = list(max_irls_iter = 5L))
+stopifnot(max(abs(predict(nirs4all_fit(nirs4all_pipeline(learner = five), X, y), X_test) -
+  c(1.2899055441035057, 2.2282035967655025, 0.57684458114013082))) < 1e-10)
 
 ridge <- list(pipeline = list(list(model = list(
   class = "n4m.Ridge", params = list(alpha = 0.5)))))

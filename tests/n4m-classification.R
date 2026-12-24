@@ -134,8 +134,11 @@ stopifnot(inherits(try(nirs4all_sparse_pls_da(0L), silent = TRUE), "try-error"),
             learner = nirs4all_sparse_pls_da(5L)), X, y),
             silent = TRUE), "try-error"))
 
-# On these data the penalty of 0.05 removes no variable, so the scores are those
-# of SIMPLS on scaled spectra and class indicators, computed here by package pls.
+# SparsePLSDA classifies as spls::splsda: Fisher's linear discriminant (equal class
+# covariances, priors of the training rows) on the sparse PLS scores. On these data
+# the penalty of 0.05 removes no variable, so the scores are those of SIMPLS on
+# scaled spectra and class indicators, from package pls. The discriminant is base R;
+# MASS::lda gives the same probabilities within 4e-16.
 if (requireNamespace("pls", quietly = TRUE)) {
   discriminant <- function(X, y, newdata) {
     spread <- apply(X, 2L, stats::sd)
@@ -144,7 +147,12 @@ if (requireNamespace("pls", quietly = TRUE)) {
     scaled <- function(values)
       sweep(sweep(values, 2L, colMeans(X)), 2L, spread, "/")
     fit <- pls::simpls.fit(scaled(X), sweep(indicators, 2L, colMeans(indicators)), 2L)
-    sweep(scaled(newdata) %*% fit$coefficients[, , 2L], 2L, colMeans(indicators), "+")
+    scores <- scaled(X) %*% fit$projection
+    centres <- rowsum(scores, y) / as.vector(table(y))
+    within <- crossprod(scores - centres[y, ]) / (nrow(X) - nlevels(y))
+    slopes <- solve(within, t(centres))
+    sweep(scaled(newdata) %*% fit$projection %*% slopes, 2L,
+          log(colMeans(indicators)) - colSums(t(centres) * slopes) / 2, "+")
   }
   plain <- nirs4all_fit(nirs4all_pipeline(
     learner = nirs4all_sparse_pls_da(2L, 0.05)), X, y)
@@ -154,7 +162,7 @@ if (requireNamespace("pls", quietly = TRUE)) {
             identical(as.integer(predict(plain, new_X)), max.col(unname(reference))),
             max(abs(native_scores -
                       discriminant(ref_snv(X), y, ref_snv(new_X)))) < 1e-10)
-  # The class probabilities are the softmax of these scores.
+  # The softmax of these scores is the class probability of the discriminant.
   exponentials <- exp(discriminant(ref_snv(X), y, ref_snv(new_X)))
   stopifnot(max(abs(unname(probabilities) -
                       unname(exponentials / rowSums(exponentials)))) < 1e-10)
