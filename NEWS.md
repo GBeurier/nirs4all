@@ -74,6 +74,9 @@
   numbers near zero without a message: always for features, and for targets
   and weights when `bit64` was not loaded. As a number, an `integer64` of 2^53
   or more is refused. Refit affected models.
+- A YAML recipe with an unquoted number such as `010`, `1_000` or `1:30` is refused,
+  as on every host: R read 8 in `010`, JavaScript reads 10. Write plain decimal
+  digits, or quotes for a text. `nirs4all_export_pipeline()` quotes such texts.
 - `nirs4all_load_pipeline()` refuses a JSON or YAML recipe with an integer of
   2^53 or more. It used to round it, so a seed could change without a message.
   `nirs4all_import_trained_pipeline()` checks the recipe of an envelope in the

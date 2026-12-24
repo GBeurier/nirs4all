@@ -50,3 +50,17 @@ test_that("a recipe integer that R rounds is refused, a smaller one is exact", {
   for (text in c(json("1e300"), yaml("1.0e+300")))
     expect_identical(nirs4all_load_pipeline(text)$pipeline[[2L]]$model$params$seed, 1e300)
 })
+
+test_that("YAML numbers with two readings are refused, texts and Boolean words are kept", {
+  load <- function(value) nirs4all_portable_original(sprintf("value: %s\npipeline: []", value))$value
+  for (text in c("010", "-010", "+07", "08", "1_000", "1_0.5", "1.0_5", "1:30", "1:30:45", "1:30.5")) {
+    for (value in sprintf(c("%s", "[1, %s]", "{a: %s}", "{%s: 1}", "&x %s", "\n  - %s # note"), text))
+      expect_error(load(value), sprintf("ambiguous YAML value '%s'", text), fixed = TRUE)
+    for (value in sprintf(c("'%s'", '"%s" # exact', "!!str %s"), text)) expect_identical(load(value), text)
+  }
+  for (text in c("2026-12-24", "10:75", "1.2.3_4")) expect_identical(load(text), text)
+  expect_identical(load("[yes, no, on, off]"), list(TRUE, FALSE, TRUE, FALSE))
+  # A text of this form is written in quotes.
+  text <- nirs4all_export_pipeline(nirs4all_pipeline(list(), nirs4all_pls(2L)), "yaml", name = "2026_12")
+  expect_identical(nirs4all_load_pipeline(text)$name, "2026_12")
+})
