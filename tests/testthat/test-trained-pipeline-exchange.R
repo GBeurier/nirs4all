@@ -34,8 +34,12 @@ for (name in names(exchange$cases)) local({
     expected <- unlist(case$python$predictions)
     imported <- nirs4all_import_trained_pipeline(envelope_text(case$python$envelope))
     actual <- predict(imported, data$held)
-    if (is.factor(actual)) expect_identical(as.character(actual), expected)
-    else expect_lt(max(abs(actual - expected)), 1e-10)
+    if (is.factor(actual)) {
+      expect_identical(as.character(actual), expected)
+      # A column per class, in the order of the factor levels.
+      expect_lt(max(abs(nirs4all_predict_proba(imported, data$held)[, levels(data$y)] -
+                          matrix_of(case$python$probabilities, levels(actual)))), 1e-10)
+    } else expect_lt(max(abs(actual - expected)), 1e-10)
     if (!is.null(colnames(data$held))) {
       expect_error(predict(imported, data$held[, rev(seq_len(ncol(data$held)))]))
       expect_error(predict(imported, unname(data$held)))

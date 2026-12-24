@@ -15,3 +15,4 @@
 ^[.]mailmap$
 ^AGENT_OPERATIONS[.]md$
 ^CONTRIBUTING[.]md$
+^tests/helpers/make_python_.*[.]py$
