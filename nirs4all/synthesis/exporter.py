@@ -123,7 +123,7 @@ class DatasetExporter:
         train_ratio: float = 0.8,
         wavelengths: np.ndarray | None = None,
         metadata: dict[str, np.ndarray] | None = None,
-        random_state: int | None = None,
+        random_state: int | None = 0,
         format: Literal["standard", "single", "fragmented"] | None = None,
     ) -> Path:
         """
@@ -585,7 +585,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> dict[str, Path]:
         """
         Generate CSV files with all format variations.
@@ -709,7 +709,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> Path:
         """Create CSV with semicolon delimiter (nirs4all default)."""
         config = ExportConfig(separator=";")
@@ -729,7 +729,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> Path:
         """Create CSV with comma delimiter."""
         config = ExportConfig(separator=",")
@@ -749,7 +749,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> Path:
         """Create CSV with tab delimiter."""
         config = ExportConfig(separator="\t", file_extension=".tsv")
@@ -768,7 +768,7 @@ class CSVVariationGenerator:
         y: np.ndarray,
         *,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> Path:
         """Create CSV without column headers."""
         config = ExportConfig(include_headers=False)
@@ -826,7 +826,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> Path:
         """Create CSV with row index column."""
         config = ExportConfig(include_index=True)
@@ -846,7 +846,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> Path:
         """Create single CSV file with all data and partition column."""
         config = ExportConfig(format="single")
@@ -867,7 +867,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> Path:
         """Create fragmented dataset with multiple small files."""
         exporter = DatasetExporter()
@@ -887,7 +887,7 @@ class CSVVariationGenerator:
         *,
         wavelengths: np.ndarray | None = None,
         train_ratio: float = 0.8,
-        random_state: int | None = None,
+        random_state: int | None = 0,
         precision: int = 6,
     ) -> Path:
         """Create CSV with specified floating point precision."""

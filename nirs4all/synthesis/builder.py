@@ -57,7 +57,7 @@ class BuilderState:
     """
 
     n_samples: int = 1000
-    random_state: int | None = None
+    random_state: int | None = 0
     name: str = "synthetic_nirs"
 
     # Feature configuration
@@ -203,7 +203,7 @@ class SyntheticDatasetBuilder:
     def __init__(
         self,
         n_samples: int = 1000,
-        random_state: int | None = None,
+        random_state: int | None = 0,
         name: str = "synthetic_nirs",
     ) -> None:
         """

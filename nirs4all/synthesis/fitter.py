@@ -1349,7 +1349,7 @@ class RealDataFitter:
         >>> X_synth, _, _ = generator.generate(1000)
     """
 
-    def __init__(self, random_state: int | None = None) -> None:
+    def __init__(self, random_state: int | None = 0) -> None:
         """Initialize the fitter with a local seed for stochastic diagnostics."""
         self.random_state = random_state
         self.source_properties: SpectralProperties | None = None
@@ -2322,7 +2322,7 @@ class RealDataFitter:
 
     def create_matched_generator(
         self,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> SyntheticNIRSGenerator:
         """
         Create a SyntheticNIRSGenerator configured to match the fitted data.
@@ -4063,7 +4063,7 @@ class RealBandFitter:
         allow_sigma_variation: bool = True,
         sigma_margin: float = 0.3,
         n_iterations: int = 3,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ):
         """
         Initialize the real band fitter.
@@ -4636,7 +4636,7 @@ class VarianceFitter:
         base_spectrum: np.ndarray,
         wavelengths: np.ndarray,
         n_samples: int = 100,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> np.ndarray:
         """
         Generate synthetic spectra using operator-based variance.
@@ -4688,7 +4688,7 @@ class VarianceFitter:
         self,
         n_samples: int = 100,
         n_components: int | None = None,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> np.ndarray:
         """
         Generate synthetic spectra using PCA-based variance.

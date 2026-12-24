@@ -92,7 +92,7 @@ class TargetGenerator:
         ... )
     """
 
-    def __init__(self, random_state: int | None = None) -> None:
+    def __init__(self, random_state: int | None = 0) -> None:
         """
         Initialize the target generator.
 
@@ -700,7 +700,7 @@ class NonLinearTargetProcessor:
     def __init__(
         self,
         config: NonLinearTargetConfig,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> None:
         self.config = config
         self.rng = np.random.default_rng(random_state)

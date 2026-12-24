@@ -643,7 +643,7 @@ class ProductGenerator:
     def __init__(
         self,
         template: str | ProductTemplate,
-        random_state: int | None = None,
+        random_state: int | None = 0,
         wavelength_start: float = 1000.0,
         wavelength_end: float = 2500.0,
         wavelength_step: float = 2.0,
@@ -1039,7 +1039,7 @@ class CategoryGenerator:
     def __init__(
         self,
         templates: list[str | ProductTemplate],
-        random_state: int | None = None,
+        random_state: int | None = 0,
         **kwargs: Any,
     ) -> None:
         """Initialize the category generator."""

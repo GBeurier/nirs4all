@@ -182,7 +182,7 @@ class SyntheticNIRSGenerator:
         scattering_effects_config: ScatteringEffectsConfig | None = None,
         edge_artifacts_config: EdgeArtifactsConfig | None = None,
         custom_params: dict[str, Any] | None = None,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ) -> None:
         """
         Initialize the synthetic NIRS generator.

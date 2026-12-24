@@ -382,7 +382,7 @@ class AcceleratedGenerator:
     def __init__(
         self,
         backend: AcceleratorBackend | None = None,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ):
         self.backend = backend or detect_best_backend()
         self.random_state = random_state or 0

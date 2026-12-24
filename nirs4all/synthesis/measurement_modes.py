@@ -207,7 +207,7 @@ class MeasurementModeSimulator:
     def __init__(
         self,
         config: MeasurementModeConfig | None = None,
-        random_state: int | None = None
+        random_state: int | None = 0
     ) -> None:
         """
         Initialize the measurement mode simulator.

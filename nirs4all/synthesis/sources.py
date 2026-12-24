@@ -168,7 +168,7 @@ class MultiSourceGenerator:
         ['NIR', 'markers']
     """
 
-    def __init__(self, random_state: int | None = None) -> None:
+    def __init__(self, random_state: int | None = 0) -> None:
         """
         Initialize the multi-source generator.
 

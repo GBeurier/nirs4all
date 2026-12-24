@@ -312,7 +312,7 @@ class PriorSampler:
     def __init__(
         self,
         config: NIRSPriorConfig | None = None,
-        random_state: int | None = None,
+        random_state: int | None = 0,
     ):
         self.config = config or NIRSPriorConfig()
         self.rng = np.random.default_rng(random_state)

@@ -354,7 +354,7 @@ class DetectorSimulator:
     def __init__(
         self,
         config: DetectorConfig | None = None,
-        random_state: int | None = None
+        random_state: int | None = 0
     ) -> None:
         """
         Initialize the detector simulator.
