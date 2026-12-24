@@ -50,7 +50,8 @@ plot_top_k(
 
 **Key Features**:
 - Shows predicted vs true scatter plots
-- Includes residual plots
+- Includes residual plots (predicted - true)
+- Draws the best entry of each model name in each branch. Models with the same name have their branch in the title, for example `Ridge [snv]`
 - Supports multiple partitions ('all' shows train/val/test)
 - `show_scores` controls score display in titles
 

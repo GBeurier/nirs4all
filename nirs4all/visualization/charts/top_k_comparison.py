@@ -154,7 +154,7 @@ class TopKComparisonChart(BaseChart):
             aggregate=aggregate,
             aggregate_method=aggregate_method,
             aggregate_exclude_outliers=aggregate_exclude_outliers,
-            group_by=['model_name'],  # Keep only the best entry per model_name
+            group_by=['model_name', 'branch_id'],  # Keep only the best entry per model and branch
             task_type=task_type,
             score_scope=score_scope,
             **filters
@@ -169,6 +169,8 @@ class TopKComparisonChart(BaseChart):
                 figsize,
                 f'No predictions found for top {k} models with metric={rank_metric}'
             )
+
+        names = [pred.get('model_name', 'Unknown') for pred in top_predictions]
 
         # Create figure
         n_plots = len(top_predictions)
@@ -209,7 +211,9 @@ class TopKComparisonChart(BaseChart):
             ax_scatter = axes[i, 0]
             ax_residuals = axes[i, 1]
 
-            model_name = pred.get('model_name', 'Unknown')
+            model_name = names[i]
+            if names.count(model_name) > 1 and pred.get('branch_name'):
+                model_name = f"{model_name} [{pred['branch_name']}]"
 
             # Collect data from partitions
             all_y_true: list[Any] = []
@@ -308,7 +312,7 @@ class TopKComparisonChart(BaseChart):
 
             ax_residuals.axhline(y=0, color='k', linestyle='--', lw=1.5, alpha=0.7)
             ax_residuals.set_xlabel('True Values', fontsize=self.config.label_fontsize)
-            ax_residuals.set_ylabel('Residuals', fontsize=self.config.label_fontsize)
+            ax_residuals.set_ylabel('Residuals (predicted - true)', fontsize=self.config.label_fontsize)
 
             # Build residual title with scores for all partitions (like obs chart)
             if show_scores:

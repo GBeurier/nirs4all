@@ -85,3 +85,19 @@ def test_top_k_entry_points_use_cv_ranking_without_drawing(predictions, monkeypa
     assert render(k=1, rank_metric="r2", rank_partition=partition) is sentinel
     assert captured[0]["model_name"] == winner
     assert all(row["model_name"] != "refit winner" for row in captured)
+
+
+def test_top_k_draws_models_of_the_same_name_in_two_branches():
+    rows = Predictions()
+    for branch_id, (branch, error) in enumerate([("snv", .1), ("raw", .3)]):
+        rows.add_prediction(
+            dataset_name="data", model_name="Ridge", model_classname="Ridge", config_name=branch,
+            branch_id=branch_id, branch_name=branch, fold_id=0, partition="val", metric="rmse", task_type="regression",
+            val_score=error, scores={"val": {"rmse": error}},
+            y_true=np.arange(4.), y_pred=np.arange(4.) + error, sample_indices=np.arange(4),
+        )
+    figure = PredictionAnalyzer(rows).plot_top_k(k=2)
+    scatter, residuals = figure.axes[::2], figure.axes[1::2]
+    assert [axis.get_title().splitlines()[0] for axis in scatter] == ["Ridge [snv]", "Ridge [raw]"]
+    np.testing.assert_allclose(residuals[1].collections[0].get_offsets()[:, 1], .3)
+    assert residuals[1].get_ylabel() == "Residuals (predicted - true)"
