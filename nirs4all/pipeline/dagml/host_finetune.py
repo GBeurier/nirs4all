@@ -544,6 +544,8 @@ def run_scoped_finetune(
             values = _estimator_proposal(model, values)
             if train_params:
                 available = model.get_params(deep=True) if hasattr(model, "get_params") else {}
+                # "verbose" only changes the messages, so a model without it still runs.
+                train_params = {key: value for key, value in train_params.items() if key != "verbose" or key in available}
                 unknown = sorted(set(train_params) - set(available))
                 if unknown:
                     raise ValueError(f"Host HPO training controls are not supported by {type(model).__name__}: {unknown}")

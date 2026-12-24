@@ -296,7 +296,7 @@ def test_host_optuna_sampled_training_control_is_trial_scoped() -> None:
                 "sample": "grid",
                 "n_trials": 1,
                 "model_params": {"filters1": [4]},
-                "train_params": {"batch_size": [2]},
+                "train_params": {"batch_size": [2], "verbose": 0},
             },
         },
     ]
