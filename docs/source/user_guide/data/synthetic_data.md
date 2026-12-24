@@ -130,6 +130,11 @@ dataset = (
 )
 ```
 
+All measurements of a sample, and all samples of a group, are in one partition. The
+partition sizes are therefore close to `train_ratio`, not always equal to it. To split
+by rows, use `.with_partitions(group_aware=False)`: a warning gives the number of samples
+and groups in both partitions.
+
 ## Non-Linear Target Complexity
 
 By default, synthetic targets have a simple linear relationship with spectral features,

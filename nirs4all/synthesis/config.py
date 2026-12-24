@@ -84,7 +84,7 @@ class PartitionConfig:
         train_ratio: Proportion of samples for training (0.0-1.0).
         stratify: Whether to stratify by target (for classification).
         shuffle: Whether to shuffle before splitting.
-        group_aware: Whether to keep groups together when splitting.
+        group_aware: Whether to keep all repetitions of a sample, and all samples of a group, in one partition.
     """
 
     train_ratio: float = 0.8

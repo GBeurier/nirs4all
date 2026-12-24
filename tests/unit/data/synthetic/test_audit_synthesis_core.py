@@ -12,6 +12,7 @@ from nirs4all.synthesis.config import (
     MetadataConfig,
     MultiRegimeConfig,
     NonLinearConfig,
+    PartitionConfig,
     SyntheticDatasetConfig,
     TargetConfig,
 )
@@ -106,9 +107,8 @@ def test_metadata_keeps_sample_alignment_after_shuffle():
     builder = SyntheticDatasetBuilder(96, random_state=14).with_metadata(n_groups=3, n_repetitions=(2, 3), sample_id_prefix="S")
     dataset = builder.build()
     assert {"sample_id", "bio_sample_id", "repetition", "group"} <= set(dataset.metadata_columns)
-    ids = builder.state._sample_metadata.sample_ids
-    order = np.random.default_rng(14).permutation(96)
-    np.testing.assert_array_equal(dataset.metadata_column("sample_id"), ids[order])
+    order = np.array([int(name[1:]) for name in dataset.metadata_column("sample_id")])
+    assert sorted(order) == list(range(96)) and list(order) != sorted(order)
     np.testing.assert_allclose(dataset.x({}, layout="2d"), builder.state._X[order])
 
 
@@ -117,6 +117,50 @@ def test_stratified_classification_uses_target_labels():
         train_ratio=.5, stratify=True).build()
     np.testing.assert_array_equal(np.bincount(dataset.y({"partition": "train"}).ravel().astype(int)), [16, 16, 16])
     np.testing.assert_array_equal(np.bincount(dataset.y({"partition": "test"}).ravel().astype(int)), [16, 16, 16])
+
+
+def _partition_units(dataset, column):
+    values = np.asarray(dataset.metadata_column(column))
+    n_train = dataset.x({"partition": "train"}, layout="2d").shape[0]
+    return n_train, set(values[:n_train]) & set(values[n_train:])
+
+
+@pytest.mark.parametrize(("metadata", "stratify", "n_train"), [
+    ({"n_repetitions": 3}, False, 75), ({"n_repetitions": (2, 5)}, False, 76), ({"n_groups": 6}, False, 80),
+    ({"n_groups": 2, "n_repetitions": 3}, False, 48), ({"n_repetitions": 3}, True, 78)])
+def test_partitions_keep_samples_and_groups_whole(metadata, stratify, n_train):
+    builder = SyntheticDatasetBuilder(96, random_state=14).with_metadata(**metadata)
+    if stratify:
+        builder.with_classification(n_classes=3).with_partitions(stratify=True)
+    dataset = builder.build()
+    for column in {"bio_sample_id", "group"} & set(dataset.metadata_columns):
+        assert _partition_units(dataset, column) == (n_train, set())
+    if stratify:
+        in_train, in_all = (np.bincount(dataset.y(rows).ravel().astype(int)) for rows in ({"partition": "train"}, {}))
+        np.testing.assert_allclose(in_train, in_all * 76 / 96, atol=3)  # One sample of three rows.
+
+
+def test_group_aware_off_splits_rows_and_counts_the_shared_samples():
+    config = SyntheticDatasetConfig(n_samples=96, random_state=14, metadata=MetadataConfig(n_repetitions=3), partitions=PartitionConfig(group_aware=False))
+    builder = SyntheticDatasetBuilder.from_config(config)
+    assert builder.get_config().partitions == config.partitions
+    with pytest.warns(UserWarning, match="16 of 32 samples have rows in both"):
+        dataset = builder.build()
+    n_train, shared = _partition_units(dataset, "bio_sample_id")
+    assert (n_train, len(shared)) == (76, 16)
+
+
+def test_one_group_leaves_the_test_partition_empty_with_a_warning():
+    with pytest.warns(UserWarning, match="test partition is empty"):
+        dataset = SyntheticDatasetBuilder(30, random_state=14).with_metadata(n_groups=1).build()
+    assert dataset.x({"partition": "train"}, layout="2d").shape[0] == 30
+
+
+def test_exported_partitions_keep_samples_whole(tmp_path):
+    builder = SyntheticDatasetBuilder(96, random_state=14).with_metadata(n_repetitions=3)
+    builder.export(tmp_path, format="single")
+    partition = np.genfromtxt(tmp_path / "data.csv", delimiter=";", dtype=str, skip_header=1)[:, 0].reshape(-1, 3)
+    assert (partition == partition[:, :1]).all() and (partition == "train").sum() == 75
 
 
 def test_config_roundtrip_preserves_target_complexity_and_batch_parameters():
