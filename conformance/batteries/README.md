@@ -13,12 +13,12 @@ it. No per-node test code is needed, and none should be added.
 | --- | --- | --- |
 | `nodes.v0.json` | Every Methods pipeline node, its cases and its owner refusals | `generate_nodes.py` only |
 | `fixtures/<fixture id>.json` | Small numeric data | `generate_nodes.py` only |
-| `hosts/<host>.json` | Refusals and tolerances of one SDK (`python`, `r`, `octave`, `node`) | The author of that SDK battery |
+| `hosts/<host>.json` | Refusals and tolerances of one SDK (`python`, `r`, `octave`, `node`, `rust`) | The author of that SDK battery |
 
 `generate_nodes.py --check` fails when the first two are stale. Its sources are
 the compiled Methods manifest (roles, inputs, parameters, defaults) and one
 table of values for the parameters that Methods requires without a default.
-R, Octave and Node do not run it: they only read the JSON.
+The other hosts do not run it: they only read the JSON.
 
 ## `nodes.v0.json`
 
@@ -163,9 +163,17 @@ tests must run without this directory:
 | `nirs4all-r/tests/fixtures/node_battery_r.json` | `hosts/r.json` | `conformance.yml` of `nirs4all-r` |
 
 Copy again after `generate_nodes.py --write` or a change of a host file. The R
-tests read the node list from `NIRS4ALL_NODE_BATTERIES`, the Octave and Node
+tests read the node list from `NIRS4ALL_NODE_BATTERIES`, the Octave, Node and Rust
 tests from `NIRS4ALL_NODE_BATTERY`.
 
 After a full Python run with `--junitxml`, `generate_status.py
 <nirs4all repository> <junit.xml>` writes `hosts/python-status.tsv`, the status of every
 case. That file is local output; do not commit it.
+
+The Rust runner writes the same table, `<out>/rust-status.tsv`, for an existing
+folder `<out>`. A text after it selects cases by a part of their ID. A full run takes
+about eight minutes with `--release`, and much longer without.
+
+```sh
+N4M_LIBRARY_PATH=<libn4m> cargo test --release -p nirs4all --test node_battery -- <out>
+```

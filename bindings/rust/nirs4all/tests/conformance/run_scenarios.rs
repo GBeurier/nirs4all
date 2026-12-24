@@ -20,38 +20,16 @@ use nirs4all::{
     predict_tuning_archive_v2_matrix, MethodsArchiveMatrixPredictRequest as MatrixRequest,
 };
 use serde_json::{json, Value};
+use support::{command, read, typed, Result};
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+mod support;
+
 /// The documents `fit`, `replay` and `retrain`; `null` for an operation that did not run.
 type Observed = [Value; 3];
 
 const HOST: &str = "rust";
 const SOURCE: &str = "spectra";
 const RUN: &str = "run:conformance";
-
-fn read(path: &Path) -> Result<Value> {
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
-}
-
-fn typed<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
-    Ok(serde_json::from_value(value.clone())?)
-}
-
-/// Run an operation that the crate offers only through its archive command.
-fn command(operation: String, input: &Value, flags: &[(&str, &Path)]) -> Result<Value> {
-    let folder = tempfile::tempdir()?;
-    let (source, output) = (folder.path().join("in"), folder.path().join("out"));
-    std::fs::write(&source, input.to_string())?;
-    let mut args = vec![operation.into(), "--input".into(), source.into()];
-    args.extend(["--output".into(), output.clone().into()]);
-    args.extend(
-        flags
-            .iter()
-            .flat_map(|(flag, value)| [flag.into(), value.into()]),
-    );
-    nirs4all::archive_command::execute_archive_command(args)?;
-    read(&output)
-}
 
 /// One scenario: its plan, its folder and the Methods library.
 struct Scenario<'a> {
@@ -87,18 +65,17 @@ impl Scenario<'_> {
         let (mut model, mut replay, mut retrain) = (fit.clone(), Value::Null, Value::Null);
         if self.runs("export") {
             let path = self.file("model.json");
-            let flags = [("--destination", &*path)];
-            command(format!("{family}-export"), &model, &flags)?;
-            model = command(format!("{family}-load"), &read(&path)?, &[])?;
+            let flags = json!({"destination": path});
+            command(&format!("{family}-export"), &model, &flags)?;
+            model = command(&format!("{family}-load"), &read(&path)?, &json!({}))?;
         }
         if self.runs("retrain") {
             let mut input = json!({"model": model, "dataset": self.input("retrain_data")?});
             if !self.plan["operands"].is_null() {
                 input["operands"] = self.input("operands")?;
             }
-            let run = ("--run-id", Path::new(RUN));
-            let flags = [("--methods-library", self.library), run];
-            retrain = command(format!("{family}-retrain"), &input, &flags)?;
+            let flags = json!({"methods-library": self.library, "run-id": RUN});
+            retrain = command(&format!("{family}-retrain"), &input, &flags)?;
         }
         if self.runs("predict") {
             query["model"] = model;
