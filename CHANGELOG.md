@@ -251,6 +251,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the order of the candidates. In SDK 1.10.0 the candidate whose thread
   finished first won: with the same rows as source and target, 12 identical
   calls gave 6 different winners.
+- Everything random in `nirs4all.synthesis` (functions, generators, simulators,
+  exporters) uses seed 0 by default. Two calls without `random_state` give the
+  same data. Pass `random_state=None` for new values at each call.
 
 ### Loading files
 
@@ -380,6 +383,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `metadata`. The run is now refused.
   - *What to do.* Give one file for each partition: a list of
     `{"path": ..., "partition": "train"}` and the same for `"test"`.
+- An empty text in a target array is a missing target, not a class, as in a
+  file. A warning counts the rows.
 
 ### Folds, groups and tuning
 
@@ -693,6 +698,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PredefinedSplit` runs on data with repetitions or `group_by`. When declared
   folds separate the rows of one sample or group, a warning gives the number of
   samples. The folds are used as they are.
+- `finetune_params` with `storage`: `resume` runs the interrupted trial again,
+  and a larger `n_trials` tries new values, the same as one longer search.
+- **Breaking:** each phase of `phases` has its own seed. Before, a random phase
+  tried the values of the random phase before it.
+- `run(tuning=...)`: `resume` without a finished search says what to do.
+- `TuningWinner` and `winner_x` no longer need a score when the true values are
+  given: the result reports the metric of the winner predictions, by default the
+  metric of the tuning.
 
 ### Filters and the order of steps
 
@@ -990,6 +1003,14 @@ refused now get a message that says what to write instead.
   became one class. With a new class between the first ones, the workspace did
   not store the run. The classes are now those of all training rows, as with a
   single call.
+- **Breaking:** networks that classify predict your labels and give class
+  probabilities. A PyTorch classifier gave class numbers: 1, 0, 2 for the labels
+  3, 1, 5. A file saved by 1.10.0 keeps the class numbers. TensorFlow and JAX
+  networks use the same decoder.
+- **Breaking:** without `loss`, a PyTorch classifier uses the cross-entropy
+  instead of `MSELoss`. In an example, the balanced accuracy goes from 0.52 to
+  0.86. A written loss is obeyed, and `MSELoss` gives a warning. A number of
+  outputs that does not match the training classes is refused.
 
 ### Workspaces
 
@@ -1110,6 +1131,8 @@ refused now get a message that says what to write instead.
   the tables of the old store. `studio_run_detail_http_inputs_v1` stays.
 - See the [migration guide](docs/source/migration/python_1_11.md) for every
   retired call and its replacement.
+- `plot_top_k` draws the models of the same name of each branch. The residual
+  axis says predicted - true.
 
 ### Methods come from `n4m`
 
