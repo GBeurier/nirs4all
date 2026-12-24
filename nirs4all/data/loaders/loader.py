@@ -200,7 +200,7 @@ def _warn_about_shared_columns(x_df: pd.DataFrame, x_path: Any, y_df: pd.DataFra
     shared = [(name, name) for name in named if name in y_df.columns]
     # The name column can have another title in the target file: same distinct values, possibly in another order.
     numeric = [name for name in named if pd.api.types.is_numeric_dtype(x_df[name])]
-    limits = x_df[numeric].agg(["min", "max"])
+    limits = x_df[numeric].agg(["min", "max"]) if numeric else x_df  # Before 3.1, pandas refuses to aggregate no column.
     for column in y_df.columns:
         values = y_df[column]
         if column in named or not pd.api.types.is_numeric_dtype(values) or len(values) != len(x_df) or not values.is_unique:

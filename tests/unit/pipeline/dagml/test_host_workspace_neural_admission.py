@@ -146,44 +146,45 @@ def test_measured_neural_template_preserves_its_constructor_and_replays(
     pytest.param("tensorflow", marks=pytest.mark.tensorflow),
     pytest.param("jax", marks=pytest.mark.jax),
 ])
-def test_measured_neural_template_refuses_custom_executables(
+def test_a_network_with_own_layers_trains_and_keeps_its_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, framework: str,
 ) -> None:
     monkeypatch.setenv("JAX_PLATFORMS", "cpu")
     runtime = pytest.importorskip(framework)
-
-    def unmeasured(*args, **kwargs):
-        pytest.fail("the custom callable was executed")
+    x = np.random.default_rng(201).normal(size=(8, 17)).astype(np.float32)
+    options = {"dataset": (x, x[:, 0]), "engine": "dag-ml", "save_charts": False, "verbose": 0}
+    train = {"epochs": 1, "batch_size": 4}
 
     if framework == "tensorflow":
         keras = runtime.keras
 
-        class CustomDense(keras.layers.Dense):
+        @keras.saving.register_keras_serializable()
+        class RegisteredDense(keras.layers.Dense):
             pass
 
-        templates = [
-            keras.Sequential([keras.layers.Flatten(), keras.layers.Lambda(unmeasured, output_shape=(17,))]),
-            keras.Sequential([keras.layers.Flatten(), keras.layers.Dense(1, activation=unmeasured)]),
-            keras.Sequential([keras.layers.Flatten(), CustomDense(1)]),
-        ]
+        class OtherDense(keras.layers.Dense):
+            pass
+
+        template = keras.Sequential([keras.layers.Flatten(), RegisteredDense(1)])
+        refused, message = keras.Sequential([keras.layers.Flatten(), OtherDense(1)]), "register_keras_serializable"
     else:
         nn = pytest.importorskip("flax.linen")
         from nirs4all.operators.models.jax.nicon import DynamicModel, Flatten
 
-        class CustomDense(nn.Dense):
-            pass
+        def start_at_zero(key, shape, dtype=np.float32):
+            return runtime.numpy.zeros(shape, dtype)
 
-        templates = [
-            DynamicModel(layers=[Flatten(), nn.Dense(1, kernel_init=unmeasured)]),
-            DynamicModel(layers=[Flatten(), CustomDense(1)]),
-            DynamicModel(layers=[Flatten(), nn.Dense(1)]).bind({}),
-        ]
-    x = np.random.default_rng(201).normal(size=(8, 17)).astype(np.float32)
-    for index, template in enumerate(templates):
-        project = tmp_path / f"custom-{index}"
-        with patch.object(DagMLFrameworkEstimator, "fit", side_effect=AssertionError("unmeasured template reached fit")):
-            with pytest.raises((ValueError, TypeError), match=r"(?i)measured|template"):
-                nirs4all.run([KFold(2), {"model": template}], (x, x[:, 0]), engine="dag-ml", workspace_path=project, verbose=0)
-        if project.exists():
-            with open_workspace(project) as workspace:
-                assert workspace.runs() == []
+        template = DynamicModel(layers=[Flatten(), nn.Dense(1, kernel_init=start_at_zero)])
+        refused, message = DynamicModel(layers=[Flatten(), nn.Dense(1)]).bind({}), "pickle"
+
+    with pytest.raises(Exception, match=message):
+        nirs4all.run([KFold(2), {"model": refused, "train_params": train}], workspace_path=tmp_path / "refused", **options)
+    project = tmp_path / "workspace"
+    with nirs4all.run([KFold(2), {"model": template, "train_params": train}], workspace_path=project, **options) as result:
+        assert np.isfinite(result.cv_best_score)
+        expected = np.ravel(result._dagml_refit_artifacts[0]["estimator"].predict(x[:3]))
+        archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:3], verbose=0).y_pred), expected, rtol=1e-6, atol=1e-6)
+    with open_workspace(project) as workspace:
+        (run,) = workspace.runs()
+        assert run["model_retained"]
