@@ -656,14 +656,18 @@ impl NodeMethod {
             &task.node_plan.node_id,
             role,
             catalog,
+            !matches!(task.phase, Phase::FitCv | Phase::Refit),
         )
     }
 
+    /// A `saved` model may name a parameter that Methods has removed since: its state holds the
+    /// values, so the name is left out. A fit refuses it.
     fn from_params(
         params: &BTreeMap<String, serde_json::Value>,
         node_id: &dag_ml_core::NodeId,
         role: N4mRole,
         catalog: &NativeCatalog,
+        saved: bool,
     ) -> Result<Self> {
         let invalid = |reason: String| {
             DagMlError::RuntimeValidation(format!(
@@ -733,9 +737,15 @@ impl NodeMethod {
             {
                 continue;
             }
-            let param = info.param(name).ok_or_else(|| {
-                invalid(format!("sets unknown parameter `{name}` of `{method_id}`"))
-            })?;
+            let param = match info.param(name) {
+                Some(param) => param,
+                None if saved => continue,
+                None => {
+                    return Err(invalid(format!(
+                        "sets unknown parameter `{name}` of `{method_id}`"
+                    )))
+                }
+            };
             let value = param
                 .native_type()
                 .and_then(|param_type| param_value(param_type, value))
@@ -2448,8 +2458,14 @@ impl RuntimeController for MethodsEstimatorController {
         if self.role == N4mRole::Augmenter {
             return Ok(false);
         }
-        let method =
-            NodeMethod::from_params(&node.params, &node.node_id, self.role, &self.shared.catalog)?;
+        // Archives of saved models are checked here too.
+        let method = NodeMethod::from_params(
+            &node.params,
+            &node.node_id,
+            self.role,
+            &self.shared.catalog,
+            true,
+        )?;
         Ok(method.supervised())
     }
 
@@ -2543,6 +2559,37 @@ mod tests {
         "../../../tests/fixtures/methods/package/data/coordinator_data_plan_envelope_sample12.json"
     );
     const SOURCE: &str = "exclude:outlier";
+
+    #[test]
+    fn only_a_saved_model_may_name_a_parameter_that_methods_removed() {
+        let catalog = NativeCatalog::live().unwrap();
+        // `scale_x` left `aom_pls` in Methods 1.11: it never had an effect.
+        let params = serde_json::from_value(json!({
+            "method_id": "aom_pop.aom_pls", "max_components": 2, "scale_x": false,
+        }))
+        .unwrap();
+        let read = |saved| {
+            NodeMethod::from_params(
+                &params,
+                &NodeId::new("model:pls").unwrap(),
+                N4mRole::Regressor,
+                &catalog,
+                saved,
+            )
+        };
+        let names: Vec<_> = read(true)
+            .unwrap()
+            .params
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(names, ["max_components"]);
+        let refusal = read(false).err().unwrap().to_string();
+        assert!(
+            refusal.contains("sets unknown parameter `scale_x`"),
+            "{refusal}"
+        );
+    }
 
     #[test]
     fn feature_leases_release_variants_before_the_retained_scope_drops() {
@@ -6819,6 +6866,7 @@ pub fn preflight_methods_feature_graph_for(
             &dag_ml_core::NodeId::new("portable:preflight")?,
             role,
             catalog,
+            false,
         )
         .map_err(|e| invalid(e.to_string()))?;
         node.estimator(context)

@@ -47,6 +47,11 @@
   SDK writes `false` for a final scikit-learn `Ridge` with `engine="native"`, which does
   not scale: its changelog says what to recheck. The `stack` of `NativePipeline` keeps
   its numbers in every language.
+- A saved pipeline or `.n4a` archive predicts when its recipe names a parameter
+  that Methods 1.11 removed: `scale_x` and `scale_y` of `aom_pls`, and `center_x`,
+  `center_y`, `scale_x` and `scale_y` of `pop_pls` and `operator_pls_stack`. They
+  had no effect. A new fit, a retrain and a role envelope with such a name are
+  refused.
 - A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
   it, because Methods 1.11 has another search engine. Finish a search before the update,
   or run it again.
@@ -211,7 +216,8 @@
 - `predictCalibrated` in JavaScript also returns the fields of the native
   hosts: `point_prediction`, `dimensions`, `target_names` and `guarantee`.
 - `runBrowserPortablePipeline` also evaluates classification recipes and
-  recipes with a feature branch and merge.
+  recipes with a feature branch and merge. In TypeScript, `rmse` of a candidate
+  is therefore optional: a classification gives `accuracy`.
 - `produceN4aNative` and `retrainN4aNative` read parameters by their declared
   Methods type, as the native routes do. `4` and `4.0` give the same recipe
   for a float parameter.
