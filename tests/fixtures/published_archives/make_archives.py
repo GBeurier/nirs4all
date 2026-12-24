@@ -4,6 +4,7 @@
     python make_archives.py <folder> former     1.6.1 only: the former engine, last model step
     python make_archives.py <folder> removed    1.6.1 only: an operator that later versions do not have
     python make_archives.py <folder> retrain    a model retrained with mode="transfer"
+    python make_archives.py <folder> defaults   models of n4m whose defaults changed later, and their full retrain
     python make_archives.py <folder> examples   the multimodal examples U07 and U24 (Torch); run it in the
                                                 folder of the examples of that version
 
@@ -44,6 +45,13 @@ def spectra(seed: int, rows: int) -> np.ndarray:
     return 2 + np.sin(np.linspace(0, 4, WIDTH)) * rng.uniform(0.7, 1.3, (rows, 1)) + rng.normal(scale=0.1, size=(rows, WIDTH))
 
 
+def wide_spectra(seed: int) -> np.ndarray:
+    """Spectra for the operators of AOM, whose largest window is 11. More than two components are useful."""
+    rng = np.random.default_rng(seed)
+    peaks = np.exp(-((np.arange(30) - np.array([[5], [12], [20], [26]])) ** 2) / 18)
+    return 2 + rng.uniform(0, 1, (ROWS, 4)) @ peaks + rng.uniform(-0.2, 0.2, (ROWS, 1)) + rng.normal(scale=0.02, size=(ROWS, 30))
+
+
 def dataset(target: str = "number", sources: int = 1, sites: bool = False) -> SpectroDataset:
     blocks = [spectra(seed, ROWS) for seed in range(sources)]
     y = 5 + 3 * blocks[0][:, 2] - 2 * blocks[0][:, 7]
@@ -68,6 +76,7 @@ def meta(**options):  # noqa: ANN003, ANN201
 
 FOLDS, CLASS_FOLDS = KFold(3), StratifiedKFold(3)
 RETRAIN_DATA = (spectra(3, ROWS) - 1, spectra(3, ROWS)[:, 5])
+WIDE_RETRAIN_DATA = (wide_spectra(1), wide_spectra(1)[:, [5, 20]] @ [3, -2])
 TWO = {"branch": {"a": [StandardNormalVariate(), PLSRegression(2)], "b": [StandardScaler(), Ridge()]}}
 SOURCES = {"branch": {"by_source": True, "steps": [StandardNormalVariate(), PLSRegression(2)]}}
 SITES = {"branch": {"by_metadata": "site", "steps": [StandardScaler(), Ridge()]}}
@@ -153,6 +162,30 @@ def retrain_exports(folder: Path, expected: dict) -> None:
         expected["branches_without_merge/retrained"] = np.asarray(nirs4all.predict(again, rows, verbose=0).y_pred)
 
 
+def changed_defaults() -> dict:
+    """Recipes of n4m classes whose defaults changed after 1.10.0. The archives name the classes only."""
+    from n4m import roles
+    from n4m.model_selection.aom_search import AOMPLSRegressor
+
+    return {
+        "aom_regressor": [FOLDS, AOMPLSRegressor()],
+        "aom_role": [FOLDS, {"model": roles.AOMPLS(scale_x=False)}],  # The option had no effect and left n4m.
+        "bipls": [roles.BiPLS(n_intervals=5), FOLDS, {"model": roles.PLSRegression()}],
+    }
+
+
+def defaults_exports(folder: Path, expected: dict) -> None:
+    """Archives of ``changed_defaults``, with what 1.10.0 predicts after a full retrain on other data."""
+    data = (wide_spectra(0), wide_spectra(0)[:, [5, 20]] @ [3, -2])
+    for name, steps in changed_defaults().items():
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            nirs4all.run(steps, data, workspace_path=root, verbose=0, save_charts=False).export(folder / f"{name}.n4a")
+            with nirs4all.retrain(folder / f"{name}.n4a", WIDE_RETRAIN_DATA, verbose=0, save_charts=False) as result:
+                expected[f"{name}/rmsecv"] = np.asarray(result.cv_best_score)
+                again = result.export(Path(root) / "again.n4a")
+            expected[f"{name}/retrained"] = np.asarray(nirs4all.predict(again, wide_spectra(2)[:NEW], verbose=0).y_pred)
+
+
 def new_rows(options: dict) -> dict | np.ndarray:
     """Unseen rows. No target."""
     blocks = [spectra(50 + seed, NEW) for seed in range(options.get("sources", 1))]
@@ -184,7 +217,9 @@ def main(folder: Path, mode: str) -> None:
         example_exports(folder, expected)
     if mode == "retrain":
         retrain_exports(folder, expected)
-    for name, (steps, options) in {"dag": DAG, "former": FORMER, "removed": removed() if mode == "removed" else {}, "examples": {}, "retrain": {}}[mode].items():
+    if mode == "defaults":
+        defaults_exports(folder, expected)
+    for name, (steps, options) in {"dag": DAG, "former": FORMER, "removed": removed() if mode == "removed" else {}, "examples": {}, "retrain": {}, "defaults": {}}[mode].items():
         archive, rows = folder / f"{name}.n4a", new_rows(options)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workspace:
             if former:

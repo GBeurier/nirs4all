@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import zlib
 from importlib import import_module
 from inspect import signature
@@ -66,3 +67,11 @@ def rename_steps(value: Any, fitted: bool = False) -> Any:
     if isinstance(value, dict):
         return {key: rename_steps(item, fitted) for key, item in value.items()}
     return [rename_steps(item, fitted) for item in value] if isinstance(value, list) else value
+
+
+def read_recipe(value: Any, saved_by: str | None) -> Any:
+    """The recorded recipe of an archive, with the defaults of n4m 1.10.0 written out when an SDK before 1.11 saved it."""
+    from nirs4all.pipeline.config.stored_recipes import write_defaults
+
+    value, version = rename_steps(value), tuple(map(int, re.findall(r"\d+", saved_by or "0")[:2]))
+    return write_defaults(value, published=True) if version < (1, 11) else value

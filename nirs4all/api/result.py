@@ -2796,6 +2796,7 @@ class RunResult:
             from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
             from nirs4all.pipeline.config.component_serialization import serialize_component
             from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+            from nirs4all.pipeline.config.stored_recipes import write_defaults
             from nirs4all.pipeline.dagml.detect import _generation_kind
 
             pipeline = spec.get("pipeline")
@@ -2817,7 +2818,7 @@ class RunResult:
                     value = step.get(key)
                     if isinstance(value, (FrozenTransferTransform, Pipeline)) and _frozen_transforms(value):
                         steps[index] = {**steps[index], key: fresh_training_estimator(value)}
-            serialized = [serialize_component(step) for step in steps]
+            serialized = write_defaults([serialize_component(step) for step in steps])
             return cast(list[Any], json.loads(json.dumps(serialized)))
         except Exception as exc:  # noqa: BLE001 -- fail-closed: drop the training spec rather than write a wrong one
             logger.debug("native dag-ml train_pipeline.json is unavailable: %s", exc)

@@ -1033,6 +1033,7 @@ tests/unit/pipeline/config/test_generator_validators.py::TestValidationError
 tests/unit/pipeline/config/test_generator_validators.py::TestValidationIntegration
 tests/unit/pipeline/config/test_generator_validators.py::TestValidationResult
 tests/unit/pipeline/config/test_pipeline_config.py
+tests/unit/pipeline/config/test_stored_recipes.py
 tests/unit/pipeline/dagml/test_audit_cli_operator_seed.py
 tests/unit/pipeline/dagml/test_audit_launcher.py
 tests/unit/pipeline/dagml/test_audit_lineage_identifiers.py

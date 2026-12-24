@@ -612,7 +612,7 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
 
                     return _resolve_selector_instance(Selector(**raw_params))
                 if method_id := _portable_role(portable_name, raw_params):
-                    return _n4m_role_class(method_id)(**_deserialize(raw_params, None, False, _Scope.ARGUMENT))
+                    return (role := _n4m_role_class(method_id))(**{k: _deserialize(v, _resolve_type(role, k), False, _Scope.ARGUMENT) for k, v in raw_params.items()})
                 if portable_name == "n4m.ContinuumRegression" and "root_stop" in raw_params:
                     if raw_params["root_stop"] != "roundoff":
                         return _n4m_role_class("models.regularized.continuum_regression")(

@@ -161,6 +161,7 @@ def _recover(runs: _Runs, *, pipeline: list[Any], datasets: list[dict[str, Any]]
              run_name: str, started_at: str, completed_at: str) -> dict[str, Any]:
     from nirs4all.api.run import _is_single_pipeline
     from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
+    from nirs4all.pipeline.config.stored_recipes import write_defaults
     from nirs4all.pipeline.dagml.dataset import _materialize_dataset
     from nirs4all.pipeline.dagml.sequential_models import sequential_model_pipelines
     from nirs4all.workspace._project import run_timestamp
@@ -190,7 +191,7 @@ def _recover(runs: _Runs, *, pipeline: list[Any], datasets: list[dict[str, Any]]
     def recipe(value: Any) -> Any:
         # Canonicalize alias module paths and default parameters through the
         # same serializer used by publication, after unwrapping saved fold IDs.
-        return normalize(serialize_component(deserialize_component(normalize(value))))
+        return normalize(write_defaults(serialize_component(deserialize_component(normalize(value)))))
 
     pipelines = [pipeline] if _is_single_pipeline(pipeline) else pipeline
     expected = []

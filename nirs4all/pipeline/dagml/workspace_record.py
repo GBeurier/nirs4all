@@ -13,6 +13,7 @@ import numpy as np
 
 from nirs4all.api.result import RunResult
 from nirs4all.pipeline.config.component_serialization import serialize_component
+from nirs4all.pipeline.config.stored_recipes import write_defaults
 from nirs4all.pipeline.random_state import run_seed
 from nirs4all.utils.transform_output import SpectralTransform
 from nirs4all.workspace._project import PROFILE
@@ -180,8 +181,8 @@ def describe_run(
         **extra,
         "name": name, "project": project, "parent_run_id": parent_run_id,
         "created_at": started_at.isoformat(), "completed_at": datetime.now(UTC).isoformat(),
-        "config": {"engine": result.execution_engine, "pipeline": serialize_component(pipeline),
-                   "resolved_recipes": resolved_recipes,
+        "config": {"engine": result.execution_engine, "pipeline": write_defaults(serialize_component(pipeline)),
+                   "resolved_recipes": write_defaults(resolved_recipes),
                    "report_naming": report_naming, "random_state": run_seed(random_state)},
         "dataset": {"name": dataset.name, "hash": dataset.content_hash(),
                     "repetition": data.repetition_column, "aggregate": data.aggregate_column,

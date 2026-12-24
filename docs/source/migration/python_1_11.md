@@ -457,6 +457,7 @@ column says so when something else is needed.
 | What you read | In 1.10.0 | In 1.11 | What to do |
 | --- | --- | --- | --- |
 | Training and test scores of the fold models of `SVC(probability=True)` | Computed from the largest probability, which can differ from the prediction of an SVC: 0.667 in an example. | Computed from the predictions, as in scikit-learn: 0.810. The validation scores do not change. | Read the scores again. |
+| `step_idx` of a prediction | Always 0. | The position of the model in the recipe, from 1. It stays 0 when the model is one of several choices (`_or_`) or a `MetaModel` after its base models. | Nothing. |
 | `_agg` rows with several targets | The scores of single scans, or no score. | Each target is aggregated per sample, then scored. | Read the scores again. |
 | `result.top(aggregate=...)` | `aggregate` was ignored. RMSE of an example on 12 scans: 1.796. | The score is per sample: 1.770 on 4 samples. The order of the models can change. | Read the table again. |
 | `best_params` of the final row after `_grid_` or `finetune_params` | Empty. | The selected values. | Nothing. |
@@ -566,6 +567,15 @@ An archive of 1.10.0 that holds `StandardNormalVariate`, `SavitzkyGolay`,
 `AOMPLSRegressor`, `POPPLSRegressor` or `AOMPLSAomlibRegressor` still predicts, with the
 same values. `nirs4all.retrain` writes the new names in the recipe. It refuses
 `axis=0` and `AOMPLSAomlibRegressor`.
+
+The recipe in an archive of 1.10.0 leaves out the parameters that had their default.
+`nirs4all.retrain` completes it with the defaults of Methods 1.10.0, so it trains the same
+method. An archive of a sweep holds a fitted model and no recipe, so this does not apply:
+run the recipe again with the values that you need. Archives and workspaces of 1.11 hold
+every parameter of an `n4m` step that has an effect with its other options.
+
+A recipe file (JSON, YAML) has no version: a parameter that it leaves out has the present
+default, as in Python code. Write the value if you need the one of 1.10.
 
 ### Models of the Python AOM copy
 

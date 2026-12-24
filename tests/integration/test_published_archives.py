@@ -83,6 +83,16 @@ def test_branches_without_a_merge_of_1_10_retrain_every_branch(tmp_path: Path, m
     _assert_same(nirs4all.predict(again, make.new_rows({}), verbose=0).y_pred, _expected("1.10.0", "branches_without_merge/retrained"))
 
 
+@pytest.mark.parametrize("name", ["aom_regressor", "aom_role", "bipls"])
+def test_a_retrain_keeps_the_defaults_that_n4m_had_in_1_10(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The recipe in the archive names the class only. A retrain with the present defaults gives another model without a message."""
+    monkeypatch.chdir(tmp_path)
+    with nirs4all.retrain(ROOT / "1.10.0" / f"{name}.n4a", make.WIDE_RETRAIN_DATA, verbose=0, save_charts=False) as result:
+        assert result.cv_best_score == pytest.approx(float(_expected("1.10.0", f"{name}/rmsecv")), rel=1e-5)
+        again = result.export(tmp_path / "again.n4a")
+    _assert_same(nirs4all.predict(again, make.wide_spectra(2)[: make.NEW], verbose=0).y_pred, _expected("1.10.0", f"{name}/retrained"))
+
+
 def test_a_multimodal_archive_of_1_10_predicts_the_same_values() -> None:
     rows = _load(EXAMPLES / "02_data_handling" / "U07_multimodal.py").make_cohort(29, prediction=True)
     result = nirs4all.predict(ROOT / "1.10.0" / "multimodal_early_fusion.n4a", rows, verbose=0)

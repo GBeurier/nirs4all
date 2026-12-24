@@ -77,6 +77,7 @@ def training_row_steps(pipeline: Any) -> list[Any] | str:
     from nirs4all.controllers.data.exclude import ExcludeController
     from nirs4all.pipeline.config.component_serialization import serialize_component
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+    from nirs4all.pipeline.config.stored_recipes import write_defaults
     from nirs4all.pipeline.dagml.detect import _has_step, _is_augmentation_step, _is_exclude_step
     from nirs4all.pipeline.dagml.exclude import _reads_spectra, _step_before
 
@@ -99,7 +100,7 @@ def training_row_steps(pipeline: Any) -> list[Any] | str:
         if before is not None and (not exclude or len(filters) == 1 and _reads_spectra(filters[0])):
             return f"its {'exclude' if exclude else 'sample_augmentation'} step works on the spectra after {before}"
         rows.append(serialize_component(step))
-    return rows
+    return write_defaults(rows)
 
 
 def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None) -> list[dict[str, Any]]:

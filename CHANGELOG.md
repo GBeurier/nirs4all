@@ -1097,6 +1097,14 @@ refused now get a message that says what to write instead.
   `POPPLSRegressor` predicts the same values. An archive with another model of the
   Python AOM copy is refused. The message names the version that exported it and,
   when there is one, the model of `n4m.roles` to train again.
+- `retrain` of an archive written by 1.10.0 trains the method of the archive again.
+  The recipe in it leaves out the parameters that had their default, and several
+  defaults of `n4m` changed since: `AOMPLS`, `POPPLS`, three other AOM roles,
+  `RobustPLS`, `LWPLS`, `RandomSubspacePLS`, `SparsePLSDA`, `BiPLS`, `SwpaPLS`, `REP`
+  and `YOutlierFilter`. They now get their values of 1.10.0. The archive of a
+  sweep holds no recipe and is not completed.
+  Archives and workspaces hold every parameter of an `n4m` step from now on, so a
+  later change of a default does not change what they describe.
 - An exported model with a transform of `n4m` before a sample augmentation now
   predicts exactly as its run. Its scores differed by about 1e-7.
 

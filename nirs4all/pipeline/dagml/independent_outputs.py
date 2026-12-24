@@ -173,6 +173,7 @@ def _select_endpoints(batch: DagMLBatchResult, endpoints: list[int], recipes: li
 def _store_as_one_run(waiting: list[HostPublication], batch: DagMLBatchResult, pipeline: list[Any]) -> None:
     """Store the outputs of one recipe as the members of one run, or nothing when one of them cannot be stored."""
     from nirs4all.pipeline.config.component_serialization import serialize_component
+    from nirs4all.pipeline.config.stored_recipes import write_defaults
     from nirs4all.workspace.store import WorkspaceStore
 
     from .methods_lane import merge_lane_records, result_lane_record
@@ -186,7 +187,7 @@ def _store_as_one_run(waiting: list[HostPublication], batch: DagMLBatchResult, p
         else:
             score = batch.cv_best_score
             config = {
-                "engine": header["config"]["engine"], "pipeline": serialize_component(pipeline),
+                "engine": header["config"]["engine"], "pipeline": write_defaults(serialize_component(pipeline)),
                 "report_naming": header["config"]["report_naming"], "random_state": header["config"]["random_state"],
                 "has_refit": any(row["fold_id"] == "final" for row in batch.predictions._buffer),
                 **({"project_id": header["project"]} if header["project"] is not None else {}),
