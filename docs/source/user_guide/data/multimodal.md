@@ -135,6 +135,16 @@ rows retain observation IDs. The reported statistical key is
 `{"kind": "relation_metadata", "key": "independent_unit_id"}`; it is distinct
 from the split-group identity.
 
+`result.cv_best_score`, `best_score`, `final_score`, `best_rmse`, `best_r2`,
+`best_accuracy` and the scores in `result.models` count each unit once. So do
+`best_val` and `best_test` in `WorkspaceStore.list_pipelines()`. A prediction row
+holds one point for each observation, so its `val_score`, `test_score` and
+`scores` count each observation, and so do the charts and tables made from the
+rows: compare `result.best_score` with `result.best["test_score"]`. With
+`refit=False`, `best_score` describes the average of the fold models on the test
+set. DAG-ML has no unit score for that average, so this number counts each
+observation.
+
 The current profile supports weighted sklearn models, complete-source early
 fusion, and partial-source/per-target late fusion. Declare `task_type` explicitly
 and use unit IDs made of ASCII letters, digits and `_-.:` (at most 128 bytes).

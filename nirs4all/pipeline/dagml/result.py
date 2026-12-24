@@ -433,28 +433,32 @@ def _score_source(report: dict[str, Any], purpose: str = "measurement") -> dict[
     }
 
 
-def _unit_validation_key(report: dict[str, Any]) -> tuple[Any, ...]:
-    return tuple(report.get(key) for key in ("producer_node", "producer_port", "variant_id", "fold_id"))
+def _unit_report_key(report: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(report.get(key) for key in ("producer_node", "producer_port", "variant_id", "partition", "fold_id"))
 
 
-def unit_validation_reports(score_set: dict[str, Any]) -> dict[tuple[Any, ...], dict[str, Any]]:
-    """Index the owner's independent-unit validation reports, including untagged OOF scopes."""
+def unit_score_reports(score_set: dict[str, Any]) -> dict[tuple[Any, ...], dict[str, Any]]:
+    """Index the owner's independent-unit validation and test reports, including untagged OOF scopes."""
     return {
-        _unit_validation_key(report): report for report in score_set["reports"]
-        if report["partition"] == "validation" and report.get("level") == "group" and report.get("grouping_key") is not None
+        _unit_report_key(report): report for report in score_set["reports"]
+        if report["partition"] in ("validation", "test") and report.get("level") == "group" and report.get("grouping_key") is not None
     }
 
 
-def unit_validation_projection(
-    index: dict[tuple[Any, ...], dict[str, Any]], validation: dict[str, Any] | None,
+def unit_score_projection(
+    index: dict[tuple[Any, ...], dict[str, Any]], validation: dict[str, Any] | None, test: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Attach the exact Group measurement beside the sample-level validation context."""
-    if not index or validation is None:
-        return {}
-    report = index.get(_unit_validation_key(validation))
-    if report is None:
-        raise ValueError("Missing independent-unit validation report for this prediction scope")
-    return {"unit_validation": {"report": _score_source(report, "model_selection"), "metrics": dict(report["metrics"])}}
+    """Attach the exact Group measurements beside the sample-level validation and test scores."""
+    projection: dict[str, Any] = {}
+    if index and validation is not None:
+        report = index.get(_unit_report_key(validation))
+        if report is None:
+            raise ValueError("Missing independent-unit validation report for this prediction scope")
+        projection["unit_validation"] = {"report": _score_source(report, "model_selection"), "metrics": dict(report["metrics"])}
+    # DAG-ML reports no unit score for the test predictions averaged over the folds.
+    if test is not None and (report := index.get(_unit_report_key(test))) is not None:
+        projection["unit_test"] = {"report": _score_source(report), "metrics": dict(report["metrics"])}
+    return projection
 
 
 def _scores_to_run_result(
@@ -515,7 +519,7 @@ def _scores_to_run_result(
         and report.get("grouping_key") is None
         and (report_fold_ids is None or report.get("fold_id") is None or report.get("fold_id") in report_fold_ids)
     ]
-    unit_reports = unit_validation_reports(scores) if scores else {}
+    unit_reports = unit_score_reports(scores) if scores else {}
     all_untagged = all(report.get("variant_id") is None for report in reports)
 
     def _report_owner(report: dict[str, Any]) -> Any:
@@ -679,7 +683,7 @@ def _scores_to_run_result(
                 "producer_node": producer,
                 "role": "refit" if refit_context == "standalone" else "crossval",
                 "score_provenance": score_provenance,
-                **unit_validation_projection(unit_reports, score_provenance.get("val")),
+                **unit_score_projection(unit_reports, score_provenance.get("val"), score_provenance.get("test")),
                 **target_metadata,
                 **({"target_domains": domain_metadata} if domain_metadata else {}),
                 **({"target_domain_context": native_target_context} if native_target_context is not None else {}),

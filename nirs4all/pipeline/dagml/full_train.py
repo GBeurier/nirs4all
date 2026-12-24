@@ -30,7 +30,7 @@ from .public_normalization import normalize_model_steps
 from .raw_training_lowerer import _array_content_fingerprint
 from .resolver import MaterializationResolver
 from .resources import current_execution_resources
-from .result import _in_dataset_order, _index_sample_blocks, _ordered_concat_block, _project_truth, _score_source
+from .result import _in_dataset_order, _index_sample_blocks, _ordered_concat_block, _project_truth, _score_source, unit_score_projection, unit_score_reports
 from .steps import _apply_model_params, _assert_supported_operators, _model_name, _split_pipeline
 
 
@@ -593,6 +593,7 @@ def _project_full_train(
         for frame in outcome["node_results"]
         if "n_features" in ((lineage := frame.get("result", frame).get("lineage") or {}).get("metrics") or {})
     }
+    unit_reports = unit_score_reports(scores)
     predictions = Predictions()
     for current_id, current_name in model_pairs:
         reports = [report for report in scores["reports"]
@@ -642,7 +643,7 @@ def _project_full_train(
                 result_metadata={"evaluation": dict(evaluation), "native_partition": native_partition, "dagml_projection": {
                     "schema": "nirs4all.dagml-result-projection.v1", "config_name": config_name,
                     "producer_node": current_id, "role": "refit", "variant_id": report.get("variant_id"),
-                    "score_provenance": provenance, **target_metadata,
+                    "score_provenance": provenance, **unit_score_projection(unit_reports, None, provenance.get("test")), **target_metadata,
                 }},
                 y_pred=y_pred.ravel() if y_pred.shape[1] == 1 else y_pred,
                 y_true=y_true,

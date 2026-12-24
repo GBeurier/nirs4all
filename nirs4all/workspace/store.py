@@ -950,12 +950,15 @@ class WorkspaceStore:
             expanded = resolved.get(chain["config_name"]) if resolved else run["config"]["pipeline"]
         times = [datetime.fromisoformat(row["created_at"]) for row in chain["predictions"]]
         started, completed = min(times), max(times)
+        # ``best_val`` counts each independent unit once, so ``best_test`` does too.
+        units = self._listed[entry["run_id"]][0].get((_output(chain), "test", "final"), {}).get("unit_test")
+        best_test = units["metrics"].get(summary["metric"]) if units else summary["final_test_score"]
         return {
             "pipeline_id": chain["pipeline_id"], "run_id": run.get("parent_run_id") or entry["run_id"],
             "name": chain["config_name"] or run["name"],
             "dataset_name": run["dataset"]["name"], "dataset_hash": run["dataset"]["hash"],
             "status": "completed", "engine": run["config"]["engine"], "metric": summary["metric"],
-            "best_val": summary["selection_val_score"], "best_test": summary["final_test_score"],
+            "best_val": summary["selection_val_score"], "best_test": best_test,
             "created_at": started, "completed_at": completed, "duration_ms": round((completed - started).total_seconds() * 1000), "error": None,
             "original_template": run["config"]["pipeline"], "expanded_config": expanded,
             "variant_id": chain["variant_id"], "generator_choices": chain.get("generator_choices") or [],
@@ -1227,9 +1230,9 @@ class WorkspaceStore:
 
     @staticmethod
     def _view_blocks(view: dict[str, Any]) -> _Blocks:
-        from nirs4all.pipeline.dagml.result import unit_validation_projection, unit_validation_reports
+        from nirs4all.pipeline.dagml.result import unit_score_projection, unit_score_reports
 
-        units = unit_validation_reports(view["score_set"]) if "independent_units" in view["manifest"] else {}
+        units = unit_score_reports(view["score_set"]) if "independent_units" in view["manifest"] else {}
         axes = {
             (axis["variant_id"], axis["producer_node"], axis.get("producer_port")): axis
             for axis in view["manifest"].get("classification_axes", ())
@@ -1245,8 +1248,8 @@ class WorkspaceStore:
             if output in axes:
                 row["classification_axis"] = axes[output]
             if units:
-                link = row["score_links"].get("val")
-                row.update(unit_validation_projection(units, link["report"] if link else None))
+                links = (row["score_links"].get(name) for name in ("val", "test"))
+                row.update(unit_score_projection(units, *(link["report"] if link else None for link in links)))
             if row.get("y_true_mask") is not None:
                 # The native zero is a storage placeholder for hidden cells.
                 # Both OOF summaries and individual predictions expose observations.
@@ -1381,8 +1384,7 @@ class WorkspaceStore:
                     }
                     if block.get("y_true_mask") is not None:
                         projection["validity_masks"] = np.asarray(block["y_true_mask"], dtype=bool).reshape(block["y_true_shape"]).tolist()
-                    if "unit_validation" in block:
-                        projection["unit_validation"] = block["unit_validation"]
+                    projection.update({key: block[key] for key in ("unit_validation", "unit_test") if key in block})
                     if "output_binding_id" in chain:
                         projection["output_binding_id"] = chain["output_binding_id"]
                     row["result_metadata"] = {

@@ -1651,6 +1651,19 @@ def _native_multi_stacking_artifacts(
     return base_artifacts, meta_artifacts, stages
 
 
+def _unit_metrics(entry: Mapping[str, Any], partition: str) -> dict[str, float] | None:
+    """Return the ``validation`` or ``test`` metrics that count each independent unit once, if the cohort declares units."""
+    projection = (entry.get("result_metadata") or {}).get("dagml_projection") or {}
+    return cast("dict[str, float] | None", (projection.get(f"unit_{partition}") or {}).get("metrics"))
+
+
+def _headline_test_score(entry: Mapping[str, Any]) -> float | None:
+    """Return the test score per independent unit if there is one, else per row."""
+    units = _unit_metrics(entry, "test")
+    score = entry.get("test_score") if units is None else units.get(entry.get("metric", ""))
+    return None if score is None else float(score)
+
+
 @dataclass
 class ModelRefitResult:
     """Per-model refit result metadata.
@@ -1877,6 +1890,11 @@ class RunResult:
         if not best:
             return float("nan")
 
+        units = _unit_metrics(best, "test")
+        if units is not None:
+            # The row lists the metrics of its task, computed per observation.
+            return float(units[metric]) if metric in units and metric in best["scores"]["test"] else float("nan")
+
         # Flat key first (from display_metrics)
         if metric in best and best[metric] is not None:
             return float(best[metric])
@@ -1902,9 +1920,11 @@ class RunResult:
 
         Returns:
             The test_score value from best prediction, or NaN if unavailable.
+            With independent units, each unit counts once, as in ``cv_best_score``.
+            The score over the rows remains available as ``best["test_score"]``.
         """
-        score = self.best.get("test_score")
-        return float(score) if score is not None else float("nan")
+        score = _headline_test_score(self.best)
+        return score if score is not None else float("nan")
 
     @property
     def best_rmse(self) -> float:
@@ -2068,13 +2088,7 @@ class RunResult:
             Test score from the refit entry, or ``None`` if refit was
             not performed.
         """
-        entry = self.final
-        if entry is None:
-            return None
-        score = entry.get("test_score")
-        if score is not None:
-            return float(score)
-        return None
+        return _headline_test_score(self.final or {})
 
     def _validate_cv_target_contexts(self) -> None:
         """Do not rank partition-domain CV against a different target protocol."""
@@ -2160,8 +2174,9 @@ class RunResult:
             if not cv_ranked:
                 cv_ranked = cast(list[dict[str, Any]], ranked_predictions.top(n=1, score_scope="folds", **filters))
             cv_entry = cv_ranked[0] if cv_ranked else {}
-            final_score_val = final_entry.get("test_score")
             cv_score_val = final_entry.get("selection_score", final_entry.get("val_score"))
+            if (units := _unit_metrics(final_entry, "validation")) is not None:
+                cv_score_val = units.get(final_entry.get("metric", ""))
             if final_entry.get("refit_context") == "full_train":
                 # Without a splitter, ``val_score`` repeats the test score.
                 cv_score_val = None
@@ -2171,7 +2186,7 @@ class RunResult:
                 model_name=model_name,
                 final_entry=final_entry,
                 cv_entry=cv_entry,
-                final_score=float(final_score_val) if final_score_val is not None else None,
+                final_score=_headline_test_score(final_entry),
                 cv_score=float(cv_score_val) if cv_score_val is not None else None,
                 metric=final_entry.get("metric", ""),
             )
