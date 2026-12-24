@@ -28,6 +28,15 @@ def test_retired_progress_event_is_not_read_twice(tmp_path: Path, monkeypatch: p
     assert not (tmp_path / "progress.answer").exists()
 
 
+def test_a_worker_imports_the_n4m_of_its_parent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stored recipe holds the defaults of this ``n4m``: another one in the worker refuses it."""
+    n4m = pytest.importorskip("n4m")
+    monkeypatch.setenv("PYTHONPATH", "/another/n4m")
+    paths = scientific_worker_environment()["PYTHONPATH"].split(os.pathsep)
+    root = str(Path(n4m.__file__).resolve().parent.parent)
+    assert paths.index(root) < paths.index("/another/n4m")
+
+
 def test_distinct_worker_interpreter_does_not_inherit_parent_native_wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A separately selected Python keeps its own scientific ABI closure."""
     custom_modules = tmp_path / "custom-modules"

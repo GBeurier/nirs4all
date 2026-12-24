@@ -34,16 +34,10 @@ pytestmark = [
     ),
 ]
 
-#: The envelopes hold models of n4m 1.10.1. These methods changed since, so a retrain gives other predictions.
-_FLOWERS = ["setosa", "versicolor", "virginica"] * 3
+#: The envelopes hold models of n4m 1.10.1, and a retrain uses the defaults of 1.10.0. This method itself changed since.
 _RETRAINED = {
-    # chemometrics::prm(opt="l1m", fairct=4) of R chemometrics 1.4.4, with an L1 median exact to rounding and
-    # each score less its own median (prm_l1m.R of nirs4all-methods, recycled=FALSE).
-    "robust_pls": [1.2068969196748578, 1.8556539461196466, 0.62854020202821803],
     # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (1.000001 a'a).
     "mir_pls": [1.8468929327378063, 2.7639608425040114, -0.14170412935041],
-    # spls::splsda(K=2, eta=0.05, classifier="lda") of R spls 2.3-2, after base R for the scatter correction.
-    "plsda": _FLOWERS, "plsda_msc": _FLOWERS,
 }
 
 

@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from nirs4all.pipeline.config.portable_method_specs import PORTABLE_METHOD_SPECS
+from nirs4all.pipeline.config.stored_recipes import write_defaults
 
 _STATELESS = {
     "n4m.SNV", "n4m.SavitzkyGolay", "n4m.LSNV", "n4m.RNV",
@@ -278,6 +279,8 @@ class PortableN4MTrainedPipeline:
         self._model = native_model
         self._native_preprocessing = native_preprocessing
         self._train_augmentations = augmentation_nodes
+        #: Written before 1.11 (ABI 2.32): its recipe means the defaults of 1.10.0.
+        self._published = info.writer_abi[1] < 32
         self._document = json.loads(json.dumps(document, allow_nan=False))
 
     @staticmethod
@@ -766,11 +769,12 @@ class PortableN4MTrainedPipeline:
 
     @classmethod
     def _fit_native_n4mp_recipe(
-        cls, recipe: dict[str, Any], X: Any, y: Any,
+        cls, recipe: dict[str, Any], X: Any, y: Any, published: bool = False,
     ) -> PortableN4MTrainedPipeline:
         """Fit the bounded v6 chain and model entirely through native Methods."""
 
         from n4m.compose.preprocessing import NativePreprocessingPipeline
+        from n4m.roles import RolePipeline
         from pls4all import Config, Context, Model, Solver
         from pls4all.migration import export_linear_predictor_n4mm
 
@@ -808,12 +812,17 @@ class PortableN4MTrainedPipeline:
             transformed = preprocessing_fit.transform(train_values)
             pre_bytes = preprocessing_fit.to_bytes()
             if affine:
-                estimator = StepParser().parse(nodes[-1]).operator.fit(transformed, targets)
+                final = write_defaults(nodes[-1], published=True) if published else nodes[-1]
+                estimator = StepParser().parse(final).operator.fit(transformed, targets)
                 if hasattr(estimator, "export_n4mm"):
                     model_bytes = estimator.export_n4mm()
                 else:
-                    coefficients = np.asarray(estimator.coef_, dtype=np.float64).reshape(-1, 1)
-                    intercept = np.asarray(estimator.intercept_, dtype=np.float64).reshape(-1)
+                    if hasattr(estimator, "coef_"):
+                        affine_map = estimator.coef_, estimator.intercept_
+                    else:  # The defaults of 1.10.0 can name a role, which gives its map as a pipeline.
+                        affine_map = RolePipeline.from_states([final["model"]], [estimator.to_n4me()]).input_affine_coefficients()
+                    coefficients = np.asarray(affine_map[0], dtype=np.float64).reshape(-1, 1)
+                    intercept = np.asarray(affine_map[1], dtype=np.float64).reshape(-1)
                     if (coefficients.shape != (transformed.shape[1], 1)
                             or intercept.shape != (1,)
                             or not np.isfinite(coefficients).all()
@@ -1015,7 +1024,8 @@ class PortableN4MTrainedPipeline:
     def retrain(self, X: Any, y: Any) -> RefittedN4MPipeline | PortableN4MTrainedPipeline:
         """Fit the shared n4m recipe afresh on new Python training rows.
 
-        This does not reuse the imported model or MSC/EMSC references. The
+        This does not reuse the imported model or MSC/EMSC references. An
+        envelope written before 1.11 is fitted with the defaults of 1.10.0. The
         returned in-memory pipeline is a new Methods fit, not a serialized
         cross-language package.
         """
@@ -1037,13 +1047,14 @@ class PortableN4MTrainedPipeline:
                     or set(targets.tolist()) != set(self.classes)):
                 raise ValueError("retrain classes differ from the portable recipe")
         if self.preprocessing_owner == "native_n4mp":
-            return type(self).fit_recipe(self.recipe, X, y, preprocessing="native_n4mp")
+            return type(self)._fit_native_n4mp_recipe(self.recipe, X, y, self._published)
+        *nodes, final = write_defaults(self.recipe["pipeline"], published=True) if self._published else self.recipe["pipeline"]
         trained_steps, transformed = RefittedN4MPipeline._fit_steps(
-            self._nodes, values, targets,
+            nodes, values, targets,
         )
         from nirs4all.pipeline.steps.parser import StepParser
 
-        model = StepParser().parse(self.recipe["pipeline"][-1]).operator
+        model = StepParser().parse(final).operator
         if self.task == "classification":
             assert self.classes is not None
             class_codes = {label: index for index, label in enumerate(self.classes)}

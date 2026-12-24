@@ -211,12 +211,12 @@ def _portable_role(name: str, params: dict[str, Any]) -> str | None:
 
 
 # Shared recipe defaults follow R's n4m dispatch, not host-specific estimator
-# defaults. In particular R disables X scaling and uses 20 robust IRLS steps.
+# defaults. In particular R disables X scaling.
 portable_model_defaults: dict[str, dict[str, Any]] = {
     "n4m.PLS": {"scale_y": True},
     "n4m.PLSRegression": {"scale_y": True},
     "n4m.RidgePLS": {"ridge_lambda": 1.0, "scale_x": False},
-    "n4m.RobustPLS": {"max_irls_iter": 20, "scale_x": False},
+    "n4m.RobustPLS": {"scale_x": False},
     "n4m.MBPLS": {"scale_x": False, "scale_y": False},
 }
 portable_model_defaults.update({name: spec.defaults for name, spec in PORTABLE_METHOD_SPECS.items()})

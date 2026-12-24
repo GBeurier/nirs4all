@@ -1157,6 +1157,7 @@ refused now get a message that says what to write instead.
     0.100 to 0.075. The old predictions depended on the order of the rows, so no
     setting gives them back. `preset="chemometrics_1_4_4"` gives the values of the
     R package `chemometrics`.
+    The recipe name `n4m.RobustPLS` also does up to 30 iterations; it did 20.
 - **Do not use the predictions of `POPPLSClassifier` of earlier versions.** Its
   classifier was trained on one set of scores and applied to another, so its
   classes could be wrong. The class is removed. Train again with
@@ -1177,6 +1178,9 @@ refused now get a message that says what to write instead.
   archive of a sweep, which holds a model and no recipe: `retrain` of a `RobustPLS`
   or a `CPPLS` stopped there with an `AttributeError`. A search in the recipe still
   ranks a trial by its best fold (`eval_mode="best"`).
+  The trained pipelines that 1.10 exchanged as JSON with R and JavaScript follow the
+  same rule. Those of `n4m:` steps load and predict as before, and their recipe then
+  names these values.
   Archives and workspaces hold every parameter of an `n4m` step from now on, so a
   later change of a default does not change what they describe.
 - An exported model with a transform of `n4m` before a sample augmentation now

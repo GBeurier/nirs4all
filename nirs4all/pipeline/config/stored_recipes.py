@@ -20,7 +20,7 @@ DEFAULTS_1_10: dict[str, dict[str, Any]] = {
     **dict.fromkeys(("n4m._impl.native_sweeps.NativeAOMPLSRegressor", "n4m._impl.native_sweeps.NativePOPPLSRegressor"), {**_AOM, "operators": _AOM_BANK}),
     **dict.fromkeys(("n4m.roles.AOMChainRidgePLS", "n4m.roles.AOMPLSSuperblock", "n4m.roles.AOMRidgePLSSuperblock"), {"pls_components": [2]}),
     **dict.fromkeys(("n4m.roles.RobustPLS", "n4m._impl.native_sweeps.NativeRobustPLSRegressor"), _ROBUST),
-    "pls4all.sklearn._in_sample.RobustPLSRegression": {**_ROBUST, "max_irls_iter": 20},
+    **dict.fromkeys(("n4m.RobustPLS", "pls4all.sklearn._in_sample.RobustPLSRegression"), {**_ROBUST, "max_irls_iter": 20}),
     **dict.fromkeys(("n4m.roles.BiPLS", "n4m.roles.SwpaPLS", "n4m._impl.selection.BiPLS", "pls4all.sklearn._selection.BiPLSSelector"), {"n_components": 2}),
     **dict.fromkeys(("n4m.roles.YOutlierFilter", "n4m._impl.filters.YOutlierFilter"), {"threshold": 1.5}),
     **dict.fromkeys(("n4m.roles.RandomSubspacePLS", "pls4all.sklearn._in_sample.RandomSubspacePLSRegression"), {"features_per_subspace": 10}),
@@ -45,7 +45,7 @@ def _methods_class(name: str, params: dict[str, Any]) -> Any:
 
 def _complete(cls: Any, name: str, given: dict[str, Any], published: bool) -> dict[str, Any]:
     """Every parameter of a class, without those that its preset or another option decides: n4m would refuse them once their default changes."""
-    old = DEFAULTS_1_10.get(f"{cls.__module__}.{cls.__qualname__}", {}) if published else {}
+    old = DEFAULTS_1_10.get(name) or DEFAULTS_1_10.get(f"{cls.__module__}.{cls.__qualname__}", {}) if published else {}
     cls = _methods_class(old["class"], {}) if "class" in old else cls
     signature = inspect.signature(cls.__init__).parameters
     # ``operators=None`` of 1.10.0 is in the table: it meant the bank of 1.10.0.

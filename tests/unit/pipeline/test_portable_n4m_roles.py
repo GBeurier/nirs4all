@@ -144,3 +144,34 @@ def test_r_trained_envelope_refuses_inconsistent_scaling():
     archive = Path(__file__).resolve().parents[2] / "fixtures" / "portable_roles_v8_r_envelope.json"
     with pytest.raises(N4MError, match="parameter 'scale_x' is true in the state but false in the recipe"):
         PortableN4MRolePipeline.from_json(archive.read_text(encoding="utf-8"))
+
+
+_PUBLISHED = json.loads((Path(__file__).resolve().parents[2] / "fixtures" / "portable_roles_v8_published_1_10.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(("name", "former", "changed"), [
+    ("robust_pls", {"huber_k": 1.345, "max_irls_iter": 5}, {"max_irls_iter": 30}),
+    ("sparse_pls_da", {"classifier": "indicator"}, {"classifier": "lda"}),
+    ("random_subspace_pls", {"n_estimators": 3, "features_per_subspace": 10}, {"features_per_subspace": 0}),
+    ("aom_pls", {"max_components": 3, "cv": 3, "op_kinds": [0, 7, 7, 8, 8, 9, 9, 10, 15]}, {"cv": 5}),
+    ("lw_pls", {"n_neighbors": 12, "lambda_in_similarity": 0.0}, {"lambda_in_similarity": 1.0}),
+    ("rep", {"vip_threshold": 1.0}, {"vip_threshold": 0.5}),
+    ("bipls", {"n_intervals": 4, "n_components": 2}, {"n_components": 10}),
+])
+def test_an_envelope_of_1_10_predicts_as_before_and_names_its_values(name: str, former: dict, changed: dict) -> None:
+    """The recipe leaves unset a parameter whose default changed since. The state holds the value."""
+    case = _PUBLISHED["cases"][name]
+    loaded = PortableN4MRolePipeline.from_json(json.dumps(case["envelope"]))
+    predicted = np.asarray(loaded.predict(np.array(_PUBLISHED["x_test"])))
+    if name == "sparse_pls_da":
+        assert predicted.tolist() == case["predictions"]
+    else:
+        np.testing.assert_allclose(predicted, case["predictions"], rtol=0, atol=1e-10)
+    step = loaded.recipe["pipeline"][0]
+    assert former.items() <= step["params"].items()
+    assert PortableN4MRolePipeline.from_json(loaded.to_json(allow_training_rows=True)).recipe == loaded.recipe
+    # A value that the envelope writes must still be the one of the state.
+    document = json.loads(json.dumps(case["envelope"]))
+    document["recipe"]["pipeline"][0] = {**step, "params": {**step["params"], **changed}}
+    with pytest.raises(N4MError, match=f"parameter '{next(iter(changed))}' is .* in the state but"):
+        PortableN4MRolePipeline.from_json(json.dumps(document))

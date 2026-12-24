@@ -12,7 +12,7 @@ def scientific_worker_environment(interpreter: str | None = None) -> dict[str, s
     """Prefer the parent's installed core packages while retaining user modules.
 
     ``-P -s`` removes the implicit current-directory and user-site imports in
-    the child. The explicit path keeps the parent's three scientific packages
+    the child. The explicit path keeps the parent's scientific packages
     ahead of project modules and inherited ``PYTHONPATH`` entries, so a stale
     user installation cannot change the class loaded by cloudpickle.
     """
@@ -21,7 +21,7 @@ def scientific_worker_environment(interpreter: str | None = None) -> dict[str, s
     # An explicitly different interpreter may use another Python ABI and its
     # own wheel set. Do not put this process's native packages on that path.
     if interpreter is None or os.path.abspath(interpreter) == os.path.abspath(sys.executable):
-        for name in ("nirs4all", "nirs4all_io", "dag_ml"):
+        for name in ("n4m", "nirs4all", "nirs4all_io", "dag_ml"):
             module_path = getattr(importlib.import_module(name), "__file__", None)
             if module_path is None:
                 raise RuntimeError(f"{name} has no importable package location")

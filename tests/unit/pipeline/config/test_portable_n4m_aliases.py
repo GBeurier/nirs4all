@@ -86,7 +86,7 @@ def test_affine_recipe_defaults_match_r_dispatch() -> None:
     robust = StepParser().parse({"model": {"class": "n4m.RobustPLS"}}).operator
     assert ridge_pls.ridge_lambda == 1.0
     assert ridge_pls.scale_x is False
-    assert robust.max_irls_iter == 20
+    assert robust.max_irls_iter == 30
     assert robust.scale_x is False
     multiblock = StepParser().parse({"model": {"class": "n4m.MBPLS", "params": {
         "n_components": 2, "block_sizes": [4, 4, 4]}}}).operator

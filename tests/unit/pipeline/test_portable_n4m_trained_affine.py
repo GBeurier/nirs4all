@@ -62,6 +62,23 @@ def test_affine_v5_predict_roundtrip_and_refit(name: str, params: dict) -> None:
 
 
 @pytest.mark.methods
+@pytest.mark.parametrize("preprocessing", ["legacy", "native_n4mp"])
+def test_an_envelope_before_1_11_is_retrained_with_the_defaults_of_1_10(preprocessing: str) -> None:
+    from n4m.roles import SNV, RobustPLS
+
+    X, y = _inputs()
+    recipe = {"pipeline": [{"class": "n4m.SNV"}, {"model": {"class": "n4m.RobustPLS", "params": {"n_components": 2}}}]}
+    rows = SNV().fit(X).transform(X)
+    present = RobustPLS(n_components=2).fit(rows[:28], y[:28]).predict(rows[28:])
+    former = RobustPLS(n_components=2, huber_k=1.345, max_irls_iter=20, preset="chemometrics_1_4_4").fit(rows[:28], y[:28]).predict(rows[28:])
+    assert np.abs(present - former).max() > 1e-4
+    with PortableN4MTrainedPipeline.fit_recipe(recipe, X[:28], y[:28], preprocessing=preprocessing) as envelope:
+        np.testing.assert_allclose(envelope.retrain(X[:28], y[:28]).predict(X[28:]), present, rtol=0, atol=1e-7)
+        envelope._published = True  # As read from the ABI version that a file of 1.10 holds.
+        np.testing.assert_allclose(envelope.retrain(X[:28], y[:28]).predict(X[28:]), former, rtol=0, atol=1e-7)
+
+
+@pytest.mark.methods
 @pytest.mark.parametrize("preprocessing", [
     [{"class": "n4m.MSC"}],
     [{"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}}],
