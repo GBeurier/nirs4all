@@ -2,7 +2,7 @@
 import { loadDagMl, loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native, readPortableArchiveV2, writeNativePredictorPackage, replayMethodsArchiveV2 } from './archive-v2.js';
 import { nativeResultView, trainingResultView } from './result-view.js';
-import { ownerAsync } from './host-options.js';
+import { knownOptions, ownerAsync } from './host-options.js';
 
 const json = JSON.stringify;
 const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
@@ -126,8 +126,12 @@ function envelope(dag, hash, sourceId, dense, raw) {
     target_content_fingerprint: dense.y ? hash(dense.y) : null, metadata: {} };
 }
 
+// `inputSampleIds` is part of a saved configuration, which can be passed as it is.
+const runOptions = ['sourceId', 'components', 'preprocessing', 'folds', 'seed', 'runId', 'dagMl', 'methods', 'io', 'inputSampleIds'];
+
 /** Native CV -> OOF selection -> full-data refit, with no caller-authored manifests. */
 export async function run(value, options = {}) {
+  knownOptions(options, runOptions);
   return ownerAsync(() => runWorkflow(value, options));
 }
 async function runWorkflow(value, options, smoothedRecipe = recipe) {
@@ -265,6 +269,7 @@ async function replayWorkflow(model, value, options, calibration, details) {
 }
 export async function retrain(model, value, options = {}) {
   if (!(model instanceof Workflow)) throw new TypeError('retrain requires a Workflow');
+  knownOptions(options, runOptions);
   const validated = await load(model.archive, options);
   if (nativeProfiles.get(validated) === 'native_n4mm') throw new TypeError('C-native N4MM retraining requires a native CPU host; browser retraining cannot preserve this profile');
   const smoothedRecipe = nativeProfiles.get(validated) === 'wasm_role_pipeline_undeclared_mode' ? undeclaredModeRecipe : recipe;

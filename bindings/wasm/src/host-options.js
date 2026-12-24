@@ -29,3 +29,9 @@ export async function ownerAsync(call) {
     throw asError(error);
   }
 }
+
+/** Refuse a misspelled option, which would otherwise train with the default. */
+export function knownOptions(options, known) {
+  const unknown = Object.keys(options).filter((name) => !known.includes(name));
+  if (unknown.length > 0) throw new TypeError(`Unknown option ${unknown.join(', ')}. The options are ${known.join(', ')}.`);
+}

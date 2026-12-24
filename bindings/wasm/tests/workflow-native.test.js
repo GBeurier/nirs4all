@@ -24,6 +24,15 @@ function record(X, y, ids) {
   } };
 }
 
+test('run and retrain refuse an option that they do not know, before any work', async () => {
+  const refusal = { name: 'TypeError', message: /^Unknown option component\. The options are sourceId, components, / };
+  await assert.rejects(run({}, { component: [2, 3] }), refusal);
+  const config = { sourceId: 'spectra', components: [1, 2], preprocessing: 'raw', folds: 2, seed: 91, inputSampleIds: [] };
+  await assert.rejects(retrain(new Workflow(new Uint8Array(), {}, config), {}, { component: [2, 3] }), refusal);
+  // The configuration of a workflow is accepted as it is: the refusal comes from the dataset.
+  await assert.rejects(run({}, config), (error) => !/Unknown option/.test(error.message));
+});
+
 test('native signed unsafe-seed archive is refused at public load', {
   skip: !process.env.NIRS4ALL_UNSAFE_SEED_ARCHIVE,
 }, async () => {
