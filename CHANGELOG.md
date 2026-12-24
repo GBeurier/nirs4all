@@ -11,6 +11,12 @@
   holds only the files of DAG-ML, and every reader takes the rows from them. The
   format is `nirs4all.experiment.v2`. Projects and experiment directories
   written by Core 0.10 (`nirs4all.experiment.v1`) must be read with Core 0.10.
+- **Removed:** the Python module `nirs4all_core.workspace_cli`. It opened the
+  workspaces of the Python SDK for other programs, with
+  `python -m nirs4all_core.workspace_cli --input request.json --output result.json`.
+  Use `nirs4all_core.open_workspace` in Python, `nirs4all.openWorkspace` in Octave,
+  or `nirs4all-core-archive workspace --workspace DIR --input request.json`. See
+  [native workspaces](docs/native_workspace.md).
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
 - An experiment whose `predictions.parquet` is compressed is refused, on import
