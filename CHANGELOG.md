@@ -131,7 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A training prediction with augmented rows names the original sample of each
   row in `metadata["origin_sample_id"]`, also in the workspace.
 - **Recheck runs that used an `n4m` augmenter without a seed**, if it has no
-  `variation_scope` parameter (27 augmenters, for example linear drift). Every
+  `variation_scope` parameter (25 augmenters, for example linear drift). Every
   row of the step got the same draw: 24 equal spectra gave 24 equal copies.
   Each row now gets its own, with seed 0 plus its position, and
   `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seeds. The
@@ -540,9 +540,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck runs with `fit_on_all: True` on a step that learns from
   targets**, such as a supervised selector. The final model received the test
   targets, so its test score could be too good. Such a step now fits on the
-  training rows only, and a warning says so. This includes your own class with
-  `fit(self, X, y=None)` when its code reads `y`. A step that learns from the
-  spectra alone still fits on all rows, and no longer receives `y`.
+  training rows only, and a warning says so, except beside `sample_augmentation`.
+  This includes your own class with `fit(self, X, y=None)` when its code reads
+  `y`, also when it only checks `y` or passes it on. If the step does not learn
+  from `y`, do not read `y` in `fit`: it then fits on all rows, without `y`.
 - **Recheck multi-target runs that combine a supervised transform with sample
   augmentation or `fit_on_all`.** The transform received the first target
   only. It now receives all of them, as on the other routes. A selector that
@@ -745,7 +746,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one after it, the rows `avg` and `w_avg` had no predictions; they have them now.
 - An archive of a classifier per site (`by_metadata`, then
   `{"merge": "concat"}`) predicts when the classes are text. It stopped with
-  `could not convert string to float`.
+  `could not convert string to float`. With the classes 1 and 2 it gave 0 and 1,
+  and now gives your values.
 - **Read again the scores of `{"merge": "mean"}` after such a branch.** They left
   A out, while the exported model used it. Scores and exported model are now the
   mean of A, B and C. RMSE of an example: 0.822 out of fold and 0.958 on the
@@ -917,6 +919,15 @@ SDK 1.10.0 refused these recipes before the first fit.
 - With several sources and `sample_augmentation`, a step after the augmentation
   reads the joined row of the sources, as in a recipe without augmentation. In
   1.10.0 a scikit-learn step was fitted on each source apart.
+- **Recheck `n4m.roles.SNV()` or `n4m.roles.SavitzkyGolay()` inside
+  `concat_transform` or `feature_augmentation` with several sources**, without
+  another n4m step in it. They read the joined row of the sources, as the classes
+  `SNV` and `SavitzkyGolay` of `nirs4all` 1.10.0 did, and as they do outside.
+  With another n4m step, such as `MSC()`, each source stays apart, as before. In
+  one example the RMSECV goes from 1.090 to 1.027.
+- **Train again a recipe with `sample_augmentation`, then a learned step such as
+  `PCA(4)`, then `_or_`.** SDK 1.10.0 left the learned step out of the model, and
+  its file could not predict.
 - `_zip_`, or a `_grid_` with keys in any order, beside a model with fixed
   `params`. The fixed values stay, and a swept value replaces a fixed one.
 - `_or_` between steps with a single fold, given by a fold file or by a splitter
@@ -1056,8 +1067,13 @@ refused now get a message that says what to write instead.
   full mode from a result (`result.best`).** The model learned from all new rows,
   outliers included. The filters of the recipe,
   fitted on the new rows, and its `sample_augmentation` now apply. With an
-  augmentation, both stopped with an error. A full retrain from an `.n4a` file was
-  right.
+  augmentation first, both stopped with an error. When a filter or an augmentation
+  works on transformed spectra, the transfer mode is refused: use the full mode
+  from an `.n4a` file. That mode was right, except for the file of a run with
+  `_or_` or `finetune_params`, which also learned the outliers.
+- A full retrain from the file of a run with branches and no merge trains the
+  exported branch, as it does for several models in a row. SDK 1.10.0 trained
+  every branch and kept the best one on the new data.
 - **Recheck models from `retrain` when the recipe declares `fit_inputs`**, such as
   the weight column of `{"model": roles.WeightedPLS(), "fit_inputs":
   {"sample_weight": "w"}}`. This concerns `mode="transfer"`, and `mode="full"`
@@ -1128,7 +1144,9 @@ refused now get a message that says what to write instead.
   example the RMSE was 0.02 where a new network had 1.56.
 - The rows of a classifier store the class probabilities in `y_proba`, for each
   fold and for the final model. In SDK 1.10.0 this array was empty for a
-  classifier without other steps. The scores are the same.
+  classifier without other steps. The scores are the same, except in the rows
+  `avg` and `w_avg` after a join of sources. These rows now use the mean
+  probability instead of a vote, as in every other recipe.
 - **Recheck classifications whose targets were added with several calls of
   `add_targets`.** Two classes that first appeared in two different later calls
   became one class. With a new class between the first ones, the workspace did

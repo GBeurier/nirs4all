@@ -111,8 +111,9 @@ To give each sample the same total weight, use one of these two ways:
 
   Use the model alone, after other steps, or after `{"merge": "features"}`. A
   stack, a merge of predictions and a `MetaModel` do not read the column and
-  refuse it. `retrain` reads the column of the new data. A scikit-learn model
-  cannot read a column.
+  refuse it. `retrain` with `mode="full"` from an `.n4a` file reads the column of
+  the new data; the other forms of `retrain` refuse. A scikit-learn model cannot
+  read a column.
 - **Independent units.** Declare `independent_unit_ids` in a `MultimodalDataset`.
   A run then gives each row the weight 1 / number of rows of its unit, also with
   a scikit-learn model that accepts `sample_weight`. See

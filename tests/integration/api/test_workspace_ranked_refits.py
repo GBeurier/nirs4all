@@ -98,3 +98,19 @@ def test_replay_ranked_refits_by_run_chain_and_archive(tmp_path: Path, operators
             bad = reseal_host_member(archive, tmp_path / f"bad-{fault}.n4a", BUNDLE_MANIFEST_MEMBER, json.dumps(changed).encode())
             with pytest.raises(ValueError, match="[Rr]anked REFIT"):
                 nirs4all.predict(bad, x, verbose=0)
+
+
+def test_an_archive_of_several_final_models_retrains_the_best_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    rng = np.random.default_rng(29)
+    x, new = rng.normal(size=(30, 8)), rng.normal(size=(24, 8)) * 3
+    y, new_y = x[:, 0] + rng.normal(size=30), new[:, 1] + rng.normal(size=24)
+    with nirs4all.run([KFold(2), {"model": Ridge, "_grid_": {"alpha": [0.01, 30.0]}}], (x, y), refit={"top_k": 2}, verbose=0, save_charts=False) as result:
+        best = result.best["model_params"]["alpha"] if "model_params" in result.best else None
+        archive = result.export(tmp_path / "all.n4a")
+    with nirs4all.retrain(archive, (new, new_y), mode="full", verbose=0, save_charts=False) as again:
+        predicted = np.ravel(nirs4all.predict(again.export(tmp_path / "again.n4a"), x, verbose=0).y_pred)
+    scores = {alpha: np.mean([np.mean((Ridge(alpha).fit(x[a], y[a]).predict(x[b]) - y[b]) ** 2) for a, b in KFold(2).split(x)]) for alpha in (0.01, 30.0)}
+    winner = min(scores, key=scores.__getitem__)
+    assert best in (None, winner)
+    np.testing.assert_allclose(predicted, Ridge(winner).fit(new, new_y).predict(x), rtol=1e-4)

@@ -178,12 +178,16 @@ class FeatureConcat(BaseEstimator, TransformerMixin):
 
     @property
     def _requires_source_blocks(self) -> bool:
-        """Avoid applying a spectral kernel across source boundaries."""
-        return any(
-            spec is not None and (spec["class"] if isinstance(spec, dict) else f"{type(spec).__module__}.").startswith("n4m.roles.")
+        """Avoid applying a spectral kernel across source boundaries.
+
+        ``SNV`` and ``SavitzkyGolay`` were classes of nirs4all until 1.10. Alone, they read the joined row, as they did there.
+        """
+        names = {
+            spec["class"] if isinstance(spec, dict) else f"{type(spec).__module__}.{type(spec).__name__}"
             for operation in self.operations or []
             for spec in (operation if isinstance(operation, list) else [operation])
-        )
+        }
+        return any(name.startswith("n4m.roles.") for name in names - {"n4m.roles.SNV", "n4m.roles.SavitzkyGolay"})
 
     def _make_union(self, coordinates: tuple[str, ...] | None = None) -> FeatureUnion:
         if not self.operations:

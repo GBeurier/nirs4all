@@ -479,8 +479,9 @@ This also applies to steps that learn without targets. A Methods role with
 only input width as state or a scikit-learn transformer with
 `requires_fit=False` can run once. An explicit `fit_on_all=True` applies
 during full training. Each CV fit still uses its training rows. A step that
-learns from targets ignores `fit_on_all` and fits on the training rows only,
-with a warning. A class of your own counts as such when its `fit` reads `y`.
+learns from targets ignores `fit_on_all` and fits on the training rows only.
+A class of your own counts as such when its `fit` reads `y`, also to check it or
+to pass it on.
 Learned exclusion filters keep every validation row in the out-of-fold predictions.
 Only the training rows flagged by that fold's filter are removed from its fit.
 
@@ -526,7 +527,8 @@ A run reads `fit_inputs` in a single chain of `n4m` and other steps, which can
 join features with `{"merge": "features"}`, and in branches without a merge. A
 stack, a merge of predictions or rows by metadata, `by_source` branches, a
 `MetaModel` and a scikit-learn step refuse them before the training. `retrain`
-reads them from the new data in both modes.
+reads them from the new data with `mode="full"` from an `.n4a` file. The transfer
+mode, and the full mode from `result.best`, refuse a model that declares them.
 
 With two aligned sources the controller can provide the other source as
 `X_target`. This source is a fit input only: the model does not receive its

@@ -268,3 +268,24 @@ def test_a_classifier_of_two_classes_behind_a_scaled_target(scaler: type, names:
 def test_a_choice_between_a_regressor_and_a_classifier_of_more_classes_is_refused(tmp_path: Path) -> None:
     with pytest.raises(nirs4all.pipeline.dagml.rt.RtError, match="cannot mix classification and regression.*PLSDA of n4m.roles"):
         _rows([KFold(3), {"model": {"_or_": [Ridge(), LogisticRegression()]}}], _dataset(), tmp_path / "workspace")
+
+
+def test_a_regressor_on_several_targets_that_are_already_0_1_2() -> None:
+    """The dataset reads such columns as classes with the same numbers."""
+    y = np.stack([np.digitize(X[:, 0], [-0.5, 0.5]), np.digitize(X[:, 1], [-0.5, 0.5])], axis=1)
+    folds = [Ridge().fit(X[train], y[train]).predict(X[validation]) - y[validation] for train, validation in KFold(3).split(X)]
+    expected = np.sqrt(np.mean(np.concatenate(folds) ** 2, axis=0)).mean()
+    result = nirs4all.run([KFold(3), Ridge()], (X, y), verbose=0, save_artifacts=False, save_charts=False)
+    assert result.cv_best_score == pytest.approx(expected, rel=1e-5)
+
+
+def test_a_choice_written_in_the_params_of_a_model_learns_the_measured_values(tmp_path: Path) -> None:
+    model = {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": {"_range_": [2, 4]}}}
+    steps = [KFold(3), {"_chain_": [StandardScaler(), StandardScaler()]}, {"model": model}]
+    errors = []
+    for k in (2, 3, 4):
+        folds = [np.ravel(make_pipeline(StandardScaler(), PLSRegression(k)).fit(X[train], MOISTURE[train]).predict(X[validation])) - MOISTURE[validation]
+                 for train, validation in KFold(3).split(X)]
+        errors.append(np.sqrt(np.mean(np.concatenate(folds) ** 2)))
+    result = nirs4all.run(steps, (X, MOISTURE), verbose=0, save_charts=False, workspace_path=tmp_path / "w")
+    assert result.cv_best_score == pytest.approx(min(errors), rel=1e-5)

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
+from sklearn.preprocessing import Normalizer, StandardScaler
 
 import nirs4all
 from nirs4all.api.result import RunResult
@@ -98,3 +99,16 @@ def test_grouped_selection_uses_oof_and_refits_only_the_winner(tmp_path: Path, m
             ids = row["sample_indices"]
             assert sorted(ids) == list(train if row["partition"] == "train" else test)
             np.testing.assert_allclose(np.ravel(row["y_pred"]), full["strong"][ids], rtol=0, atol=1e-6)
+
+
+def test_several_final_models_of_a_choice_of_views_keep_the_best_one_with_a_warning() -> None:
+    rng = np.random.default_rng(0)
+    data = SpectroDataset("scans")
+    data.add_samples(rng.normal(size=(24, 6)) + 3, {"partition": "train"})
+    data.add_targets(np.repeat(rng.normal(size=12), 2))
+    data.add_metadata(np.array([[f"s{i // 2}"] for i in range(24)]), headers=["specimen"])
+    data.set_repetition("specimen")
+    views = {"feature_augmentation": {"_or_": [StandardScaler(), Normalizer()]}, "action": "add"}
+    with pytest.warns(UserWarning, match="refit top_k=2: with repetitions, this recipe keeps the best final model only"):
+        result = nirs4all.run([GroupKFold(3), views, Ridge()], data, refit={"top_k": 2, "ranking": "rmsecv"}, save_artifacts=False, save_charts=False, verbose=0)
+    assert len(result.models) == 1

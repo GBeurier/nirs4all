@@ -579,6 +579,34 @@ def test_source_channels_apply_methods_before_concatenation(spectra, monkeypatch
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, atol=1e-6)
 
 
+@pytest.mark.parametrize("splitter", [[KFold(3)], []], ids=["folds", "no-splitter"])
+@pytest.mark.parametrize("keyword", ["concat_transform", "feature_augmentation"])
+def test_a_join_of_snv_and_savitzky_golay_reads_the_joined_row_of_the_sources(tmp_path, monkeypatch, keyword, splitter):
+    """They were classes of nirs4all until 1.10, where such a join read the joined row. Another n4m step makes it read each source apart."""
+    from sklearn.linear_model import Ridge
+
+    from nirs4all.data import SpectroDataset
+
+    monkeypatch.chdir(tmp_path)
+    rng = np.random.default_rng(5)
+    sources = [np.cumsum(rng.normal(size=(50, width)), axis=1).astype(np.float32) for width in (20, 14)]
+    y = sources[0][:, 3] + sources[1][:, 5]
+    dataset = SpectroDataset("two sources")
+    for partition, rows in (("train", slice(0, 40)), ("test", slice(40, 50))):
+        dataset.add_samples([source[rows] for source in sources], {"partition": partition})
+        dataset.add_targets(y[rows])
+    raw = [] if keyword == "concat_transform" else [lambda block: block]
+    snv, golay, msc = (lambda block: roles.SNV().fit_transform(block)), (lambda block: roles.SavitzkyGolay().fit_transform(block)), (lambda block: roles.MSC().fit(block[:40]).transform(block))
+    joined = [np.hstack(sources).astype(float)]
+    for operators, by_hand, blocks in (([roles.SNV(), roles.SavitzkyGolay()], [snv, golay], joined), ([roles.SNV(), roles.MSC()], [snv, msc], [source.astype(float) for source in sources])):
+        # The step before the join follows the same rule.
+        features = np.hstack([np.asarray(view(np.asarray(snv(block)))) for block in blocks for view in [*raw, *by_hand]])
+        expected = Ridge().fit(features[:40], y[:40]).predict(features[40:])
+        result = nirs4all.run([*splitter, roles.SNV(), {keyword: operators}, Ridge()], dataset, verbose=0, save_charts=False)
+        predicted = nirs4all.predict(result.export(tmp_path / f"{len(blocks)}.n4a"), np.hstack(sources)[40:], verbose=0).y_pred
+        np.testing.assert_allclose(np.ravel(predicted), expected, rtol=1e-3, atol=1e-3)
+
+
 @pytest.mark.parametrize("case", ["native", "joined", "mixed"])
 def test_matrices_as_bytes_equal_the_json_form_bit_by_bit(spectra, monkeypatch, case):
     import json

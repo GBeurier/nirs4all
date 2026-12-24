@@ -1402,7 +1402,7 @@ def _dispatch_run(
             raise DagMlUnsupported(reason)
         if _is_repetition_dataset(spectro):
             if refit_top_k > 1:
-                raise DagMlUnsupported("A submitted repetition campaign supports one retained variant")
+                warnings.warn(f"refit top_k={refit_top_k}: with repetitions, this recipe keeps the best final model only.", UserWarning, stacklevel=2)
             return _run_repetition(
                 configurations, spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "repetition",
                 metric, task_type, dataset_pickle=host_pickle, config_name=config_name, random_state=random_state,

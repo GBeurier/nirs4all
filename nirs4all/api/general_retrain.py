@@ -143,9 +143,13 @@ def captured_training_spec(
 
 
 def _training_components(loaded: dict[str, Any], mode: str) -> tuple[Any, Any]:
+    from nirs4all.pipeline.dagml.ranked_refit import RankedRefits, selected_model
+
     from .result import _DagmlExportedModel
 
     wrapper = loaded["artifact"]["estimator"]
+    if isinstance(wrapper, RankedRefits):
+        wrapper = selected_model(wrapper, loaded["manifest"], None)
     if not isinstance(wrapper, _DagmlExportedModel):
         raise _unsupported("retrain requires a captured trainable estimator, not a prediction-only fusion wrapper", mode)
     return wrapper.estimator, wrapper.y_transform

@@ -1343,7 +1343,8 @@ def _run_fitted_transform_node(
         bases = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin and sample not in excluded]
         if learns_from_y:
             training = {int(sample) for sample in dataset.index_column("sample", {"partition": "train"})}
-            warnings.warn(f"The `fit` of {type(operator).__name__} reads the targets, so `fit_on_all` has no effect: it learns from the training rows only.", stacklevel=2)
+            warnings.warn(f"The `fit` of {type(operator).__name__} reads the targets, so `fit_on_all` has no effect: it learns from the training rows only. "
+                          "If it does not learn from `y`, do not read `y` in `fit`.", stacklevel=2)
             bases = [sample for sample in bases if sample in training]
         ids = [resolver._identity.to_wire(sample) for sample in bases]  # noqa: SLF001 - host wire identity
         if view.get("include_augmented"):
