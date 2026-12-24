@@ -131,6 +131,7 @@ def procedure(row, scope=0, paired=False):
     width = {
         "aom_pop.linear_stack_compress": 2,
         "diagnostics.bh_adjust": 1,
+        "diagnostics.classification_metrics": 1,
         "diagnostics.holm_adjust": 1,
         "diagnostics.correlation_test": 1,
         "diagnostics.regression_metrics": 1,
@@ -149,6 +150,8 @@ def procedure(row, scope=0, paired=False):
         ]
         for i in range(n)
     ]
+    if name == "diagnostics.classification_metrics":
+        population = [[float(i % 3)] for i in range(n)]
     x = [population[i] for i in indices]
     if name == "utilities.ragged_summary":
         params["offsets"] = [0, 5, 12, len(ids)]
@@ -176,6 +179,9 @@ def procedure(row, scope=0, paired=False):
             fit[key] = v
     if row["inputs"].get("y") == "required":
         y = [v[0] * 2 - v[-1] / 2 + 0.125 for v in x]
+        if name == "diagnostics.classification_metrics":
+            # Observed codes: one row in five has another class than predicted.
+            y = [float((i + (i % 5 == 0)) % 3) for i in indices]
         fit.update(y=y, first_uses_y=True)
         operation["y"] = {"sample_ids": ids[::-1], "y": y[::-1], "cols": 1}
     if row["inputs"].get("target_domain") == "required":

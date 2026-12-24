@@ -11,6 +11,8 @@
   holds only the files of DAG-ML, and every reader takes the rows from them. The
   format is `nirs4all.experiment.v2`. Projects and experiment directories
   written by Core 0.10 (`nirs4all.experiment.v1`) must be read with Core 0.10.
+- Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
+  an integer, as R and JavaScript do. The run stopped with "missing draws".
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID

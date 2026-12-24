@@ -720,11 +720,13 @@ impl Layout {
                     .filter(|(k, _)| method.param(k).is_some())
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect::<BTreeMap<_, _>>();
+                // A host may write the double 4.0 as 4.
+                let candidate = method.typed_params(&candidate);
                 let mut matching = sets.iter().filter(|d| {
                     d.node_id == scope.node_id
                         && d.phase == scope.phase.as_str()
                         && d.fold_id.as_deref() == scope.fold_id
-                        && d.candidate == candidate
+                        && method.typed_params(&d.candidate) == candidate
                         && d.sample_ids
                             .iter()
                             .map(String::as_str)
@@ -871,6 +873,46 @@ mod tests {
             layout.numbers(&weights, &rows, true).unwrap(),
             vec![5., 3., 1., 9., 3.]
         );
+    }
+
+    #[test]
+    fn recorded_draws_match_a_double_written_as_an_integer() {
+        let method: NativeMethod = serde_json::from_value(json!({
+            "method_id": "selection.example", "roles": ["selector"], "inputs": {"draws": "optional"},
+            "params": [{"name": "power", "type": "double"}, {"name": "steps", "type": "int"}],
+        }))
+        .unwrap();
+        let rows = view(&["a", "b"]);
+        let run = |written: Value, params: Value| {
+            let decl: FitDeclarations = serde_json::from_value(json!({"draws": [{
+                "node_id": "n", "phase": "REFIT", "fold_id": null, "candidate": written,
+                "sample_ids": ["a", "b"], "records": [[1, 0]],
+            }]}))
+            .unwrap();
+            let params = serde_json::from_value(params).unwrap();
+            let scope = Scope {
+                node_id: "n",
+                phase: Phase::Refit,
+                fold_id: None,
+                params: &params,
+            };
+            Layout::default().invoke(&method, &decl, &rows, scope, None, |_| Ok(()))
+        };
+        run(
+            json!({"power": 1, "steps": 2}),
+            json!({"power": 1.0, "steps": 2}),
+        )
+        .unwrap();
+        run(
+            json!({"power": 1.0, "steps": 2.0}),
+            json!({"power": 1, "steps": 2}),
+        )
+        .unwrap();
+        assert!(run(
+            json!({"power": 1.5, "steps": 2}),
+            json!({"power": 1.0, "steps": 2})
+        )
+        .is_err());
     }
 
     #[test]
