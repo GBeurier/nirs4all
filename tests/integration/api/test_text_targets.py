@@ -181,6 +181,14 @@ def test_a_classifier_keeps_text_labels(labels: np.ndarray, tmp_path: Path) -> N
     np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).y_pred), reference.predict(X[48:60]))
 
 
+def test_a_classifier_accepts_true_and_false(tmp_path: Path) -> None:
+    labels = PROTEIN > 30
+    with nirs4all.run([StratifiedKFold(3), LogisticRegression()], _dataset(labels), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    reference = LogisticRegression().fit(X[:48], labels[:48])
+    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).y_pred), reference.predict(X[48:60]))
+
+
 @pytest.mark.parametrize("source", ["array", "file"])
 def test_a_regressor_on_text_labels_gives_a_warning(source: str, tmp_path: Path) -> None:
     labels = np.array(["barley", "maize", "wheat"])[GRADE]

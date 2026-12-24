@@ -20,6 +20,7 @@ from nirs4all.data.dataset import SpectroDataset
 logger = get_logger(__name__)
 from nirs4all.data.bands import SourceBands, project
 from nirs4all.data.config_parser import _load_config_from_file, _normalizer, parse_config
+from nirs4all.data.loaders.base import one_header_message
 from nirs4all.data.loaders.loader import _reject_unloadable_relation_config, _reject_unsupported_positional_options, handle_data, refuses_missing_targets
 from nirs4all.data.signal_type import SignalType, SignalTypeInput, normalize_signal_type
 
@@ -738,7 +739,8 @@ class DatasetConfigs:
         cached = self.cache.get(cache_key)
         if cached is None:
             bands: dict[str, list[SourceBands]] = {part: [] for part in ("train", "val", "test") if config.get(f"{part}_x") is not None}
-            partitions = {part: handle_data(config, part, bands=bands[part]) for part in bands}
+            with one_header_message():
+                partitions = {part: handle_data(config, part, bands=bands[part]) for part in bands}
             first_bands = next(iter(bands.values()), [])
             for part in list(bands)[1:]:
                 x, *others = partitions[part]

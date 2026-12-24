@@ -17,7 +17,6 @@ from nirs4all.core.exceptions import NAError
 from nirs4all.data.schema.config import NAFillConfig
 
 from .base import (
-    HEADER_IS_DATA,
     ArchiveHandler,
     FileLoader,
     FileLoadError,
@@ -25,7 +24,7 @@ from .base import (
     apply_na_policy,
     first_row_looks_like_data,
     register_loader,
-    warn_about_choice,
+    warn_about_header,
 )
 
 
@@ -425,7 +424,7 @@ class CSVLoader(FileLoader):
                 data.columns = headers
             report["shape_after_all_na_col_removal"] = data.shape
             if header_is_data:
-                warn_about_choice(report, path, HEADER_IS_DATA)
+                warn_about_header(report, path, data, data_type)
 
             if data.empty:
                 report["warnings"].append("Data is empty after removing all-NA columns.")

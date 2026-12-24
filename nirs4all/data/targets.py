@@ -374,6 +374,8 @@ class Targets:
             targets = targets.reshape(-1, 1)
         elif targets.ndim != 2:
             raise ValueError(f"Targets must be 1D or 2D array, got {targets.ndim}D")
+        if targets.dtype.kind == "b":
+            targets = targets.astype(np.int64)  # False and True are the classes 0 and 1.
         if targets.dtype.kind in "OSU":
             if any(isinstance(cell, bytes) for cell in targets.flat):  # Text from a file that was not decoded, such as HDF5. Archives hold text.
                 targets = np.array([cell.decode() if isinstance(cell, bytes) else cell for cell in targets.flat], dtype=object).reshape(targets.shape)

@@ -67,8 +67,27 @@ def test_separate_files_without_a_shared_column_give_no_warning(tmp_path):
 @pytest.mark.parametrize("folder", ["regression", "binary", "multi"])
 def test_a_file_without_header_is_named(folder):
     _, messages = load(str(SAMPLE_DATA / folder))
-    assert messages and all("has_header" in message for message in messages)
+    assert len(messages) == 1 and "has_header" in messages[0]  # One message for all files.
     assert load({"folder": str(SAMPLE_DATA / folder), "global_params": {"has_header": False}})[1] == []
+
+
+@pytest.mark.parametrize("suffix", [".csv", ".xlsx"])
+@pytest.mark.parametrize("targets", [np.round(TARGETS - TARGETS.min(), 2), np.arange(30) % 2], ids=["measured", "classes"])
+def test_the_column_numbers_that_pandas_writes_are_no_lost_sample(tmp_path, targets, suffix):
+    def save(values, name, **options):
+        path = tmp_path / f"{name}{suffix}"
+        frame = pd.DataFrame(values)
+        frame.to_csv(path, sep=";", index=False, **options) if suffix == ".csv" else frame.to_excel(path, index=False, **options)
+        return str(path)
+
+    dataset, messages = load({"train_x": save(SPECTRA, "x"), "train_y": save(targets, "y")})
+    assert messages == []
+    np.testing.assert_allclose(dataset.y({"partition": "train"}).ravel(), targets)
+    # Without names in both files, the first class 0 is a lost sample.
+    if targets[0] == 0:
+        _, messages = load({"train_x": save(SPECTRA, "x", header=False), "train_y": save(targets, "y", header=False)})
+        assert len(messages) == 1 and "sample is lost" in messages[0]
+        assert messages[0].startswith(f"{tmp_path / f'x{suffix}'}, {tmp_path / f'y{suffix}'}: ")
 
 
 def test_the_dataset_file_of_the_pipeline_samples_keeps_the_first_sample(monkeypatch):

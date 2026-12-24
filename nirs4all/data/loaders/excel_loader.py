@@ -14,7 +14,6 @@ from nirs4all.core.exceptions import NAError
 from nirs4all.data.schema.config import NAFillConfig
 
 from .base import (
-    HEADER_IS_DATA,
     FileLoader,
     FileLoadError,
     LoaderResult,
@@ -22,6 +21,7 @@ from .base import (
     first_row_looks_like_data,
     register_loader,
     warn_about_choice,
+    warn_about_header,
 )
 
 _DEFAULT_HEADER = object()
@@ -268,7 +268,7 @@ class ExcelLoader(FileLoader):
                 )
 
             if header_is_data:
-                warn_about_choice(report, path, HEADER_IS_DATA)
+                warn_about_header(report, path, data, data_type)
 
             # Type conversion for X data
             if data_type == "x" and categorical_mode == "auto":

@@ -13,6 +13,9 @@ import tarfile
 import warnings
 import zipfile
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import IO, Any, ClassVar, Optional
 
@@ -23,11 +26,38 @@ from nirs4all.core.exceptions import NAError
 from nirs4all.data.schema.config import NAFillConfig, NAFillMethod
 
 _VALID_NA_POLICIES = {"auto", "abort", "remove_sample", "remove_feature", "replace", "ignore"}
+_HEADERLESS: ContextVar[list[str] | None] = ContextVar("headerless", default=None)
 
 def warn_about_choice(report: dict[str, Any], path: Any, message: str) -> None:
     """Record in the report, and say to the user, what the loader chose without being asked."""
     report["warnings"].append(message)
-    warnings.warn(f"{path}: {message}", UserWarning, stacklevel=2)
+    if message is HEADER_IS_DATA and (paths := _HEADERLESS.get()) is not None:
+        paths.append(str(path))
+    else:
+        warnings.warn(f"{path}: {message}", UserWarning, stacklevel=2)
+
+
+@contextmanager
+def one_header_message() -> Iterator[None]:
+    """Name all files of a dataset whose first row may be a lost sample in one warning."""
+    paths: list[str] = []
+    token = _HEADERLESS.set(paths)
+    try:
+        yield
+    finally:
+        _HEADERLESS.reset(token)
+        if paths:
+            warnings.warn(f"{', '.join(paths)}: {HEADER_IS_DATA}", UserWarning, stacklevel=2)
+
+
+def warn_about_header(report: dict[str, Any], path: Any, data: pd.DataFrame, data_type: str) -> None:
+    """Say that the first row may be a lost sample.
+
+    pandas writes an array with the names 0, 1, 2... For targets and metadata, ``load_XY`` compares the rows with those of X first.
+    """
+    report["numbered_names"] = data_type != "x" and data.columns.astype(str).tolist() == [str(index) for index in range(data.shape[1])]
+    if not report["numbered_names"]:
+        warn_about_choice(report, path, HEADER_IS_DATA)
 
 
 def first_row_looks_like_data(data: pd.DataFrame, data_type: str, decimal_separator: str = ".") -> bool:
