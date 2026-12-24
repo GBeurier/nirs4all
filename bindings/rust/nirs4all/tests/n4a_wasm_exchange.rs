@@ -872,7 +872,10 @@ fn unsupported_profiles_and_untrusted_manifests_refuse_explicitly() {
             "recipe":path(fixture,"recipe.json"),"externalRecord":path(fixture,"natural.json"),"sourceId":SOURCE}),
     );
     let keywords: [(&str, &[&str]); 5] = [
-        ("classifier", &["task_type", "classif", "regressor", "target", "label"]),
+        (
+            "classifier",
+            &["task_type", "classif", "regressor", "target", "label"],
+        ),
         ("nativeTargetIndex", &["native_target_index", "target"]),
         ("partialTargetMask", &["mask", "target", "complete"]),
         ("schemaChange", &["schema"]),
