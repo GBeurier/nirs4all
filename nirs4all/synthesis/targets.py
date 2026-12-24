@@ -92,7 +92,7 @@ class TargetGenerator:
         ... )
     """
 
-    def __init__(self, random_state: int | None = 0) -> None:
+    def __init__(self, random_state: int | None = None) -> None:
         """
         Initialize the target generator.
 
@@ -576,7 +576,7 @@ def generate_regression_targets(
     n_samples: int,
     concentrations: np.ndarray | None = None,
     *,
-    random_state: int | None = 0,
+    random_state: int | None = None,
     distribution: Literal["uniform", "normal", "lognormal", "bimodal"] = "uniform",
     range: tuple[float, float] | None = None,
 ) -> np.ndarray:
@@ -605,7 +605,7 @@ def generate_classification_targets(
     n_samples: int,
     concentrations: np.ndarray | None = None,
     *,
-    random_state: int | None = 0,
+    random_state: int | None = None,
     n_classes: int = 2,
     class_weights: list[float] | None = None,
     separation: float = 1.5,
@@ -700,7 +700,7 @@ class NonLinearTargetProcessor:
     def __init__(
         self,
         config: NonLinearTargetConfig,
-        random_state: int | None = 0,
+        random_state: int | None = None,
     ) -> None:
         self.config = config
         self.rng = np.random.default_rng(random_state)

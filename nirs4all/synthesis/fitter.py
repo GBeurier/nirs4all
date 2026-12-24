@@ -2322,7 +2322,7 @@ class RealDataFitter:
 
     def create_matched_generator(
         self,
-        random_state: int | None = 0,
+        random_state: int | None = None,
     ) -> SyntheticNIRSGenerator:
         """
         Create a SyntheticNIRSGenerator configured to match the fitted data.
@@ -4636,7 +4636,7 @@ class VarianceFitter:
         base_spectrum: np.ndarray,
         wavelengths: np.ndarray,
         n_samples: int = 100,
-        random_state: int | None = 0,
+        random_state: int | None = None,
     ) -> np.ndarray:
         """
         Generate synthetic spectra using operator-based variance.
@@ -4688,7 +4688,7 @@ class VarianceFitter:
         self,
         n_samples: int = 100,
         n_components: int | None = None,
-        random_state: int | None = 0,
+        random_state: int | None = None,
     ) -> np.ndarray:
         """
         Generate synthetic spectra using PCA-based variance.

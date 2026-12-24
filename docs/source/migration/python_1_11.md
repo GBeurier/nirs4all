@@ -141,8 +141,8 @@ print(np.sqrt(np.mean((np.ravel(row["y_pred"]) - y[90:]) ** 2)))                
 
 A run without `random_state` now uses seed 0. With a random forest on the data above, two runs gave 3.796 and 3.893, and
 now always 4.012. `np.random.seed()` before the run has no effect. Choose the seed with
-`nirs4all.run(..., random_state=7)`. `nirs4all.generate` follows the same rule: in a loop, give another `random_state`
-each time, or `None`.
+`nirs4all.run(..., random_state=7)`. Outside a run nothing changes: `nirs4all.generate` without `random_state` still
+gives new data at each call.
 
 ### Parameters chosen by `finetune_params`
 

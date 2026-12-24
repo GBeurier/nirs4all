@@ -111,7 +111,7 @@ EXPECTED_SIGNATURES: dict[str, str] = {
     "session": ("(pipeline: list[typing.Any] | None = None, name: str = '', **kwargs: Any) -> collections.abc.Generator[nirs4all.api.session.Session, None, None]"),
     "load_session": ("(path: str | pathlib.Path, *, engine: str | None = None, methods_library_path: str | pathlib.Path | None = None) -> nirs4all.api.session.Session | nirs4all.api.session.NativeArchiveSession"),
     "generate": (
-        "(n_samples: 'int' = 1000, *, random_state: 'int | None' = 0, "
+        "(n_samples: 'int' = 1000, *, random_state: 'int | None' = None, "
         "complexity: \"Literal['simple', 'realistic', 'complex']\" = 'simple', "
         "wavelength_range: 'tuple[float, float] | None' = None, "
         "components: 'list[str] | None' = None, "

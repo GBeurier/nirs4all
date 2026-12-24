@@ -168,7 +168,7 @@ class MultiSourceGenerator:
         ['NIR', 'markers']
     """
 
-    def __init__(self, random_state: int | None = 0) -> None:
+    def __init__(self, random_state: int | None = None) -> None:
         """
         Initialize the multi-source generator.
 
@@ -481,7 +481,7 @@ def generate_multi_source(
     n_samples: int,
     sources: list[dict[str, Any]] | None = None,
     *,
-    random_state: int | None = 0,
+    random_state: int | None = None,
     target_range: tuple[float, float] | None = None,
     as_dataset: bool = True,
     train_ratio: float = 0.8,

@@ -518,7 +518,7 @@ def get_benchmark_spectral_properties(name: str) -> dict[str, Any]:
 def create_synthetic_matching_benchmark(
     benchmark_name: str,
     n_samples: int | None = None,
-    random_state: int | None = 0,
+    random_state: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Create synthetic data matching benchmark dataset properties.

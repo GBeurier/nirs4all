@@ -244,16 +244,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - several models after one shuffled splitter without a seed;
   - `run(tuning=...)` with `score_data`, for models without a seed and for the
     Optuna sampler without `tuning.seed`.
-- `nirs4all.generate`, its variants, and `random_sample`, `stratified_sample`
-  and `kmeans_sample` have seed 0 by default. Pass `random_state=None`
-  (`seed=None` for the samplers) to get other values at each call.
+- A function that you call outside a run still draws new values at each call
+  when you give no seed, as in SDK 1.10.0. This concerns `nirs4all.generate`,
+  its variants, the generators and simulators of `nirs4all.synthesis`,
+  `random_sample`, `stratified_sample` and `kmeans_sample`. Pass `random_state`
+  (`seed` for the samplers) to get the same values each time.
 - `auto_transfer_preproc` and `TransferPreprocessingSelector` rank equal scores
   in the order of the candidates. In SDK 1.10.0 the candidate whose thread
   finished first won: with the same rows as source and target, 12 identical
   calls gave 6 different winners.
-- Everything random in `nirs4all.synthesis` (functions, generators, simulators,
-  exporters) uses seed 0 by default. Two calls without `random_state` give the
-  same data. Pass `random_state=None` for new values at each call.
+- `CSVVariationGenerator`, `RealDataFitter`, `RealBandFitter` and
+  `compute_spectral_properties` use seed 0 by default. The same data give the
+  same files and the same measures. Pass `random_state=None` for new draws.
 
 ### Loading files
 

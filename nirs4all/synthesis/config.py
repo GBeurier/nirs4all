@@ -221,7 +221,7 @@ class SyntheticDatasetConfig:
     """
 
     n_samples: int = 1000
-    random_state: int | None = 0
+    random_state: int | None = None
     features: FeatureConfig = field(default_factory=FeatureConfig)
     targets: TargetConfig = field(default_factory=TargetConfig)
     metadata: MetadataConfig = field(default_factory=MetadataConfig)

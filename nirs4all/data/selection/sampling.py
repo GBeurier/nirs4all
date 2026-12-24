@@ -14,7 +14,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 
-def random_sample(n_total: int, n_select: int, seed: int | None = 0) -> NDArray[np.intp]:
+def random_sample(n_total: int, n_select: int, seed: int | None = None) -> NDArray[np.intp]:
     """Pick ``n_select`` distinct sample indices uniformly at random.
 
     Args:
@@ -36,7 +36,7 @@ def random_sample(n_total: int, n_select: int, seed: int | None = 0) -> NDArray[
     return np.sort(rng.choice(n_total, size=n_select, replace=False)).astype(np.intp)
 
 
-def stratified_sample(X: ArrayLike, y: ArrayLike, n_select: int, seed: int | None = 0) -> NDArray[np.intp]:
+def stratified_sample(X: ArrayLike, y: ArrayLike, n_select: int, seed: int | None = None) -> NDArray[np.intp]:
     """Pick ``n_select`` indices spread evenly across the distribution of ``y``.
 
     The target is split into up to ten rank-based strata (equal-count bins,
@@ -91,7 +91,7 @@ def stratified_sample(X: ArrayLike, y: ArrayLike, n_select: int, seed: int | Non
     return np.sort(out).astype(np.intp)
 
 
-def kmeans_sample(X: ArrayLike, n_select: int, seed: int | None = 0) -> NDArray[np.intp]:
+def kmeans_sample(X: ArrayLike, n_select: int, seed: int | None = None) -> NDArray[np.intp]:
     """Pick ``n_select`` indices that are representative of the feature space.
 
     Clusters the samples into ``n_select`` groups with k-means and returns, for

@@ -311,7 +311,7 @@ class ComponentLibrary:
         >>> E = library.compute_all(wavelengths)  # shape: (n_components, n_wavelengths)
     """
 
-    def __init__(self, random_state: int | None = 0) -> None:
+    def __init__(self, random_state: int | None = None) -> None:
         """
         Initialize the component library.
 
@@ -325,7 +325,7 @@ class ComponentLibrary:
     def from_predefined(
         cls,
         component_names: list[str] | None = None,
-        random_state: int | None = 0,
+        random_state: int | None = None,
     ) -> ComponentLibrary:
         """
         Create a library from predefined spectral components.

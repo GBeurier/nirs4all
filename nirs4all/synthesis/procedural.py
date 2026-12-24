@@ -219,7 +219,7 @@ class ProceduralComponentGenerator:
         >>> component = generator.generate_component("complex_compound", config)
     """
 
-    def __init__(self, random_state: int | None = 0) -> None:
+    def __init__(self, random_state: int | None = None) -> None:
         """
         Initialize the procedural component generator.
 

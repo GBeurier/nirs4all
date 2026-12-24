@@ -808,7 +808,7 @@ def get_domains_for_component(component_name: str) -> list[str]:
 def create_domain_aware_library(
     domain_name: str,
     n_samples: int = 100,
-    random_state: int | None = 0
+    random_state: int | None = None
 ) -> tuple[list[str], np.ndarray]:
     """
     Create component selection and concentrations based on domain priors.

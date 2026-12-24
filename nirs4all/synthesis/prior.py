@@ -312,7 +312,7 @@ class PriorSampler:
     def __init__(
         self,
         config: NIRSPriorConfig | None = None,
-        random_state: int | None = 0,
+        random_state: int | None = None,
     ):
         self.config = config or NIRSPriorConfig()
         self.rng = np.random.default_rng(random_state)
@@ -645,7 +645,7 @@ class PriorSampler:
 def sample_prior(
     domain: str | None = None,
     instrument: str | None = None,
-    random_state: int | None = 0,
+    random_state: int | None = None,
 ) -> dict[str, Any]:
     """
     Quick function to sample a single configuration from default prior.
@@ -672,7 +672,7 @@ def sample_prior(
 
 def sample_prior_batch(
     n: int,
-    random_state: int | None = 0,
+    random_state: int | None = None,
 ) -> list[dict[str, Any]]:
     """
     Quick function to sample multiple configurations from default prior.

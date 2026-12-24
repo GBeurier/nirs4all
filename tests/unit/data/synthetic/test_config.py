@@ -138,7 +138,7 @@ class TestSyntheticDatasetConfig:
         """Test default configuration values."""
         config = SyntheticDatasetConfig()
         assert config.n_samples == 1000
-        assert config.random_state == 0
+        assert config.random_state is None
         assert config.name == "synthetic_nirs"
         assert isinstance(config.features, FeatureConfig)
         assert isinstance(config.targets, TargetConfig)

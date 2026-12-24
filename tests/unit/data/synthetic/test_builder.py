@@ -21,10 +21,10 @@ class TestBuilderInit:
         builder = SyntheticDatasetBuilder()
         # Default n_samples is 1000 but we test with smaller values
         assert builder.state.n_samples == 1000
-        assert builder.state.random_state == 0
+        assert builder.state.random_state is None
         assert builder.state.name == "synthetic_nirs"
         first, second = (SyntheticDatasetBuilder(n_samples=5).build_arrays()[0] for _ in range(2))
-        np.testing.assert_array_equal(first, second)
+        assert not np.array_equal(first, second)  # A repeated simulation gets new data each time.
 
     def test_custom_init(self):
         """Test custom initialization parameters."""

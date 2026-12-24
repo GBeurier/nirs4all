@@ -939,7 +939,7 @@ class InstrumentSimulator:
     def __init__(
         self,
         archetype: InstrumentArchetype,
-        random_state: int | None = 0
+        random_state: int | None = None
     ) -> None:
         """
         Initialize the instrument simulator.

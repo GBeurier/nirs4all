@@ -107,7 +107,7 @@ class MetadataGenerator:
         >>> print(f"Total samples: {len(metadata.sample_ids)}")
     """
 
-    def __init__(self, random_state: int | None = 0) -> None:
+    def __init__(self, random_state: int | None = None) -> None:
         """
         Initialize the metadata generator.
 
@@ -429,7 +429,7 @@ class MetadataGenerator:
 def generate_sample_metadata(
     n_samples: int,
     *,
-    random_state: int | None = 0,
+    random_state: int | None = None,
     sample_id_prefix: str = "S",
     n_groups: int | None = None,
     group_names: list[str] | None = None,

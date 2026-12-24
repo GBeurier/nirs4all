@@ -11,12 +11,12 @@ Tests cover:
 
 from __future__ import annotations
 
-import inspect
-
 import numpy as np
 import pytest
 
+import nirs4all
 from nirs4all import synthesis
+from nirs4all.data.selection import random_sample
 from nirs4all.synthesis.domains import (
     APPLICATION_DOMAINS,
     ConcentrationPrior,
@@ -343,20 +343,24 @@ class TestCreateDomainAwareLibrary:
         # Should have same components
         assert set(components1) == set(components2)
 
-    def test_default_seed(self):
-        """Two calls without a seed give the same library, as with seed 0. None still gives a new one."""
-        for options in ({}, {"random_state": 0}):
-            first, second = (create_domain_aware_library("food_dairy", n_samples=50, **kwargs) for kwargs in ({}, options))
-            assert first[0] == second[0]
-            np.testing.assert_array_equal(first[1], second[1])
-        fresh = [create_domain_aware_library("food_dairy", n_samples=50, random_state=None)[1] for _ in range(2)]
+    def test_no_seed_draws_new_values(self):
+        """Two calls without a seed give two libraries. A seed gives the same one again."""
+        fresh = [create_domain_aware_library("food_dairy", n_samples=50)[1] for _ in range(2)]
         assert not np.array_equal(*fresh)
+        seeded = [create_domain_aware_library("food_dairy", n_samples=50, random_state=0)[1] for _ in range(2)]
+        np.testing.assert_array_equal(*seeded)
 
-    def test_public_functions_have_a_default_seed(self):
-        """No public function of the package draws unseeded numbers by default."""
-        functions = {name: value for name, value in vars(synthesis).items() if inspect.isfunction(value) and not name.startswith("_")}
-        unseeded = [name for name, value in functions.items() if (seed := inspect.signature(value).parameters.get("random_state")) and seed.default is None]
-        assert unseeded == []
+    @pytest.mark.parametrize("draw", [
+        lambda **seed: nirs4all.generate(n_samples=10, as_dataset=False, **seed)[0],
+        lambda **seed: nirs4all.generate.regression(n_samples=10, as_dataset=False, **seed)[0],
+        lambda **seed: synthesis.SyntheticNIRSGenerator(**seed).generate(10)[0],
+        lambda **seed: synthesis.generate_regression_targets(10, **seed),
+        lambda **seed: random_sample(100, 10, *seed.values()),
+    ], ids=["generate", "regression", "generator", "targets", "random_sample"])
+    def test_functions_outside_a_run_draw_new_values(self, draw):
+        """A repeated simulation without a seed is never the same data twice."""
+        assert not np.array_equal(draw(), draw())
+        np.testing.assert_array_equal(draw(random_state=0), draw(random_state=0))
 
 class TestDomainConfigSamplingIntegration:
     """Integration tests for domain configuration sampling."""

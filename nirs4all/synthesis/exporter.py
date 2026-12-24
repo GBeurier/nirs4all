@@ -123,7 +123,7 @@ class DatasetExporter:
         train_ratio: float = 0.8,
         wavelengths: np.ndarray | None = None,
         metadata: dict[str, np.ndarray] | None = None,
-        random_state: int | None = 0,
+        random_state: int | None = None,
         format: Literal["standard", "single", "fragmented"] | None = None,
     ) -> Path:
         """
@@ -908,7 +908,7 @@ def export_to_folder(
     train_ratio: float = 0.8,
     wavelengths: np.ndarray | None = None,
     format: Literal["standard", "single", "fragmented"] = "standard",
-    random_state: int | None = 0,
+    random_state: int | None = None,
 ) -> Path:
     """
     Quick function to export synthetic data to folder.
