@@ -259,12 +259,12 @@ nirs4all_import_trained_roles <- function(document, exact) {
   nirs4all_role_fitted(definition, pipeline)
 }
 
-# Names in the recipe what the states written before n4m 1.11 (ABI 2.32, bytes
-# 13 to 16) hold for an unset parameter whose default changed since, as Python does.
+# Names in the recipe the former default that a state of n4m 1.10 holds for an unset
+# parameter, as Python does. A later release can have written the state again, so its
+# version says nothing.
 nirs4all_role_former_values <- function(pipeline, steps, payloads) {
   for (index in which(steps$state_index >= 0L)) {
     state <- payloads[[steps$state_index[index] + 1L]]
-    if (readBin(state[13:16], "integer", endian = "little") >= 32L) next
     step <- if (is.list(pipeline[[index]])) pipeline[[index]] else list(class = pipeline[[index]])
     held <- n4m::n4m_estimator_import(state)$params
     for (spec in .nirs4all_method_manifest(steps$method_id[index])$params) {

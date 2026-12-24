@@ -10,10 +10,10 @@
   names moved the default-fold RMSE from 0.593 to 0.703; it now stays at 0.593.
   Sorted IDs keep every result, and saved models predict as before.
 - A trained pipeline saved with n4m 1.10 predicts as before, and `nirs4all_retrain()`
-  fits it with the defaults of n4m 1.10 for the values that its recipe does not name,
-  for example `huber_k` of robust PLS or `lambda_in_similarity` of LW-PLS, as Python
-  does. The version of n4m that wrote the model decides. To use the new defaults, fit
-  the recipe with `nirs4all_fit()`; NEWS of n4m 1.11 names the changed values.
+  fits it with the values it was trained with, also when a later version wrote it again.
+  One exception: write `threshold = 1.5` for `filters.y_outlier`, whose old value no
+  file holds. To use the new defaults, fit the recipe with `nirs4all_fit()`; NEWS of
+  n4m 1.11 names the changed values.
 - `nirs4all_n4m_method("random_subspace_pls")` runs on fewer than 10 columns: without
   `features_per_subspace`, each model draws half of the columns.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID

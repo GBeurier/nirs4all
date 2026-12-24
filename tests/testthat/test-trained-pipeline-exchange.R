@@ -120,7 +120,11 @@ test_that("a role envelope of 1.10 predicts as before and names its values", {
   published <- jsonlite::fromJSON(
     test_path("..", "fixtures", "portable_roles_v8_published_1_10.json"), simplifyVector = FALSE)
   held <- do.call(rbind, lapply(published$x_test, function(row) as.numeric(unlist(row))))
-  former <- list(robust_pls = list(huber_k = 1.345, max_irls_iter = 5),
+  refits <- jsonlite::fromJSON(
+    test_path("..", "fixtures", "portable_roles_v8_published_1_10_refit.json"), simplifyVector = FALSE)
+  train <- do.call(rbind, lapply(refits$x_train, function(row) as.numeric(unlist(row))))
+  former <- list(robust_pls = list(huber_k = 1.345, max_irls_iter = 5,
+                                   preset = "chemometrics_1_4_4", centring = "column_median"),
     sparse_pls_da = list(classifier = "indicator"),
     random_subspace_pls = list(n_estimators = 3, features_per_subspace = 10),
     aom_pls = list(max_components = 3, cv = 3), rep = list(vip_threshold = 1),
@@ -137,7 +141,24 @@ test_that("a role envelope of 1.10 predicts as before and names its values", {
                  label = name)
     written <- nirs4all_export_trained_pipeline(imported, allow_training_rows = TRUE)
     expect_equal(nirs4all_import_trained_pipeline(written)$recipe, imported$recipe)
+
+    # Refits by the published 1.10; the values of a classifier are its decision function.
+    refit <- nirs4all_retrain(imported, train,
+                              if (is.factor(actual)) unlist(refits$labels_train) else unlist(refits$y_train))
+    actual <- if (is.factor(actual)) t(predict(refit$role_pipeline, held, type = "decision"))
+              else predict(refit, held)
+    expect_lt(max(abs(as.numeric(actual) - unlist(refits$predictions[[name]]))), 1e-9)
+
+    # JavaScript of 1.11 wrote the states again and kept the text of the recipe.
+    again <- jsonlite::fromJSON(written, simplifyVector = FALSE)
+    again$recipe <- case$envelope$recipe
+    expect_equal(nirs4all_import_trained_pipeline(envelope_text(again))$recipe, imported$recipe)
   }
+  # A model of this release keeps the text of its recipe.
+  imported$recipe <- list(pipeline = list("n4m:models.regularized.robust_pls"))
+  fitted <- nirs4all_retrain(imported, train[, 1:imported$n_features], unlist(refits$y_train))
+  written <- nirs4all_export_trained_pipeline(fitted)
+  expect_equal(nirs4all_import_trained_pipeline(written)$recipe, fitted$recipe)
 })
 
 test_that("stored predictions of both writers equal base R formulas", {
