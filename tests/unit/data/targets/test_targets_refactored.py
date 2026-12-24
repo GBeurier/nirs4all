@@ -231,3 +231,12 @@ class TestTargetsRefactoredIntegration:
         # Task type should now be classification
         assert targets._task_type in (TaskType.BINARY_CLASSIFICATION, TaskType.MULTICLASS_CLASSIFICATION)
         assert targets.num_classes > 1
+
+    @pytest.mark.parametrize("dtype", [object, str])
+    def test_empty_text_is_a_missing_target_and_not_a_class(self, dtype):
+        """An empty text in an array is missing, like an empty cell of a file."""
+        targets = Targets()
+        with pytest.warns(UserWarning, match="2 rows have an empty text as target"):
+            targets.add_targets(np.array(["b", "", "a", "  "], dtype=dtype))
+        assert targets.num_classes == 2
+        np.testing.assert_array_equal(targets.get_targets("numeric").ravel(), [1, np.nan, 0, np.nan])

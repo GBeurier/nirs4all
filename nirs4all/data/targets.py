@@ -374,6 +374,13 @@ class Targets:
             targets = targets.reshape(-1, 1)
         elif targets.ndim != 2:
             raise ValueError(f"Targets must be 1D or 2D array, got {targets.ndim}D")
+        if targets.dtype.kind in "OSU":
+            empty = np.array([isinstance(cell, (str, bytes)) and not cell.strip() for cell in targets.flat], dtype=bool).reshape(targets.shape)
+            if empty.any():  # An empty cell of a file is a missing target: an empty text in an array is the same.
+                warnings.warn(f"{int(empty.any(axis=1).sum())} rows have an empty text as target. This is a missing target, not a class: "
+                              "these rows take no part in the fits and scores. If it is a class, give it a name.", UserWarning, stacklevel=2)
+                targets = targets.astype(object)
+                targets[empty] = np.nan
 
         selected = None
         if fit_indices is not None:
