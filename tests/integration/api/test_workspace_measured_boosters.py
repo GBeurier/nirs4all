@@ -96,7 +96,7 @@ def test_native_workspace_verifies_booster_installation_before_replay(provider, 
     # Maintainer decision of 2026-12-22: another build of a package gives a warning, not a refusal.
     with (
         patch.object(host_workspace, "installation", return_value=installation),
-        pytest.warns(UserWarning, match=rf"{provider} .* \(other files\)"),
+        pytest.warns(UserWarning, match=rf"{provider}(-cpu)? .* \(other files\)"),
     ):
         updated = nirs4all.predict(model=reopened, workspace_path=backup, data=request, trust_host_state=True)
     np.testing.assert_array_equal(updated.y_pred, prediction.y_pred)
