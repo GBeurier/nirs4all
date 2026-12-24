@@ -145,7 +145,7 @@ jobs:
           npm pack ./bindings/wasm --pack-destination "$RUNNER_TEMP"
           npm install --prefix "$NODE_CLIENT" --ignore-scripts --no-fund --no-audit --save-exact \
             "$RUNNER_TEMP"/nirs4all-*.tgz "@nirs4all/io-wasm@$IO_VERSION" "@nirs4all/methods@$METHODS_VERSION" \
-            "dag-ml-wasm@$DAG_VERSION" dag-ml-data-wasm@0.3.2
+            "dag-ml-wasm@$DAG_VERSION" dag-ml-data-wasm@0.3.3
       - name: Install R against the same Methods library
         run: |
           mkdir -p "$R_LIBS_USER" "$RUNNER_TEMP/bindings"
@@ -155,7 +155,7 @@ jobs:
           export N4M_INCLUDE_DIR="$PWD/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$PWD/n4m/src/vendor/generated"
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
           N4M_R_LINK_PREBUILT=1 R CMD INSTALL -l "$R_LIBS_USER" n4m
-          for archive in dagmldata_0.3.2.tar.gz nirs4allformats_0.5.0.tar.gz \
+          for archive in dagmldata_0.3.3.tar.gz nirs4allformats_0.5.1.tar.gz \
                          "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"; do
             curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
             R CMD INSTALL -l "$R_LIBS_USER" "$archive"
