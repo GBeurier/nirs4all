@@ -158,7 +158,7 @@ def test_a_network_with_own_layers_trains_and_keeps_its_model(
     if framework == "tensorflow":
         keras = runtime.keras
 
-        @keras.saving.register_keras_serializable()
+        @keras.utils.register_keras_serializable()
         class RegisteredDense(keras.layers.Dense):
             pass
 
