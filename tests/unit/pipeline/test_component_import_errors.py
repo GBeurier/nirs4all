@@ -7,6 +7,9 @@ import pytest
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.steps.parser import StepParser
 
+SPLIT = {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}
+MODEL = {"model": {"class": "sklearn.linear_model.Ridge"}}
+
 
 @pytest.mark.parametrize("as_dict", [False, True])
 @pytest.mark.parametrize("failure", [
@@ -72,6 +75,29 @@ def test_unknown_constructor_parameters_are_errors_not_defaults(params, rejected
     message = str(caught.value)
     assert rejected in message
     assert "valid parameters: ['alpha', 'copy_X'" in message
+
+
+def test_the_message_names_an_unknown_parameter_of_a_methods_class():
+    """`typing.get_type_hints` fails on these classes: the user saw `name 'ClassVar' is not defined`."""
+    with pytest.raises(ValueError, match=r"SavitzkyGolay does not accept parameter\(s\) \['windw_length'\]; valid parameters: .*'window_length'"):
+        deserialize_component({"class": "n4m.roles.SavitzkyGolay", "params": {"windw_length": 11}})
+
+
+@pytest.mark.parametrize("name, wrap", [
+    ("n4m.roles.SavitskyGolay", lambda name: [{"class": name}, SPLIT, MODEL]),
+    ("sklern.preprocessing.StandardScaler", lambda name: [name, SPLIT, MODEL]),
+    ("sklearn.model_selection.KFlod", lambda name: [{"class": name, "params": {"n_splits": 3}}, MODEL]),
+    ("sklearn.linear_model.Rigde", lambda name: [SPLIT, {"model": {"class": name}}]),
+    ("sklearn.linear_model.Rigde", lambda name: [SPLIT, {"branch": [[MODEL], [{"model": {"class": name}}]]}, {"merge": "predictions"}, MODEL]),
+])
+def test_the_message_names_a_class_that_does_not_exist(tmp_path, name, wrap):
+    import numpy as np
+
+    import nirs4all
+
+    x = np.random.default_rng(0).normal(size=(24, 12))
+    with pytest.raises(Exception, match=f"'{name}' cannot be imported"):
+        nirs4all.run(wrap(name), (x, x[:, 0]), verbose=0, workspace_path=tmp_path, save_charts=False)
 
 
 def test_aom_pls_rejects_legacy_parameter_names():

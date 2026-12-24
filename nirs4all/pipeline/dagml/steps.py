@@ -180,9 +180,11 @@ def _check_x_operator(operator: Any) -> None:
     if operator is None:
         return
     from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+    from nirs4all.pipeline.dagml_bridge import _require_imported
 
     if _methods_descriptor(operator) is not None:
         return
+    _require_imported(operator)
     if not _is_routable_transform(operator):
         raise DagMlUnsupported(
             f"engine='dag-ml' cannot route {type(operator).__name__} — it is not a reconstructible "

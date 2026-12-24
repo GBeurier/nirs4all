@@ -867,7 +867,10 @@ def _resolve_type(obj_or_cls: Any, name: str) -> type | Any | None:
                     return str
             return type(sig.parameters[name].default)
 
-    class_hints = get_type_hints(cls, include_extras=True)
+    try:
+        class_hints = get_type_hints(cls, include_extras=True)
+    except NameError:  # the classes of `n4m.roles` name `ClassVar` without importing it
+        return None
     if name in class_hints:
         return class_hints[name]
 

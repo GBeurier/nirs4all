@@ -854,6 +854,9 @@ refused now get a message that says what to write instead.
 - It accepts steps that are a class path, a chart name, a list or `null`, as
   `run` does.
 - `run` names an unknown step keyword and lists the known ones.
+- `run` names a class that it cannot import, and an unknown parameter of an `n4m`
+  class. SDK 1.10.0 said `does not yet serialize step keyword(s) ['class']` and
+  `name 'ClassVar' is not defined`.
 - `run` and `config validate` warn when a member of `_mutex_`, `_requires_` or
   `_exclude_` matches no choice of its generator, and list the choices.
 

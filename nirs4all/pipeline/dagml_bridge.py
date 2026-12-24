@@ -125,8 +125,18 @@ _RESERVED_MODEL_KEYS = frozenset(
 )
 
 
+def _require_imported(op: Any) -> None:
+    """Refuse an operator that is still written as a class name: its import failed."""
+    name = op.get("class") if isinstance(op, dict) else op
+    if isinstance(name, str):
+        from .dagml.errors import DagMlUnsupported
+
+        raise DagMlUnsupported(f"'{name}' cannot be imported. Check the names of the module and of the class")
+
+
 def _qualname(obj: Any) -> str:
     """Fully-qualified ``module.QualName`` of an instance or class."""
+    _require_imported(obj)
     cls = obj if isinstance(obj, type) else type(obj)
     return f"{cls.__module__}.{cls.__qualname__}"
 
@@ -1194,6 +1204,7 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
             return _lower_operator_generator(step)
         if "merge_sources" in step:
             raise NotImplementedError("merge_sources requires a supported full source concatenation: feature steps, the merge, a splitter and one model")
+        _require_imported(step)
         offending = sorted(set(step) & _UNSUPPORTED_STEP_KEYS) or sorted(step)
         from .dagml.errors import BRANCH_FORMS
 
