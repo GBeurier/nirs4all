@@ -9,7 +9,10 @@ here: the verifier of the pack does that. Start it with ``run.sh``.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -114,8 +117,107 @@ def fold_cv(plan: dict, work: Path) -> dict:
     return {"status": "ok", "message": "", "fit": fit, "replay": replay}
 
 
+def saved_file(plan: dict, work: Path) -> dict:
+    """Open, predict and retrain a file of an earlier release; each operation answers or refuses."""
+    if any(importlib.util.find_spec(name) is None for name in plan.get("needs", [])):
+        return {"status": "skipped", "message": f"this host lacks {' '.join(plan['needs'])}"}
+    file, kind, fit = Path(plan["file"]), plan["kind"], {}
+    query, data = (Path(plan[key]) if key in plan else None for key in ("query", "data"))
+    for name in plan["operations"]:
+        try:
+            value = open_saved(file, kind, plan) if name == "open" else {
+                "canonical": saved_canonical, "recipe": saved_recipe, "roles": saved_roles, "pipeline": saved_native, "multimodal": saved_native,
+                "host": saved_host, "workspace": saved_host,
+            }[kind](file, query, data if name == "retrain" else None, work, plan)
+            fit[name] = {"status": "ok", "value": value}
+        except Exception as error:  # A public API refusal is an observation.
+            fit[name] = {"status": "refused", "message": str(error)}
+    return {"status": "ok", "message": "", "fit": fit}
+
+
+def open_saved(file: Path, kind: str, plan: dict):
+    if kind in ("pipeline", "multimodal"):
+        return saved_model(file, kind).to_dict()
+    if kind == "roles":
+        return json.loads(nirs4all_core.N4mRolePipeline.from_json(file).to_json())
+    if kind == "experiment":
+        experiment = nirs4all_core.open_experiment(file)
+        return {"summary": experiment.summary(), "scores": experiment.compare(), "predictions": experiment.predictions()}
+    if kind == "workspace":
+        with nirs4all_core.open_workspace(file) as workspace:
+            run = workspace.experiment(plan["run_id"])
+            group = workspace.record("nirs4all.python.run-group.v1", plan["interrupted_run_id"])
+            return {"runs": workspace.runs(), "scores": run.compare(), "predictions": run.predictions(), "interrupted": group}
+    with nirs4all_core.open_n4a_file(file) as container:
+        return container.view()
+
+
+def saved_model(file: Path, kind: str):
+    return (nirs4all_core.NativePipeline if kind == "pipeline" else nirs4all_core.NativeMultimodal).load(file)
+
+
+def saved_canonical(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
+    library = Path(os.environ["N4M_LIBRARY_PATH"]).resolve()
+    methods = {"methods_library_path": str(library), "methods_library_sha256": hashlib.sha256(library.read_bytes()).hexdigest()}
+    archive, model = file.read_bytes(), None
+    if data is not None:
+        fresh = nirs4all_core.retrain_n4a_native(archive, record=data.read_bytes(), run_id="run:retrain", container_id="retrain", **methods)
+        archive, model = fresh["archive_bytes"], fresh["view"]["training"]
+    predicted = nirs4all_core.predict_n4a_native(
+        archive, record=query.read_bytes(), entrypoint="predict-external", source_id="spectra", partition="test",
+        request_id="request:predict", run_id="run:predict", **methods,
+    )
+    return {"model": model, "prediction": predicted}
+
+
+def saved_recipe(file: Path, query: Path | None, data: Path, work: Path, plan: dict) -> dict:
+    recipe = work / f"{HOST}.recipe.json"
+    with nirs4all_core.open_n4a_file(file) as container:
+        recipe.write_bytes(container.member("recipe.json"))
+    return nirs4all_core.run_portable_pipeline(recipe, json.loads(data.read_text()))
+
+
+def saved_native(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
+    model, rows = saved_model(file, plan["kind"]), json.loads(query.read_text())
+    if data is not None:
+        model = model.retrain(json.loads(data.read_text()))
+    predicted = model.predict(rows["x"], sample_ids=rows["sample_ids"]) if plan["kind"] == "pipeline" else model.predict(rows)
+    return {"model": model.to_dict() if data is not None else None, "prediction": predicted}
+
+
+def saved_roles(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
+    model, rows = nirs4all_core.N4mRolePipeline.from_json(file), json.loads(query.read_text())
+    if data is not None:
+        new = json.loads(data.read_text())
+        model = model.retrain(np.asarray(new["x"]), new["y"])
+    return {"sample_ids": rows["sample_ids"], "values": np.ravel(model.predict(np.asarray(rows["x"]))).tolist()}
+
+
+def saved_host(file: Path, query: Path, data: Path | None, work: Path, plan: dict) -> dict:
+    """A model of this SDK, from an archive or from the workspace that holds it."""
+    def matrix(rows: dict):
+        return [np.asarray(source) for source in rows["sources"]] if "sources" in rows else np.asarray(rows["x"])
+
+    rows, in_workspace = json.loads(query.read_text()), plan["kind"] == "workspace"
+    inputs, trusted = {"X": matrix(rows)}, {"trust_host_state": True} if in_workspace else {}
+    if data is not None:
+        new = json.loads(data.read_text())
+        training = {"X": matrix(new), "y": np.asarray(new["y"]), **({"metadata": new["metadata"]} if "metadata" in new else {})}
+        source = {"chain_id": plan["run_id"], "workspace_path": file} if in_workspace else str(file)
+        result = nirs4all.retrain(source, training, mode="full", verbose=0, save_charts=False, plots_visible=False, **trusted)
+        archive = result.export(work / f"{HOST}.retrained.n4a")
+        predicted = nirs4all.predict(str(archive), inputs, verbose=0)
+    elif in_workspace:
+        predicted = nirs4all.predict(chain_id=plan["run_id"], workspace_path=file, data=inputs, verbose=0, **trusted)
+    else:
+        predicted = nirs4all.predict(str(file), inputs, verbose=0)
+    return {"sample_ids": rows["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
+
+
 def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
+    if route == "archive":
+        return saved_file(plan, work)
     if route == "fold-cv":
         return fold_cv(plan, work)
     if route == "host":

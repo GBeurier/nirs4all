@@ -376,6 +376,7 @@ tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_pipel
 tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_run_record_exists
 tests/integration/test_published_archives.py
 tests/integration/test_resolver_determinism.py
+tests/integration/test_saved_files.py
 tests/regression/test_bundle_contract.py
 tests/regression/test_lazy_imports.py
 tests/regression/test_native_run_detail.py
