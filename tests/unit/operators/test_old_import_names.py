@@ -47,6 +47,7 @@ def test_an_import_warns_once_and_names_the_line_of_the_user(module: str, name: 
     assert [(item.category, item.filename, item.lineno) for item in record] == [(FutureWarning, "script.py", 3)]
     text = str(record[0].message)
     assert text.startswith(f"{module}.{name} left nirs4all in 1.11. Use {now}") and text.endswith("This name will stop in 1.12.")
+    assert ("Keep the arguments that you wrote" in text) == ("(" in now and not now.endswith("()"))
     assert isinstance(found[name](), found[name])
 
 

@@ -58,7 +58,8 @@ def _message(path: str) -> str | None:
     now, (method, defaults) = REPLACEMENTS.get(name), _OLD_STEPS.get(name, ("", {}))
     if method:
         method = f"n4m.roles.{import_module('n4m.roles').method_class(method[4:]).__name__}" if method.startswith("n4m:") else method
-        return f"{path} left nirs4all in 1.11. Use {method}({', '.join(f'{key}={value!r}' for key, value in defaults.items())})."
+        hint = " Keep the arguments that you wrote: these are the defaults of 1.10." if defaults else ""
+        return f"{path} left nirs4all in 1.11. Use {method}({', '.join(f'{key}={value!r}' for key, value in defaults.items())}).{hint}"
     return f"{path} left nirs4all in 1.11. " + (f"Use n4m.{now}." if now else "It has no replacement.")
 
 
