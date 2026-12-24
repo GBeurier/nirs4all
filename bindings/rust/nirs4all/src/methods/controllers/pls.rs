@@ -830,10 +830,17 @@ mod pls_controller {
             let mut config = Config::new().map_err(|error| {
                 MethodsPlsController::native_error("ridge_config_create", error)
             })?;
-            // This controller stands for scikit-learn's Ridge, which centres and does not scale.
-            config.set_scale_x(false).map_err(|error| {
-                MethodsPlsController::native_error("ridge_config_scale_x", error)
-            })?;
+            // Without `scale_x`, the inputs are scaled. The Python SDK writes false for scikit-learn's Ridge.
+            if let Some(scale_x) = task.node_plan.params.get("scale_x") {
+                let scale_x = scale_x.as_bool().ok_or_else(|| {
+                    DagMlError::RuntimeValidation(
+                        "portable Methods Ridge `scale_x` must be true or false".to_string(),
+                    )
+                })?;
+                config.set_scale_x(scale_x).map_err(|error| {
+                    MethodsPlsController::native_error("ridge_config_scale_x", error)
+                })?;
+            }
             let x = MatrixRef::row_major(&features.values, features.rows, features.cols)
                 .map_err(|error| MethodsPlsController::native_error("ridge_fit_features", error))?;
             let y = MatrixRef::row_major(&targets.values, targets.rows, targets.cols)
