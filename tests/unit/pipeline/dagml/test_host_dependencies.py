@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
@@ -14,9 +15,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.pipeline.dagml import general_archive, host_dependencies
+from nirs4all.pipeline.dagml import general_archive, host_dependencies, host_workspace
 from nirs4all.pipeline.dagml.host_dependencies import component_provider, provider_files, runtime_inventory
-from nirs4all.pipeline.dagml.native_workspace_projection import NativeWorkspacePublicationError
 
 
 def test_unknown_and_spoofed_boosters_do_not_trigger_imports(monkeypatch):
@@ -99,7 +99,7 @@ def test_files_are_hashed_again_only_after_a_change(tmp_path):
         assert changed["lock"]["executable"] == first["lock"]["executable"]
 
 
-def test_run_hashes_its_files_once_and_sees_a_file_replaced_during_the_fit(tmp_path, monkeypatch):
+def test_run_hashes_its_files_once_and_names_a_file_replaced_during_the_fit(tmp_path, monkeypatch):
     module = tmp_path / "general_archive.py"
     shutil.copyfile(general_archive.__file__, module)
     monkeypatch.setattr(general_archive, "__file__", str(module))
@@ -120,9 +120,47 @@ def test_run_hashes_its_files_once_and_sees_a_file_replaced_during_the_fit(tmp_p
             return fit(self, *args, **kwargs)
 
         monkeypatch.setattr(Ridge, "fit", replace_during_fit)
-        with pytest.raises(NativeWorkspacePublicationError, match="inventory_changed"):
-            run()
+        with pytest.warns(UserWarning, match="changed during the training: .*general_archive.py"):
+            run().close()
         assert _measures(core) == 2
+
+
+@pytest.mark.parametrize(("change", "alphas"), [("saved", [1.0, 5.0]), ("removed", [1.0])])
+def test_every_recipe_is_stored_when_the_user_changes_his_code_during_the_training(tmp_path, monkeypatch, change, alphas):
+    """The class is loaded. The stored runs describe its file as it was at the start, so a later process sees that the file changed."""
+    source = tmp_path / "n4a_user_model.py"
+    before = "from sklearn.linear_model import Ridge\n\n\nclass Mine(Ridge):\n    pass\n"
+    source.write_text(before, encoding="utf-8")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.delitem(sys.modules, "n4a_user_model", raising=False)
+    mine = import_module("n4a_user_model").Mine
+    fit = Ridge.fit
+
+    def change_during_fit(self, *args, **kwargs):
+        if source.exists():
+            source.unlink() if change == "removed" else source.write_text(before + "# A comment", encoding="utf-8")
+        return fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(Ridge, "fit", change_during_fit)
+    x = np.random.default_rng(3).normal(size=(24, 5))
+    recipes = [[KFold(2), mine(alpha=alpha)] for alpha in alphas]
+    with pytest.warns(UserWarning) as caught:
+        result = nirs4all.run(recipes, (x, x[:, 0]), workspace_path=tmp_path / "project", save_charts=False, verbose=0)
+    said = [str(item.message) for item in caught if "changed during the training" in str(item.message)]
+    assert len(said) == 1 and str(source) in said[0]
+    with result:
+        chains = {row["chain_id"] for row in result.predictions.filter_predictions(fold_id="final")}
+    assert len(chains) == len(alphas)
+    monkeypatch.setattr(host_workspace, "_live", {})  # As in a new process.
+
+    def predict(chain):
+        return nirs4all.predict(chain_id=chain, workspace_path=tmp_path / "project", data=x[:3], trust_host_state=True)
+
+    for chain in chains:
+        with pytest.raises(ValueError, match="your module 'n4a_user_model'"):
+            predict(chain)
+    source.write_text(before, encoding="utf-8")
+    assert {len(predict(chain).y_pred) for chain in chains} == {3}
 
 
 def test_installed_packages_are_read_again_only_after_an_installation(tmp_path, monkeypatch):

@@ -59,14 +59,15 @@ Core stores the request, outcome, predictor package, scores and selected
 aggregate observations in one append. No SDK store or second archive is
 written automatically. Keep projects and backups private.
 
-The SDK rechecks the runtime inventory immediately before import. Use a
+The SDK measures the runtime inventory before the training and stores this
+one. If a measured file changes during the training, a warning names it. Use a
 Core build that accepts `workspace_id` on `import_training`. Core verifies
 the original project identity on the same catalog connection used for
 publication. A different project gives `workspace_identity_mismatch` even
-at the same revision. Keep the directory and measured files stable during
-the operation. A commit by another process during the training does not
-stop the publication. If other writers commit at each of 50 attempts, the
-run fails with `revision_conflict` and stores nothing. A run in a group
+at the same revision. Keep the directory stable during the operation. A
+commit by another process during the training does not stop the
+publication. If other writers commit at each of 50 attempts, the run
+fails with `revision_conflict` and stores nothing. A run in a group
 also fails when the group was closed during the training. In all these
 cases the exception keeps the completed result, which you can export.
 

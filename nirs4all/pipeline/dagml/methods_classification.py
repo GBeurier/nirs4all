@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from typing import Any, cast
 
 import numpy as np
+import pandas as pd
 
 from nirs4all.operators.models.multimodal import MultimodalClassifier
 
@@ -33,21 +34,24 @@ NO_PROBABILITIES_OF_SEVERAL_TARGETS = (
 PROBABILITIES_NOT_STORED = ContextVar("probabilities_not_stored", default=False)
 
 
-def binary_indicator_targets(dataset: Any) -> bool:
-    """Admit only unmasked, unrecoded binary columns for the shared 0/1 axis."""
+def binary_indicator_targets(dataset: Any, *, required: bool = True) -> bool:
+    """Admit only unmasked, unrecoded binary columns for the shared 0/1 axis. If not ``required``, other complete columns give ``False``."""
     if not dataset.is_classification or dataset.describe()["num_targets"] < 2:
         return False
     raw = np.asarray(dataset.y({"y": "raw"}, include_augmented=False))
     encoded = np.asarray(dataset.y({}, include_augmented=False))
     if (raw.ndim != 2 or raw.shape[1] < 2 or raw.dtype.kind not in "biuf"
             or not np.all((raw == 0) | (raw == 1)) or not np.array_equal(encoded, raw)):
-        raise ValueError("Multi-target classification requires complete unencoded 0/1 indicator columns")
+        if not required and not pd.isna(raw).any():
+            return False
+        raise ValueError("Several class targets in one run need a class in every row and, with a splitter or a validation partition, only the classes 0 and 1. "
+                         "Run each target separately, code the classes as 0/1 columns, or train without a splitter")
     return True
 
 
-def binary_indicator_report(dataset: Any, steps: list[Any], *, dsl_id: str = "nirs4all-pipeline") -> dict[str, str] | None:
+def binary_indicator_report(dataset: Any, steps: list[Any], *, dsl_id: str = "nirs4all-pipeline", required: bool = True) -> dict[str, str] | None:
     """Name the only model of a graph whose columns DAG-ML scores as binary targets."""
-    if not binary_indicator_targets(dataset):
+    if not binary_indicator_targets(dataset, required=required):
         return None
     from .cli_runner import model_node_id
 

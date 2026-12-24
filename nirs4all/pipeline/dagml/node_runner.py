@@ -2381,8 +2381,9 @@ def run_model_node(
         target_block = resolver.resolve_targets(resolver.target_sample_ids(fit_ids))
         y_train = np.asarray(target_block["values"], dtype=float)
         fitted_names = target_block.get("target_names", ["y"] if y_train.ndim == 1 else [f"y{i}" for i in range(y_train.shape[1])])
-        if len(fitted_names) > 1 and not indicators and resolver._dataset.is_classification:
-            raise ValueError("Several class targets are not supported with this pipeline shape. Run each target separately, or use one model without separation branches or sample augmentation")
+        if len(fitted_names) > 1 and not indicators and phase == "FIT_CV" and resolver._dataset.is_classification:
+            raise ValueError("This pipeline cannot cross-validate several class targets. Run each target separately, or train without a splitter. "
+                             "Columns of 0 and 1 also work with one model, without separation branches or sample augmentation")
         if residual_mode:
             residual_targets = task.get("residual_targets")
             if not isinstance(residual_targets, dict):
@@ -2737,7 +2738,7 @@ def run_model_node(
             "target_names": names,
         }
         predictions.append(point)
-        capture = (not proba_output and not indicators and target_domain_policy is None
+        capture = (not proba_output and len(fitted_names) == 1 and target_domain_policy is None
                    and not (votes_over_folds and partition == "validation")
                    and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
                    and callable(getattr(estimator, "predict_proba", None)))

@@ -167,31 +167,44 @@ def test_a_commit_during_training_does_not_lose_the_result(tmp_path: Path) -> No
     assert [run["run_id"] for run in catalog["result"]["runs"]] == [dataset["run_id"]]
 
 
-@pytest.mark.parametrize("conflict", ["workspace_identity_mismatch", "inventory_changed"])
-def test_publication_conflict_retains_the_completed_result(tmp_path: Path, conflict: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    project = tmp_path / "project"
-    original = native_workspace(project, "create", project_id="trial")
+def test_a_file_replaced_during_the_training_is_named_and_the_run_is_stored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The training used the loaded code, so the run keeps the inventory measured before it."""
+    # Simulate updating just the measured SDK file, without altering the installed package.
+    controller = tmp_path / "controller.py"
+    shutil.copyfile(methods_multimodal.__file__, controller)
+    monkeypatch.setattr(methods_multimodal, "__file__", str(controller))
     execute = dag_ml.execute_training
-    if conflict == "inventory_changed":
-        # Simulate updating just the measured SDK file, without altering the installed package.
-        controller = tmp_path / "controller.py"
-        shutil.copyfile(methods_multimodal.__file__, controller)
-        monkeypatch.setattr(methods_multimodal, "__file__", str(controller))
 
-    def concurrent_write(*args: Any, **kwargs: Any) -> Any:
+    def replace_after_fit(*args: Any, **kwargs: Any) -> Any:
         training = execute(*args, **kwargs)
-        if conflict == "workspace_identity_mismatch":
-            project.rename(tmp_path / "original")
-            replacement = native_workspace(project, "create", project_id="trial")
-            assert original["workspace_id"] != replacement["workspace_id"]
-            assert original["revision"] == replacement["revision"]
-        else:
-            controller.write_text("# Updated SDK controller", encoding="utf-8")
+        controller.write_text("# Updated SDK controller", encoding="utf-8")
         return training
 
     pipeline = example.make_pipeline(backend="methods")
     pipeline[-1].pop("_grid_")
-    with patch.object(dag_ml, "execute_training", side_effect=concurrent_write) as trained, pytest.raises(NativeWorkspacePublicationError, match=conflict) as error:
+    project = tmp_path / "project"
+    with patch.object(dag_ml, "execute_training", side_effect=replace_after_fit), pytest.warns(UserWarning, match="changed during the training: .*controller.py"):
+        result = nirs4all.run(pipeline, example.make_cohort(), engine="dag-ml", workspace_path=project, verbose=0)
+    (dataset,) = result.per_dataset.values()
+    assert [run["run_id"] for run in native_workspace(project, "list", read_only=True)["result"]["runs"]] == [dataset["run_id"]]
+
+
+def test_publication_conflict_retains_the_completed_result(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    original = native_workspace(project, "create", project_id="trial")
+    execute = dag_ml.execute_training
+
+    def concurrent_write(*args: Any, **kwargs: Any) -> Any:
+        training = execute(*args, **kwargs)
+        project.rename(tmp_path / "original")
+        replacement = native_workspace(project, "create", project_id="trial")
+        assert original["workspace_id"] != replacement["workspace_id"]
+        assert original["revision"] == replacement["revision"]
+        return training
+
+    pipeline = example.make_pipeline(backend="methods")
+    pipeline[-1].pop("_grid_")
+    with patch.object(dag_ml, "execute_training", side_effect=concurrent_write) as trained, pytest.raises(NativeWorkspacePublicationError, match="workspace_identity_mismatch") as error:
         nirs4all.run(pipeline, example.make_cohort(), engine="dag-ml", workspace_path=project, verbose=0)
     trained.assert_called_once()
     catalog = native_workspace(project, "list", read_only=True)

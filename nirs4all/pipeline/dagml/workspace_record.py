@@ -154,13 +154,14 @@ def describe_run(
         if bins := _target_bins(data):
             extra["class_vocabulary"] = {"schema_version": 1, "class_labels": bins, "label_names": bins}
     elif any(row["task_type"] == "classification" for row in data._buffer):
-        from .methods_classification import classification_vocabulary, encode_labels
+        from .methods_classification import BINARY_TARGETS_PROFILE, classification_vocabulary, encode_labels
         raw, numeric = _observed_labels(dataset, "train")
         if raw.dtype.kind == "f":
             provenance["class_label_source_dtype"] = raw.dtype.name
         if raw.ndim == 2 and raw.shape[1] > 1:
-            # The indicator alphabet is fixed by the recipe, independently of observed classes.
-            extra["class_vocabulary"] = {"schema_version": 1, "class_labels": [0, 1], "label_names": [0, 1]}
+            # The indicator alphabet is fixed by the recipe, independently of observed classes. Other columns have no common alphabet.
+            if any(report.get("metric_profile") == BINARY_TARGETS_PROFILE for report in (result._dagml_score_set or {}).get("reports", ())):
+                extra["class_vocabulary"] = {"schema_version": 1, "class_labels": [0, 1], "label_names": [0, 1]}
         else:
             raw = _class_names(raw)
             vocabulary = classification_vocabulary(raw, list(range(len(raw))))

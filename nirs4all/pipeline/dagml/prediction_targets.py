@@ -64,7 +64,7 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
             # decoder (or a classifier with no decoder) owns the full axis.
             owner = transformer if isinstance(transformer, CapturedTargetTransform) else estimator
             labels = getattr(owner, "classes_", None)
-            result.__dict__["_prediction_class_axis"] = None if labels is None else np.asarray(labels).tolist()
+            result.__dict__["_prediction_class_axis"] = None if labels is None else [np.asarray(item).tolist() for item in labels]
         if probabilities is not None:
             axis = result.__dict__.get("_prediction_class_axis")
             result.y_proba = _probability_columns(probabilities, axis, transformer)

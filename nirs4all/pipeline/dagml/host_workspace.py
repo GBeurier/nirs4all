@@ -801,9 +801,15 @@ def host_providers(steps: Any, *, n_sources: int = 1, checked: Iterable[str] = (
 def measure_host_installation(path: Path, identity: dict[str, Any], providers: set[str]) -> None:
     """Pin installed controllers before any estimator is fitted."""
     from .host_dependencies import runtime_inventory, with_releases
+    from .native_workspace_projection import RUN_ATTEMPT
 
-    identity["result"] = runtime_inventory(path, with_releases(installation(providers)))
-    identity["python_providers"] = sorted(providers)
+    # All recipes of one run use the code loaded for the first one, also when its file changes between two recipes.
+    first = (RUN_ATTEMPT.get() or {}).setdefault("measured", {})
+    names = tuple(sorted(providers))
+    if names not in first:
+        files = with_releases(installation(names))
+        first[names] = {"installation": files, "result": runtime_inventory(path, files)}
+    identity.update(first[names], python_providers=list(names))
 
 
 def _match_installation(path: Path, run_id: str, providers: Iterable[str], pin: dict[str, Any]) -> str:
@@ -1069,13 +1075,13 @@ def _parent_is_open(path: Path, measured: dict[str, Any]) -> Callable[[int], Non
 
 
 def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any], *, inputs: bytes | None = None) -> None:
-    """Commit a complete result if the project, its open run group and the runtime still match."""
+    """Commit a complete result if the project and its open run group still match."""
     from nirs4all_core import native_workspace
 
     from nirs4all import __version__
 
     from .cancellation import check_cancellation
-    from .host_dependencies import runtime_inventory, with_releases
+    from .host_dependencies import warn_of_changed_files
     from .native_results import write_workspace_experiment
 
     check_cancellation()
@@ -1132,13 +1138,11 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
         if not named and not ranked:
             _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
         archive.rename(experiment / "host_state")
-        current = runtime_inventory(path, with_releases(installation(providers)))
-        if current != measured["result"]:
-            raise RuntimeError("inventory_changed: the measured runtime changed during training")
+        warn_of_changed_files(path, measured)
         check_cancellation()
         receipt = publish_at_current_revision(
             path, "import_host_experiment", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
-            check=_parent_is_open(path, measured), artifact=str(experiment), inventories=[current], **fields,
+            check=_parent_is_open(path, measured), artifact=str(experiment), inventories=[measured["result"]], **fields,
         )
     _attach_receipt(result, path, run_id, receipt, entry, chains)
     # Native export read an independent copy of the captured artifacts. Neither

@@ -58,17 +58,19 @@ def prepare_native_workspace(path: Path, *, model: Any, host_refit: bool, save_a
             raise ValueError("A native workspace host experiment requires one local REFIT")
         return identity
 
-    return {**identity, "result": _measure_runtime(path, classification=isinstance(model, MultimodalClassifier))}
+    from .host_dependencies import runtime_inventory
+
+    installation = _installation(classification=isinstance(model, MultimodalClassifier))
+    return {**identity, "installation": installation, "result": runtime_inventory(path, installation)}
 
 
-def _measure_runtime(path: Path, *, classification: bool) -> dict[str, Any]:
-    """Measure files selected by the loaded Python modules in this process."""
+def _installation(*, classification: bool) -> dict[str, Any]:
+    """Name the files selected by the loaded Python modules in this process."""
     import dag_ml._dag_ml as dag_native
     import n4m
     from nirs4all_core.methods import multimodal
 
     from . import methods_multimodal
-    from .host_dependencies import runtime_inventory
 
     library = Path(n4m.library_path())
     if not library.is_absolute() or not library.is_file():
@@ -88,12 +90,11 @@ def _measure_runtime(path: Path, *, classification: bool) -> dict[str, Any]:
             {"id": "classifier-controller", "path": str(Path(controller.__file__).resolve(strict=True))},
             {"id": "sdk-classifier-controller", "path": str(Path(methods_classification.__file__).resolve(strict=True))},
         ])
-    installation = {
+    return {
         "runtime": "python",
         "executable": str(Path(sys.executable).resolve(strict=True)),
         "components": components,
     }
-    return runtime_inventory(path, installation)
 
 
 def publish_native_workspace_result(path: Path, measured: dict[str, Any], result: MethodsMultimodalRunResult) -> None:
@@ -101,7 +102,7 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
     from nirs4all.workspace._project import publish_at_current_revision
 
     from .cancellation import check_cancellation
-    from .methods_classification import PROFILE as CLASSIFICATION_PROFILE
+    from .host_dependencies import warn_of_changed_files
 
     inventory = measured["result"]
     if inventory is None:
@@ -118,8 +119,7 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
         outcome_path.write_text(result._methods_multimodal_outcome.json(), encoding="utf-8")
         package_path.write_text(package.json(), encoding="utf-8")
         check_cancellation()
-        if _measure_runtime(path, classification=result.native_profile == CLASSIFICATION_PROFILE) != inventory:
-            raise RuntimeError("inventory_changed: the measured runtime changed during training")
+        warn_of_changed_files(path, measured)
         # Core checks the workspace and the revision on the same catalog connection.
         receipt = publish_at_current_revision(
             path, "import_training", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],

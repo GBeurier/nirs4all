@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import sys
+import warnings
 from ctypes import CDLL
 from functools import lru_cache
 from importlib import import_module
@@ -122,6 +123,24 @@ def runtime_inventory(path: Path, installation: dict[str, Any]) -> dict[str, Any
         inventory: dict[str, Any] = native_workspace(path, "runtime_inventory", installation=installation, read_only=True)["result"]
         _measured[key] = known = state, inventory
     return known[1]
+
+
+def warn_of_changed_files(path: Path, measured: dict[str, Any]) -> None:
+    """Name the files that changed during the training. The stored run keeps the first measurement: it describes the code that was loaded."""
+    from .native_workspace_projection import RUN_ATTEMPT
+
+    installation, lock = measured["installation"], measured["result"]["lock"]
+    files = {"executable": installation["executable"], **{item["id"]: item["path"] for item in installation["components"]}}
+    changed = [file for file in files.values() if not os.path.isfile(file)]
+    if not changed:
+        trained, now = ({"executable": item["executable"], **item["components"]} for item in (lock, runtime_inventory(path, installation)["lock"]))
+        changed = [file for name, file in files.items() if now[name] != trained[name]]
+    # The recipes of one run share their files: name each file once.
+    named = (RUN_ATTEMPT.get() or {}).setdefault("changed_files", set())
+    if changed := [file for file in changed if file not in named]:
+        named.update(changed)
+        warnings.warn(f"These files changed during the training: {', '.join(changed)}. The training used the code loaded before the change, "
+                      "and the stored run describes the files as they were at the start.", UserWarning, stacklevel=3)
 
 
 def _package_folders() -> tuple[tuple[str, int], ...]:

@@ -159,7 +159,8 @@ def run_full_train(
     if not base_fit_model_count:
         from .methods_classification import binary_indicator_report
 
-        indicators = binary_indicator_report(spectro, steps, dsl_id="nirs4all-full-train")
+        # Without folds, DAG-ML scores nothing out of fold: other class codes keep the scores of their encoded columns.
+        indicators = binary_indicator_report(spectro, steps, dsl_id="nirs4all-full-train", required=False)
         if indicators:
             dsl.setdefault("metadata", {})["classification_report"] = indicators
     if named_inputs is not None:

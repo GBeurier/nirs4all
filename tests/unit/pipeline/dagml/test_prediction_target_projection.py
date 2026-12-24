@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import FunctionTransformer
 
 from nirs4all.api.result import PredictResult
@@ -73,3 +74,12 @@ def test_prediction_record_without_fitted_context_cannot_fallback_to_raw_targets
     with pytest.raises(ValueError, match="original captured predictor"):
         result.scoring_targets([1., 2.])
     assert PredictResult(y_pred=np.ones(2)).scoring_targets([1., 2.]) is None
+
+
+def test_class_targets_of_different_sizes_keep_one_list_each():
+    """The artifact of a 1.10.0 archive: one classifier for a target of three classes and a target of two."""
+    x = np.arange(12.0).reshape(-1, 1)
+    estimator = KNeighborsClassifier(1).fit(x, np.column_stack([np.arange(12) % 3, np.arange(12) % 2]))
+    result = attach_categorical_scoring_context(PredictResult(y_pred=estimator.predict(x)), {"estimator": estimator})
+    assert result.__dict__["_prediction_class_axis"] == [[0, 1, 2], [0, 1]]
+    assert result.y_proba is None

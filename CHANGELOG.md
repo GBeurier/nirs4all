@@ -1011,9 +1011,11 @@ refused now get a message that says what to write instead.
   `class_names`. This includes stacks and joined sources. Both are `None` for
   regressors, mean fusions and classifiers without `predict_proba`.
 - A classifier with several targets, such as `MultiOutputClassifier`, returns
-  classes without probabilities, and the run says so in a warning. SDK 1.10.0
-  refused the run. The score is the mean of the scores of the targets in every
-  fit, also with generators, `finetune_params` or no splitter.
+  classes without probabilities. With targets coded 0/1, the run says so in a
+  warning. SDK 1.10.0 refused these runs with a splitter. The score is the mean of
+  the scores of the targets in every fit, also with generators, `finetune_params`
+  or no splitter. With a splitter the targets must be coded 0/1. Without one, other
+  numbers and texts train as in SDK 1.10.0.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.
@@ -1102,7 +1104,12 @@ refused now get a message that says what to write instead.
 - **Breaking:** networks that classify predict your labels and give class
   probabilities. A PyTorch classifier gave class numbers: 1, 0, 2 for the labels
   3, 1, 5. A file saved by 1.10.0 keeps the class numbers. TensorFlow and JAX
-  networks use the same decoder.
+  networks use the same decoder. A file of 1.10.0 with a Keras network of one
+  sigmoid output now predicts the class, 1 where 1.10.0 gave 0.937: the decimal is
+  in `y_proba`.
+- A run is stored when a file of its code changes during the training, for example
+  when you save your script. A warning names the file, and the stored run
+  describes the file as it was at the start.
 - **Breaking:** without `loss`, a PyTorch classifier uses the cross-entropy
   instead of `MSELoss`. In an example, the balanced accuracy goes from 0.52 to
   0.86. A written loss is obeyed, and `MSELoss` gives a warning. A network with

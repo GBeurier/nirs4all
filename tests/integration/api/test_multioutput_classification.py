@@ -283,11 +283,45 @@ def test_native_multioutput_refuses_recoded_or_nonbinary_columns(tmp_path, inval
     y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
     y[0 if invalid == "train" else 60, 1] = 2
     data = {"train_x": x[:48], "train_y": y[:48], "test_x": x[48:], "test_y": y[48:]}
-    with pytest.raises(ValueError, match="complete unencoded 0/1 indicator columns"):
+    with pytest.raises(ValueError, match="only the classes 0 and 1.*train without a splitter"):
         nirs4all.run(
             [KFold(2), MultiOutputClassifier(LogisticRegression())], data, engine="dag-ml",
             workspace_path=tmp_path / "workspace", save_artifacts=False, save_charts=False, verbose=0,
         )
+
+
+@pytest.mark.parametrize("names", [([0, 1, 2], [0, 1]), ([10, 20, 40], [3, 7]), (["c", "a", "b"], ["yes", "no"])], ids=["ordinal", "numbers", "text"])
+def test_other_class_codes_train_without_a_splitter(tmp_path, monkeypatch, names):
+    """As in 1.10.0. The two targets have different numbers of classes, so they share no class axis."""
+    import nirs4all
+    from nirs4all.pipeline.storage import WorkspaceStore
+
+    monkeypatch.chdir(tmp_path)
+    rng = np.random.default_rng(719)
+    x = rng.normal(size=(90, 6)).astype("float32")
+    noisy = x[:, :2] + .8 * rng.normal(size=(90, 2))
+    codes = [np.digitize(noisy[:, 0], [-.4, .5]), (noisy[:, 1] > -.6).astype(int)]
+    y = np.column_stack([np.array(values)[code] for values, code in zip(names, codes, strict=True)]).astype(object if names[0][0] == "c" else int)
+    fitted = [LogisticRegression().fit(x[:60], y[:60, k].tolist()) for k in (0, 1)]
+    expected = np.column_stack([model.predict(x[60:]) for model in fitted])
+    score = np.mean([balanced_accuracy_score(y[60:, k].tolist(), expected[:, k]) for k in (0, 1)])
+    data = {"train_x": x[:60], "train_y": y[:60], "test_x": x[60:], "test_y": y[60:]}
+    options = {"workspace_path": tmp_path / "workspace", "save_charts": False, "verbose": 0}
+
+    archive = tmp_path / "model.n4a"
+    with nirs4all.run([MultiOutputClassifier(LogisticRegression())], data, **options) as result:
+        assert result.best_score == pytest.approx(score, abs=1e-12)
+        result.export(archive)
+        chain_id = result.best["chain_id"]
+    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
+        stored = [row["test_score"] for row in store.iter_prediction_records() if row["partition"] == "test"]
+    assert stored == pytest.approx([score], abs=1e-12)
+    for replay in (nirs4all.predict(archive, x[60:]), nirs4all.predict(chain_id=chain_id, workspace_path=tmp_path / "workspace", data=x[60:], trust_host_state=True)):
+        np.testing.assert_array_equal(replay.y_pred, expected)
+    for mode in ("full", "transfer"):
+        plugin = {"plugin": "nirs4all-python-library"} if mode == "transfer" else {}
+        with nirs4all.retrain(archive, data, mode=mode, verbose=0, save_charts=False, **plugin) as again:
+            assert again.best_score == pytest.approx(score, abs=1e-12)
 
 
 @pytest.mark.parametrize("models", [[MultiOutputClassifier(LogisticRegression())], [ClassifierChain(LogisticRegression()), MultiOutputClassifier(LogisticRegression())]], ids=["one", "two"])

@@ -444,7 +444,7 @@ def _check_workspace_block(
     if task == "classification" and row["target_width"] != 1:
         from .methods_classification import BINARY_TARGETS_PROFILE
 
-        if report.get("metric_profile") != BINARY_TARGETS_PROFILE or "y_proba" in block:
+        if "y_proba" in block or (report["partition"] not in ("final", "test") and report.get("metric_profile") != BINARY_TARGETS_PROFILE):
             raise ValueError("Workspace multi-target classification requires binary decisions")
     if "y_proba" in block:
         if (task != "classification" or source.get("class_labels") != block["class_labels"]

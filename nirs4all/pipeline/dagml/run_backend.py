@@ -1216,7 +1216,7 @@ def _dispatch_run(
 
     from .methods_classification import binary_indicator_targets
 
-    if refit_top_k > 1 and binary_indicator_targets(spectro):
+    if refit_top_k > 1 and binary_indicator_targets(spectro, required=False):
         raise DagMlUnsupported("a run with several class targets keeps one final model. Remove top_k from refit, or run each target separately")
 
     configuration_source = pipeline
