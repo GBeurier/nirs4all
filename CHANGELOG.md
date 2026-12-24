@@ -17,6 +17,22 @@
   Use `nirs4all_core.open_workspace` in Python, `nirs4all.openWorkspace` in Octave,
   or `nirs4all-core-archive workspace --workspace DIR --input request.json`. See
   [native workspaces](docs/native_workspace.md).
+- **Breaking:** `open_workspace` (Python), `openWorkspace` (Octave, JavaScript) and
+  `nirs4all_open_workspace` (R) open Core projects, which the Python SDK writes since 1.11.
+  They no longer open its former `store.sqlite` workspaces.
+  - A run has the key `run_id`; `native_run_id` is gone.
+  - In Octave, the second argument of `openWorkspace` and the third of
+    `importWorkspace` are the Core command (`cli`), not `python`.
+    `NIRS4ALL_WORKSPACE_PYTHON` is not read.
+  - In Python, `Workspace.session(run_id)` no longer has `engine` nor the options of
+    `nirs4all.load_session`. It takes `methods_library_path`, and its `predict` needs
+    `sample_ids`. For a session of the SDK, call `nirs4all.load_session` on the archive
+    of the run.
+  - In JavaScript, a snapshot no longer has `sdkRunId` and `sdkSchemaVersion`: use
+    `runId`. Its `validationLevel` is `hashed_native_snapshot_and_native_experiments`.
+- **Removed:** `Workspace.copy_run_to_native`, and the operations `copy_sdk_v5`,
+  `verify_sdk_v5` and `restore_sdk_v5` of `native_workspace`. Use Core 0.10 to restore a
+  store that `copy_sdk_v5` kept.
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
 - A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a native
