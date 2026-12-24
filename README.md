@@ -212,9 +212,9 @@ result = nirs4all.run(pipeline, dataset)
 # Wrap for sklearn compatibility
 pipe = NIRSPipeline.from_result(result)
 
-# Use with SHAP
+# Use with SHAP. X_background and X_test are arrays of spectra
 explainer = shap.Explainer(pipe.predict, X_background)
-shap_values = explainer(X_test)
+shap_values = explainer(X_test, max_evals=2 * X_test.shape[1] + 1)
 shap.summary_plot(shap_values)
 ```
 
@@ -275,6 +275,7 @@ Each block below is one step, or a few consecutive steps, of a pipeline.
 ```python
 from n4m.roles import FirstDerivative, MSC
 from n4m import roles
+from sklearn.linear_model import Ridge
 
 # Feature augmentation: try 3 random pairs of views
 {
