@@ -19,5 +19,6 @@ A newly fitted pipeline with independent state.
 Reuses only the recipe (preprocessing steps and learner configuration), not
 any fitted preprocessing state or model weights. The ordered input feature
 schema must match the original fit. This also accepts a pipeline imported
-with \code{nirs4all_import_trained_pipeline()}.
+with \code{nirs4all_import_trained_pipeline()}. When n4m before 1.11 wrote that
+pipeline, the values that its recipe does not name are the defaults of 1.10.0.
 }

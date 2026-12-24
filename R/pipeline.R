@@ -547,7 +547,8 @@ nirs4all_fit <- function(pipeline, X, y = NULL,
 #' Reuses only the recipe (preprocessing steps and learner configuration), not
 #' any fitted preprocessing state or model weights. The ordered input feature
 #' schema must match the original fit. This also accepts a pipeline imported
-#' with [nirs4all_import_trained_pipeline()].
+#' with [nirs4all_import_trained_pipeline()]. When n4m before 1.11 wrote that
+#' pipeline, the values that its recipe does not name are the defaults of 1.10.0.
 #' @param object A fitted [nirs4all_fit()] result.
 #' @param X Numeric samples-by-features matrix or a [nirs4all_from_formats()]
 #'   dataset.

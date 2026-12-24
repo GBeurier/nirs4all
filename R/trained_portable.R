@@ -315,6 +315,7 @@ nirs4all_import_trained_pipeline <- function(source) {
   nirs4all_portable_validate_model(bytes, pipeline, width,
                                    state$output_width, owner, classes)
   native <- n4m::n4m_model_import(bytes)
+  pipeline <- nirs4all_portable_writer_defaults(pipeline, bytes)
   structure(list(steps = pipeline$steps, learner = pipeline$learner,
     state = if (classification) list(native_model = native,
       classes = classes) else if (affine_schema)
@@ -325,6 +326,56 @@ nirs4all_import_trained_pipeline <- function(source) {
     classes = classes,
     n_features = width, feature_names = feature_names),
     class = "nirs4all_fitted")
+}
+
+# The defaults of n4m 1.10.0 that changed in 1.11 (ABI 2.32), for the methods
+# that envelopes v1 to v7 can name. An N4MM state does not hold these values.
+# Same values as DEFAULTS_1_10 of the Python SDK.
+.nirs4all_defaults_1_10 <- list(
+  selection.bipls = list(n_components = 2L), selection.swpa_pls = list(n_components = 2L),
+  selection.rep = list(vip_threshold = 1),
+  random_subspace_pls = list(features_per_subspace = 10L),
+  robust_pls = list(huber_k = 1.345, max_irls_iter = 20L))
+
+# The pipeline that nirs4all_retrain() fits: a recipe written before 1.11 means
+# the defaults of 1.10.0 for the values that it does not name.
+nirs4all_portable_writer_defaults <- function(pipeline, bytes) {
+  if (n4m::n4m_model_inspect(bytes)$writer_abi[[2L]] >= 32) return(pipeline)
+  complete <- function(method, params) {
+    old <- .nirs4all_defaults_1_10[[method]]
+    c(params, old[setdiff(names(old), names(params))])
+  }
+  complete_steps <- function(steps) lapply(steps, function(step) {
+    if (identical(step$kind, "n4m_selector")) step$params <- complete(step$method, step$params)
+    if (identical(step$kind, "concat")) step$branches <- lapply(step$branches, complete_steps)
+    step
+  })
+  pipeline$steps <- complete_steps(pipeline$steps)
+  spec <- pipeline$learner$spec
+  if (identical(spec$learner, "n4m_method") && spec$method %in% names(.nirs4all_defaults_1_10))
+    pipeline$learner <- nirs4all_n4m_method(spec$method, spec$n_components,
+                                            complete(spec$method, spec$params))
+  # Only the roles of n4m still have the centring and the class rule of 1.10.0.
+  role <- if (identical(spec$method, "robust_pls"))
+    list(method_id = "models.regularized.robust_pls",
+         params = c(spec["n_components"], pipeline$learner$spec$params,
+                    preset = "chemometrics_1_4_4"))
+  else if (identical(spec$learner, "sparse_pls_da"))
+    list(method_id = "models.sparse.sparse_pls_da",
+         params = c(spec[c("n_components", "sparsity_lambda")], classifier = "indicator"))
+  if (!is.null(role)) pipeline$learner$fit <- function(X, y) {
+    fitted <- n4m::n4m_estimator_fit(n4m::n4m_role_pipeline(list(role)), unname(X),
+                                     if (is.factor(y)) as.integer(y) - 1L else y)
+    # Both models are affine in X. The class role does not give its map, so the
+    # origin and one point on each axis are predicted.
+    size <- max(abs(X))
+    out <- unname(as.matrix(stats::predict(fitted, rbind(0, diag(size, ncol(X))),
+                                           type = "decision")))
+    list(native_model = n4m::n4m_model_import_linear_predictor(
+      sweep(out[-1L, , drop = FALSE], 2L, out[1L, ]) / size, out[1L, ], nrow(X)),
+      classes = levels(y))
+  }
+  pipeline
 }
 
 nirs4all_portable_reference <- function(value, width, label) {

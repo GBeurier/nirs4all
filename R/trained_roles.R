@@ -255,7 +255,27 @@ nirs4all_import_trained_roles <- function(document, exact) {
   info <- n4m::n4m_role_pipeline_info(pipeline)
   if (!identical(n_features, info$n_features))
     stop("envelope n_features differs from its states", call. = FALSE)
+  definition$pipeline <- nirs4all_role_former_values(definition$pipeline, steps, payloads)
   nirs4all_role_fitted(definition, pipeline)
+}
+
+# Names in the recipe what the states written before n4m 1.11 (ABI 2.32, bytes
+# 13 to 16) hold for an unset parameter whose default changed since, as Python does.
+nirs4all_role_former_values <- function(pipeline, steps, payloads) {
+  for (index in which(steps$state_index >= 0L)) {
+    state <- payloads[[steps$state_index[index] + 1L]]
+    if (readBin(state[13:16], "integer", endian = "little") >= 32L) next
+    step <- if (is.list(pipeline[[index]])) pipeline[[index]] else list(class = pipeline[[index]])
+    held <- n4m::n4m_estimator_import(state)$params
+    for (spec in .nirs4all_method_manifest(steps$method_id[index])$params) {
+      value <- held[[spec$name]]
+      if (spec$name %in% names(step$params) || is.null(spec$default) || is.null(value) ||
+          isTRUE(all.equal(unlist(spec$default), value, tolerance = 0))) next
+      step$params[[spec$name]] <- if (endsWith(spec$type, "_array")) as.list(value) else value
+      pipeline[[index]] <- step
+    }
+  }
+  pipeline
 }
 
 # The native class IDs of a fitted classifier pipeline (NULL for a regressor):

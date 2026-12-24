@@ -231,6 +231,7 @@ nirs4all_import_trained_n4mp <- function(document) {
   nirs4all_portable_validate_model(model_bytes, pipeline, width, width,
                                    "external_r")
   native_model <- n4m::n4m_model_import(model_bytes)
+  pipeline <- nirs4all_portable_writer_defaults(pipeline, model_bytes)
   structure(list(steps = pipeline$steps, learner = pipeline$learner,
     augmentations = pipeline$augmentations,
     state = if (affine) list(native_model = native_model) else native_model,

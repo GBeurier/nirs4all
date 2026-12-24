@@ -17,6 +17,12 @@ datasets <- lapply(exchange$datasets, function(data) {
 })
 envelope_text <- function(envelope) as.character(jsonlite::toJSON(
   envelope, auto_unbox = TRUE, null = "null", digits = NA))
+# The envelopes hold models of n4m 1.10.1, and a retrain uses the defaults of
+# 1.10.0. This method itself changed since: its inverse no longer depends on units.
+retrained <- list(
+  # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (1.000001 a'a).
+  # The values of test_r_trained_envelopes.py in the Python SDK.
+  mir_pls = c(1.8468929327378063, 2.7639608425040114, -0.14170412935041))
 # Fitting SPA and the generic selectors needs Core; replaying them does not.
 needs_core <- function(name) grepl("spa|selector", name) && name != "random_subspace_pls"
 
@@ -47,7 +53,10 @@ for (name in names(exchange$cases)) local({
     if (needs_core(name)) skip_if_not(core_available)
     refitted <- predict(nirs4all_retrain(imported, data$train, data$y), data$held)
     if (is.factor(refitted)) expect_identical(as.character(refitted), expected)
-    else expect_lt(max(abs(refitted - expected)), 1e-8)
+    else {
+      if (!is.null(retrained[[name]])) expected <- retrained[[name]]
+      expect_lt(max(abs(refitted - expected)), 1e-10)
+    }
   })
   test_that(paste("R still reads the envelope that R wrote:", name), {
     imported <- nirs4all_import_trained_pipeline(envelope_text(case$r$envelope))
@@ -56,6 +65,79 @@ for (name in names(exchange$cases)) local({
     if (is.factor(actual)) expect_identical(as.character(actual), expected)
     else expect_lt(max(abs(actual - expected)), 1e-10)
   })
+})
+
+# The envelope of a case with another recipe; `rewritten`: the installed n4m wrote its model.
+edited <- function(name, rewritten, change = identity) {
+  envelope <- exchange$cases[[name]]$r$envelope
+  manifest <- jsonlite::fromJSON(envelope$manifest_json, simplifyVector = FALSE)
+  manifest$recipe$pipeline <- change(manifest$recipe$pipeline)
+  envelope$manifest_json <- envelope_text(manifest)
+  envelope$manifest_sha256 <- digest::digest(envelope$manifest_json, "sha256", serialize = FALSE)
+  bytes <- jsonlite::base64_dec(envelope$model$payload)
+  if (rewritten) bytes <- n4m::n4m_model_export(n4m::n4m_model_import(bytes))
+  envelope$model$sha256 <- digest::digest(bytes, "sha256", serialize = FALSE)
+  envelope$model$payload <- gsub("\n", "", jsonlite::base64_enc(bytes), fixed = TRUE)
+  nirs4all_import_trained_pipeline(envelope_text(envelope))
+}
+
+test_that("the ABI of the model in the file selects the defaults of a retrain", {
+  expect_retrained <- function(imported, name, steps, learner) {
+    data <- datasets[[exchange$cases[[name]]$dataset]]
+    values <- lapply(list(nirs4all_retrain(imported, data$train, data$y),
+                          nirs4all_fit(nirs4all_pipeline(steps, learner), data$train, data$y)),
+                     predict, data$held)
+    expect_identical(values[[1L]], values[[2L]])
+  }
+  # Release 1.10.0 took 10 columns; Methods chooses their number since.
+  name <- "random_subspace_pls"
+  subspace <- function(...) nirs4all_n4m_method(name,
+    params = list(n_estimators = 7L, seed = 13L, ...))
+  unnamed <- function(steps) {
+    steps[[1L]]$model$params$features_per_subspace <- NULL
+    steps
+  }
+  expect_retrained(edited(name, FALSE, unnamed), name, list(),
+                   subspace(features_per_subspace = 10L))
+  expect_retrained(edited(name, TRUE, unnamed), name, list(), subspace())
+  # A value that the recipe names is kept.
+  expect_retrained(edited(name, FALSE), name, list(), subspace(features_per_subspace = 5L))
+  expect_retrained(edited("robust_pls", TRUE), "robust_pls", list(),
+                   nirs4all_n4m_method("robust_pls"))
+  # Release 1.10.0 took 1 for the VIP threshold of REP, which is 0.5 since.
+  rep <- function(steps) {
+    steps[[1L]]$params <- list(method = "selection.rep", method_params = list(n_components = 2L))
+    steps
+  }
+  selector <- function(...) list(nirs4all_n4m_selector("selection.rep", 2L, list(...)))
+  expect_retrained(edited("selector", FALSE, rep), "selector",
+                   selector(vip_threshold = 1), nirs4all_pls(2L))
+  expect_retrained(edited("selector", TRUE, rep), "selector",
+                   selector(vip_threshold = 0.5), nirs4all_pls(2L))
+})
+
+test_that("a role envelope of 1.10 predicts as before and names its values", {
+  published <- jsonlite::fromJSON(
+    test_path("..", "fixtures", "portable_roles_v8_published_1_10.json"), simplifyVector = FALSE)
+  held <- do.call(rbind, lapply(published$x_test, function(row) as.numeric(unlist(row))))
+  former <- list(robust_pls = list(huber_k = 1.345, max_irls_iter = 5),
+    sparse_pls_da = list(classifier = "indicator"),
+    random_subspace_pls = list(n_estimators = 3, features_per_subspace = 10),
+    aom_pls = list(max_components = 3, cv = 3), rep = list(vip_threshold = 1),
+    lw_pls = list(n_neighbors = 12, lambda_in_similarity = 0),
+    bipls = list(n_intervals = 4, n_components = 2))
+  expect_setequal(names(published$cases), names(former))
+  for (name in names(former)) {
+    case <- published$cases[[name]]
+    imported <- nirs4all_import_trained_pipeline(envelope_text(case$envelope))
+    actual <- predict(imported, held)
+    if (is.factor(actual)) expect_identical(as.character(actual), unlist(case$predictions))
+    else expect_lt(max(abs(actual - unlist(case$predictions))), 1e-10)
+    expect_equal(imported$recipe$pipeline[[1L]]$params[names(former[[name]])], former[[name]],
+                 label = name)
+    written <- nirs4all_export_trained_pipeline(imported, allow_training_rows = TRUE)
+    expect_equal(nirs4all_import_trained_pipeline(written)$recipe, imported$recipe)
+  }
 })
 
 test_that("stored predictions of both writers equal base R formulas", {

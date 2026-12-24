@@ -9,10 +9,11 @@
   `s0, s1, s10, s11, s2, ...`. In one test dataset of 24 rows, shuffling the
   names moved the default-fold RMSE from 0.593 to 0.703; it now stays at 0.593.
   Sorted IDs keep every result, and saved models predict as before.
-- A role pipeline (`.n4a`) saved with n4m 1.10 predicts as before. `nirs4all_retrain()`
-  fits it with the defaults of n4m 1.11 for the values that its recipe does not name,
-  for example `lambda_in_similarity` of LW-PLS or `huber_k` of robust PLS. Write the
-  former values in the recipe to keep them; NEWS of n4m 1.11 names them.
+- A trained pipeline saved with n4m 1.10 predicts as before, and `nirs4all_retrain()`
+  fits it with the defaults of n4m 1.10 for the values that its recipe does not name,
+  for example `huber_k` of robust PLS or `lambda_in_similarity` of LW-PLS, as Python
+  does. The version of n4m that wrote the model decides. To use the new defaults, fit
+  the recipe with `nirs4all_fit()`; NEWS of n4m 1.11 names the changed values.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
   (`n4m.SavitzkyGolay`, `preprocessing.savgol`) and omits a value now gets the
   default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,
