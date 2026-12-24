@@ -76,7 +76,7 @@ export class BrowserNativePipeline {
     // Only the automatic KFold count transfers. IO assigns the new rows.
     const defaults = { seed: campaign.root_seed ?? undefined };
     if (fold_set?.id === 'native:folds') defaults.folds = fold_set.folds.length;
-    // The schema of release 1.10, whose recipes can leave out a former default.
+    // Release 1.10 wrote this schema, and its recipes can leave out a former default.
     const former = pipeline && !pipeline.schema ? ',"retrain_of":' + models.get(this).fragments.training_outcome_json : '';
     return runBrowserPipeline(value, { ...defaults, ...options, sourceId: source_id, pipeline, stack, [formerOutcome]: former });
   }

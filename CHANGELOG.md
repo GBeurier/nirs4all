@@ -22,8 +22,10 @@
 - A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a native
   pipeline or multimodal model saved up to release 1.10 is trained again with the values it
   was trained with, in every language. Its recipe then names the former defaults that
-  the saved states hold. One exception: a sample filter keeps no state, so write the
-  `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10.
+  the saved states hold. Two former defaults are in no state, so write them in the recipe:
+  the `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10, and a parameter
+  that the chosen candidate sets and another candidate leaves out (`huber_k` of
+  `robust_pls`: 1.345 in 1.10).
 - A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
   it, because Methods 1.11 has another search engine. Finish a search before the update,
   or run it again.

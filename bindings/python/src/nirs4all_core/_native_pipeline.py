@@ -77,7 +77,7 @@ class NativePipeline:
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
         config = self.config
-        # The schema of release 1.10, whose recipes can leave out a former default.
+        # Release 1.10 wrote this schema, and its recipes can leave out a former default.
         former = self._record.get("schema") == "nirs4all.native-pipeline.v1"
         return run_pipeline(
             data,
