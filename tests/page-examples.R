@@ -5,6 +5,7 @@
 # trusted host has. In those only the function and argument names are checked.
 # Run it from the checkout. R CMD check has README.md and man/ but not docs/.
 library(nirs4all)
+Sys.unsetenv("R_TESTS")  # R CMD check sets a relative path there, which an R process started by an example cannot open
 
 core <- Sys.getenv("NIRS4ALL_CORE_CLI", unname(Sys.which("nirs4all-core-archive")))
 dag <- Sys.getenv("NIRS4ALL_DAGML_CLI", unname(Sys.which("dag-ml-cli")))
