@@ -21,10 +21,13 @@ How to read a cell:
 package `nirs4all`. MATLAB/Octave names are in the namespace `nirs4all.`.
 
 **Write the parameters that matter.** Some default values depend on the route. For
-example, the model `n4m.Ridge` scales the features by default in a Core recipe, but not
-in `nirs4all.run`. To compare two languages, give every parameter explicitly.
+example, the model `n4m.RidgePLS` has the defaults of Methods in a Core recipe (features
+scaled, `ridge_lambda` 0.1), but not in `nirs4all.run` nor in the local fit of R (not
+scaled, 1). To compare two languages, give every parameter explicitly. This is not
+possible for `n4m.SparseSIMPLS`: it scales the features in Core and not in the two other
+routes, which have no option for it.
 
-<!-- Checked by execution on 24 rows, alpha 5: core.run_pipeline without scale_x equals scale_x true; nirs4all.run with {"model": {"class": "n4m.Ridge", "params": {"alpha": 5}}} equals scale_x false. -->
+<!-- Checked by execution on 60 rows without options: core.run_portable_pipeline with {"model": {"class": "n4m.SparseSIMPLS"}} equals models.sparse.sparse_simpls with its Methods defaults (scale_x true); nirs4all.run differs from it, and so does nirs4all_fit (n_components 3, sparsity_lambda 0.1). n4m.Ridge gives the same numbers on all three routes; n4m.RidgePLS does not: RMSE 0.79 in Core, 4.76 in the two others, on columns of unequal scale. -->
 
 ## Train, select, refit
 

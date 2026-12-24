@@ -42,10 +42,11 @@
   the `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10, and a parameter
   that the chosen candidate sets and another candidate leaves out (`huber_k` of
   `robust_pls`: 1.345 in 1.10).
-- **Recheck a Python stack of PLS models with a final scikit-learn `Ridge` and
-  `engine="native"`.** The predictions of the PLS models were scaled before the `Ridge`,
-  which scikit-learn does not do. In one example the predictions move by up to 0.025, for
-  targets around 10. A saved model predicts as before; train it again for the right values.
+- The final Ridge node of a training plan (`controller:methods.ridge`) reads `scale_x`.
+  Without it, the node scales the predictions of the base models, as before. The Python
+  SDK writes `false` for a final scikit-learn `Ridge` with `engine="native"`, which does
+  not scale: its changelog says what to recheck. The `stack` of `NativePipeline` keeps
+  its numbers in every language.
 - A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
   it, because Methods 1.11 has another search engine. Finish a search before the update,
   or run it again.
@@ -59,6 +60,13 @@
   these three values in the recipe. Trained `.n4a` models predict as before.
   Rust portable sessions are written as `nirs4all-core.portable-session.v2`;
   stored v1 sessions load and predict as before.
+- **Breaking:** a portable recipe that names its model `n4m.Ridge` gives the numbers of
+  scikit-learn's `Ridge`, of `nirs4all.run` in Python and of the local fit of R. The
+  features are no longer scaled by default. To keep the old numbers, write
+  `scale_x: true`. Recipes that write this value, and the ID `models.regularized.ridge`,
+  do not change. Saved models predict, and are trained again, as before. `n4m.RidgePLS`
+  and `n4m.SparseSIMPLS` keep their numbers, which differ from those of `nirs4all.run`
+  and of the local fit of R: see `docs/SDK_API_PARITY.md`.
 - **Changed results.** In a classification, a selector, a sample filter or a
   splitter that reads the target gets the numbers 0 to K-1, in the order of the
   labels, as with `nirs4all.run`. It got the labels, so naming the same classes

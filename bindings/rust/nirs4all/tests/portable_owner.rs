@@ -368,6 +368,46 @@ fn native_generic_regressors_keep_training_scope_and_component_identity() {
     }
 }
 
+#[test]
+fn native_short_ridge_name_does_not_scale_as_in_the_python_sdk_and_r() {
+    let library = library();
+    // The data of nirs4all-r/tests/portable-affine-methods.R.
+    let value = |i: f64, j: f64| (i * j / 9.0).sin() + (i + j / 7.0).cos() + i * j / 100.0;
+    let row = |i: f64| (1..=8).map(|j| value(i, j as f64)).collect::<Vec<_>>();
+    let x = (1..=21).map(|i| row(i as f64)).collect::<Vec<_>>();
+    let y = x
+        .iter()
+        .map(|row| 1.3 + 0.7 * row[1] - 0.4 * row[5])
+        .collect::<Vec<_>>();
+    let run = |class: &str, params: Value| {
+        nirs4all::portable_execution::run(
+            &json!({"schema_version":1,"definition":[{"model":{"class":class,"params":params}}],
+                "dataset":{"X":x,"y":y}}),
+            &library,
+        )
+        .unwrap()
+    };
+    let predictions = |result: &Value| {
+        serde_json::from_value::<Vec<f64>>(result["selected"]["predictions"].clone()).unwrap()
+    };
+    let id = "n4m:models.regularized.ridge";
+    let short = run("n4m.Ridge", json!({}));
+    let owner = run(id, json!({}));
+    assert_ne!(predictions(&short), predictions(&owner));
+    assert_eq!(
+        predictions(&short),
+        predictions(&run(id, json!({"scale_x":false})))
+    );
+    assert_eq!(
+        predictions(&owner),
+        predictions(&run("n4m.Ridge", json!({"scale_x":true})))
+    );
+    // The stored recipe names the value, and no short name whose default could move.
+    let stored = &short["owner"]["evidence"]["selected"]["recipe"][0];
+    assert_eq!(stored["methodId"], "models.regularized.ridge");
+    assert_eq!(stored["params"]["scale_x"], false);
+}
+
 /// Three classes whose ids follow an unsorted host level order (2, 0, 1);
 /// the owner only ever sees these integral ids.
 fn classification_dataset() -> Value {

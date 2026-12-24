@@ -614,6 +614,10 @@ fn admit(value: &Value, classification_allowed: bool) -> Result<PortableLinearAd
             params.remove("algo");
             id = "models.pls.pcr".into();
         }
+        // This name stands for scikit-learn's Ridge, as in the Python SDK and R; the owner ID has the defaults of Methods.
+        if class == "n4m.Ridge" {
+            defaults(&mut params, json!({"scale_x":false}));
+        }
         match id.as_str() {
             "preprocessing.scatter.snv" => {
                 keys(
@@ -1047,6 +1051,46 @@ mod portable_tests {
         assert!(!admitted.candidates[0].contains_key("solver"));
         definition["pipeline"][0]["model"]["params"]["solver"] = json!("nipals");
         assert!(admit_portable_linear(&definition).is_err());
+    }
+    #[test]
+    fn the_short_ridge_name_does_not_scale_and_other_names_keep_the_defaults_of_methods() {
+        // The last admitted model of a recipe, which every candidate must repeat.
+        let model = |definition: Value| {
+            let admitted = admit_portable_pipeline(&definition).unwrap();
+            let params = admitted.recipe.last().unwrap()["params"].clone();
+            for candidate in &admitted.candidates {
+                assert_eq!(candidate.get("scale_x"), params.get("scale_x"));
+            }
+            params
+        };
+        let own = json!({"alpha":1.0,"scale_x":false});
+        let plain = json!({"model":{"class":"n4m.Ridge"}});
+        assert_eq!(model(json!([plain])), own);
+        assert_eq!(
+            model(json!([{"model":{"class":"n4m.Ridge","params":{}}}])),
+            own
+        );
+        assert_eq!(
+            model(json!([{"model":{"class":"n4m.Ridge","params":{"scale_x":true}}}])),
+            json!({"alpha":1.0,"scale_x":true})
+        );
+        let branch = json!({"branch":[[{"class":"n4m.SNV"}],[{"class":"n4m.MSC"}]]});
+        assert_eq!(model(json!([branch, {"merge":"features"}, plain])), own);
+        let expanded = json!([{"_or_":[{"class":"n4m.SNV"},{"class":"n4m.MSC"}]}, plain]);
+        for definition in expand_portable_pipeline(&expanded).unwrap() {
+            assert_eq!(model(definition), own);
+        }
+        for id in [
+            "n4m.RidgePLS",
+            "models.regularized.ridge",
+            "n4m:models.regularized.ridge",
+            "models.regularized.ridge_pls",
+            "n4m:models.regularized.ridge_pls",
+            "n4m.SparseSIMPLS",
+        ] {
+            let params = model(json!([{"model":{"class":id}}]));
+            assert!(params.get("scale_x").is_none() && params.get("ridge_lambda").is_none());
+        }
     }
     #[test]
     fn random_state_seeds_the_models_that_draw_unless_they_have_a_seed() {
