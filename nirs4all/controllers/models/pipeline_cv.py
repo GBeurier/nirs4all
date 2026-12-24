@@ -232,7 +232,7 @@ def apply_pipeline_folds_to_aom_estimator(
         updates["outer_cv"] = splitter
         if "inner_cv" in params:
             updates["inner_cv"] = splitter
-    elif "cv" in params and "external_folds" not in params and "cv_splitter" not in params and "fold_ids" not in params:
+    elif "cv" in params and not hasattr(estimator, "_method_id") and "external_folds" not in params and "cv_splitter" not in params and "fold_ids" not in params:
         updates["cv"] = splitter
     if not updates:
         if pipeline_cv_policy_required(policy):

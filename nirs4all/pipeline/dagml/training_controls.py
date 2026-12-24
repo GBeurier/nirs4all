@@ -181,7 +181,7 @@ def validate_cv_weight_transfer_graph(graph: Mapping[str, Any], resolver: Any) -
 
 def apply_model_training_controls(model: Any, metadata: Mapping[str, Any], phase: str) -> dict[str, Any]:
     """Apply recognized estimator overrides after candidate selection, before fit."""
-    from nirs4all.controllers.models.pipeline_cv import is_aom_estimator
+    from nirs4all.controllers.models.pipeline_cv import is_aom_estimator, pipeline_cv_policy_required
 
     from .operator_routing import _coerce_one
 
@@ -219,6 +219,9 @@ def apply_model_training_controls(model: Any, metadata: Mapping[str, Any], phase
     pipeline_fold_policy = controls.pop("use_pipeline_folds_for_aom", None)
     if pipeline_fold_policy is not None and not is_aom_estimator(model):
         raise ValueError("train/refit_params.use_pipeline_folds_for_aom requires an AOM estimator")
+    if pipeline_cv_policy_required(pipeline_fold_policy) and hasattr(model, "_method_id"):
+        raise ValueError(f"{type(model).__name__} of n4m.roles makes its own cv folds and cannot use the folds of the pipeline. Remove "
+                         "use_pipeline_folds_for_aom, or use AOMPLSRegressor of n4m.model_selection.aom_search")
     reserved = {"reset_gpu", "fit_influence"} & controls.keys()
     if reserved:
         raise NotImplementedError(f"training controls require their specialized controller owner: {sorted(reserved)}")

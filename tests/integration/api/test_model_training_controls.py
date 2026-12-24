@@ -303,3 +303,20 @@ def test_a_step_of_methods_keeps_the_pipeline_folds_for_an_aom_model(tmp_path):
     ready = roles.SNV().fit_transform(X)
     assert score([roles.SNV()], X, "required") == pytest.approx(score([], ready, "required"), abs=1e-6)
     assert score([roles.SNV()], X, "auto") != pytest.approx(score([roles.SNV()], X, False), abs=1e-3)
+
+
+def test_an_aom_role_keeps_its_own_folds_or_refuses_the_pipeline_folds(tmp_path):
+    import nirs4all
+    from nirs4all.pipeline.dagml.rt import RtError
+
+    roles = pytest.importorskip("n4m.roles")
+    X = np.random.default_rng(0).normal(size=(40, 20)).cumsum(axis=1)
+
+    def score(policy):
+        model = {"model": roles.AOMPLS(), "train_params": {"use_pipeline_folds_for_aom": policy}}
+        with nirs4all.run([KFold(3), model], (X, X[:, 5]), workspace_path=tmp_path / str(policy), save_charts=False, verbose=0) as result:
+            return result.cv_best_score
+
+    assert score("auto") == score(False)
+    with pytest.raises(RtError, match="AOMPLS of n4m.roles makes its own cv folds"):
+        score("required")

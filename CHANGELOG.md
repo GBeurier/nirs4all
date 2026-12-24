@@ -575,6 +575,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After an `n4m.roles` step, `use_pipeline_folds_for_aom` uses the folds of the
   pipeline: `"required"` failed, and `"auto"` used the folds of the model without
   a message. The exported model also keeps the record of its search.
+- With an AOM model of `n4m.roles`, which makes its own folds,
+  `use_pipeline_folds_for_aom: "auto"` now runs with these folds. `"required"` is
+  refused before the run, with the class to use instead. SDK 1.10.0 refused both.
 - After `finetune_params`, `best_params` gives the selected values on the
   rows of the final model. It was empty. The other rows stay empty.
 - An `n4m.roles` model is refused before the run when a stack reads its
