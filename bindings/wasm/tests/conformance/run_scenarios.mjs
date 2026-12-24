@@ -72,7 +72,87 @@ async function foldCv(plan) {
   return { fit: encode({ folds, average: null, rmse: null }), replay: encode(replay) };
 }
 
+/** Open, predict and retrain a file of an earlier release; each operation answers or refuses. */
+async function savedFile(plan, work) {
+  const fit = {};
+  for (const name of plan.operations) {
+    try {
+      fit[name] = { status: 'ok', value: await savedOperation(name, plan, work) };
+    } catch (error) { // A public API refusal is an observation.
+      fit[name] = { status: 'refused', message: String(error?.message ?? error) };
+    }
+  }
+  return { fit: encode(fit), replay: 'null' };
+}
+
+async function savedOperation(name, plan, work) {
+  const { kind, file } = plan;
+  const json = path => JSON.parse(read(path));
+  const bytes = path => new Uint8Array(readFileSync(path));
+  if (['recipe', 'canonical', 'host'].includes(kind)) {
+    if (name === 'open' || kind === 'recipe') {
+      const container = await core.openN4aContainer(bytes(file));
+      try {
+        if (name === 'open') return container.view();
+        const recipe = new TextDecoder().decode(container.member('recipe.json'));
+        return await core.runBrowserPortablePipeline(recipe, json(plan.data), { methods });
+      } finally {
+        container.close();
+      }
+    }
+    let archive = bytes(file), model = null;
+    if (name === 'retrain') {
+      const fresh = await core.retrainN4aNative(archive, bytes(plan.data), { methods, embedTrainingRecord: false });
+      archive = fresh.archiveBytes;
+      model = fresh.view;
+    }
+    const prediction = await core.predictN4aNative(archive, {
+      methods, record: bytes(plan.query), entrypoint: 'predict-external', sourceId: 'spectra', partition: 'test',
+    });
+    return { model, prediction };
+  }
+  if (kind === 'pipeline' || kind === 'multimodal') {
+    let model = await (kind === 'pipeline' ? core.NativePipeline : core.NativeMultimodal).load(read(file));
+    if (name === 'retrain') model = await model.retrain(json(plan.data));
+    const record = JSON.parse(model.toNativeJSON());
+    if (name === 'open') return record;
+    const query = json(plan.query);
+    const prediction = kind === 'pipeline' ? model.predict(query.x, { sampleIds: query.sample_ids }) : model.predict(query);
+    return { model: record, prediction: await prediction };
+  }
+  if (kind === 'roles') {
+    const rows = document => ({ X: document.x, rows: document.x.length, cols: document.x[0].length });
+    let model = await core.N4mRolePipeline.fromJSON(read(file), { methods });
+    if (name === 'open') return model.toJSON();
+    if (name === 'retrain') {
+      const data = json(plan.data);
+      model = await model.retrain({ ...rows(data), y: data.y }, { methods });
+    }
+    const query = json(plan.query);
+    return { sample_ids: query.sample_ids, values: model.predict(rows(query)).labels };
+  }
+  if (kind === 'experiment') {
+    const members = Object.fromEntries(['manifest.json', 'score_set.json', 'predictions.parquet']
+      .map(member => [`results/${member}`, bytes(join(file, 'results', member))]));
+    const experiment = await core.openExperiment(bytes(join(file, 'experiment.json')), members);
+    return { scores: experiment.compare(), predictions: experiment.predictions() };
+  }
+  if (name === 'retrain') throw new Error('the JavaScript SDK has no function that retrains a model of a workspace');
+  if (name === 'predict') {
+    const { x, sample_ids } = json(plan.query);
+    return core.nativeWorkspace(file, { name: 'predict_matrix', run_id: plan.run_id, x, sample_ids },
+      { methodsLibrary: process.env.N4M_LIBRARY_PATH });
+  }
+  const group = { name: 'read_record', profile: 'nirs4all.python.run-group.v1', record_id: plan.interrupted_run_id };
+  return {
+    runs: (await core.nativeWorkspace(file, { name: 'list' })).result.runs,
+    run: (await core.nativeWorkspace(file, { name: 'query', run_id: plan.run_id })).result,
+    interrupted: (await core.nativeWorkspace(file, group)).result,
+  };
+}
+
 async function observe(plan, recipe, work) {
+  if (plan.route === 'archive') return savedFile(plan, work);
   if (plan.route === 'fold-cv') return foldCv(plan);
   if (plan.route === 'host') throw new Error('the JavaScript SDK has no public function for this recipe');
   const operands = plan.operands ? JSON.parse(read(plan.operands)) : undefined;

@@ -11,14 +11,17 @@
 use std::path::{Path, PathBuf};
 
 use nirs4all::io::core::public_dataset::dense_dataset_package;
+use nirs4all::methods::configure_methods_runtime_for_source;
 use nirs4all::multimodal_workflow::{predict_multimodal, run_multimodal};
 use nirs4all::n4a_native_package::load_native_predictor_package;
 use nirs4all::pipeline_workflow::{predict_pipeline, run_pipeline};
 use nirs4all::predict_methods_archive_v2_matrix_conformal_presentation_v2 as predict_calibrated;
+use nirs4all::results::open_experiment_results;
 use nirs4all::{conformal, tuning, DenseRegressionPreprocessing, LoadedNativePackage};
 use nirs4all::{
     predict_tuning_archive_v2_matrix, MethodsArchiveMatrixPredictRequest as MatrixRequest,
 };
+use nirs4all::{ClassLabel, N4mRolePipeline, RolePredictions, RoleTarget};
 use serde_json::{json, Value};
 use support::{command, read, typed, Result};
 
@@ -111,10 +114,154 @@ impl Scenario<'_> {
             Some(path) => nirs4all::load_pipeline_definition_str(&std::fs::read_to_string(path)?)?,
             None => self.plan["recipe"].clone(),
         };
+        Ok([self.run_portable(definition)?, Value::Null, Value::Null])
+    }
+
+    fn run_portable(&self, definition: Value) -> Result<Value> {
         let data = self.input("data")?;
         let request = json!({"schema_version": 1, "definition": definition, "dataset": data});
-        let fit = nirs4all::portable_execution::run(&request, self.library)?;
+        Ok(nirs4all::portable_execution::run(&request, self.library)?)
+    }
+
+    /// Open, predict and retrain a file of an earlier release; each operation answers or refuses.
+    fn saved_file(&self) -> Result<Observed> {
+        let mut fit = json!({});
+        for name in typed::<Vec<String>>(&self.plan["operations"])? {
+            fit[&name] = match self.saved_operation(&name) {
+                Ok(value) => json!({"status": "ok", "value": value}),
+                Err(refusal) => json!({"status": "refused", "message": refusal.to_string()}),
+            };
+        }
         Ok([fit, Value::Null, Value::Null])
+    }
+
+    fn saved_operation(&self, name: &str) -> Result<Value> {
+        let file = Path::new(self.plan["file"].as_str().ok_or("no saved file")?);
+        let retrain = name == "retrain";
+        match self.plan["kind"].as_str().unwrap_or_default() {
+            "recipe" | "canonical" | "host" => self.saved_archive(name, file),
+            "pipeline" => self.saved_model(name, file, "pipeline", predict_pipeline),
+            "multimodal" => self.saved_model(name, file, "native-multimodal", predict_multimodal),
+            "roles" => self.saved_roles(name, file),
+            "experiment" => Ok(json!(open_experiment_results(file)?.native)),
+            _ if retrain => {
+                Err("the Rust SDK has no function that retrains a model of a workspace".into())
+            }
+            _ => self.saved_workspace(name, file),
+        }
+    }
+
+    fn saved_archive(&self, name: &str, file: &Path) -> Result<Value> {
+        let inspected = command("n4a-inspect", &Value::Null, &json!({"archive": file}))?;
+        if name == "open" {
+            return Ok(inspected);
+        }
+        if self.plan["kind"] == "recipe" {
+            let folder = self.file("members");
+            let flags = json!({"archive": file, "artifact": "recipe", "directory": folder});
+            command("n4a-read", &Value::Null, &flags)?;
+            return self.run_portable(read(&folder.join("member-000000.bin"))?);
+        }
+        configure_methods_runtime_for_source(self.library)?;
+        let sha256 = nirs4all::methods_runtime_attestation()?
+            .runtime
+            .library_sha256;
+        let mut flags = json!({"archive": file, "run-id": RUN, "methods-library": self.library,
+            "methods-library-sha256": sha256,
+            "expected-archive-sha256": inspected["readability"]["container_sha256"]});
+        let (mut model, fresh) = (Value::Null, self.file("retrained.n4a"));
+        if name == "retrain" {
+            let mut retrain = flags.clone();
+            retrain["input"] = self.plan["data"].clone();
+            retrain["destination"] = json!(fresh);
+            retrain["container-id"] = json!("container:retrained");
+            retrain["embed-training-record"] = json!("false");
+            model = command("n4a-retrain", &Value::Null, &retrain)?;
+            flags["archive"] = json!(fresh);
+            flags["expected-archive-sha256"] = model["archive_sha256"].clone();
+        }
+        flags["input"] = self.plan["query"].clone();
+        flags["entrypoint"] = json!("predict-external");
+        flags["source-id"] = json!(SOURCE);
+        flags["partition"] = json!("test");
+        flags["request-id"] = json!("predict:conformance");
+        let prediction = command("n4a-predict", &Value::Null, &flags)?;
+        Ok(json!({"model": model, "prediction": prediction}))
+    }
+
+    fn saved_model(
+        &self,
+        name: &str,
+        file: &Path,
+        family: &str,
+        predict: fn(&Value, &Path, &str) -> std::result::Result<Value, String>,
+    ) -> Result<Value> {
+        let mut model = command(&format!("{family}-load"), &read(file)?, &json!({}))?;
+        if name == "open" {
+            return Ok(model);
+        }
+        if name == "retrain" {
+            let input = json!({"model": model, "dataset": self.input("data")?});
+            let flags = json!({"methods-library": self.library, "run-id": RUN});
+            model = command(&format!("{family}-retrain"), &input, &flags)?;
+        }
+        let query = self.input("query")?;
+        let request = match family {
+            "pipeline" => {
+                json!({"model": model, "x": query["x"], "sample_ids": query["sample_ids"]})
+            }
+            _ => json!({"model": model, "dataset": query}),
+        };
+        let prediction = predict(&request, self.library, RUN)?;
+        Ok(json!({"model": model, "prediction": prediction}))
+    }
+
+    fn saved_roles(&self, name: &str, file: &Path) -> Result<Value> {
+        configure_methods_runtime_for_source(self.library)?;
+        let mut model = N4mRolePipeline::from_json(&std::fs::read_to_string(file)?)?;
+        if name == "open" {
+            return Ok(serde_json::from_str(&model.to_json(false)?)?);
+        }
+        if name == "retrain" {
+            let data = self.input("data")?;
+            let x: Vec<Vec<f64>> = typed(&data["x"])?;
+            let labels = RoleTarget::Labels(typed(&data["y"])?);
+            let (rows, cols) = (x.len(), x[0].len());
+            let recipe = model.recipe().clone();
+            model = N4mRolePipeline::fit_recipe(&recipe, &x.concat(), rows, cols, None, &labels)?;
+        }
+        let query = self.input("query")?;
+        let x: Vec<Vec<f64>> = typed(&query["x"])?;
+        let RolePredictions::Labels(labels) = model.predict(&x.concat(), x.len(), None)? else {
+            return Err("the classifier lost its class names".into());
+        };
+        let values: Vec<Value> = labels
+            .into_iter()
+            .map(|label| match label {
+                ClassLabel::Name(name) => json!(name),
+                ClassLabel::Number(number) => json!(number),
+            })
+            .collect();
+        Ok(json!({"sample_ids": query["sample_ids"], "values": values}))
+    }
+
+    fn saved_workspace(&self, name: &str, file: &Path) -> Result<Value> {
+        let ask = |operation: Value| {
+            let request = json!({"schema": "nirs4all.native-workspace.v1", "read_only": true,
+                "operation": operation});
+            nirs4all::native_workspace::execute(file, &request.to_string(), Some(self.library))
+        };
+        let run = &self.plan["run_id"];
+        if name == "predict" {
+            let query = self.input("query")?;
+            return Ok(ask(json!({"name": "predict_matrix", "run_id": run,
+                "x": query["x"], "sample_ids": query["sample_ids"]}))?);
+        }
+        let group = json!({"name": "read_record", "profile": "nirs4all.python.run-group.v1",
+            "record_id": self.plan["interrupted_run_id"]});
+        Ok(
+            json!({"run": ask(json!({"name": "query", "run_id": run}))?, "interrupted": ask(group)?}),
+        )
     }
 
     /// The prediction request of an archive for the rows of the query.
@@ -219,6 +366,7 @@ impl Scenario<'_> {
             "native-tune" => self.tune(),
             "native-conformal" => self.conformal(),
             "portable" => self.portable(),
+            "archive" => self.saved_file(),
             // run_pipeline takes a fold list, for catalog models. This route asks for a model of the host.
             "fold-cv" => Err("the Rust SDK has no public function for a model of the host".into()),
             "host" => Err("the Rust SDK has no public function for this recipe".into()),

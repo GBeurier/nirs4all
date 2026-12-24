@@ -61,7 +61,96 @@ value = '';
 if isfield(plan, key) && ischar(plan.(key)), value = plan.(key); end
 end
 
+function fit = saved_file(plan, work, host)
+% A file of an earlier release: each operation answers with JSON text or refuses.
+answers = cell(1, numel(plan.operations));
+for i = 1:numel(plan.operations)
+    name = plan.operations{i};
+    try
+        answer = ['{"status":"ok","value":' saved_operation(name, plan, work, host) '}'];
+    catch err
+        answer = ['{"status":"refused","message":' jsonencode(err.message) '}'];
+    end
+    answers{i} = [jsonencode(name) ':' answer];
+end
+fit = ['{' strjoin(answers, ',') '}'];
+end
+
+function value = saved_operation(name, plan, work, host)
+retrain = strcmp(name, 'retrain');
+opening = strcmp(name, 'open');
+model_json = 'null';
+switch plan.kind
+    case {'recipe', 'canonical', 'host'}
+        archive = nirs4all.n4aInspect(plan.file);
+        value = archive.nativeJson;
+        if opening, return; end
+        if strcmp(plan.kind, 'recipe')
+            members = nirs4all.n4aRead(plan.file, fullfile(work, [host '.members']), 'artifact', 'recipe');
+            [~, value] = nirs4all.runPortablePipeline(fileread(members.memberFiles{1}), fileread(plan.data));
+            return
+        end
+        if retrain
+            archive = nirs4all.n4aRetrain(archive, plan.data, fullfile(work, [host '.retrained.n4a']));
+            model_json = archive.nativeJson;
+        end
+        prediction = nirs4all.n4aPredict(archive, 'record', plan.query, 'partition', 'test');
+        prediction_json = prediction.nativeJson;
+    case 'pipeline'
+        model = nirs4all.NativePipeline.load(plan.file);
+        value = model.nativeJson;
+        if opening, return; end
+        if retrain, model = model.retrain(fileread(plan.data)); end
+        model_json = model.nativeJson;
+        query = nirs4all.fromNativeJSON(fileread(plan.query));
+        [~, prediction_json] = model.predict(query.x, 'sampleIds', query.sample_ids);
+    case 'multimodal'
+        model = nirs4all.NativeMultimodal.load(plan.file);
+        value = model.nativeJson;
+        if opening, return; end
+        if retrain, model = model.retrain(fileread(plan.data)); end
+        model_json = model.nativeJson;
+        [~, prediction_json] = model.predict(fileread(plan.query));
+    case 'roles'
+        fitted = fileread(plan.file);
+        if opening
+            [~, loaded] = nirs4all.roleOperation('apply', ['{"fitted":' fitted '}']);
+            value = ['{"envelope":' fitted ',"loaded":' loaded '}'];
+            return
+        end
+        query = fileread(plan.query);
+        if retrain
+            data = fileread(plan.data);
+            request = ['{"recipe":' raw_member(fitted, 'recipe') ',"sample_ids":' raw_member(data, 'sample_ids') ...
+                ',"x":' raw_member(data, 'x') ',"labels":' raw_member(data, 'y') '}'];
+            [~, fitted] = nirs4all.roleOperation('fit', request);
+        end
+        [~, prediction_json] = nirs4all.roleOperation('apply', ['{"fitted":' fitted ',"x":' raw_member(query, 'x') '}']);
+        prediction_json = ['{"sample_ids":' raw_member(query, 'sample_ids') ',"values":' raw_member(prediction_json, 'values') '}'];
+    case 'experiment'
+        view = nirs4all.resultView(plan.file);
+        value = nirs4all.nativeJSON(struct('score_set', view.score_set, 'predictions', view.predictions));
+        return
+    otherwise
+        if retrain, error('the Octave SDK has no function that retrains a model of a workspace'); end
+        workspace = nirs4all.openWorkspace(plan.file);
+        if opening
+            group = workspace.record('nirs4all.python.run-group.v1', plan.interrupted_run_id);
+            [~, run] = nirs4all.nativeWorkspace(plan.file, 'query', struct('run_id', plan.run_id), 'readOnly', true);
+            value = ['{"run":' run ',"interrupted":' jsonencode(group) '}'];
+            return
+        end
+        query = nirs4all.fromNativeJSON(fileread(plan.query));
+        prediction_json = nirs4all.nativeJSON(workspace.session(plan.run_id).predict(query.x, query.sample_ids));
+end
+value = ['{"model":' model_json ',"prediction":' prediction_json '}'];
+end
+
 function [fit, replay, retrain] = observe(plan, plan_text, work, host)
+if strcmp(plan.route, 'archive')
+    fit = saved_file(plan, work, host); replay = 'null'; retrain = 'null';
+    return
+end
 recipe = raw_member(plan_text, 'recipe');
 data_text = fileread(plan.data);
 replay = 'null'; retrain = 'null';

@@ -16,12 +16,15 @@ pub fn typed<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
 
 /// Run an operation that the crate offers only through its archive command.
 /// `flags` is an object: the name of each flag without its dashes, and its text.
+/// A `null` input is left out: the operation has none, or `flags` names its file.
 pub fn command(operation: &str, input: &Value, flags: &Value) -> Result<Value> {
     let folder = tempfile::tempdir()?;
     let (source, output) = (folder.path().join("in"), folder.path().join("out"));
-    std::fs::write(&source, input.to_string())?;
-    let mut args = vec![operation.into(), "--input".into(), source.into()];
-    args.extend(["--output".into(), output.clone().into()]);
+    let mut args = vec![operation.into(), "--output".into(), output.clone().into()];
+    if !input.is_null() {
+        std::fs::write(&source, input.to_string())?;
+        args.extend(["--input".into(), source.into()]);
+    }
     for (name, value) in flags.as_object().into_iter().flatten() {
         let value = value.as_str().ok_or("a flag needs a text")?;
         args.extend([format!("--{name}").into(), value.into()]);

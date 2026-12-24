@@ -1,0 +1,29 @@
+{
+  "python": {},
+  "r": {
+    "host.predict": "UnknownEntrypoint",
+    "host.retrain": "is unresolved: absent, or of a type that this version does not know",
+    "workspace.predict": "host_runtime_required",
+    "workspace.retrain": "has no function that retrains a model of a workspace"
+  },
+  "octave": {
+    "host.predict": "UnknownEntrypoint",
+    "host.retrain": "is unresolved: absent, or of a type that this version does not know",
+    "roles.predict": "Expected numeric predictions",
+    "roles.retrain": "invalid type: string",
+    "workspace.predict": "host_runtime_required",
+    "workspace.retrain": "has no function that retrains a model of a workspace"
+  },
+  "node": {
+    "host.predict": "UnknownEntrypoint",
+    "host.retrain": "is unresolved: absent, or of a type that this version does not know",
+    "workspace.predict": "host_runtime_required",
+    "workspace.retrain": "has no function that retrains a model of a workspace"
+  },
+  "rust": {
+    "host.predict": "UnknownEntrypoint",
+    "host.retrain": "is unresolved: absent, or of a type that this version does not know",
+    "workspace.predict": "host_runtime_required",
+    "workspace.retrain": "has no function that retrains a model of a workspace"
+  }
+}

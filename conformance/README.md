@@ -9,6 +9,8 @@ This folder holds the tests that prove it, once for all five SDKs.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
   directly, in a pipeline and from its archive. It has its own
   [README](batteries/README.md).
+- **`archives/`**: the files that a release wrote once, and what they must give in
+  every later version. See [Files of earlier releases](#files-of-earlier-releases).
 - **`tools/`**: the programs that compute the data and the expected values, and
   the negative controls of the verifier.
 
@@ -183,6 +185,8 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 - The plan holds absolute paths. An input that the scenario does not use is `null`.
 - `native-conformal` puts `calibration`, `prediction`, `metrics` and
   `reversed_truth_refusal` in `fit`.
+- `archive` puts one answer per operation in `fit`: see
+  [Files of earlier releases](#files-of-earlier-releases).
 - `fold-cv` has no owner document on every host. `fit` is `{"folds": [{"fold_id",
   "sample_ids", "values"}], "average": {"sample_ids", "values"}, "rmse"}` and
   `replay` is `{"sample_ids", "values"}`. Write `null` for what the SDK does not return.
@@ -191,6 +195,34 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 
 The Python launcher, `tests/conformance/run_scenarios.py` in the `nirs4all`
 repository, is the shortest one to copy.
+
+## Files of earlier releases
+
+Archives and workspaces written by release 1.11 must open, predict the same and
+allow a retrain in every later version. `archives/<version>/` holds such files:
+a recipe, native models, a role envelope, an experiment, models of the Python SDK
+and a workspace. `expected.json` lists the cases and records, for each one, the
+inventory, the scores, the predictions, and the predictions after a retrain on
+other labels. Never rewrite a version folder. A new release may add its own.
+
+The published packages of the release write the folder with one command, and
+`run_host.sh` then runs its cases with the scenarios, as `archive.<version>.<case>`:
+
+```sh
+python conformance/archives/generate.py conformance/archives/<version>
+SCENARIOS='archive.*' <run.sh of a host> <out>
+```
+
+- `NIRS4ALL_CORE_CLI`, `NIRS4ALL_DAGML_CLI` and `N4M_LIBRARY_PATH` are set as above.
+  `generate.py` also needs PyTorch and the launcher of the `nirs4all` checkout.
+- `archives/check.py` copies the files into `<out>`, then judges every host against
+  `expected.json`. Without a version folder it prints `SKIP`.
+- The launcher answers `{"open": {"status", "value"}, "predict": ..., "retrain": ...}`
+  in `fit`, with `message` instead of `value` for a refusal. A case whose `needs`
+  are not installed has the status `skipped`.
+- `archives/hosts.json` holds the refusals of each host, by kind of file and
+  operation: only the Python SDK runs a model of the Python SDK. When a host learns
+  to run a kind, remove its line.
 
 ## Forms that only one SDK has
 

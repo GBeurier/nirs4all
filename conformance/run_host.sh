@@ -6,21 +6,28 @@
 # The launcher command receives <output-dir> as its last argument. It reads each
 # <output-dir>/<id>/plan.json and writes <output-dir>/<id>/<host>.observation.json.
 # SCENARIOS selects scenarios by a file name pattern (default: every scenario).
+# The files of earlier releases in archives/ run with them, as archive.<version>.<case>;
+# archives/check.py judges those. PYTHON3 selects the interpreter for that script.
 set -euo pipefail
 pack="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 host="$1"; mkdir -p "$2"; out="$(cd -- "$2" && pwd)"; shift 2
 
-verify="${N4T_VERIFY:-${CARGO_TARGET_DIR:-$pack/verifier/target}/release/n4t-verify}"
-[ -n "${N4T_VERIFY:-}" ] || cargo build --release --locked --quiet --manifest-path "$pack/verifier/Cargo.toml"
-
 ids=()
 for scenario in "$pack"/scenarios/${SCENARIOS:-*}.yaml; do
-    [ -e "$scenario" ] || { echo "no scenario matches ${SCENARIOS:-*}" >&2; exit 2; }
-    id="$(basename "$scenario" .yaml)"
-    ids+=("$id")
+    [ ! -e "$scenario" ] || ids+=("$(basename "$scenario" .yaml)")
+done
+saved="$("${PYTHON3:-python3}" "$pack/archives/check.py" plan "$out")"
+[ -n "${ids[*]}$saved" ] || { echo "no scenario matches ${SCENARIOS:-*}" >&2; exit 2; }
+for id in "${ids[@]}" $saved; do
     mkdir -p "$out/$id"
     rm -rf "${out:?}/$id/$host".*
-    "$verify" plan "$scenario" > "$out/$id/plan.json"
+done
+
+verify="${N4T_VERIFY:-${CARGO_TARGET_DIR:-$pack/verifier/target}/release/n4t-verify}"
+[ -n "${N4T_VERIFY:-}" ] || [ "${#ids[@]}" -eq 0 ] || cargo build --release --locked --quiet --manifest-path "$pack/verifier/Cargo.toml"
+
+for id in "${ids[@]}"; do
+    "$verify" plan "$pack/scenarios/$id.yaml" > "$out/$id/plan.json"
 done
 
 "$@" "$out"
@@ -34,6 +41,11 @@ for id in "${ids[@]}"; do
         echo "$host $id: fail, see $work/$host.verdict.json"; failed=$((failed + 1))
     fi
 done
-pending="$(cd "$out" && cat "${ids[@]/%//$host.verdict.json}" 2>/dev/null | grep -c '"verdict":"pending"' || true)"
-echo "$host: ${#ids[@]} scenarios, $((${#ids[@]} - failed - pending)) pass, $pending pending, $failed fail"
+if [ "${#ids[@]}" -gt 0 ]; then
+    pending="$(cd "$out" && cat "${ids[@]/%//$host.verdict.json}" 2>/dev/null | grep -c '"verdict":"pending"' || true)"
+    echo "$host: ${#ids[@]} scenarios, $((${#ids[@]} - failed - pending)) pass, $pending pending, $failed fail"
+fi
+if [ -n "$saved" ]; then
+    "${PYTHON3:-python3}" "$pack/archives/check.py" judge "$out" "$host" || failed=$((failed + 1))
+fi
 [ "$failed" -eq 0 ]

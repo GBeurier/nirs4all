@@ -29,6 +29,7 @@ verify="${N4T_VERIFY:-${CARGO_TARGET_DIR:-$pack/verifier/target}/release/n4t-ver
 compared=0
 for plan in "$out"/*/plan.json; do
     work="$(dirname "$plan")"; id="$(basename "$work")"
+    [ -e "$pack/scenarios/$id.yaml" ] || continue  # a saved file has its own expected values
     observations=("$work"/*.observation.json)
     [ "${#observations[@]}" -ge 2 ] || continue
     compared=$((compared + 1))
