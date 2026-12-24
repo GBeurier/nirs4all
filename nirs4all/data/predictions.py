@@ -681,7 +681,8 @@ class Predictions:
                CV entries in ranking.  One of:
 
                - ``"refit"``: Only refit entries (``fold_id="final"``),
-                 ranked by their selection score (``selection_score``).
+                 ranked by their selection score (``selection_score``), or by
+                 their own score with ``rank_partition="test"`` or ``"train"``.
                  ``"final"`` is an alias for ``"refit"``.
                - ``"folds"``: Only CV fold entries (exclude refit entries).
                  ``"cv"`` is an alias for ``"folds"``.
@@ -863,10 +864,10 @@ class Predictions:
                 effective_by_repetition = None
             else:
                 effective_by_repetition = self._dataset_repetition
-        return effective_by_repetition, repetition_method, repetition_exclude_outliers
         if repetition_method is None and effective_by_repetition and effective_by_repetition in (self._dataset_repetition, self._dataset_aggregate):
             repetition_method = self._dataset_aggregate_method
             repetition_exclude_outliers = repetition_exclude_outliers or self._dataset_aggregate_exclude_outliers
+        return effective_by_repetition, repetition_method, repetition_exclude_outliers
 
     def _resolve_evaluation_scope_grouping(
         self,
@@ -944,7 +945,7 @@ class Predictions:
 
             # REFIT validation comes from the selection event. Explicit train
             # and test diagnostics must rank the requested measurement itself.
-            selection_rank = is_final and (effective_scope == "refit" or rank_partition == "val")
+            selection_rank = is_final and rank_partition not in ("train", "test") and (effective_scope == "refit" or rank_partition == "val")
             if rank_partition and not selection_rank and r.get("partition") != rank_partition:
                 continue
 
@@ -1052,7 +1053,7 @@ class Predictions:
         """Compute ``rank_score`` per candidate, drop invalid, sort by score.
 
         Finals ranked by validation use their selection evidence, regardless
-        of the display partition. Explicit refit scope always uses that evidence.
+        of the display partition. Ranking them by train or test must be asked for.
         Candidates with ``None``/``NaN`` scores are dropped, then the survivors
         are sorted by ``rank_score`` (descending when ``not ascending``).
         Returns the filtered, sorted list.
@@ -1064,7 +1065,8 @@ class Predictions:
         for r in candidates:
             projection = (r.get("result_metadata") or {}).get("dagml_projection") or {}
             unit_validation = projection.get("unit_validation")
-            selection_rank = r["is_final"] and (effective_scope == "refit" or rank_partition == "val" and not single_model)
+            selection_rank = (r["is_final"] and rank_partition not in ("train", "test")
+                              and (effective_scope == "refit" or rank_partition == "val" and not single_model))
             if selection_rank and r.get("refit_context") == "full_train" and not single_model:
                 # Display aliases for unsplit runs are never selection evidence.
                 r["rank_score"] = None
@@ -1376,8 +1378,8 @@ class Predictions:
             reduction_plan=reduction_plan,
             **filters,
         )
-        # Fallback to test partition
-        if not results_list:
+        # Fallback to test partition, never to choose among refit models
+        if not results_list and score_scope not in ("refit", "final"):
             results_list = self.top(
                 n=1,
                 rank_metric=metric,

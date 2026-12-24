@@ -44,10 +44,10 @@ def test_default_chart_query_ranks_cv_evidence_in_requested_metric(predictions, 
 
 
 @pytest.mark.parametrize("cached", [False, True])
-def test_explicit_refit_scope_keeps_selection_metric_and_ignores_test_ranking(predictions, cached):
+def test_explicit_refit_scope_ranks_by_validation_unless_test_is_requested(predictions, cached):
+    assert query(predictions, cached, rank_metric="rmse", score_scope="refit")[0]["rank_score"] == .01
     result = query(predictions, cached, rank_metric="rmse", rank_partition="test", score_scope="refit")
-    assert result[0]["model_name"] == "refit winner"
-    assert result[0]["rank_score"] == .01
+    assert result[0]["rank_score"] == 100.
 
 
 @pytest.mark.parametrize("cached", [False, True])

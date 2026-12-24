@@ -571,7 +571,8 @@ class PredictionAnalyzer:
             score_scope: Defaults to ``"cv"`` so the requested metric and
                 partition rank CV fold evidence. Explicit ``"refit"`` ranks
                 artifacts using their saved selection metric, which must match
-                ``rank_metric``. See :meth:`Predictions.top` for details.
+                ``rank_metric``, or using their own test score with
+                ``rank_partition="test"``. See :meth:`Predictions.top` for details.
             task_type: If provided, filter predictions to this task type (e.g.,
                       'regression', 'classification'). Regression-only views are
                       skipped for classification filters.

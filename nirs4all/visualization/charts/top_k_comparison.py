@@ -73,7 +73,8 @@ class TopKComparisonChart(BaseChart):
             rank_metric: Metric for ranking models (default: auto-detect from task type).
             rank_partition: Partition used for ranking (default: 'val').
             score_scope: Defaults to ``"cv"`` for fold ranking. Explicit
-                ``"refit"`` uses the artifact's saved selection metric.
+                ``"refit"`` ranks the final models by their saved selection
+                metric, or by their own score if ``rank_partition`` is ``"test"``.
             display_metric: Metric to display in titles (default: same as rank_metric).
             display_partition: Partition(s) to display ('all' for train/val/test, or 'test', 'val', 'train').
             show_scores: If True, show scores in chart titles (default: True).

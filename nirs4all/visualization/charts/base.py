@@ -260,7 +260,8 @@ class BaseChart(ABC):
             rank_partition: Partition to rank on (default: 'val').
             score_scope: Defaults to ``"cv"`` for the requested partition and
                 metric. Explicit ``"refit"`` preserves the artifact's saved
-                selection metric and score.
+                selection metric and score, unless ``rank_partition`` is
+                ``"train"`` or ``"test"``.
             display_partition: Partition to display results from (default: 'test').
             display_metrics: List of metrics to compute for display.
             aggregate: Aggregation mode for the query.
