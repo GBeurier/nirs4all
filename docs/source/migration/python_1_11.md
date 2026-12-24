@@ -470,6 +470,7 @@ column says so when something else is needed.
 | --- | --- | --- | --- |
 | `nirs4all.calibrate` with a dataset of integer or text targets | The errors were measured against label numbers. Half width of the interval in an example: 24.7. | The measured values are used: 1.13. Calibration data given as arrays were right. | Calibrate again. If version 1.10.0 also trained the model on such targets, train it again first. |
 | `nirs4all.calibrate` on samples that trained the model, or with `calibration_data=result.best` | The guarantee was `active`. In an example, the 90 % intervals held 36 % of new samples. | The interval is the same. A warning names these samples, and the guarantee is `invalidated`. | Calibrate again on samples that the model has not seen. |
+| `run(tuning=..., calibration=...)` with training rows or score rows as `winner` | The guarantee was `active`. In an example, the 90 % intervals held 43 % of new samples. With sample IDs, the run stopped with an error. | The interval is the same. A warning names these samples, and the guarantee is `invalidated`. | Give rows that neither trained the model nor scored the trials as `winner`. |
 
 ### Classifiers and explanations
 
@@ -599,7 +600,8 @@ than the class of 1.10.0.
 
 | Class of 1.10.0 | What to write | Error, new / old |
 | --- | --- | --- |
-| `AOMRidgeBlender` | The stack below | 0.91 (0.81 to 1.00) |
+| `AOMRidgeBlender` | `roles.AOMRidgeBlender()`, about 60 times faster | 0.99 (0.88 to 1.11) |
+| | or the stack below | 0.91 (0.81 to 1.00) |
 | `AOMRidgeAutoSelector` | The search below | 0.94 (0.81 to 1.03) |
 | `FastAOMPLSRidge`, `FastAOMConfig` | `{"_or_": [None, roles.SNV()]}`, then `roles.AOMPLS()` | 0.89 (0.84 to 0.94) |
 
@@ -633,7 +635,6 @@ search = [folds, {"_or_": [None, roles.SNV(), roles.MSC(), roles.AsLS()]},
 ```
 
 `roles.AOMRidgeBlender` has the same name as the old class and blends other candidates.
-It is about 70 times faster, with an error 7 % larger (-1 % to 17 %).
 These classes were removed and have no replacement: `AOMMultiBranchMKL`, `AOMLocalRidge`,
 `SparseMultiKernelRidge` and the operators with their banks.
 

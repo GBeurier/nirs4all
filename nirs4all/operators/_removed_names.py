@@ -28,7 +28,7 @@ REPLACEMENTS = {
     "POPPLSClassifier": "roles.AOMPLSDA(selection='per_component')",
     "AOMRidgeClassifier": "roles.AOMRidgeClassifier",
     **{f"{name}PLSRidge": f"roles.AOMChainRidgePLS(policy='{policy}')" for name, policy in (("SingleChain", "single"), ("HardAOMChain", "hard"), ("SoftAOMChain", "soft"))},
-    "AOMRidgeBlender": "roles.AOMRidgeBlender for a fast blend, or for the same errors the stack in the migration guide to 1.11",
+    "AOMRidgeBlender": "roles.AOMRidgeBlender, or the stack in the migration guide to 1.11",
     "AOMRidgeAutoSelector": "roles.AOMRidgeGlobal and AOMPLS in a search over the preprocessing, as in the migration guide to 1.11",
     "FastAOMPLSRidge": "roles.AOMPLS after a choice between no SNV and SNV, as in the migration guide to 1.11",
     "AOMPLSAomlibRegressor": "model_selection.aom_search.AOMPLSRegressor(max_components=n_components)",
