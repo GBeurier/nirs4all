@@ -80,10 +80,10 @@ def route_operator(
     else:
         raise ValueError(f"unsupported operator_kind {operator_kind!r}")
     if operator_kind in ("model", "transform") and fqn.startswith("n4m.roles."):
-        from .methods_operands import USED_METHODS_STEP, runs_as_python_step
+        from nirs4all.pipeline.dagml.methods_operands import USED_METHODS_STEP, runs_as_python_step
 
         declaration = _import_class(fqn)(**merged)
-        if runs_as_python_step(declaration):
+        if runs_as_python_step(declaration) and hasattr(declaration, "predict" if operator_kind == "model" else "transform"):
             USED_METHODS_STEP.set(True)
             return declaration
     if operator_kind == "y_transform" and fqn.startswith("n4m.roles."):
