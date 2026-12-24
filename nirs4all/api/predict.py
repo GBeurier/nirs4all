@@ -286,6 +286,12 @@ def predict(
         elif model.get("chain_id") and (chain_workspace is not None or model.get("workspace_path")):
             raise ValueError("Replay requires an intact Core workspace selection and trust_host_state=True after reopening")
     native_chain = chain_id and (Path(chain_workspace or "workspace") / "catalog.sqlite").exists()
+    if chain_id and not native_chain and not native_session:
+        from nirs4all.workspace.compat import UnsupportedWorkspace, inspect_workspace_format
+
+        workspace_info = inspect_workspace_format(chain_workspace or "workspace")
+        if workspace_info.format != "new-or-empty":
+            raise UnsupportedWorkspace(workspace_info)
     if trust_host_state or selection is not None or native_chain:
         if type(trust_host_state) is not bool or not chain_id or native_session or not (chain_workspace or native_chain):
             raise ValueError("Trusted host replay requires a chain_id or a row of a result, its workspace_path, and no native session")

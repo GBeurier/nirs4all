@@ -86,7 +86,8 @@ data, quiet = {"train_x": X[:90], "train_y": y[:90], "test_x": X[90:], "test_y":
 ### Every regression, by a very small amount
 
 Version 1.10 rounded the targets to about seven digits. Version 1.11 keeps the values you give. PLS and Ridge move after
-the seventh digit. Trees and forests can move by a few percent. There is nothing to do.
+the seventh digit. Trees and forests can move by a few percent. A search (`finetune_params`) on them can move more,
+because it can select other parameters. There is nothing to do.
 
 ```python
 for model in (Ridge(), RandomForestRegressor(20, random_state=0)):
@@ -206,7 +207,8 @@ as_in_1_10 = AOMPLSRegressor(max_components=3, cv=3, operators=[
 ### Old workspaces
 
 Version 1.11 does not open a workspace of 1.10 (a directory with `store.sqlite`), and there is no converter. A run
-there stops with `SDK SQLite workspaces are unsupported`. The directory is not changed.
+there stops with `nirs4all 1.10 or an earlier version wrote it, and this version cannot read it`. The directory is
+not changed. The shortest way on is to rename it, for example to `workspace-1.10`, and to run the script again.
 
 1. **With 1.10**, export each model you need, in the script that trains it: `result.export("model.n4a")`. If the run
    is over, run the script again with this line. Do not use `WorkspaceStore.export_chain` of 1.10 there: no version

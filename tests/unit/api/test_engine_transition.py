@@ -496,7 +496,8 @@ def test_run_native_rejects_broad_legacy_shapes_before_native_execution(
         ),
     ],
 )
-def test_public_helpers_reject_dagml_until_native_paths_exist(operation: str, call) -> None:
+def test_public_helpers_reject_dagml_until_native_paths_exist(operation: str, call, tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)  # without a ./workspace
     with pytest.raises(RtError) as caught:
         call()
     assert caught.value.verb == ("run" if operation == "retrain" else operation)

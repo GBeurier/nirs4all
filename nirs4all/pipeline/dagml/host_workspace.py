@@ -1375,7 +1375,7 @@ def open_host_refit(
     # First, because no permission helps for a model that does not exist. This reads the catalogue, not the model.
     model_name = _chain_model_name(path, run_id, "run" if retrain else "predict" if for_prediction else "explain")
     if not trust_host_state and live is None and produced is None:
-        raise ValueError(f"{'Retraining a Python workspace selection' if retrain else 'Reopening a Python workspace REFIT'} requires trust_host_state=True")
+        raise ValueError(f"Loading a stored model can run Python code. If you trust the workspace {path}, add trust_host_state=True to this call")
     with verified_host_refit(path, run_id, selection, live=live, output=output, retrain=retrain, expected_workspace_id=expected_workspace_id,
                              expected_revision=expected_revision) as (archive, fingerprint, experiment):
         if not trust_host_state and live is None and fingerprint != produced:

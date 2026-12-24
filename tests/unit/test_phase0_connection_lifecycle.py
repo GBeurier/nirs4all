@@ -199,12 +199,14 @@ class TestPredictionsConnectionLifecycle:
             _assert_arrays(original, preds.to_dicts())
         assert _snapshot(native_project) == before
 
-        for filename, reason in (("store.sqlite", "SDK SQLite workspaces are unsupported"), ("store.duckdb", "DuckDB workspaces are unsupported")):
+        for filename, reason in (("store.sqlite", "nirs4all 1.10 or an earlier version wrote it"), ("store.duckdb", "DuckDB workspaces are unsupported")):
             candidate = native_project.parent / Path(filename).suffix[1:] / filename
             candidate.parent.mkdir()
             candidate.write_bytes(b"retired database file")
             with pytest.raises(UnsupportedWorkspace, match=reason):
                 Predictions.from_file(candidate, load_arrays=False)
+            with pytest.raises(UnsupportedWorkspace, match=f"{reason}.*Rename this folder"):
+                nirs4all.predict(chain_id="chain", workspace_path=candidate.parent, data=np.zeros((2, 5)))
             assert candidate.read_bytes() == b"retired database file"
         assert _snapshot(native_project) == before
 
