@@ -838,6 +838,10 @@ def _match_installation(path: Path, run_id: str, providers: Iterable[str], pin: 
         name, trained, now = change["id"], change["trained"], change["installed"]
         if is_caller_source(name) and trained is None:
             module = name.partition(":")[2]
+            if module == "__main__":
+                warnings.warn("The saved model was trained in another script or session, or before a change of this one. Your classes of the present "
+                              "one are used, and their code cannot be compared. Put them in a module to have it checked.", UserWarning, stacklevel=2)
+                continue
             if change["status"] == "missing":
                 raise ValueError(f"The saved model uses your module {module!r}, which was not found. Add its folder to the Python path")
             raise ValueError(f"The saved model uses your module {module!r}, and its source file changed after the training: "
@@ -1192,6 +1196,8 @@ def _attach_receipt(
     locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
     by_id = {prediction["prediction_id"]: chain for chain in chains for prediction in chain["predictions"]}
     for row in result.predictions._buffer:
+        if row["partition"] == "prediction" and row["id"] not in by_id:
+            continue  # The unscored rows of several class targets are not stored.
         evidence = row["result_metadata"].get("aggregate_evidence")
         chain = by_id[evidence["source_prediction_id"] if evidence else row["id"]]
         row.update(workspace_path=str(path), chain_id=chain["chain_id"], pipeline_uid=chain["pipeline_id"],

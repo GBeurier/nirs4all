@@ -674,6 +674,13 @@ def run_scoped_finetune(
         request["progressive_pruning"] = True
     if engine == "n4m" and len(folds) > 1 and params.get("pruner", "none") != "none":
         request["progressive_pruning"] = True
+    if (optimizer_descriptor.get("n_jobs", 1) != 1 and "random_state" not in params["model_params"]
+            and hasattr(model, "get_params") and model.get_params().get("random_state", 0) is None):
+        warnings.warn(
+            f"finetune_params with n_jobs={params['n_jobs']}: {type(model).__name__} has no random_state. If it draws random numbers, the same "
+            "search can choose other values each time. Give the model a random_state, or use n_jobs=1.",
+            UserWarning, stacklevel=2,
+        )
     if inner_cv is not None:
         reduction = request["fold_score_reduction"] = params.get("eval_mode", "mean")
         if reduction != "mean" and len(folds) > 1:

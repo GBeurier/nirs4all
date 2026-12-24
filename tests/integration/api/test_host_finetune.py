@@ -568,6 +568,22 @@ def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkey
     result.close()
 
 
+@pytest.mark.parametrize(("n_jobs", "random_state"), [(2, None), (2, 0), (1, None)])
+def test_parallel_trials_ask_for_the_seed_of_the_model(tmp_path, n_jobs, random_state):
+    """The trials are threads that share the NumPy generator."""
+    from sklearn.ensemble import RandomForestRegressor
+
+    import nirs4all
+
+    X, y = _data()
+    settings = {"sampler": "random", "seed": 7, "n_trials": 2, "n_jobs": n_jobs, "model_params": {"max_depth": ("int", 1, 3)}}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        nirs4all.run([KFold(2), {"model": RandomForestRegressor(3, random_state=random_state), "finetune_params": settings}],
+                     (X, y), workspace_path=tmp_path, save_charts=False, verbose=0).close()
+    assert any("RandomForestRegressor has no random_state" in str(item.message) for item in caught) == (n_jobs == 2 and random_state is None)
+
+
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch, mechanism):
     optuna = pytest.importorskip("optuna")

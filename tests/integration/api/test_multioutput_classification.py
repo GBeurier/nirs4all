@@ -447,6 +447,42 @@ def test_every_fit_of_a_run_scores_the_mean_of_the_class_targets(tmp_path, shape
     np.testing.assert_array_equal(nirs4all.predict(tmp_path / "model.n4a", data=x[:8]).y_pred, expected.predict(x[:8]))
 
 
+@pytest.mark.parametrize("with_folds", [False, True], ids=["no_splitter", "folds"])
+def test_a_row_without_one_of_its_classes_is_predicted_but_not_fitted_or_scored(tmp_path, with_folds):
+    from sklearn.ensemble import RandomForestClassifier
+
+    import nirs4all
+    from nirs4all.pipeline.storage import WorkspaceStore
+
+    def forest(rows):
+        return RandomForestClassifier(n_estimators=5, random_state=0).fit(x[rows], y[rows])
+
+    x, y = _noisy_indicators()
+    y = y.astype(float)
+    y[[3, 17, 30, 52], 1] = np.nan
+    known = np.flatnonzero(np.isfinite(y).all(axis=1))
+    train, test = known[known < 48], known[known >= 48]
+    expected = forest(train).predict(x)
+    pipeline = [*([KFold(3)] if with_folds else []), RandomForestClassifier(n_estimators=5, random_state=0)]
+    with nirs4all.run(pipeline, (x, y, {"train": 48}), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        assert result.best_score == pytest.approx(_target_mean(y[test], expected[test]), abs=1e-12)
+        if with_folds:
+            oof = np.empty((len(train), 2))
+            for rows, held in KFold(3).split(train):
+                oof[held] = forest(train[rows]).predict(x[train[held]])
+            assert result.cv_best_score == pytest.approx(_target_mean(y[train], oof), abs=1e-12)
+        unscored, = result.predictions.filter_predictions(partition="prediction", load_arrays=True)
+        assert list(unscored["sample_indices"]) == [3, 17, 30, 52]
+        np.testing.assert_array_equal(unscored["y_pred"], expected[[3, 17, 30, 52]])
+        result.export(tmp_path / "model.n4a")
+        final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_array_equal(nirs4all.predict(tmp_path / "model.n4a", data=x).y_pred, expected)
+    np.testing.assert_array_equal(nirs4all.predict(final, x, workspace_path=tmp_path / "workspace").y_pred, expected)
+    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
+        stored = {row["partition"]: list(row["sample_indices"]) for row in store.iter_prediction_records() if row["fold_id"] == "final"}
+    assert stored == {"train": train.tolist(), "test": test.tolist()}
+
+
 def test_a_constant_model_loses_when_class_targets_differ_in_prevalence(tmp_path):
     """One target is 1 in 9 % of the rows, the other in 90 %. Scored together, the constant model had 0.905 and won."""
     from sklearn.dummy import DummyClassifier

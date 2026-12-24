@@ -328,6 +328,8 @@ def run_companion(
         source = row["result_metadata"]["dagml_projection"]
         role = measurement_partition(row)
         if role == "prediction":
+            if row["task_type"] == "classification" and len(source["target_names"]) > 1:
+                continue  # The stored form of unscored classes has one target.
             if unscored is not None:
                 raise ValueError("A workspace import supports one unscored REFIT output")
             unscored = row, source

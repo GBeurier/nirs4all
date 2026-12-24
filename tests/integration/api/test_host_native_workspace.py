@@ -351,6 +351,34 @@ else:
     assert "module 'lab_models', and its source file changed after the training" in refusal and str(module) in refusal
 
 
+def test_a_class_of_the_main_script_is_taken_from_the_present_script(tmp_path: Path) -> None:
+    """The present script is another file than the one that trained, so its code gives a warning and not a refusal."""
+    head = "import numpy as np\nimport nirs4all\nfrom sklearn.linear_model import Ridge\n"
+    data = "x = np.random.default_rng(42).normal(size=(30, 5)).astype('float32')\n"
+    own = "class LabRidge(Ridge):\n    pass\n"
+    train = """
+result = nirs4all.run([LabRidge()], (x, x[:, 0], {"train": 24}), workspace_path="project", verbose=0)
+metadata, = result.per_dataset.values()
+open("run_id", "w").write(metadata["run_id"])
+"""
+    predict = """
+prediction = nirs4all.predict(data=x[24:], chain_id=open("run_id").read(), workspace_path="project", trust_host_state=True)
+np.testing.assert_allclose(np.ravel(prediction.y_pred), Ridge().fit(x[:24], x[:24, 0]).predict(x[24:]), atol=2e-6)
+"""
+
+    def execute(name: str, text: str) -> subprocess.CompletedProcess[str]:
+        (tmp_path / name).write_text(text)
+        return subprocess.run([sys.executable, "-B", name], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+
+    done = execute("train.py", head + data + own + train)
+    assert done.returncode == 0, done.stderr
+    done = execute("predict.py", head + data + own + predict)
+    assert done.returncode == 0, done.stderr
+    assert "trained in another script or session" in done.stderr
+    missing = execute("without_class.py", head + data + predict)
+    assert missing.returncode != 0 and "LabRidge" in missing.stderr.splitlines()[-1]
+
+
 @pytest.mark.parametrize("classes", [2, 3])
 def test_host_classification_keeps_dag_labels_and_scores(tmp_path: Path, classes: int) -> None:
     from nirs4all.data import SpectroDataset

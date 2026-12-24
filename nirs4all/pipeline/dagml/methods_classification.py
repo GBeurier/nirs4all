@@ -38,13 +38,14 @@ def binary_indicator_targets(dataset: Any, *, required: bool = True) -> bool:
     """Admit only unmasked, unrecoded binary columns for the shared 0/1 axis. If not ``required``, other complete columns give ``False``."""
     if not dataset.is_classification or dataset.describe()["num_targets"] < 2:
         return False
-    raw = np.asarray(dataset.y({"y": "raw"}, include_augmented=False))
-    encoded = np.asarray(dataset.y({}, include_augmented=False))
+    fitted_or_scored = {"partition": ["train", "test"]}  # During a run, a row without a class is in neither.
+    raw = np.asarray(dataset.y({**fitted_or_scored, "y": "raw"}, include_augmented=False))
+    encoded = np.asarray(dataset.y(fitted_or_scored, include_augmented=False))
     if (raw.ndim != 2 or raw.shape[1] < 2 or raw.dtype.kind not in "biuf"
             or not np.all((raw == 0) | (raw == 1)) or not np.array_equal(encoded, raw)):
         if not required and not pd.isna(raw).any():
             return False
-        raise ValueError("Several class targets in one run need a class in every row and, with a splitter or a validation partition, only the classes 0 and 1. "
+        raise ValueError("Several class targets in one run with a splitter or a validation partition need only the classes 0 and 1. "
                          "Run each target separately, code the classes as 0/1 columns, or train without a splitter")
     return True
 

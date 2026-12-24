@@ -227,6 +227,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0. A forest, a network, a shuffled splitter, `PCA(5)` on more than 500
   columns or a `_sample_` search gives the same result each time. In SDK 1.10.0
   each run gave another result.
+  - *One exception.* `finetune_params` with `n_jobs` above 1 and a model without
+    its own seed, such as a forest, can still choose other values at each run.
+    A warning asks for `random_state` in the model, or `n_jobs=1`.
   - *What changes.* `np.random.seed(...)` before `nirs4all.run` no longer
     decides the run. In one example, a forest after `np.random.seed(7)` had an
     RMSECV of 1.179. It now has 1.062, whatever the caller did before.
@@ -444,6 +447,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A run names the keys of `{"X": X, "y": y, ...}` that it does not use, such as
   `sample_weight` or `sample_ids`, in a warning. SDK 1.10.0 dropped them
   without a message.
+- **Recheck stacks, merges of predictions and `by_source` or `by_metadata`
+  branches in which a step declares `fit_inputs`.** SDK 1.10.0 dropped the
+  declaration of scikit-learn models and of transformers such as `EPO` without a
+  message, and trained without the column. So did a scikit-learn model without a
+  splitter. These recipes are now refused before the training. Use the `n4m`
+  model alone or after `{"merge": "features"}`, or remove `fit_inputs`.
+- **Recheck runs on a dataset configuration with `fit_influence`.** The pages
+  said that it gives each sample the same influence, but no run reads it: every
+  row has weight 1, also in `cartesian_full` tables. The numbers stay. A warning
+  now says that `fit_influence` and `strict_weight_support` have no effect, and
+  the page on heterogeneous repetitions shows how to give equal weights.
+- `fit_inputs` inside a component, as in `{"class": "n4m.roles.EPO",
+  "fit_inputs": {...}}`, has no effect, as in SDK 1.10.0. A warning now says so.
+  Write it beside `model` or `preprocessing`.
 - **Run again if you attached folds with `dataset.set_folds` and gave no
   splitter.** SDK 1.10.0 ignored these folds without a message, although its
   documentation recommends them. It fitted the model once and gave no
@@ -777,6 +794,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   splitter such as `KFold`, which keeps them together. R, Octave, JavaScript
   and Rust refuse such folds too. This concerns datasets with a `repetition`
   column and splitters with `group_by`.
+- `finetune_params` with Optuna and `pruner="hyperband"` gives the same result
+  for the same `seed`. In SDK 1.10.0 each run could choose another value. With
+  `storage`, also give a `study_name`.
 - `finetune_params` with `storage`: `resume` runs the interrupted trial again,
   and a larger `n_trials` tries new values, the same as one longer search.
 - **Breaking:** each phase of `phases` has its own seed, so any search with
@@ -1016,6 +1036,9 @@ refused now get a message that says what to write instead.
   the scores of the targets in every fit, also with generators, `finetune_params`
   or no splitter. With a splitter or `finetune_params` the targets must be coded
   0/1. Without them, other numbers and texts train as in SDK 1.10.0.
+  A row without a class in one of the targets takes no part in the fits and the
+  scores of all targets. `result.predictions` has its predicted classes, in the
+  partition `prediction`, but the workspace does not store them.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.
@@ -1034,6 +1057,15 @@ refused now get a message that says what to write instead.
   fitted on the new rows, and its `sample_augmentation` now apply. With an
   augmentation, both stopped with an error. A full retrain from an `.n4a` file was
   right.
+- **Recheck models from `retrain` when the recipe declares `fit_inputs`**, such as
+  the weight column of `{"model": roles.WeightedPLS(), "fit_inputs":
+  {"sample_weight": "w"}}`. This concerns `mode="transfer"`, and `mode="full"`
+  from `result.best`. SDK 1.10.0 forgot the declaration and trained with weights
+  1, without a message. In one example the predictions move by up to 3.11, for
+  targets with a standard deviation of 6.6. Both are now refused: export the run
+  and use `mode="full"` from the `.n4a` file, which reads the column of the new data
+  and was right. A transfer from an archive of 1.10.0 still uses weights 1, with a
+  warning.
 - **Recheck a stack of PLS models with a final `Ridge` that you ran with
   `engine="native"`.** SDK 1.10.0 scaled the PLS predictions before the `Ridge`, which
   scikit-learn does not do: with `alpha=1` the predictions moved by about 5 % of their
@@ -1137,7 +1169,9 @@ refused now get a message that says what to write instead.
   package. `predict`, `explain` and `retrain` then give one warning with the
   old and the new version of each changed package. They refuse a model when
   the source file of your own transform or estimator changed, and name the file.
-  SDK 1.10.0 used the changed file without a message.
+  SDK 1.10.0 used the changed file without a message. For a class of the main
+  script or of a notebook, they use the class of the present script or session
+  and give a warning, because its code cannot be compared.
 - Reopening a Python model from a workspace executes stored Python state.
   `predict`, `explain` and `retrain` therefore require
   `trust_host_state=True` for a project that you or someone you trust

@@ -891,7 +891,8 @@ class OptunaManager:
             sampler=sampler,
             pruner=pruner,
             storage=storage,
-            study_name=study_name,
+            # Hyperband draws the bracket of a trial from this name, and Optuna makes a random one.
+            study_name=study_name or (None if storage else "nirs4all"),
             load_if_exists=resume,
         )
 

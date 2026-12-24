@@ -194,6 +194,22 @@ class TestCreateStudyPruners:
         study = manager._create_study(fp)
         assert isinstance(study.pruner, SuccessiveHalvingPruner)
 
+    def test_hyperband_brackets_do_not_depend_on_the_call(self, manager):
+        """Optuna draws the bracket of a trial from the study name, and makes a random name when there is none."""
+        def objective(trial):
+            for step in range(9):
+                trial.report(trial.suggest_int("n_components", 1, 30) + step, step)
+                if trial.should_prune():
+                    raise optuna.TrialPruned
+            return trial.params["n_components"]
+
+        def brackets():
+            study = manager._create_study({"pruner": "hyperband", "seed": 3, "model_params": {"n_components": ("int", 1, 30)}})
+            study.optimize(objective, n_trials=20)
+            return [(study.pruner._get_bracket_id(study, trial), trial.state, trial.params) for trial in study.trials]
+
+        assert brackets() == brackets()
+
     def test_hyperband_pruner(self, manager):
         fp = {
             "pruner": "hyperband",
