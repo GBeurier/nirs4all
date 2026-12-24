@@ -114,6 +114,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with `count`. In SDK 1.10.0 they changed at every run. A random model without
   a seed in a named branch continues the random numbers of the branch before
   it, as in SDK 1.10.0.
+- **Recheck runs on a `SpectroDataset` that you filled yourself, when
+  `add_metadata` got more or fewer rows than the samples.** Rows are paired by
+  position, so SDK 1.10.0 gave the next partition the groups and values of other
+  samples. Such a dataset is now refused. A partition can still have no metadata, and
+  a warning says when rows go to an earlier partition that had none. Files and arrays
+  were already checked.
 - **Recheck runs on data that you augmented with
   `dataset.augment_samples(data, ["raw"], ...)`.** The dataset ignored
   `data` and stored a copy of each original spectrum. It now stores the

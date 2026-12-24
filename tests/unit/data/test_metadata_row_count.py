@@ -64,6 +64,28 @@ def test_each_sample_keeps_its_metadata(order):
     assert dataset.metadata({"partition": "test"})["row"].to_list() == ([None] * 10 if order == "training only" else list(range(20, 30)))
 
 
+def test_several_batches_can_have_no_metadata_and_no_targets(tmp_path):
+    """New samples in two batches, as SDK 1.10.0 took them."""
+    dataset = _dataset(20, 0)
+    for start in (0, 5):
+        dataset.add_samples(X[start:start + 5], {"partition": "predict"})
+
+    result = nirs4all.run([{"split": GroupKFold(3), "group_by": "plant"}, PLSRegression(2)], dataset, workspace_path=tmp_path, verbose=0)
+
+    assert result.num_predictions
+    assert dataset.metadata({"partition": "predict"})["row"].to_list() == [None] * 10
+
+
+def test_rows_of_a_later_partition_warn_when_an_earlier_one_has_none():
+    dataset = SpectroDataset("rows")
+    dataset.add_samples(X[:20], {"partition": "train"})
+    dataset.add_metadata(pd.DataFrame({"row": range(20)}))
+    dataset.add_samples(X[20:25], {"partition": "val"})
+    dataset.add_samples(X[25:], {"partition": "test"})
+    with pytest.warns(UserWarning, match="5 rows of metadata belong to the partition 'val', which had none, and not to 'test'"):
+        dataset.add_metadata(pd.DataFrame({"row": range(5)}))
+
+
 def test_augmented_samples_have_no_metadata_rows():
     dataset = _dataset(20, 10)
     dataset.add_samples(X[:2], {"partition": "train", "origin": [0, 1], "augmentation": "noise"})

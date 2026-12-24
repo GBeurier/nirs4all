@@ -7,6 +7,7 @@ and provides the primary public API for users.
 
 import copy
 import re
+import warnings
 
 import numpy as np
 
@@ -233,8 +234,8 @@ class SpectroDataset:
         if "origin" not in (indexes or {}):  # Augmented samples have no rows of their own.
             before = len(self._indexer.x_indices({}, include_augmented=False, include_excluded=True))
             for name, rows in (("metadata", self._metadata.num_rows), ("targets", self._targets.num_samples)):
-                # Row i belongs to sample i. All rows can also come before or after all samples.
-                if rows not in (0, before) and rows < before + get_num_samples(data):
+                # All rows can also come before all samples.
+                if rows < before + get_num_samples(data) and (rows > before or self._rows_cut_a_partition(rows)):
                     raise ValueError(f"The {name} have {rows} rows for {before} samples, so the rows of the next samples would be shifted. Add one row for each sample.")
         self._feature_accessor.add_samples(data, indexes, headers, header_unit)
         self._invalidate_content_hash()
@@ -1712,7 +1713,9 @@ class SpectroDataset:
 
     def add_targets(self, y: np.ndarray) -> None:
         """Add target samples to the dataset."""
+        before = self._targets.num_samples
         self._target_accessor.add_targets(y)
+        self._warn_about_earlier_samples("targets", before, self._targets.num_samples)
 
     def add_processed_targets(self,
                               processing_name: str,
@@ -1787,13 +1790,30 @@ class SpectroDataset:
             data: Metadata as 2D array (n_samples, n_cols) or DataFrame
             headers: Column names (required if data is ndarray)
         """
+        before = self._metadata.num_rows
         self._metadata_accessor.add_metadata(data, headers)
+        self._warn_about_earlier_samples("metadata", before, self._metadata.num_rows)
+
+    def _partition_samples(self) -> dict[str, np.ndarray]:
+        return {name: self._indexer.x_indices({"partition": name}, include_augmented=False, include_excluded=True) for name in self._indexer.uniques("partition")}
+
+    def _rows_cut_a_partition(self, rows: int) -> bool:
+        """Row i belongs to sample i. A partition has rows for all its samples or for none."""
+        return rows > 0 and any((ids < rows).any() and (ids >= rows).any() for ids in self._partition_samples().values())
+
+    def _warn_about_earlier_samples(self, name: str, before: int, rows: int) -> None:
+        """Say where rows go when an earlier partition got none and samples were added after it."""
+        partitions = {part: ids for part, ids in self._partition_samples().items() if len(ids)}
+        paired = [part for part, ids in partitions.items() if before and (ids == before).any()]
+        last = max(partitions, key=lambda part: partitions[part].max()) if paired else ""
+        if paired and paired[0] != last and rows <= partitions[last].min():
+            warnings.warn(f"The {rows - before} rows of {name} belong to the partition {paired[0]!r}, which had none, and not to {last!r}, the last samples added. Add the rows of each partition in the order of the samples.", stacklevel=3)
 
     def check_metadata_rows(self) -> None:
         """Refuse metadata that cannot be paired with the samples. A partition can have no metadata at all."""
         rows = self._metadata.num_rows
-        partitions = [self._indexer.x_indices({"partition": name}, include_augmented=False, include_excluded=True) for name in self._indexer.uniques("partition")]
-        if rows and (rows > sum(map(len, partitions)) or any((ids < rows).any() and (ids >= rows).any() for ids in partitions)):
+        partitions = self._partition_samples().values()
+        if rows > sum(map(len, partitions)) or self._rows_cut_a_partition(rows):
             sizes = " + ".join(str(len(ids)) for ids in sorted(partitions, key=min))
             raise ValueError(f"The metadata have {rows} rows for {sizes} samples. Row i of the metadata belongs to sample i: add one row for each sample, in the same order.")
 
