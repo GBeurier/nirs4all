@@ -47,7 +47,7 @@ def one_header_message() -> Iterator[None]:
     finally:
         _HEADERLESS.reset(token)
         if paths:
-            warnings.warn(f"{', '.join(paths)}: {HEADER_IS_DATA}", UserWarning, stacklevel=2)
+            warnings.warn(f"{', '.join(paths)}: {HEADER_IS_DATA}", UserWarning, stacklevel=3)
 
 
 def warn_about_header(report: dict[str, Any], path: Any, data: pd.DataFrame, data_type: str) -> None:

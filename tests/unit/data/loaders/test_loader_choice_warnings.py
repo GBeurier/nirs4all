@@ -90,6 +90,12 @@ def test_the_column_numbers_that_pandas_writes_are_no_lost_sample(tmp_path, targ
         assert messages[0].startswith(f"{tmp_path / f'x{suffix}'}, {tmp_path / f'y{suffix}'}: ")
 
 
+def test_the_message_for_all_files_comes_from_the_package():
+    with pytest.warns(UserWarning, match="sample is lost") as caught:
+        DatasetConfigs(str(SAMPLE_DATA / "regression")).get_dataset_at(0)
+    assert [Path(item.filename).name for item in caught if "sample is lost" in str(item.message)] == ["config.py"]  # Not contextlib.py.
+
+
 def test_the_dataset_file_of_the_pipeline_samples_keeps_the_first_sample(monkeypatch):
     monkeypatch.chdir(SAMPLE_DATA.parent)
     dataset, messages = load("sample_data/regression.yaml")
