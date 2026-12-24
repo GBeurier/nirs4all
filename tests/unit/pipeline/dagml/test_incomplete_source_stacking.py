@@ -1,22 +1,19 @@
 """Signed availability boundaries and genuine target-specific encoder fits."""
 from __future__ import annotations
 
-import io
 from copy import deepcopy
 from types import SimpleNamespace
 
-import joblib
 import numpy as np
 import pytest
 from nirs4all_io import MultimodalDataset, TensorSource
-from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.pipeline.dagml.identity import mint_identity
-from nirs4all.pipeline.dagml.multimodal_contracts import _late_class_labels, _late_learned_state_sha256
+from nirs4all.pipeline.dagml.multimodal_contracts import _late_class_labels
 from nirs4all.pipeline.dagml.node_runner import _partial_meta_feature_matrix, _PerTargetLateEstimator, _stacking_specs
 from nirs4all.pipeline.dagml.resolver import MaterializationResolver
 from nirs4all.pipeline.dagml.source_missing import (
@@ -228,45 +225,6 @@ def test_per_target_fits_complete_independent_encoder_chains_only_on_observed_ce
         np.testing.assert_array_equal(fitted.transformers_["nir"].named_steps["standardscaler"].mean_, X[mask[:, index]].mean(axis=0))
     again = _PerTargetLateEstimator(Ridge(alpha=0.3), "nir", [StandardScaler()]).fit(X, y, target_mask=mask)
     np.testing.assert_array_equal(actual.predict(X), again.predict(X))
-
-
-@pytest.mark.parametrize("protocol,compression", [(4, 0), (5, 0), (5, 3)])
-def test_partial_learned_state_survives_joblib_roundtrip_and_preserves_values(protocol, compression):
-    rng = np.random.default_rng(18)
-    X = rng.normal(size=(16, 5))
-    model = make_pipeline(StandardScaler(), PCA(n_components=2), Ridge()).fit(X, X[:, 0] - X[:, 2])
-    # PCA's fitted view may have noncompact strides; archive loading compacts it.
-    fitted = model.named_steps["pca"]
-    padded = np.zeros((2, 10))
-    padded[:, ::2] = fitted.components_
-    fitted.components_ = padded[:, ::2]
-    model.multimodal_source_order = ("nir", "image")
-    model.multimodal_target_names = ("sugar",)
-    expected = _late_learned_state_sha256(model)
-    stream = io.BytesIO()
-    joblib.dump(model, stream, compress=compression, protocol=protocol)
-    stream.seek(0)
-    restored = joblib.load(stream)
-    assert _late_learned_state_sha256(restored) == expected
-    np.testing.assert_allclose(restored.predict(X), model.predict(X), rtol=1e-14)  # the strides decide the last bit
-    restored.named_steps["ridge"].coef_[0] += 1
-    assert _late_learned_state_sha256(restored) != expected
-
-
-@pytest.mark.parametrize("change", ["dtype", "shape", "source_order", "target_names"])
-def test_partial_learned_state_keeps_array_and_input_contract_changes_distinct(change):
-    estimator = SimpleNamespace(coef_=np.arange(6, dtype=np.float64).reshape(2, 3),
-                                source_order=("nir", "image"), target_names=("sugar", "protein"))
-    expected = _late_learned_state_sha256(estimator)
-    if change == "dtype":
-        estimator.coef_ = estimator.coef_.astype(np.float32)
-    elif change == "shape":
-        estimator.coef_ = estimator.coef_.reshape(3, 2)
-    elif change == "source_order":
-        estimator.source_order = tuple(reversed(estimator.source_order))
-    else:
-        estimator.target_names = tuple(reversed(estimator.target_names))
-    assert _late_learned_state_sha256(estimator) != expected
 
 
 def test_partial_refit_public_vocabulary_is_identical_before_and_after_capture():

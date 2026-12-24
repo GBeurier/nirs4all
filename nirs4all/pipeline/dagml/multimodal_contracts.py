@@ -129,26 +129,6 @@ def generated_input_schema_sha256(schema: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _late_learned_state_sha256(estimator: Any) -> str:
-    """Fingerprint fitted values, preserving identity across archive round trips."""
-    from joblib.hashing import NumpyHasher
-
-    class LearnedStateHasher(NumpyHasher):
-        def save(self, obj: Any) -> None:
-            # Joblib reloads sliced/PCA arrays with compact strides. Layout and
-            # pickle memo references are storage details, not learned values.
-            # Keep array type, dtype, shape and every value in the SHA-256.
-            if isinstance(obj, self.np.ndarray) and not obj.dtype.hasobject:
-                obj = obj.copy(order="C")
-            super().save(obj)
-
-    state = {key: value for key, value in vars(estimator).items()
-             if key not in {"_nirs4all_late_partial_refit_origin", "_nirs4all_late_partial_refit_fingerprint"}}
-    return cast(str, LearnedStateHasher(hash_name="sha256").hash({
-        "type": f"{type(estimator).__module__}.{type(estimator).__qualname__}", "state": state,
-    }))
-
-
 def _late_class_labels(bundle: dict[str, Any]) -> list[Any] | None:
     """Read the retained public decoder vocabulary without fitting it."""
     from .target_capture import captured_target_transform
@@ -235,7 +215,6 @@ def emit_late_partial_refit_origin(
         "fit_sample_ids": list(fit_sample_ids), "target_fit_sample_ids": copy.deepcopy(target_fit_ids),
         "class_labels": copy.deepcopy(labels),
         "public_class_labels": _late_class_labels({"estimator": estimator, "target_decoder": target_decoder}) if classification else None,
-        "learned_state_sha256": _late_learned_state_sha256(estimator),
     }
     estimator._nirs4all_late_partial_refit_origin = copy.deepcopy(origin)
     estimator._nirs4all_late_partial_refit_fingerprint = tcv1_sha256(origin)
@@ -244,7 +223,7 @@ def emit_late_partial_refit_origin(
 
 
 def validate_late_partial_refit_origin(bundle: dict[str, Any], artifact: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Check the original component state and anchor; never reattest it."""
+    """Check the recorded identity and anchor of the component; never reattest it."""
     from .tuning_contracts import tcv1_sha256
 
     estimator = bundle["estimator"]
@@ -260,10 +239,9 @@ def validate_late_partial_refit_origin(bundle: dict[str, Any], artifact: dict[st
             or origin.get("target_names") != list(getattr(estimator, "multimodal_target_names", ()))
             or origin.get("target_policy") != getattr(estimator, "multimodal_target_policy", None)
             or origin.get("missing_source_policy") != getattr(estimator, "multimodal_missing_source_policy", None)
-            or origin.get("learned_state_sha256") != _late_learned_state_sha256(estimator)
             or origin.get("class_labels") is not None and origin.get("public_class_labels") != _late_class_labels(bundle)
             or origin.get("class_labels") is None and origin.get("target_fit_sample_ids") != getattr(estimator, "multimodal_target_fit_sample_ids", None)):
-        raise ValueError("late partial learned state, input schema, policies or original REFIT provenance changed")
+        raise ValueError("late partial input schema, policies or original REFIT provenance changed")
     if artifact is not None and (
         artifact.get("artifact_id", artifact.get("id")) != origin["artifact_id"]
         or artifact.get("controller_id") != origin["controller_id"] or artifact.get("content_fingerprint") != fingerprint

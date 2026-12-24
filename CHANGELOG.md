@@ -824,6 +824,9 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Names of base models (`{"model": ..., "name": "PLS_3"}`) in `source_models`,
   and `source_models="all"` at the second level and above.
 - `y_processing` before the branches of a prediction merge.
+- A random forest, extra trees or bagging in a branch with
+  `missing_source_policy: "zero_with_indicator"`. SDK 1.10.0 stopped after the
+  training with "late partial learned state [...] changed".
 - `include_original` in a merge. The columns are the original features, the
   features of the branches, then the predictions.
 - Branches chosen by position in a prediction merge or a mixed merge, such as

@@ -10,9 +10,11 @@ from typing import Any
 import numpy as np
 import pytest
 from nirs4all_io import MultimodalDataset, TensorSource
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score, f1_score, root_mean_squared_error
 from sklearn.model_selection import GroupKFold
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -333,6 +335,24 @@ json.dump({'values':np.asarray(result.y_pred).tolist(),'sample_ids':result.metad
         assert set(np.asarray(expected.y_pred).reshape(-1)) <= set(np.asarray(cohort.y).reshape(-1))
     else:
         np.testing.assert_allclose(actual["values"], expected.y_pred, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("head", [RandomForestRegressor(5, random_state=0), KNeighborsRegressor(3)], ids=lambda head: type(head).__name__)
+def test_a_model_whose_serialized_state_varies_trains_and_reloads(head, tmp_path):
+    """The pickled state of a forest differs at each read. It was compared, so the forest was refused after the training."""
+    cohort = _cohort(classification=False)
+    pipeline = _pipeline(cohort)
+    pipeline[1]["branch"]["steps"] = {name: [StandardScaler(), head] for name in cohort.sources}
+    with nirs4all.run(pipeline, cohort, random_state=41, save_charts=False, verbose=0, workspace_path=tmp_path / "workspace") as result:
+        stack = _meta_run(result)
+        archive = stack.export(tmp_path / "partial.n4a")
+        (trained,) = stack.predictions.filter_predictions(partition="test", fold_id="final")
+    rows = slice(96, None)
+    names = list(cohort.sample_ids[rows])
+    held_out = MultimodalDataset(
+        {name: TensorSource(source.values[rows], names, representation_id="signal_1d", presence_mask=source.presence_mask[rows]) for name, source in cohort.sources.items()},
+        sample_ids=names, y=None, target_names=["sugar", "protein"], task_type="regression", partitions=["predict"] * len(names), name="held-out")
+    np.testing.assert_array_equal(nirs4all.predict(archive, held_out).y_pred, trained["y_pred"])
 
 
 def test_all_scope_admission_refuses_empty_intersection_before_any_fit_or_trial(tmp_path, monkeypatch):

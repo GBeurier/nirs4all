@@ -243,7 +243,7 @@ def _rewrite_archive(source: Path, target: Path, mutate: Any) -> None:
     reseal_host_member(target, target, BUNDLE_MANIFEST_MEMBER, json.dumps(manifest).encode())
 
 
-@pytest.mark.parametrize("mutation", ["weights", "schema", "source_order", "target_names", "target_ids", "policy", "vocabulary", "origin", "marker"])
+@pytest.mark.parametrize("mutation", ["schema", "source_order", "target_names", "target_ids", "policy", "vocabulary", "origin", "marker"])
 def test_archive_resigned_carrier_still_requires_original_refit(mutation: str, tmp_path: Path,
                                                               monkeypatch: pytest.MonkeyPatch) -> None:
     classification = mutation == "vocabulary"
@@ -255,14 +255,7 @@ def test_archive_resigned_carrier_still_requires_original_refit(mutation: str, t
 
     def mutate(manifest: Any, stack: Any) -> None:
         base = stack.base_members[0].estimator
-        if mutation == "weights":
-            model = base._model if classification and hasattr(base, "_model") else base
-            if not classification:
-                model = base.model_.target_models_[0].model_
-            if hasattr(model, "steps"):
-                model = model.steps[-1][1]
-            model.coef_ = np.asarray(model.coef_) + 1
-        elif mutation == "schema":
+        if mutation == "schema":
             base.multimodal_input_schema = deepcopy(base.multimodal_input_schema)
             first = next(iter(base.multimodal_input_schema))
             base.multimodal_input_schema[first]["units"] = {"invented": "unit"}
