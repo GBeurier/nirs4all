@@ -156,7 +156,7 @@ def test_github_delivery_checks_keep_scientific_suites_local() -> None:
     ci = _load_named_workflow("CI.yaml")
     assert set(ci["on"]) == {"push", "pull_request"}
     assert {"main", "rc/**", "release/**"} <= set(ci["on"]["push"]["branches"])
-    assert set(ci["jobs"]) == {"lint", "type-check", "tests", "package-smoke"}
+    assert set(ci["jobs"]) == {"lint", "type-check", "tests", "minimum-versions", "package-smoke"}
 
     docs = _load_named_workflow("docs-quality.yml")
     assert {"main", "rc/**", "release/**"} <= set(docs["on"]["push"]["branches"])

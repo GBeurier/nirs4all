@@ -66,7 +66,6 @@ pip install tensorflow[and-cuda]
 
 :::{warning}
 **Windows GPU Note**: Starting from TensorFlow 2.11, official GPU support for Windows has been discontinued. Windows users should either:
-- Use TensorFlow 2.10: `pip install tensorflow-gpu==2.10.*`
 - Use Windows Subsystem for Linux (WSL2)
 - Use PyTorch for GPU acceleration instead
 :::
@@ -205,7 +204,7 @@ Your CPU supports instructions that this TensorFlow binary was not compiled to u
 
 **Solution**: Install CPU-specific TensorFlow:
 ```bash
-pip install tensorflow-cpu==2.10.0
+pip install "tensorflow-cpu>=2.18"
 ```
 
 #### GPU Not Detected

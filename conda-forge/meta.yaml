@@ -65,8 +65,8 @@ requirements:
   # nirs4all[explain]). Not required to import nirs4all; constrained here only
   # so that, if present, they satisfy the same floors as the extras.
   run_constrained:
-    - matplotlib-base >=3.7.0
-    - shap >=0.42.0
+    - matplotlib-base >=3.8.4
+    - shap >=0.46.0
 
 test:
   imports:

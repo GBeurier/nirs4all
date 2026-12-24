@@ -75,6 +75,27 @@ jobs:
         --ignore=tests/integration/api
         --ignore=tests/integration/pipeline
         --ignore=tests/e2e
+  minimum-versions:
+    # The lowest version of every dependency that pyproject.toml declares.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.11'
+        cache: pip
+    - name: Install the SDK with its minimum versions
+      run: |
+        python -m pip install uv
+        uv pip install --system --resolution lowest-direct -e ".[dev]" "openpyxl>=3.1.0"
+        uv pip list --system
+    - name: Run the data and pipeline unit tests
+      run: python -m pytest -q -rs -n auto --dist worksteal -m "not gpu" --timeout=1800 tests/unit/data tests/unit/pipeline
   package-smoke:
     runs-on: ubuntu-latest
     steps:

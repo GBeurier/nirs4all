@@ -1222,6 +1222,14 @@ refused now get a message that says what to write instead.
 - An exported model with a transform of `n4m` before a sample augmentation now
   predicts exactly as its run. Its scores differed by about 1e-7.
 
+### Minimum versions of the dependencies
+
+- The declared minimum versions are now versions that work with NumPy 2.0 and
+  with nirs4all: polars 1.32.0, pyarrow 16.0.0, h5py 3.11.0, PyWavelets 1.6.0,
+  optuna 3.1.0, joblib 1.3.2, referencing 0.31.0, pydantic 2.0.1, ikpls 1.2.5 and
+  pyopls 20.2, and in the extras matplotlib 3.8.4, shap 0.46.0, jax 0.4.26,
+  TensorFlow 2.18.0, PyTorch 2.4.1, Keras 3.5.0 and AutoGluon 1.3.0.
+
 ### Python classes of the former engine
 
 SDK 1.10.0 still contained the classes that ran `engine="legacy"`, an option that

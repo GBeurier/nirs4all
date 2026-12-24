@@ -57,41 +57,41 @@ dependencies = [
     # numpy>=2.0: ikpls calls ndarray.std(..., mean=...), a kwarg added in
     # NumPy 2.0; an older numpy raises "_std() got an unexpected keyword 'mean'".
     "numpy>=2.0.0",
-    # First releases of each that support NumPy 2.0, so an upgrade into an
-    # existing env can't leave a numpy-1 build of them behind (see numpy note).
+    # nirs4all really works with each minimum below and NumPy 2.0: the
+    # minimum-versions job of CI.yaml installs and tests them.
     "pandas>=2.2.2",
     "scipy>=1.13.0",
     "scikit-learn>=1.5.0",
 
     # Data processing
-    "polars>=1.0.0",
-    "pyarrow>=14.0.0",
-    "h5py>=3.8.0",
+    "polars>=1.32.0",
+    "pyarrow>=16.0.0",
+    "h5py>=3.11.0",
 
     # Signal processing
-    "PyWavelets>=1.4.0",
+    "PyWavelets>=1.6.0",
     "pybaselines>=1.2.1",
 
     # Optimization & hyperparameter tuning
-    "optuna>=3.0.0",
+    "optuna>=3.1.0",
 
     # Utilities
-    "joblib>=1.2.0",
+    "joblib>=1.3.2",
     "cloudpickle>=3.0.0",
     "jsonschema>=4.18.0",
     # Runtime-golden schema validation imports referencing directly; keep it
     # declared instead of relying on jsonschema's version-dependent transitive set.
-    "referencing>=0.30.0",
+    "referencing>=0.31.0",
     "pyyaml>=6.0.0",
     "packaging>=23.0",
-    "pydantic>=2.0.0",
+    "pydantic>=2.0.1",
 
     # NIRS-specific splitting methods
     "kennard-stone>=2.2.0",
 
     # Advanced PLS variants
-    "ikpls>=1.1.0",
-    "pyopls>=20.0",
+    "ikpls>=1.2.5",
+    "pyopls>=20.2",
     "trendfitter>=0.0.6",
 
     # DAG-ML owns execution for both general host and portable Methods profiles.
@@ -114,49 +114,49 @@ dependencies = [
 onnx = ["skl2onnx>=1.20,<1.21", "onnx>=1.20.1,<1.21", "nirs4all-core[onnx]>=0.11,<0.12"]
 
 # Deep learning backends
-tensorflow = ["tensorflow>=2.14.0"]
-gpu = ["tensorflow[and-cuda]>=2.14.0"]
-torch = ["torch>=2.1.0", "tabpfn>=2.0.0"]
-keras = ["keras>=3.0.0"]
-jax = ["jax>=0.4.20", "jaxlib>=0.4.20", "flax>=0.8.0"]
+tensorflow = ["tensorflow>=2.18.0"]
+gpu = ["tensorflow[and-cuda]>=2.18.0"]
+torch = ["torch>=2.4.1", "tabpfn>=2.0.0"]
+keras = ["keras>=3.5.0"]
+jax = ["jax>=0.4.26", "jaxlib>=0.4.26", "flax>=0.8.0"]
 
 # Visualization (matplotlib-based plots, charts, pipeline diagrams)
-viz = ["matplotlib>=3.7.0"]
+viz = ["matplotlib>=3.8.4"]
 
 # Model explainability: SHAP. The shap analysis module renders plots via
 # matplotlib at import time, so `explain` carries it (otherwise nirs4all[explain]
 # without [viz] fails on import). Also pulls numba + llvmlite transitively.
-explain = ["shap>=0.42.0", "matplotlib>=3.7.0"]
+explain = ["shap>=0.46.0", "matplotlib>=3.8.4"]
 
 # Retained installation extra for existing native deployment commands. The
 # same native runtime dependencies are now included in a base installation.
 native = ["nirs4all-core>=0.11,<0.12", "nirs4all-methods>=1.11,<1.12", "pls4all>=1.11,<1.12"]
 
 # AutoML
-autogluon = ["autogluon>=1.0.0"]
+autogluon = ["autogluon>=1.3.0"]
 
 # Complete installation with all ML frameworks
 all = [
-    "tensorflow>=2.14.0",
-    "torch>=2.1.0",
-    "keras>=3.0.0",
-    "jax>=0.4.20",
-    "jaxlib>=0.4.20",
+    "tensorflow>=2.18.0",
+    "torch>=2.4.1",
+    "keras>=3.5.0",
+    "jax>=0.4.26",
+    "jaxlib>=0.4.26",
     "flax>=0.8.0",
-    "matplotlib>=3.7.0",
-    "shap>=0.42.0",
+    "matplotlib>=3.8.4",
+    "shap>=0.46.0",
 ]
 
 # Complete installation with GPU support
 all-gpu = [
-    "tensorflow[and-cuda]>=2.14.0",
-    "torch>=2.1.0",
-    "keras>=3.0.0",
-    "jax[cuda12]>=0.4.20",
-    "jaxlib>=0.4.20",
+    "tensorflow[and-cuda]>=2.18.0",
+    "torch>=2.4.1",
+    "keras>=3.5.0",
+    "jax[cuda12]>=0.4.26",
+    "jaxlib>=0.4.26",
     "flax>=0.8.0",
-    "matplotlib>=3.7.0",
-    "shap>=0.42.0",
+    "matplotlib>=3.8.4",
+    "shap>=0.46.0",
 ]
 
 # Development dependencies
@@ -173,10 +173,10 @@ dev = [
     # for the whole suite), so it is required for ANY test collection — not just
     # the viz/explain paths. Carried here so `pip install -e .[dev]` yields a
     # collectable test tree.
-    "matplotlib>=3.7.0",
+    "matplotlib>=3.8.4",
     # The parity explain smoke exercises nirs4all.explain(); [dev] should be
     # runnable without requiring a second [explain] install.
-    "shap>=0.42.0",
+    "shap>=0.46.0",
 ]
 
 # Documentation
