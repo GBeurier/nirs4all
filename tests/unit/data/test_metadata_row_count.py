@@ -1,0 +1,72 @@
+"""Metadata rows are paired with the samples by position, so a missing row must not move the others."""
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import GroupKFold
+
+import nirs4all
+from nirs4all.data import DatasetConfigs
+from nirs4all.data.dataset import SpectroDataset
+
+X = np.random.default_rng(0).normal(size=(30, 5))
+
+
+def _dataset(train_rows: int, test_rows: int) -> SpectroDataset:
+    dataset = SpectroDataset("rows")
+    for partition, samples, rows in (("train", X[:20], range(train_rows)), ("test", X[20:], range(20, 20 + test_rows))):
+        dataset.add_samples(samples, {"partition": partition})
+        dataset.add_targets(samples[:, 0])
+        if len(rows):
+            dataset.add_metadata(pd.DataFrame({"row": list(rows), "plant": [f"p{row // 2}" for row in rows]}))
+    return dataset
+
+
+@pytest.mark.parametrize(("train_rows", "message"), [(19, "19 rows for 20 samples"), (21, "21 rows for 20 samples"), (10, "10 rows for 20 samples")])
+def test_next_samples_refuse_metadata_that_would_be_shifted(train_rows, message):
+    with pytest.raises(ValueError, match=message):
+        _dataset(train_rows, 10)
+
+
+def test_next_samples_refuse_targets_that_would_be_shifted():
+    dataset = SpectroDataset("rows")
+    dataset.add_samples(X[:20], {"partition": "train"})
+    dataset.add_targets(X[:19, 0])
+    with pytest.raises(ValueError, match="targets have 19 rows for 20 samples"):
+        dataset.add_samples(X[20:], {"partition": "test"})
+
+
+@pytest.mark.parametrize(("train_rows", "test_rows", "total"), [(20, 9, 29), (20, 11, 31), (0, 10, 10)])
+def test_a_run_refuses_metadata_that_do_not_cover_a_partition(train_rows, test_rows, total, tmp_path):
+    dataset = _dataset(train_rows, test_rows)
+    for data in (dataset, DatasetConfigs.from_spectrodataset(dataset)):
+        with pytest.raises(ValueError, match=rf"{total} rows for 20 \+ 10 samples"):
+            nirs4all.run([{"split": GroupKFold(3), "group_by": "plant"}, PLSRegression(2)], data, workspace_path=tmp_path, verbose=0)
+
+
+@pytest.mark.parametrize("order", ["by partition", "samples first", "metadata first", "training only"])
+def test_each_sample_keeps_its_metadata(order):
+    if order in ("by partition", "training only"):
+        dataset = _dataset(20, 10 if order == "by partition" else 0)
+    else:
+        dataset, metadata = SpectroDataset("rows"), pd.DataFrame({"row": range(30)})
+        if order == "metadata first":
+            dataset.add_metadata(metadata)
+        dataset.add_samples(X[:20], {"partition": "train"})
+        dataset.add_samples(X[20:], {"partition": "test"})
+        if order == "samples first":
+            dataset.add_metadata(metadata)
+
+    dataset.check_metadata_rows()
+
+    assert dataset.metadata({"partition": "train"})["row"].to_list() == list(range(20))
+    assert dataset.metadata({"partition": "test"})["row"].to_list() == ([None] * 10 if order == "training only" else list(range(20, 30)))
+
+
+def test_augmented_samples_have_no_metadata_rows():
+    dataset = _dataset(20, 10)
+    dataset.add_samples(X[:2], {"partition": "train", "origin": [0, 1], "augmentation": "noise"})
+    dataset.add_samples(X[2:4], {"partition": "train", "origin": [2, 3], "augmentation": "noise"})
+    dataset.check_metadata_rows()
+    assert dataset.metadata({"partition": "train"})["row"].to_list()[-4:] == [0, 1, 2, 3]

@@ -51,8 +51,11 @@ def _materialize_dataset(dataset: Any) -> Any:
 
         return MultimodalSpectroDataset(dataset)
     if isinstance(dataset, DatasetConfigs):
-        return dataset.get_dataset_at(0)
+        loaded = dataset.get_dataset_at(0)
+        loaded.check_metadata_rows()
+        return loaded
     if isinstance(dataset, SpectroDataset):
+        dataset.check_metadata_rows()
         # Augmentation, holdout lowering and chart setup mutate this working copy.
         return copy.deepcopy(dataset)
     if isinstance(dataset, list):

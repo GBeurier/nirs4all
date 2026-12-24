@@ -24,7 +24,7 @@ from nirs4all.data.signal_type import (
     normalize_signal_type,
 )
 from nirs4all.data.targets import Targets
-from nirs4all.data.types import IndexDict, InputData, InputFeatures, Layout, OutputData, ProcessingList, Selector, SourceSelector
+from nirs4all.data.types import IndexDict, InputData, InputFeatures, Layout, OutputData, ProcessingList, Selector, SourceSelector, get_num_samples
 
 logger = get_logger(__name__)
 import contextlib
@@ -226,7 +226,16 @@ class SpectroDataset:
             indexes: Optional index dictionary (partition, group, branch, fold)
             headers: Feature headers (wavelengths, feature names)
             header_unit: Unit type for headers ("cm-1", "nm", "none", "text", "index")
+
+        Raises:
+            ValueError: If the metadata or the targets added so far have more or fewer rows than the samples.
         """
+        if "origin" not in (indexes or {}):  # Augmented samples have no rows of their own.
+            before = len(self._indexer.x_indices({}, include_augmented=False, include_excluded=True))
+            for name, rows in (("metadata", self._metadata.num_rows), ("targets", self._targets.num_samples)):
+                # Row i belongs to sample i. All rows can also come before or after all samples.
+                if rows not in (0, before) and rows < before + get_num_samples(data):
+                    raise ValueError(f"The {name} have {rows} rows for {before} samples, so the rows of the next samples would be shifted. Add one row for each sample.")
         self._feature_accessor.add_samples(data, indexes, headers, header_unit)
         self._invalidate_content_hash()
 
@@ -1779,6 +1788,14 @@ class SpectroDataset:
             headers: Column names (required if data is ndarray)
         """
         self._metadata_accessor.add_metadata(data, headers)
+
+    def check_metadata_rows(self) -> None:
+        """Refuse metadata that cannot be paired with the samples. A partition can have no metadata at all."""
+        rows = self._metadata.num_rows
+        partitions = [self._indexer.x_indices({"partition": name}, include_augmented=False, include_excluded=True) for name in self._indexer.uniques("partition")]
+        if rows and (rows > sum(map(len, partitions)) or any((ids < rows).any() and (ids >= rows).any() for ids in partitions)):
+            sizes = " + ".join(str(len(ids)) for ids in sorted(partitions, key=min))
+            raise ValueError(f"The metadata have {rows} rows for {sizes} samples. Row i of the metadata belongs to sample i: add one row for each sample, in the same order.")
 
     def metadata(self,
                  selector: Selector | None = None,
