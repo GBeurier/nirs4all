@@ -80,18 +80,14 @@ def test_native_regressor_matches_sklearn(data, tmp_path):
 @pytest.mark.parametrize(
     "steps",
     [
-        [roles.SNV(), KFold(3)],
-        [roles.VarianceFilter(top_k=20), KFold(3)],
-        [{"exclude": roles.YOutlierFilter(threshold=1.5)}, KFold(3)],
         [{"tag": roles.HighLeverageFilter()}, KFold(3)],
-        [roles.SPXYFold(n_splits=3)],
-        [{"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 2}}, KFold(3)],
         # Optional axis: the dataset has no wavelength headers.
         [{"sample_augmentation": {"transformers": [roles.WavelengthShift()], "count": 1}}, KFold(3)],
     ],
-    ids=["transformer", "selector", "exclude", "tag", "splitter", "augmenter", "augmenter-axis"],
+    ids=["tag", "augmenter-axis"],
 )
 def test_roles_run_in_pipelines(data, steps):
+    """The node battery runs the other steps on every host."""
     with run([*steps, {"model": roles.CPPLS(n_components=3)}], data) as result:
         assert np.isfinite(result.cv_best_score)
         rows = [result.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True) for index in range(3)]
