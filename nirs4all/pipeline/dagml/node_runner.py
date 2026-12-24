@@ -2124,10 +2124,14 @@ def run_model_node(
             model.set_params(task_type=resolver._dataset.task_type)
         if isinstance(model, (DagMLTorchEstimator, DagMLFrameworkEstimator)):
             dataset = resolver._dataset
+            # A class that only the test rows have is not known in training, as for a scikit-learn classifier.
+            class_count = len(resolver.training_class_ids) if dataset.is_classification else None
             model.set_params(
-                task_type=str(dataset.task_type or "regression"),
-                num_classes=dataset.num_classes if dataset.is_classification else None,
+                task_type="regression" if class_count is None else "binary_classification" if class_count == 2 else "multiclass_classification",
+                num_classes=class_count,
             )
+            if class_count and "loss" not in {**(graph_node.get("params") or {}), **_variant_overrides(task, node_id)}:
+                model.set_params(loss=None)  # MSELoss is the default of a regression. The outputs of the network decide for classes.
         from .training_controls import (
             apply_model_training_controls,
             apply_pipeline_folds_to_model,

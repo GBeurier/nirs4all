@@ -152,6 +152,23 @@ JSON callback settings such as `early_stopping`, `reduce_lr_on_plateau`,
 and DAG-ML TensorFlow training paths. They apply to each CV fit and the final
 refit.
 
+### Networks for classes
+
+A network predicts your own labels, as a scikit-learn classifier does, and gives
+the probability of each class.
+
+| Outputs of a PyTorch network | Loss when you give none |
+| --- | --- |
+| One per class | `CrossEntropyLoss`, also when the network ends with a softmax |
+| One, for two classes | `BCEWithLogitsLoss`, or `BCELoss` when the network ends with a sigmoid |
+
+Another number of outputs is refused. Classes are counted on the training rows. A
+`loss` in `train_params` is used as you write it. `MSELoss` gives a warning,
+because it fits the outputs to the number of the class as if it were a measured
+value. In one example with three classes, the balanced accuracy was 0.52 with
+`MSELoss` and 0.86 with `CrossEntropyLoss`. For a regression, the loss of a
+PyTorch network is `MSELoss`.
+
 ### model_params
 
 Customize the architecture:

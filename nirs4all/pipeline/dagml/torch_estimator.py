@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 from sklearn.base import BaseEstimator
+from sklearn.utils.metaestimators import available_if
 
 
 def prepare_torch_runtime(pipeline: Any) -> None:
@@ -261,11 +262,14 @@ class DagMLTorchEstimator(BaseEstimator):
             "patience": self.patience,
             "optimizer": copy.deepcopy(self.optimizer),
             "lr": self.learning_rate if self.learning_rate is not None else self.lr,
-            "loss": self.loss,
+            **({"loss": self.loss} if self.loss is not None else {}),
             "task_type": task_type,
+            "num_classes": self.num_classes,
             "device": self.device,
         }
         self.model_ = controller._train_model(model, x_tensor, y_tensor, **training)
+        if task_type.is_classification and self.num_classes:
+            self.classes_ = np.arange(self.num_classes)
         self.n_features_in_ = raw.shape[1] if raw.ndim == 2 else int(np.prod(raw.shape[1:]))
         return self
 
@@ -279,11 +283,21 @@ class DagMLTorchEstimator(BaseEstimator):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         model_bytes = state.pop("_fitted_module_bytes", None)
+        # nirs4all 1.10 and older did not save the class axis.
+        if state.get("num_classes"):
+            self.classes_ = np.arange(state["num_classes"])
         self.__dict__.update(state)
         if model_bytes is not None:
             import cloudpickle
 
             self.model_ = cloudpickle.loads(model_bytes)
+
+    @available_if(lambda self: hasattr(self, "classes_") and hasattr(getattr(self, "model_", None), "_nirs4all_probabilities"))
+    def predict_proba(self, X: Any) -> np.ndarray:
+        """Return one probability per class, in the order of the class numbers."""
+        from nirs4all.controllers.models.torch_model import PyTorchModelController
+
+        return np.asarray(PyTorchModelController()._predict_proba_model(self.model_, self._features(X)))
 
     def predict(self, X: Any) -> np.ndarray:
         from nirs4all.controllers.models.torch_model import PyTorchModelController

@@ -95,12 +95,13 @@ def _predicts_encoded_classes(estimator: Any) -> bool:
             continue
         seen.add(id(candidate))
         try:
-            if is_classifier(candidate):
+            # A network of the SDK declares its task, not scikit-learn tags.
+            if is_classifier(candidate) or "classification" in str(getattr(candidate, "task_type", None)):
                 return True
         except (AttributeError, TypeError):
             # SDK wrappers need not implement sklearn tags; inspect their model.
             pass
-        candidates.extend(getattr(candidate, name, None) for name in ("model", "_model"))
+        candidates.extend(getattr(candidate, name, None) for name in ("model", "_model", "_final_estimator"))
     return False
 
 

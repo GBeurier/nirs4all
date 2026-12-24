@@ -15,6 +15,7 @@ for training or prediction, not at module import time.
 """
 
 import copy
+import warnings
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -81,6 +82,40 @@ def _resolve_loss_function(loss_config: Any, nn: Any) -> Any:
             "'mse', 'mae', or 'crossentropy', or pass a callable."
         )
     return loss_class()
+
+def _classification_loss(model: Any, outputs: Any, loss: Any, num_classes: int | None, nn: Any) -> Any:
+    """Choose the loss of a classifier from its first outputs, and record how to read these outputs.
+
+    Args:
+        model: Network in training. It keeps whether its outputs are probabilities.
+        outputs: Outputs of the first training batch, with their gradient graph.
+        loss: Loss written by the user, or None.
+        num_classes: Number of classes of the training rows, or None when the caller does not know it.
+        nn: The ``torch.nn`` module.
+
+    Returns:
+        A function of the outputs and the column of class numbers.
+
+    Raises:
+        ValueError: If the network has neither one output per class nor one output for two classes.
+    """
+    width = outputs.shape[1] if outputs.ndim == 2 else 0
+    if num_classes and width != num_classes and (width, num_classes) != (1, 2):
+        raise ValueError(f"The network gives outputs of shape {tuple(outputs.shape)} for {len(outputs)} rows, and the training rows have {num_classes} classes. Give it one output "
+                         "per class, with the loss 'CrossEntropyLoss'. For two classes, one output with the loss 'BCEWithLogitsLoss' is also possible.")
+    # The last operation says it, also for a sigmoid that is written in forward().
+    normalized = type(outputs.grad_fn).__name__.startswith(("Sigmoid", "Softmax"))
+    measured = isinstance(loss, (nn.MSELoss, nn.L1Loss, nn.SmoothL1Loss, nn.HuberLoss))
+    if measured:
+        warnings.warn(f"{type(loss).__name__} fits every output of the network to the class number (0, 1, 2...), as if it were a measured value. For a classification, "
+                      "use 'CrossEntropyLoss' with one output per class, or 'BCEWithLogitsLoss' with one output for two classes.", UserWarning, stacklevel=2)
+    model._nirs4all_probabilities = normalized or (width == 1 and (measured or isinstance(loss, nn.BCELoss)))
+    if loss is not None:
+        return loss
+    if width == 1:
+        return nn.BCELoss() if normalized else nn.BCEWithLogitsLoss()
+    # CrossEntropyLoss applies a softmax: a network that ends with its own softmax gives it the logarithms.
+    return lambda values, y: nn.functional.cross_entropy(values.clamp_min(1e-12).log() if normalized else values, y.reshape(-1).long())
 
 @register_controller
 class PyTorchModelController(BaseModelController):
@@ -238,7 +273,8 @@ class PyTorchModelController(BaseModelController):
             optimizer = optimizer_config
 
         # Setup loss function
-        loss_fn = _resolve_loss_function(train_params.get('loss', 'MSELoss'), nn)
+        classifies = 'classification' in str(model._nirs4all_task_type)
+        loss_fn = _resolve_loss_function(train_params.get('loss', None if classifies else 'MSELoss'), nn)
         if isinstance(loss_fn, nn.CrossEntropyLoss):
             # The shared data preparer emits float column targets. PyTorch's
             # multiclass cross-entropy expects integer class indices (N,).
@@ -293,6 +329,8 @@ class PyTorchModelController(BaseModelController):
                 outputs = model(**dict(zip(input_names, batch_inputs, strict=True))) if input_names is not None else model(batch_inputs[0])
                 if input_names is not None and (not isinstance(outputs, torch.Tensor) or outputs.shape != batch_y.shape or not torch.isfinite(outputs).all()):
                     raise ValueError("Named Torch regression must return finite predictions with the target shape.")
+                if classifies:
+                    loss_fn, classifies = _classification_loss(model, outputs, loss_fn, train_params.get('num_classes'), nn), False
                 loss = loss_fn(outputs, batch_y)
 
                 # Support for models with custom regularization
@@ -389,6 +427,8 @@ class PyTorchModelController(BaseModelController):
         task_type = getattr(model, '_nirs4all_task_type', None)
         if task_type in ('binary_classification', 'multiclass_classification') and predictions.ndim == 2 and predictions.shape[1] > 1:
             predictions = np.argmax(predictions, axis=1).reshape(-1, 1).astype(np.float32)
+        elif task_type == 'binary_classification' and hasattr(model, '_nirs4all_probabilities'):  # One output for two classes.
+            predictions = (predictions > (0.5 if model._nirs4all_probabilities else 0.0)).astype(np.float32)
         elif predictions.ndim == 1:
             predictions = predictions.reshape(-1, 1)
 
@@ -422,21 +462,20 @@ class PyTorchModelController(BaseModelController):
         model.eval()
         with torch.no_grad():
             logits = model(X)
-            logits = logits.cpu()
+            logits = logits.cpu().double()
 
             # Check if this looks like classification output
             if logits.ndim == 1:
                 logits = logits.unsqueeze(1)
 
+            normalized = getattr(model, '_nirs4all_probabilities', False)
             if logits.shape[1] == 1:
-                # Binary classification with single output (sigmoid)
-                # Check if values are in logit range or already probabilities
-                probs = torch.sigmoid(logits)
-                probs = probs.numpy()
+                # Binary classification with single output
+                probs = (logits.clamp(0, 1) if normalized else torch.sigmoid(logits)).numpy()
                 return np.column_stack([1 - probs, probs])
             else:
                 # Multiclass: apply softmax to get probabilities
-                probs = F.softmax(logits, dim=1)
+                probs = logits / logits.sum(1, keepdim=True) if normalized else F.softmax(logits, dim=1)
                 return np.asarray(probs.numpy())
 
     def _prepare_data(

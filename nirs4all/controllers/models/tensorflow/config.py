@@ -65,7 +65,7 @@ class TensorFlowCompilationConfig:
         compile_config.update(flat_compile_params)
 
         # Auto-configure loss and metrics based on task type if not explicitly set
-        if 'loss' not in train_params and 'compile' not in train_params:
+        if 'loss' not in train_params and 'loss' not in train_params.get('compile', {}):
             compile_config['loss'] = ModelUtils.get_default_loss(task_type, framework='tensorflow')
 
         if 'metrics' not in train_params and 'compile' not in train_params:
