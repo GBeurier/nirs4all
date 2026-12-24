@@ -1,7 +1,7 @@
 # Public execution matrix
 
 The Python SDK 1.11 series uses Core 0.11, DAG-ML 0.13, DAG-ML-Data 0.3,
-IO 0.8, Formats 0.5 and Methods 1.11. See {ref}`native-runtime-setup` for
+IO 0.8, Formats 0.6 and Methods 1.11. See {ref}`native-runtime-setup` for
 native executables and the [workspace guide](workspace.md#run-a-mixed-regression-dag-in-a-native-project)
 for the optional R 0.12 host.
 
