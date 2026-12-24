@@ -103,6 +103,9 @@
   interleaved assignments preserve the input order. For grouped CV, R sends
   the group order in the session locale to resolve ties between equal sizes.
   The materialized fold IDs and memberships remain available in the recipe.
+- The package requires `n4m` 1.11 (ABI 2.32) and uses Core 0.11, DAG-ML 0.13 and
+  IO 0.8. The optional Python snapshot bridge targets SDK 1.11 with Python Core
+  0.11.
 
 # nirs4all 0.11.1
 

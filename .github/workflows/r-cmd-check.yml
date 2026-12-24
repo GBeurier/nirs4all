@@ -78,7 +78,7 @@ jobs:
           cargo install dag-ml-cli --version '~0.13.0' --locked --debug
           echo "NIRS4ALL_DAGML_CLI=$(command -v dag-ml-cli)" >> "$GITHUB_ENV"
           echo "NIRS4ALL_REQUIRE_R_REPLAY=1" >> "$GITHUB_ENV"
-          python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/methods" 'nirs4all-methods>=1.10,<1.11'
+          python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/methods" 'nirs4all-methods>=1.11,<1.12'
           library=$(realpath -e "$RUNNER_TEMP/methods/n4m/lib/libn4m.so")
           echo "NIRS4ALL_CORE_CLI=$(command -v nirs4all-core-archive)" >> "$GITHUB_ENV"
           echo "N4M_LIBRARY_PATH=$library" >> "$GITHUB_ENV"

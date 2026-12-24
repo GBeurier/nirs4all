@@ -82,7 +82,7 @@ dispatch. A project receipt alone gives no authority to run code.
 ## Catalog workflows
 
 Set `NIRS4ALL_CORE_CLI` to the Core 0.11 executable and `N4M_LIBRARY_PATH`
-to a Methods 1.10 library. For chart requests supply its SHA-256 in
+to a Methods 1.11 library. For chart requests supply its SHA-256 in
 `N4M_EXPECTED_LIBRARY_SHA256`. Full catalog builds enable RFR and MIXEFF.
 With an IO dataset record in the file `train.json`, run
 

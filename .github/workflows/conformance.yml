@@ -29,7 +29,7 @@ jobs:
       CUDA_VISIBLE_DEVICES: ""
       OMP_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"
-      METHODS_VERSION: "1.10.1"
+      METHODS_VERSION: "1.11.0"
       NIRS4ALL_CONFORMANCE: ${{ github.workspace }}/nirs4all-core/conformance
       NIRS4ALL_NODE_BATTERIES: ${{ github.workspace }}/nirs4all-core/conformance/batteries
     steps:

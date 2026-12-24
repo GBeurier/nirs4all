@@ -11,7 +11,7 @@ nirs4all_from_formats(source, target = NULL, signal = NULL)
 }
 \description{
 This function requires the optional package \code{nirs4allformats}, which
-detects and decodes files. When \code{nirs4allio} (>= 0.7.0) is installed too,
+detects and decodes files. When \code{nirs4allio} (>= 0.8.0) is installed too,
 IO checks the rectangular view; without it, this package does the same work and
 returns the same dataset. The function records explicit sample and spectral-axis
 identities, and selects one finite numeric target or categorical label from a target column or the reader's per-record metadata. Heterogeneous

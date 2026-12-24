@@ -5,7 +5,7 @@
 License: `CeCILL-2.1 OR AGPL-3.0-or-later` (your choice; R: `CeCILL-2.1 | AGPL (>= 3)`),
 with an optional commercial license (<nirs4all-admin@cirad.fr>); see `LICENSING.md`
 and `THIRD_PARTY_NOTICES.md`. R-universe builds this package from `nirs4all-r`.
-Version 0.12.0 targets the R `n4m` 1.10 series (required lower bound 1.10.0),
+Version 0.12.0 targets the R `n4m` 1.11 series (required lower bound 1.11.0),
 DAG-ML 0.13, DAG-ML-Data 0.3 and Core 0.11. The package has not been
 submitted to CRAN. See [`NEWS.md`](NEWS.md) for the numerical changes,
 profiles and their limits.
@@ -52,15 +52,15 @@ removed API signature, ABI break or ABI version change, wire/schema/fixture
 change, renamed ids, changed numerical results). Dependencies on packages from
 other nirs4all repositories accept every patch of one tested minor series. R
 can express an upper bound only by repeating a package entry, so `DESCRIPTION`
-declares lower bounds only (`n4m (>= 1.10.0)`, `dagml (>= 0.13.0)`,
+declares lower bounds only (`n4m (>= 1.11.0)`, `dagml (>= 0.13.0)`,
 `dagmldata (>= 0.3.0)`, `nirs4allformats (>= 0.5.0)`, and
 `nirs4allio (>= 0.8.0)`). The tested R Formats and IO series are 0.5 and 0.8.
 See [NEWS](NEWS.md) for the exact qualification cohort.
 Moving to a new minor series requires explicit qualification and a consumer
 decision recorded in `NEWS.md`. The exact cohort an installation receives comes from the
 R-universe build and the release order. The Core CLI targets 0.11. The separate Python snapshot reader targets
-Python Core 0.10. The optional DAG CLI targets 0.13. Optional Python snapshot
-access targets the full SDK 1.9 series (`>=1.9.0`). Local R fit and
+Python Core 0.11. The optional DAG CLI targets 0.13. Optional Python snapshot
+access targets the full SDK 1.11 series (`>=1.11.0`). Local R fit and
 prediction do not require the Python snapshot bridge.
 The native `n4m` library is accepted by
 its runtime ABI check, not by its version. The full policy is
@@ -789,7 +789,7 @@ prediction <- nirs4all_core_archive_predict(
 ```
 
 Use the selected `nirs4all-core-archive` 0.11 series, `dag-ml-cli` 0.13 series
-and R `n4m` 1.10 series for this optional replay route. Core validates
+and R `n4m` 1.11 series for this optional replay route. Core validates
 the V1 container, resolves the entrypoint and passes the selected signed package bytes to DAG-ML; DAG-ML hydrates
 the state, schedules PREDICT and releases it through the persistent R process
 protocol. No Python interpreter is used. The installed raw adapter covers the

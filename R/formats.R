@@ -1,7 +1,7 @@
 #' Convert a nirs4all-formats spectral dataset for modelling
 #'
 #' This function requires the optional package `nirs4allformats`, which detects
-#' and decodes files. When `nirs4allio` (>= 0.7.0) is installed too, IO checks
+#' and decodes files. When `nirs4allio` (>= 0.8.0) is installed too, IO checks
 #' the rectangular view, preserves sample and spectral-axis identities, and
 #' selects the target. Without it, this package does the same work and returns
 #' the same dataset.
@@ -17,7 +17,7 @@ nirs4all_from_formats <- function(source, target = NULL, signal = NULL) {
   if (!requireNamespace("nirs4allformats", quietly = TRUE))
     stop("Install the optional 'nirs4allformats' package first", call. = FALSE)
   projected <- requireNamespace("nirs4allio", quietly = TRUE) &&
-    utils::packageVersion("nirs4allio") >= "0.7.0" &&
+    utils::packageVersion("nirs4allio") >= "0.8.0" &&
     utils::packageVersion("nirs4allformats") >= "0.5.0"
   project <- if (projected) nirs4allio::nio_from_formats else .nirs4all_formats_projection
   structure(project(source, target, signal), class = "nirs4all_dataset")
