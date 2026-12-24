@@ -153,7 +153,7 @@ class TestExportChainHostContainer:
         with WorkspaceStore.open_readonly(project) as store:
             retained.unlink()
             with patch("joblib.load", side_effect=AssertionError("missing artifacts reached hydration")):
-                with pytest.raises(RuntimeError, match="No such file|object_integrity"):
+                with pytest.raises(RuntimeError, match=r"os error 2\)|object_integrity"):
                     store.export_chain(chain_id, destination)
         assert not destination.exists()
         assert frozenset(path.name for path in tmp_path.iterdir()) == before

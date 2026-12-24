@@ -242,6 +242,8 @@ print(json.dumps({key: np.asarray(value).reshape(-1).tolist() for key,value in v
 @pytest.mark.parametrize("kind", ["regression", "string", "int64"])
 def test_native_source_packages_preserve_experimental_units(tmp_path, monkeypatch, mechanism, kind):
     """Unequal repetition counts affect native FIT, never split identities."""
+    if mechanism == "cli" and os.name == "nt":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     from collections import Counter
 
     from sklearn.pipeline import Pipeline
@@ -497,6 +499,8 @@ def test_archive_carrier_corruption_is_refused_before_unpickling(tmp_path, monke
 
 @pytest.mark.parametrize("in_process", ["0", "1"])
 def test_a_run_without_a_seed_fits_on_the_seed_that_the_archive_records(tmp_path, monkeypatch, in_process):
+    if in_process == "0" and os.name == "nt":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     monkeypatch.setenv("N4A_DAGML_INPROCESS", in_process)
     X = np.random.default_rng(1).normal(size=(48, 8))
     pipeline = [KFold(3, shuffle=True), {"branch": {"by_source": True, "steps": {

@@ -2,10 +2,15 @@
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="this CI runner is used on Linux only")
 
 
 def _sdk_origin() -> Path:

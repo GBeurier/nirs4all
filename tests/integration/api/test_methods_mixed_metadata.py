@@ -184,10 +184,10 @@ def _cold(archive, declaration):
 
     n4m.MultimodalPipeline.fit = n4m.MultimodalClassifierPipeline.fit = forbidden
     dag_ml.execute_training = dag_ml.run_host_hpo_search_in_process = forbidden
-    prediction = MultimodalDataset.from_dict(json.loads(Path(declaration).read_text()))
+    prediction = MultimodalDataset.from_dict(json.loads(Path(declaration).read_text(encoding="utf-8")))
     result = nirs4all.predict(archive, prediction, verbose=0)
     assert result.metadata["training_performed"] is False
-    print(json.dumps({"values": np.asarray(result.y_pred).reshape(-1).tolist()}, ensure_ascii=False))
+    print(json.dumps({"values": np.asarray(result.y_pred).reshape(-1).tolist()}))
 
 
 @pytest.mark.parametrize("classification", [False, True])
@@ -220,7 +220,7 @@ def test_portable_and_fresh_process_replay_preserve_mixed_categories(tmp_path, m
     else:
         np.testing.assert_allclose(np.asarray(actual).reshape(-1), expected, atol=2e-7, rtol=2e-7)
     declaration = tmp_path / "prediction.json"
-    declaration.write_text(json.dumps(prediction.to_dict(), ensure_ascii=False))
+    declaration.write_text(json.dumps(prediction.to_dict(), ensure_ascii=False), encoding="utf-8")
     if workspace.exists():
         shutil.rmtree(workspace)
     assert not workspace.exists()

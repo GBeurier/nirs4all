@@ -163,7 +163,7 @@ def _bounded_probe(operation, kind):
     assert not set(protected).intersection(overrides)
     childenv = os.environ.copy()
     childenv.update(overrides)
-    equality = {key: childenv.get(key) == os.environ.get(key) for key in protected}
+    equality = {key: childenv.get(key) == os.environ.copy().get(key) for key in protected}
     assert all(equality.values())
     assert all(childenv[key] == "1" for key in threads)
     argv = [sys.executable, "-I", "-S", "-B", "-c", _BOUNDED_PROBE, str(Path(identity.__file__).parent), operation, kind]
@@ -174,7 +174,7 @@ def _bounded_probe(operation, kind):
     with permission:
         # Assert immediately before EACH launch, including probes nested in tests.
         assert not set(protected).intersection(overrides)
-        assert all(childenv.get(key) == os.environ.get(key) for key in protected)
+        assert all(childenv.get(key) == os.environ.copy().get(key) for key in protected)
         process = subprocess.Popen(argv, executable=sys.executable, env=childenv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             stdout, stderr = process.communicate(timeout=120)

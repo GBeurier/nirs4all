@@ -76,14 +76,14 @@ class TestSQLiteConcurrency:
             with WorkspaceStore(workspace) as writer:
                 ids = [_seed_run(writer, suffix="_w0")]
                 one_committed.set()
-                assert reader_observed.wait(timeout=10)
+                assert reader_observed.wait(timeout=60)
                 ids.extend(_seed_run(writer, suffix=f"_w{i}") for i in range(1, 10))
                 return ids
 
         with WorkspaceStore.open_readonly(workspace) as pinned, ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(write)
             try:
-                assert one_committed.wait(timeout=10)
+                assert one_committed.wait(timeout=60)
                 # The writer is still active. A one-shot Core catalog read selects one
                 # committed revision. The earlier SDK reader still sees its own.
                 view = native_workspace(workspace, "list", read_only=True)
@@ -91,7 +91,7 @@ class TestSQLiteConcurrency:
                 assert pinned.list_runs()["run_id"].to_list() == [initial]
             finally:
                 reader_observed.set()
-            written = future.result(timeout=10)
+            written = future.result(timeout=600)  # With NIRS4ALL_CORE_CLI each operation starts a program: a minute on Windows.
         with WorkspaceStore.open_readonly(workspace) as current:
             assert set(current.list_runs()["run_id"]) == {initial, *written}
             assert current.list_runs()["status"].to_list() == ["completed"] * 11

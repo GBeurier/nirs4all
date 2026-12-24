@@ -175,7 +175,7 @@ def test_models_open_after_an_update_of_numpy(project: Path, tmp_path: Path, ref
     old = f"numpy-{dist.version}.dist-info"
     new = tmp_path / "site" / "numpy-99.1.0.dist-info"
     new.mkdir(parents=True)
-    (new / "METADATA").write_text(dist.read_text("METADATA").replace(f"Version: {dist.version}\n", "Version: 99.1.0\n", 1))
+    (new / "METADATA").write_text(dist.read_text("METADATA").replace(f"Version: {dist.version}\n", "Version: 99.1.0\n", 1), encoding="utf-8")
     (new / "RECORD").write_text(dist.read_text("RECORD").replace(old, new.name))
     answers = _reopen(project, "predict:ridge", "retrain:ridge", "export:ridge", path=(new.parent,))
     _check(answers, reference, f"numpy {version('numpy')} -> 99.1.0")

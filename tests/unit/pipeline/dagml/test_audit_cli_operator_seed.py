@@ -1,6 +1,7 @@
 """The process CLI must use the same seed as its compiled operator campaign."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import nirs4all
 from nirs4all.pipeline.dagml.run_backend import _default_dagml_cli
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the adapter launcher of dag-ml-cli is a shell script")
 @pytest.mark.parametrize("seed", [None, 0, 17])
 def test_real_operator_cli_seed_matches_signed_campaign(monkeypatch, tmp_path, seed):
     cli = _default_dagml_cli()

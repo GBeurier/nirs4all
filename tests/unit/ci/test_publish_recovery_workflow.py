@@ -4,6 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).parents[3]
@@ -52,6 +53,7 @@ def test_manual_publish_remains_opt_in_and_uses_an_immutable_tag() -> None:
         assert any("EXPECTED_TAG_SHA" in step.get("env", {}) and '"$(git rev-parse HEAD)"' in step.get("run", "") for step in job["steps"])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs a step of a Linux workflow in bash")
 def test_default_manual_dry_run_cannot_publish_or_require_a_release(tmp_path: Path) -> None:
     output = tmp_path / "outputs"
     result = subprocess.run(["bash", "-c", _preflight()], env={**os.environ, "EVENT_NAME": "workflow_dispatch", "PUBLISH_RELEASE": "false", "GITHUB_OUTPUT": str(output)}, capture_output=True, text=True, timeout=10)
@@ -60,12 +62,14 @@ def test_default_manual_dry_run_cannot_publish_or_require_a_release(tmp_path: Pa
     assert "registry publication disabled" in result.stdout
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs a step of a Linux workflow in bash")
 def test_manual_publication_refuses_an_unreviewed_branch_before_network_access(tmp_path: Path) -> None:
     result = subprocess.run(["bash", "-c", _preflight()], env={**os.environ, "EVENT_NAME": "workflow_dispatch", "PUBLISH_RELEASE": "true", "GITHUB_REF": "refs/heads/unreviewed", "GITHUB_OUTPUT": str(tmp_path / "outputs")}, capture_output=True, text=True, timeout=10)
     assert result.returncode != 0
     assert "must run from main" in result.stdout
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs a step of a Linux workflow in bash")
 def test_manual_publication_refuses_arbitrary_refs_before_network_access(tmp_path: Path) -> None:
     result = subprocess.run(["bash", "-c", _preflight()], env={**os.environ, "EVENT_NAME": "workflow_dispatch", "PUBLISH_RELEASE": "true", "GITHUB_REF": "refs/heads/main", "INPUT_TAG": "../../main", "GITHUB_OUTPUT": str(tmp_path / "outputs")}, capture_output=True, text=True, timeout=10)
     assert result.returncode != 0

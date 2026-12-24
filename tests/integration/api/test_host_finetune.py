@@ -322,6 +322,8 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
     storage = f"sqlite:///{tmp_path / 'scoped_optuna.sqlite3'}"
     base = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
             "n_trials": 2, "model_params": {"n_components": [1, 2]}, "storage": storage}
+    if mechanism == "subprocess" and sys.platform == "win32":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -577,6 +579,8 @@ def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch,
             return trial.number == 1
 
     monkeypatch.setattr(OptunaManager, "_create_pruner", lambda self, kind: PruneSecond())
+    if mechanism == "subprocess" and sys.platform == "win32":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -710,6 +714,8 @@ def test_legacy_n4m_engine_aliases_route_to_native_host_search(tmp_path, monkeyp
     pytest.importorskip("n4m")
     import nirs4all
 
+    if mechanism == "subprocess" and sys.platform == "win32":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 

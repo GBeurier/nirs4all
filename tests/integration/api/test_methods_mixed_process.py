@@ -643,6 +643,8 @@ def test_named_r_models_sign_independent_controllers(tmp_path: Path) -> None:
         prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas={"invalid": float("nan")})
     with pytest.raises(ValueError, match="independent"):
         prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas=alphas, meta_alpha=0.33)
+    if os.name == "nt":
+        return  # The host itself is refused there, before it looks at the controllers.
     host = MixedProcessHost(tmp_path / "core", tmp_path / "dag", [], [], {f"{R_CONTROLLER}:reference": "substitute"})
     with pytest.raises(ValueError, match="built-in controllers"):
         host._start(tmp_path / "unexpected")

@@ -444,6 +444,7 @@ def test_public_native_global_hpo_isolates_cv_proposals_and_selected_refit(tmp_p
         assert fitted._nirs4all_cv_weight_transfer["coef_sha256"] == hashlib.sha256(source["coef"].tobytes()).hexdigest()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the adapter launcher of dag-ml-cli is a shell script")
 def test_real_inprocess_and_subprocess_refit_agree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cli = dagml_cli_path()
     if not cli.is_file():

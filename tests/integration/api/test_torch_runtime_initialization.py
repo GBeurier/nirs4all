@@ -26,9 +26,11 @@ def _fresh(code: str, *arguments: str) -> subprocess.CompletedProcess[str]:
 @pytest.mark.parametrize("cv", ["no_cv", "cv", "serialized", "configs", "wrapper", "json"])
 def test_cold_public_fit_refit_and_archive_keep_independent_torch_oracle(tmp_path, cv):
     _fresh("""
-import resource,sys
+import sys
 from pathlib import Path
-resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+if sys.platform!="win32":
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
 import pytest
 from tests.integration.api import test_named_torch_nd as case
 assert 'torch._dynamo' not in sys.modules

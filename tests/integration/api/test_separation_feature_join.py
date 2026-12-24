@@ -1,5 +1,6 @@
 """One estimator learns features that each site prepared from its own training rows."""
 
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,8 @@ from nirs4all.operators.models import ResidualModel
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("keyed", [False, True], ids=["shared", "per-site"])
 def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keyed: bool, mechanism: str) -> None:
+    if mechanism == "subprocess" and sys.platform == "win32":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 

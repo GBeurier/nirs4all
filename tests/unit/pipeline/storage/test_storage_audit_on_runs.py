@@ -11,6 +11,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+import nirs4all.api._native_prediction  # noqa: F401  (binds the Core functions before a test replaces them)
 from nirs4all.cli.main import main
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
@@ -289,7 +290,7 @@ def test_a_failed_export_of_a_stored_model_leaves_the_earlier_archive(workspace,
         for item in (workspace / "objects").rglob("*"):
             if item.is_file():
                 item.rename(tmp_path / f"moved-{item.name}")
-        with pytest.raises(RuntimeError, match="No such file"):
+        with pytest.raises(RuntimeError, match=r"os error 2\)"):
             store.export_chain(chain_id, path)
     assert path.read_bytes() == original
     assert [item.name for item in folder.iterdir()] == ["model.n4a"]

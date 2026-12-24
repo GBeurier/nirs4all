@@ -40,6 +40,7 @@ def _command(args: list[str], *, env: dict[str, str] | None = None) -> None:
     not os.environ.get("NIRS4ALL_REQUIRE_HPO_CLI_PARITY") and not dagml_cli_path().exists(),
     reason="the DAG-ML CLI is required",
 )
+@pytest.mark.skipif(os.name == "nt", reason="the adapter launcher of dag-ml-cli is a shell script")
 def test_cli_n4m_and_public_python_score_same_four_source_dag(tmp_path: Path) -> None:
     cohort: MultimodalDataset = _cohort()
     model = _model()

@@ -51,6 +51,7 @@ def test_dependency_projection_excludes_products_metadata_and_executable_hooks(t
     assert (parent / "editable.pth").read_text().startswith("raise RuntimeError")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the CI action runs on Linux only")
 def test_projected_wheel_satisfies_a_real_child_pip_check(tmp_path):
     parent = tmp_path / "parent"
     parent.mkdir()
@@ -99,6 +100,7 @@ def test_sdk_payload_refuses_a_wheel_without_runtime_members(tmp_path):
         helper.sdk_payload(wheel, tmp_path)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the CI action runs on Linux only")
 def test_exports_configure_all_api_cold_consumers_and_launch_the_studio_child(tmp_path, monkeypatch):
     child = tmp_path / "isolated child"
     venv.EnvBuilder(with_pip=False).create(child)
@@ -144,6 +146,8 @@ def test_required_studio_gate_rejects_bad_child_configuration_before_launch(tmp_
     monkeypatch.setenv("NIRS4ALL_STUDIO_PYTHON", sys.executable)  # An obsolete setting must not silently select the parent.
     if configuration != "absent":
         path = tmp_path / "python"
+        if configuration == "not_executable" and os.name == "nt":
+            pytest.skip("Windows has no permission to execute")
         if configuration == "not_executable":
             path.write_text("not an interpreter\n")
         monkeypatch.setenv("NIRS4ALL_STUDIO_INSTALLED_PYTHON", str(path))
@@ -355,6 +359,7 @@ def test_cli_parent_alignment_defaults_off_and_requires_explicit_flag(tmp_path, 
     assert len(captured) == 1 and captured[0].align_parent_public_upstreams is align
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the CI action runs on Linux only")
 def test_ci_action_explicitly_requests_public_parent_alignment_in_its_real_shell(tmp_path, monkeypatch):
     action = yaml.safe_load((HELPER.parents[1] / ".github/actions/prepare-installed-example/action.yml").read_text())
     executable = tmp_path / "bin/python"

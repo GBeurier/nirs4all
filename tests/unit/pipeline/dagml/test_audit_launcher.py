@@ -1,12 +1,16 @@
 """The subprocess launcher supports spaces in both executable paths."""
 
+import os
 import subprocess
 import sys
+
+import pytest
 
 from nirs4all.pipeline.dagml import process_adapter
 from nirs4all.pipeline.dagml.cli_runner import write_launcher_shim
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the adapter launcher of dag-ml-cli is a shell script")
 def test_launcher_quotes_interpreter_and_adapter_paths(tmp_path, monkeypatch):
     directory = tmp_path / "my environment"
     directory.mkdir()

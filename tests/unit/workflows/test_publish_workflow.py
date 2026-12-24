@@ -79,6 +79,7 @@ def test_manual_dispatch_is_guarded_and_registry_publication_is_verified() -> No
     )
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs a step of a Linux workflow in bash")
 @pytest.mark.parametrize(("version", "expected"), [("1.8.0", 1), ("1.7.0", 0), ("1.8.0rc1", 0)])
 def test_release_build_checks_final_citations_even_on_dry_runs(tmp_path: Path, version: str, expected: int) -> None:
     steps = _load_workflow()["jobs"]["build"]["steps"]
@@ -260,6 +261,7 @@ def test_hosted_pytest_runs_the_whole_suite_and_nothing_is_silently_excluded() -
     assert '-m "not gpu"' in " ".join(fast_command) and '-m "not gpu"' in " ".join(shard_command)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="runs a step of a Linux workflow in bash")
 @pytest.mark.parametrize("changed_science", [False, True])
 def test_publication_refuses_checkout_that_differs_from_immutable_tag(tmp_path: Path, changed_science: bool) -> None:
     """Package gates must run against the immutable release commit."""

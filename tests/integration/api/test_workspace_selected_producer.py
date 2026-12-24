@@ -1,5 +1,7 @@
 """A selected workspace REFIT belongs to exactly one measured DAG producer."""
 
+import sys
+
 import numpy as np
 import pytest
 from nirs4all_core import native_workspace, open_workspace
@@ -20,6 +22,8 @@ def _rmse(truth, points):
 @pytest.mark.parametrize("transport", ["pyo3", "cli"])
 @pytest.mark.parametrize("position", ["before_duplication", "inside_feature_merge"])
 def test_workspace_retains_only_the_validation_winning_producer(tmp_path, monkeypatch, transport, position):
+    if transport == "cli" and sys.platform == "win32":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if transport == "pyo3" else "0")
     rng = np.random.default_rng(433)
     train = rng.normal(size=(27, 4)) * [1, 3, 0.5, 2]

@@ -20,6 +20,8 @@ from nirs4all.data import SpectroDataset
 def test_branch_operator_compilation_and_selection_share_seed(monkeypatch, seed, shape, mechanism):
     import dag_ml
 
+    if mechanism == "subprocess" and os.name == "nt":
+        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
     if mechanism == "subprocess":
         cli = Path(os.environ.get("N4A_DAGML_CLI", Path(__file__).resolve().parents[5] / "dag-ml/target/debug/dag-ml-cli"))
         if not cli.is_file():

@@ -1,5 +1,6 @@
 """Reject unusable CLI outputs before any workflow fitting or publication."""
 
+import os
 from argparse import Namespace
 from unittest.mock import Mock
 
@@ -16,6 +17,8 @@ def command(tmp_path, output):
 @pytest.mark.parametrize("destination", ["existing", "archive", "results", "missing_parent", "dangling"])
 def test_output_refused_before_workflow(tmp_path, monkeypatch, destination):
     output = tmp_path / "output.json"
+    if destination == "dangling" and os.name == "nt":
+        pytest.skip("Windows creates the target of a dangling link")
     if destination == "existing":
         output.write_text("preserve")
     elif destination == "archive":
