@@ -91,7 +91,7 @@ see [Pattern 2](#pattern-2-top-k-selection).
 
 The meta-model never learns from a missing prediction. DAG-ML computes the out-of-fold predictions of the base models with inner folds, which cover every row that the meta-model learns from. It drops no row and fills no value.
 
-There are always two inner folds, in the order of the rows (by class for a classification), whatever the splitter of the recipe. They keep repetitions and groups together. If you declare the folds yourself, for example one plant in each fold, the outer score is right: no base model sees the plant that it predicts. But the inner folds mix the plants, so the meta-model weighs the base models for known plants. To separate the plants there too, name their column: `{"split": PredefinedSplit(folds), "group_by": "plant"}`.
+There are always two inner folds, whatever the splitter of the recipe. The rows go to them in turn, by class for a classification, in the order of their row numbers sorted as text (0, 1, 10, 11, ...). They keep repetitions and groups together. If you declare the folds yourself, for example one plant in each fold, the outer score is right: no base model sees the plant that it predicts. But the inner folds mix the plants, so the meta-model weighs the base models for known plants. To separate the plants there too, name their column: `{"split": PredefinedSplit(folds), "group_by": "plant"}`.
 
 The outer folds can still leave training rows without validation. `ShuffleSplit(n_splits=5, test_size=0.2)` validates about two thirds of them. The cross-validation score then covers only these rows. The coverage strategy decides whether the run accepts this:
 
