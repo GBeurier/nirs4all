@@ -347,6 +347,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an RMSECV of 322.28 in one example, where the right value is 1.234. Such a file is
   now refused, and the message names `skiprows`. A title of a file with one or two
   columns is not recognized.
+  - *Two or more unnamed columns before the named ones* look the same and are refused
+    too, where 1.10.0 read them as row names. Declare them: `index_col: [0, 1]`.
 - **Check every result whose training, test or new data name other bands, or the
   same bands in another order.** SDK 1.10.0 matched the columns by position,
   without a message. In one example the test RMSE was 60.48 when the test file

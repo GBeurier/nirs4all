@@ -161,6 +161,28 @@ def test_every_route_gives_the_results_of_the_declared_regression(route: str, tm
             np.testing.assert_array_equal(actual, expected)
 
 
+class _PLSDA(ClassifierMixin, PLSRegression):
+    """The class of the largest response of a PLS on the indicator matrix."""
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> Any:
+        self.classes_, codes = np.unique(y, return_inverse=True)
+        return super().fit(X, np.eye(len(self.classes_))[codes])
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return self.classes_[np.argmax(super().predict(X), axis=1)]
+
+
+@pytest.mark.parametrize("labels", [["low", "mid", "high"], [5, 8, 11]], ids=["text", "numbers"])
+def test_a_classifier_built_on_a_regressor_stays_a_classifier(labels: list[Any], tmp_path: Path) -> None:
+    y = np.array(labels)[np.digitize(MOISTURE, [27, 33])]
+    predicted = np.empty_like(y[TRAIN])
+    for train, validation in KFold(3).split(X[TRAIN]):
+        predicted[validation] = _PLSDA(3).fit(X[TRAIN][train], y[TRAIN][train]).predict(X[TRAIN][validation])
+    with nirs4all.run([KFold(3), _PLSDA(3)], _dataset(y=y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        row = next(row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] == "avg")
+        assert row["val_score"] == pytest.approx(balanced_accuracy_score(y[TRAIN], predicted))
+
+
 @pytest.mark.parametrize("labels", [["low", "mid", "high"], [5, 8, 11]], ids=["text", "numbers"])
 def test_an_archive_of_an_own_classifier_predicts_the_labels(labels: list[Any], tmp_path: Path) -> None:
     y = np.array(labels)[np.digitize(MOISTURE, [27, 33])]

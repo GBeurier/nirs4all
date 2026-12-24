@@ -96,11 +96,15 @@ def test_a_first_row_that_rises_or_falls_steadily_is_a_sample(tmp_path, suffix):
     np.testing.assert_allclose(np.ravel(data.y({})), np.arange(8) + 0.5)
 
 
-@pytest.mark.parametrize("scale", [1, 5], ids=["bands above the values", "bands among the values"])
+@pytest.mark.parametrize(("bands", "scale"), [
+    pytest.param(["1", "2", "3", "4"], 1, id="bands above the values"),
+    pytest.param(["1", "2", "3", "4"], 5, id="bands among the values"),
+    pytest.param(["3.86", "7.72", "11.57", "15.43"], 20, id="rounded to two decimals"),
+])
 @pytest.mark.parametrize("target", ["0", "protein"])
-def test_evenly_spaced_bands_stay_a_header(tmp_path, scale, target):
+def test_evenly_spaced_bands_stay_a_header(tmp_path, bands, scale, target):
     config = {
-        "train_x": write(tmp_path / "x.csv", STEADY * scale, ["1", "2", "3", "4"]),
+        "train_x": write(tmp_path / "x.csv", STEADY * scale, bands),
         "train_y": write(tmp_path / "y.csv", np.arange(8) + 0.5, [target]),
         "train_m": write(tmp_path / "m.csv", np.arange(16).reshape(8, 2), ["0", "1"]),
         "global_params": {"header_unit": "none"},

@@ -89,12 +89,15 @@ def declares_task(estimator: Any, task: str) -> bool:
 
     scikit-learn reads tags. ``class M(BaseEstimator, RegressorMixin)``, the usual order before
     scikit-learn 1.7, hides the tag of its mixin, and a class without ``BaseEstimator`` has no tags.
+    The mixins count only then: a classifier built on ``PLSRegression`` inherits ``RegressorMixin`` too.
     """
     mixin, is_task = (ClassifierMixin, is_classifier) if task == "classification" else (RegressorMixin, is_regressor)
     try:
-        return isinstance(estimator, mixin) or bool(is_task(estimator))
+        if is_classifier(estimator) or is_regressor(estimator):
+            return bool(is_task(estimator))
     except (AttributeError, TypeError):
-        return False
+        pass
+    return isinstance(estimator, mixin)
 
 
 def _predicts_encoded_classes(estimator: Any) -> bool:
