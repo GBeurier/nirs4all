@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from collections.abc import Sequence
 from hashlib import sha256
 from typing import Any, cast
@@ -624,7 +625,13 @@ def run_scoped_finetune(
     if engine == "n4m" and len(folds) > 1 and params.get("pruner", "none") != "none":
         request["progressive_pruning"] = True
     if inner_cv is not None:
-        request["fold_score_reduction"] = params.get("eval_mode", "best")
+        reduction = request["fold_score_reduction"] = params.get("eval_mode", "mean")
+        if reduction != "mean" and len(folds) > 1:
+            warnings.warn(
+                f"finetune_params eval_mode={reduction!r} ranks each candidate by the best of its {len(folds)} fold scores, not by their mean. "
+                "A candidate that is good on one easy fold can win.",
+                UserWarning, stacklevel=2,
+            )
     try:
         native_kwargs: dict[str, Any] = {"candidate_callback_factory": candidate_callback_factory}
         if study is not None and params.get("storage"):

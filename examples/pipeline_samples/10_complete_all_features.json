@@ -57,7 +57,7 @@
               "finetune_params": {
                 "n_trials": 5,
                 "approach": "single",
-                "eval_mode": "best",
+                "eval_mode": "mean",
                 "sampler": "random",
                 "verbose": 0,
                 "model_params": {"n_components": {"type": "int", "low": 2, "high": 10}}

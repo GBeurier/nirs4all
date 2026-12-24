@@ -2,6 +2,7 @@
 
 import json
 import sys
+import warnings
 from pathlib import Path
 from types import ModuleType
 
@@ -30,7 +31,7 @@ def _data():
     return X, (X @ np.arange(1.0, 7.0) + rng.normal(scale=0.25, size=40)).astype(np.float32)
 
 
-def _assert_matches_scikit_learn(result, X, y, *, eval_mode="best", splitter=None):
+def _assert_matches_scikit_learn(result, X, y, *, eval_mode="mean", splitter=None):
     """Recompute every inner search and the outer CV score of a PLS run without nirs4all."""
     def squared_errors(train, validation, params):
         model = PLSRegression(**params).fit(X[train], y[train].astype(float))
@@ -55,13 +56,13 @@ def _assert_matches_scikit_learn(result, X, y, *, eval_mode="best", splitter=Non
     assert result.cv_best_score == pytest.approx(np.sqrt(np.mean(np.concatenate(outer))), rel=1e-6)
 
 
-def _run(X, y, tmp_path, *, sampler="grid", model_params=None, n_trials=2, approach="single", eval_mode="best", splitter=None):
+def _run(X, y, tmp_path, *, sampler="grid", model_params=None, n_trials=2, approach="single", eval_mode="mean", splitter=None):
     import nirs4all
 
     return nirs4all.run(
         [StandardScaler(), splitter if splitter is not None else ShuffleSplit(2, test_size=0.25, random_state=42),
          {"model": PLSRegression(), "finetune_params": {
-             "approach": approach, "eval_mode": eval_mode, "sampler": sampler, "verbose": 0, "seed": 42,
+             "approach": approach, **({} if eval_mode is None else {"eval_mode": eval_mode}), "sampler": sampler, "verbose": 0, "seed": 42,
              "n_trials": n_trials, "model_params": model_params or {"n_components": [1, 2]},
          }}],
         (X, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
@@ -145,6 +146,13 @@ def test_grid_exhaustion_stops_before_budget_without_duplicate_trials(tmp_path):
     result.close()
 
 
+def test_a_grid_larger_than_the_budget_gives_both_numbers(tmp_path):
+    X, y = _data()
+    with pytest.warns(UserWarning, match="has 2 combinations and n_trials is 1: 1 are not tried") as caught:
+        _run(X, y, tmp_path, n_trials=1).close()
+    assert sum("combinations" in str(item.message) for item in caught) == 1
+
+
 def test_failed_inner_fit_propagates_once_without_retry(tmp_path, monkeypatch):
     X, y = _data()
     calls = []
@@ -159,13 +167,17 @@ def test_failed_inner_fit_propagates_once_without_retry(tmp_path, monkeypatch):
     assert calls == [1]
 
 
-@pytest.mark.parametrize("eval_mode", ["best", "mean", "robust_best"])
+@pytest.mark.parametrize("eval_mode", [None, "best", "mean", "robust_best"])
 @pytest.mark.parametrize("splitter", [KFold(3, shuffle=True, random_state=19), ShuffleSplit(2, test_size=0.25, random_state=42)])
 def test_grouped_uses_exact_native_fold_reduction_and_inner_policy(tmp_path, monkeypatch, eval_mode, splitter):
     import nirs4all
 
     X, y = _data()
-    result = _run(X, y, tmp_path, approach="grouped", eval_mode=eval_mode, splitter=splitter)
+    ranks_by_mean = eval_mode in (None, "mean")
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        result = _run(X, y, tmp_path, approach="grouped", eval_mode=eval_mode, splitter=splitter)
+    assert any("ranks each candidate by the best of its" in str(item.message) for item in seen) is not ranks_by_mean
     fitted = result._dagml_refit_artifacts[0]["estimator"]
     evidence = fitted._nirs4all_host_hpo
     expected_folds = list(splitter.split(X, y))
@@ -179,7 +191,7 @@ def test_grouped_uses_exact_native_fold_reduction_and_inner_policy(tmp_path, mon
             model = make_pipeline(StandardScaler(), PLSRegression(**trial["params"])).fit(X[train], y[train].astype(float))
             independent.append(float(np.sqrt(np.mean((model.predict(X[val]).ravel() - y[val]) ** 2))))
         np.testing.assert_allclose(list(trial["objective_fold_scores"].values()), independent, rtol=1e-7, atol=1e-7)
-        expected_score = np.mean(independent) if eval_mode == "mean" else min(independent)
+        expected_score = np.mean(independent) if ranks_by_mean else min(independent)
         assert trial["score"] == pytest.approx(expected_score, rel=1e-7, abs=1e-7)
         assert trial["scores"]["reports"], "native reports remain evidence, not replaced by aggregate objectives"
     for search in fitted._nirs4all_host_hpo_history:

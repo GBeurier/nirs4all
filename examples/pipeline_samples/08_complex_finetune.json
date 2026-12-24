@@ -31,7 +31,7 @@
         "seed": 42,
         "n_trials": 15,
         "approach": "single",
-        "eval_mode": "best",
+        "eval_mode": "mean",
         "sampler": "grid",
         "verbose": 0,
         "model_params": {
@@ -90,7 +90,7 @@
         "seed": 42,
         "n_trials": 30,
         "approach": "grouped",
-        "eval_mode": "best",
+        "eval_mode": "mean",
         "sampler": "tpe",
         "metric": "rmse",
         "verbose": 0,
@@ -120,7 +120,7 @@
         "seed": 42,
         "n_trials": 25,
         "approach": "single",
-        "eval_mode": "best",
+        "eval_mode": "mean",
         "sampler": "random",
         "model_params": {
           "alpha": {

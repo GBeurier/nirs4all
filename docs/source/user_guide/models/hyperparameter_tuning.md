@@ -59,7 +59,7 @@ print(f"Best score: {result.best_score:.4f}")
         "sampler": "tpe",            # Search method
         "verbose": 1,                # Logging verbosity (0, 1, or 2)
         "approach": "single",        # Tuning approach
-        "eval_mode": "best",         # For grouped: "best", "mean", "robust_best"
+        "eval_mode": "mean",         # For grouped: "mean" (default), "best", "robust_best"
         "seed": 42,                  # Reproducible optimization
         "metric": "rmse",           # Metric to optimize (auto-infers direction)
         "pruner": "median",          # Prune unpromising trials
@@ -127,6 +127,7 @@ integer ranges. For example, `("int", 1, 3)` visits the same choices as
 `[1, 2, 3]`. List the desired values for continuous or log-spaced axes.
 Use `auto` to let the SDK choose TPE for ranges. Optuna materializes the
 Cartesian product up front, even if the trial budget stops the search early.
+When `n_trials` is smaller than the grid, a warning gives both numbers.
 
 ### Pruning
 
@@ -195,8 +196,9 @@ Optimizes separately for each preprocessing variant:
 <!-- docs-test: skip, part of a step -->
 ```python
 "approach": "grouped",
-"eval_mode": "best"  # or "mean" or "robust_best"
+"eval_mode": "mean"  # the default
 ```
+- **`eval_mode`**: `"mean"` ranks a trial by the mean of its fold scores. `"best"` and `"robust_best"` rank it by its best single fold, so a trial that is good on one easy fold can win. The default was `"best"` before 1.11.
 - **Balanced**: Each preprocessing gets its own optimal hyperparameters
 - **Use when**: Using `feature_augmentation` to compare preprocessings
 
@@ -458,7 +460,8 @@ set it to `"optuna"`) to go back.
 `scipy.stats.qmc.Sobol`), `lhs`, `ternary` (unimodal integers, e.g. PLS
 `n_components`), `ga`, `pso`, `cmaes` (continuous spaces), `tpe`
 (mixed/conditional spaces), `gp_ei` (Bayesian, sample-efficient). `auto` maps to
-`tpe`; the Optuna-only `grid` maps to `random`.
+`tpe`. `grid` is refused with a message, because the n4m optimizer has no grid
+sampler: remove `"engine": "n4m"` to search a grid with Optuna.
 
 **Pruners.** `median`, `successive_halving` (ASHA), `hyperband`, and `racing`.
 Pruning reports each fold's aggregated score and stops unpromising trials early.

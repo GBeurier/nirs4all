@@ -637,7 +637,7 @@ pipeline = [
             "n_trials": 20,
             "verbose": 2,
             "approach": "single",
-            "eval_mode": "best",
+            "eval_mode": "mean",
             "sample": "grid",
             "model_params": {
                 'n_components': ('int', 1, 30),  # Tuple: (type, min, max)
@@ -651,7 +651,7 @@ pipeline = [
 - `n_trials`: Number of optimization trials
 - `verbose`: 0=silent, 1=basic, 2=detailed
 - `approach`: "single", "grouped", or "individual"
-- `eval_mode`: "best" or "avg" (for grouped approach)
+- `eval_mode`: how the fold scores rank a trial: "mean" (default) or "best", the best single fold
 - `sample`: Optimizer strategy ("tpe", "random", "grid", "cmaes", "binary" or "auto")
 - `model_params`: Dict of parameters to optimize
   - Value format: `(type, min, max)` for ranges
@@ -668,7 +668,7 @@ pipeline = [
         "n_trials": 20,
         "verbose": 2,
         "approach": "single",
-        "eval_mode": "best",
+        "eval_mode": "mean",
         "sample": "grid",
         "model_params": {
             "n_components": ["int", 1, 30]

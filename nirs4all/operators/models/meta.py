@@ -380,7 +380,7 @@ class MetaModel(BaseModelOperator):
             'model_params': model_params,
             'n_trials': control.get('n_trials', 50),
             'approach': control.get('approach', 'grouped'),
-            'eval_mode': control.get('eval_mode', 'best'),
+            'eval_mode': control.get('eval_mode', 'mean'),
             'verbose': control.get('verbose', 0),
         }
         # Forward any additional control keys

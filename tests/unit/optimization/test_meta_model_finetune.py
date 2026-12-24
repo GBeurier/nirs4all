@@ -47,7 +47,7 @@ class TestMetaModelGetFinetuneParams:
 
         assert fp["n_trials"] == 50
         assert fp["approach"] == "grouped"
-        assert fp["eval_mode"] == "best"
+        assert fp["eval_mode"] == "mean"
         assert fp["verbose"] == 0
 
     def test_all_control_keys_forwarded(self):

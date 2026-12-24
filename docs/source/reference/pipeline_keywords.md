@@ -163,7 +163,7 @@ This model-local API is separate from the full multimodal `tuning` API.
 | `sampler` | Selects adaptive trial sequence and may change the winner. | Supported. | Partial: some names remap internally. | Host Optuna/n4m. |
 | `pruner` | Selects adaptive pruning/early stopping and may change the winner. | Supported. | Partial: overlapping but not identical pruner vocabulary. | Host Optuna/n4m use native fold-score feedback; deterministic lowering rejects it. |
 | `approach` | Controls fold search strategy and may change trial ranking/winner. | Supported. | Partial. | Deterministic: `grouped`; host Optuna/n4m: `single`, `grouped`, or `individual` with a fresh training-only search per outer fold and refit. |
-| `eval_mode` | Aggregates trial scores and may change ranking/winner. | Partial. | Partial. | Deterministic: `mean`; host Optuna/n4m: `best` or `mean` for grouped search. |
+| `eval_mode` | Aggregates trial scores and may change ranking/winner. | Partial. | Partial. | Deterministic: `mean`; host Optuna/n4m: `mean` (default) or `best` for grouped search. |
 | `train_params` | Configures trial-fit kwargs, not terminal refit kwargs. | Supported. | Supported. | Host Optuna/n4m sample supported estimator controls; deterministic lowering rejects it. |
 
 (execution-engine-versus-optimizer-engine)=

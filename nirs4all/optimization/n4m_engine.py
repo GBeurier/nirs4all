@@ -143,7 +143,7 @@ class N4MFinetuneManager:
 
         approach = params.get("approach", "grouped")
         n_trials = int(params.get("n_trials", 50))
-        eval_mode = params.get("eval_mode", "best")
+        eval_mode = params.get("eval_mode", "mean")
         verbose = int(params.get("verbose", 0))
 
         if verbose > 1:
@@ -185,7 +185,7 @@ class N4MFinetuneManager:
             raise ValueError(f"Unknown approach '{approach}'. Valid: single, grouped, individual")
         p["approach"] = approach
 
-        em = self._normalize_token(p.get("eval_mode"), default="best")
+        em = self._normalize_token(p.get("eval_mode"), default="mean")
         if em == "avg":
             em = "mean"
         if em not in ("best", "mean", "robust_best"):

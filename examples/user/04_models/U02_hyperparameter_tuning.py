@@ -358,7 +358,7 @@ result_grouped = nirs4all.run(
                 "sampler": "grid",
                 "verbose": 1,
                 "approach": "grouped",       # Search per preprocessing
-                "eval_mode": "best",         # Use best trial per group
+                "eval_mode": "mean",         # Rank a trial by the mean of its fold scores
                 "model_params": {
                     "n_components": ('int', 2, 8),
                 },
@@ -478,7 +478,7 @@ Hyperparameter Tuning Configuration:
       "sampler": "tpe",                   # Search method
       "verbose": 1,                      # 0=silent, 1=basic, 2=detailed
       "approach": "single",              # Tuning approach
-      "eval_mode": "best",               # For grouped: "best" or "mean"
+      "eval_mode": "mean",               # For grouped: "mean" or "best"
       "seed": 42,                        # Reproducible optimization
       "pruner": "median",               # Prune unpromising trials
       "metric": "rmse",                  # Metric to optimize (auto-infers direction)

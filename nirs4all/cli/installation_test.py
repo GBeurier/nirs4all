@@ -407,7 +407,7 @@ def test_integration() -> bool:
                         "n_trials": 15,  # More trials for better optimization
                         "verbose": 0,
                         "approach": "grouped",  # Test grouped approach
-                        "eval_mode": "best",
+                        "eval_mode": "mean",
                         "model_params": {
                             'n_components': ('int', 1, 5),  # Safe range for small training sets
                         },

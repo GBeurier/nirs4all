@@ -333,7 +333,7 @@ model_finetune = {
         "n_trials": 20,
         "verbose": 2,
         "approach": "single",           # "single" | "grouped" | "individual"
-        "eval_mode": "best",            # "best" | "mean" | "robust_best"
+        "eval_mode": "mean",            # "mean" | "best" | "robust_best"
         "sampler": "grid",              # "auto" | "grid" | "tpe" | "random" | "cmaes"
         "seed": 42,                     # Reproducible optimization
         "metric": "rmse",              # Metric to optimize (auto-infers direction)

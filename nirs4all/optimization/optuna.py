@@ -389,7 +389,7 @@ class OptunaManager:
         if "approach" in params:
             params["approach"] = approach
 
-        eval_mode = self._normalize_token(params.get("eval_mode"), default="best")
+        eval_mode = self._normalize_token(params.get("eval_mode"), default="mean")
         if eval_mode in _EVAL_MODE_ALIASES:
             eval_mode = _EVAL_MODE_ALIASES[eval_mode]
         if "eval_mode" in params:
@@ -544,7 +544,7 @@ class OptunaManager:
         X_train, context = finetune_inputs(dataset, context, controller, X_train)
         # Extract configuration
         strategy = finetune_params.get("approach", "grouped")
-        eval_mode = finetune_params.get("eval_mode", "best")
+        eval_mode = finetune_params.get("eval_mode", "mean")
         n_trials = finetune_params.get("n_trials", 50)
         verbose = finetune_params.get("verbose", 0)
         phases = finetune_params.get("phases")
