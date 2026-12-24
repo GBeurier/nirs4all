@@ -13,7 +13,7 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>152</strong> of 165</td><td><strong>140</strong> of 165</td><td><strong>140</strong> of 165</td><td><strong>141</strong> of 165</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>153</strong> of 166</td><td><strong>141</strong> of 166</td><td><strong>141</strong> of 166</td><td><strong>142</strong> of 166</td></tr>
 <tr><td>Pending scenario</td><td>13</td><td>25</td><td>25</td><td>24</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>339</strong> of 342</td><td><strong>341</strong> of 342</td><td><strong>342</strong> of 342</td><td><strong>330</strong> of 342</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>333</td><td>336</td><td>336</td><td>336</td></tr>
@@ -153,22 +153,6 @@ most cases comes first. The reasons are those of the conformance files.
 
 <p>Affected: <code>augmentation.mixup.local_mixup#augmenter</code>, <code>augmentation.mixup.mixup#augmenter</code></p>
 
-### Methods: `augmentation.splines.spline_y_perturbations`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">scope</span> No entry for: R, Octave, Node/WASM.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>Python (1)</td><td>Pipeline, refused by this host: With all rows in one call this node uses the range of these rows, so the SDK augments inside each fold. That route has no Methods downstream model; a Python model works.</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <code>augmentation.splines.spline_y_perturbations#augmenter@batch</code></p>
-<p><strong>Note on Python.</strong> Only the Python battery runs this form of the case. No entry for another host means that it was not run there. Source: <code>nirs4all/tests/batteries/test_methods_nodes.py</code>.</p>
-
 ### Other valid result: `native.conformal`
 
 <span class="sd-badge sd-bg-warning sd-bg-text-warning">valid difference</span> No entry for: Python, R, Octave.
@@ -206,7 +190,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
 <tr><td><a href="#scenarios-host-transfer">host.transfer</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
 <tr><td><a href="#scenarios-host-tune">host.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td></tr>
-<tr><td><a href="#scenarios-native-classification">native.classification</a></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">1/2</span></td></tr>
+<tr><td><a href="#scenarios-native-classification">native.classification</a></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td></tr>
 <tr><td><a href="#scenarios-native-conformal">native.conformal</a></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td><td><span class="sd-badge sd-outline-success sd-text-success">5/5</span></td></tr>
 <tr><td><a href="#scenarios-native-generator">native.generator</a></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td></tr>
 <tr><td><a href="#scenarios-native-groups">native.groups</a></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td><td><span class="sd-badge sd-outline-success sd-text-success">7/7</span></td></tr>
@@ -281,13 +265,14 @@ The number of scenarios that each host passes. A family is the first part of the
 </details>
 
 <details>
-<summary>native.classification: 2 scenarios</summary>
+<summary>native.classification: 3 scenarios</summary>
 <div id="scenarios-native-classification">
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th></tr></thead>
 <tbody>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.classification.pls_logistic.yaml">native.classification.pls_logistic</a><br>Three-class PLS-logistic: labels, probabilities and scores recomputed from OOF</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.classification.selector_labels.yaml">native.classification.selector_labels</a><br>A selector reads the classes 1, 2 and 10 as 0, 1 and 2</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.classification.text_classes.yaml">native.classification.text_classes</a><br>Text class labels<br><small>All hosts. Pending: The native route accepts int64 class vectors only, with <code>steps</code> as with the DAG-ML DSL; the class vocabulary for text labels is not reachable from Core run_pipeline</small></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
 </tbody>
 </table>
@@ -841,7 +826,6 @@ that the host file declares a tolerance and its cause.
 <tr><td><code>splines.spline_x_perturbations</code><br><small>augmenter</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span><br><small>within tolerance</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>splines.spline_x_simplification</code><br><small>augmenter</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span><br><small>within tolerance</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>splines.spline_y_perturbations</code><br><small>augmenter</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span><br><small>within tolerance</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
-<tr><td><code>splines.spline_y_perturbations</code><br><small>augmenter@batch</small></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pipeline: refused</span></td><td>form not run</td><td>form not run</td><td>form not run</td></tr>
 <tr><td><code>wavelength.local_warp</code><br><small>augmenter</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span><br><small>within tolerance</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>wavelength.wavelength_shift</code><br><small>augmenter</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span><br><small>within tolerance</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>
 <tr><td><code>wavelength.wavelength_stretch</code><br><small>augmenter</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span><br><small>within tolerance</small></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td><td><span class="sd-badge sd-outline-success sd-text-success">equal</span></td></tr>

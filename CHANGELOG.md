@@ -21,6 +21,12 @@
   these three values in the recipe. Trained `.n4a` models predict as before.
   Rust portable sessions are written as `nirs4all-core.portable-session.v2`;
   stored v1 sessions load and predict as before.
+- **Changed results.** In a classification, a selector, a sample filter or a
+  splitter that reads the target gets the numbers 0 to K-1, in the order of the
+  labels, as with `nirs4all.run`. It got the labels, so naming the same classes
+  1, 2, 10 or 0, 1, 2 gave other wavelengths. You are affected when your labels
+  are not 0, 1, 2, ... The predicted classes keep your labels, and saved models
+  predict as before.
 - `query` accepts `arrays: false`, to list scores without the values of each
   sample. A write returns after its files and their folder are on the disk.
 - Python, R, Octave and JavaScript warn about the runs of a project that

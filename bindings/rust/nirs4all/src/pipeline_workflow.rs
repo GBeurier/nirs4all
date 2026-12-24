@@ -779,6 +779,39 @@ mod operand_tests {
         assert!(run(steps(snv, json!({"target_source":1})), json!({}), data).is_err());
     }
 
+    /// A splitter, a sample filter and a selector read the classes 1, 2, 10 as 0, 1, 2.
+    #[test]
+    fn class_labels_do_not_change_the_supervised_steps() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let outcome = |labels: [i64; 3]| {
+            let mut data = crate::test_fixture::dense_training_record();
+            let y = (0..12).map(|i| labels[i * 7 % 12 / 4]).collect::<Vec<_>>();
+            data["dataset"]["task_type"] = json!("classification");
+            data["dataset"]["y"] = json!({"dtype":"int64","shape":[12],"values":y});
+            let steps = json!([
+                {"method_id":"splitters.spxy_fold","role":"splitter","params":{"n_splits":3}},
+                {"method_id":"filters.y_outlier","role":"sample_filter","params":{"method":"zscore","threshold":1.3}},
+                {"method_id":"filters.correlation","role":"selector","params":{"top_k":2}},
+                {"method_id":"models.classification.pls_logistic","role":"classifier","params":{"n_components":1}}]);
+            let mut record = run(steps, json!({}), data).unwrap();
+            let folds = record["training_outcome"]["effective_plan"]["fold_set"]["folds"].take();
+            let mut classes = record["training_outcome"]["oof_averages"][0]
+                ["classification_probabilities"]
+                .take();
+            assert_eq!(classes["class_labels"], json!(labels.map(|v| v as f64)));
+            (
+                folds,
+                classes["sample_ids"].take(),
+                classes["values"].take(),
+            )
+        };
+        let expected = outcome([0, 1, 2]);
+        assert_eq!(expected.1.as_array().unwrap().len(), 12);
+        assert_eq!(outcome([1, 2, 10]), expected);
+    }
+
     fn ridge() -> Value {
         json!([{"method_id":"preprocessing.scaling.standard_scale","role":"transformer"},
             {"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":0.5}}])

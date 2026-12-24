@@ -11,7 +11,4 @@ recipe_file: data/portable_no_model.yaml
 operations: [fit]
 # nirs4all-core 0.10.0 refuses with the same text.
 expect:
-  outcome:
-    refused:
-      default: "one terminal regressor required"
-      r: "portable execution requires a native model"
+  outcome: {refused: "one terminal regressor required"}

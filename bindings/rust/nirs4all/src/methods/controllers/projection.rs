@@ -6,6 +6,7 @@ use crate::methods::{
 };
 use dag_ml_core::SampleId;
 use serde_json::Value;
+use std::borrow::Cow;
 
 fn invalid(reason: impl Into<String>) -> DagMlError {
     DagMlError::RuntimeValidation(reason.into())
@@ -543,6 +544,26 @@ impl<'a> NativeInputs<'a> {
 }
 
 impl Layout {
+    /// The targets that a step reads as `y`. A class is its rank, 0 to K-1, so
+    /// that its label has no effect. An augmenter returns targets: it keeps labels.
+    pub fn targets<'a>(
+        &self,
+        method: &NativeMethod,
+        rows: &'a NumericView,
+    ) -> Option<Cow<'a, NumericMatrix>> {
+        let mut y = Cow::Borrowed(rows.y.as_ref()?);
+        if !method.roles.contains(&N4mRole::Augmenter) {
+            for (column, name) in rows.target_names.iter().enumerate() {
+                if let Some(labels) = self.data.classes.get(name) {
+                    for row in y.to_mut().values.chunks_mut(rows.target_names.len()) {
+                        row[column] = labels.partition_point(|v| *v < row[column]) as f64;
+                    }
+                }
+            }
+        }
+        Some(y)
+    }
+
     /// The caller has already restricted supervised rows to observed targets.
     pub fn invoke<T>(
         &self,
@@ -564,11 +585,10 @@ impl Layout {
             .y_validity_masks
             .as_ref()
             .is_some_and(|m| m.iter().flatten().any(|b| !*b));
-        let y = if method.uses("y") && !partial {
-            rows.y.as_ref().map(matrix).transpose()?
-        } else {
-            None
-        };
+        let y = (method.uses("y") && !partial)
+            .then(|| self.targets(method, rows))
+            .flatten();
+        let y = y.as_deref().map(matrix).transpose()?;
         let labels = (method.uses("labels") && !partial && rows.y.is_some())
             .then(|| class_labels(rows, &method.method_id))
             .transpose()?;

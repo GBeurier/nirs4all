@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave and JavaScript.
 This folder holds the tests that prove it, once for all four SDKs.
 
-- **`scenarios/`**: 165 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 166 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs

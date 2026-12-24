@@ -27,6 +27,9 @@ pub struct MethodsDatasetOperands {
     pub group_codes: BTreeMap<String, i64>,
     #[serde(skip)]
     pub influence: BTreeMap<String, f64>,
+    /// Target -> sorted class labels of the training rows. Empty for a regression.
+    #[serde(skip)]
+    pub classes: BTreeMap<String, Vec<f64>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

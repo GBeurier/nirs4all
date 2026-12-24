@@ -539,6 +539,37 @@ def classification(data, anchors, x, y, ids, folds, parts, query):
     text = copy.deepcopy(rec)
     text["dataset"]["y"] = {"dtype": "<U6", "shape": [40], "values": [{3: "medium", 7: "high", 11: "low"}[int(c)] for c in codes]}
     write(data / "native_spectra_text_classes.json", text)
+    selector_labels(data, anchors, x, rec, held, train, ids, query)
+
+
+def selector_labels(data, anchors, x, rec, held, train, ids, query):
+    """A selector reads the rank of each class. With the labels 1, 2, 10 as numbers it takes other columns."""
+    rec = copy.deepcopy(rec)
+    rank = np.searchsorted([3, 7, 11], rec["dataset"]["y"]["values"])
+    codes = np.array([1, 2, 10])[rank]
+    rec["dataset"]["y"]["values"] = codes.tolist()
+    write(data / "native_spectra_uneven_classes.json", rec)
+
+    def columns(rows, y):
+        r = np.abs([np.corrcoef(column, y[rows])[0, 1] for column in x[rows].T])
+        return np.sort(np.argsort(-r)[:4])
+
+    def predict(rows, rows_x):
+        keep = columns(rows, rank)
+        assert keep.tolist() != columns(rows, codes).tolist()
+        return roles.PLSLogistic(n_components=2).fit(x[np.ix_(rows, keep)], codes[rows]).predict(rows_x[:, keep])
+
+    oof = {}
+    for valid in held:
+        labels = predict([i for i in train if i not in valid], x[valid])
+        oof.update({ids[i]: float(label) for i, label in zip(valid, labels, strict=True)})
+    scores = class_scores(codes[train], [oof[ids[i]] for i in train])
+    write(anchors / "native.classification.selector_labels.json", {
+        "provenance": provenance("numpy", "nirs4all.run gives a selector the numbers 0 to K-1 in the order of the labels", "n4m PLSLogistic gives the labels; NumPy gives the selected columns", sklearn_scores=scores),
+        "selection": {"ranked_scores": [scores["balanced_accuracy"]]},
+        "oof": oof,
+        "replay": {"sample_ids": query["sample_ids"], "values": predict(train, np.asarray(query["x"], dtype=float)).astype(float).tolist()},
+    }, 1)
 
 
 # ------------------------------------------------------------ portable

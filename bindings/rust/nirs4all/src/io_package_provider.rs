@@ -327,6 +327,19 @@ impl DatasetPackageMethodsProvider {
             }
         }
         operands.prepare(&relations).map_err(|e| e.to_string())?;
+        let train = package.partitions.get("train").filter(|_| classification);
+        for (_, block) in train.into_iter().flat_map(|part| &part.payloads) {
+            if let PayloadBlock::TargetTable(table) = block {
+                for (column, name) in table.headers.iter().enumerate() {
+                    let cells = table.matrix.data.iter().zip(&table.matrix.validity);
+                    let cells = cells.skip(column).step_by(table.headers.len());
+                    let mut labels: Vec<_> = cells.filter(|c| *c.1).map(|c| *c.0).collect();
+                    labels.sort_by(f64::total_cmp);
+                    labels.dedup();
+                    operands.classes.insert(name.clone(), labels);
+                }
+            }
+        }
         let mut target_masks = None;
         let mut warnings = Vec::new();
         for audit in &package.audits {

@@ -13,7 +13,4 @@ recipe:
   pipeline:
     - {model: {class: n4m.PLS}, param: n_components, _range_: [1, 3, 0]}
 expect:
-  outcome:
-    refused:
-      default: "integer in 1..i32::MAX required"
-      r: "n_components range is outside its allowed range"
+  outcome: {refused: "integer in 1..i32::MAX required"}

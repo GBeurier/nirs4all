@@ -13,4 +13,4 @@ recipe:
   pipeline:
     - {model: {class: n4m.PLS}, param: n_components, _range_: [3, 1, 1]}
 expect:
-  outcome: {refused: {default: "range start exceeds stop", r: "range start exceeds stop"}}
+  outcome: {refused: "range start exceeds stop"}

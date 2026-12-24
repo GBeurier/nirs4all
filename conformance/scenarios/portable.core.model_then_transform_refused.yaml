@@ -14,4 +14,4 @@ recipe:
     - {model: {class: n4m.PLS, params: {n_components: 2}}}
     - {class: n4m.SNV}
 expect:
-  outcome: {refused: {default: "model must be the final step", r: "the model must be final"}}
+  outcome: {refused: "model must be the final step"}

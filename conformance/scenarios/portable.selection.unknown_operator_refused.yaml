@@ -11,7 +11,4 @@ recipe_file: data/portable_unknown_operator.json
 operations: [fit]
 # nirs4all-core 0.10.0 refuses with the same text.
 expect:
-  outcome:
-    refused:
-      default: "unsupported profile/operator nirs4all.operators.transforms.StandardNormalVariat"
-      r: "unsupported portable class: nirs4all.operators.transforms.StandardNormalVariat"
+  outcome: {refused: "unsupported profile/operator nirs4all.operators.transforms.StandardNormalVariat"}

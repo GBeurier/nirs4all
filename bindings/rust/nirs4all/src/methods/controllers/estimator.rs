@@ -1522,11 +1522,10 @@ impl MethodsEstimatorController {
                     .filter(|masks| masks.iter().any(|row| row.contains(&false)));
                 let y_required = method.supervised();
                 let apply = |rows: &NumericView, with_y: bool| -> Result<Vec<bool>> {
-                    let y = if with_y {
-                        rows.y.as_ref().map(matrix).transpose()?
-                    } else {
-                        None
-                    };
+                    let y = with_y
+                        .then(|| features.layout.targets(&method.info, rows))
+                        .flatten();
+                    let y = y.as_deref().map(matrix).transpose()?;
                     let x = matrix(&rows.x)?;
                     operator_clock(|| estimator.apply_mask(&context, x, y))
                         .map_err(|error| native_error("apply_mask", error))

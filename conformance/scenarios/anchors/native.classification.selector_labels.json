@@ -1,0 +1,75 @@
+{
+ "provenance": {
+  "method": "numpy",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all.run gives a selector the numbers 0 to K-1 in the order of the labels",
+  "cross_checks": {
+   "sklearn_scores": {
+    "accuracy": 0.8888888888888888,
+    "balanced_accuracy": 0.8859751359751361,
+    "f1": 0.8903846153846153
+   }
+  },
+  "shares_component": "n4m PLSLogistic gives the labels; NumPy gives the selected columns"
+ },
+ "selection": {
+  "ranked_scores": [
+   0.8859751359751361
+  ]
+ },
+ "oof": {
+  "nir-36": 2.0,
+  "nir-37": 1.0,
+  "nir-03": 10.0,
+  "nir-04": 10.0,
+  "nir-39": 1.0,
+  "nir-05": 1.0,
+  "nir-00": 1.0,
+  "nir-06": 1.0,
+  "nir-01": 2.0,
+  "nir-07": 1.0,
+  "nir-19": 2.0,
+  "nir-08": 2.0,
+  "nir-20": 1.0,
+  "nir-09": 10.0,
+  "nir-21": 10.0,
+  "nir-10": 10.0,
+  "nir-22": 1.0,
+  "nir-23": 2.0,
+  "nir-12": 2.0,
+  "nir-30": 2.0,
+  "nir-13": 2.0,
+  "nir-25": 2.0,
+  "nir-31": 2.0,
+  "nir-14": 1.0,
+  "nir-26": 10.0,
+  "nir-32": 10.0,
+  "nir-15": 10.0,
+  "nir-27": 10.0,
+  "nir-33": 1.0,
+  "nir-16": 1.0,
+  "nir-28": 1.0,
+  "nir-34": 1.0,
+  "nir-17": 1.0,
+  "nir-29": 2.0,
+  "nir-35": 2.0,
+  "nir-18": 2.0
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   1.0,
+   2.0,
+   2.0,
+   1.0
+  ]
+ }
+}
