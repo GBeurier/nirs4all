@@ -78,6 +78,14 @@ def test_an_archive_before_1_11_gets_the_defaults_of_1_10() -> None:
     assert read_recipe([step], "1.11.0") == [step]
 
 
+def test_a_search_of_1_10_keeps_its_rule() -> None:
+    """The optimizer ranked a trial by its best fold. A plain grid always took the mean of the folds."""
+    grid = {"model_params": {"n_components": [1, 2]}}
+    steps = [{"model": "n4m.PLS", "finetune_params": tuning} for tuning in ({**grid, "n_trials": 2}, {**grid, "n_trials": 2, "eval_mode": "mean"}, grid)]
+    assert [step["finetune_params"].get("eval_mode") for step in read_recipe(steps, "1.10.0")] == ["best", "mean", None]
+    assert read_recipe(steps, "1.11.0") == steps
+
+
 def test_an_archive_and_a_workspace_hold_every_parameter(tmp_path: Path) -> None:
     X = np.random.default_rng(0).normal(size=(30, 12))
     recipe = ["n4m:preprocessing.scatter.snv", KFold(3), {"model": roles.PLSRegression()}]

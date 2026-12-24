@@ -571,9 +571,10 @@ same values. `nirs4all.retrain` writes the new names in the recipe. It refuses
 
 The recipe in an archive of 1.10.0 leaves out the parameters that had their default.
 `nirs4all.retrain` completes it with the defaults of Methods 1.10.0, so it trains the same
-method. An archive of a sweep holds a fitted model and no recipe, so this does not apply:
-run the recipe again with the values that you need. Archives and workspaces of 1.11 hold
-every parameter of an `n4m` step that has an effect with its other options.
+method. The same holds for the archive of a sweep, which has a fitted model and no recipe.
+A recipe with `finetune_params` keeps the rule of 1.10.0 for its trials, `eval_mode="best"`.
+Archives and workspaces of 1.11 hold every parameter of an `n4m` step that has an effect
+with its other options.
 
 A recipe file (JSON, YAML) has no version: a parameter that it leaves out has the present
 default, as in Python code. Write the value if you need the one of 1.10.

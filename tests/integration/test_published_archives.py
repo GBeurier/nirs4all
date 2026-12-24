@@ -83,12 +83,12 @@ def test_branches_without_a_merge_of_1_10_retrain_every_branch(tmp_path: Path, m
     _assert_same(nirs4all.predict(again, make.new_rows({}), verbose=0).y_pred, _expected("1.10.0", "branches_without_merge/retrained"))
 
 
-@pytest.mark.parametrize("name", ["aom_regressor", "aom_role", "bipls"])
+@pytest.mark.parametrize("name", ["aom_regressor", "aom_role", "bipls", "sweep_aom", "sweep_robust", "sweep_cppls", "tuned_branches"])
 def test_a_retrain_keeps_the_defaults_that_n4m_had_in_1_10(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The recipe in the archive names the class only. A retrain with the present defaults gives another model without a message."""
+    """The recipe in the archive names the class only, or the archive of a sweep holds a model of 1.10. The present defaults give another model."""
     monkeypatch.chdir(tmp_path)
     with nirs4all.retrain(ROOT / "1.10.0" / f"{name}.n4a", make.WIDE_RETRAIN_DATA, verbose=0, save_charts=False) as result:
-        assert result.cv_best_score == pytest.approx(float(_expected("1.10.0", f"{name}/rmsecv")), rel=1e-5)
+        assert result.cv_best_score == pytest.approx(float(_expected("1.10.0", f"{name}/rmsecv")), rel=1e-5, nan_ok=True)  # The model of a sweep has no folds.
         again = result.export(tmp_path / "again.n4a")
     _assert_same(nirs4all.predict(again, make.wide_spectra(2)[: make.NEW], verbose=0).y_pred, _expected("1.10.0", f"{name}/retrained"))
 

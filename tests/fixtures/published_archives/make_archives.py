@@ -162,8 +162,16 @@ def retrain_exports(folder: Path, expected: dict) -> None:
         expected["branches_without_merge/retrained"] = np.asarray(nirs4all.predict(again, rows, verbose=0).y_pred)
 
 
+def tuned_pls(**options):  # noqa: ANN003, ANN201
+    return {"model": PLSRegression(), "finetune_params": {"n_trials": 2, "sampler": "grid", "model_params": {"n_components": [9, 12]}, **options}}
+
+
 def changed_defaults() -> dict:
-    """Recipes of n4m classes whose defaults changed after 1.10.0. The archives name the classes only."""
+    """Recipes of n4m classes whose defaults changed after 1.10.0. The archives name the classes only.
+
+    The archive of a sweep holds the fitted model without a recipe. ``tuned_branches`` holds a
+    search that a retrain runs again: 1.10.0 ranked its trials by their best fold.
+    """
     from n4m import roles
     from n4m.model_selection.aom_search import AOMPLSRegressor
 
@@ -171,6 +179,10 @@ def changed_defaults() -> dict:
         "aom_regressor": [FOLDS, AOMPLSRegressor()],
         "aom_role": [FOLDS, {"model": roles.AOMPLS(scale_x=False)}],  # The option had no effect and left n4m.
         "bipls": [roles.BiPLS(n_intervals=5), FOLDS, {"model": roles.PLSRegression()}],
+        "sweep_aom": [FOLDS, {"model": AOMPLSRegressor(), "cv": {"_range_": [3, 4]}}],
+        "sweep_robust": [FOLDS, {"model": roles.RobustPLS(), "n_components": {"_range_": [2, 3]}}],
+        "sweep_cppls": [FOLDS, {"model": roles.CPPLS(), "n_components": {"_range_": [2, 3]}}],
+        "tuned_branches": [FOLDS, {"branch": {"tuned": [tuned_pls()], "weak": [PLSRegression(1)]}}],
     }
 
 

@@ -48,7 +48,8 @@ def _complete(cls: Any, name: str, given: dict[str, Any], published: bool) -> di
     old = DEFAULTS_1_10.get(f"{cls.__module__}.{cls.__qualname__}", {}) if published else {}
     cls = _methods_class(old["class"], {}) if "class" in old else cls
     signature = inspect.signature(cls.__init__).parameters
-    given = {**components.portable_model_defaults.get(name, {}), **{key: value for key, value in given.items() if not published or key in signature or key not in REMOVED}}
+    # ``operators=None`` of 1.10.0 is in the table: it meant the bank of 1.10.0.
+    given = {**components.portable_model_defaults.get(name, {}), **{key: value for key, value in given.items() if (key in signature or key not in REMOVED) and (value is not None or key not in old)}}
     defaults = components._serialize({key: item.default for key, item in signature.items() if item.default is not item.empty}, components._Scope.ARGUMENT)
     values = {**defaults, **old, **given}
     method = components._role_descriptors().get(cls, {"presets": [], "params": []})
@@ -59,10 +60,14 @@ def _complete(cls: Any, name: str, given: dict[str, Any], published: bool) -> di
 
 def write_defaults(value: Any, published: bool = False) -> Any:
     """Complete each ``n4m`` step of a serialized recipe, with the defaults of 1.10.0 if ``published``, else with the present ones."""
+    from nirs4all.pipeline.dagml.host_finetune import is_host_finetune
+
     if isinstance(value, list):
         return [write_defaults(item, published) for item in value]
     if isinstance(value, dict):
         value = {key: item if key in components._DESCRIPTIVE_KEYS or key in (*components._COMPONENT_KEYS, "enum") else write_defaults(item, published) for key, item in value.items()}
+        if published and isinstance(tuning := value.get("finetune_params"), dict) and is_host_finetune(tuning):
+            value["finetune_params"] = {"eval_mode": "best", **tuning}  # 1.10.0 ranked a trial by its best fold.
     name, given = (value.get("class"), value.get("params") or {}) if isinstance(value, dict) else (value, {})
     if not isinstance(name, str) or not components._GENERATOR_KEYS.isdisjoint(given):
         return value

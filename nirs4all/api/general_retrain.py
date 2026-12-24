@@ -11,7 +11,10 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from sklearn.pipeline import Pipeline
+
 from nirs4all.data.bands import SourceBands
+from nirs4all.pipeline.bundle.archived_classes import before_1_11, published_model
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
@@ -83,6 +86,12 @@ def captured_training_spec(
         return None
 
     from .general_transfer import fresh_training_estimator, transfer_training_steps
+
+    if not isinstance(source, dict) and before_1_11(loaded["manifest"].get("nirs4all_version")):
+        if mode == "transfer" and isinstance(estimator, Pipeline):  # It keeps the fitted preprocessing.
+            estimator.steps[-1:] = published_model(estimator.steps[-1:])
+        else:
+            estimator, target_transform = published_model(estimator), target_transform if mode == "transfer" else published_model(target_transform)
 
     training_bands = loaded["manifest"].get("training_bands")
     row_steps = loaded["manifest"].get("training_row_steps", [])

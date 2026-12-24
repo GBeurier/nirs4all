@@ -69,9 +69,32 @@ def rename_steps(value: Any, fitted: bool = False) -> Any:
     return [rename_steps(item, fitted) for item in value] if isinstance(value, list) else value
 
 
+def before_1_11(saved_by: str | None) -> bool:
+    return tuple(map(int, re.findall(r"\d+", saved_by or "0")[:2])) < (1, 11)
+
+
 def read_recipe(value: Any, saved_by: str | None) -> Any:
     """The recorded recipe of an archive, with the defaults of n4m 1.10.0 written out when an SDK before 1.11 saved it."""
     from nirs4all.pipeline.config.stored_recipes import write_defaults
 
-    value, version = rename_steps(value), tuple(map(int, re.findall(r"\d+", saved_by or "0")[:2]))
-    return write_defaults(value, published=True) if version < (1, 11) else value
+    return write_defaults(rename_steps(value), published=True) if before_1_11(saved_by) else rename_steps(value)
+
+
+def published_model(value: Any) -> Any:
+    """A model of 1.10.0 to train again: its ``n4m`` estimators are new ones, with the values that they had in 1.10.0."""
+    from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
+    from nirs4all.pipeline.config.stored_recipes import write_defaults
+
+    if isinstance(value, (list, tuple)):
+        items = [published_model(item) for item in value]
+        return value if all(new is old for new, old in zip(items, value, strict=True)) else type(value)(items)
+    if isinstance(value, type) or not hasattr(value, "get_params"):
+        return value
+    cls = type(value)
+    if cls.__module__.startswith(("n4m.", "pls4all.")):  # An option that 1.10.0 did not have is missing in the object.
+        params = {key: serialize_component(vars(value)[key]) for key in signature(cls.__init__).parameters if key in vars(value)}
+        return deserialize_component(write_defaults({"class": serialize_component(cls), "params": params}, published=True))
+    for key, old in value.get_params(deep=False).items():
+        if (new := published_model(old)) is not old:
+            value.set_params(**{key: new})
+    return value

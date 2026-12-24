@@ -1110,8 +1110,10 @@ refused now get a message that says what to write instead.
   The recipe in it leaves out the parameters that had their default, and several
   defaults of `n4m` changed since: `AOMPLS`, `POPPLS`, three other AOM roles,
   `RobustPLS`, `LWPLS`, `RandomSubspacePLS`, `SparsePLSDA`, `BiPLS`, `SwpaPLS`, `REP`
-  and `YOutlierFilter`. They now get their values of 1.10.0. The archive of a
-  sweep holds no recipe and is not completed.
+  and `YOutlierFilter`. They now get their values of 1.10.0, also in the
+  archive of a sweep, which holds a model and no recipe: `retrain` of a `RobustPLS`
+  or a `CPPLS` stopped there with an `AttributeError`. A search in the recipe still
+  ranks a trial by its best fold (`eval_mode="best"`).
   Archives and workspaces hold every parameter of an `n4m` step from now on, so a
   later change of a default does not change what they describe.
 - An exported model with a transform of `n4m` before a sample augmentation now

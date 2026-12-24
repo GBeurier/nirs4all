@@ -6,7 +6,8 @@ Run it after each change of a default in n4m. It lists what ``DEFAULTS_1_10`` in
 ``nirs4all/pipeline/config/stored_recipes.py`` lacks, and ends with status 1 if there is something.
 It reads signatures. A class that changed without a change of its signature needs a comparison of
 results: ``operators=None`` of ``AOMPLSRegressor`` meant another bank, and ``SparsePLSDAClassifier``
-has no option for its new discriminant.
+has no option for its new discriminant. It does not see the defaults of nirs4all itself, such as
+``eval_mode`` of ``finetune_params``: ``write_defaults`` writes that one.
 """
 
 from __future__ import annotations
