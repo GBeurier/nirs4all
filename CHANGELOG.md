@@ -1251,12 +1251,15 @@ refused now get a message that says what to write instead.
   `POPPLSRegressor` from their old place in 1.11, with a `FutureWarning` that says
   what to write. They take the arguments and defaults of 1.10 and give an object of
   the class that replaces them, so archives name that class. These imports stop in
-  1.12. Two uses stop now: `transform` without `fit`, and a class that inherits from
-  an old name.
+  1.12. Five uses stop now: `transform` without `fit`, a class that inherits from
+  an old name, `SavitzkyGolay` on a 3-D array, `set_params(axis=...)` or
+  `set_params(copy=...)`, and the search key `standardnormalvariate__with_std` of
+  scikit-learn's `make_pipeline`, which is `snv__with_std` now.
 - `roles.SNV` and `roles.SavitzkyGolay` return float64. The removed classes
-  returned the type of their input, so the predictions of a recipe that you
-  rewrite move by rounding. A model that is sensitive to rounding moves more: up to
-  2 units, for targets up to 128, with `Ridge` and a very small `alpha`.
+  returned the type of their input, so the predictions of a recipe move by
+  rounding, also when it keeps the old names. A model that is sensitive to rounding
+  moves more: up to 2 units, for targets up to 128, with `Ridge` and a very small
+  `alpha`.
 - **Recheck every model that uses one of these `n4m` methods with its default
   values.** They now have the default of the paper or of the reference package. An
   explicit value keeps its results, except with `RobustPLS`. The errors below are

@@ -35,7 +35,7 @@ Write `from n4m import roles` at the top of your script, then copy the middle co
 | `AOMRidgeBlender()`, `AOMRidgeAutoSelector()`, `FastAOMPLSRidge()` | `roles.AOMRidgeBlender()`, or a [recipe to copy](../user_guide/models/aom_models.md#recipes-for-removed-models) | no |
 
 The other AOM classes, the operators and their banks have no replacement. Where the last column says "no", train again
-and compare the scores. Five points need care:
+and compare the scores. Six points need care:
 
 - Write `window_length`, `polyorder` and `mode` for `roles.SavitzkyGolay`. Its own defaults are 5, 2 and `"mirror"`,
   not those of 1.10.
@@ -48,6 +48,9 @@ and compare the scores. Five points need care:
   another method: it keeps the mean and deviation of the training rows.
 - `roles.SNV` and `roles.SavitzkyGolay` return 64-bit numbers. In a recipe, predictions can then move after the fifth
   digit: an RMSE of 12.03347 became 12.03394 in one example.
+- With scikit-learn alone: `make_pipeline` now names the step `snv`, so a search key such as
+  `standardnormalvariate__with_std` becomes `snv__with_std`. `set_params(axis=...)` and `set_params(copy=...)` are refused.
+  For a 3-D array, `SavitzkyGolay` needs `X.reshape(-1, X.shape[-1])`.
 
 ### Recipes and data that are now refused
 
