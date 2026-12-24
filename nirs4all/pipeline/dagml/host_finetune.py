@@ -333,7 +333,7 @@ def scoped_inner_cv(config: dict[str, Any], resolver: Any, train_ids: list[str])
     declared = None
     if context is not None and not holdout:
         if "folds_json" in context:
-            splitter = AttachedFoldsDagMlSplitStep(splitter="set_folds", folds=json.loads(context["folds_json"]))
+            splitter: Any = AttachedFoldsDagMlSplitStep(splitter="set_folds", folds=json.loads(context["folds_json"]))
         else:
             splitter = deserialize_component(json.loads(context["operator_json"]))
             if context["options"]:
