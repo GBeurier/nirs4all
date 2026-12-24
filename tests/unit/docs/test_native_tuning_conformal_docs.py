@@ -206,7 +206,8 @@ def test_native_tuning_conformal_guide_documents_typed_dataset_backed_tuning_hel
     assert "`TuningResult.from_dict()` or `load_json()` uses the same strict numeric boundary for `best_value`" in normalized
     assert "booleans and numeric strings are rejected, not coerced" in normalized
     assert "Dataset-backed tuning selectors reject non-string or whitespace-padded keys plus non-JSON-native values" in normalized
-    assert "`TuningWinner.score` must be a finite number, not a boolean or numeric string" in normalized
+    assert "`TuningWinner.score` is optional" in normalized
+    assert "finite number, not a boolean or numeric string. `TuningWinner.metadata`" in normalized
     assert "`TuningCalibration.as_predict_result` must be a boolean" in normalized
     assert "Final `TuningCalibration.coverage` accepts one numeric coverage or a non-empty unique list of numeric coverages" in normalized
     assert 'list elements such as `"0.8"` fail closed instead of being coerced' in normalized
