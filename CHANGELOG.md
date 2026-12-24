@@ -363,6 +363,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Two files name the same bands differently, such as `1000` and `X1000`, or
     one of them only counts its columns (`V1`, `V2`). They are matched by
     position, and the warning shows the first names that differ.
+- **Recheck the test scores when one targets file served the training and the
+  test rows.** With `sources` that have `train_x` and `test_x`, and
+  `targets: {"path": ...}` without a `partition`, both partitions read the file
+  from its first row. With as many test rows as training rows, the test rows
+  got the targets of the training rows without a message. In one example the
+  test RMSE was 4.06 and is 0 with the right file. The same held for
+  `metadata`. The run is now refused.
+  - *What to do.* Give one file for each partition: a list of
+    `{"path": ..., "partition": "train"}` and the same for `"test"`.
 
 ### Folds, groups and tuning
 

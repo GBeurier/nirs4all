@@ -692,6 +692,16 @@ def _reject_unsupported_positional_options(config: dict[str, Any]) -> None:
                     for option in ("columns", "rows", "link_by"):
                         if item.get(option) is not None:
                             raise ValueError(f"{key}.{option} is not supported by the positional dataset loader. Use the relation materialization API for key joins.")
+    for key, name in (("y", "targets"), ("group", "metadata")):
+        files = config.get(f"train_{key}"), config.get(f"test_{key}")
+        if not all(isinstance(value, (str, Path)) for value in files) or str(files[0]) != str(files[1]):
+            continue
+        spectra = config.get("train_x"), config.get("test_x")
+        if all(value is not None for value in spectra) and str(spectra[0]) != str(spectra[1]):
+            raise ValueError(
+                f"The training rows and the test rows both read their {name} from {files[0]}, from its first row. "
+                f"Give one {name} file for each: [{{'path': ..., 'partition': 'train'}}, {{'path': ..., 'partition': 'test'}}]."
+            )
 
 def handle_data(config, t_set, *, bands=None):
     """
