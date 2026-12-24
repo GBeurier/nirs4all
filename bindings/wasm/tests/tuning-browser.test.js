@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
 import { generate } from '../src/tuning.js';
@@ -103,7 +103,7 @@ test('browser native HPO resumes without old fits and cold model replay never fi
       import * as methods from ${JSON.stringify(pathToFileURL(methodsPath).href)};
       import * as io from ${JSON.stringify(pathToFileURL(ioPath).href)};
       import {loadBrowserTuning} from ${JSON.stringify(new URL('../src/browser-tuning.js', import.meta.url).href)};
-      dag.initSync({module:fs.readFileSync(${JSON.stringify(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')).pathname)})});
+      dag.initSync({module:fs.readFileSync(${JSON.stringify(fileURLToPath(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')))})});
       methods.RolePipeline.prototype.fit=()=>{throw Error('Fresh browser replay cannot fit')};
       const options={dagMl:dag,methods,io};
       const result=await loadBrowserTuning(JSON.parse(fs.readFileSync(${JSON.stringify(exportPath)})),options);

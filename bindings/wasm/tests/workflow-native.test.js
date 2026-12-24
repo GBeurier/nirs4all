@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
 import { calibrate, predictCalibrated } from '../src/conformal.js';
@@ -117,7 +117,7 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
       import * as methods from ${JSON.stringify(pathToFileURL(methodsPath).href)};
       import * as io from ${JSON.stringify(pathToFileURL(ioPath).href)};
       import {load,predict} from ${JSON.stringify(new URL('../src/workflow.js', import.meta.url).href)};
-      dag.initSync({module:fs.readFileSync(${JSON.stringify(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')).pathname)})});
+      dag.initSync({module:fs.readFileSync(${JSON.stringify(fileURLToPath(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')))})});
       methods.RolePipeline.prototype.fit=()=>{throw Error('Fresh replay cannot fit')};
       const w=await load(fs.readFileSync(${JSON.stringify(filename)},'utf8'));
       const out=await predict(w,${JSON.stringify(heldout)},{dagMl:dag,methods,io});

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
 import { Workflow, load, predict, retrain } from '../src/workflow.js';
@@ -54,7 +54,7 @@ test('public raw C-native archive load and cold WASM prediction retain native AB
       import * as methods from ${JSON.stringify(pathToFileURL(methodsPath).href)};
       import * as io from ${JSON.stringify(pathToFileURL(ioPath).href)};
       import {load,predict} from ${JSON.stringify(new URL('../src/workflow.js', import.meta.url).href)};
-      dag.initSync({module:fs.readFileSync(${JSON.stringify(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')).pathname)})});
+      dag.initSync({module:fs.readFileSync(${JSON.stringify(fileURLToPath(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')))})});
       await methods.loadModule();
       methods.RolePipeline.prototype.fit=()=>{throw Error('Cold replay cannot fit')};
       const native=methods.getModule(), original=native.ccall;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
@@ -93,7 +93,7 @@ test('native calibrate/replay/metrics/cold archive reload and frozen Gaussian au
     const script = `import fs from 'node:fs'; import * as dag from ${JSON.stringify(import.meta.resolve('dag-ml-wasm'))};
       import * as methods from ${JSON.stringify(pathToFileURL(methodsPath).href)}; import * as io from ${JSON.stringify(pathToFileURL(ioPath).href)};
       import {loadCalibrated,predictCalibrated} from ${JSON.stringify(new URL('../src/conformal.js', import.meta.url).href)};
-      dag.initSync({module:fs.readFileSync(${JSON.stringify(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')).pathname)})});
+      dag.initSync({module:fs.readFileSync(${JSON.stringify(fileURLToPath(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')))})});
       const options={dagMl:dag,methods,io};const model=await loadCalibrated(fs.readFileSync(process.argv[1]),options);
       methods.RolePipeline.prototype.fit=()=>{throw Error('cold replay FIT forbidden')};
       console.log(JSON.stringify((await predictCalibrated(model,${JSON.stringify(cohort('test.', false))},options)).interval_block.intervals));`;
@@ -212,7 +212,7 @@ test('uncalibrated C-native workflow audits observed and Gaussian points after c
       import * as methods from ${JSON.stringify(pathToFileURL(methodsPath).href)};import * as io from ${JSON.stringify(pathToFileURL(ioPath).href)};
       import {load} from ${JSON.stringify(new URL('../src/workflow.js', import.meta.url).href)};
       import {robustness} from ${JSON.stringify(new URL('../src/robustness.js', import.meta.url).href)};
-      dag.initSync({module:fs.readFileSync(${JSON.stringify(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')).pathname)})});
+      dag.initSync({module:fs.readFileSync(${JSON.stringify(fileURLToPath(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm')))})});
       await methods.loadModule();const module=methods.getModule(),original=module.ccall;
       module.ccall=function(name,...args){if(/^n4m_(model|role_pipeline|estimator)_fit/.test(name))throw Error('cold model FIT forbidden');return original.call(this,name,...args)};
       methods.RolePipeline.prototype.fit=()=>{throw Error('cold RolePipeline FIT forbidden')};
