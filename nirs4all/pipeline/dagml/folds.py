@@ -168,7 +168,7 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
     ``group_by`` value of the splitter. ``ignore_repetition`` never separates
     replicates. This is the only place that decides it.
     """
-    from nirs4all.controllers.splitters.split import _compute_connected_group_components, resolve_split_groups
+    from nirs4all.controllers.splitters.split import _compute_connected_group_components, _freeze_group_value, resolve_split_groups
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     constraints: list[np.ndarray] = []
@@ -187,7 +187,10 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
     elif step is None and _is_repetition_dataset(spectro):
         constraints.append(_repetition_groups_for_pool(spectro, pool))
     if len(constraints) > 1:
-        return _compute_connected_group_components(constraints)
+        blocks = _compute_connected_group_components(constraints)
+        # The names of the groups decide the folds of GroupKFold: number the blocks only when they join several groups.
+        count = len(np.unique(blocks))
+        return next((labels for labels in constraints if len({_freeze_group_value(label) for label in labels}) == count), blocks)
     return constraints[0] if constraints else None
 
 

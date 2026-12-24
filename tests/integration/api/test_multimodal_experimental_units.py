@@ -28,7 +28,8 @@ from tests._runner_guard import forbid_pipeline_runner
 
 
 def _cohort(*, partial: bool = False, conflicting_truth: bool = False,
-            target_mask_profile: str = "partial", grouped: bool = True) -> MultimodalDataset:
+            target_mask_profile: str = "partial", grouped: bool = True,
+            names: list[str] | None = None) -> MultimodalDataset:
     rng = np.random.default_rng(817)
     repeats = [1, 2, 3, 4] * 4
     units = np.repeat(np.arange(16), repeats)
@@ -58,8 +59,8 @@ def _cohort(*, partial: bool = False, conflicting_truth: bool = False,
         sources, sample_ids=ids, y=y, task_type="regression", target_names=["a", "b"] if partial else ["a"],
         target_mask=target_mask,
         partitions=["train" if unit < 12 else "test" for unit in units],
-        groups=[f"split_batch.{unit // 2:02d}" for unit in units] if grouped else None,
-        independent_unit_ids=[f"unit.{unit:02d}" for unit in units], repetition_ids=[f"scan.{index}" for index in scan],
+        groups=[names[unit] for unit in units] if names else [f"split_batch.{unit // 2:02d}" for unit in units] if grouped else None,
+        independent_unit_ids=[names[unit] if names else f"unit.{unit:02d}" for unit in units], repetition_ids=[f"scan.{index}" for index in scan],
         name="explicit_experimental_units",
     )
 
@@ -441,6 +442,23 @@ def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
     assert sum(map(len, held_out)) == len(set().union(*held_out)) == len(set(units[train]))
 
 
+def test_group_folds_follow_the_names_of_the_units(tmp_path: Path) -> None:
+    """GroupKFold orders equal groups by name. Units declared as groups too must keep the folds of scikit-learn."""
+    cohort = _cohort(names=[f"unit.{unit * 7 % 16:02d}" for unit in range(16)])
+    units = np.asarray(cohort.independent_unit_ids)
+    train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
+
+    result = nirs4all.run([GroupKFold(3), *_pipeline(split=False)], cohort, engine="dag-ml", save_artifacts=False,
+                          save_charts=False, verbose=0, workspace_path=tmp_path)
+    try:
+        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        folds = {int(row["fold_id"]): sorted(map(int, row["sample_indices"])) for row in rows if str(row["fold_id"]).isdigit()}
+    finally:
+        result.close()
+    expected = [sorted(train[held_out].tolist()) for _, held_out in GroupKFold(3).split(train, groups=units[train])]
+    assert [folds[index] for index in range(3)] == expected
+
+
 @pytest.mark.parametrize("metric", ["rmse", "mae"])
 def test_tuning_scores_each_candidate_on_the_units(metric: str, tmp_path: Path) -> None:
     """A trial fits with one total weight per unit, and scores the mean prediction of each held-out unit."""
@@ -494,3 +512,9 @@ def test_unit_contract_refusals_precede_all_numerical_fit(case: str, tmp_path: P
         nirs4all.run(pipeline, cohort, engine="dag-ml", save_artifacts=False,
                      save_charts=False, verbose=0, workspace_path=tmp_path / case)
     assert fitted == []
+
+
+def test_sample_augmentation_is_refused_with_the_other_form() -> None:
+    step = {"sample_augmentation": {"transformers": [StandardScaler()], "count": 1}}
+    with pytest.raises(Exception, match="sample_augmentation does not run on a MultimodalDataset"):
+        nirs4all.run([step, GroupKFold(4), {"model": MultimodalRegressor()}], _cohort(), verbose=0, save_charts=False, save_artifacts=False)
