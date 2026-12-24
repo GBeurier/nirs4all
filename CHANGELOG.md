@@ -712,6 +712,9 @@ SDK 1.10.0 refused these recipes before the first fit.
 - An `n4m.roles` model in branches, in a stack, under a `MetaModel`, on several
   sources, and with `y_processing`, `finetune_params` or `train_params`. A model
   that keeps its training rows, such as `KernelPLS`, is still refused there.
+- A step given as a class without parentheses, such as `roles.MSC`, before a
+  splitter that measures distances. `roles.SNV` and scikit-learn scalers already
+  ran.
 - One n4m filter in `exclude` with `finetune_params`, `feature_augmentation`,
   `concat_transform`, two `y_processing` steps, or `y_processing` or
   `train_params` on an `n4m.roles` model. A list with this filter already ran.

@@ -32,7 +32,7 @@ def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
 
     stateless = (SavitzkyGolay, SNV, MethodsSavitzkyGolay)
     learned = (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler, PCA)
-    if isinstance(step, type) and step in (*stateless, *learned, StandardNormalVariate, roles.SNV, roles.SavitzkyGolay):
+    if isinstance(step, type):
         step = step()
     if type(step) in learned:
         # Estimate only the partitioner's geometry on the calibration pool.

@@ -138,6 +138,16 @@ def test_kennard_stone_never_silently_discards_a_prefix(source: str, step: objec
         _build_folds(split, data, ids, set())
 
 
+@pytest.mark.parametrize("step", [roles.MSC, roles.SNV, StandardScaler])
+def test_a_class_before_the_splitter_counts_as_its_instance(step: type) -> None:
+    data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
+    ids = list(data.index_column("sample", {"partition": "train"}))
+    by_class, by_instance = (
+        _build_folds(_split_pipeline([given, roles.KennardStone(test_size=0.3)])[1], data, ids, set()) for given in (step, step())
+    )
+    assert by_class == by_instance
+
+
 @pytest.mark.parametrize("splitter", [
     roles.SPXY(), roles.SPXYFold(n_splits=3), roles.SPXYGroupFold(n_splits=3),
     roles.KMeans(seed=42), roles.SPlitSplitter(seed=42),
