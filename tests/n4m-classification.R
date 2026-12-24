@@ -154,6 +154,10 @@ if (requireNamespace("pls", quietly = TRUE)) {
             identical(as.integer(predict(plain, new_X)), max.col(unname(reference))),
             max(abs(native_scores -
                       discriminant(ref_snv(X), y, ref_snv(new_X)))) < 1e-10)
+  # The class probabilities are the softmax of these scores.
+  exponentials <- exp(discriminant(ref_snv(X), y, ref_snv(new_X)))
+  stopifnot(max(abs(unname(probabilities) -
+                      unname(exponentials / rowSums(exponentials)))) < 1e-10)
   if (core_available)
     stopifnot(identical(numeric_result$variants[[2L]]$predictions,
       max.col(unname(discriminant(ref_snv(X), y, ref_snv(X)))) - 1L))

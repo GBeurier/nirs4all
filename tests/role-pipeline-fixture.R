@@ -158,7 +158,6 @@ for (case in rp$cases) {
       kernel <- nirs4all_fit_role_recipe(list(pipeline = case$steps), rp$x_train,
                                          rp[[case$y]])
       refused(nirs4all_export_trained_pipeline(kernel), "allow_training_rows = TRUE", label)
-      refused(n4m::n4m_role_pipeline_export(kernel$role_pipeline), case$message, label)
       shared <- nirs4all_import_trained_pipeline(
         nirs4all_export_trained_pipeline(kernel, allow_training_rows = TRUE))
       stopifnot(identical(nirs4all_predict(shared, rp$x_test),

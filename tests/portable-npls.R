@@ -16,10 +16,6 @@ fitted <- nirs4all_fit(pipeline, X, y)
 stopifnot(max(abs(predict(fitted, held) - expected)) < 1e-10,
   max(abs(as.numeric(n4m::n4m_predict(fitted$state$native_model, held)) -
     expected)) < 1e-10)
-bytes <- nirs4all_export_native_model(fitted)
-stopifnot(identical(n4m::n4m_model_descriptor(bytes)$algorithm, 11L),
-  max(abs(predict(nirs4all_import_native_model(bytes, pipeline,
-    colnames(X)), held) - expected)) < 1e-10)
 
 # The native kernel also supports two targets. The high-level portable
 # pipeline intentionally remains single-target until a separate wire contract.

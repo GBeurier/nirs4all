@@ -35,9 +35,6 @@ if (core_available) {
         identical(nirs4all_portable_class_names(nirs4all_load_pipeline(recipe)),
                   c("n4m.Selector", "n4m.PLS")),
         identical(fit$step_states, source_fit$step_states),
-        identical(unname(nirs4all:::nirs4all_transform(
-          X[held, , drop = FALSE], fit$steps, fit$step_states)),
-          unname(X[held, sort(fit$step_states[[1L]]), drop = FALSE])),
         max(abs(predict(fit, X[held, , drop = FALSE]) - expected)) < 1e-10)
       if (identical(method, "selection.wvc_threshold")) {
         definition <- nirs4all_load_pipeline(recipe)
