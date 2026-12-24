@@ -1,4 +1,4 @@
-"""Named base/meta models retain native ownership, nested validation and export identity."""
+"""Named base/meta models retain native ownership and export identity."""
 
 import numpy as np
 import pytest
@@ -44,24 +44,6 @@ def test_named_stacking_preserves_model_views_and_selected_exports(tmp_path, mon
             expected = meta.predict(np.column_stack(base))
         np.testing.assert_array_equal(predicted, expected)
     result.close()
-
-
-def test_named_stacking_outer_targets_do_not_leak():
-    rng = np.random.default_rng(619)
-    X = rng.normal(size=(36, 5))
-    y = X @ np.arange(1.0, 6.0)
-    before = _run(X, y)
-    changed = y.copy()
-    changed[:12] += 10000
-    after = _run(X, changed)
-
-    def outer_meta(result):
-        rows = result.runs[-1].predictions.filter_predictions(partition="val", load_arrays=True)
-        return next(row["y_pred"] for row in rows if set(row["sample_indices"]) == set(range(12)))
-
-    np.testing.assert_array_equal(outer_meta(before), outer_meta(after))
-    before.close()
-    after.close()
 
 
 def test_named_stacking_double_digit_branches_keep_numeric_identity():

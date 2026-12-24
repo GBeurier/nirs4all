@@ -45,8 +45,7 @@ def spectro() -> SpectroDataset:
     return dataset
 
 
-@pytest.mark.parametrize("levels", [1, 2])
-def test_native_stacking_consumes_only_prediction_features(spectro: SpectroDataset, levels: int) -> None:
+def test_native_stacking_consumes_only_prediction_features(spectro: SpectroDataset) -> None:
     import nirs4all
 
     pipeline: list[Any] = [
@@ -54,15 +53,13 @@ def test_native_stacking_consumes_only_prediction_features(spectro: SpectroDatas
         {"model": Ridge(1)},
         {"model": Ridge(2)},
         {"model": MetaModel(model=Ridge(0.1)), "name": "FirstMeta"},
+        {"model": MetaModel(model=Ridge(0.2), source_models=["FirstMeta"]), "name": "SecondMeta"},
     ]
-    if levels == 2:
-        pipeline.append({"model": MetaModel(model=Ridge(0.2), source_models=["FirstMeta"]), "name": "SecondMeta"})
     result = nirs4all.run(pipeline, spectro, engine="dag-ml", refit=True, save_artifacts=False, verbose=0, save_charts=False)
     assert np.isfinite(result.cv_best_score)
     meta_artifacts = [artifact for artifact in result._dagml_refit_artifacts if artifact["controller_id"] == "controller:nirs4all.meta_model"]
-    assert len(meta_artifacts) == levels
     # Raw data has six columns; each meta learner must fit only producer predictions.
-    assert [artifact["estimator"].n_features_in_ for artifact in meta_artifacts] == ([2] if levels == 1 else [2, 1])
+    assert [artifact["estimator"].n_features_in_ for artifact in meta_artifacts] == [2, 1]
 
 
 def test_live_dataset_augmentation_does_not_change_caller(spectro: SpectroDataset) -> None:

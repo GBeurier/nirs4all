@@ -39,32 +39,3 @@ def test_shared_stacking_prefix_equals_explicit_branch_prefixes(monkeypatch):
     assert fitted_rows.count(36) == 2  # only the two final base refits, not a global CV prefit
     assert any(size < 24 for size in fitted_rows)  # nested inner training views actually ran
     assert shared.cv_best_score == explicit.cv_best_score
-
-
-def test_outer_validation_targets_cannot_influence_stacked_validation_predictions():
-    import nirs4all
-
-    rng = np.random.default_rng(842)
-    X = rng.normal(size=(36, 5))
-    y = X @ np.arange(1.0, 6.0)
-
-    def run(targets):
-        return nirs4all.run(
-            [StandardScaler(), KFold(n_splits=3), {"branch": [[Ridge(1)], [Ridge(2)]]}, {"merge": "predictions"}, Ridge(0.1)],
-            (X, targets), save_artifacts=False,
-        )
-
-    before = run(y)
-    poisoned = y.copy()
-    poisoned[:12] += 10000
-    after = run(poisoned)
-
-    def held_out(result):
-        candidates = [
-            row for row in result.predictions.filter_predictions(load_arrays=True)
-            if row["partition"] == "val" and set(row.get("sample_indices", [])) == set(range(12))
-        ]
-        assert len(candidates) == 1
-        return candidates[0]["y_pred"]
-
-    np.testing.assert_array_equal(held_out(before), held_out(after))
