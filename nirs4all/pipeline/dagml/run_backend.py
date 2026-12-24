@@ -20,6 +20,7 @@ materialization, exclude/tag resolution, fold construction, score mapping, and t
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import copy
 import os
@@ -48,6 +49,7 @@ from .detect import (
     _detect_checkpoint_before_duplication_branch,
     _detect_checkpoint_inside_duplication_feature_merge,
     _detect_duplication_branch,
+    _detect_feature_merge_choices,
     _detect_feature_merge_step,
     _detect_named_metamodel_feature_stack,
     _detect_named_multi_level_metamodel,
@@ -67,6 +69,7 @@ from .detect import (
     _is_flat_single_operator_generator,
     _is_stacking_merge_step,
     _is_unconstrained_operator_generator,
+    _merged_feature_branches,
     model_step_name,
     with_prepared_rows,
 )
@@ -938,6 +941,23 @@ def _rebase_configurations(configurations: PipelineConfigs, source: list[Any], c
     return rebased
 
 
+def _lower_feature_merge_choices(pipeline: list[Any], configurations: PipelineConfigs, position: int) -> tuple[list[Any], PipelineConfigs]:
+    """Join each choice of branches with the merge after it into one feature step, in the recipe and in its drawn configurations."""
+    from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
+
+    def lower(choice: Any) -> Any:
+        branches = _merged_feature_branches(choice, pipeline[position + 1])
+        assert branches is not None
+        return _branch_merge_transformer_step(branches, "features")
+
+    lowered = copy.copy(configurations)
+    lowered.steps = [
+        [*steps[:position], serialize_component(lower(deserialize_component(steps[position]))), *steps[position + 2:]]
+        for steps in configurations.steps
+    ]
+    return [*pipeline[:position], {"_or_": [lower(choice) for choice in pipeline[position]["_or_"]]}, *pipeline[position + 2:]], lowered
+
+
 def _native_param_variant_model_params(pipeline: Any, name: str) -> list[dict[str, Any]]:
     """Match native winners to the parameters of the already labelled variants."""
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -1501,6 +1521,8 @@ def _dispatch_run(
         pipeline = [*pipeline[:position], _branch_merge_transformer_step(bodies, "features"), *pipeline[position + 2:]]
     if configurations is not None:
         configurations = _rebase_configurations(configurations, expanded_pipeline, pipeline)
+        if spectro.features_sources() == 1 and (choice := _detect_feature_merge_choices(pipeline)) is not None:
+            pipeline, configurations = _lower_feature_merge_choices(pipeline, configurations, choice)
         expanded_pipeline = pipeline
     detected_duplication = _detect_duplication_branch(list(pipeline))
     detected_stacking = _detect_stacking_branch(list(pipeline))
@@ -1910,26 +1932,27 @@ def _dispatch_run(
     # dag-ml generates + scores + SELECTs + refits the best (no Python expand). Operator-level
     # generators (`_or_`/`_cartesian_`, multi-model) stay on the Python `expand_spec` path below.
     if _generation_kind(list(pipeline)) == "param_model":
-        return _run_native_generation(
-            list(pipeline),
-            spectro,
-            dataset_arg,
-            cli,
-            venv_python or sys.executable,
-            base_dir / "native",
-            metric,
-            task_type,
-            cv_pool,
-            excluded,
-            tags_by_sample,
-            dataset_pickle=host_pickle,
-            config_name=config_name,
-            variant_config_names=variant_config_names,
-            variant_model_params=_native_param_variant_model_params(configurations, name) if configurations is not None else [],
-            random_state=random_state,
-            refit=refit,
-            refit_top_k=refit_top_k,
-        )
+        with contextlib.suppress(_OperatorLoweringUnsupported):  # One fold: the variants are evaluated separately below.
+            return _run_native_generation(
+                list(pipeline),
+                spectro,
+                dataset_arg,
+                cli,
+                venv_python or sys.executable,
+                base_dir / "native",
+                metric,
+                task_type,
+                cv_pool,
+                excluded,
+                tags_by_sample,
+                dataset_pickle=host_pickle,
+                config_name=config_name,
+                variant_config_names=variant_config_names,
+                variant_model_params=_native_param_variant_model_params(configurations, name) if configurations is not None else [],
+                random_state=random_state,
+                refit=refit,
+                refit_top_k=refit_top_k,
+            )
 
     # FLAT-SINGLE operator `_or_` (a bare-operator preprocessing sweep) → ONE native dag-ml operator-SELECT
     # run (#23 Phase 7): the bridge lowers the `_or_` to a compat Generator step, dag-ml compiles the

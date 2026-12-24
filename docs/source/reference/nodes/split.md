@@ -216,6 +216,8 @@ This requires a `Sample_ID` metadata column and at least three independent group
 
 Fold files carry sample IDs, not arbitrary positions after filtering or joins. The assignment CSV format has `sample_id,fold` columns: each unique fold value identifies that cohort's validation samples. Keep IDs stable across loading, exclusion, augmentation and replay. See `tests/integration/pipeline/test_fold_file_loading.py` in the source tree for supported CSV/JSON/YAML cases.
 
+A file with one fold and a recipe without choices give a holdout: the model learns from the training rows and the validation rows measure it. When the recipe has choices, such as `_or_` or `_range_`, the validation rows choose the candidate, and the final model learns from all rows of the fold.
+
 **Worked source:** [sample filtering and CV](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py). See {doc}`/guide/evaluation` for metric interpretation.
 
 ## Run the recipe on the downloadable observations

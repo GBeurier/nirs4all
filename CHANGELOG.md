@@ -752,6 +752,15 @@ SDK 1.10.0 refused these recipes before the first fit.
   1.10.0 a scikit-learn step was fitted on each source apart.
 - `_zip_`, or a `_grid_` with keys in any order, beside a model with fixed
   `params`. The fixed values stay, and a swept value replaces a fixed one.
+- `_or_` between steps with a single fold, given by a fold file or by a splitter
+  such as `ShuffleSplit(1)`. The validation rows choose the candidate, and the
+  final model learns from all rows of the fold. This also applies to the next
+  three lines. A fold file of one fold without choices is still a holdout.
+- `_range_`, `_log_range_` and `_grid_` on a model with a single fold.
+- `_or_` with `pick`, and `_cartesian_`, with a single fold.
+- `_chain_` with a single fold.
+- `_or_` between whole `branch` blocks before `{"merge": "features"}`.
+- The same with several steps in a branch.
 
 The recipes with branches, `sample_augmentation` or choices that are still
 refused now get a message that says what to write instead.

@@ -31,7 +31,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl, model_node_id
 from .detect import PREPARED_ROWS, _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
 from .envelope import attach_test_cohort, build_envelope, build_fold_set, expand_data_branches
-from .errors import ONE_RECIPE_EACH, DagMlUnsupported, _raise_run_failure, _reject_multi_model
+from .errors import ONE_RECIPE_EACH, DagMlUnsupported, _OperatorLoweringUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
 from .folds import FoldDraws, FoldLocalFolds, _build_folds, _is_repetition_dataset, _split_base_samples, _split_group_grain, fold_population, plan_folds
 from .identity import mint_identity
@@ -229,9 +229,12 @@ def _native_param_config_map_from_catalog(
 
 def _cv_materialization(
     splitter: Any, spectro: Any, identity: Any, cv_pool: list[int] | None, excluded: set[int] | None,
-    tags_by_sample: dict[int, list[str]] | None, *, draws: FoldDraws | None = None,
+    tags_by_sample: dict[int, list[str]] | None, *, draws: FoldDraws | None = None, ranked: bool = False,
 ) -> tuple[list[int], list[tuple[list[int], list[int]]], dict[str, Any]]:
-    """Bind the owner FoldSet and its relations to the same calibration population."""
+    """Bind the owner FoldSet and its relations to the same calibration population.
+
+    ``ranked`` marks a run whose variants DAG-ML ranks by the average of the folds. One fold has no average: its variants are evaluated separately.
+    """
     pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
     if splitter is None:
         validation = spectro.index_column("sample", {"partition": "val"})
@@ -243,6 +246,8 @@ def _cv_materialization(
         pool = [*pool, *validation]
     else:
         folds = (draws or FoldDraws()).folds(splitter, spectro, pool, excluded or set())
+        if ranked and len(folds) == 1:
+            raise _OperatorLoweringUnsupported("DAG-ML ranks the variants of one run by the average of two folds or more")
     # A partial split may omit rows from every training and validation view.
     if all(len(train) + len(val) < len(pool) for train, val in folds):
         represented = fold_population(folds)
@@ -301,7 +306,7 @@ def _run_native_generation(
     from .methods_classification import binary_indicator_report
 
     indicators = binary_indicator_report(spectro, steps)
-    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
+    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, ranked=True)
     dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds), holdout_train=splitter is None)
     if indicators:
         dsl.setdefault("metadata", {})["classification_report"] = indicators
@@ -461,7 +466,6 @@ def _run_native_operator_generation(
     import dag_ml
 
     from .cli_runner import data_bindings_for_nodes
-    from .errors import _OperatorLoweringUnsupported
     from .methods_classification import binary_indicator_targets
     from .result import _native_operator_config_by_label, _native_operator_variant_config_map
 
@@ -483,7 +487,7 @@ def _run_native_operator_generation(
         _assert_supported_operators([step for step in steps if not (isinstance(step, dict) and GENERATION_KEYWORDS & set(step))])
 
         identity = mint_identity(spectro)
-        pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
+        pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, ranked=submitted is None)
 
         # The DSL carries the lowered Generator on the transform position. A FLAT-SINGLE bare `_or_` lowers
         # via the compat fusion (assemble_cv_refit_dsl → pipeline_to_dsl); a CONSTRAINED `_or_`-pick /

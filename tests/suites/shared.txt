@@ -620,6 +620,7 @@ tests/integration/pipeline/test_aggregation_integration.py::TestRepetitionAutoAg
 tests/integration/pipeline/test_basic_pipeline.py
 tests/integration/pipeline/test_branch_ranking_with_choices.py
 tests/integration/pipeline/test_by_source_model_forms.py
+tests/integration/pipeline/test_choices_that_core_runs.py
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeBasicFunctionality
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeCascadeToAugmented
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeWithCrossValidation

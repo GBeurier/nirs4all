@@ -1326,18 +1326,11 @@ def _merge_branch_steps(pipeline: list[Any]) -> list[dict[str, Any]]:
     return found
 
 
-def _detect_feature_merge_step(pipeline: list[Any]) -> tuple[int, list[list[Any]]] | None:
-    """Position of a branch whose merged features are one ordinary feature step, and its branches.
+def _merged_feature_branches(branch_step: Any, merge_step: Any) -> list[list[Any]] | None:
+    """The branches whose features ``merge_step`` joins, else ``None``.
 
     ``include_original`` puts the features that enter the branch in front, as a branch without steps.
-    The caller replaces the branch and its merge by one transformer, which every model fits on its own
-    training rows. Steps and models before and after it then follow the usual routes.
     """
-    branch_steps = _merge_branch_steps(pipeline)
-    if len(branch_steps) != 1 or _detect_duplication_branch(pipeline) is not None:
-        return None
-    position = next(index for index, step in enumerate(pipeline) if step is branch_steps[0])
-    merge_step = pipeline[position + 1] if position + 1 < len(pipeline) else None
     if not isinstance(merge_step, dict) or set(merge_step) != {"merge"}:
         return None
     spec = merge_step["merge"]
@@ -1348,19 +1341,45 @@ def _detect_feature_merge_step(pipeline: list[Any]) -> tuple[int, list[list[Any]
         merge_step = {"merge": {key: value for key, value in spec.items() if key != "include_original"}}
     if _simple_duplication_merge_mode(merge_step) != "features":
         return None
-    branches = _duplication_branch_bodies(branch_steps[0], minimum=1)
-    assert branches is not None
-    if any(isinstance(step, dict) or not _is_shared_step(step) for branch in branches for step in branch):
+    branches = _duplication_branch_bodies(branch_step, minimum=1)
+    if branches is None or any(isinstance(step, dict) or not _is_shared_step(step) for branch in branches for step in branch):
+        return None
+    selected = _selected_duplication_feature_branches(branches, merge_step)
+    return [[], *selected] if original and selected is not None else selected
+
+
+def _detect_feature_merge_step(pipeline: list[Any]) -> tuple[int, list[list[Any]]] | None:
+    """Position of a branch whose merged features are one ordinary feature step, and its branches.
+
+    The caller replaces the branch and its merge by one transformer, which every model fits on its own
+    training rows. Steps and models before and after it then follow the usual routes.
+    """
+    branch_steps = _merge_branch_steps(pipeline)
+    if len(branch_steps) != 1 or _detect_duplication_branch(pipeline) is not None:
+        return None
+    position = next(index for index, step in enumerate(pipeline) if step is branch_steps[0])
+    selected = _merged_feature_branches(branch_steps[0], pipeline[position + 1] if position + 1 < len(pipeline) else None)
+    if selected is None:
         return None
     others = [step for index, step in enumerate(pipeline) if index not in (position, position + 1) and not _is_split_step(step)]
     if not others or any(not _is_shared_step(step) and not (isinstance(step, dict) and "model" in step) for step in others):
         return None
     if any(isinstance(step, dict) and "model" in step for step in pipeline[:position]):
         return None
-    selected = _selected_duplication_feature_branches(branches, merge_step)
-    if selected is None:
-        return None
-    return position, [[], *selected] if original else selected
+    return position, selected
+
+
+def _detect_feature_merge_choices(pipeline: list[Any]) -> int | None:
+    """Position of an ``_or_`` between whole branches whose features the next step merges."""
+    for position, step in enumerate(pipeline[:-1]):
+        if isinstance(step, dict) and "model" in step:
+            return None
+        choices = step["_or_"] if isinstance(step, dict) and set(step) == {"_or_"} else None
+        if isinstance(choices, list) and choices and all(
+            _merge_branch_steps([choice]) and _merged_feature_branches(choice, pipeline[position + 1]) is not None for choice in choices
+        ):
+            return position
+    return None
 
 
 def _detect_duplication_branch(pipeline: list[Any]) -> tuple[list[list[Any]], str] | None:

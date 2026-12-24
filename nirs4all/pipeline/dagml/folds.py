@@ -374,11 +374,14 @@ def lower_fold_file_holdout(pipeline: list[Any], spectro: Any) -> tuple[list[Any
 
     A holdout is not cross-validation: the native full-training phase owns the
     fit and held-out score, while the host owns parsing the file and updating
-    its dataset partition before a CLI adapter snapshot is taken.
+    its dataset partition before a CLI adapter snapshot is taken. A recipe with
+    choices keeps the fold: its validation rows choose the candidate.
     """
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
     from .steps import _is_split_step, _split_pipeline
 
-    if sum(_is_split_step(step) for step in pipeline) != 1:
+    if sum(_is_split_step(step) for step in pipeline) != 1 or PipelineConfigs._has_gen_keys(pipeline):
         return pipeline, None
     steps, splitter = _split_pipeline(pipeline)
     if not isinstance(splitter, FoldFileDagMlSplitStep) or spectro.index_column("sample", {"partition": "test"}):
