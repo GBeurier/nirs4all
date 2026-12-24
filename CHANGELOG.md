@@ -536,6 +536,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck the `_agg` rows of multi-target runs.** In SDK 1.10.0 they had no
   predictions and repeated the scores of the measurements. Each target is now
   aggregated per sample, then scored.
+- **Recheck the `_agg` scores of a regression with whole-number predictions.** They
+  are now the scores of the mean of the scans, as you asked. SDK 1.10.0 took a vote when
+  the predictions held at most 20 distinct whole numbers, as with
+  `KNeighborsRegressor(1)` on notes or counts. In one example the test RMSE goes from
+  2 to 1.354.
 - A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
   rows. SDK 1.10.0 ignored the setting, also with one target.
 - `aggregate_method: "median"` with class labels now reports the most frequent

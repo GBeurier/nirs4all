@@ -283,7 +283,11 @@ def _torch_fit(case: dict[str, Any]) -> Fit:
         fitted[tuple(train)] = model
 
     def predict(train: Rows) -> Predict:
-        return lambda rows: fitted[tuple(train)](x[rows]).detach().double().numpy()
+        def outputs(rows: Rows) -> np.ndarray:
+            values = fitted[tuple(train)](x[rows]).detach().double()
+            return (torch.softmax(values, dim=1) if classes else values).numpy()
+
+        return outputs
 
     return predict
 
