@@ -348,7 +348,7 @@ def run_scoped_finetune(
     from .cli_runner import data_bindings_for_fitted_x_chain, split_invocation_for
     from .envelope import build_envelope, source_ids
     from .identity import mint_identity
-    from .methods_classification import POOLED_BINARY_PROFILE
+    from .methods_classification import BINARY_TARGETS_PROFILE
     from .node_runner import bind_target_inputs, run_node
     from .operator_parameters import decode_constructor_value, encode_constructor_value
     from .resolver import MaterializationResolver
@@ -429,8 +429,8 @@ def run_scoped_finetune(
         target = next(node["id"] for node in graph["nodes"] if node["kind"] == "model")
         dsl["data_bindings"] = data_bindings_for_fitted_x_chain(graph, target, envelope, source_id=binding_source, force=bool(upstream))
         if binary_indicators:
-            # Trials are ranked by the score of the outer model: all binary targets together.
-            graph_metadata = {"classification_report": {"profile": POOLED_BINARY_PROFILE, "node_id": target}}
+            # Trials are ranked by the score of the outer model: the mean of the binary targets.
+            graph_metadata = {"classification_report": {"profile": BINARY_TARGETS_PROFILE, "node_id": target}}
             dsl.setdefault("metadata", {}).update(graph_metadata)
     nodes = {node["id"]: node for node in graph["nodes"]}
     target_inputs = bind_target_inputs(nodes, graph)

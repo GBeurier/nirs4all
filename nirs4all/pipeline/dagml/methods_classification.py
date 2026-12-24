@@ -24,7 +24,7 @@ META_CONTROLLER = "controller:methods.python.classification"
 HEAD = "models.classification.pls_logistic"
 MAX_CLASSES = 65536
 MAX_LABEL_UTF8_BYTES = 1 << 20
-POOLED_BINARY_PROFILE = "classification_report.pooled_binary.v1"
+BINARY_TARGETS_PROFILE = "classification_report.binary_targets.v1"
 NO_PROBABILITIES_OF_SEVERAL_TARGETS = (
     "No class probabilities: a run with several class targets stores the predicted classes only, so y_proba is empty and "
     "'auc' and 'log_loss' are not available. For probabilities, run each target separately."
@@ -46,14 +46,14 @@ def binary_indicator_targets(dataset: Any) -> bool:
 
 
 def binary_indicator_report(dataset: Any, steps: list[Any], *, dsl_id: str = "nirs4all-pipeline") -> dict[str, str] | None:
-    """Name the only model of a graph whose binary targets DAG-ML scores together."""
+    """Name the only model of a graph whose columns DAG-ML scores as binary targets."""
     if not binary_indicator_targets(dataset):
         return None
     from .cli_runner import model_node_id
 
     if any(callable(getattr(step.get("model") if isinstance(step, dict) else step, "predict_proba", None)) for step in steps):
         PROBABILITIES_NOT_STORED.set(True)
-    return {"profile": POOLED_BINARY_PROFILE, "node_id": model_node_id(steps, dsl_id=dsl_id)}
+    return {"profile": BINARY_TARGETS_PROFILE, "node_id": model_node_id(steps, dsl_id=dsl_id)}
 
 
 def classifier_head(model: Any) -> dict[str, Any]:

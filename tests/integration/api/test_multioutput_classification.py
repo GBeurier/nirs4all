@@ -1,8 +1,8 @@
 """Independent target labels survive voting, storage and both replay routes.
 
-Classification metrics pool target entries into one vector; regression metrics
-average per-target values. These checks assert pooled balanced accuracy, not
-multilabel exact match.
+Every metric is the mean of the scores of the targets, not multilabel exact match.
+Until 1.10.0 a class metric scored all entries of all targets as one vector. That
+rewards the difference of prevalence between targets: a constant model won.
 """
 import numpy as np
 import pytest
@@ -15,6 +15,11 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.ensemble_utils import EnsembleUtils
 from tests import _legacy_oracle
+
+
+def _target_mean(truth, predicted):
+    """The mean of the balanced accuracies of the targets, from scikit-learn."""
+    return np.mean([balanced_accuracy_score(truth[:, k], predicted[:, k]) for k in range(truth.shape[1])])
 
 
 def test_hard_voting_keeps_independent_outputs_and_weights():
@@ -53,7 +58,8 @@ def test_multioutput_classification_preserves_target_axes(tmp_path, estimator_cl
             assert actual.ndim == 2 and actual.shape[1] == 2
             assert set(np.unique(actual)) <= {0, 1}
             assert row["metric"] == "balanced_accuracy"
-            assert row[f'{row["partition"]}_score'] == pytest.approx(balanced_accuracy_score(truth.ravel(), actual.ravel()))
+            # This engine scores with the present metrics of the package, so it has the mean too.
+            assert row[f'{row["partition"]}_score'] == pytest.approx(_target_mean(truth, actual))
         for chain_id in {row["chain_id"] for row in rows}:
             chain = store.get_chain(chain_id)
             assert chain is not None
@@ -166,10 +172,10 @@ def test_native_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path, m
 
 @pytest.mark.parametrize("estimator_class", [ClassifierChain, MultiOutputClassifier])
 @pytest.mark.parametrize("with_test", [False, True])
-def test_native_multioutput_classification_retains_target_axes_and_pooled_score(
+def test_native_multioutput_classification_retains_target_axes_and_mean_score(
     tmp_path, monkeypatch, estimator_class, with_test,
 ):
-    """Require ordered hard labels and pooled scores for the original classifier recipes."""
+    """Require ordered hard labels and the mean of the target scores for the original classifier recipes."""
     import base64
 
     import nirs4all
@@ -212,7 +218,7 @@ def test_native_multioutput_classification_retains_target_axes_and_pooled_score(
             np.testing.assert_array_equal(truth, y[ids])
             assert set(np.unique(actual)) <= {0, 1}
             assert row["metric"] == "balanced_accuracy"
-            score = balanced_accuracy_score(truth.ravel(), actual.ravel())
+            score = _target_mean(truth, actual)
             assert row[f'{row["partition"]}_score'] == pytest.approx(score)
             if row["partition"] == "test" and row["fold_id"] in {"avg", "w_avg"}:
                 votes = np.stack([estimator.predict(x[ids]) for estimator in estimators])
@@ -223,10 +229,10 @@ def test_native_multioutput_classification_retains_target_axes_and_pooled_score(
                 else:
                     # Weights come from validation, independently of support or test labels.
                     scores = [
-                        balanced_accuracy_score(y[val].ravel(), estimator.predict(x[val]).ravel())
+                        _target_mean(y[val], estimator.predict(x[val]))
                         for estimator, (_, val) in zip(estimators, folds, strict=True)
                     ]
-                    assert scores == pytest.approx([0.9, 79 / 90])
+                    assert scores == pytest.approx([43 / 48, .8606981254])
                     np.testing.assert_array_equal(actual, np.average(votes, axis=0, weights=scores) > 0.5)
             if row["fold_id"].isdigit():
                 fold = int(row["fold_id"])
@@ -321,7 +327,7 @@ def test_a_classifier_without_probabilities_gives_no_warning(tmp_path, recwarn):
 
 
 def _noisy_indicators():
-    """Two targets of different frequency: the pooled score is not the mean of the two scores."""
+    """Two targets of different frequency: a score of all entries together is not the mean of the two scores."""
     rng = np.random.default_rng(719)
     x = rng.normal(size=(64, 6)).astype("float32")
     y = np.column_stack([x[:, 0] + .8 * rng.normal(size=64) > .3, x[:, 1] + .8 * rng.normal(size=64) > -.6]).astype(int)
@@ -337,8 +343,8 @@ def _tuned(**settings):
 @pytest.mark.parametrize(("shape", "candidates"), [
     ("or", 2), ("forests", 2), ("submitted", 2), ("range", 2), ("tuned", 1), ("tuned_folds", 1), ("tuned_grid", 2), ("no_splitter", 1), ("no_splitter_tuned", 1),
 ])
-def test_every_fit_of_a_run_pools_the_class_targets(tmp_path, shape, candidates, with_test):
-    """The fold, average and final scores are those of scikit-learn on all indicators together."""
+def test_every_fit_of_a_run_scores_the_mean_of_the_class_targets(tmp_path, shape, candidates, with_test):
+    """The fold, average and final scores are the means of those of scikit-learn on each target."""
     from sklearn.ensemble import RandomForestClassifier
 
     import nirs4all
@@ -381,7 +387,7 @@ def test_every_fit_of_a_run_pools_the_class_targets(tmp_path, shape, candidates,
         oof = np.empty((train, 2))
         for rows, held in folds:
             oof[held] = fit(recipe, rows).predict(x[held])
-        scores.append(balanced_accuracy_score(y[:train].ravel(), oof.ravel()))
+        scores.append(_target_mean(y[:train], oof))
     expected = fit(choices[int(np.argmax(scores))], np.arange(train))
 
     with nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
@@ -399,12 +405,48 @@ def test_every_fit_of_a_run_pools_the_class_targets(tmp_path, shape, candidates,
         truth, actual = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
         np.testing.assert_array_equal(truth, y[row["sample_indices"]])
         assert row["metric"] == "balanced_accuracy"
-        assert row[f'{row["partition"]}_score'] == pytest.approx(balanced_accuracy_score(truth.ravel(), actual.ravel()), abs=1e-12)
+        assert row[f'{row["partition"]}_score'] == pytest.approx(_target_mean(truth, actual), abs=1e-12)
     for row in final:
         truth, actual = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
         np.testing.assert_array_equal(actual, expected.predict(x[row["sample_indices"]]))
-        assert abs(row[f'{row["partition"]}_score'] - np.mean([balanced_accuracy_score(truth[:, k], actual[:, k]) for k in (0, 1)])) > 1e-3
+        assert abs(row[f'{row["partition"]}_score'] - balanced_accuracy_score(truth.ravel(), actual.ravel())) > 1e-3
     np.testing.assert_array_equal(nirs4all.predict(tmp_path / "model.n4a", data=x[:8]).y_pred, expected.predict(x[:8]))
+
+
+def test_a_constant_model_loses_when_class_targets_differ_in_prevalence(tmp_path):
+    """One target is 1 in 9 % of the rows, the other in 90 %. Scored together, the constant model had 0.905 and won."""
+    from sklearn.dummy import DummyClassifier
+
+    import nirs4all
+    from nirs4all.core.metrics import eval as evaluate
+
+    rng = np.random.default_rng(21)
+    z = rng.normal(size=(400, 2))
+    y = np.column_stack([z[:, 0] + .8 * rng.normal(size=400) > 1.6, z[:, 1] + .8 * rng.normal(size=400) > -1.6]).astype(int)
+    x = np.column_stack([z + .3 * rng.normal(size=(400, 2)), rng.normal(size=(400, 6))])
+    models = [DummyClassifier(strategy="most_frequent"), MultiOutputClassifier(LogisticRegression(class_weight="balanced"))]
+    oof = []
+    for model in models:
+        predicted = np.empty((280, 2), dtype=int)
+        for rows, held in KFold(3).split(x[:280]):
+            predicted[held] = model.fit(x[rows], y[rows]).predict(x[held])
+        oof.append(predicted)
+    expected = [_target_mean(y[:280], predicted) for predicted in oof]
+    assert expected == pytest.approx([.5, .7257], abs=1e-4)
+    assert [balanced_accuracy_score(y[:280].ravel(), predicted.ravel()) for predicted in oof] == pytest.approx([.9054, .7625], abs=1e-4)
+    # The public function, the run and its selection use the same number.
+    assert [evaluate(y[:280], predicted, "balanced_accuracy") for predicted in oof] == pytest.approx(expected, abs=1e-12)
+
+    data = {"train_x": x[:280], "train_y": y[:280], "test_x": x[280:], "test_y": y[280:]}
+    with nirs4all.run([KFold(3), {"_or_": models}], data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        averages = [row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")]
+        assert sorted(averages) == pytest.approx(expected, abs=1e-6)
+        assert result.cv_best_score == pytest.approx(expected[1], abs=1e-6)
+        final = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        predicted = models[1].fit(x[:280], y[:280]).predict(x[280:])
+        assert len(final) == 1
+        np.testing.assert_array_equal(final[0]["y_pred"], predicted)
+        assert final[0]["test_score"] == pytest.approx(_target_mean(y[280:], predicted), abs=1e-6)
 
 
 @pytest.mark.parametrize("pipeline", [

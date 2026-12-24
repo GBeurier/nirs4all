@@ -462,6 +462,7 @@ column says so when something else is needed.
 | `result.top(aggregate=...)` | `aggregate` was ignored. RMSE of an example on 12 scans: 1.796. | The score is per sample: 1.770 on 4 samples. The order of the models can change. | Read the table again. |
 | `best_params` of the final row after `_grid_` or `finetune_params` | Empty. | The selected values. | Nothing. |
 | `avg_val_score` of a run without folds, from `query_aggregated_predictions(score_scope="final")` or `"all"` | The test error, shown as a validation score. | Empty. `avg_test_score` keeps the value. | Read `avg_test_score`. |
+| `eval`, `eval_multi` and `eval_list` on classes with several targets | All targets scored together. In an example with one rare and one frequent target, a constant model had a balanced accuracy of 0.905. | The mean of the scores of the targets: 0.500. Accuracy does not change. | Calculate again. |
 | `eval(..., "specificity")` when all true rows are of one class | 0.375 in an example. | 0.75, the right value. | Calculate again. |
 | `consistency` and `nmse` of a constant target that is predicted exactly | The answer depended on the number of rows, by rounding. | Always 0 for `consistency` and infinity for `nmse`. | Nothing. |
 

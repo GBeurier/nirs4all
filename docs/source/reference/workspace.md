@@ -458,10 +458,12 @@ With `ClassifierChain(LogisticRegression())` or
 `MultiOutputClassifier(LogisticRegression())`, complete binary columns
 retain their sample-by-target shape and ordered names. The hard decisions
 use a common numeric alphabet of zero and one. The SDK selects the DAG
-`classification_report.pooled_binary.v1` profile, so balanced accuracy
-uses the pooled cells across targets. The native report also retains the
-score of each target. The `avg` row counts hard votes per cell and
-`w_avg` weights the votes by the validation score. A tie selects zero.
+`classification_report.binary_targets.v1` profile. Balanced accuracy is
+the mean of the scores of the targets, as in scikit-learn target by
+target. The native report also retains the score of each target. The
+`avg` row counts hard votes per cell and `w_avg` weights the votes by
+the validation score.
+A tie selects zero.
 This profile provides no probability columns, so `y_proba` is empty and
 `auc` and `log_loss` are not available. `nirs4all.run` says so in a warning if
 the classifier has `predict_proba`. The profile refuses recoded, missing

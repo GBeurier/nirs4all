@@ -482,6 +482,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probability, which can differ from the prediction of an SVC. The scores now use
   the predictions, as in scikit-learn: 0.810 instead of 0.667 in one example.
   Validation scores do not change.
+- **Recheck class scores of several targets computed with
+  `nirs4all.core.metrics`.** With one column per target, `eval`, `eval_multi` and
+  `eval_list` now give the mean of the scores of the targets, as they already did
+  for regression. SDK 1.10.0 scored all entries of all targets together, and so did
+  the old engine of earlier versions. That rewards the difference of prevalence
+  between targets: with targets that are 1 in 9 % and in 90 % of the rows, a
+  constant model had a balanced accuracy of 0.905, against 0.763 for a logistic
+  regression. They now have 0.500 and 0.726, as with scikit-learn target by
+  target. Accuracy, and all scores of a single target, do not change.
 - `result.top(rank_metric="bias")` asks for `ascending=`. SDK 1.10.0 placed the
   most negative bias first.
 - `eval(..., "specificity")` is right when all true rows are of one class: 0.75
@@ -872,8 +881,8 @@ refused now get a message that says what to write instead.
   regressors, mean fusions and classifiers without `predict_proba`.
 - A classifier with several targets, such as `MultiOutputClassifier`, returns
   classes without probabilities, and the run says so in a warning. SDK 1.10.0
-  refused the run. The score takes all targets together in every fit, also
-  with generators, `finetune_params` or no splitter.
+  refused the run. The score is the mean of the scores of the targets in every
+  fit, also with generators, `finetune_params` or no splitter.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.
