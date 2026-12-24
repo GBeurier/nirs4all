@@ -17,6 +17,13 @@ manifest=fileread(fullfile(exported,'workflow.json'));
 assert(isempty(strfind(manifest,testSourceRoot)));
 assert(isempty(strfind(manifest,'native_results_dir')));
 metadata=jsondecode(manifest); assert(~isfield(metadata,'outcome'));
+assert(isequal(sort(fieldnames(metadata)),{'config';'schema';'training_outcome_fingerprint'}));   % the form of Python and R
+assert(isequal(sort(fieldnames(metadata.config)),{'components';'preprocessing';'source_id'}));
+older=metadata; older.archive='model.n4a';   % the form of Octave up to release 0.10
+older.config=struct('sourceId',metadata.config.source_id,'components',metadata.config.components,'preprocessing',metadata.config.preprocessing);
+f=fopen(fullfile(exported,'workflow.json'),'w'); fprintf(f,'%s',jsonencode(older)); fclose(f);
+reread=nirs4all.load(exported);
+assert(strcmp(reread.config.sourceId,'spectra') && isequal(reread.config.components(:),[1;2]));
 previous=rmfield(metadata,'training_outcome_fingerprint'); previous.outcome=workflow.outcome;
 f=fopen(fullfile(exported,'workflow.json'),'w'); fprintf(f,'%s',jsonencode(previous)); fclose(f);
 refused=false;

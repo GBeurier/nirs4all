@@ -48,6 +48,9 @@
   sample. A write returns after its files and their folder are on the disk.
 - In Node, `runPipeline`, `runMultimodal` and `retrain` refuse a recipe or operand with an
   integer above 2^53 given as a number, which JavaScript has already rounded. Supply a `BigInt`.
+- `nirs4all.export` in Octave writes the `workflow.json` of Python and R, so each of the
+  three loads the folder of the others. A folder that Octave wrote with 0.10 still loads
+  in Octave.
 - In Octave, rows predicted by a native pipeline without `sampleIds` are named `predict:0`,
   `predict:1`, ... as in Python and JavaScript. The names started at `predict:1`.
 - In Python, a role envelope (`nirs4all.n4m.trained_pipeline.v8`) whose state lacks a
