@@ -781,6 +781,7 @@ tests/unit/ci/test_smoke_installed_package.py
 tests/unit/cli/commands/test_audit_workspace_dataset.py
 tests/unit/cli/commands/test_workflow_publication.py
 tests/unit/cli/test_audit_installation_test.py
+tests/unit/cli/test_code_page.py
 tests/unit/cli/test_main.py
 tests/unit/cli/test_ported_workspace_queries.py
 tests/unit/cli/test_workspace_spectral_evidence.py
@@ -1072,6 +1073,7 @@ tests/unit/pipeline/dagml/test_estimator.py::test_predict_requires_replay_compil
 tests/unit/pipeline/dagml/test_estimator.py::test_set_params_updates_constructor_parameters_only
 tests/unit/pipeline/dagml/test_general_archive_snapshot.py
 tests/unit/pipeline/dagml/test_gpu_resources.py
+tests/unit/pipeline/dagml/test_host_container.py::test_a_container_that_is_still_open_can_be_replaced
 tests/unit/pipeline/dagml/test_host_container.py::test_a_container_without_the_native_feature_never_asks_core_for_a_native_package
 tests/unit/pipeline/dagml/test_host_container.py::test_a_core_not_v1_refusal_is_a_reexport_error_never_a_reader_or_converter
 tests/unit/pipeline/dagml/test_host_container.py::test_a_declared_fingerprint_must_equal_the_verified_inventory_digest
@@ -1079,6 +1081,7 @@ tests/unit/pipeline/dagml/test_host_container.py::test_a_memory_budget_refusal_i
 tests/unit/pipeline/dagml/test_host_container.py::test_a_missing_core_api_is_a_dependency_error_not_a_fallback
 tests/unit/pipeline/dagml/test_host_container.py::test_a_missing_path_or_directory_is_none_without_any_core_call
 tests/unit/pipeline/dagml/test_host_container.py::test_a_mixed_host_container_is_refused_and_closed
+tests/unit/pipeline/dagml/test_host_container.py::test_a_model_saved_by_web_says_that_it_opens_only_there
 tests/unit/pipeline/dagml/test_host_container.py::test_a_native_package_container_is_classified_by_declared_feature_and_cores_retained_proof
 tests/unit/pipeline/dagml/test_host_container.py::test_a_stale_path_fingerprint_is_refused_before_publication_and_keeps_the_destination
 tests/unit/pipeline/dagml/test_host_container.py::test_an_ambiguous_or_invalid_native_closure_is_refused_by_core_and_never_classified_canonical
