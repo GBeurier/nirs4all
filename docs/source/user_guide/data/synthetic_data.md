@@ -130,10 +130,8 @@ dataset = (
 )
 ```
 
-All measurements of a sample, and all samples of a group, are in one partition. The
-partition sizes are therefore close to `train_ratio`, not always equal to it. To split
-by rows, use `.with_partitions(group_aware=False)`: a warning gives the number of samples
-and groups in both partitions.
+The repetitions share a sample name only. Each row has its own spectrum and its own
+target, and the split between training and test draws rows.
 
 ## Non-Linear Target Complexity
 

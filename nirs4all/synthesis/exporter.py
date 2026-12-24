@@ -125,7 +125,6 @@ class DatasetExporter:
         metadata: dict[str, np.ndarray] | None = None,
         random_state: int | None = None,
         format: Literal["standard", "single", "fragmented"] | None = None,
-        split: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> Path:
         """
         Export dataset to a folder structure.
@@ -142,7 +141,6 @@ class DatasetExporter:
             metadata: Optional dict of metadata arrays (same length as X).
             random_state: Random seed for train/test split.
             format: Override config format for this export.
-            split: Training rows and test rows. None draws them from train_ratio.
 
         Returns:
             Path to created folder.
@@ -172,19 +170,14 @@ class DatasetExporter:
                 f"Got X: {X.shape[0]}, y: {y.shape[0]}"
             )
 
-        if split is None:
-            indices = np.random.default_rng(random_state).permutation(X.shape[0])
-            n_train = int(len(indices) * train_ratio)
-            split = indices[:n_train], indices[n_train:]
-
         export_format = format or self.config.format
 
         if export_format == "standard":
-            return self._export_standard(path, X, y, split, wavelengths, metadata)
+            return self._export_standard(path, X, y, train_ratio, wavelengths, metadata, random_state)
         elif export_format == "single":
-            return self._export_single(path, X, y, split, wavelengths, metadata)
+            return self._export_single(path, X, y, train_ratio, wavelengths, metadata, random_state)
         elif export_format == "fragmented":
-            return self._export_fragmented(path, X, y, split, wavelengths, metadata)
+            return self._export_fragmented(path, X, y, train_ratio, wavelengths, metadata, random_state)
         else:
             raise ValueError(f"Unknown format: {export_format}")
 
@@ -193,12 +186,20 @@ class DatasetExporter:
         path: Path,
         X: np.ndarray,
         y: np.ndarray,
-        split: tuple[np.ndarray, np.ndarray],
+        train_ratio: float,
         wavelengths: np.ndarray | None,
         metadata: dict[str, np.ndarray] | None,
+        random_state: int | None,
     ) -> Path:
         """Export to standard Xcal/Ycal/Xval/Yval structure."""
-        train_idx, test_idx = split
+        n_samples = X.shape[0]
+        n_train = int(n_samples * train_ratio)
+
+        # Create train/test split
+        rng = np.random.default_rng(random_state)
+        indices = rng.permutation(n_samples)
+        train_idx = indices[:n_train]
+        test_idx = indices[n_train:]
 
         # Create feature column names
         columns = [str(float(wl)) for wl in wavelengths] if wavelengths is not None else [f"feature_{i}" for i in range(X.shape[1])]
@@ -256,12 +257,20 @@ class DatasetExporter:
         path: Path,
         X: np.ndarray,
         y: np.ndarray,
-        split: tuple[np.ndarray, np.ndarray],
+        train_ratio: float,
         wavelengths: np.ndarray | None,
         metadata: dict[str, np.ndarray] | None,
+        random_state: int | None,
     ) -> Path:
         """Export all data to a single CSV file with partition column."""
-        train_idx, test_idx = split
+        n_samples = X.shape[0]
+        n_train = int(n_samples * train_ratio)
+
+        # Create train/test split
+        rng = np.random.default_rng(random_state)
+        indices = rng.permutation(n_samples)
+        train_idx = indices[:n_train]
+        test_idx = indices[n_train:]
 
         # Create feature column names
         feature_columns = [str(float(wl)) for wl in wavelengths] if wavelengths is not None else [f"feature_{i}" for i in range(X.shape[1])]
@@ -277,8 +286,11 @@ class DatasetExporter:
         data = {}
 
         # Add partition column
-        partition = np.array(["train"] * X.shape[0])
+        partition = np.array(["train"] * n_samples)
         partition[test_idx] = "test"
+        # Reorder by indices
+        reorder = np.zeros(n_samples, dtype=int)
+        reorder[indices] = np.arange(n_samples)
         data["partition"] = partition
 
         # Add sample IDs if in metadata
@@ -314,12 +326,20 @@ class DatasetExporter:
         path: Path,
         X: np.ndarray,
         y: np.ndarray,
-        split: tuple[np.ndarray, np.ndarray],
+        train_ratio: float,
         wavelengths: np.ndarray | None,
         metadata: dict[str, np.ndarray] | None,
+        random_state: int | None,
     ) -> Path:
         """Export to multiple small files (for loader testing)."""
-        train_idx, test_idx = split
+        n_samples = X.shape[0]
+        n_train = int(n_samples * train_ratio)
+
+        # Create train/test split
+        rng = np.random.default_rng(random_state)
+        indices = rng.permutation(n_samples)
+        train_idx = indices[:n_train]
+        test_idx = indices[n_train:]
 
         # Create feature column names
         columns = [str(float(wl)) for wl in wavelengths] if wavelengths is not None else [f"feature_{i}" for i in range(X.shape[1])]

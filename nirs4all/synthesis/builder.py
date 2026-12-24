@@ -18,7 +18,6 @@ Example:
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
 
@@ -114,7 +113,6 @@ class BuilderState:
     train_ratio: float = 0.8
     stratify: bool = False
     shuffle: bool = True
-    group_aware: bool = True
 
     # Batch effect configuration
     batch_effects_enabled: bool = False
@@ -682,7 +680,6 @@ class SyntheticDatasetBuilder:
         train_ratio: float | None = None,
         stratify: bool | None = None,
         shuffle: bool | None = None,
-        group_aware: bool | None = None,
     ) -> SyntheticDatasetBuilder:
         """
         Configure data partitioning (train/test split).
@@ -691,8 +688,6 @@ class SyntheticDatasetBuilder:
             train_ratio: Proportion of samples for training (0.0-1.0).
             stratify: Whether to stratify by target (for classification).
             shuffle: Whether to shuffle before splitting.
-            group_aware: Whether to keep all repetitions of a sample, and all samples
-                of a group, in one partition (default: True).
 
         Returns:
             Self for method chaining.
@@ -710,9 +705,6 @@ class SyntheticDatasetBuilder:
 
         if shuffle is not None:
             self.state.shuffle = shuffle
-
-        if group_aware is not None:
-            self.state.group_aware = group_aware
 
         return self
 
@@ -1157,51 +1149,6 @@ class SyntheticDatasetBuilder:
             spectra=spectra,
         )
 
-    def _row_units(self) -> dict[str, np.ndarray]:
-        """Return the sample and the group of each row, when repetitions or groups were asked for."""
-        metadata = self.state._sample_metadata
-        units = {} if metadata is None else {"samples": metadata.bio_sample_ids, "groups": metadata.groups}
-        return {name: ids for name, ids in units.items() if ids is not None}
-
-    def _split_rows(self, seed: int | None) -> tuple[np.ndarray, np.ndarray]:
-        """Return the training and test rows. ``group_aware`` keeps each group, or else each sample, whole."""
-        state, n_samples = self.state, self.state.n_samples
-        n_train = int(n_samples * state.train_ratio)
-        stratify = state.stratify and n_train < n_samples
-        if stratify and state.n_classes is None:
-            raise ValueError("stratify requires classification targets")
-        labels = np.asarray(state._y).ravel() if stratify else np.zeros(n_samples)
-        rng = np.random.default_rng(seed)
-        rows = rng.permutation(n_samples) if state.shuffle else np.arange(n_samples)
-        units = self._row_units() if n_train < n_samples else {}
-
-        if units and state.group_aware:
-            # Add a unit when it brings the row count of each class closer to its target.
-            names, codes = np.unique(list(units.values())[-1], return_inverse=True)
-            counts = np.column_stack([np.bincount(codes[labels == label], minlength=len(names)) for label in np.unique(labels)])
-            order = rng.permutation(len(names)) if state.shuffle else np.arange(len(names))
-            chosen = [order[0]]
-            gap = counts.sum(axis=0) * n_train / n_samples - counts[order[0]]
-            for unit in order[1:-1]:  # The last unit stays in the test partition.
-                if np.abs(gap - counts[unit]).sum() < np.abs(gap).sum():
-                    chosen.append(unit)
-                    gap = gap - counts[unit]
-            if len(names) == 1:
-                warnings.warn("group_aware=True: all rows belong to one sample or group, so the test partition is empty.", stacklevel=4)
-            in_train = np.isin(codes[rows], chosen)
-            return rows[in_train], rows[~in_train]
-
-        if stratify:
-            from sklearn.model_selection import train_test_split
-
-            train, test = train_test_split(np.arange(n_samples), train_size=n_train, stratify=labels, shuffle=state.shuffle, random_state=seed)
-        else:
-            train, test = rows[:n_train], rows[n_train:]
-        for name, ids in units.items():
-            if both := len(np.intersect1d(ids[train], ids[test])):
-                warnings.warn(f"group_aware=False: {both} of {len(np.unique(ids))} {name} have rows in both the training and the test partition.", stacklevel=4)
-        return train, test
-
     def _build_dataset(self) -> SpectroDataset:
         """Build SpectroDataset from generated data."""
         from nirs4all.data import SpectroDataset
@@ -1210,8 +1157,27 @@ class SyntheticDatasetBuilder:
         X = self.state._X
         y = self.state._y
         n_samples = self.state.n_samples
-        train_indices, test_indices = self._split_rows(self.state.random_state)
-        indices = np.concatenate((train_indices, test_indices))
+        train_ratio = self.state.train_ratio
+
+        # Calculate partition sizes
+        n_train = int(n_samples * train_ratio)
+        n_test = n_samples - n_train
+
+        # Create shuffle indices if needed
+        rng = np.random.default_rng(self.state.random_state)
+        if self.state.stratify and n_test > 0:
+            from sklearn.model_selection import train_test_split
+
+            if self.state.n_classes is None:
+                raise ValueError("stratify requires classification targets")
+            train_indices, test_indices = train_test_split(np.arange(n_samples), train_size=n_train,
+                                                        stratify=y.ravel(), shuffle=self.state.shuffle, random_state=self.state.random_state)
+            indices = np.concatenate((train_indices, test_indices))
+        else:
+            indices = rng.permutation(n_samples) if self.state.shuffle else np.arange(n_samples)
+
+        train_indices = indices[:n_train]
+        test_indices = indices[n_train:]
 
         # Create dataset
         dataset = SpectroDataset(name=self.state.name)
@@ -1232,7 +1198,7 @@ class SyntheticDatasetBuilder:
             dataset.add_targets(y[train_indices])
 
         # Add test samples if any
-        if len(test_indices) > 0:
+        if n_test > 0:
             dataset.add_samples(
                 X[test_indices],
                 indexes={"partition": "test"},
@@ -1402,7 +1368,6 @@ class SyntheticDatasetBuilder:
                 train_ratio=self.state.train_ratio,
                 stratify=self.state.stratify,
                 shuffle=self.state.shuffle,
-                group_aware=self.state.group_aware,
             ),
             batch_effects=BatchEffectConfig(
                 enabled=self.state.batch_effects_enabled,
@@ -1472,7 +1437,6 @@ class SyntheticDatasetBuilder:
         builder.state.train_ratio = config.partitions.train_ratio
         builder.state.stratify = config.partitions.stratify
         builder.state.shuffle = config.partitions.shuffle
-        builder.state.group_aware = config.partitions.group_aware
 
         # Apply batch effect config
         builder.state.batch_effects_enabled = config.batch_effects.enabled
@@ -1558,15 +1522,13 @@ class SyntheticDatasetBuilder:
 
         # Export
         exporter = DatasetExporter()
-        seed = self._next_seed()
         return exporter.to_folder(
             path,
             X, y,
             train_ratio=self.state.train_ratio,
             wavelengths=wavelengths,
             format=format,
-            random_state=seed,
-            split=self._split_rows(seed) if self._row_units() else None,
+            random_state=self._next_seed(),
         )
 
     def export_to_csv(

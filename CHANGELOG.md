@@ -262,18 +262,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CSVVariationGenerator`, `RealDataFitter`, `RealBandFitter` and
   `compute_spectral_properties` use seed 0 by default. The same data give the
   same files and the same measures. Pass `random_state=None` for new draws.
-- **Seeded synthetic datasets with repetitions or groups change.** With
-  `with_metadata(n_repetitions=...)` or `n_groups=...`, all rows of a sample, and
-  of a group, are now in one partition. SDK 1.10.0 ignored `group_aware=True`: with
-  96 rows and 3 repetitions, 16 of 32 samples were in both the training and the
-  test partition. This also concerns `export`.
-  - *What to do.* Recheck the results on such a dataset. Its spectra and targets
-    stay, only the partitions change. They can differ from `train_ratio`: 75
-    training rows instead of 76 in this example, and half of the rows with two
-    groups. With one group, the test partition is empty, with a warning.
-  - *To split by rows.* Use `with_partitions(group_aware=False)`. A warning gives
-    the number of samples and groups in both partitions.
-  - *What stays.* Datasets without repetitions or groups.
 
 ### Loading files
 
