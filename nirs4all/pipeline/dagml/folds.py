@@ -14,6 +14,7 @@ from dataclasses import fields, replace
 from typing import Any, cast
 
 import numpy as np
+from sklearn.model_selection import PredefinedSplit
 
 from .errors import DagMlUnsupported
 from .steps import DagMlSplitStep, FoldFileDagMlSplitStep, FrozenDagMlSplitStep, _uses_split_features
@@ -312,6 +313,54 @@ def _fold_file_folds(splitter: FoldFileDagMlSplitStep, spectro: Any, pool: list[
             raise ValueError(f"{origin} contains {len(missing_ids)} sample IDs not in dataset: {sorted(missing_ids)[:10]}")
         folds = [([sample for sample in train if sample in pool_set], [sample for sample in val if sample in pool_set]) for train, val in folds]
     return [([int(sample) for sample in train if sample not in excluded], [int(sample) for sample in val]) for train, val in folds]
+
+
+def _predefined_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int]) -> list[tuple[list[int], list[int]]]:
+    """Read the folds of a ``PredefinedSplit`` as sample IDs, restricted to ``pool``.
+
+    ``test_fold`` has one entry for each row of ``pool``. When ``pool`` is a part
+    of the training rows, it has one entry for each training row.
+    """
+    from nirs4all.controllers.splitters.split import _freeze_group_value
+
+    operator = _splitter_operator(splitter)
+    count = len(operator.test_fold)
+    rows = pool if count == len(pool) else _split_base_samples(spectro)
+    if count > len(rows) or len(pool) < count and not set(pool) <= set(rows[:count]):
+        raise ValueError(f"PredefinedSplit has {count} entries in test_fold, but the dataset has {len(rows)} training rows. Give one entry for each training row.")
+    kept = set(pool)
+    folds = [
+        ([rows[i] for i in train if rows[i] in kept and rows[i] not in excluded], [rows[i] for i in val if rows[i] in kept])
+        for train, val in operator.split()
+    ]
+    groups = _blocks_for_pool(splitter, spectro, pool)
+    if groups is not None:
+        label = dict(zip(pool, map(_freeze_group_value, groups), strict=True))
+        shared = {group for train, val in folds for group in {label[row] for row in train} & {label[row] for row in val}}
+        if shared:
+            raise ValueError(
+                f"PredefinedSplit separates rows of the same sample or group: {len(shared)} of {len(set(label.values()))} are in both the training "
+                "and the validation part of a fold. Give all rows of one sample the same value in test_fold."
+            )
+    return folds
+
+
+def names_its_rows(splitter: Any) -> bool:
+    """Whether the user declared the fold of each row, in a file, with ``set_folds`` or in a ``PredefinedSplit``."""
+    return isinstance(splitter, FoldFileDagMlSplitStep) or isinstance(_splitter_operator(splitter), PredefinedSplit)
+
+
+def declared_inner_folds(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[list[int], list[int]]] | None:
+    """Restrict the declared folds to ``pool``, the training rows of one outer fold or of the final model.
+
+    ``pool`` holds no validation row of its outer fold, so that fold has nothing
+    left to validate and drops out. Return ``None`` if one inner fold is left of several.
+    """
+    declared = _build_folds(splitter, spectro, _split_base_samples(spectro) if isinstance(splitter, FoldFileDagMlSplitStep) else pool, set())
+    kept = set(pool)
+    restricted = [([row for row in train if row in kept], [row for row in val if row in kept]) for train, val in declared]
+    folds = [(train, val) for train, val in restricted if train and val]
+    return folds if len(folds) >= min(2, len(declared)) else None
 
 
 def _contains_split_step(value: Any) -> bool:
@@ -655,6 +704,8 @@ def _build_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int
         folds = splitter.materialized_folds(pool, excluded)
     elif isinstance(splitter, FoldFileDagMlSplitStep):
         folds = _fold_file_folds(splitter, spectro, pool, excluded)
+    elif names_its_rows(splitter):
+        folds = _predefined_folds(splitter, spectro, pool, excluded)
     else:
         folds = [
             ([pool[i] for i in train_idx if pool[i] not in excluded], [pool[i] for i in val_idx])

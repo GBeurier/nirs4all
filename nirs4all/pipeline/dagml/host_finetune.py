@@ -222,7 +222,9 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
     Called after public validation and naming, never accepts an injected private
     config key from user input. A frozen outer FoldSet is not reused on new rows:
     only its original splitter policy is cloned for an inner training scope.
+    Folds declared row by row keep their rows, see ``declared_inner_folds``.
     """
+    from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
     from nirs4all.pipeline.config.component_serialization import serialize_component
 
     from .steps import DagMlSplitStep, _split_pipeline
@@ -232,7 +234,10 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
         return pipeline
     split_options = {}
     distance_prefix = ()
+    declared_folds = None
     if isinstance(splitter, DagMlSplitStep):
+        if isinstance(splitter.splitter, str):  # A fold file or set_folds: the folds name their rows.
+            declared_folds = splitter.folds if hasattr(splitter, "folds") else FoldFileParser().parse(splitter.splitter)
         distance_prefix = splitter.distance_prefix
         split_options = {key: getattr(splitter, key) for key in (
             "group_by", "legacy_group", "ignore_repetition", "group_required", "aggregation", "y_aggregation",
@@ -240,7 +245,11 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
         splitter = splitter.splitter
     # Opaque JSON prevents the public pipeline expansion from interpreting this
     # nested configuration document as another executable operator component.
-    context = {"operator_json": json.dumps(serialize_component(splitter)), "options": split_options}
+    context: dict[str, Any] = {"options": split_options}
+    if declared_folds is None:
+        context["operator_json"] = json.dumps(serialize_component(splitter))
+    else:
+        context["folds_json"] = json.dumps([[[int(row) for row in rows] for rows in fold] for fold in declared_folds])
     result = []
     for step in pipeline:
         config = step.get("finetune_params") if isinstance(step, dict) else None
@@ -271,28 +280,36 @@ def _holdout_splitter(engine: str, seed: int) -> Any:
 def scoped_inner_cv(config: dict[str, Any], resolver: Any, train_ids: list[str]) -> dict[str, Any] | None:
     """Split the native outer-training rows for tuning, without separating related rows.
 
-    Return ``None`` when no splitter is configured and all rows are independent.
+    Return ``None`` for the ordinary holdout of independent rows: no splitter is
+    configured, or the declared folds leave one inner fold.
     """
     from nirs4all.pipeline.config.component_serialization import deserialize_component
 
-    from .folds import plan_folds
-    from .steps import DagMlSplitStep
+    from .folds import _split_group_grain, declared_inner_folds, names_its_rows, plan_folds
+    from .steps import AttachedFoldsDagMlSplitStep, DagMlSplitStep
 
     pool = [resolver._identity.to_int(sample) for sample in train_ids]  # noqa: SLF001
     dataset = resolver._dataset  # noqa: SLF001
     context = config.get("__dagml_inner_splitter")
     holdout = context is None or context.get("single_holdout", False)
-    if context is None or holdout:
+    declared = None
+    if context is not None and not holdout:
+        if "folds_json" in context:
+            splitter = AttachedFoldsDagMlSplitStep(splitter="set_folds", folds=json.loads(context["folds_json"]))
+        else:
+            splitter = deserialize_component(json.loads(context["operator_json"]))
+            if context["options"]:
+                prefix = deserialize_component(json.loads(context["distance_prefix_json"])) if "distance_prefix_json" in context else ()
+                splitter = DagMlSplitStep(splitter=splitter, distance_prefix=tuple(prefix), **context["options"])
+        if names_its_rows(splitter):
+            declared = declared_inner_folds(splitter, dataset, pool)
+            holdout = declared is None
+    if holdout:
         params = validate_host_finetune(config, internal=True)
         splitter = _holdout_splitter(params["engine"], params.get("seed", 0 if params["engine"] == "n4m" else 42))
         if context is not None:
             splitter = DagMlSplitStep(splitter=splitter, **{**context["options"], "group_required": None})
-    else:
-        splitter = deserialize_component(json.loads(context["operator_json"]))
-        if context["options"]:
-            prefix = deserialize_component(json.loads(context["distance_prefix_json"])) if "distance_prefix_json" in context else ()
-            splitter = DagMlSplitStep(splitter=splitter, distance_prefix=tuple(prefix), **context["options"])
-    folds, groups = plan_folds(splitter, dataset, pool)
+    folds, groups = plan_folds(splitter, dataset, pool) if declared is None else (declared, _split_group_grain(splitter, dataset, pool))
     if holdout and groups is None:
         return None
     positions = {sample: index for index, sample in enumerate(pool)}

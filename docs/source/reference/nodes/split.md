@@ -218,6 +218,10 @@ Fold files carry sample IDs, not arbitrary positions after filtering or joins. T
 
 A file with one fold and a recipe without choices give a holdout: the model learns from the training rows and the validation rows measure it. When the recipe has choices, such as `_or_` or `_range_`, the validation rows choose the candidate, and the final model learns from all rows of the fold.
 
+`finetune_params` uses declared folds inside each training part too: a fold file, `set_folds` or scikit-learn's `PredefinedSplit`. The search of one outer fold validates on the other declared folds, without the rows of the outer validation part. A separation that you declared, for example by plant or by instrument, thus also holds for the choice of the parameters. The search for the final model uses all declared folds. With two declared folds, one inner fold is left: the search then holds out 20 % of the training rows once, as in a recipe without a splitter, and keeps repetitions and declared groups together.
+
+`PredefinedSplit` takes one entry for each training row, also when a sample has several rows. Rows of one sample or group in both parts of a fold are refused.
+
 **Worked source:** [sample filtering and CV](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py). See {doc}`/guide/evaluation` for metric interpretation.
 
 ## Run the recipe on the downloadable observations

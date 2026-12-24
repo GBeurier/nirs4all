@@ -644,6 +644,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a fit: the scores were valid, but not the same for the same training data.
   - *What to do.* Train again to get scores that do not depend on the test
     rows. The final model does not change.
+- `finetune_params` runs with folds that you declare (`PredefinedSplit`, a fold
+  file or `set_folds`): each search validates on the other declared folds. With
+  two declared folds it holds out 20 % of the training rows once.
+- `PredefinedSplit` runs on data with repetitions or `group_by`. Folds that
+  separate the rows of one sample or group are refused.
 
 ### Filters and the order of steps
 

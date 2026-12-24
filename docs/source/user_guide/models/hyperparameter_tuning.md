@@ -444,6 +444,8 @@ Keep the upper bound of `n_components` below the number of rows of the smallest
 training fold. The folds of `grouped` tuning lie inside each training fold: with
 48 rows and three folds at both levels, the smallest has 21 rows. scikit-learn
 refuses a larger value, and the run stops with its error on both engines.
+When you declare the folds yourself, the inner folds are the other declared
+folds. See {doc}`/reference/nodes/split`.
 
 Everything else is unchanged: the **search-space DSL** (tuple ranges, choice
 lists, dict specs, `__`-nested groups), the **approaches** (`single` / `grouped`
