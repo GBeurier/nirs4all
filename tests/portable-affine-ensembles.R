@@ -95,9 +95,11 @@ bad <- list(
 for (item in bad)
   stopifnot(inherits(try(nirs4all_n4m_method(item[[1L]], 2L,
     item[[2L]]), silent = TRUE), "try-error"))
-stopifnot(inherits(try(nirs4all_fit(nirs4all_pipeline(
-  learner = nirs4all_n4m_method("random_subspace_pls")),
-  X[, 1:8, drop = FALSE], y), silent = TRUE), "try-error"),
+# Without a value, each model draws half of the columns.
+subspace <- function(...) predict(nirs4all_fit(nirs4all_pipeline(
+  learner = nirs4all_n4m_method("random_subspace_pls", 2L, list(...))),
+  X[, 1:8, drop = FALSE], y), held[, 1:8, drop = FALSE])
+stopifnot(identical(subspace(), subspace(features_per_subspace = 4L)),
   inherits(try(nirs4all_fit(nirs4all_pipeline(
     learner = nirs4all_n4m_method("random_subspace_pls", params = list(
       features_per_subspace = 13L))), X, y), silent = TRUE), "try-error"))

@@ -14,6 +14,8 @@
   for example `huber_k` of robust PLS or `lambda_in_similarity` of LW-PLS, as Python
   does. The version of n4m that wrote the model decides. To use the new defaults, fit
   the recipe with `nirs4all_fit()`; NEWS of n4m 1.11 names the changed values.
+- `nirs4all_n4m_method("random_subspace_pls")` runs on fewer than 10 columns: without
+  `features_per_subspace`, each model draws half of the columns.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
   (`n4m.SavitzkyGolay`, `preprocessing.savgol`) and omits a value now gets the
   default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,

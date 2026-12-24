@@ -144,13 +144,11 @@ nirs4all_n4m_method <- function(method, n_components = 2L, params = list()) {
   }
   controller <- nirs4all_controller(
     fit = function(X, y) {
-      if (identical(method, "random_subspace_pls")) {
-        subspace <- if (is.null(params$features_per_subspace)) 10L else
-          params$features_per_subspace
-        if (subspace > ncol(X))
-          stop("features_per_subspace exceeds the input feature count",
-               call. = FALSE)
-      }
+      # Without a value, Methods draws half of the columns.
+      if (identical(method, "random_subspace_pls") &&
+          isTRUE(params$features_per_subspace > ncol(X)))
+        stop("features_per_subspace exceeds the input feature count",
+             call. = FALSE)
       if (identical(method, "n_pls") &&
           as.double(params$mode_j) * as.double(params$mode_k) != ncol(X))
         stop("mode_j times mode_k must equal the input feature count",
