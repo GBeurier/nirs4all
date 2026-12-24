@@ -272,8 +272,7 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
     # Core holds the filter node only in a recipe that it takes, see methods_lane.runs_in_python.
     models = [step for step in _leaves(others) if hasattr(_role(step), "predict")]
     targets = sum(isinstance(step, dict) and "y_processing" in step for step in others)
-    options = any(isinstance(step, dict) and {"train_params", "refit_params"} & set(step) for step in models)
-    in_graph = not (_keeps_filters_out(others) or targets > 1 or models and (targets or options))
+    in_graph = not (_keeps_filters_out(others) or targets > 1 or any(targets or isinstance(step, dict) and {"train_params", "refit_params"} & set(step) for step in models))
     combined = _is_constrained_operator_generator(others) or _is_unconstrained_operator_generator(others)
     blocker = "several sources" if spectro.n_sources > 1 else _keeps_filters_out(others) or ("combined transforms" if combined else None)
 

@@ -622,7 +622,8 @@ def _workspace_rows(
         elif row["sample_indices"] or row["sample_ids"]:
             raise ValueError("A score-only measurement cannot claim sample identities")
         rows.append(row)
-    if expected or remaining or not rows or len(set(indices.values())) != len(indices):
+    # Choices before an augmentation each have their own copies, under the fingerprint that starts their generated IDs.
+    if expected or remaining or not rows or len({(name.rpartition(".s")[0], index) for name, index in indices.items()}) != len(indices):
         raise ValueError("Incomplete workspace prediction coverage or ambiguous sample indices")
     return rows
 

@@ -718,6 +718,8 @@ SDK 1.10.0 refused these recipes before the first fit.
 - One n4m filter in `exclude` with `finetune_params`, `feature_augmentation`,
   `concat_transform`, two `y_processing` steps, or `y_processing` or
   `train_params` on an `n4m.roles` model. A list with this filter already ran.
+- `_or_` between a learned step and a row-wise step, such as `StandardScaler()`
+  and `Normalizer()`, before `sample_augmentation`: the workspace stores the run.
 - An `n4m.roles` model before `sample_augmentation` learns from the measured rows
   only. In 1.10.0 it also learned from the copies made after it.
 - With several sources and `sample_augmentation`, a step after the augmentation

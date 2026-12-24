@@ -100,6 +100,7 @@ SHAPES: dict[str, Callable[..., list[Any]]] = {
     "model-options": lambda snv, msc, pls: [CV, snv(), {"model": pls(), "train_params": {"n_components": 2}}],
     "exclusion-and-target-scaling": lambda snv, msc, pls: [CV, _outliers(), snv(), {"y_processing": StandardScaler()}, pls()],
     "exclusion-and-search": lambda snv, msc, pls: [CV, _outliers(), msc(), _tuned(Ridge(), alpha=[0.1, 30.0])],
+    "learned-and-row-wise-choices-before-copies": lambda snv, msc, pls: [CV, {"_or_": [StandardScaler(), snv()]}, _copies(), Ridge()],
     "steps-after-a-feature-merge": lambda snv, msc, pls: [CV, {"branch": [[snv()], [StandardScaler()]]}, {"merge": "features"}, snv(), Ridge()],
     "models-in-branches": lambda snv, msc, pls: [CV, {"branch": [[snv(), pls()], [Ridge()]]}, {"merge": "mean"}],
     "stacked-models": lambda snv, msc, pls: [CV, {"branch": [[msc(), pls()], [Ridge()]]}, {"merge": "predictions"}, Ridge()],
