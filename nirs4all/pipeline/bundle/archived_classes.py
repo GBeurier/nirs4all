@@ -14,6 +14,8 @@ from joblib.numpy_pickle import NumpyUnpickler
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 from sklearn.utils import check_array
 
+from nirs4all.operators._removed_names import AOM_MODULES, REPLACEMENTS, current_step
+
 
 class StandardNormalVariate(TransformerMixin, BaseEstimator):
     def fit(self, X: Any, y: Any = None) -> Any:
@@ -38,24 +40,13 @@ class ArchivedAomlib(RegressorMixin, BaseEstimator):
 
 # An archive can find a fitted transform by the name of its class: the two transforms keep that name.
 _READ = {"StandardNormalVariate": StandardNormalVariate, "SavitzkyGolay": SavitzkyGolay, "AOMPLSAomlibRegressor": ArchivedAomlib}
-_OLD_STEPS: dict[Any, tuple[str, dict[str, Any]]] = {
-    "nirs4all.operators.transforms.scalers.StandardNormalVariate": ("n4m:preprocessing.scatter.snv", {}),
-    "nirs4all.operators.transforms.nirs.SavitzkyGolay": ("n4m:preprocessing.derivatives.savitzky_golay", {"window_length": 11, "polyorder": 3, "mode": "interp"}),
-}
-#: Models of the Python AOM copy with an equal in Methods, measured on the same operators, folds and penalties.
-AOM_REPLACEMENTS = {
-    "AOMRidgeRegressor": "AOMRidgeSuperblock, or AOMRidgeGlobal, AOMRidgeActiveSuperblock, AOMRidgeMKLSuperblock for another selection",
-    "AOMRidgePLS": "AOMRidgePLSSuperblock(ridge_space='scores')",
-    "AOMMultiKernelRidge": "AOMRidgeMKLSuperblock(block_scaling='trace')",
-    **{f"{name}PLSRidge": f"AOMChainRidgePLS(policy='{policy}')" for name, policy in (("SingleChain", "single"), ("HardAOMChain", "hard"), ("SoftAOMChain", "soft"))},
-}
 
 
 class _ArchiveUnpickler(NumpyUnpickler):
     def find_class(self, module: str, name: str) -> Any:
-        if module.startswith(("nirs4all.operators.models._aom_nirs", "nirs4all.operators.models.sklearn.aom_", "nirs4all.operators.models.sklearn.pop_")) and name not in _READ:
+        if module.startswith(AOM_MODULES) and name not in _READ:
             raise ValueError(f"This archive was exported by nirs4all {self.saved_by} and holds {name}. This class belonged to the Python copy of AOM, which nirs4all no longer has. "
-                             + (f"Train again with n4m.roles.{AOM_REPLACEMENTS[name]}." if name in AOM_REPLACEMENTS else "The class was removed."))
+                             + (f"Train again with n4m.{REPLACEMENTS[name]}." if name in REPLACEMENTS else "The class was removed."))
         return _READ[name] if module.startswith("nirs4all.operators.") and name in _READ else super().find_class(module, name)
 
 
@@ -70,10 +61,8 @@ def load_archived(path: Path, saved_by: str) -> Any:
 def rename_steps(value: Any, fitted: bool = False) -> Any:
     """Name the ``n4m`` method, with the defaults of 1.10 written out, in a recorded recipe. A ``fitted`` one gets the private classes above."""
     name, params = (value.get("class"), value.get("params") or {}) if isinstance(value, dict) else (value, {})
-    if isinstance(name, str) and name in _OLD_STEPS:
-        method, defaults = _OLD_STEPS[name]  # n4m has no SNV of the columns: the retraining refuses the old name
-        return _READ[name.rpartition(".")[2]]() if fitted else value if params.get("axis", 1) != 1 else {
-            "class": method, "params": {**defaults, **{key: item for key, item in params.items() if key not in ("copy", "axis")}}}
+    if isinstance(name, str) and (now := current_step(name, {} if fitted else params, archive=True)):
+        return now if not fitted else _READ[old]() if (old := name.rpartition(".")[2]) in _READ else value
     if isinstance(value, dict):
         return {key: rename_steps(item, fitted) for key, item in value.items()}
     return [rename_steps(item, fitted) for item in value] if isinstance(value, list) else value

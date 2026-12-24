@@ -13,6 +13,7 @@ import warnings
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from nirs4all.operators._removed_names import current_step
 from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
 
 from .errors import ONE_RECIPE_EACH, DagMlUnsupported
@@ -418,6 +419,7 @@ def _operator(step: Any) -> Any:
     name = step.get("class") if isinstance(step, dict) else step
     if not isinstance(name, str):
         return step
+    name = (current_step(name, {}, archive=True) or {"class": name})["class"]  # an old name is read again, with its warning, with the recipe
     if name.startswith("n4m:"):
         from n4m.roles import method_class
 

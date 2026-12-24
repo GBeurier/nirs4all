@@ -4,6 +4,7 @@ import inspect
 import json
 import math
 import sys
+import warnings
 from enum import Enum
 from functools import cache, partial
 from numbers import Real
@@ -190,7 +191,14 @@ def _n4m_role_class(method_id: str) -> Any:
     return method_class(method_id)
 
 
+_SAVGOL_ID = N4M_ROLE_PREFIX + "preprocessing.derivatives.savitzky_golay"
+_SAVGOL_PARAMS = ("window_length", "polyorder", "mode")
+
+
 def _portable_role(name: str, params: dict[str, Any]) -> str | None:
+    if name == _SAVGOL_ID and (missing := [key for key in _SAVGOL_PARAMS if key not in params]):
+        warnings.warn(f"{name} has no {', '.join(missing)}: the defaults of n4m are used (window_length=5, polyorder=2, mode='mirror'). "
+                      "nirs4all.operators.transforms.SavitzkyGolay had 11, 3 and 'interp'. Write the three values.", UserWarning, stacklevel=2)
     if name in {"n4m.VSN", "n4m.vsn"}:
         if "eps" in params:
             return "preprocessing.scatter.correlation_weighted_snv"
@@ -431,6 +439,8 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
     method_id = _n4m_role_method_id(obj)
     if method_id is not None:
         token = N4M_ROLE_PREFIX + method_id
+        if token == _SAVGOL_ID:  # a recipe names the three values: the readers do not share one default
+            params = {**{key: getattr(obj, key) for key in _SAVGOL_PARAMS}, **params}
         return {"class": token, "params": _serialize(params, _Scope.ARGUMENT)} if params else token
 
     is_function = inspect.isfunction(obj) or inspect.isbuiltin(obj)
@@ -476,6 +486,10 @@ def deserialize_component(blob: Any, infer_type: Any = None, *, strict_imports: 
     return _deserialize(blob, infer_type, strict_imports, _Scope.PIPELINE)
 
 
+def _read_old_name(path: str, params: dict[str, Any]) -> Any:
+    return importlib.import_module("nirs4all.operators._removed_names").current_step(path, params) if path.startswith("nirs4all.operators.") else None
+
+
 def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope) -> Any:
     """Resolve executable components without interpreting descriptive strings."""
     # --- trivial cases ------------------------------------------------------ #
@@ -485,6 +499,8 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
     if isinstance(blob, str):
         if scope is _Scope.LITERAL or infer_type is str or "/" in blob or "\\" in blob:
             return blob
+        if now := _read_old_name(blob, {}):
+            return _deserialize(now, None, strict_imports, scope)
         if method_id := _portable_role(blob, {}):
             return _n4m_role_class(method_id)()
         portable_name = blob
@@ -587,6 +603,8 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
                 return blob
             portable_name = blob[key]
             assert isinstance(portable_name, str)
+            if now := _read_old_name(portable_name, blob.get("params") or {}):
+                return _deserialize(now, None, strict_imports, scope)
             if key == "class":
                 raw_params = blob.get("params", {})
                 if portable_name == "n4m.Selector":
