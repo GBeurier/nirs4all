@@ -155,8 +155,7 @@ def test_native_pruned_multimodal_search_resumes_same_dag_and_refit(tmp_path: Pa
         continuous.close()
 
 
-@pytest.mark.parametrize("perturb_test_labels", [False, True])
-def test_stopped_search_resumes_native_history_identically_to_continuous_search(perturb_test_labels: bool, tmp_path: Path) -> None:
+def test_stopped_search_resumes_native_history_identically_to_continuous_search(tmp_path: Path) -> None:
     cohort = _cohort(unequal_groups=True)
     directory = tmp_path / "resumed-study"
     events: list[dict[str, Any]] = []
@@ -170,14 +169,12 @@ def test_stopped_search_resumes_native_history_identically_to_continuous_search(
     assert stopped.value.evidence["checkpoint"]["trials"] == prefix
     assert events and len(events[-1]["checkpoint"]["trials"]) == 2
 
-    resumed_cohort = cohort
-    if perturb_test_labels:
-        targets = np.array(cohort.y, copy=True)
-        targets[12:] += [1000, -2000, 3000, -4000]
-        resumed_cohort = MultimodalDataset(
-            cohort.sources, sample_ids=cohort.sample_ids, y=targets,
-            groups=cohort.groups, partitions=cohort.partitions, name=cohort.name,
-        )
+    targets = np.array(cohort.y, copy=True)
+    targets[12:] += [1000, -2000, 3000, -4000]
+    resumed_cohort = MultimodalDataset(
+        cohort.sources, sample_ids=cohort.sample_ids, y=targets,
+        groups=cohort.groups, partitions=cohort.partitions, name=cohort.name,
+    )
     resumed = _run(resumed_cohort, _tuning(directory, resume=True), tmp_path / "resumed-workspace")
     continuous = _run(cohort, _tuning(tmp_path / "continuous-study"), tmp_path / "continuous-workspace")
     try:
@@ -196,8 +193,7 @@ def test_stopped_search_resumes_native_history_identically_to_continuous_search(
         assert saved[:2] == prefix
         assert saved == _checkpoint(tmp_path / "continuous-study")["native_checkpoint"]["trials"]
         assert len(resumed._dagml_refit_artifacts) == 1
-        if perturb_test_labels:
-            assert resumed.best_rmse != pytest.approx(continuous.best_rmse)
+        assert resumed.best_rmse != pytest.approx(continuous.best_rmse)
         predictor = resumed._dagml_refit_artifacts[0]["estimator"]
         baseline = continuous._dagml_refit_artifacts[0]["estimator"]
         new_data = _cohort(prediction=True)

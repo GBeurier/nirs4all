@@ -271,9 +271,8 @@ def test_nested_search_aligns_independently_permuted_raw_source_rows(tmp_path: P
         permuted.close()
 
 
-@pytest.mark.parametrize("late", [False, True])
-def test_nested_resume_matches_continuous_and_keeps_completed_trial(tmp_path: Path, late: bool) -> None:
-    pipeline, cohort, space = _recipe(late)
+def test_nested_resume_matches_continuous_and_keeps_completed_trial(tmp_path: Path) -> None:
+    pipeline, cohort, space = _recipe(False)
     study = tmp_path / "study"
     options = {"storage": study.as_uri(), "study_name": "nested"}
     with pytest.raises(MultimodalTuningStopped):

@@ -787,10 +787,12 @@ def _native_hpo_view_provider(base: MultimodalDataset) -> DataProvider:
     )
 
 
-@pytest.mark.parametrize("sampler", ["random", "sobol", "lhs", "ternary", "ga", "pso", "cmaes", "tpe", "gp_ei"])
-@pytest.mark.parametrize("pruner", ["none", "median", "asha", "hyperband", "racing"])
-def test_generated_hpo_views_support_every_native_optimizer_combination(sampler: str, pruner: str, tmp_path: Path) -> None:
-    """Each Methods optimizer combination executes generated folds and winner refit."""
+@pytest.mark.parametrize(("sampler", "pruner"), [
+    ("random", "none"), ("sobol", "median"), ("lhs", "asha"), ("ternary", "hyperband"), ("ga", "racing"),
+    ("pso", "none"), ("cmaes", "median"), ("tpe", "asha"), ("gp_ei", "hyperband"),
+])
+def test_generated_hpo_views_support_every_native_sampler_and_pruner(sampler: str, pruner: str, tmp_path: Path) -> None:
+    """Generated folds and winner refit accept each sampler and pruner; Methods owns their 45 combinations."""
     result = nirs4all.run(
         [GroupKFold(3), {"model": _model()}], _native_hpo_view_provider(_cohort(unequal_groups=True)),
         tuning={"engine": "n4m", "sampler": sampler, "pruner": pruner, "seed": 19,

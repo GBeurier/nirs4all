@@ -226,8 +226,7 @@ def _tuning(directory: Path, *, resume: bool = False) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("change_test_presence", [False, True])
-def test_search_resume_ignores_hidden_source_values_and_test_presence(change_test_presence: bool, tmp_path: Path) -> None:
+def test_search_resume_ignores_hidden_source_values_and_test_presence(tmp_path: Path) -> None:
     directory = tmp_path / "resumed-study"
     with pytest.raises(MultimodalTuningStopped):
         _run(_cohort(), tmp_path / "interrupted", tuning={
@@ -236,12 +235,11 @@ def test_search_resume_ignores_hidden_source_values_and_test_presence(change_tes
     checkpoint = directory / "missing.n4mopt.json"
     prefix = json.loads(checkpoint.read_text())["native_checkpoint"]["trials"]
     changed = _cohort(hidden=-1e100)
-    if change_test_presence:
-        sources = dict(changed.sources)
-        mask = np.array(sources["image"].presence_mask, copy=True)
-        mask[12] = False
-        sources["image"] = replace(sources["image"], presence_mask=mask)
-        changed = _updated(changed, sources)
+    sources = dict(changed.sources)
+    mask = np.array(sources["image"].presence_mask, copy=True)
+    mask[12] = False
+    sources["image"] = replace(sources["image"], presence_mask=mask)
+    changed = _updated(changed, sources)
     resumed = _run(changed, tmp_path / "resumed", tuning=_tuning(directory, resume=True))
     continuous_directory = tmp_path / "continuous-study"
     continuous = _run(_cohort(), tmp_path / "continuous", tuning=_tuning(continuous_directory))

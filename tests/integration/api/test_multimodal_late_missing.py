@@ -150,24 +150,6 @@ def _late_tuning(study: Path, **options: Any) -> dict[str, Any]:
             "space": {"branches.series.0.procedure.include_length": [True, False], "meta.alpha": [0.1, 1.0]}, **options}
 
 
-def test_missing_source_whole_stack_hpo_resumes_exactly(tmp_path: Path) -> None:
-    cohort = _ragged_cohort(missing=True)
-    study = tmp_path / "study"
-    with pytest.raises(MultimodalTuningStopped):
-        _run(cohort, tmp_path / "stopped", tuning=_late_tuning(study, progress_callback=_stop_after(1, [])))
-    prefix = _checkpoint(study)["native_checkpoint"]["trials"]
-    resumed = _run(cohort, tmp_path / "resumed", tuning=_late_tuning(study, resume=True))
-    continuous = _run(cohort, tmp_path / "continuous", tuning=_late_tuning(tmp_path / "continuous-study"))
-    try:
-        assert [trial.to_dict() for trial in resumed.tuning_result.trials] == [trial.to_dict() for trial in continuous.tuning_result.trials]
-        assert resumed.tuning_best_params == continuous.tuning_best_params
-        assert _checkpoint(study)["native_checkpoint"]["trials"][:1] == prefix
-        assert all(trial.diagnostics["test_used"] is False for trial in resumed.tuning_result.trials)
-    finally:
-        resumed.close()
-        continuous.close()
-
-
 def test_missing_source_hpo_binds_presence_and_ignores_hidden_buffers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cohort = _ragged_cohort(missing=True)
     study = tmp_path / "study"
@@ -175,6 +157,7 @@ def test_missing_source_hpo_binds_presence_and_ignores_hidden_buffers(tmp_path: 
         _run(cohort, tmp_path / "stopped", tuning=_late_tuning(study, progress_callback=_stop_after(1, [])))
     checkpoint = study / "multimodal.n4mopt.json"
     before = checkpoint.read_bytes()
+    prefix = _checkpoint(study)["native_checkpoint"]["trials"]
     with monkeypatch.context() as scoped:
         scoped.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("Changed availability reached fitting"))
         presence = cohort.sources["series"].presence_mask.copy()
@@ -189,6 +172,7 @@ def test_missing_source_hpo_binds_presence_and_ignores_hidden_buffers(tmp_path: 
     resumed = _run(hidden, tmp_path / "hidden", tuning=_late_tuning(study, resume=True))
     try:
         assert len(resumed.tuning_result.trials) == 3
+        assert len(prefix) == 1 and _checkpoint(study)["native_checkpoint"]["trials"][:1] == prefix
     finally:
         resumed.close()
 

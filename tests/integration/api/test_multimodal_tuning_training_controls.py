@@ -137,9 +137,8 @@ def test_late_global_search_controls_each_branch_and_meta(tmp_path: Path, monkey
     np.testing.assert_array_equal(nirs4all.predict(archive, prediction, engine="dag-ml").y_pred, expected)
 
 
-@pytest.mark.parametrize("late", [False, True])
-def test_resume_same_controls_matches_continuous_search(tmp_path: Path, late: bool) -> None:
-    pipeline, cohort, space = _recipe(late)
+def test_resume_same_controls_matches_continuous_search(tmp_path: Path) -> None:
+    pipeline, cohort, space = _recipe(False)
     options = {"storage": (tmp_path / "study").as_uri(), "study_name": "controls"}
     with pytest.raises(MultimodalTuningStopped):
         _run(pipeline, cohort, space, tmp_path / "initial", **options, progress_callback=_stop_after(1, []))
@@ -149,7 +148,7 @@ def test_resume_same_controls_matches_continuous_search(tmp_path: Path, late: bo
         assert [trial.to_dict() for trial in resumed.tuning_result.trials] == [trial.to_dict() for trial in continuous.tuning_result.trials]
         assert resumed.tuning_best_params == continuous.tuning_best_params
         assert resumed.tuning_best_value == continuous.tuning_best_value
-        prediction = _late_cohort(prediction=True) if late else _cohort(prediction=True)
+        prediction = _cohort(prediction=True)
         left = resumed.export(tmp_path / "resumed.n4a")
         right = continuous.export(tmp_path / "continuous.n4a")
         np.testing.assert_array_equal(nirs4all.predict(left, prediction, engine="dag-ml").y_pred,

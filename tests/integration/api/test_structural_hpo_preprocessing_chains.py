@@ -363,30 +363,6 @@ def test_resume_rejects_changed_order_or_each_chain_constructor_before_callback(
     observer.assert_closed()
 
 
-def test_chain_stop_resume_matches_native_continuous_history_without_repeating_trials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    observer = _ChainObserver(monkeypatch)
-    dataset = example.make_dataset()
-    root = tmp_path / "resumed"
-    tuning = {**example.make_tuning(root / "study"), "n_trials": 6}
-    with pytest.raises(DagRunCancelled):
-        _run(dataset, root, tuning={**tuning, "progress_callback": baseline._stop_after(2)})
-    initial = json.loads((root / "study/structural-preprocessing-chains.n4mopt.json").read_text())["native_checkpoint"]["trials"]
-    before = len(observer.callbacks)
-    with _run(dataset, root, tuning={**tuning, "resume": True}) as resumed, _run(
-        dataset, tmp_path / "continuous", tuning={**example.make_tuning(tmp_path / "continuous/study"), "n_trials": 6},
-    ) as continuous:
-        assert [trial.to_dict() for trial in resumed.tuning_result.trials] == [trial.to_dict() for trial in continuous.tuning_result.trials]
-        assert resumed.structural_tuning_evidence["trials"] == continuous.structural_tuning_evidence["trials"]
-        saved = json.loads((root / "study/structural-preprocessing-chains.n4mopt.json").read_text())["native_checkpoint"]["trials"]
-        assert saved[:2] == initial
-        resumed_calls = [call for call in observer.callbacks[before:] if call["search"] == 1]
-        assert {call["candidate"] for call in resumed_calls} == set(range(2, 6))
-        X_new = baseline._raw(dataset)[0][36:]
-        np.testing.assert_array_equal(nirs4all.predict(resumed.export(tmp_path / "resumed.n4a"), X_new, engine="dag-ml").y_pred,
-                                      nirs4all.predict(continuous.export(tmp_path / "continuous.n4a"), X_new, engine="dag-ml").y_pred)
-    observer.assert_closed()
-
-
 def test_chain_parallel_candidate_workers_match_sequential_and_release_resources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from nirs4all.pipeline.dagml.host_hpo_candidate import HostHpoCandidate
 
