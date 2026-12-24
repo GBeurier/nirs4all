@@ -144,9 +144,9 @@ def get_dataset_for_pipeline(pipeline_name: str, examples_dir: Path) -> str:
     """Get appropriate dataset for a pipeline."""
     if pipeline_name in MULTI_SOURCE_PIPELINES:
         # Use multi-source dataset if available
-        multi_path = examples_dir / "sample_data" / "multi"
+        multi_path = examples_dir / "sample_data" / "multi.yaml"
         if multi_path.exists():
-            return "sample_data/multi"
+            return "sample_data/multi.yaml"
     return DEFAULT_DATASET
 
 # ============================================================================

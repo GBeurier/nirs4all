@@ -62,7 +62,8 @@ SpectroDataset by hand -- the library creates one for you:
 
 | Input                     | Example                                       |
 |---------------------------|-----------------------------------------------|
-| Folder path               | `"sample_data/regression"`                    |
+| Folder path               | `"sample_data/regression_2"`                  |
+| YAML or JSON file         | `"sample_data/regression.yaml"`               |
 | NumPy arrays              | `(X, y)` or `X` alone                        |
 | Dictionary                | `{"X": X, "y": y, "metadata": meta}`         |
 | SpectroDataset instance   | A pre-built dataset object                    |
@@ -70,7 +71,10 @@ SpectroDataset by hand -- the library creates one for you:
 
 ```python
 # Simplest: point at a folder
-result = nirs4all.run(pipeline=pipeline, dataset="sample_data/regression")
+result = nirs4all.run(pipeline=pipeline, dataset="sample_data/regression_2")
+
+# Files without a header line: a YAML file names the folder and says so
+result = nirs4all.run(pipeline=pipeline, dataset="sample_data/regression.yaml")
 
 # From arrays
 result = nirs4all.run(pipeline=pipeline, dataset=(X, y))

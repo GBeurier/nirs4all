@@ -96,12 +96,14 @@ def test_the_message_for_all_files_comes_from_the_package():
     assert [Path(item.filename).name for item in caught if "sample is lost" in str(item.message)] == ["config.py"]  # Not contextlib.py.
 
 
-def test_the_dataset_file_of_the_pipeline_samples_keeps_the_first_sample(monkeypatch):
+@pytest.mark.parametrize(("name", "rows", "targets"), [("regression", [131, 60], [15.56, 26.97]), ("multi", [131, 60], [15.56, 26.97]), ("binary", [138, 91], [0, 0])])
+def test_the_dataset_files_of_the_examples_keep_the_first_sample(monkeypatch, name, rows, targets):
     monkeypatch.chdir(SAMPLE_DATA.parent)
-    dataset, messages = load("sample_data/regression.yaml")
+    dataset, messages = load(f"sample_data/{name}.yaml")
     assert messages == []
-    assert [len(dataset.x({"partition": part})) for part in ("train", "test")] == [131, 60]
-    np.testing.assert_allclose(dataset.y({"partition": "train"})[:2].ravel(), [15.56, 26.97])
+    assert dataset.header_unit(0) == "index"
+    assert [len(dataset.y({"partition": part})) for part in ("train", "test")] == rows
+    np.testing.assert_allclose(dataset.y({"partition": "train"})[:2].ravel(), targets)
 
 
 @pytest.mark.parametrize("folder", ["classification", "regression_2", "regression_3"])

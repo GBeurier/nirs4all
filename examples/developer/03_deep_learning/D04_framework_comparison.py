@@ -123,7 +123,7 @@ result_pls = nirs4all.run(
         roles.SNV(),
         PLSRegression(n_components=10),
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="PLS_Baseline",
     verbose=0,
     plots_visible=False
@@ -155,7 +155,7 @@ if TF_AVAILABLE:
                 'train_params': {'epochs': 15, 'verbose': 0}
             },
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="nicon_TensorFlow",
         verbose=0,
         plots_visible=False
@@ -189,7 +189,7 @@ if TORCH_AVAILABLE:
                 'train_params': {'epochs': 15, 'verbose': 0}
             },
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="nicon_PyTorch",
         verbose=0,
         plots_visible=False
@@ -223,7 +223,7 @@ if JAX_AVAILABLE:
                 'train_params': {'epochs': 15, 'verbose': 0}
             },
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="nicon_JAX",
         verbose=0,
         plots_visible=False

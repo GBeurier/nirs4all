@@ -13,7 +13,7 @@ from sklearn.cross_decomposition import PLSRegression
 
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
 )
 
 # Export best model as .n4a bundle

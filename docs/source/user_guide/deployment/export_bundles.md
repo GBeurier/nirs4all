@@ -73,7 +73,7 @@ import nirs4all
 # Train your pipeline
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
 )
 
 # Export best model to .n4a bundle

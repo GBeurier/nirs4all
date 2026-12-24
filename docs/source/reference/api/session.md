@@ -68,7 +68,7 @@ with nirs4all.session(verbose=2, save_artifacts=True) as s:
 **Example (Stateful Pipeline Mode):**
 ```python
 with nirs4all.session(pipeline=my_pipeline, name="Demo", verbose=1) as sess:
-    result = sess.run("sample_data/regression")
+    result = sess.run("sample_data/regression.yaml")
     predictions = sess.predict(X_new)
     print(f"Best score: {result.best_score:.4f}")
 ```
@@ -176,7 +176,7 @@ session.run(dataset, *, plots_visible=False, **kwargs)  # RunResult
 
 **Parameters:**
 - `dataset`: Dataset to train on. Accepts:
-  - Path to data folder (str|Path): `"sample_data/regression"`
+  - Path to a dataset file or a data folder (str|Path): `"sample_data/regression.yaml"`
   - NumPy arrays (tuple): `(X, y)`
   - Dict: `{"X": X, "y": y}`
   - DatasetConfigs object
@@ -225,7 +225,7 @@ session.predict(dataset, **kwargs)  # PredictResult
 
 **Parameters:**
 - `dataset`: Data to predict on. Accepts:
-  - Path to data folder (str|Path)
+  - Path to a dataset file or a data folder (str|Path)
   - NumPy array: X
   - Dict with 'X' key: `{"X": X}`
   - DatasetConfigs object
@@ -592,7 +592,7 @@ from sklearn.cross_decomposition import PLSRegression
 session = nirs4all.Session(pipeline=[MinMaxScaler(), {"model": PLSRegression(10)}], name="BasicDemo", verbose=1)
 
 # Train
-result = session.run("sample_data/regression")
+result = session.run("sample_data/regression.yaml")
 print(f"RMSE: {result.best_rmse:.4f}")
 
 # Predict
@@ -610,7 +610,7 @@ import nirs4all
 
 # Automatic cleanup
 with nirs4all.session(pipeline=pipeline, name="ContextDemo") as sess:
-    result = sess.run("sample_data/regression")
+    result = sess.run("sample_data/regression.yaml")
     predictions = sess.predict(X_new)
     print(f"Best score: {result.best_score:.4f}")
 # Resources released here

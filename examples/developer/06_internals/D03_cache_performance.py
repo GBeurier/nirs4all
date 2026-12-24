@@ -71,7 +71,7 @@ def main(dataset_path: str, verbose: int = 0):
 
     # For multiple instruments, filter each source before joining the blocks.
     gaussian = Gaussian(order=1, sigma=2)
-    filtering = {"concat_transform": [gaussian]} if Path(dataset_path).name == "multi" else gaussian
+    filtering = {"concat_transform": [gaussian]} if Path(dataset_path).stem == "multi" else gaussian
     # Cross the two preprocessing choices with the PLS component grid.
     pipeline = [
         {"_cartesian_": [
@@ -105,8 +105,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Cache performance comparison")
     parser.add_argument(
         "--dataset-root",
-        default=str(Path(__file__).resolve().parents[2] / "sample_data"),
-        help="Path to dataset root directory (default: sample_data)",
+        default="sample_data",
+        help="Directory of regression.yaml and multi.yaml (default: sample_data)",
     )
     parser.add_argument("-v", "--verbose", type=int, default=0)
     parser.add_argument("--plots", action="store_true", help="Generate plots (not used in this example)")
@@ -116,7 +116,7 @@ if __name__ == "__main__":
 
     all_ok = True
     for dataset_name in ("regression", "multi"):
-        dataset_path = str(dataset_root / dataset_name)
+        dataset_path = str(dataset_root / f"{dataset_name}.yaml")
         print(f"\n\n=== DATASET: {dataset_name} ===")
         ok = main(dataset_path, args.verbose)
         if not ok:

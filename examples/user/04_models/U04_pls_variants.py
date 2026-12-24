@@ -32,11 +32,11 @@ regressors = {
 }
 
 
-def evaluate(name, estimator, task, preprocessing=()):
+def evaluate(name, estimator, dataset, preprocessing=()):
     """Evaluate one model on the same deterministic folds as its peers."""
     with nirs4all.run(
         pipeline=[*preprocessing, KFold(3, shuffle=True, random_state=42), {"model": estimator}],
-        dataset=f"sample_data/{task}",
+        dataset=dataset,
         name=name,
         engine="dag-ml",
         save_artifacts=False,
@@ -47,7 +47,7 @@ def evaluate(name, estimator, task, preprocessing=()):
 
 
 print("Regression validation RMSE")
-scores = {name: evaluate(name, estimator, "regression") for name, estimator in regressors.items()}
+scores = {name: evaluate(name, estimator, "sample_data/regression.yaml") for name, estimator in regressors.items()}
 
 # Kernel PLS retains training rows. Use a separate in-memory example with
 # generated samples and keep its fitted state out of exported archives.
@@ -68,14 +68,14 @@ interval = roles.IntervalSelect(
 )
 scores["Interval PLS"] = evaluate(
     "Interval PLS", roles.PLSRegression(n_components=5, solver="simpls", scale_x=False, scale_y=False),
-    "regression", [{"preprocessing": interval, "fit_inputs": {"fold_ids": {"inner_cv": {"kind": "kfold", "n_splits": 3}}}}],
+    "sample_data/regression.yaml", [{"preprocessing": interval, "fit_inputs": {"fold_ids": {"inner_cv": {"kind": "kfold", "n_splits": 3}}}}],
 )
 
 # The discriminant heads predict the class with the highest response.
 # These responses are not calibrated probabilities.
 print("Classification validation scores")
-evaluate("PLS-DA", roles.PLSDA(n_components=5), "classification")
-evaluate("OPLS-DA", roles.OPLSDA(n_components=6, pls_components=5), "classification")
+evaluate("PLS-DA", roles.PLSDA(n_components=5), "sample_data/classification")
+evaluate("OPLS-DA", roles.OPLSDA(n_components=6, pls_components=5), "sample_data/classification")
 
 if args.plots or args.show:
     _, ax = plt.subplots(figsize=(8, 4), layout="constrained")

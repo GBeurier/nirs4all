@@ -4,3 +4,4 @@
 folder: sample_data/regression
 global_params:
   has_header: false
+  header_unit: index

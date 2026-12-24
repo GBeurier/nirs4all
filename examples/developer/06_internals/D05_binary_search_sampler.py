@@ -92,7 +92,7 @@ result_binary = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="BinarySearch",
     verbose=1
 )
@@ -142,7 +142,7 @@ if args.comparison:
                 }
             },
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="TPE-Comparison",
         verbose=1
     )
@@ -214,7 +214,7 @@ result_multiphase = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="MultiPhase",
     verbose=1
 )

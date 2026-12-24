@@ -273,7 +273,7 @@ def test_basic_pipeline():
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             PLSRegression(n_components=5),
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         verbose=0
     )
 

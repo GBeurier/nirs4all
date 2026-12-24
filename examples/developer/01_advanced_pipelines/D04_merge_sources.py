@@ -96,7 +96,7 @@ result_single = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         PLSRegression(n_components=5),
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="SingleSource",
     verbose=1,
     save_charts=args.plots or args.show,

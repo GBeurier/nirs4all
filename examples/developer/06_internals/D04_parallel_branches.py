@@ -4,8 +4,6 @@ The DAG scheduler controls branch execution. Set n_jobs on estimators
 that implement it. Branch syntax alone makes no concurrency guarantee.
 """
 
-from pathlib import Path
-
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -14,7 +12,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 
-DATASET_PATH = str(Path(__file__).resolve().parents[2] / "sample_data" / "regression")
+DATASET_PATH = "sample_data/regression.yaml"
 
 # =============================================================================
 # Example 1: Independent Execution

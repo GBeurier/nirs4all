@@ -32,6 +32,8 @@ examples/
 └── sample_data/             # 📂 Sample datasets
 ```
 
+**Sample data**: the files of `regression`, `multi` and `binary` have no header line. Load them with `dataset="sample_data/regression.yaml"`: this file names the folder and declares `has_header: false`.
+
 **Output Directory**: Examples save generated files to `workspace/examples_output/`
 
 ## Plot Flags

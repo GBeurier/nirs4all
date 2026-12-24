@@ -106,7 +106,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.25),
         {"model": PLSRegression(n_components=10)}
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="shap_sklearn",
     verbose=1,
     save_artifacts=True,
@@ -130,7 +130,7 @@ print("Section 4: Prepare Data for SHAP")
 print("-" * 60)
 
 # Load dataset
-dataset = DatasetConfigs("sample_data/regression")
+dataset = DatasetConfigs("sample_data/regression.yaml")
 X: np.ndarray = np.empty(0)
 y: np.ndarray = np.empty(0)
 for config, name in dataset.configs:
@@ -213,7 +213,7 @@ result_tree = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.25),
         {"model": GradientBoostingRegressor(n_estimators=50, max_depth=5, random_state=42)}
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="shap_tree",
     verbose=1,
     save_artifacts=True,

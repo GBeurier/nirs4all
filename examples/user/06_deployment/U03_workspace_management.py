@@ -90,7 +90,7 @@ print("Without session (independent runs):")
 result_no_session = nirs4all.run(
     engine="dag-ml",
     pipeline=[MinMaxScaler(), PLSRegression(n_components=10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="NoSession_PLS",
     verbose=0,
     plots_visible=False
@@ -104,7 +104,7 @@ with nirs4all.session(verbose=0, save_artifacts=True, plots_visible=False) as s:
     result1 = nirs4all.run(
         engine="dag-ml",
         pipeline=[MinMaxScaler(), PLSRegression(n_components=10)],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="Session_PLS",
         session=s
     )
@@ -114,7 +114,7 @@ with nirs4all.session(verbose=0, save_artifacts=True, plots_visible=False) as s:
     result2 = nirs4all.run(
         engine="dag-ml",
         pipeline=[MinMaxScaler(), Ridge(alpha=1.0)],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="Session_Ridge",
         session=s
     )
@@ -155,7 +155,7 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
         result = nirs4all.run(
             engine="dag-ml",
             pipeline=pipeline,
-            dataset="sample_data/regression",
+            dataset="sample_data/regression.yaml",
             name=f"Preproc_{name}",
             session=s
         )
@@ -193,7 +193,7 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
                 ShuffleSplit(n_splits=3, test_size=0.25),
                 {"model": PLSRegression(n_components=n_comp)}
             ],
-            dataset="sample_data/regression",
+            dataset="sample_data/regression.yaml",
             name=f"PLS_{n_comp}",
             session=s
         )
@@ -231,7 +231,7 @@ with nirs4all.session(
     result = nirs4all.run(
         engine="dag-ml",
         pipeline=[MinMaxScaler(), PLSRegression(n_components=10)],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="WorkspaceDemo",
         session=s
     )
@@ -282,7 +282,7 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
         result = nirs4all.run(
             engine="dag-ml",
             pipeline=[MinMaxScaler(), PLSRegression(n)],
-            dataset="sample_data/regression",
+            dataset="sample_data/regression.yaml",
             name=f"Collect_{n}",
             session=s
         )
@@ -303,7 +303,7 @@ with nirs4all.session(verbose=0, plots_visible=False) as s:
     result_quiet = nirs4all.run(
         engine="dag-ml",
         pipeline=[MinMaxScaler(), PLSRegression(5)],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="Quiet",
         session=s,
         verbose=0  # Override
@@ -313,7 +313,7 @@ with nirs4all.session(verbose=0, plots_visible=False) as s:
     result_verbose = nirs4all.run(
         engine="dag-ml",
         pipeline=[MinMaxScaler(), PLSRegression(10)],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="Verbose",
         session=s,
         verbose=1  # More verbose

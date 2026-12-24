@@ -94,7 +94,7 @@ print("-" * 60)
 
 # Specify multiple datasets as a list of paths
 data_paths: list[Any] = [
-    'sample_data/regression',
+    'sample_data/regression.yaml',
     'sample_data/regression_2',
     'sample_data/regression_3',
 ]

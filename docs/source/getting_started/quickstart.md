@@ -38,7 +38,7 @@ Use `nirs4all.run()` to train with one function call:
 ```python
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset="sample_data/regression",   # Path to your data
+    dataset="sample_data/regression.yaml",   # Path to a dataset file or a data folder
     name="MyFirstPipeline",
     verbose=1
 )

@@ -260,7 +260,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=5),
         {"model": PLSRegression(n_components=10)}
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1
 )
 

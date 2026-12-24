@@ -34,7 +34,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.25),
         {"model": PLSRegression(n_components=10)}
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1
 )
 
@@ -58,7 +58,7 @@ result = nirs4all.run([
     {"model": PLSRegression(n_components=15)},
     {"model": Ridge(alpha=1.0)},
     {"model": RandomForestRegressor(n_estimators=100)},
-], "sample_data/regression", verbose=1)
+], "sample_data/regression.yaml", verbose=1)
 
 # Compare results
 for pred in result.top(n=5, display_metrics=['rmse', 'r2']):
@@ -582,7 +582,7 @@ pipeline = [
 # Run pipeline
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="ModelComparison",
     verbose=1,
     save_artifacts=True

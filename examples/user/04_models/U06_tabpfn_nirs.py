@@ -117,7 +117,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         {"model": TabPFNNIRSRegressor(n_estimators=8)},  # n_est=8 for example speed
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=0,
     random_state=42,
     name="U06_TabPFN_NIRS",

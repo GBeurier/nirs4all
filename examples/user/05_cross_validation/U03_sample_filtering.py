@@ -157,7 +157,7 @@ result_filtered = nirs4all.run(
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=5)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Filtered",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -267,7 +267,7 @@ pipeline_visual = [
 result_visual = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline_visual,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="VisualFilter",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -298,7 +298,7 @@ result_no = nirs4all.run(
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="NoFilter",
     verbose=0
 )
@@ -311,7 +311,7 @@ result_yes = nirs4all.run(
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="WithFilter",
     verbose=0
 )

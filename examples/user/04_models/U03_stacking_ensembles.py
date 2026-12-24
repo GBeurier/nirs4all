@@ -136,7 +136,7 @@ pipeline_stacking = [
 result_stacking = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline_stacking,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="StackingReg",
     verbose=1
 )
@@ -177,7 +177,7 @@ result_voting = nirs4all.run(
         {"name": "RF-50", "model": RandomForestRegressor(n_estimators=50, random_state=42)},
         {"name": "Voting-Avg", "model": voting_regressor},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="VotingReg",
     verbose=1
 )
@@ -335,7 +335,7 @@ Customize ensemble parameters:
             {"name": "Voting-Weighted", "model": weighted_voting},
             {"name": "Stacking-Passthrough", "model": stacking_passthrough},
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="CustomEnsemble",
         verbose=1
     )

@@ -92,7 +92,7 @@ pipeline_steps = [
 
 ]
 
-dataset_config = DatasetConfigs("sample_data/regression")
+dataset_config = DatasetConfigs("sample_data/regression.yaml")
 workspace_path = Path("workspace")
 
 # Give each candidate its own DAG run so each has a captured refit predictor.

@@ -19,7 +19,7 @@ from sklearn.cross_decomposition import PLSRegression
 
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1,
 )
 print(f"Best RMSE: {result.best_rmse:.4f}")

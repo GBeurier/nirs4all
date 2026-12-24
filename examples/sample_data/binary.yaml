@@ -1,0 +1,7 @@
+# The files of sample_data/binary have no header line. Without this declaration, the
+# first sample of each file is read as the names of the bands.
+# Run from the examples directory.
+folder: sample_data/binary
+global_params:
+  has_header: false
+  header_unit: index

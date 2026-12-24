@@ -80,7 +80,7 @@ pipeline = [
 ## Dataset Normalization Phase
 
 Dataset inputs are normalized via `DatasetConfigs`, which handles:
-- Path-based loading (`"sample_data/regression"`)
+- Path-based loading (`"sample_data/regression.yaml"`)
 - Config parsing (dicts with loader settings)
 - Direct `SpectroDataset` instances
 

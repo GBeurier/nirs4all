@@ -14,7 +14,7 @@ from sklearn.cross_decomposition import PLSRegression
 # Train
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
 )
 
 # Export best model
@@ -245,7 +245,7 @@ result = nirs4all.run(
         KFold(n_splits=5, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1,
 )
 

@@ -35,6 +35,20 @@ data/
 └── test_m.csv       # Test metadata (optional)
 ```
 
+The first line of each file is read as column names. If your files have no header
+line, write a small YAML file that names the folder and says so:
+
+```yaml
+folder: path/to/data
+global_params:
+  has_header: false
+```
+
+Then give this file in place of the folder: `DatasetConfigs("path/to/data.yaml")`.
+Without a file, write
+`DatasetConfigs({"folder": "path/to/data", "global_params": {"has_header": False}})`.
+A relative `folder` starts from the directory where you run Python.
+
 ### From a Single File
 
 Name the target when one file holds the spectra and the target:

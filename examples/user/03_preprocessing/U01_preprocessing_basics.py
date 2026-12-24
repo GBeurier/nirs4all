@@ -92,7 +92,7 @@ result_snv = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="SNV",
     verbose=0,
     save_charts=args.plots or args.show,
@@ -111,7 +111,7 @@ result_msc = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="MSC",
     verbose=0,
     save_charts=args.plots or args.show,
@@ -134,7 +134,7 @@ result_d1 = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="FirstDeriv",
     verbose=0
 )
@@ -148,7 +148,7 @@ result_d2 = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="SecondDeriv",
     verbose=0
 )
@@ -162,7 +162,7 @@ result_sg = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="SavGol",
     verbose=0
 )
@@ -183,7 +183,7 @@ result_gauss = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Gaussian",
     verbose=0
 )
@@ -197,7 +197,7 @@ result_sg_smooth = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="SG_Smooth",
     verbose=0
 )
@@ -221,7 +221,7 @@ result_combined = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="SNV_D1",
     verbose=0,
     save_charts=args.plots or args.show,
@@ -239,7 +239,7 @@ result_chain = nirs4all.run(
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Chain",
     verbose=0
 )

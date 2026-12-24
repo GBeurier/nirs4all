@@ -125,7 +125,7 @@ print("-" * 60)
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline,
-    dataset="sample_data/binary",
+    dataset="sample_data/binary.yaml",
     name="BasicClassification",
     verbose=1,
     save_artifacts=True,

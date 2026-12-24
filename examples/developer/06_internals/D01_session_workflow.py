@@ -120,7 +120,7 @@ Run the session to train the pipeline:
 
 result = session.run(
     engine="dag-ml",
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     save_charts=args.plots or args.show,
     plots_visible=args.show
 )
@@ -149,7 +149,7 @@ before passing data to the model.
 # Predict on new data (using same dataset for demo)
 predictions = session.predict(
     engine="dag-ml",
-    dataset="sample_data/regression"
+    dataset="sample_data/regression.yaml"
 )
 
 print("\nPredictions on new data:")
@@ -243,7 +243,7 @@ Retrain a session on new data:
 
 retrain_result = session.retrain(
     engine="dag-ml",
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     mode='transfer'
 )
 
@@ -274,14 +274,14 @@ with nirs4all.session(verbose=0, save_artifacts=False) as s:
         engine="dag-ml",
         pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=2, random_state=42),
                   PLSRegression(n_components=5)],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         session=s
     )
     r2 = nirs4all.run(
         engine="dag-ml",
         pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=2, random_state=42),
                   PLSRegression(n_components=10)],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         session=s
     )
     print("\nContext manager comparison:")

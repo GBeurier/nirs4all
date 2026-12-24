@@ -7,7 +7,7 @@ preprocessing through model training.
 ```python
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
 )
 ```
 

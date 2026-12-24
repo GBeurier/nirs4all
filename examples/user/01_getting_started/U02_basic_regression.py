@@ -119,7 +119,7 @@ print("-" * 60)
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="BasicRegression",
     verbose=1,
     save_artifacts=True,

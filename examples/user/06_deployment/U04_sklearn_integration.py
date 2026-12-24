@@ -94,7 +94,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.25),
         {"model": PLSRegression(n_components=10)}
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="sklearn_wrapper",
     verbose=1,
     save_artifacts=True,
@@ -127,7 +127,7 @@ Use standard predict() and score() methods.
 """)
 
 # Get test data
-dataset = DatasetConfigs("sample_data/regression")
+dataset = DatasetConfigs("sample_data/regression.yaml")
 X_all: np.ndarray = np.empty(0)
 y_all: np.ndarray = np.empty(0)
 for config, name in dataset.configs:
@@ -268,7 +268,7 @@ sklearn Integration Workflow:
   1. TRAIN WITH NIRS4ALL:
      result = nirs4all.run(
          pipeline=[...],
-         dataset="sample_data/regression"
+         dataset="sample_data/regression.yaml"
      )
 
   2. WRAP FOR SKLEARN:

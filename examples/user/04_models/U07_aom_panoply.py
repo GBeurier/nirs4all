@@ -93,7 +93,7 @@ pipeline = [
 
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset=str(EXAMPLES_ROOT / "sample_data" / "regression"),
+    dataset="sample_data/regression.yaml",
     name="U07_AOM_Panoply",
     verbose=1,
     random_state=42,

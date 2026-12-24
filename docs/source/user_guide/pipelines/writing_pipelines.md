@@ -1252,7 +1252,7 @@ pipeline_nn = [
 # Run all pipelines independently
 result = nirs4all.run(
     pipeline=[pipeline_pls, pipeline_rf, pipeline_nn],  # List of pipelines
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1
 )
 ```

@@ -87,7 +87,7 @@ def main() -> None:
     ]
     with nirs4all.run(
         pipeline=pipeline,
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         engine="dag-ml",
         save_charts=args.plots or args.show,
         plots_visible=args.show,

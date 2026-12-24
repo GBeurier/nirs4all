@@ -44,7 +44,7 @@ pipeline = [
     {"model": PLSRegression(n_components=10)},
 ]
 
-result = nirs4all.run(pipeline, dataset="sample_data/regression")
+result = nirs4all.run(pipeline, dataset="sample_data/regression.yaml")
 
 # fold_id="avg" gives one row for each variant, best first
 for row in result.top(10, fold_id="avg"):
@@ -531,7 +531,7 @@ pipeline = [
 
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1
 )
 

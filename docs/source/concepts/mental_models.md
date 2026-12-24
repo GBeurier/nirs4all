@@ -183,7 +183,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), KFold(n_splits=3), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     engine="dag-ml",
 )
 result.export("model.n4a")

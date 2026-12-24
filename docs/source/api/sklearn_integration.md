@@ -241,7 +241,7 @@ result = nirs4all.run(
         MinMaxScaler(),
         PLSRegression(n_components=10)
     ],
-    dataset="sample_data/regression"
+    dataset="sample_data/regression.yaml"
 )
 
 # 2. Wrap for sklearn compatibility
@@ -249,7 +249,7 @@ pipe = NIRSPipeline.from_result(result)
 
 # 3. Use sklearn interface
 from nirs4all.data import DatasetConfigs
-dataset = DatasetConfigs("sample_data/regression")
+dataset = DatasetConfigs("sample_data/regression.yaml")
 ds = dataset.get_dataset_at(0)
 X_test, y_test = ds.x({"partition": "test"}), ds.y({"partition": "test"})
 

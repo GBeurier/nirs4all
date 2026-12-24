@@ -736,7 +736,7 @@ Generate synthetic data that resembles a real dataset:
 ```python
 # From a dataset path
 dataset = nirs4all.generate.from_template(
-    "sample_data/regression",
+    "sample_data/regression_2",
     n_samples=1000,
     random_state=42
 )

@@ -102,7 +102,7 @@ result_kfold = nirs4all.run(
     
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="KFold",
     verbose=1
 )
@@ -133,7 +133,7 @@ result_shuffle = nirs4all.run(
     
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="ShuffleSplit",
     verbose=1
 )
@@ -164,7 +164,7 @@ result_repeated = nirs4all.run(
     
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="RepeatedKFold",
     verbose=1
 )
@@ -266,7 +266,7 @@ result_timeseries = nirs4all.run(
     
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="TimeSeriesSplit",
     verbose=1
 )
@@ -337,7 +337,7 @@ for name, cv in cv_strategies:
             cv,
             {"model": PLSRegression(n_components=10)},
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name=name,
         verbose=0
     )

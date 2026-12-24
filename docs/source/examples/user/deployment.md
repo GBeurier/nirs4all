@@ -54,7 +54,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="MyPipeline",
     verbose=1,
 )
@@ -120,7 +120,7 @@ import nirs4all
 # After training, export the best model as a bundle
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1,
 )
 result.export("my_model.n4a")

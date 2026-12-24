@@ -83,7 +83,7 @@ pipeline = [
     {"model": PLSRegression(n_components=10), "name": "PLS-10"},
 ]
 
-dataset_config = DatasetConfigs("sample_data/regression")
+dataset_config = DatasetConfigs("sample_data/regression.yaml")
 workspace_path = Path("workspace")
 
 print("Training pipeline...")
@@ -138,7 +138,7 @@ print("""
 Load a bundle and make predictions without the original workspace.
 """)
 
-prediction_dataset = DatasetConfigs({"test_x": "sample_data/regression/Xval.csv.gz"})
+prediction_dataset = DatasetConfigs({"test_x": "sample_data/regression/Xval.csv.gz", "global_params": {"has_header": False}})
 
 bundle_prediction = nirs4all.predict(model=bundle_path, data=prediction_dataset)
 print(f"Predictions generated: {len(bundle_prediction.y_pred)} samples")

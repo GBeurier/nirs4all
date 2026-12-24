@@ -119,7 +119,7 @@ result_grid = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="GridSearch",
     verbose=1
 )
@@ -166,7 +166,7 @@ result_tpe = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="TPE",
     verbose=1
 )
@@ -213,7 +213,7 @@ result_log = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="LogScale",
     verbose=1
 )
@@ -265,7 +265,7 @@ result_pruning = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Pruning",
     verbose=1
 )
@@ -316,7 +316,7 @@ result_metric = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="CustomMetric",
     verbose=1
 )
@@ -365,7 +365,7 @@ result_grouped = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Grouped",
     verbose=1
 )
@@ -414,7 +414,7 @@ result_combined = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Combined",
     verbose=1
 )

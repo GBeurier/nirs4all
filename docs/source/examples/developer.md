@@ -433,7 +433,7 @@ with nirs4all.session(
     pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=3, random_state=42), PLSRegression(10)],
     engine="dag-ml",
 ) as session:
-    result = session.run("sample_data/regression")
+    result = session.run("sample_data/regression.yaml")
     predictions = session.predict(X_new)
 ```
 

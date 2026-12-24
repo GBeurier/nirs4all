@@ -27,7 +27,7 @@ from sklearn.cross_decomposition import PLSRegression
 # 1. Train
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
 )
 
 # 2. Check results

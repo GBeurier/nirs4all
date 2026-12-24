@@ -130,7 +130,7 @@ if TORCH_AVAILABLE:
                 }
             },
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="NICON",
         verbose=1,
         save_charts=args.plots or args.show,
@@ -234,7 +234,7 @@ Custom models work like any model, using 'model' + 'train_params':
                 }
             },
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="CustomPyTorch",
         verbose=1,
         save_charts=args.plots or args.show,
@@ -389,7 +389,7 @@ Compare architectures using branching:
     result = nirs4all.run(
         engine="dag-ml",
         pipeline=pipeline_compare,
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="CustomVsNICON",
         verbose=1,
         save_charts=args.plots or args.show,

@@ -74,10 +74,10 @@ print("Loading Multi-Source Dataset")
 print("-" * 60)
 
 # Multi-source data has multiple X files per partition
-dataset_config = DatasetConfigs('sample_data/multi')
+dataset_config = DatasetConfigs('sample_data/multi.yaml')
 workspace_path = get_active_workspace()
 
-print("   Loading: sample_data/multi/")
+print("   Loading: sample_data/multi.yaml, which names the folder sample_data/multi/")
 print("   This contains multiple X sources per sample")
 
 # =============================================================================
@@ -135,7 +135,7 @@ print("-" * 60)
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline,
-    dataset='sample_data/multi',
+    dataset='sample_data/multi.yaml',
     name="MultiSource",
     verbose=1,
     save_artifacts=True,
@@ -222,7 +222,8 @@ print("""
 Multi-Source Data Handling:
 
   1. Multi-source datasets have multiple X files:
-     sample_data/multi/Xtrain_1.csv, Xtrain_2.csv, ...
+     sample_data/multi/Xcal_1.gz, Xcal_2.gz, ...
+     sample_data/multi.yaml names the folder and says that the files have no header line
 
   2. nirs4all automatically loads and concatenates sources
 

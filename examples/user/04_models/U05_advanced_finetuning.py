@@ -105,7 +105,7 @@ result_multiphase = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="MultiPhase",
     verbose=1
 )
@@ -153,7 +153,7 @@ result_r2 = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="R2Metric",
     verbose=1
 )
@@ -197,7 +197,7 @@ result_force = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="ForceParams",
     verbose=1
 )
@@ -246,7 +246,7 @@ result_dict = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="DictParams",
     verbose=1
 )
@@ -314,7 +314,7 @@ result_nested = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="NestedParams",
     verbose=1
 )
@@ -384,7 +384,7 @@ if TORCH_AVAILABLE:
                 }
             },
         ],
-        dataset="sample_data/regression",
+        dataset="sample_data/regression.yaml",
         name="TorchTuning",
         verbose=1
     )
@@ -424,7 +424,7 @@ pipeline_stacking = [
 result_stacking = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline_stacking,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="StackingTuning",
     refit=True,
     verbose=1,
@@ -510,7 +510,7 @@ result_complex = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="ComplexFinetune",
     verbose=1
 )

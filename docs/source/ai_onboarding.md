@@ -38,7 +38,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
         PLSRegression(n_components=10),
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="snv_d1_pls",
     random_state=42,
     verbose=1,
@@ -84,7 +84,7 @@ result = nirs4all.run(
 | Argument | Meaning |
 |---------|---------|
 | `pipeline` | Pipeline definition, usually a Python list |
-| `dataset` | Folder path, `(X, y)`, dict, or dataset object |
+| `dataset` | Folder path, YAML or JSON file, `(X, y)`, dict, or dataset object |
 | `name` | Run name for logs/workspace |
 | `verbose` | `0` quiet, `1` normal, `2` debug |
 | `random_state` | Seed of the run. Default: 0. `np.random.seed(...)` before the run has no effect |
@@ -95,7 +95,7 @@ result = nirs4all.run(
 ### Accepted `dataset` forms
 
 ```python
-"sample_data/regression"
+"sample_data/regression.yaml"
 (X, y)
 {"X": X, "y": y, "metadata": meta}
 dataset_object

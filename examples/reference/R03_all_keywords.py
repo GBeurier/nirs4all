@@ -28,7 +28,7 @@ parser.add_argument("--show", action="store_true", help="Display plots interacti
 parser.add_argument("--verbose", "-v", type=int, default=1, help="Verbosity level")
 args = parser.parse_args()
 
-dataset = DatasetConfigs("sample_data/multi")
+dataset = DatasetConfigs("sample_data/multi.yaml")
 training_data = dataset.get_dataset_at(0)
 component_slots = len(training_data.index_column("sample", {"partition": "train"}))
 

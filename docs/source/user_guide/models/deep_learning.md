@@ -49,7 +49,7 @@ result = nirs4all.run(
             }
         }
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="DeepLearning"
 )
 ```

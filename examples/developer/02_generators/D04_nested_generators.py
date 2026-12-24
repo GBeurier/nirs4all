@@ -296,7 +296,7 @@ print("  Option 2: SNV → FirstDerivative")
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="NestedGenerator",
     verbose=1,
     save_charts=args.plots or args.show,

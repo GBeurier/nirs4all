@@ -46,7 +46,7 @@ pipeline_config = PipelineConfigs(
     [MinMaxScaler(), PLSRegression(n_components=10)],
     name="MyPipeline"
 )
-dataset_config = DatasetConfigs("sample_data/regression")
+dataset_config = DatasetConfigs("sample_data/regression.yaml")
 
 # Create runner and execute
 runner = PipelineRunner(
@@ -71,7 +71,7 @@ from sklearn.cross_decomposition import PLSRegression
 # Direct execution with inline configuration
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(n_components=10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="MyPipeline",
     verbose=1,
     save_artifacts=True,

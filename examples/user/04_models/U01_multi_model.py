@@ -109,7 +109,7 @@ pipeline_basic = [
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline_basic,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="BasicMulti",
     verbose=1
 )
@@ -155,7 +155,7 @@ pipeline_or = [
 result_or = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline_or,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="OrSyntax",
     verbose=1
 )
@@ -212,7 +212,7 @@ pipeline_comprehensive = [
 result_comp = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline_comprehensive,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Comprehensive",
     verbose=1
 )
@@ -260,7 +260,7 @@ result_combined = nirs4all.run(
             {"model": RandomForestRegressor(n_estimators=50, random_state=42)},
         ]},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Combined",
     verbose=1
 )

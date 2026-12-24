@@ -130,7 +130,7 @@ result = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="JaxMLPRegressor",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -235,7 +235,7 @@ result = nirs4all.run(
             }
         },
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="niconJAX",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -275,7 +275,7 @@ pipeline_compare = [
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline_compare,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="JAXComparison",
     verbose=1,
     save_charts=args.plots or args.show,

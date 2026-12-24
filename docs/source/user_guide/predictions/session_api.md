@@ -59,7 +59,7 @@ Once created, train the session on a dataset:
 
 ```python
 # Train the pipeline
-result = session.run(dataset="sample_data/regression")
+result = session.run(dataset="sample_data/regression.yaml")
 
 print(f"Best RMSE: {result.best_rmse:.4f}")
 print(f"Best R²: {result.best_r2:.4f}")
@@ -172,7 +172,7 @@ Sessions track their run history:
 
 ```python
 # Initial training
-result1 = session.run("sample_data/regression")
+result1 = session.run("sample_data/regression.yaml")
 
 # Retrain on new data
 result2 = session.retrain("sample_data/new_batch", mode="transfer", engine="dag-ml")
@@ -196,7 +196,7 @@ Use sessions as context managers for automatic resource cleanup:
 ```python
 # Session auto-closes when block exits
 with nirs4all.session(pipeline=pipeline, name="ContextDemo", verbose=1) as sess:
-    result = sess.run("sample_data/regression")
+    result = sess.run("sample_data/regression.yaml")
     predictions = sess.predict(X_new)
     print(f"Best score: {result.best_score:.4f}")
 # Session resources released here
@@ -390,7 +390,7 @@ Train the session's pipeline on a dataset.
 
 **Parameters:**
 - `dataset` (str|Path|tuple|dict): Dataset to train on
-  - Path to data folder: `"sample_data/regression"`
+  - Path to a dataset file or a data folder: `"sample_data/regression.yaml"`
   - NumPy arrays: `(X, y)` or `{"X": X, "y": y}`
 - `plots_visible` (bool): Show plots during training
 
@@ -404,7 +404,7 @@ Make predictions using the trained pipeline.
 
 **Parameters:**
 - `dataset` (str|Path|array): Data to predict on
-  - Path to data folder
+  - Path to a dataset file or a data folder
   - NumPy array X
   - Dict with 'X' key
 

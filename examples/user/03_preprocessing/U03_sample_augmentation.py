@@ -84,15 +84,9 @@ Use augmentation.mixup.mixup in a train-only catalog sample step.
 It mixes spectra and targets together and records both parents.
 """)
 
-# These files have no row of band names. Without this declaration, the first sample would be
+# This file declares that the data have no row of band names. Otherwise the first sample would be
 # read as the wavelength axis, and WavelengthShift and LinearDrift would use its values.
-regression_data = {
-    "train_x": "sample_data/regression/Xcal.csv.gz",
-    "train_y": "sample_data/regression/Ycal.csv.gz",
-    "test_x": "sample_data/regression/Xval.csv.gz",
-    "test_y": "sample_data/regression/Yval.csv.gz",
-    "global_params": {"has_header": False},
-}
+regression_data = "sample_data/regression.yaml"
 
 # =============================================================================
 # Section 2: Basic Augmentation

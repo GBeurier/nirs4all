@@ -96,7 +96,7 @@ result_extend = nirs4all.run(
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=5)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="ExtendMode",
     verbose=1
 )
@@ -135,7 +135,7 @@ result_add = nirs4all.run(
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=5)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="AddMode",
     verbose=1
 )
@@ -175,7 +175,7 @@ result_replace = nirs4all.run(
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=5)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="ReplaceMode",
     verbose=1
 )
@@ -218,7 +218,7 @@ result_search = nirs4all.run(
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="Search",
     verbose=1
 )
@@ -304,19 +304,19 @@ res_ext = nirs4all.run(engine="dag-ml", pipeline=[
     {"feature_augmentation": transforms, "action": "extend"},
     ShuffleSplit(n_splits=1),
     {"model": PLSRegression(n_components=5)},
-], dataset="sample_data/regression", name="ext", verbose=0)
+], dataset="sample_data/regression.yaml", name="ext", verbose=0)
 res_add = nirs4all.run(engine="dag-ml", pipeline=[
     MinMaxScaler(),
     {"feature_augmentation": transforms, "action": "add"},
     ShuffleSplit(n_splits=1),
     {"model": PLSRegression(n_components=5)},
-], dataset="sample_data/regression", name="add", verbose=0)
+], dataset="sample_data/regression.yaml", name="add", verbose=0)
 res_rep = nirs4all.run(engine="dag-ml", pipeline=[
     MinMaxScaler(),
     {"feature_augmentation": transforms, "action": "replace"},
     ShuffleSplit(n_splits=1),
     {"model": PLSRegression(n_components=5)},
-], dataset="sample_data/regression", name="rep", verbose=0)
+], dataset="sample_data/regression.yaml", name="rep", verbose=0)
 
 print(f"""
 Given: MinMaxScaler → [FirstDerivative, SecondDerivative]

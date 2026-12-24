@@ -81,7 +81,7 @@ result = nirs4all.run(
         {"y_processing": StandardScaler()},
         PLSRegression(n_components=10),
     ],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="BaseModel",
     verbose=1,
     save_artifacts=True,
@@ -119,7 +119,7 @@ Use when: Completely new dataset with different distribution.
 result_full = nirs4all.retrain(
     engine="dag-ml",
     source=result.best,
-    data="sample_data/regression",
+    data="sample_data/regression.yaml",
     mode='full',
     verbose=1
 )
@@ -148,7 +148,7 @@ Use when: New instrument, similar samples.
 result_transfer = nirs4all.retrain(
     engine="dag-ml",
     source=result.best,
-    data="sample_data/regression",
+    data="sample_data/regression.yaml",
     mode='transfer',
     verbose=1
 )
@@ -198,7 +198,7 @@ This is useful for sharing models between teams.
 result_from_bundle = nirs4all.retrain(
     engine="dag-ml",
     source=str(export_path),
-    data="sample_data/regression",
+    data="sample_data/regression.yaml",
     mode='transfer',
     verbose=1
 )
@@ -264,7 +264,7 @@ from sklearn.ensemble import RandomForestRegressor
 result_new_model = nirs4all.retrain(
     engine="dag-ml",
     source=result.best,
-    data="sample_data/regression",
+    data="sample_data/regression.yaml",
     mode='transfer',
     new_model=RandomForestRegressor(n_estimators=50, random_state=42),
     verbose=1

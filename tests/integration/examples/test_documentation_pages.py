@@ -118,6 +118,7 @@ def reader_folder(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[
     classes = np.digitize(target, np.quantile(target, [1 / 3, 2 / 3]))
     for name in ("sample_data/regression", "path/to/data", "data"):
         write_dataset(folder / name, spectra, target)
+    (folder / "sample_data/regression.yaml").write_text("folder: sample_data/regression\n", encoding="utf-8")
     write_dataset(folder / "classes", spectra, classes)
 
     train, test = slice(0, N_TRAIN), slice(N_TRAIN, None)

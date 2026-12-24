@@ -395,7 +395,7 @@ pipeline = [
 # Run with the module-level API
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="TestPipeline",
     verbose=1
 )

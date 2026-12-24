@@ -240,14 +240,16 @@ print("=" * 60)
 print("""
 Dataset Input Formats:
 
-  1. Folder path (string)
-     dataset="sample_data/regression"
+  1. Folder path (string), or a YAML file that names the folder and its options
+     dataset="sample_data/regression_2"
+     dataset="sample_data/regression.yaml"
 
   2. Tuple (X, y) or (X, y, partition_info)
      dataset=(X, y, {"train": 160})
 
   3. Dictionary config
      dataset={"train_x": X_train, "train_y": y_train, ...}
+     dataset={"folder": "sample_data/regression", "global_params": {"has_header": False}}
 
   4. DatasetConfigs object
      dataset=DatasetConfigs("path/to/data")

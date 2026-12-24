@@ -39,7 +39,8 @@ NIRS4ALL accepts datasets in multiple formats:
 
 | Format | Example | Best For |
 |--------|---------|----------|
-| Folder path | `"sample_data/regression"` | File-based datasets |
+| Folder path | `"sample_data/regression_2"` | Files with a header line |
+| YAML or JSON file | `"sample_data/regression.yaml"` | A folder with its loading options |
 | Tuple | `(X, y)` or `(X, y, partition_info)` | Quick experiments |
 | Dictionary | `{"train_x": X_train, "test_x": X_test, ...}` | Explicit splits |
 | DatasetConfigs | `DatasetConfigs("path")` | Full control |
@@ -148,7 +149,7 @@ Simply pass a list of dataset paths:
 
 ```python
 data_paths = [
-    'sample_data/regression',
+    'sample_data/regression.yaml',
     'sample_data/regression_2',
     'sample_data/regression_3'
 ]
@@ -225,11 +226,22 @@ Multi-source data has multiple X files per partition:
 
 ```
 sample_data/multi/
-├── Xtrain_1.csv  # Source 1 training features
-├── Xtrain_2.csv  # Source 2 training features
-├── Xval_1.csv    # Source 1 validation features
-├── Xval_2.csv    # Source 2 validation features
-└── Ytrain.csv    # Targets
+├── Xcal_1.gz      # Source 1 training features
+├── Xcal_2.gz      # Source 2 training features
+├── Xcal_3.gz      # Source 3 training features
+├── Xval_1.csv.gz  # Source 1 test features
+├── Xval_2.csv.gz  # Source 2 test features
+├── Xval_3.csv.gz  # Source 3 test features
+├── Ycal.csv.gz    # Training targets
+└── Yval.csv.gz    # Test targets
+```
+
+These files have no header line. `sample_data/multi.yaml` names the folder and says so:
+
+```yaml
+folder: sample_data/multi
+global_params:
+  has_header: false
 ```
 
 ### Loading Multi-Source Data
@@ -238,12 +250,12 @@ sample_data/multi/
 from nirs4all.data import DatasetConfigs
 
 # Automatic loading
-dataset_config = DatasetConfigs('sample_data/multi')
+dataset_config = DatasetConfigs('sample_data/multi.yaml')
 
 # NIRS4ALL automatically detects and loads all sources
 result = nirs4all.run(
     pipeline=pipeline,
-    dataset='sample_data/multi',
+    dataset='sample_data/multi.yaml',
     name="MultiSource"
 )
 ```

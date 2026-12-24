@@ -282,7 +282,7 @@ from sklearn.model_selection import KFold
 deadline = time.monotonic() + 60  # seconds
 pipeline = [KFold(3), {"model": PLSRegression(), "n_components": {"_range_": [1, 20]}}]
 try:
-    result = nirs4all.run(pipeline, "sample_data/regression", should_stop=lambda: time.monotonic() > deadline)
+    result = nirs4all.run(pipeline, "sample_data/regression.yaml", should_stop=lambda: time.monotonic() > deadline)
 except DagRunCancelled:
     print("Stopped after the time limit")
 ```
@@ -299,7 +299,7 @@ with WorkspaceStore("trial") as workspace:
     group = workspace.begin_run("wheat", config={}, datasets=[])
 for n_components in (5, 10):
     nirs4all.run(
-        [KFold(3), PLSRegression(n_components)], "sample_data/regression",
+        [KFold(3), PLSRegression(n_components)], "sample_data/regression.yaml",
         workspace_path="trial", store_run_id=group,
     )
 with WorkspaceStore("trial") as workspace:
@@ -403,7 +403,7 @@ from sklearn.cross_decomposition import PLSRegression
 
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     name="QuickTest",
     verbose=1
 )
@@ -422,7 +422,7 @@ pipeline_rf = [StandardScaler(), RandomForestRegressor()]
 # Run both independently
 result = nirs4all.run(
     pipeline=[pipeline_pls, pipeline_rf],  # List of pipelines
-    dataset="sample_data/regression",
+    dataset="sample_data/regression.yaml",
     verbose=1
 )
 print(f"Total prediction rows: {result.num_predictions}")
@@ -1025,8 +1025,8 @@ PipelineConfigs(steps, name="...")
 Dataset accepts multiple formats:
 
 ```python
-# Path to data folder
-"sample_data/regression"
+# Path to a dataset file or a data folder
+"sample_data/regression.yaml"
 
 # Numpy arrays
 (X, y)

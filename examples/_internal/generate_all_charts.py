@@ -13,6 +13,7 @@ Charts generated:
 5. Augmentation charts (augment_chart, augment_details_chart)
 6. Exclusion charts (exclusion_chart)
 
+Run from the examples directory.
 Output: All charts are saved to workspace/examples_output/all_charts/
 """
 
@@ -38,7 +39,7 @@ from nirs4all.data import DatasetConfigs
 
 # Configuration
 OUTPUT_DIR = Path(__file__).parent.parent / "workspace" / "examples_output" / "all_charts"
-REGRESSION_DATA = Path(__file__).parent.parent / "sample_data" / "regression"
+REGRESSION_DATA = "sample_data/regression.yaml"
 CLASSIFICATION_DATA = Path(__file__).parent.parent / "sample_data" / "classification"
 
 def run_charts(pipeline, dataset, name, directory):
@@ -119,7 +120,7 @@ def run_regression_charts():
         {"model": PLSRegression(n_components=10)},
     ]
 
-    dataset = DatasetConfigs(str(REGRESSION_DATA))
+    dataset = DatasetConfigs(REGRESSION_DATA)
     predictions = run_charts(pipeline, dataset, "AllChartsRegression", "regression")
     # Capture the fixed, row-local prefix separately. The complete augmentation
     # run cannot publish charts at this intermediate stage.
@@ -199,7 +200,7 @@ def run_chart_options_demo():
         {"model": PLSRegression(n_components=8)},
     ]
 
-    return run_charts(pipeline, DatasetConfigs(str(REGRESSION_DATA)), "ChartOptionsDemo", "options_demo")
+    return run_charts(pipeline, DatasetConfigs(REGRESSION_DATA), "ChartOptionsDemo", "options_demo")
 
 
 def main():

@@ -85,7 +85,7 @@ print("\n📋 Training pipeline with 5 models on 2 datasets...")
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=pipeline,
-    dataset=['sample_data/regression', 'sample_data/regression_2'],
+    dataset=['sample_data/regression.yaml', 'sample_data/regression_2'],
     name="VisualizationDemo",
     verbose=1,
     plots_visible=False  # We'll create our own plots
