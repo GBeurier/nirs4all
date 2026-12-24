@@ -1313,9 +1313,15 @@ def _build_fold_local_prefix_views(
 
 def _apply_pre_augmentation_steps(pre_aug_steps: list[Any], spectro: Any, context: Any | None = None, chart_capture: Callable[[Any, Any], None] | None = None) -> tuple[Any, list[Any]]:
     """Materialize preceding transforms/exclusions and capture transform replay in order."""
+    from nirs4all.data.multimodal import MultimodalSpectroDataset
     from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
     from nirs4all.pipeline.steps.step_runner import StepRunner
 
+    if isinstance(spectro, MultimodalSpectroDataset):
+        raise DagMlUnsupported(
+            "sample_augmentation does not run on a MultimodalDataset, with or without independent units. "
+            "Remove this step, or give the sources as arrays: nirs4all.run(pipeline, {'X': [source_1, source_2], 'y': y})"
+        )
     if context is None:
         context = ExecutionContext(
             selector=DataSelector(partition=None, processing=[list(spectro.features_processings(index)) for index in range(spectro.features_sources())]),

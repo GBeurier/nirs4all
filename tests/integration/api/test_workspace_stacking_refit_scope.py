@@ -195,3 +195,14 @@ def test_sequential_stack_without_cv_refuses_before_fit(tmp_path: Path, monkeypa
             save_charts=False,
             verbose=0,
         )
+
+
+def test_stack_on_repetitions_names_the_repetitions() -> None:
+    x = np.random.default_rng(42).normal(size=(30, 4))
+    dataset = SpectroDataset("repetitions")
+    dataset.add_samples(x, {"partition": "train"})
+    dataset.add_targets(x[:, 0])
+    dataset.add_metadata(np.repeat(np.arange(10), 3)[:, None], headers=["sid"])
+    dataset.set_repetition("sid")
+    with pytest.raises(RtError, match="A dataset with repetitions does not run with a branch, a merge or a MetaModel"):
+        nirs4all.run([KFold(3), Ridge(0.5), {"model": MetaModel(Ridge(0.1))}], dataset, verbose=0, save_charts=False)

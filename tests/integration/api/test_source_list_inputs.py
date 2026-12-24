@@ -69,3 +69,11 @@ def test_held_out_rows_and_prediction_accept_the_same_list(case: str, tmp_path: 
 def test_inconsistent_arrays_are_refused(data: Any, message: str, tmp_path: Path) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
         nirs4all.run([Ridge()], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
+
+
+def test_prediction_with_other_columns_gives_both_numbers(tmp_path: Path) -> None:
+    sources = SOURCES["other widths"]
+    with nirs4all.run([KFold(3), {"model": Ridge()}], (sources, _targets(sources)), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    with pytest.raises(ValueError, match=r"^The model was trained on 22 columns, and these data have 12 \+ 7\."):
+        nirs4all.predict(archive, {"X": sources[:2]})

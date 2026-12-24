@@ -473,7 +473,8 @@ class N4MFinetuneManager:
         try:
             return Sampler[enum_name]
         except Exception as exc:
-            raise NotImplementedError(f"n4m sampler '{sampler_name}' requires native Sampler.{enum_name} support; upgrade n4m/libn4m or choose another sampler") from exc
+            raise NotImplementedError(f"The installed n4m optimizer has no Sampler.{enum_name}, so engine='n4m' does not run sampler='{sampler_name}'. "
+                                      "Remove \"engine\": \"n4m\" to use Optuna, or choose another sampler, such as 'random'") from exc
 
     def _enqueue_force_params(self, opt: Any, slots: list[_Slot], force_params: dict[str, Any]) -> None:
         if not hasattr(opt, "enqueue"):

@@ -82,7 +82,7 @@ def run_full_train(
     separation = _detect_separation_branch(steps)
     if separation is None:
         if not base_fit_model_count:
-            _reject_multi_model(steps)
+            _reject_multi_model(steps, splitter=False)
         _assert_supported_operators(steps)
         steps = _apply_model_params(steps)
     execute = None

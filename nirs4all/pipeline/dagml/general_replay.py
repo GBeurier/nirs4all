@@ -162,6 +162,8 @@ def predict_captured_artifact(
         graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, manifests).graph.to_dict()
     if named_origin is not None and (model_node != named_origin["graph_node"] or names != named_origin["target_names"]):
         raise ValueError("named Torch replay graph or targets disagree with its completed REFIT owner")
+    if named_input is None and _source_index(model_node) is None:
+        _check_input_columns(estimator, spectro)
     identity = mint_replay_identity(spectro, sample_ids)
     storage_ids = identity.observation_ids()
     if not storage_ids:
@@ -345,6 +347,19 @@ def predict_captured_artifact(
         evidence["target_domain"] = json.loads(json.dumps(captured_domain[1]))
         evidence["native_prediction_id"] = block["prediction_id"]
     return (values.ravel() if len(names) == 1 else values), evidence
+
+
+def _check_input_columns(estimator: Any, spectro: Any) -> None:
+    """Refuse another number of columns than the model was trained on, before DAG wraps the error."""
+    from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+    if isinstance(spectro, MultimodalSpectroDataset):  # Its sources have names and a contract.
+        return
+    given = [int(width) for width in np.atleast_1d(spectro.num_features)]
+    trained = [int(width) for width in getattr(estimator, "_source_widths", None) or [getattr(estimator, "n_features_in_", None) or 0]]
+    if sum(trained) and (sum(given) != sum(trained) or (len(given) > 1 and len(trained) > 1 and given != trained)):
+        raise ValueError(f"The model was trained on {' + '.join(map(str, trained))} columns, and these data have {' + '.join(map(str, given))}. "
+                         "Give the same sources and columns, in the same order")
 
 
 def _final_estimator(estimator: Any) -> Any:

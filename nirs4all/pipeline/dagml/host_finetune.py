@@ -6,6 +6,7 @@ import json
 import warnings
 from collections.abc import Sequence
 from hashlib import sha256
+from math import prod
 from typing import Any, cast
 
 import numpy as np
@@ -152,6 +153,7 @@ def validate_host_finetune(config: dict[str, Any], *, internal: bool = False) ->
         if not manager.is_available:
             raise ImportError("finetune_params.engine='n4m' requires the n4m optimizer bindings")
         params = manager._normalize(values)  # noqa: SLF001 -- native optimizer owns its grammar
+        manager._native_sampler(params.get("sampler", "auto"))  # noqa: SLF001 -- refuse a missing sampler before the run
     else:
         from nirs4all.optimization.optuna import OptunaManager
 
@@ -193,6 +195,11 @@ def validate_host_finetune(config: dict[str, Any], *, internal: bool = False) ->
         raise ValueError("finetune_params.model_params must be a nonempty mapping")
     if "train_params" in params and not isinstance(params["train_params"], dict):
         raise TypeError("finetune_params.train_params must be a parameter mapping")
+    if engine == "optuna" and params.get("sampler") == "grid" and not params.get("phases") and not internal:
+        points = prod(len(choices) for choices in manager._create_grid_search_space(params).values())  # noqa: SLF001
+        if budget < points:
+            warnings.warn(f"The grid of finetune_params has {points} combinations and n_trials is {budget}: {points - budget} are not tried. "
+                          f"Set n_trials={points} to try them all.", UserWarning, stacklevel=2)
     params["n_trials"] = budget
     params["engine"] = engine
     if inner_splitter is not None:

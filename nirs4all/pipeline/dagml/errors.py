@@ -82,13 +82,12 @@ BRANCH_FORMS = (
 )
 
 
-def _reject_multi_model(steps: list[Any]) -> None:
+def _reject_multi_model(steps: list[Any], *, splitter: bool = True) -> None:
     """Refuse ambiguous model fan-out before binding the training views."""
     model_steps = [step for step in steps if isinstance(step, dict) and "model" in step]
     if len(model_steps) > 1:
-        raise DagMlUnsupported(
-            f"These steps run with one model, and this recipe has {len(model_steps)}. {ONE_RECIPE_EACH}. A MetaModel needs a splitter"
-        )
+        hint = "" if splitter else ". A MetaModel needs a splitter"
+        raise DagMlUnsupported(f"These steps run with one model, and this recipe has {len(model_steps)}. {ONE_RECIPE_EACH}{hint}")
 
 
 def _run_failure_kind(outcome: dict[str, Any]) -> str | None:

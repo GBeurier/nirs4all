@@ -517,4 +517,4 @@ def test_unit_contract_refusals_precede_all_numerical_fit(case: str, tmp_path: P
 def test_sample_augmentation_is_refused_with_the_other_form() -> None:
     step = {"sample_augmentation": {"transformers": [StandardScaler()], "count": 1}}
     with pytest.raises(Exception, match="sample_augmentation does not run on a MultimodalDataset"):
-        nirs4all.run([step, GroupKFold(4), {"model": MultimodalRegressor()}], _cohort(), verbose=0, save_charts=False, save_artifacts=False)
+        nirs4all.run([step, KFold(4), {"model": Ridge()}], _cohort(), verbose=0, save_charts=False, save_artifacts=False)

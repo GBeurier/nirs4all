@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from nirs4all.optimization.n4m_engine import N4MFinetuneManager
+from nirs4all.pipeline.dagml.host_finetune import validate_host_finetune
 
 pytestmark = pytest.mark.skipif(
     not N4MFinetuneManager().is_available,
@@ -99,8 +100,10 @@ def test_grid_sampler_runs_or_fails_closed_by_native_capability(data):
     try:
         manager._native_sampler("grid")
     except NotImplementedError:
-        with pytest.raises(NotImplementedError, match="Sampler.GRID"):
+        with pytest.raises(NotImplementedError, match="Sampler.GRID.*to use Optuna"):
             _run(manager, data, ft)
+        with pytest.raises(NotImplementedError, match="Sampler.GRID"):  # Before the run, not in its first fit.
+            validate_host_finetune({**ft, "engine": "n4m"})
         return
 
     res = _run(manager, data, ft)

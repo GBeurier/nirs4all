@@ -1689,9 +1689,11 @@ def _dispatch_run(
             or detected_by_source_auto is not None
             or detected_by_source_stacking is not None
             or detected_source_concat is not None
+            or detected_sequential_metamodel is not None
+            or detected_multi_level_metamodel is not None
         ):
             raise NotImplementedError(
-                f"A dataset with repetitions does not run with a branch or a merge. {ONE_RECIPE_EACH}"
+                f"A dataset with repetitions does not run with a branch, a merge or a MetaModel. {ONE_RECIPE_EACH}"
             )
         if augmentation_steps:
             return _run_augmentation(
