@@ -3628,7 +3628,8 @@ def _stacking_inner_cv(
     return {
         "kind": "stratified_kfold",
         "n_splits": 2,
-        "shuffle": True,
+        # DAG-ML shuffles by row ID, and a generated row ID contains a hash of all rows, test rows included.
+        "shuffle": False,
         "seed": random_state,
         "strata": {identity.to_wire(int(sample)): label_by_sample[int(sample)] for sample in pool},
     }

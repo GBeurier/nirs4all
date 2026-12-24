@@ -625,6 +625,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GridSearchCV` or `RidgeCV`, gives a warning on a dataset with declared
   repetitions. Its inner folds are drawn by rows and can separate the scans of
   one sample. Its results do not change.
+- **Recheck the validation scores of stacks of classifiers.** The inner folds
+  that train the final classifier changed when any test row changed, or when
+  the test rows were in another order. In one example the balanced accuracy of
+  the same validation fold was 0.42 or 0.64. The inner folds now depend on the
+  class and the ID of the training rows only.
+  - *Who is affected.* Classification with `{"merge": "predictions"}` and a
+    model, with a `MetaModel`, or with a `ResidualModel`. No test value reached
+    a fit: the scores were valid, but not the same for the same training data.
+  - *What to do.* Train again to get scores that do not depend on the test
+    rows. The final model does not change.
 
 ### Filters and the order of steps
 
