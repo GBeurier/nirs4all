@@ -5,7 +5,10 @@ available <- requireNamespace("parsnip", quietly = TRUE) &&
 if (!available && strict)
   stop("strict classification parity requires parsnip, mlr3 and rpart")
 
-if (available) {
+testthat::test_that("parsnip and mlr3 classifiers fit, reload and run in a DAG campaign", {
+  testthat::skip_if_not_installed("parsnip")
+  testthat::skip_if_not_installed("mlr3")
+  testthat::skip_if_not_installed("rpart")
   library(nirs4all)
   rows <- as.vector(rbind(1:12, 51:62, 101:112))
   X <- as.matrix(iris[rows, 1:4])
@@ -71,4 +74,5 @@ if (available) {
               length(outcome$oof_average_results) >= 2L,
               is.factor(nirs4all_dag_predict(outcome, X[1:3, , drop = FALSE])))
   }
-}
+  testthat::succeed()
+})

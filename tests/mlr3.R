@@ -1,5 +1,6 @@
-if (requireNamespace("mlr3", quietly = TRUE) &&
-    requireNamespace("rpart", quietly = TRUE)) {
+testthat::test_that("mlr3 equals its direct call and reloads", {
+  testthat::skip_if_not_installed("mlr3")
+  testthat::skip_if_not_installed("rpart")
   library(nirs4all)
   X <- outer(seq_len(18L), seq_len(4L),
              function(i, j) sin(i * j / 7) + i * j / 50)
@@ -25,4 +26,5 @@ if (requireNamespace("mlr3", quietly = TRUE) &&
                     expected)) < 1e-12)
   unlink(path)
   stopifnot(inherits(try(nirs4all_mlr3(reference), silent = TRUE), "try-error"))
-}
+  testthat::succeed()
+})

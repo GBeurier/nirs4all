@@ -5,7 +5,9 @@ available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
 if (!available && strict)
   stop("strict categorical formats integration requires nirs4allformats and ranger")
 
-if (available) {
+testthat::test_that("a ranger classifier reads Formats datasets", {
+  testthat::skip_if_not_installed("nirs4allformats")
+  testthat::skip_if_not_installed("ranger")
   library(nirs4all)
   path <- system.file("extdata", "formats_classification.csv",
                       package = "nirs4all", mustWork = TRUE)
@@ -57,4 +59,5 @@ if (available) {
               identical(nirs4all_dag_predict(outcome, nirs4all_from_formats(path)),
                         labels))
   }
-}
+  testthat::succeed()
+})

@@ -61,7 +61,9 @@ check_recipe <- function(pipeline, X, y, tolerance) {
                      "try-error"))
 }
 
-if (have_ml) {
+testthat::test_that("ranger and glmnet recipes refit identically", {
+  testthat::skip_if_not_installed("ranger")
+  testthat::skip_if_not_installed("glmnet")
   forest <- nirs4all_pipeline(steps,
     nirs4all_ranger(num.trees = 35L, seed = 7L, mtry = 3L,
                     min.node.size = 2L))
@@ -93,9 +95,12 @@ if (have_ml) {
     stopifnot(max(abs(nirs4all_dag_predict(outcome, X[1:4, , drop = FALSE]) -
       predict(nirs4all_fit(forest, X, y), X[1:4, , drop = FALSE]))) < 1e-12)
   }
-}
+  testthat::succeed()
+})
 
-if (have_torch) {
+testthat::test_that("torch recipes refit identically", {
+  testthat::skip_if_not_installed("torch")
+  testthat::skip_if_not(torch::torch_is_installed(), "the CPU runtime of torch")
   regression <- nirs4all_pipeline(list(nirs4all_snv()),
     nirs4all_torch_mlp(hidden = 6L, epochs = 8L,
                        learning_rate = 0.01, seed = 5L))
@@ -105,4 +110,5 @@ if (have_torch) {
     nirs4all_torch_mlp_classifier(hidden = 6L, epochs = 8L,
                                  learning_rate = 0.01, seed = 5L))
   check_recipe(classifier, X, classes, 1e-5)
-}
+  testthat::succeed()
+})

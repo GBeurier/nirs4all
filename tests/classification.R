@@ -1,4 +1,5 @@
-if (requireNamespace("ranger", quietly = TRUE)) {
+testthat::test_that("a ranger classifier fits, reloads and runs in a DAG campaign", {
+  testthat::skip_if_not_installed("ranger")
   library(nirs4all)
   rows <- as.vector(rbind(1:12, 51:62, 101:112))
   X <- as.matrix(iris[rows, 1:4])
@@ -75,4 +76,5 @@ if (requireNamespace("ranger", quietly = TRUE)) {
     stopifnot(inherits(try(nirs4all_dag_cv_refit_predict(
       pipeline, X, bad_y, folds = 4L, cli = cli), silent = TRUE), "try-error"))
   }
-}
+  testthat::succeed()
+})

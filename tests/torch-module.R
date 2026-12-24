@@ -1,4 +1,6 @@
-if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
+testthat::test_that("a torch module fits and reloads", {
+  testthat::skip_if_not_installed("torch")
+  testthat::skip_if_not(torch::torch_is_installed(), "the CPU runtime of torch")
   library(nirs4all)
   X <- outer(seq_len(16L), seq_len(6L),
              function(i, j) sin(i * j / 9) + i * j / 50)
@@ -36,4 +38,5 @@ if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
                                     X, y), silent = TRUE), "try-error"))
   stopifnot(inherits(try(nirs4all_torch_module(builder, name = "bad name"),
                          silent = TRUE), "try-error"))
-}
+  testthat::succeed()
+})

@@ -4,7 +4,8 @@ if (identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1") &&
     !(xgboost_available && formats_available))
   stop("strict XGBoost Formats integration requires xgboost and nirs4allformats")
 
-if (xgboost_available) {
+testthat::test_that("xgboost fits, reloads and runs in a DAG campaign", {
+  testthat::skip_if_not_installed("xgboost")
   library(nirs4all)
   X <- as.matrix(iris[c(1:18, 51:68, 101:118), 1:4])
   y <- iris$Species[c(1:18, 51:68, 101:118)]
@@ -116,4 +117,5 @@ if (xgboost_available) {
               max(abs(nirs4all_dag_predict(reg_outcome, X[1:6, , drop = FALSE]) -
                       reg_pred[1:6])) < 1e-8)
   }
-}
+  testthat::succeed()
+})

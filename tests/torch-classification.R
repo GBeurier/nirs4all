@@ -4,7 +4,9 @@ available <- requireNamespace("torch", quietly = TRUE) &&
 if (!available && strict)
   stop("strict torch classification parity requires the R torch CPU runtime")
 
-if (available) {
+testthat::test_that("torch classifiers fit, reload and run in a DAG campaign", {
+  testthat::skip_if_not_installed("torch")
+  testthat::skip_if_not(torch::torch_is_installed(), "the CPU runtime of torch")
   library(nirs4all)
   rows <- as.vector(rbind(1:12, 51:62, 101:112))
   X <- as.matrix(iris[rows, 1:4])
@@ -103,4 +105,5 @@ if (available) {
   stopifnot(inherits(try(nirs4all_fit(invalid, X, y), silent = TRUE), "try-error"),
             inherits(try(nirs4all_torch_module_classifier(builder,
               name = "invalid name"), silent = TRUE), "try-error"))
-}
+  testthat::succeed()
+})

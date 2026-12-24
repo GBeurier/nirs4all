@@ -14,7 +14,10 @@ available <- file.exists(cli) && file.exists(core) &&
 if (!available && identical(Sys.getenv("NIRS4ALL_REQUIRE_R_REPLAY"), "1"))
   stop("Replay qualification requires Core and DAG CLIs, dagml and mlr3")
 
-if (available) local({
+testthat::test_that("a replayed DAG refit equals the run, and a foreign one is refused", {
+  testthat::skip_if_not_installed("dagml")
+  testthat::skip_if_not_installed("mlr3")
+  testthat::skip_if_not(available, "dag-ml-cli and nirs4all-core-archive")
   dir <- tempfile("R DAG replay ")
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
@@ -59,4 +62,5 @@ if (available) local({
     cli = cli, workdir = file.path(dir, "session"))
   refusal(nirs4all_dag_export(local_fit, file.path(dir, "local.n4a"), core_cli = core),
           "packaged mlr3")
+  testthat::succeed()
 })

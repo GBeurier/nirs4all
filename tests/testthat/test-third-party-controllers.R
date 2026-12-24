@@ -220,7 +220,6 @@ for (name in names(draws)) local({
 })
 
 test_that("a seed is a non-negative integer and does not depend on RNGkind", {
-  expect_error(nirs4all_ranger(seed = -1L), "non-negative integer")
   make <- function(seed) nirs4all_controller(function(X, y) stats::rnorm(1L),
     function(state, X) rep(state, nrow(X)), "draw", seed = seed)
   for (seed in list(-1L, 0.5, NA_real_, NULL, "1")) expect_error(make(seed), "non-negative integer")
@@ -230,6 +229,8 @@ test_that("a seed is a non-negative integer and does not depend on RNGkind", {
   on.exit(RNGkind(kinds[[1L]], kinds[[2L]]))
   expect_identical(fit(), expected)
   expect_identical(RNGkind()[1:2], c("Wichmann-Hill", "Box-Muller"))
+  skip_if_not_installed("ranger")
+  expect_error(nirs4all_ranger(seed = -1L), "non-negative integer")
 })
 
 test_that("unnamed ranger arguments reach ranger by position", {

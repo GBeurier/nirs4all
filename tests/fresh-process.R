@@ -38,14 +38,22 @@ check_fresh_process <- function(learner, label, tolerance, namespace = "") {
 }
 
 check_fresh_process(nirs4all_pls(n_components = 2L), "n4m", 1e-12)
-if (requireNamespace("glmnet", quietly = TRUE))
+testthat::test_that("glmnet predicts in a fresh process", {
+  testthat::skip_if_not_installed("glmnet")
   check_fresh_process(nirs4all_glmnet(lambda = 0.01), "glmnet", 1e-12,
     namespace = "glmnet")
-if (requireNamespace("mlr3", quietly = TRUE) &&
-    requireNamespace("rpart", quietly = TRUE))
+  testthat::succeed()
+})
+testthat::test_that("mlr3 predicts in a fresh process", {
+  testthat::skip_if_not_installed("mlr3")
+  testthat::skip_if_not_installed("rpart")
   check_fresh_process(nirs4all_mlr3(mlr3::lrn("regr.rpart", minsplit = 3L,
                                              cp = 0)), "mlr3", 1e-12)
-if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
+  testthat::succeed()
+})
+testthat::test_that("torch predicts in a fresh process", {
+  testthat::skip_if_not_installed("torch")
+  testthat::skip_if_not(torch::torch_is_installed(), "the CPU runtime of torch")
   check_fresh_process(nirs4all_torch_mlp(hidden = 8L, epochs = 10L,
                                         seed = 10L), "torch", 1e-6)
   builder <- local({
@@ -56,4 +64,5 @@ if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
   })
   check_fresh_process(nirs4all_torch_module(builder, name = "fresh",
     epochs = 10L, seed = 10L), "torch-module", 1e-6)
-}
+  testthat::succeed()
+})

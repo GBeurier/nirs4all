@@ -174,7 +174,8 @@ bad <- tryCatch(nirs4all_fit(nirs4all_pipeline(learner = nirs4all_lm()),
                             cbind(X[, 1L], X[, 1L]), y), error = identity)
 stopifnot(inherits(bad, "error"), grepl("rank-deficient", conditionMessage(bad)))
 
-if (requireNamespace("ranger", quietly = TRUE)) {
+testthat::test_that("ranger repeats a fit and reloads", {
+  testthat::skip_if_not_installed("ranger")
   forest_pipeline <- nirs4all_pipeline(learner = nirs4all_ranger(num.trees = 25L,
                                                                seed = 123L,
                                                                num.threads = 1L))
@@ -187,9 +188,11 @@ if (requireNamespace("ranger", quietly = TRUE)) {
   nirs4all_save(forest_a, forest_path)
   stopifnot(identical(predict(nirs4all_load(forest_path), X), pa))
   unlink(forest_path)
-}
+  testthat::succeed()
+})
 
-if (requireNamespace("glmnet", quietly = TRUE)) {
+testthat::test_that("glmnet equals its direct call and reloads", {
+  testthat::skip_if_not_installed("glmnet")
   elastic <- nirs4all_pipeline(learner = nirs4all_glmnet(lambda = 0.01,
                                                         alpha = 0.5))
   elastic_fit <- nirs4all_fit(elastic, X, y)
@@ -205,9 +208,12 @@ if (requireNamespace("glmnet", quietly = TRUE)) {
   unlink(elastic_path)
   bad <- tryCatch(nirs4all_glmnet(lambda = 0), error = identity)
   stopifnot(inherits(bad, "error"), grepl("lambda", conditionMessage(bad)))
-}
+  testthat::succeed()
+})
 
-if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
+testthat::test_that("the torch network repeats a fit and reloads", {
+  testthat::skip_if_not_installed("torch")
+  testthat::skip_if_not(torch::torch_is_installed(), "the CPU runtime of torch")
   mlp <- nirs4all_pipeline(learner = nirs4all_torch_mlp(hidden = 8L,
                                                       epochs = 40L,
                                                       learning_rate = 0.01,
@@ -224,4 +230,5 @@ if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
   stopifnot(isTRUE(all.equal(predict(nirs4all_load(mlp_path), X), pa,
                              tolerance = 1e-6)))
   unlink(mlp_path)
-}
+  testthat::succeed()
+})

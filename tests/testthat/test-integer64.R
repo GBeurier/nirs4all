@@ -13,4 +13,5 @@ for (state in c("without", "with")) test_that(paste("integer64 inputs equal the 
   expect_identical(result$loaded, state == "with")
   for (name in names(result$cases))
     expect_identical(result$cases[[name]][[2L]], result$cases[[name]][[1L]], info = name)
+  skip_if_not_installed("ranger")  # the cases above then have no weights
 })

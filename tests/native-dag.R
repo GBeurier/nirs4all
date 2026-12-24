@@ -42,25 +42,39 @@ if (available) {
       X = X, tolerance = 1e-10),
     lm = list(pipeline = nirs4all_pipeline(learner = nirs4all_lm()),
               X = X[, c(2L, 5L), drop = FALSE], tolerance = 1e-10))
-  if (requireNamespace("ranger", quietly = TRUE))
-    cases$ranger <- list(pipeline = nirs4all_pipeline(
+  testthat::test_that("a DAG campaign has a ranger case", {
+    testthat::skip_if_not_installed("ranger")
+    cases$ranger <<- list(pipeline = nirs4all_pipeline(
       learner = nirs4all_ranger(num.trees = 20L, seed = 10L,
                                num.threads = 1L)), X = X, tolerance = 1e-10)
-  if (requireNamespace("glmnet", quietly = TRUE))
-    cases$glmnet <- list(pipeline = nirs4all_pipeline(
+    testthat::succeed()
+  })
+  testthat::test_that("a DAG campaign has a glmnet case", {
+    testthat::skip_if_not_installed("glmnet")
+    cases$glmnet <<- list(pipeline = nirs4all_pipeline(
       learner = nirs4all_glmnet(lambda = 0.01)), X = X, tolerance = 1e-10)
-  if (requireNamespace("parsnip", quietly = TRUE))
-    cases$parsnip <- list(pipeline = nirs4all_pipeline(
+    testthat::succeed()
+  })
+  testthat::test_that("a DAG campaign has a parsnip case", {
+    testthat::skip_if_not_installed("parsnip")
+    cases$parsnip <<- list(pipeline = nirs4all_pipeline(
       learner = nirs4all_parsnip(parsnip::set_engine(parsnip::linear_reg(), "lm"))),
       X = X[, c(2L, 5L), drop = FALSE], tolerance = 1e-10)
-  if (requireNamespace("mlr3", quietly = TRUE) &&
-      requireNamespace("rpart", quietly = TRUE))
-    cases$mlr3 <- list(pipeline = nirs4all_pipeline(
+    testthat::succeed()
+  })
+  testthat::test_that("a DAG campaign has a mlr3 case", {
+    testthat::skip_if_not_installed("mlr3")
+    testthat::skip_if_not_installed("rpart")
+    cases$mlr3 <<- list(pipeline = nirs4all_pipeline(
       learner = nirs4all_mlr3(mlr3::lrn("regr.rpart", minsplit = 3L,
                                               cp = 0))),
       X = X[, c(2L, 5L), drop = FALSE], tolerance = 1e-10)
-  if (requireNamespace("torch", quietly = TRUE) && torch::torch_is_installed()) {
-    cases$torch <- list(pipeline = nirs4all_pipeline(
+    testthat::succeed()
+  })
+  testthat::test_that("a DAG campaign has torch cases", {
+    testthat::skip_if_not_installed("torch")
+    testthat::skip_if_not(torch::torch_is_installed(), "the CPU runtime of torch")
+    cases$torch <<- list(pipeline = nirs4all_pipeline(
       learner = nirs4all_torch_mlp(hidden = 8L, epochs = 15L,
                                   learning_rate = 0.01, seed = 10L)),
       X = X, tolerance = 1e-5)
@@ -70,11 +84,12 @@ if (available) {
         torch::nn_linear(n_features, width), torch::nn_tanh(),
         torch::nn_linear(width, 1L))
     })
-    cases$torch_module <- list(pipeline = nirs4all_pipeline(
+    cases$torch_module <<- list(pipeline = nirs4all_pipeline(
       learner = nirs4all_torch_module(builder, name = "custom",
         epochs = 15L, learning_rate = 0.01, seed = 10L)),
       X = X, tolerance = 1e-5)
-  }
+    testthat::succeed()
+  })
   if (strict && !setequal(names(cases),
                           c("pls", "n4m_ridge", "n4m_cppls",
                             "n4m_preprocessing", "n4m_area", "n4m_msc", "n4m_emsc", "lm",
