@@ -58,8 +58,8 @@ change, renamed ids, changed numerical results). Dependencies on packages from
 other nirs4all repositories accept every patch of one tested minor series. R
 can express an upper bound only by repeating a package entry, so `DESCRIPTION`
 declares lower bounds only (`n4m (>= 1.11.0)`, `dagml (>= 0.13.0)`,
-`dagmldata (>= 0.3.0)`, `nirs4allformats (>= 0.5.0)`, and
-`nirs4allio (>= 0.8.0)`). The tested R Formats and IO series are 0.5 and 0.8.
+`dagmldata (>= 0.3.0)`, `nirs4allformats (>= 0.6.0)`, and
+`nirs4allio (>= 0.8.0)`). The tested R Formats and IO series are 0.6 and 0.8.
 See [NEWS](NEWS.md) for the exact qualification cohort.
 Moving to a new minor series requires explicit qualification and a consumer
 decision recorded in `NEWS.md`. The exact cohort an installation receives comes from the
@@ -288,7 +288,7 @@ Core/WASM recipe qualification remains open.
 Other train-fitted preprocessing such as baseline centering still needs an
 explicitly serialized fit state.
 
-Install the optional `nirs4allformats` package (0.5 series) to use
+Install the optional `nirs4allformats` package (0.6 series) to use
 `nirs4all_from_formats()`. With `nirs4allio` (0.8 series) also installed, IO
 assembles the data; the result is the same. The reader and adapter preserve
 sample IDs, spectral axes, units and signal types for homogeneous

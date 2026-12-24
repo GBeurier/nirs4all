@@ -18,7 +18,7 @@ nirs4all_from_formats <- function(source, target = NULL, signal = NULL) {
     stop("Install the optional 'nirs4allformats' package first", call. = FALSE)
   projected <- requireNamespace("nirs4allio", quietly = TRUE) &&
     utils::packageVersion("nirs4allio") >= "0.8.0" &&
-    utils::packageVersion("nirs4allformats") >= "0.5.0"
+    utils::packageVersion("nirs4allformats") >= "0.6.0"
   project <- if (projected) nirs4allio::nio_from_formats else .nirs4all_formats_projection
   structure(project(source, target, signal), class = "nirs4all_dataset")
 }

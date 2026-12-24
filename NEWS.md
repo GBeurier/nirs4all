@@ -107,7 +107,7 @@
   installed, to validate and assemble the rectangular data. The matrix, target,
   sample identities, axes and provenance are the same. `nirs4allformats` alone
   is still enough.
-- This route targets Formats R 0.5 and IO R 0.8. Missing categorical labels,
+- This route targets Formats R 0.6 and IO R 0.8. Missing categorical labels,
   including an explicit missing factor level, are refused.
 - The default CV planner requires DAG-ML 0.13 (R package and CLI). Its
   interleaved assignments preserve the input order. For grouped CV, R sends

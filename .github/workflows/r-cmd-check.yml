@@ -61,8 +61,8 @@ jobs:
         run: |
           stopifnot(packageVersion("n4m") == "1.10.0",
                     identical(as.integer(n4m::n4m_abi_version()), c(2L, 31L, 0L)),
-                    packageVersion("nirs4allformats") >= "0.5.0",
-                    packageVersion("nirs4allformats") < "0.6",
+                    packageVersion("nirs4allformats") >= "0.6.0",
+                    packageVersion("nirs4allformats") < "0.7",
                     packageVersion("nirs4allio") >= "0.8.0",
                     packageVersion("nirs4allio") < "0.9",
                     packageVersion("dagml") >= "0.13.0",
