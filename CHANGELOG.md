@@ -647,8 +647,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `finetune_params` runs with folds that you declare (`PredefinedSplit`, a fold
   file or `set_folds`): each search validates on the other declared folds. With
   two declared folds it holds out 20 % of the training rows once.
-- `PredefinedSplit` runs on data with repetitions or `group_by`. Folds that
-  separate the rows of one sample or group are refused.
+- `PredefinedSplit` runs on data with repetitions or `group_by`. When declared
+  folds separate the rows of one sample or group, a warning gives the number of
+  samples. The folds are used as they are.
 
 ### Filters and the order of steps
 
@@ -868,10 +869,12 @@ refused now get a message that says what to write instead.
   warning says so.
 - A stack on a target that `y_processing` cuts into classes stays refused. The
   message now gives this cause.
-- **Train again after `retrain(mode="transfer")` of a recipe with `exclude`.** The
-  model learned from all new rows, outliers included. The filters of the recipe,
+- **Train again after `retrain` of a recipe with `exclude`, in transfer mode, or in
+  full mode from a result (`result.best`).** The model learned from all new rows,
+  outliers included. The filters of the recipe,
   fitted on the new rows, and its `sample_augmentation` now apply. With an
-  augmentation, the transfer stopped with an `AttributeError`.
+  augmentation, both stopped with an error. A full retrain from an `.n4a` file was
+  right.
 
 ### Classifiers and networks
 

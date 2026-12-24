@@ -126,8 +126,21 @@ def test_declared_folds_with_repeated_samples(tmp_path, group_by):
     _assert_nested(PLANT, _run([split, StandardScaler(), {"model": Ridge(), "finetune_params": SEARCH}], dataset, tmp_path))
 
 
-def test_declared_folds_that_separate_repeated_samples_are_refused(tmp_path):
+@pytest.mark.parametrize("form", ["predefined", "file"])
+def test_declared_folds_that_separate_repeated_samples_give_a_warning(tmp_path, form):
+    """The user names the folds: they are used, and the warning counts the samples on both sides."""
     dataset = _dataset(np.arange(len(PLANT)) // 3)
     dataset.set_repetition("specimen")
-    with pytest.raises(ValueError, match="PredefinedSplit separates rows of the same sample or group"):
-        nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
+    split = PredefinedSplit(PLANT)
+    if form == "file":
+        split = tmp_path / "folds.json"
+        split.write_text(json.dumps(_rows(PLANT, np.ones(len(PLANT), dtype=bool))))
+        split = {"split": str(split)}
+    with pytest.warns(UserWarning, match="of 22 are in both the training and the validation part of a fold"):
+        result = nirs4all.run([split, Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
+    with result:
+        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        held_out = {int(row["fold_id"]): np.ravel(row["y_pred"]) for row in rows if str(row["fold_id"]).isdigit()}
+    assert sorted(held_out) == [0, 1, 2, 3]
+    for k, predicted in held_out.items():
+        np.testing.assert_allclose(predicted, Ridge().fit(X[PLANT != k], Y[PLANT != k]).predict(X[PLANT == k]), rtol=0, atol=1e-9)

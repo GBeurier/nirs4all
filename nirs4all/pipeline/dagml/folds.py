@@ -315,34 +315,40 @@ def _fold_file_folds(splitter: FoldFileDagMlSplitStep, spectro: Any, pool: list[
     return [([int(sample) for sample in train if sample not in excluded], [int(sample) for sample in val]) for train, val in folds]
 
 
+def _warn_about_separated_samples(splitter: Any, spectro: Any, pool: list[int], folds: list[tuple[list[int], list[int]]]) -> None:
+    """Declared folds are used as they are, also when they separate rows of one sample or group."""
+    from nirs4all.controllers.splitters.split import _freeze_group_value
+
+    groups = _blocks_for_pool(splitter, spectro, pool)
+    if groups is None:
+        return
+    label = dict(zip(pool, map(_freeze_group_value, groups), strict=True))
+    separated = {group for train, val in folds for group in {label[row] for row in train} & {label[row] for row in val}}
+    if separated:
+        warnings.warn(
+            f"The declared folds separate rows of the same sample or group: {len(separated)} of {len(set(label.values()))} are in both the training and "
+            "the validation part of a fold. The folds are used as they are, and the scores can be too good. To avoid it, put all rows of one sample "
+            "in the same fold.",
+            UserWarning, stacklevel=2,
+        )
+
+
 def _predefined_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int]) -> list[tuple[list[int], list[int]]]:
     """Read the folds of a ``PredefinedSplit`` as sample IDs, restricted to ``pool``.
 
     ``test_fold`` has one entry for each row of ``pool``. When ``pool`` is a part
     of the training rows, it has one entry for each training row.
     """
-    from nirs4all.controllers.splitters.split import _freeze_group_value
-
     operator = _splitter_operator(splitter)
     count = len(operator.test_fold)
     rows = pool if count == len(pool) else _split_base_samples(spectro)
     if count > len(rows) or len(pool) < count and not set(pool) <= set(rows[:count]):
         raise ValueError(f"PredefinedSplit has {count} entries in test_fold, but the dataset has {len(rows)} training rows. Give one entry for each training row.")
     kept = set(pool)
-    folds = [
+    return [
         ([rows[i] for i in train if rows[i] in kept and rows[i] not in excluded], [rows[i] for i in val if rows[i] in kept])
         for train, val in operator.split()
     ]
-    groups = _blocks_for_pool(splitter, spectro, pool)
-    if groups is not None:
-        label = dict(zip(pool, map(_freeze_group_value, groups), strict=True))
-        shared = {group for train, val in folds for group in {label[row] for row in train} & {label[row] for row in val}}
-        if shared:
-            raise ValueError(
-                f"PredefinedSplit separates rows of the same sample or group: {len(shared)} of {len(set(label.values()))} are in both the training "
-                "and the validation part of a fold. Give all rows of one sample the same value in test_fold."
-            )
-    return folds
 
 
 def names_its_rows(splitter: Any) -> bool:
@@ -356,7 +362,10 @@ def declared_inner_folds(splitter: Any, spectro: Any, pool: list[int]) -> list[t
     ``pool`` holds no validation row of its outer fold, so that fold has nothing
     left to validate and drops out. Return ``None`` if one inner fold is left of several.
     """
-    declared = _build_folds(splitter, spectro, _split_base_samples(spectro) if isinstance(splitter, FoldFileDagMlSplitStep) else pool, set())
+    if isinstance(splitter, FoldFileDagMlSplitStep):
+        declared = _fold_file_folds(splitter, spectro, _split_base_samples(spectro), set())
+    else:
+        declared = _predefined_folds(splitter, spectro, pool, set())
     kept = set(pool)
     restricted = [([row for row in train if row in kept], [row for row in val if row in kept]) for train, val in declared]
     folds = [(train, val) for train, val in restricted if train and val]
@@ -711,6 +720,8 @@ def _build_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int
             ([pool[i] for i in train_idx if pool[i] not in excluded], [pool[i] for i in val_idx])
             for train_idx, val_idx in _split_pool(splitter, spectro, pool)
         ]
+    if names_its_rows(splitter):
+        _warn_about_separated_samples(splitter, spectro, pool, folds)
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     if isinstance(spectro, MultimodalSpectroDataset) and spectro.is_classification:

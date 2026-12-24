@@ -85,10 +85,11 @@ def captured_training_spec(
     from .general_transfer import fresh_training_estimator, transfer_training_steps
 
     training_bands = loaded["manifest"].get("training_bands")
+    row_steps = loaded["manifest"].get("training_row_steps", [])
+    if isinstance(row_steps, str):
+        other = "Use mode='full'" if mode == "transfer" else "Export the run and retrain from the .n4a file"
+        raise _unsupported(f"mode={mode!r} cannot select or augment the new rows as the recipe did: {row_steps}. {other}, or run the recipe on the new data", mode)
     if mode == "transfer":
-        row_steps = loaded["manifest"].get("training_row_steps", [])
-        if isinstance(row_steps, str):
-            raise _unsupported(f"mode='transfer' cannot select or augment the new rows as the recipe did: {row_steps}. Use mode='full', or run the recipe on the new data", mode)
         try:
             steps = [*deserialize_component(row_steps), *transfer_training_steps(estimator, target_transform, new_model)]
         except (TypeError, ValueError, RuntimeError) as error:
@@ -111,7 +112,7 @@ def captured_training_spec(
     original_objects = _estimator_ids(estimator) | _estimator_ids(target_transform)
     if original_objects & (_estimator_ids(fresh_model) | _estimator_ids(fresh_target)):
         raise _unsupported("cloning retained a captured estimator; full retrain requires fresh trainable objects")
-    steps = []
+    steps = deserialize_component(row_steps)
     if fresh_target is not None:
         steps.append({"y_processing": fresh_target})
     steps.append({"model": fresh_model})
