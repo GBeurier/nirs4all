@@ -20,12 +20,13 @@ stub <- file.path(capture, "nirs4all-core-archive")
 writeLines(c(
   "#!/bin/sh",
   "echo \"$@\" > \"$STUB_CAPTURE/args\"",
+  "command=\"$1\"",
   "while [ $# -gt 0 ]; do",
   "  case \"$1\" in --input) in=\"$2\"; shift;; --output) out=\"$2\"; shift;; esac",
   "  shift",
   "done",
   "cp \"$in\" \"$STUB_CAPTURE/request.json\"",
-  "if [ -f \"$STUB_CAPTURE/exit\" ]; then",
+  "if [ -f \"$STUB_CAPTURE/exit\" ] && [ \"$command\" = portable-pipeline-run ]; then",
   "  cat \"$STUB_CAPTURE/message\" >&2",
   "  exit \"$(cat \"$STUB_CAPTURE/exit\")\"",
   "fi",
@@ -230,7 +231,7 @@ write_response(plan_response)
 reset(); plan <- nirs4all_parse_execution_plan(recipe(), core_cli = stub)
 args <- strsplit(readLines(file.path(capture, "args")), " ", fixed = TRUE)[[1L]]
 stopifnot(identical(args[[1L]], "portable-pipeline-plan"), length(args) == 5L,
-          identical(request()$profile, classification_profile),
+          !"profile" %in% names(request()),
           !"dataset" %in% names(request()),
           identical(plan$admission, "owner"), identical(plan$profile$name, classification_profile),
           identical(plan$owner, roundtrip(plan_response)))
@@ -303,18 +304,14 @@ stopifnot(identical(sent$profile, feature_classification),
           identical(branched$class_values, levels_unsorted),
           identical(vapply(branched$owner$evidence$variants, function(v)
             v$feature_blocks[[1L]][[1L]]$branch_id, ""), c("z_msc", "z_msc")))
-# A linear classification response is a contract violation for the graph profile.
-write_response(owner_response())
-error <- failure(run(branched_text, list(X = X, y = y_factor)))
-stopifnot(grepl("unsupported portable owner response", conditionMessage(error)))
 write_response(owner_response())
 
-# 10. Boundary refusals stay on the R side, before any native call.
+# 10. Boundary refusals stay on the R side, before any data is sent.
 reset()
 for (bad in list(factor(rep(c("a", "b", "c"), 4L), ordered = TRUE), factor(rep("a", 12L)),
                  c(rep("a", 11L), NA), rep(c("a", "b", "c"), 4L)[-1L])) {
   error <- failure(run(recipe(), list(X = X, y = bad)))
-  stopifnot(inherits(error, "error"), !file.exists(file.path(capture, "args")))
+  stopifnot(inherits(error, "error"), !"dataset" %in% names(request()))
 }
 
 # 11. Record-backed classification is forwarded unchanged and refused by the owner
@@ -335,7 +332,7 @@ stopifnot(inherits(error, "nirs4all_portable_owner_refusal"),
 reset()
 
 # 12. Contract violations are errors, never completed locally.
-write_response(modifyList(owner_response(), list(profile = "portable_linear_regression.v1")))
+write_response(modifyList(owner_response(), list(schema_version = 2L)))
 error <- failure(run(recipe(), list(X = X, y = y_factor)))
 stopifnot(grepl("unsupported portable owner response", conditionMessage(error)))
 write_response(owner_response(predictions = list(0L, 7L, 1L)))

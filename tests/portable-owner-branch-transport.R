@@ -164,7 +164,7 @@ write_response(plan_response)
 reset(); plan <- nirs4all_parse_execution_plan(recipe_text, core_cli = stub)
 args <- strsplit(readLines(file.path(capture, "args")), " ", fixed = TRUE)[[1L]]
 stopifnot(identical(args[[1L]], "portable-pipeline-plan"), length(args) == 5L,
-          identical(request()$profile, feature_profile), !"dataset" %in% names(request()),
+          !"profile" %in% names(request()), !"dataset" %in% names(request()),
           identical(plan$admission, "owner"), identical(plan$profile$name, feature_profile),
           identical(plan$owner, roundtrip(plan_response)))
 write_response(owner_response())
@@ -179,7 +179,7 @@ write_response(list(schema_version = 1L, profile = "portable_feature_classificat
 reset(); admitted <- nirs4all_parse_execution_plan(combined, core_cli = stub)
 stopifnot(identical(admitted$admission, "owner"),
           identical(admitted$profile$name, "portable_feature_classification.v1"),
-          identical(request()$profile, "portable_feature_classification.v1"))
+          !"profile" %in% names(request()))
 write_response(owner_response())
 
 # 7. Existing source refusals are kept (augmentation with a branch), before any
@@ -189,7 +189,7 @@ augmented <- list(pipeline = list(
     params = list(kind = "gaussian_noise", values = list(0.05), seed = 3))),
   list(branch = list(a = list(list(class = "n4m.SNV")), b = list(list(class = "n4m.MSC")))),
   list(merge = "features"), list(model = list(class = "n4m.PLS"))))
-reset(); error <- failure(run(augmented))
+reset(); error <- failure(nirs4all_parse_execution_plan(augmented))
 stopifnot(inherits(error, "error"), !file.exists(file.path(capture, "args")))
 
 # 8. An owner refusal is an error with the native message: no local rerun, no
@@ -204,8 +204,8 @@ stopifnot(inherits(error, "nirs4all_portable_owner_refusal"),
           file.exists(file.path(capture, "args")))
 reset()
 
-# 9. A response for another profile is a contract violation, never completed locally.
-write_response(owner_response(profile = "portable_linear_regression.v1"))
+# 9. A response of another schema is a contract violation, never completed locally.
+write_response(modifyList(owner_response(), list(schema_version = 2L)))
 error <- failure(run(recipe_text))
 stopifnot(grepl("unsupported portable owner response", conditionMessage(error)))
 cat("portable-owner-branch-transport: ok (transport only; no parity claimed)\n")

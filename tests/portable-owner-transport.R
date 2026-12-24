@@ -310,7 +310,7 @@ reset(); branched_plan <- nirs4all_parse_execution_plan(branched, core_cli = stu
 stopifnot(identical(branched_plan$admission, "owner"),
           identical(branched_plan$profile$name, "portable_feature_classification.v1"),
           identical(branched_plan$owner$profile, "portable_feature_classification.v1"),
-          identical(request()$profile, "portable_feature_classification.v1"),
+          !"profile" %in% names(request()),
           !"dataset" %in% names(request()),
           identical(request()$definition, jsonlite::fromJSON(branched, simplifyVector = FALSE)))
 write_response()
@@ -356,24 +356,6 @@ stopifnot(inherits(error, "nirs4all_portable_owner_refusal"),
           file.exists(file.path(capture, "args")))
 reset(); write_response()
 
-# A missing or incorrect splitter position must fail before any data is sent.
-after <- linear
-after$pipeline <- after$pipeline[c(1L, 3L, 2L, 4L)]
-for (kind in c("KennardStone", "SPXY")) {
-  after$pipeline[[3L]]$class <- paste0("n4m.", kind)
-  plan_response$splitter$type <- kind
-  for (count in list(NULL, 2L)) {
-    plan_response$splitter$distance_prefix_length <- count
-    write_response(plan_response)
-    reset()
-    error <- failure(nirs4all_run_portable_pipeline(after, list(X = X, y = y),
-      core_cli = stub, methods_library = library_file))
-    stopifnot(inherits(error, "error"), grepl("preprocessing order", conditionMessage(error)),
-              !"dataset" %in% names(request()))
-  }
-}
-reset(); write_response()
-
 # 8. Owner failure and unavailability are errors: no local rerun, no reroute.
 write(9L, file.path(capture, "exit"))
 error <- failure(nirs4all_run_portable_pipeline(linear, list(X = X, y = y),
@@ -384,16 +366,16 @@ reset()
 Sys.setenv(N4M_LIB_PATH = "", N4M_LIBRARY_PATH = "")
 error <- failure(nirs4all_run_portable_pipeline(linear, list(X = X, y = y), core_cli = stub))
 stopifnot(inherits(error, "error"), grepl("native Methods library", conditionMessage(error)),
-          !file.exists(file.path(capture, "args")))
+          !"dataset" %in% names(request()))
 error <- failure(nirs4all_run_portable_pipeline(linear, list(X = X, y = y),
   core_cli = file.path(capture, "missing-cli"), methods_library = library_file))
 stopifnot(inherits(error, "error"), grepl("core_cli", conditionMessage(error)))
-# Host-side dataset boundary is checked before any native call.
+# Host-side dataset boundary is checked before any data is sent.
 error <- failure(nirs4all_run_portable_pipeline(linear, list(X = X, y = y[-1L]),
   core_cli = stub, methods_library = library_file))
-stopifnot(grepl("row-aligned", conditionMessage(error)), !file.exists(file.path(capture, "args")))
+stopifnot(grepl("row-aligned", conditionMessage(error)), !"dataset" %in% names(request()))
 # A malformed owner response is refused, never completed locally.
-write_response(list(schema_version = 2L))
+write_response(modifyList(response, list(schema_version = 2L)))
 error <- failure(nirs4all_run_portable_pipeline(linear, list(X = X, y = y),
   core_cli = stub, methods_library = library_file))
 stopifnot(grepl("unsupported portable owner response", conditionMessage(error)))

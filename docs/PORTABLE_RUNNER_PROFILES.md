@@ -13,17 +13,17 @@ profiles; other platforms and unlisted execution paths are outside that scope.
 
 ## Implemented now: linear regression profile (`portable_linear_regression.v1`)
 
-A recipe whose parsed profile is a linear chain of n4m preprocessing steps
-(SNV, Savitzky–Golay, LSNV, RNV, area normalization, detrend, MSC, EMSC, SPA,
-`n4m.Selector`) ending in PLS or an affine `n4m.*` regressor, with an optional
+Core decides which steps, models and parameters a recipe may hold; R has no list
+of its own. A linear chain of n4m steps ending in a regressor, with an optional
 Kennard-Stone or SPXY holdout and an inclusive component sweep, runs through
-the Core 0.10 CLI (`nirs4all-core-archive`):
+the Core CLI (`nirs4all-core-archive`):
 
 - `nirs4all_run_portable_pipeline(source, dataset)` → `portable-pipeline-run`
   (requires the Methods library);
 - `nirs4all_parse_execution_plan(source, core_cli = <cli>)` →
   `portable-pipeline-plan`, a no-fit owner admission returned unchanged in
-  `plan$owner`. Without `core_cli` the function is the host's source-level
+  `plan$owner`. The other fields are absent when R cannot build the recipe as a
+  local pipeline. Without `core_cli` the function is the host's source-level
   preflight (`plan$admission == "source_preflight"`).
 
 R serializes the **complete original document** (comments, root controls and
@@ -43,12 +43,8 @@ raw distances. In `SNV → KS → Savitzky-Golay → PLS`, only SNV affects
 the split. Both transforms remain in the fitted model. The calibration
 spectra determine distances. Any temporary scaling statistics are discarded
 before training and all model preprocessing is fitted on training rows only.
-For a nonempty prefix R checks the no-fit owner's
-`splitter.distance_prefix_length` before sending data. Older Core versions
-that always used raw distances fail this check. Exact
-`n4m:preprocessing.*` steps are transported to Core for validation and
-execution, including `n4m:preprocessing.scaling.standard_scale`. This does
-not extend the local fitted R pipeline constructor.
+A run accepts more recipes than the local pipeline constructor
+`nirs4all_pipeline_from_portable()`.
 
 For a single continuous target, `n4m:splitters.spxy` combines X distances
 at the same declared position with distances between calibration targets.
@@ -56,10 +52,7 @@ Its validation labels participate in sample selection by design. Keep an
 independent test set outside the calibration cohort. The default holdout
 fraction is 0.25. Classification and grouped SPXY require other profiles.
 
-Core delegates variant generation, RMSE scoring and first-tie selection to DAG-ML. R keeps its source-level refusals (Kennard-Stone and SPXY `test_size` only, so
-`n_train` is refused; Savitzky–Golay `delta = 1` only; accepted SNV `ddof`,
-`with_mean`, `with_std` and PLS `algo`, `center_*`, `scale_*`) and projects the
-owner result into the existing fields (`name`, `rows`, `cols`, `split` with
+Core delegates variant generation, RMSE scoring and first-tie selection to DAG-ML. R projects the owner result into the existing fields (`name`, `rows`, `cols`, `split` with
 zero-based ordered indices, `variants`, `selected`, `targets`, `evaluation`).
 For a holdout, Core also returns the design in `result$splitter` with
 `type`, `params$test_size` and, for preprocessed distances, the number of
@@ -143,8 +136,7 @@ computes no widths, fabricates no merged feature labels or wavelength axis
 (`identities$axis` still describes the original input), and the profile offers
 no fitted model, deployment or cold replay.
 
-**Limits.** R's source refusals (for example augmentation with a branch) are
-kept. Owner errors are errors. The named combinations are in the next section.
+**Limits.** Owner errors are errors. The named combinations are in the next section.
 See the status note above for what was executed.
 
 ## Standalone train augmentation and extra fit inputs (same profile)
@@ -162,9 +154,8 @@ types them from the live Methods manifest), `seed` is the exact declared integer
 (`0 … 2^53-1`, including values above 2^31; R never casts it), and
 `block_sizes` / `group_assignment` stay positional feature-axis arrays (not sample
 groups; the owner lowers them to the terminal fit inputs and Methods checks their
-width on the actual transformed matrix). R keeps its existing source refusals
-(augmentation first, not with a selector, DI-PLS or a branch; positional arrays)
-and adds no width inference, method table or alias.
+width on the actual transformed matrix). R
+adds no width inference, method table or alias.
 
 Owner semantics (separate contract, not R work): Kennard-Stone splits raw X, the
 augmenters perturb only the fit rows in declared order with their own seeds (no
@@ -197,8 +188,7 @@ contract `residual-combinations-next/implementation/PUBLIC_API.md`, SHA-256
   **joined, ordered** feature axis (declared by the user, never inferred from
   branch widths, metadata or sample groups); Methods checks width and applicability.
 
-R keeps its source refusals (augmentation with a branch, selector or DI-PLS;
-positional arrays), has no host numerics, scoring, selection, fold or variant
+R has no host numerics, scoring, selection, fold or variant
 loop for these profiles and never catches an owner error. Qualification is
 limited to the named Linux/native profiles.
 Owner-vs-R equality in the real test is same-kernel parity. The standalone frozen

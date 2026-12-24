@@ -174,7 +174,7 @@ write_response(plan_response)
 reset(); plan <- nirs4all_parse_execution_plan(text, core_cli = stub)
 args <- strsplit(readLines(file.path(capture, "args")), " ", fixed = TRUE)[[1L]]
 stopifnot(identical(args[[1L]], "portable-pipeline-plan"), length(args) == 5L,
-          identical(request()$profile, feature_profile), !"dataset" %in% names(request()),
+          !"profile" %in% names(request()), !"dataset" %in% names(request()),
           identical(plan$admission, "owner"), identical(plan$profile$name, feature_profile),
           identical(plan$owner, roundtrip(plan_response)))
 write_response(owner_response())
@@ -196,12 +196,12 @@ for (case in list(list(classifier_augmented, "portable_feature_classification.v1
   reset(); admitted <- nirs4all_parse_execution_plan(case[[1L]], core_cli = stub)
   stopifnot(identical(admitted$admission, "owner"),
             identical(admitted$profile$name, case[[2L]]),
-            identical(request()$profile, case[[2L]]),
+            !"profile" %in% names(request()),
             identical(request()$definition, jsonlite::fromJSON(case[[1L]], simplifyVector = FALSE)))
 }
 write_response(owner_response())
 
-# 6. Existing source refusals are kept and happen before any native call.
+# 6. The R reader refuses these recipes without a native call. A run asks Core.
 reset()
 for (bad in list(
     # augmentation after preprocessing
@@ -216,7 +216,7 @@ for (bad in list(
     list(pipeline = list(list(model = list(class = "n4m.GroupSparsePLS", params = list(
       n_components = 2L, group_assignment = c(a = 0L, b = 1L))))))
 )) {
-  error <- failure(run(bad))
+  error <- failure(nirs4all_parse_execution_plan(bad))
   stopifnot(inherits(error, "error"), !file.exists(file.path(capture, "args")))
 }
 

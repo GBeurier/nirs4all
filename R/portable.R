@@ -29,31 +29,15 @@
   sparse_pls_da = c("n4m.SparsePLSDA", "pls4all.sklearn.SparsePLSDAClassifier")
 )
 
-# Only affine MethodResult regressors with a qualified held-out prediction
-# path in both R and Python belong in the shared recipe vocabulary.
-.nirs4all_portable_affine_specs <- list(
-  ridge = list(class = "n4m.Ridge", params = "alpha"),
-  ridge_pls = list(class = "n4m.RidgePLS", params = "ridge_lambda"),
-  robust_pls = list(class = "n4m.RobustPLS", params = c("huber_k", "max_irls_iter")),
-  cppls = list(class = "n4m.CPPLS", params = "gamma"),
-  sparse_simpls = list(class = "n4m.SparseSIMPLS", params = "sparsity_lambda"),
-  ecr = list(class = "n4m.ECR", params = "alpha"),
-  continuum_regression = list(class = "n4m.ContinuumRegression", params = "alpha"),
-  mir_pls = list(class = "n4m.MIRPLS", params = character()),
-  fused_sparse_pls = list(class = "n4m.FusedSparsePLS",
-    params = c("l1_lambda", "fusion_lambda")),
-  bagging_pls = list(class = "n4m.BaggingPLS", params = c("n_estimators", "seed")),
-  boosting_pls = list(class = "n4m.BoostingPLS",
-    params = c("n_estimators", "learning_rate")),
-  random_subspace_pls = list(class = "n4m.RandomSubspacePLS",
-    params = c("n_estimators", "features_per_subspace", "seed")),
-  n_pls = list(class = "n4m.NPLS", params = c("mode_j", "mode_k")),
-  mb_pls = list(class = "n4m.MBPLS", params = "block_sizes"),
-  group_sparse_pls = list(class = "n4m.GroupSparsePLS",
-    params = c("group_assignment", "keep_groups", "mode", "scale", "max_iter", "tol"),
-    positional = c("group_assignment", "keep_groups"), strict_components = TRUE))
-.nirs4all_portable_affine <- vapply(.nirs4all_portable_affine_specs,
-  `[[`, character(1), "class")
+# Recipe names of the affine regressors that `nirs4all_n4m_method()` fits in R.
+# Core decides which models a portable run accepts.
+.nirs4all_portable_affine <- c(
+  ridge = "n4m.Ridge", ridge_pls = "n4m.RidgePLS", robust_pls = "n4m.RobustPLS",
+  cppls = "n4m.CPPLS", sparse_simpls = "n4m.SparseSIMPLS", ecr = "n4m.ECR",
+  continuum_regression = "n4m.ContinuumRegression", mir_pls = "n4m.MIRPLS",
+  fused_sparse_pls = "n4m.FusedSparsePLS", bagging_pls = "n4m.BaggingPLS",
+  boosting_pls = "n4m.BoostingPLS", random_subspace_pls = "n4m.RandomSubspacePLS",
+  n_pls = "n4m.NPLS", mb_pls = "n4m.MBPLS", group_sparse_pls = "n4m.GroupSparsePLS")
 
 nirs4all_portable_named <- function(value) {
   is.list(value) && !is.null(names(value)) && any(nzchar(names(value)))
@@ -454,7 +438,7 @@ nirs4all_export_pipeline <- function(pipeline, format = c("json", "yaml"),
   } else if (is.list(spec) && identical(spec$learner, "n4m_method") &&
              spec$method %in% names(.nirs4all_portable_affine)) {
     params <- spec$params
-    for (parameter_name in .nirs4all_portable_affine_specs[[spec$method]]$positional)
+    for (parameter_name in intersect(c("group_assignment", "keep_groups"), names(params)))
       params[[parameter_name]] <- unname(params[[parameter_name]])
     if (!is.null(params$keep_groups))
       params$keep_groups <- as.list(params$keep_groups)
@@ -559,7 +543,9 @@ nirs4all_portable_components <- function(step) {
 #' declared profile name (`plan$profile$name`); it is not a native admission. With
 #' `core_cli` it also asks the Core `portable-pipeline-plan` operation for the
 #' no-fit owner admission, returns it unchanged in `plan$owner` and sets
-#' `admission = "owner"`; nothing is fitted and no Methods library is needed.
+#' `admission = "owner"`; nothing is fitted and no Methods library is needed. Core
+#' then decides: the other fields are absent when R cannot build the recipe as a
+#' local pipeline.
 #' @param source Definition accepted by [nirs4all_load_pipeline()].
 #' @param core_cli Optional `nirs4all-core-archive` executable (or `""` for
 #'   `NIRS4ALL_CORE_CLI`/`PATH`) to project the owner admission.
@@ -567,20 +553,23 @@ nirs4all_portable_components <- function(step) {
 #'   declared `profile` (`name`), the `admission` source and, when requested, `owner`.
 #' @export
 nirs4all_parse_execution_plan <- function(source, core_cli = NULL) {
+  if (!is.null(core_cli)) {
+    owner <- .nirs4all_portable_owner_call("portable-pipeline-plan",
+      .nirs4all_portable_request(source), core_cli)
+    # Core admits recipes that R cannot build: their plan is in `owner` only.
+    plan <- tryCatch(nirs4all_portable_parse_source(source), error = function(e) list())
+    plan$profile <- list(name = owner$profile)
+    attr(plan, "native_json") <- attr(owner, "native_json", exact = TRUE)
+    plan$owner <- structure(owner, native_json = NULL)
+    plan$admission <- "owner"
+    return(plan)
+  }
   plan <- nirs4all_portable_parse_source(source)
   plan$profile <- .nirs4all_portable_profile(plan)
   if (identical(plan$splitter$type, "SPXY") &&
       plan$profile$name %in% .nirs4all_portable_classification_profiles)
     stop("SPXY requires one continuous regression target", call. = FALSE)
   plan$admission <- "source_preflight"
-  if (!is.null(core_cli)) {
-    owner <- .nirs4all_portable_owner_call("portable-pipeline-plan",
-      .nirs4all_portable_request(source, NULL, plan$profile$name), core_cli)
-    attr(plan, "native_json") <- attr(owner, "native_json", exact = TRUE)
-    plan$owner <- structure(owner, native_json = NULL)
-    .nirs4all_check_split_position(plan$splitter, plan$owner)
-    plan$admission <- "owner"
-  }
   plan
 }
 
@@ -781,25 +770,20 @@ nirs4all_portable_parse_source <- function(source) {
       if (any(!names(step$model) %in% c("class", "params")))
         stop("unsupported portable model field", call. = FALSE)
       model <- step
-      method <- names(.nirs4all_portable_affine)[match(
-        step$model$class, .nirs4all_portable_affine)]
-      .nirs4all_refuse_obsolete_model_params(method, step$model$params)
-      model$params <- nirs4all_portable_allowed_params(
-        nirs4all_portable_or(step$model$params, list()),
-        c(if (identical(method, "ridge")) character() else "n_components",
-          .nirs4all_portable_affine_specs[[method]]$params),
-        method)
-      for (name in .nirs4all_portable_affine_specs[[method]]$positional)
+      # nirs4all_n4m_method() checks the other names and values.
+      model$params <- nirs4all_portable_or(step$model$params, list())
+      if (step$model$class == "n4m.Ridge") {
+        nirs4all_portable_allowed_params(model$params, "alpha", "ridge")
+        if ("_range_" %in% names(step)) stop("ridge has no component sweep", call. = FALSE)
+      }
+      for (name in c("group_assignment", "keep_groups"))
         if (!is.null(names(model$params[[name]])))
           stop(sprintf("%s must be a positional array", name), call. = FALSE)
-      if (isTRUE(.nirs4all_portable_affine_specs[[method]]$strict_components) &&
-          !is.null(model$params$n_components) &&
-          !is.numeric(model$params$n_components))
+      if (step$model$class == "n4m.GroupSparsePLS" && is.character(model$params$n_components))
         stop("n_components must be a numeric integer", call. = FALSE)
-      if (identical(method, "ridge") && "_range_" %in% names(step))
-        stop("ridge has no component sweep", call. = FALSE)
     } else {
-      stop("portable execution requires a qualified native n4m model", call. = FALSE)
+      stop("R has no constructor for this model; nirs4all_run_portable_pipeline() runs ",
+           "the models of Core", call. = FALSE)
     }
   }
   if (!is.null(pending_branch))
@@ -824,7 +808,7 @@ nirs4all_portable_parse_source <- function(source) {
       params$alpha <- NULL
     }
     # As in Core: random_state governs the models that draw; their own seed wins.
-    if ("seed" %in% .nirs4all_portable_affine_specs[[method]]$params && is.null(params$seed))
+    if (method %in% c("bagging_pls", "random_subspace_pls") && is.null(params$seed))
       params$seed <- definition$random_state
     if (!length(params)) params <- list()
     nirs4all_n4m_method(method, params = params)
@@ -1032,7 +1016,8 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
 
 #' Run a portable Python-style JSON/YAML pipeline on R data
 #'
-#' The declared profile name is derived from the recipe before any execution. Linear
+#' Core decides which steps, models and parameters a recipe may hold, and gives its
+#' profile name before any execution. Linear
 #' regression recipes (n4m preprocessing chain, PLS including `opls_nipals`, or
 #' an affine n4m model, optional Kennard-Stone or SPXY holdout) and SparsePLS-DA
 #' classification recipes are admitted, split, fitted, scored and selected by the
@@ -1057,8 +1042,7 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
 #' joined feature axis) take the same owner graph route. Qualification here is
 #' limited to the named Linux/native profiles. Every declared profile is
 #' owner-executed; combinations no owner
-#' profile admits (augmentation with a branch) are refused by the portable
-#' grammar. There is no local runner.
+#' profile admits (augmentation with a branch) are refused by Core. There is no local runner.
 #' Core 0.10 uses the preprocessing steps before the splitter to compute X
 #' distances. Place the splitter first for raw X. SPXY also uses calibration
 #' labels and requires one continuous regression target.
@@ -1087,8 +1071,6 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
 #' @export
 nirs4all_run_portable_pipeline <- function(source, dataset, core_cli = NULL,
                                            methods_library = NULL) {
-  definition <- nirs4all_load_pipeline(source)
-  plan <- nirs4all_parse_execution_plan(definition)
-  .nirs4all_portable_run_owner(definition, dataset, core_cli, methods_library,
-                               plan$profile$name, plan$splitter)
+  .nirs4all_portable_run_owner(nirs4all_load_pipeline(source), dataset, core_cli,
+                               methods_library)
 }

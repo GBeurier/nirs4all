@@ -99,13 +99,8 @@
   document
 }
 
-.nirs4all_portable_request <- function(source, dataset = NULL,
-                                       profile = .nirs4all_portable_owner_profile) {
-  request <- list(schema_version = 1L, profile = profile,
-                  definition = .nirs4all_portable_document(source))
-  if (!is.null(dataset)) request$dataset <- dataset
-  request
-}
+.nirs4all_portable_request <- function(source)
+  list(schema_version = 1L, definition = .nirs4all_portable_document(source))
 
 # Dataset forms. Plain list/matrix: the declared `sample_ids`, `axis`, `metadata`
 # and `provenance` members are forwarded; without `sample_ids` the owner assigns
@@ -124,8 +119,7 @@
 .nirs4all_portable_owner_dataset <- function(dataset, classification = FALSE) {
   if (inherits(dataset, "nirs4all_dataset") && is.null(dataset$X) &&
       !is.null(dataset$record))
-    return(list(payload = dataset$record, core_cli = dataset$core_cli,
-                class_values = NULL))
+    return(list(payload = dataset$record, class_values = NULL))
   data <- nirs4all_portable_dataset(dataset, classification = classification)
   payload <- list(
     X = lapply(seq_len(nrow(data$X)), function(i) as.list(as.numeric(data$X[i, ]))),
@@ -145,7 +139,7 @@
   if (!formats || !is.null(data$sample_ids))
     for (field in c("metadata", "provenance"))
       if (!is.null(dataset[[field]])) payload[[field]] <- dataset[[field]]
-  list(payload = payload, core_cli = NULL, class_values = data$class_values)
+  list(payload = payload, class_values = data$class_values)
 }
 
 .nirs4all_portable_methods_library <- function(methods_library) {
@@ -266,26 +260,14 @@
   result
 }
 
-# Earlier Core versions accepted this syntax but always split on raw spectra.
-.nirs4all_check_split_position <- function(splitter, owner) {
-  count <- splitter$distance_prefix_length
-  if (!is.null(count) && !identical(count, owner$splitter$distance_prefix_length))
-    stop("Core must support the declared preprocessing order before ",
-         if (identical(splitter$type, "SPXY")) "SPXY" else "Kennard-Stone",
-         call. = FALSE)
-}
-
-.nirs4all_portable_run_owner <- function(source, dataset, core_cli, methods_library,
-                                         profile, splitter) {
-  classification <- profile %in% .nirs4all_portable_classification_profiles
-  marshalled <- .nirs4all_portable_owner_dataset(dataset, classification)
-  if (is.null(core_cli)) core_cli <- marshalled$core_cli
-  request <- .nirs4all_portable_request(source, NULL, profile)
-  if (!is.null(splitter$distance_prefix_length)) {
-    owner <- .nirs4all_portable_owner_call("portable-pipeline-plan", request, core_cli)
-    .nirs4all_check_split_position(splitter, owner)
-  }
-  request$dataset <- marshalled$payload
+.nirs4all_portable_run_owner <- function(source, dataset, core_cli, methods_library) {
+  if (is.null(core_cli) && inherits(dataset, "nirs4all_dataset")) core_cli <- dataset$core_cli
+  # Core reads the recipe first: its profile says how R must send the targets.
+  request <- .nirs4all_portable_request(source)
+  profile <- .nirs4all_portable_owner_call("portable-pipeline-plan", request, core_cli)$profile
+  marshalled <- .nirs4all_portable_owner_dataset(dataset,
+    profile %in% .nirs4all_portable_classification_profiles)
+  request <- c(request, list(profile = profile, dataset = marshalled$payload))
   response <- .nirs4all_portable_owner_call("portable-pipeline-run", request, core_cli,
                                             methods_library)
   result <- .nirs4all_portable_project(response, profile, marshalled$class_values)

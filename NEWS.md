@@ -14,6 +14,11 @@
   default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,
   which the class paths of the Python SDK keep. Write the values in the recipe to
   keep the old numbers. Saved models and `nirs4all_savgol()` do not change.
+- `nirs4all_run_portable_pipeline()` accepts every recipe that Core accepts, as
+  Python and JavaScript do. R had its own shorter list of models, selectors and
+  parameters: it refused `n4m:models.pls.pcr`, `n4m:selection.uve` or
+  `scale_x` of `n4m.Ridge`. The refusal of a recipe now has the text of Core.
+  `nirs4all_parse_execution_plan(core_cli = )` follows the same rule.
 - A recipe given as a list is refused when it holds an integer of 2^53 or more.
   R rounded it without a message, so a seed changed the drawn candidates. Give
   such a recipe as JSON text: `nirs4all_run_pipeline()` keeps it exact.
