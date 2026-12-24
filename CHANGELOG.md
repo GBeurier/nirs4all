@@ -247,6 +247,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nirs4all.generate`, its variants, and `random_sample`, `stratified_sample`
   and `kmeans_sample` have seed 0 by default. Pass `random_state=None`
   (`seed=None` for the samplers) to get other values at each call.
+- `auto_transfer_preproc` and `TransferPreprocessingSelector` rank equal scores
+  in the order of the candidates. In SDK 1.10.0 the candidate whose thread
+  finished first won: with the same rows as source and target, 12 identical
+  calls gave 6 different winners.
 
 ### Loading files
 

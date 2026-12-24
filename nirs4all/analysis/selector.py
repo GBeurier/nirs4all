@@ -424,16 +424,15 @@ class TransferPreprocessingSelector:
             except Exception as e:
                 return None, TransferCandidateRecord(pp_name, pipeline_type, "failed", exception_type=type(e).__name__, message=str(e))
 
-        results: list[TransferResult] = []
+        # Kept in the order of the candidates: threads finish in any order, and equal scores are ranked in list order.
+        results: dict[int, TransferResult | None] = {}
         records: dict[int, TransferCandidateRecord] = {}
 
         # Use sequential execution if n_jobs=1
         if self._effective_n_jobs == 1:
             for index, pp_item in enumerate(pp_items):
                 self._log(f"  Evaluating: {pp_item[0]}", level=2)
-                result, records[index] = evaluate_single(pp_item)
-                if result is not None:
-                    results.append(result)
+                results[index], records[index] = evaluate_single(pp_item)
         else:
             # Parallel execution with ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=self._effective_n_jobs) as executor:
@@ -442,13 +441,11 @@ class TransferPreprocessingSelector:
                     for index, pp_item in enumerate(pp_items)
                 }
                 for future in as_completed(futures):
-                    result, records[futures[future]] = future.result()
-                    if result is not None:
-                        results.append(result)
+                    results[futures[future]], records[futures[future]] = future.result()
 
         self.candidate_records_.extend(records[index] for index in range(len(pp_items)))
         self._require_completed_candidates()
-        return results
+        return [result for index in range(len(pp_items)) if (result := results[index]) is not None]
 
     def _expand_preprocessing_spec(
         self,

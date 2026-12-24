@@ -3,6 +3,7 @@
 import gzip
 import json
 import shutil
+import time
 from copy import deepcopy
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
 from nirs4all.analysis import TransferPreprocessingSelector, get_base_preprocessings
@@ -358,3 +360,20 @@ def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tm
         np.testing.assert_allclose(_test_prediction(native), expected, atol=1e-6)
         archive = native.export(tmp_path / f"transfer_after_feature_augmentation_{top_k}_{mode}.n4a")
         np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, test_x).y_pred).ravel(), expected, atol=1e-6)
+
+
+def test_equal_scores_are_ranked_in_the_order_of_the_candidates():
+    """The candidates are the same transform, and the first ones take longer, so their threads finish last."""
+    def after(seconds):
+        def unchanged(X):
+            time.sleep(seconds)
+            return X
+        return FunctionTransformer(unchanged)
+
+    candidates = {f"candidate_{index}": after(0.1 * (3 - index)) for index in range(4)}
+    X = np.random.default_rng(0).normal(size=(30, 6))
+    settings = {"preset": None, "preprocessings": candidates, "run_stage2": False, "run_stage3": False, "run_stage4": False, "verbose": 0}
+    for jobs in (1, 4):
+        ranking = TransferPreprocessingSelector(**settings, n_jobs=jobs).fit(X, X[::-1] + 0.1).ranking
+        assert len({result.transfer_score for result in ranking}) == 1
+        assert [result.name for result in ranking] == list(candidates)
