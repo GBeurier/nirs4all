@@ -14,6 +14,9 @@
   default of Methods: window 5, order 2, mode `mirror`. It got 11, 3, `interp`,
   which the class paths of the Python SDK keep. Write the values in the recipe to
   keep the old numbers. Saved models and `nirs4all_savgol()` do not change.
+- A recipe given as a list is refused when it holds an integer of 2^53 or more.
+  R rounded it without a message, so a seed changed the drawn candidates. Give
+  such a recipe as JSON text: `nirs4all_run_pipeline()` keeps it exact.
 - `nirs4all_run_pipeline()` accepts `folds`, a list of folds by sample ID. A row
   may be validated several times or never, as in a repeated K-fold or a shuffle
   split.

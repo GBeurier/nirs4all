@@ -152,8 +152,12 @@ nirs4all_portable_branch_plan <- function(branch_value) {
 }
 
 # R holds a recipe integer as a double, which rounds above 2^53.
-.nirs4all_portable_rounded <- function()
-  stop("the recipe contains an integer of 2^53 or more, which R rounds", call. = FALSE)
+.nirs4all_portable_rounded <- function(hint = "")
+  stop("the recipe contains an integer of 2^53 or more, which R rounds", hint, call. = FALSE)
+# From 1e17 on, the JSON holds a real number, which the owners refuse as an integer.
+.nirs4all_refuse_rounded <- function(recipe, hint = "") rapply(recipe, function(x)
+  if (any(abs(x) >= 2^53 & abs(x) < 1e17, na.rm = TRUE)) .nirs4all_portable_rounded(hint),
+  classes = "numeric")
 
 nirs4all_portable_parse_text <- function(value, extension = "", lists = FALSE) {
   read_json <- function() jsonlite::fromJSON(value, simplifyVector = FALSE)
@@ -280,7 +284,10 @@ nirs4all_portable_read_value <- function(source, lists = FALSE) {
 # JSON/YAML types; an R list cannot express `{}`, so only there an empty unnamed
 # `params`/`method_params` is adapted to an empty mapping.
 nirs4all_portable_original <- function(source) {
-  if (is.list(source)) return(.nirs4all_portable_shape(source))
+  if (is.list(source)) {
+    .nirs4all_refuse_rounded(source)
+    return(.nirs4all_portable_shape(source))
+  }
   nirs4all_portable_read_value(source, lists = TRUE)
 }
 
