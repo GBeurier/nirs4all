@@ -102,7 +102,7 @@ result_extend = nirs4all.run(
 )
 
 print(f"\nPrediction rows: {result_extend.num_predictions}")
-print(f"Best Score (MSE): {result_extend.best_score:.4f}")
+print(f"Best Score (RMSE): {result_extend.best_score:.4f}")
 
 # Show top results with display_metrics
 print("\nTop preprocessing variants:")
@@ -224,7 +224,7 @@ result_search = nirs4all.run(
 )
 
 print(f"\nPrediction rows: {result_search.num_predictions}")
-print(f"Best Score (MSE): {result_search.best_score:.4f}")
+print(f"Best Score (RMSE): {result_search.best_score:.4f}")
 
 # Show all results ranked
 print("\nAll preprocessing variants (ranked by RMSE):")

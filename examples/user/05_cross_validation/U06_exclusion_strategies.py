@@ -117,9 +117,6 @@ Use when you want to remove samples with ANY outlier characteristic.
 result_any = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
-        ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    
         # Exclude if ANY filter flags the sample
         {
             "exclude": [
@@ -128,6 +125,9 @@ result_any = nirs4all.run(
             ],
             "mode": "any",  # Exclude if Y OR X is outlier
         },
+
+        MinMaxScaler(),
+        ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         roles.SNV(),
         {"model": PLSRegression(n_components=5)},
@@ -161,9 +161,6 @@ by MULTIPLE criteria (high confidence outliers).
 result_all = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
-        ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    
         # Exclude only if ALL filters flag the sample
         {
             "exclude": [
@@ -172,6 +169,9 @@ result_all = nirs4all.run(
             ],
             "mode": "all",  # Exclude only if Y AND X are outliers
         },
+
+        MinMaxScaler(),
+        ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         roles.SNV(),
         {"model": PLSRegression(n_components=5)},

@@ -84,6 +84,16 @@ Use augmentation.mixup.mixup in a train-only catalog sample step.
 It mixes spectra and targets together and records both parents.
 """)
 
+# These files have no row of band names. Without this declaration, the first sample would be
+# read as the wavelength axis, and WavelengthShift and LinearDrift would use its values.
+regression_data = {
+    "train_x": "sample_data/regression/Xcal.csv.gz",
+    "train_y": "sample_data/regression/Ycal.csv.gz",
+    "test_x": "sample_data/regression/Xval.csv.gz",
+    "test_y": "sample_data/regression/Yval.csv.gz",
+    "global_params": {"has_header": False},
+}
+
 # =============================================================================
 # Section 2: Basic Augmentation
 # =============================================================================
@@ -121,7 +131,7 @@ result_basic = nirs4all.run(
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=5)},
     ],
-    dataset="sample_data/regression",
+    dataset=regression_data,
     name="BasicAug",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -167,7 +177,7 @@ result_visual = nirs4all.run(
         ShuffleSplit(n_splits=1),
         {"model": PLSRegression(n_components=5)},
     ],
-    dataset="sample_data/regression",
+    dataset=regression_data,
     name="VisualAug",
     verbose=0,
     save_charts=args.plots or args.show,
@@ -306,7 +316,7 @@ result_reg_balanced = nirs4all.run(
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset=regression_data,
     name="RegBalanced",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -352,7 +362,7 @@ result_comprehensive = nirs4all.run(
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ],
-    dataset="sample_data/regression",
+    dataset=regression_data,
     name="Comprehensive",
     verbose=1,
     save_charts=args.plots or args.show,

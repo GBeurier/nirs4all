@@ -163,14 +163,11 @@ result = nirs4all.run(
 ### Accessing Per-Dataset Results
 
 ```python
-for dataset_name, dataset_info in result.per_dataset.items():
-    dataset_predictions = dataset_info.get('run_predictions')
-
-    if dataset_predictions:
-        top_models = dataset_predictions.top(n=3, rank_metric='rmse', display_metrics=['rmse'])
-        print(f"Dataset: {dataset_name}")
-        for model in top_models:
-            print(f"  {model['model_name']}: RMSE={model.get('rmse', 0):.4f}")
+for dataset_name in result.per_dataset:
+    top_models = result.top(n=3, dataset_name=dataset_name, rank_metric='rmse', display_metrics=['rmse'])
+    print(f"Dataset: {dataset_name}")
+    for model in top_models:
+        print(f"  {model['model_name']}: RMSE={model['rmse']:.4f}")
 ```
 
 ### Cross-Dataset Visualization

@@ -129,7 +129,7 @@ result = nirs4all.run(
 
 print("\n📊 Training complete!")
 print(f"   Generated {result.num_predictions} predictions")
-print(f"   Best Score (MSE): {result.best_score:.4f}")
+print(f"   Best Score (RMSE): {result.best_score:.4f}")
 
 # =============================================================================
 # Section 4: Display Top Models

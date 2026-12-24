@@ -134,20 +134,14 @@ print("\n" + "-" * 60)
 print("Per-Dataset Results")
 print("-" * 60)
 
-for dataset_name, dataset_info in per_dataset.items():
+for dataset_name in per_dataset:
     print(f"\n📁 Dataset: {dataset_name}")
 
-    # Get the Predictions object from the dict
-    dataset_predictions = dataset_info.get('run_predictions')
-
-    if dataset_predictions:
-        # Get top 3 models for this dataset with display_metrics
-        top_models = dataset_predictions.top(n=3, rank_metric='rmse', display_partition="val", display_metrics=['rmse', 'r2'])
-        print("   Top 3 models:")
-        for idx, model in enumerate(top_models, 1):
-            rmse = model.get('rmse', 0)
-            r2 = model.get('r2', 0)
-            print(f"   {idx}. {model['model_name']} - RMSE: {rmse:.4f}, R²: {r2:.4f}")
+    # Rank the predictions of this dataset with display_metrics
+    top_models = result.top(n=3, dataset_name=dataset_name, rank_metric='rmse', display_partition="val", display_metrics=['rmse', 'r2'])
+    print("   Top 3 predictions:")
+    for idx, model in enumerate(top_models, 1):
+        print(f"   {idx}. {model['model_name']} - RMSE: {model['rmse']:.4f}, R²: {model['r2']:.4f}")
 
 # =============================================================================
 # Section 5: Cross-Dataset Visualizations
@@ -211,14 +205,9 @@ if best_list:
 
 # Best model per dataset
 print("\n🏆 Best Model Per Dataset:")
-for dataset_name, dataset_info in per_dataset.items():
-    dataset_preds = dataset_info.get('run_predictions')
-    if dataset_preds:
-        best_for_ds_list = dataset_preds.top(n=1, rank_metric='rmse', display_partition="val", display_metrics=['rmse'])
-        if best_for_ds_list:
-            best_for_ds = best_for_ds_list[0]
-            rmse = best_for_ds.get('rmse', 0)
-            print(f"   {dataset_name}: {best_for_ds.get('model_name')} (RMSE: {rmse:.4f})")
+for dataset_name in per_dataset:
+    best_for_ds = result.top(n=1, dataset_name=dataset_name, rank_metric='rmse', display_partition="val", display_metrics=['rmse'])[0]
+    print(f"   {dataset_name}: {best_for_ds['model_name']} (RMSE: {best_for_ds['rmse']:.4f})")
 
 # =============================================================================
 # Summary
@@ -233,7 +222,7 @@ Multi-Dataset Analysis:
      dataset=['path1', 'path2', 'path3']
 
   2. Access per-dataset results:
-     result.per_dataset  # Dict of {name: {run_predictions: Predictions}}
+     result.top(n=3, dataset_name='path1')
 
   3. Cross-dataset visualization:
      analyzer.plot_heatmap(x_var="model_name", y_var="dataset_name")

@@ -190,7 +190,7 @@ print("\n📊 Creating domain-aware libraries:")
 print("   Note: create_domain_aware_library returns (component_names, concentrations)")
 
 for domain_name in ["agriculture_grain", "food_dairy", "petrochem_fuels"]:
-    component_names, concentrations = create_domain_aware_library(domain_name, n_samples=50)
+    component_names, concentrations = create_domain_aware_library(domain_name, n_samples=50, random_state=42)
     print(f"   {domain_name}:")
     print(f"      Components: {len(component_names)}")
     print(f"      Names: {', '.join(component_names[:5])}")
