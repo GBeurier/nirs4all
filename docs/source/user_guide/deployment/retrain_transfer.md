@@ -60,6 +60,12 @@ To preserve the original scaler, transfer the recorded preprocessing and
 fit a new Ridge model. Captured target transformations also stay frozen.
 Check that they still make sense for the new batch.
 
+The new rows go through the `exclude` filters and the `sample_augmentation` of
+the recipe before the model learns. The filters are fitted on the new rows. A
+filter that judges transformed spectra, an augmentation after a transform, and
+these steps inside a branch or a choice are refused, because the captured
+preprocessing is one frozen piece. Run the recipe on the new data instead.
+
 ```python
 adapted = nirs4all.retrain(
     source=archive,

@@ -868,6 +868,10 @@ refused now get a message that says what to write instead.
   warning says so.
 - A stack on a target that `y_processing` cuts into classes stays refused. The
   message now gives this cause.
+- **Train again after `retrain(mode="transfer")` of a recipe with `exclude`.** The
+  model learned from all new rows, outliers included. The filters of the recipe,
+  fitted on the new rows, and its `sample_augmentation` now apply. With an
+  augmentation, the transfer stopped with an `AttributeError`.
 
 ### Classifiers and networks
 

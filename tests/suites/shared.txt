@@ -653,6 +653,7 @@ tests/integration/pipeline/test_stacking_class_predictions.py
 tests/integration/pipeline/test_stacking_default_metric.py
 tests/integration/pipeline/test_steps_around_a_feature_merge.py
 tests/integration/pipeline/test_targets_added_in_parts.py
+tests/integration/pipeline/test_transfer_keeps_row_steps.py
 tests/integration/storage/test_fitted_class_votes.py
 tests/integration/storage/test_fitted_transform_replay.py
 tests/integration/storage/test_native_class_votes.py

@@ -1,0 +1,76 @@
+"""A transfer fits the model on the rows that the recipe would give it: same filters, same augmentation."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from n4m import roles
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
+
+import nirs4all
+
+
+class Shift(TransformerMixin, BaseEstimator):
+    """A synthetic row is its origin plus 0.5, so the expected training rows are known."""
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return np.asarray(X) + 0.5
+
+
+def _data(seed: int, rows: int, outlier: int):
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(rows, 6)).astype(np.float32)
+    y = X @ np.arange(6.0) + rng.normal(size=rows)
+    y[outlier] += 400
+    return X, y
+
+
+OLD, NEW = _data(1, 36, 5), _data(2, 27, 8)
+EXCLUDE = {"exclude": roles.YOutlierFilter(method="iqr")}
+AUGMENT = {"sample_augmentation": {"transformers": [Shift()], "count": 1}}
+_low, _high = np.quantile(NEW[1], [0.25, 0.75])
+KEPT = (NEW[1] >= _low - 1.5 * (_high - _low)) & (NEW[1] <= _high + 1.5 * (_high - _low))
+
+
+@pytest.mark.parametrize("source", ["archive", "prediction"])
+@pytest.mark.parametrize("steps", [[EXCLUDE], [AUGMENT], [EXCLUDE, AUGMENT]], ids=["exclude", "augmentation", "both"])
+@pytest.mark.parametrize("models", [Ridge(), {"_or_": [Ridge(1.0), Ridge(2.0)]}], ids=["one-model", "choice"])
+def test_the_model_learns_from_the_rows_of_the_recipe(tmp_path, monkeypatch, steps, source, models):
+    monkeypatch.chdir(tmp_path)
+    with nirs4all.run([*steps, StandardScaler(), KFold(3), {"model": models}], OLD, verbose=0, save_charts=False) as original:
+        origin = original.export(tmp_path / "source.n4a")
+        trust = {} if source == "archive" else {"trust_host_state": True}
+        with nirs4all.retrain(origin if source == "archive" else original.best, NEW, mode="transfer", verbose=0, save_charts=False, **trust) as result:
+            alpha = result._dagml_refit_artifacts[0]["estimator"].get_params()["model"].alpha
+            predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "new.n4a"), NEW[0], verbose=0).y_pred)
+
+    # The scaler keeps the state of the original rows, and the filter is fitted on the new targets.
+    first = np.ones(len(OLD[1]), dtype=bool)
+    if EXCLUDE in steps:
+        low, high = np.quantile(OLD[1], [0.25, 0.75])
+        first = (OLD[1] >= low - 1.5 * (high - low)) & (OLD[1] <= high + 1.5 * (high - low))
+    rows = OLD[0][first]
+    if AUGMENT in steps:
+        rows = np.concatenate([rows, rows + 0.5])
+    scaler = StandardScaler().fit(rows)
+    kept = KEPT if EXCLUDE in steps else np.ones(len(KEPT), dtype=bool)
+    assert not KEPT[8]
+    x, y = NEW[0][kept], NEW[1][kept]
+    if AUGMENT in steps:
+        x, y = np.concatenate([x, x + 0.5]), np.concatenate([y, y])
+    expected = Ridge(alpha).fit(scaler.transform(x), y).predict(scaler.transform(NEW[0]))
+    np.testing.assert_allclose(predicted, expected, rtol=1e-4, atol=1e-4)
+
+
+@pytest.mark.parametrize("step", [{"exclude": roles.XOutlierFilter(method="mahalanobis")}, AUGMENT], ids=["exclude", "augmentation"])
+def test_a_row_step_on_transformed_spectra_is_refused(tmp_path, step):
+    with nirs4all.run([StandardScaler(), step, KFold(3), {"model": Ridge()}], OLD, verbose=0, save_charts=False, workspace_path=tmp_path / "w") as original:
+        origin = original.export(tmp_path / "source.n4a")
+    with pytest.raises(Exception, match="mode='transfer'.*StandardScaler"):
+        nirs4all.retrain(origin, NEW, mode="transfer", verbose=0, save_charts=False)

@@ -793,7 +793,7 @@ def _changed_kwargs(obj):
                 current = obj.__dict__[f"_{name}"]
             else:
                 # fall back to what's in cvargs if it exists
-                current = obj.__dict__.get("cvargs", {}).get(name, default)
+                current = getattr(obj, "__dict__", {}).get("cvargs", {}).get(name, default)
 
         # A NaN sentinel (e.g. MissingIndicator.missing_values) compares
         # unequal to itself. Omitting the unchanged default also keeps its

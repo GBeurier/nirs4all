@@ -68,6 +68,45 @@ def fresh_training_estimator(estimator: Any) -> Any:
     return fresh
 
 
+def training_row_steps(pipeline: Any) -> list[Any] | str:
+    """The ``exclude`` and ``sample_augmentation`` steps of a recipe, for a transfer, or why it cannot repeat them.
+
+    A transfer has the preprocessing in one frozen piece after these steps, so
+    they must work on the original spectra.
+    """
+    from nirs4all.controllers.data.exclude import ExcludeController
+    from nirs4all.pipeline.config.component_serialization import serialize_component
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+    from nirs4all.pipeline.dagml.detect import _is_augmentation_step, _is_exclude_step
+    from nirs4all.pipeline.dagml.exclude import _reads_spectra, _step_before
+
+    def nested(value: Any) -> bool:
+        if isinstance(value, dict):
+            return _is_exclude_step(value) or _is_augmentation_step(value) or any(map(nested, value.values()))
+        return isinstance(value, (list, tuple)) and any(map(nested, value))
+
+    rows: list[Any] = []
+    others: list[Any] = []
+    for step in pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(pipeline):  # noqa: SLF001
+        exclude = _is_exclude_step(step)
+        changes_rows = exclude or _is_augmentation_step(step)
+        if nested(step) and (not changes_rows or PipelineConfigs._has_gen_keys(step)):  # noqa: SLF001
+            return "an exclude or sample_augmentation step is part of a branch or a choice"
+        if not changes_rows:
+            others.append(step)
+            continue
+        if exclude:
+            filters = ExcludeController()._parse_config(step)[0]  # noqa: SLF001 - reuse the public parsing
+            # As a list, the filter runs in Python like the frozen preprocessing.
+            step = {**step, "exclude": step["exclude"] if isinstance(step["exclude"], (list, tuple)) else [step["exclude"]]}
+        before = _step_before(others)
+        # Several filters in one step judge the original spectra wherever the step is.
+        if before is not None and (not exclude or len(filters) == 1 and _reads_spectra(filters[0])):
+            return f"its {'exclude' if exclude else 'sample_augmentation'} step works on the spectra after {before}"
+        rows.append(serialize_component(step))
+    return rows
+
+
 def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None) -> list[dict[str, Any]]:
     """Freeze the captured X/y transforms and initialize a fresh final model.
 

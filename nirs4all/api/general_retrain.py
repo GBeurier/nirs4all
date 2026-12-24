@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from nirs4all.data.bands import SourceBands
+from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
 
@@ -85,8 +86,11 @@ def captured_training_spec(
 
     training_bands = loaded["manifest"].get("training_bands")
     if mode == "transfer":
+        row_steps = loaded["manifest"].get("training_row_steps", [])
+        if isinstance(row_steps, str):
+            raise _unsupported(f"mode='transfer' cannot select or augment the new rows as the recipe did: {row_steps}. Use mode='full', or run the recipe on the new data", mode)
         try:
-            steps = transfer_training_steps(estimator, target_transform, new_model)
+            steps = [*deserialize_component(row_steps), *transfer_training_steps(estimator, target_transform, new_model)]
         except (TypeError, ValueError, RuntimeError) as error:
             raise _unsupported(f"captured transfer cannot initialize a fresh model: {error}", mode) from error
         return steps, {
