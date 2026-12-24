@@ -429,7 +429,7 @@ class MetadataGenerator:
 def generate_sample_metadata(
     n_samples: int,
     *,
-    random_state: int | None = None,
+    random_state: int | None = 0,
     sample_id_prefix: str = "S",
     n_groups: int | None = None,
     group_names: list[str] | None = None,

@@ -577,7 +577,7 @@ class MeasurementModeSimulator:
 
 def create_transmittance_simulator(
     path_length_mm: float = 1.0,
-    random_state: int | None = None
+    random_state: int | None = 0
 ) -> MeasurementModeSimulator:
     """
     Create a transmittance mode simulator.
@@ -598,7 +598,7 @@ def create_transmittance_simulator(
 def create_reflectance_simulator(
     geometry: str = "integrating_sphere",
     particle_size_um: float = 50.0,
-    random_state: int | None = None
+    random_state: int | None = 0
 ) -> MeasurementModeSimulator:
     """
     Create a diffuse reflectance mode simulator.
@@ -622,7 +622,7 @@ def create_atr_simulator(
     crystal_material: str = "diamond",
     incidence_angle: float = 45.0,
     n_reflections: int = 1,
-    random_state: int | None = None
+    random_state: int | None = 0
 ) -> MeasurementModeSimulator:
     """
     Create an ATR mode simulator.

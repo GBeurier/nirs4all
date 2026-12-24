@@ -1802,7 +1802,7 @@ def list_aggregates(
 def expand_aggregate(
     name: str,
     variability: bool = False,
-    random_state: int | None = None,
+    random_state: int | None = 0,
     renormalize: bool = True,
 ) -> dict[str, float]:
     """

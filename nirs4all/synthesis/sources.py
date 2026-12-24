@@ -481,7 +481,7 @@ def generate_multi_source(
     n_samples: int,
     sources: list[dict[str, Any]] | None = None,
     *,
-    random_state: int | None = None,
+    random_state: int | None = 0,
     target_range: tuple[float, float] | None = None,
     as_dataset: bool = True,
     train_ratio: float = 0.8,

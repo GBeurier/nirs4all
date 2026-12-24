@@ -668,7 +668,7 @@ def compute_adversarial_validation_auc(
     real_spectra: np.ndarray,
     synthetic_spectra: np.ndarray,
     cv_folds: int = 5,
-    random_state: int | None = None,
+    random_state: int | None = 0,
 ) -> tuple[float, float]:
     """
     Train classifier to distinguish real vs. synthetic spectra.
@@ -736,7 +736,7 @@ def compute_spectral_realism_scorecard(
     wavelengths: np.ndarray | None = None,
     thresholds: dict[str, float] | None = None,
     include_adversarial: bool = True,
-    random_state: int | None = None,
+    random_state: int | None = 0,
 ) -> SpectralRealismScore:
     """
     Compute comprehensive spectral realism scorecard.
@@ -1017,7 +1017,7 @@ def validate_against_benchmark(
     wavelengths: np.ndarray | None = None,
     synthetic_targets: np.ndarray | None = None,
     benchmark_targets: np.ndarray | None = None,
-    random_state: int | None = None,
+    random_state: int | None = 0,
 ) -> DatasetComparisonResult:
     """
     Validate synthetic data against a benchmark dataset.

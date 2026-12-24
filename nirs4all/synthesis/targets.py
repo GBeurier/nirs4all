@@ -576,7 +576,7 @@ def generate_regression_targets(
     n_samples: int,
     concentrations: np.ndarray | None = None,
     *,
-    random_state: int | None = None,
+    random_state: int | None = 0,
     distribution: Literal["uniform", "normal", "lognormal", "bimodal"] = "uniform",
     range: tuple[float, float] | None = None,
 ) -> np.ndarray:
@@ -605,7 +605,7 @@ def generate_classification_targets(
     n_samples: int,
     concentrations: np.ndarray | None = None,
     *,
-    random_state: int | None = None,
+    random_state: int | None = 0,
     n_classes: int = 2,
     class_weights: list[float] | None = None,
     separation: float = 1.5,

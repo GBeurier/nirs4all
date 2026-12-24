@@ -789,7 +789,7 @@ def compute_spectral_properties(
     wavelengths: np.ndarray | None = None,
     name: str = "dataset",
     n_pca_components: int = 20,
-    random_state: int | None = None,
+    random_state: int | None = 0,
 ) -> SpectralProperties:
     """
     Compute comprehensive spectral properties of a dataset.

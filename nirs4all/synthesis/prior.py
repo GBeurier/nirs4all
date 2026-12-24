@@ -645,7 +645,7 @@ class PriorSampler:
 def sample_prior(
     domain: str | None = None,
     instrument: str | None = None,
-    random_state: int | None = None,
+    random_state: int | None = 0,
 ) -> dict[str, Any]:
     """
     Quick function to sample a single configuration from default prior.
@@ -672,7 +672,7 @@ def sample_prior(
 
 def sample_prior_batch(
     n: int,
-    random_state: int | None = None,
+    random_state: int | None = 0,
 ) -> list[dict[str, Any]]:
     """
     Quick function to sample multiple configurations from default prior.

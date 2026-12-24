@@ -1268,7 +1268,7 @@ def generate_product_samples(
     template: str | ProductTemplate,
     n_samples: int = 1000,
     target: str | None = None,
-    random_state: int | None = None,
+    random_state: int | None = 0,
     **kwargs: Any,
 ) -> SpectroDataset:
     """

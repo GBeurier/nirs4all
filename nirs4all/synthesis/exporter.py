@@ -908,7 +908,7 @@ def export_to_folder(
     train_ratio: float = 0.8,
     wavelengths: np.ndarray | None = None,
     format: Literal["standard", "single", "fragmented"] = "standard",
-    random_state: int | None = None,
+    random_state: int | None = 0,
 ) -> Path:
     """
     Quick function to export synthetic data to folder.

@@ -578,7 +578,7 @@ def simulate_detector_effects(
     detector_type: DetectorType = DetectorType.INGAAS,
     include_response: bool = True,
     include_noise: bool = True,
-    random_state: int | None = None
+    random_state: int | None = 0
 ) -> np.ndarray:
     """
     Apply detector effects to spectra with simple API.

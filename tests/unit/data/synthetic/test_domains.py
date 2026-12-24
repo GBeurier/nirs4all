@@ -11,9 +11,12 @@ Tests cover:
 
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pytest
 
+from nirs4all import synthesis
 from nirs4all.synthesis.domains import (
     APPLICATION_DOMAINS,
     ConcentrationPrior,
@@ -339,6 +342,21 @@ class TestCreateDomainAwareLibrary:
 
         # Should have same components
         assert set(components1) == set(components2)
+
+    def test_default_seed(self):
+        """Two calls without a seed give the same library, as with seed 0. None still gives a new one."""
+        for options in ({}, {"random_state": 0}):
+            first, second = (create_domain_aware_library("food_dairy", n_samples=50, **kwargs) for kwargs in ({}, options))
+            assert first[0] == second[0]
+            np.testing.assert_array_equal(first[1], second[1])
+        fresh = [create_domain_aware_library("food_dairy", n_samples=50, random_state=None)[1] for _ in range(2)]
+        assert not np.array_equal(*fresh)
+
+    def test_public_functions_have_a_default_seed(self):
+        """No public function of the package draws unseeded numbers by default."""
+        functions = {name: value for name, value in vars(synthesis).items() if inspect.isfunction(value) and not name.startswith("_")}
+        unseeded = [name for name, value in functions.items() if (seed := inspect.signature(value).parameters.get("random_state")) and seed.default is None]
+        assert unseeded == []
 
 class TestDomainConfigSamplingIntegration:
     """Integration tests for domain configuration sampling."""
