@@ -21,7 +21,7 @@ nirs4all_native_load(directory, cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-
 }
 \arguments{
 \item{preprocessing}{Native preprocessing recipe, including the raw baseline and the SNV/Savitzky-Golay profile.}
-  \item{dataset}{IO dataset record, dataset object, or native JSON dataset file.}
+  \item{dataset}{IO dataset record, the object that \code{nirs4all_dataset()} makes from a record, or native JSON dataset file. The result of \code{nirs4all_from_formats()} is not a record.}
   \item{archive}{New output native archive path.}
   \item{source_id}{Selected dense source identifier; for structured uncertainty, optional source selection.}
   \item{components}{Distinct positive PLS component counts to compare by native OOF selection.}
@@ -29,7 +29,7 @@ nirs4all_native_load(directory, cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-
   \item{run_id}{Native run identifier.}
   \item{results_directory}{Directory for the native result triple emitted by the campaign.}
   \item{cli}{Core archive executable, or DAG-ML executable for the local workflow. Native objects retain the supplied runtime path.}
-  \item{object}{Workflow, tuning result, multimodal predictor or result view returned by the corresponding API.}
+  \item{object}{Workflow, tuning result, multimodal predictor or result view returned by the corresponding API. \code{nirs4all_native_predict()} also accepts the path of a native archive.}
   \item{X}{Finite samples-by-features matrix, or a structured dataset on uncertainty routes.}
   \item{sample_ids}{Ordered unique sample IDs, as strings or integers; an integer of 2^53 or more must be a string. Row names of \code{X} that name other rows are refused. Without IDs, rows are labelled \code{predict:1}, \code{predict:2} and so on. Structured uncertainty inputs use their own IDs instead.}
   \item{...}{Additional arguments forwarded to the corresponding native operation.}

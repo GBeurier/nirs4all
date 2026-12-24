@@ -24,6 +24,11 @@ packageVersion("nirs4all")
 nirs4all_upstreams()
 ```
 
+Then read [a first model](https://github.com/GBeurier/nirs4all-core/blob/main/docs/getting_started.md#a-first-model-in-r-javascript-octave-rust-or-the-command-line):
+R code that reads a CSV file with decimal commas, trains a PLS model with
+cross-validation, prints the scores, predicts, and writes a `.n4a` file that Python,
+JavaScript, Octave and Rust can open.
+
 Upgrading from 0.10? Portable Kennard-Stone now uses the preprocessing
 steps before the splitter. Put the splitter first to keep raw distances.
 See [portable holdouts](docs/PORTABLE_RUNNER_PROFILES.md) for split order
@@ -772,7 +777,7 @@ against independent full-data fits.
 Neither test qualifies arbitrary n4m compositions or complex DAG graphs.
 
 Current missing product gates are documented in
-[`dag-ml/docs/R_BINDING_PARITY_AND_INTEROP.md`](https://github.com/GBeurier/dag-ml/blob/main/docs/R_BINDING_PARITY_AND_INTEROP.md).
+[`dag-ml/docs/migration-nirs4all/R_BINDING_PARITY_AND_INTEROP.md`](https://github.com/GBeurier/dag-ml/blob/main/docs/migration-nirs4all/R_BINDING_PARITY_AND_INTEROP.md).
 
 Native Core N4a V1 package replay (Package schema 2 predictor / 3 refit) is exposed through native executables:
 
