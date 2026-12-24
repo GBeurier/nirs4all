@@ -254,7 +254,7 @@ pub fn load_pipeline_definition_str(input: &str) -> Result<Value, String> {
     }
     if !unsupported.is_empty() {
         return Err(format!(
-            "pipeline uses operators outside the current nirs4all-core portable subset: {}",
+            "unsupported profile/operator {}",
             unsupported.join(", ")
         ));
     }
