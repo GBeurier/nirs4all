@@ -136,7 +136,7 @@ def run_pipeline(
     several times or never. A row that no fold names is not used, and a warning
     counts these rows.
 
-    Default folds and splitters see the training rows sorted by sample ID.
+    Default folds and splitters see the training rows in the order of the dataset.
     Rows of the ``test`` and ``predict`` partitions are not used: pass them to
     ``predict``. The outcome's ``warnings`` count these rows and name the
     operands that no step reads.
