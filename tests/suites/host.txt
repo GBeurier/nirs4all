@@ -992,7 +992,6 @@ tests/unit/operators/models/test_nicon_dimensions.py
 tests/unit/operators/models/test_pytorch.py
 tests/unit/operators/models/test_tabpfn_nirs.py
 tests/unit/operators/splitters/test_grouped_wrapper.py::TestPerformanceBenchmark
-tests/unit/operators/test_augmentation_splitter_audit.py::test_edge_current_params_and_seeded_clones
 tests/unit/operators/test_augmentation_splitter_audit.py::test_repetition_explicit_lists_fail_clearly_and_templates_work
 tests/unit/operators/test_removed_names.py
 tests/unit/operators/transforms/test_resampler_catalog.py::test_controller_preserves_none_and_accepts_flat_json_wavelength_lists
