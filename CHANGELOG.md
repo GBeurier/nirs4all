@@ -570,9 +570,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused there, as for a declared repetition.
 - **Recheck runs of `DatasetConfigs.from_io` with `sample_index.group_id`.** SDK
   1.10.0 ignored the group. Every splitter now keeps the rows of a group in one
-  fold, and needs at least as many groups as folds. Groups that are in both the
-  training and the test data are refused. For a split by rows, leave `group_id` out;
-  `group_by` accepts such groups with a warning.
+  fold, and needs at least as many groups as folds. A warning gives the number of
+  groups that are in both the training and the test data. For a split by rows,
+  leave `group_id` out.
 - **Recheck runs of `DatasetConfigs.from_io` with an `aggregate` block.** SDK 1.10.0
   dropped the block of an IO specification, such as `"aggregate": {"by": "sample_id"}`,
   without a message: scores were per scan, and folds could separate the scans of one

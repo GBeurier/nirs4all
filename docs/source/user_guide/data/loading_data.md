@@ -365,14 +365,13 @@ In a dense table, declare the metadata columns in `sample_index`.
   only letters without accents, digits, `_`, `.` and `-`. Otherwise the row IDs
   are generated, and the metadata keep the names.
 - `group_id` names a group, such as a batch ID. Every splitter keeps the rows
-  of a group in one fold, and a group cannot be in both training and test.
+  of a group in one fold. If groups are in both the training and the test data,
+  a warning gives their number.
   `repetition_id` names optional scan metadata. Scan numbers can repeat
   across specimens.
 
 Set `repetition="specimen"` to keep scans of the same specimen together and
-reject specimens shared by the declared training and test partitions. To
-split the training rows by batch when groups can also be in the test data, use
-`GroupKFold` with `group_by="batch"` and no `group_id`. For a one-to-one
+reject specimens shared by the declared training and test partitions. For a one-to-one
 metadata join, use the unique observation column as the join key.
 
 The CSV reader can infer digit-only values such as `1` or `10` as integers

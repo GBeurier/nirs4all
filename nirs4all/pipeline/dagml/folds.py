@@ -506,14 +506,23 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
             )
     for name, labels in constraints.items():
         boundary = len(train) + len(test)
-        if not set(labels[:len(train)]).isdisjoint(labels[len(train):boundary]):
-            if name == roles.get("group_id"):
-                raise ValueError(f"The declared group column {name!r} has groups in both the train and test partitions. Keep each group in one "
-                                 "partition, or use group_by in place of sample_index.group_id: the run then gives a warning.")
+        shared = set(labels[:len(train)]) & set(labels[len(train):boundary])
+        if shared and name == roles.get("group_id"):
+            _warn_about_shared_groups(shared - {None}, name)
+        elif shared:
             raise ValueError(f"Grouping column {name!r} identifies the same sample in train and test partitions. Keep every measurement of one "
                              "physical sample in a single partition. If the names restart in each file, give each sample its own name.")
         if not set(labels[:boundary]).isdisjoint(labels[boundary:]):
             raise ValueError(f"Grouping column {name!r} overlaps validation and another declared partition")
+
+
+def _warn_about_shared_groups(shared: set[Any], columns: Any) -> None:
+    if shared:
+        warnings.warn(
+            f"{len(shared)} group(s) of {columns!r} are in both the training and the test partition. The folds keep each group "
+            "together, but the test score measures new samples of known groups, not new groups.",
+            UserWarning, stacklevel=3,
+        )
 
 
 def warn_about_inner_folds(pipeline: Any, spectro: Any) -> None:
@@ -592,12 +601,7 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
     groups: dict[bool, set[Any]] = {False: set(), True: set()}
     for row, label in zip(rows, cast(np.ndarray, labels), strict=True):
         groups[row in test].add(_freeze_group_value(label))
-    if shared := groups[False] & groups[True]:
-        warnings.warn(
-            f"{len(shared)} group(s) of {columns!r} are in both the training and the test partition. The folds keep each group "
-            "together, but the test score measures new samples of known groups, not new groups.",
-            UserWarning, stacklevel=2,
-        )
+    _warn_about_shared_groups(groups[False] & groups[True], columns)
 
 
 def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:

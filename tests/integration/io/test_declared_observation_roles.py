@@ -148,12 +148,11 @@ def test_same_specimen_across_partitions_is_refused_before_fit(tmp_path, monkeyp
         _run(config, tmp_path / "project")
 
 
-def test_group_across_specimens_cannot_cross_the_test_boundary(tmp_path, monkeypatch):
+def test_a_group_on_both_sides_of_the_test_boundary_gives_a_warning(tmp_path):
     rows = [(*row[:4], "g-a", *row[5:]) if row[0] == "test" else row for row in _ROWS]
     config = _config(_spec(tmp_path / "group.parquet", rows))
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("A leaked group reached fit"))
-    with pytest.raises(ValueError, match="declared group column.*train and test.*group_by"):
-        _run(config, tmp_path / "project")
+    with pytest.warns(UserWarning, match="1 group.* of 'group' are in both the training and the test partition"), _run(config, tmp_path / "project"):
+        pass
 
 
 def test_a_missing_group_or_scan_label_gives_one_block_and_a_warning(tmp_path):
