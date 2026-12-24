@@ -1,7 +1,7 @@
 # Regression pipeline samples
 
 These recipes exercise the Python SDK on the single-source regression data
-in `examples/sample_data/regression`. The loader accepts JSON and YAML.
+in `examples/sample_data/regression.yaml`. The loader accepts JSON and YAML.
 Some steps require Python controllers. Importing the recipe in an editor
 does not establish that it can run on a different host.
 

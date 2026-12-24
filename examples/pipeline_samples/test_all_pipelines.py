@@ -53,7 +53,7 @@ logger = get_logger(__name__)
 # ============================================================================
 
 # Sample data to use for testing (relative to examples/ directory)
-DEFAULT_DATASET = "sample_data/regression"
+DEFAULT_DATASET = "sample_data/regression.yaml"
 
 # Pipelines that are slow or require special dependencies
 SLOW_PIPELINES = [

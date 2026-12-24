@@ -70,6 +70,14 @@ def test_a_file_without_header_is_named(folder):
     assert load({"folder": str(SAMPLE_DATA / folder), "global_params": {"has_header": False}})[1] == []
 
 
+def test_the_dataset_file_of_the_pipeline_samples_keeps_the_first_sample(monkeypatch):
+    monkeypatch.chdir(SAMPLE_DATA.parent)
+    dataset, messages = load("sample_data/regression.yaml")
+    assert messages == []
+    assert [len(dataset.x({"partition": part})) for part in ("train", "test")] == [131, 60]
+    np.testing.assert_allclose(dataset.y({"partition": "train"})[:2].ravel(), [15.56, 26.97])
+
+
 @pytest.mark.parametrize("folder", ["classification", "regression_2", "regression_3"])
 def test_an_axis_in_the_header_gives_no_warning(folder):
     assert not [message for message in load(str(SAMPLE_DATA / folder))[1] if "has_header" in message]
