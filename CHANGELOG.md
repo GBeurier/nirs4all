@@ -139,6 +139,10 @@
   Rust integrations must update `FeatureStore::invoke_host` and
   `HostTransform` for the separate validation and test matrices.
   [Methods runtime](docs/METHODS_RUNTIME.md) describes the callback contract.
+  Rust code that matches every `N4aError` needs the new variant `Request`. Code that
+  writes these structures field by field needs their new fields:
+  `NativeLinearPipelineFacts::declared_fold_ids`, `MethodsDatasetOperands::classes` and
+  `FitDeclarations::target_source`.
 - `sample_indices` in native pipeline and stack results number the training
   rows in the order of your dataset. They named the wrong row when the sample
   IDs were not in sorted order. The request fingerprint of such a dataset
@@ -238,6 +242,17 @@
   JavaScript calls that use the native command.
 - Adopt DAG-ML 0.13, IO 0.8, Formats 0.6 and Methods 1.11. Formats 0.6 opens a file
   with several signals on a spectrum of the sample.
+- **Changed results.** Methods 1.11 corrects 15 methods or gives them other defaults, so
+  a recipe that names one gets other scores: `aom_pls`, `pop_pls`, `aom_chain_ridge_pls`,
+  `aom_pls_superblock`, `aom_ridge_pls_superblock`, `ridge_blender`,
+  `random_subspace_pls`, `lw_pls`, `robust_pls`, `sparse_pls_da`, `cppls`, `mir_pls`,
+  `selection.bipls`, `selection.rep` and `selection.swpa_pls`. The changelog of Methods
+  1.11.0 gives each reason. Saved models predict as before, except `lw_pls` with a
+  `lambda_in_similarity` of 0.1 or less.
+- **Recheck Octave results on spectra with very small or very large values.** Octave
+  wrote numbers below 2.2e-16 as 0 and numbers from 9.2e18 on as -9.2e18, without a
+  message: with spectra multiplied by 1e-17, a model with SNV predicted the same value
+  for every row. Numbers now keep their value. JSON files were not affected.
 
 ## 0.10.0 (2026-12-19)
 

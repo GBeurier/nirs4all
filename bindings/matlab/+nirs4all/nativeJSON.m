@@ -2,7 +2,7 @@ function text = nativeJSON(value, nanAsNull)
 %NATIVEJSON Encode a host value as JSON without losing precision or shape.
 %   TEXT = nirs4all.nativeJSON(VALUE) writes every double with 17 significant
 %   digits and every integer-class element exactly. Octave's jsonencode is not
-%   used for numbers: it writes magnitudes below 2^-53 as 0 and integral
+%   used for numbers: it writes magnitudes below 2^-52 as 0 and integral
 %   doubles from 2^63 on as -9223372036854775808.
 %   Use cells for explicit arrays (including one-element arrays) and structs
 %   for JSON objects, or a containers.Map when a key such as a sample ID is not
