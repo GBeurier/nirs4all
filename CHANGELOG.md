@@ -270,6 +270,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What stays.* The same options in `train_x_params` or `global_params`
     worked before and still win. Target and metadata files do not use the
     options of the root: declare their table in `train_y_params`.
+- **Load a CSV file again if you wrote `has_header` as text.** SDK 1.10.0 read
+  `"false"` as true, so the first sample became the header and was lost. The words
+  `true`, `false`, `yes`, `no`, `on`, `off` and the numbers 0 and 1 are now read
+  as they are written. Any other value is refused.
 - **Load files without a header again if you declared `header_unit: none`.**
   The documentation describes this value as "No header row", but SDK 1.10.0
   still read the first row as column names and lost the first sample of X, y
@@ -415,6 +419,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model of an `_or_`, or each value of a `_range_`, got its own folds. The
   scores then also compared the folds. One run now draws the folds once for
   all candidates. Seeded splitters keep their results.
+- **Recheck the values chosen by `finetune_params` when the recipe has folds.**
+  `eval_mode` is now `"mean"` by default: a trial is ranked by the mean of its
+  fold scores. SDK 1.10.0 ranked it by its best single fold, so a trial that was
+  good on one easy fold could win. In one example with three folds, 1.10.0 chose
+  a constant of 30 (mean RMSE 19.7) and 1.11 chooses 10.33 (13.1).
+  `"eval_mode": "best"` still gives the old rule, with a warning.
 - **Recheck tuned models on data with repetitions or `group_by`.**
   `finetune_params` could validate a parameter on replicates of its own
   training samples. In SDK 1.10.0 this happened with `approach="single"` and
@@ -448,10 +458,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that asks for a splitter, as for `{"merge": "predictions"}`. Runs with a
   splitter were already correct.
 - **Read the level of a score of a multimodal cohort with
-  `independent_unit_ids`.** `cv_best_score` now counts each unit once, and
-  `best_rmse` counts each row. SDK 1.10.0 did the reverse. In one example with
-  the same predictions, `cv_best_score` goes from 0.873 to 0.723 and `best_rmse`
-  from 1.131 to 1.386. Do not compare these numbers between the two versions.
+  `independent_unit_ids`.** `cv_best_score` now counts each unit once, as
+  `best_score`, `best_rmse`, `best_r2` and `best_accuracy` do. SDK 1.10.0
+  counted each row in `cv_best_score` only. In one example with the same
+  predictions, `cv_best_score` goes from 0.873 to 0.723 and `best_rmse` stays
+  1.131. Do not compare `cv_best_score` between the two versions. The scores in a
+  prediction row count each row: `result.best["test_score"]` is 1.386 here, and
+  was 1.131 in 1.10.0.
 - A multimodal cohort with independent units runs with an ordinary splitter,
   such as `KFold`. The rows of a unit stay in one fold. SDK 1.10.0 refused
   the run when a fold cut a unit.
@@ -497,6 +510,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of 0.375 in one example. `consistency` and `nmse` of a constant target
   that is predicted exactly are always 0 and infinity. In SDK 1.10.0 they
   depended on the number of rows, by rounding.
+- The R2 of a set whose true values are all equal is missing (`nan`). SDK 1.10.0
+  gave 0 or 1, which means nothing there. This concerns folds with one constant
+  target, such as the scans of one sample.
+- `result.top()` and `plot_top_k` rank the final models by their test score with
+  `score_scope="refit", rank_partition="test"`. The default still ranks them by
+  validation. `top(by_repetition=...)` uses the aggregation method of the dataset
+  when you do not pass `repetition_method`.
+- `plot_heatmap` shows the final models by default, and the confusion matrix shows
+  your class names. `chart_2d` keeps the wavelengths after a preprocessing step.
+- A grid of `finetune_params` that is larger than `n_trials` gives a warning with
+  both numbers.
+- `refit={"ranking": "mean_val"}` and a list of several criteria are refused, as
+  in SDK 1.10.0, whose documentation described them. Use
+  `refit={"top_k": 3, "ranking": "rmsecv"}`.
 - **Recheck the `_agg` rows of multi-target runs.** In SDK 1.10.0 they had no
   predictions and repeated the scores of the measurements. Each target is now
   aggregated per sample, then scored.
@@ -711,6 +738,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 SDK 1.10.0 refused these recipes before the first fit.
 
+- `roles.OnPLS` on a dataset with several sources. It reads each source as one block.
 - `EdgeArtifactsConfig(enable_edge_curvature=True)` works with its default
   `curvature_type="concave"`, and with `"convex"`. SDK 1.10.0 documented both
   names and refused them. A concave baseline bends down at the edges, like
@@ -794,6 +822,10 @@ refused now get a message that says what to write instead.
   called all three valid. It now imports the classes by default:
   `--no-check-imports` checks the keywords only. A value that a model refuses
   during its fit is still found by the run only.
+- The errors name the cause and what to write for a `MetaModel` on data with
+  repetitions, `sample_augmentation` on a `MultimodalDataset`, new data with
+  another number of columns than the training data, and `sampler="grid"` with
+  `engine="n4m"`.
 - It accepts steps that are a class path, a chart name, a list or `null`, as
   `run` does.
 - `run` names an unknown step keyword and lists the known ones.
@@ -1099,6 +1131,37 @@ refused now get a message that says what to write instead.
   returned the type of their input, so the predictions of a recipe that you
   rewrite move by rounding. A model that is sensitive to rounding moves more: up to
   2 units, for targets up to 128, with `Ridge` and a very small `alpha`.
+- **Recheck every model that uses one of these `n4m` methods with its default
+  values.** They now have the default of the paper or of the reference package. An
+  explicit value keeps its results, except with `RobustPLS`. The errors below are
+  medians on simulated datasets, in standard deviations of the target.
+  - `roles.REP`: `vip_threshold` is 0.5. The error of a PLS on the selected
+    wavelengths goes from 0.40 to 0.18. `vip_threshold=1` gives the old result.
+  - `roles.RandomSubspacePLS`: each model uses half of the wavelengths, not 10.
+    The error goes from 0.271 to 0.144. `features_per_subspace=10` gives the old
+    result.
+  - `roles.LWPLS`: near samples now weigh more than distant ones. The error on a
+    curved response goes from 0.375 to 0.317. `lambda_in_similarity=0` gives the
+    old result. With the new default, `n_neighbors` has no effect in
+    `mode="weighted"`.
+  - `roles.SparsePLSDA`: a linear discriminant gives the class. The error rate goes
+    from 27 % to 14 %. `classifier="indicator"` gives the old result.
+  - `roles.YOutlierFilter`: `threshold` is 3 for `method="zscore"` and 3.5 for
+    `"mad"`. The filter removed 12 % of ordinary rows and now removes 0.1 %.
+    `threshold=1.5` gives the old result. `"iqr"`, the default method, does not
+    change.
+  - `roles.BiPLS` and `roles.SwpaPLS`: up to 10 components instead of 2.
+    `n_components=2` gives the old result.
+  - `roles.RobustPLS`: the constant, the number of iterations and the centre are
+    those of the paper. With 10 % of wrong reference values the error goes from
+    0.100 to 0.075. The old predictions depended on the order of the rows, so no
+    setting gives them back. `preset="chemometrics_1_4_4"` gives the values of the
+    R package `chemometrics`.
+- **Do not use the predictions of `POPPLSClassifier` of earlier versions.** Its
+  classifier was trained on one set of scores and applied to another, so its
+  classes could be wrong. The class is removed. Train again with
+  `roles.AOMPLSDA(selection="per_component")`. `AOMPLSClassifier` did not have this
+  defect.
 - A recipe that names `n4m:preprocessing.derivatives.savitzky_golay` without
   `window_length`, `polyorder` or `mode` gives a warning: the defaults are those of
   Methods (5, 2, `mirror`).
@@ -1132,6 +1195,10 @@ archives of earlier releases do not use them.
   `ClassificationInfo` and `StackingTaskType`, which files of SDK 1.6.1 contain.
   Its validators, its exceptions, its serialization classes and its modules other
   than `classification` are removed.
+- `nirs4all.controllers.models.stacking.classification` no longer has
+  `TaskTypeDetector`, `FeatureNameGenerator`, `MetaFeatureInfo` and
+  `build_meta_feature_info`, and `nirs4all.controllers.models.meta_model` no longer
+  has `build_unique_source_names`. They have no replacement.
 - `nirs4all.controllers.data.merge` no longer has `AsymmetricBranchAnalyzer`,
   `AsymmetryReport`, `BranchAnalysisResult`, `DisjointMergeResult` and
   `is_disjoint_branch`. Import `ModelSelector` and `PredictionAggregator` from

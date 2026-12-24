@@ -81,13 +81,18 @@ Use `from n4m import roles` throughout. The sample controller binds the
 input axis and seeds each draw. Augment only training rows. Use
 `variation_scope="batch"` for a shared realization where supported.
 
+Two random methods with the same `seed` draw the same random numbers, also when both
+keep the default seed. Give them different seeds when their effects must be
+independent. In a run, each row adds its position to the seed, so take seeds that are
+further apart than the number of rows, such as 42 and 100042.
+
 ### 2.1 Additive and multiplicative noise
 
 ```python
 from n4m import roles
 
 noise = roles.GaussianNoise(sigma=0.01, smoothing_kernel_width=1.5, seed=42)
-gain = roles.MultiplicativeNoise(sigma_gain=0.05, per_wavelength=False, seed=42)
+gain = roles.MultiplicativeNoise(sigma_gain=0.05, per_wavelength=False, seed=100042)
 ```
 
 The Gaussian amplitude scales with each spectrum's standard deviation.
@@ -101,7 +106,7 @@ linear = roles.LinearDrift(
     offset_min=-0.1, offset_max=0.1, slope_min=-0.001, slope_max=0.001, seed=42,
 )
 polynomial = roles.PolyDrift(
-    coeff_min=[-0.1, -0.05, -0.03], coeff_max=[0.1, 0.05, 0.03], seed=42,
+    coeff_min=[-0.1, -0.05, -0.03], coeff_max=[0.1, 0.05, 0.03], seed=100042,
 )
 ```
 

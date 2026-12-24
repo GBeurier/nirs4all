@@ -9,6 +9,27 @@ Version 1.11 is not released yet. This page describes the code that will become
 that release.
 :::
 
+## Imports that stop
+
+These imports of 1.10.0 raise an `ImportError` in 1.11. The method is in `n4m`, which is
+installed with nirs4all. Replace them first:
+
+| Import of 1.10.0 | Write now |
+| --- | --- |
+| `from nirs4all.operators.transforms import StandardNormalVariate` | `from n4m import roles`, then `roles.SNV()` |
+| `from nirs4all.operators.transforms import SavitzkyGolay` | `from n4m import roles`, then `roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")` |
+| `from nirs4all.operators.methods import MethodsPLS` | `from n4m import roles`, then `roles.PLSRegression(scale_x=True)` |
+| `from nirs4all.operators.models import AOMPLSRegressor` | `from n4m.model_selection.aom_search import AOMPLSRegressor` |
+
+The error gives the new name and the parameters that keep the method of 1.10.0:
+
+```text
+ImportError: nirs4all.operators.transforms.SavitzkyGolay left nirs4all in 1.11. Use
+n4m.roles.SavitzkyGolay(window_length=11, polyorder=3, mode='interp').
+```
+
+[Classes that moved to n4m](#classes-that-moved-to-n4m) lists the other names.
+
 ## Before you upgrade
 
 1. Keep a copy of the environment that runs 1.10.0. Version 1.11 does not read
@@ -33,6 +54,8 @@ What to check first:
 | `by_source` with a choice in several sources | [A choice inside each source](#a-choice-inside-each-source) |
 | Groups, replicates, stacks, augmentation, tuning or calibration | [Other changes, by subject](#other-changes-by-subject) |
 | `StandardNormalVariate`, `SavitzkyGolay` of nirs4all, or a model whose name starts with `AOM` | [Classes that moved to n4m](#classes-that-moved-to-n4m) |
+| `REP`, `RandomSubspacePLS`, `LWPLS`, `SparsePLSDA`, `YOutlierFilter`, `BiPLS`, `SwpaPLS` or `RobustPLS` of `n4m` with default values | [Defaults of n4m that changed](#defaults-of-n4m-that-changed) |
+| `finetune_params` with folds | [Folds, groups and replicates](#folds-groups-and-replicates) |
 | Code that predicts from a workspace | [Reopened models need your trust](#reopened-models-need-your-trust) |
 
 The examples share these data:
@@ -388,6 +411,7 @@ column says so when something else is needed.
 | Your data | In 1.10.0 | In 1.11 | What to do |
 | --- | --- | --- | --- |
 | A CSV or Excel file without a header, declared with `header_unit: none` | The first sample was read as column names and lost. | All samples are read. RMSE of an example with 40 samples: 0.4258 before, 0.4208 now. | Load and train again. |
+| `has_header` written as text in a CSV configuration, such as `"false"` | `"false"` was read as true. The first sample was read as column names and lost. | The words are read as they are written. | Load and train again. |
 | `key`, `variable`, `sheet_name` or `member` at the root of the configuration | Ignored: the first table of the file was read. | The table you name is read. RMSE of an example: 2.411 on the wrong table, 0.421 on the right one. | Load and train again. |
 | `dataset.augment_samples(data, ["raw"], ...)` | `data` was ignored. Each synthetic row was a copy of its original. | The values you give are stored. | Train again. |
 
@@ -396,6 +420,7 @@ column says so when something else is needed.
 | Your recipe | In 1.10.0 | In 1.11 | What to do |
 | --- | --- | --- | --- |
 | `dataset.set_folds(...)` and no splitter | The folds were ignored. The model was fitted once, without a cross-validation score. | The folds are the cross-validation. | Run again to get the score. |
+| `finetune_params` with folds, without `eval_mode` | A trial was ranked by its best single fold. An example chose a constant of 30: mean RMSE 19.7. | It is ranked by the mean of its folds: 10.33, mean RMSE 13.1. | Tune again. `"eval_mode": "best"` gives the old rule, with a warning. |
 | `ResidualModel` on data with replicates | Its inner folds separated the replicates of one sample. The scores were too good: 1.41 and 8.20 on targets without any signal. | They stay together: 13.15 and 19.22. | Train again. |
 | `group_by` on a numeric column with missing labels (NaN) | Each of these rows was a group of its own, so replicates could be in training and in validation. Error of an example: 9.53. | They form one group, as rows with an empty text cell already did: 11.92. A warning gives their number. With all labels known, the error is 13.50. | Fill in the labels, then run again. |
 | An unseeded shuffling splitter with `_or_` or `_range_` | Each candidate had its own folds. The scores also compared the folds. | All candidates of a run share the same folds. | Compare the candidates again. |
@@ -463,6 +488,8 @@ column says so when something else is needed.
 | `best_params` of the final row after `_grid_` or `finetune_params` | Empty. | The selected values. | Nothing. |
 | `avg_val_score` of a run without folds, from `query_aggregated_predictions(score_scope="final")` or `"all"` | The test error, shown as a validation score. | Empty. `avg_test_score` keeps the value. | Read `avg_test_score`. |
 | `eval`, `eval_multi` and `eval_list` on classes with several targets | All targets scored together. In an example with one rare and one frequent target, a constant model had a balanced accuracy of 0.905. | The mean of the scores of the targets: 0.500. Accuracy does not change. | Calculate again. |
+| `cv_best_score` of a multimodal cohort with `independent_unit_ids` | Each row counted: 0.873 in an example. | Each unit counts once, as in `best_rmse`: 0.723. `result.best["test_score"]` now counts each row: 1.386, before 1.131. | Do not compare these numbers between the two versions. |
+| R2 of a set whose true values are all equal | 0 or 1. | Missing (`nan`). | Nothing. |
 | `eval(..., "specificity")` when all true rows are of one class | 0.375 in an example. | 0.75, the right value. | Calculate again. |
 | `consistency` and `nmse` of a constant target that is predicted exactly | The answer depended on the number of rows, by rounding. | Always 0 for `consistency` and infinity for `nmse`. | Nothing. |
 
@@ -579,6 +606,22 @@ with its other options.
 A recipe file (JSON, YAML) has no version: a parameter that it leaves out has the present
 default, as in Python code. Write the value if you need the one of 1.10.
 
+### Defaults of n4m that changed
+
+These methods of `n4m.roles` now have the default of the paper or of the reference
+package. Train again if you did not write the parameter, or write the old value. The
+errors are medians on simulated datasets, in standard deviations of the target.
+
+| Method | New default | Effect | For the result of 1.10 |
+| --- | --- | --- | --- |
+| `REP` | `vip_threshold=0.5` | Error of a PLS on the selected wavelengths: 0.40 before, 0.18 now | `vip_threshold=1` |
+| `RandomSubspacePLS` | `features_per_subspace=0`: half of the wavelengths | Error: 0.271 before, 0.144 now | `features_per_subspace=10` |
+| `LWPLS` | `lambda_in_similarity=1` | Error on a curved response: 0.375 before, 0.317 now. `n_neighbors` has no effect with the new default | `lambda_in_similarity=0` |
+| `SparsePLSDA` | `classifier="lda"` | Wrong classes: 27 % before, 14 % now | `classifier="indicator"` |
+| `YOutlierFilter` with `method="zscore"` or `"mad"` | `threshold=0`: 3 for `zscore`, 3.5 for `mad` | Ordinary rows removed: 12 % before, 0.1 % now. `method="iqr"` does not change | `threshold=1.5` |
+| `BiPLS`, `SwpaPLS` | `n_components=10` | Up to 10 components, before 2 | `n_components=2` |
+| `RobustPLS` | `huber_k=0`, `max_irls_iter=30`, `centring="l1_median"` | Error with 10 % of wrong reference values: 0.100 before, 0.075 now | None: the old predictions depended on the order of the rows. `preset="chemometrics_1_4_4"` gives the values of the R package |
+
 ### Models of the Python AOM copy
 
 An archive that holds another AOM model is refused:
@@ -601,6 +644,9 @@ To predict with that archive, use the version of nirs4all that the message names
 | `AOMPLSClassifier` | `AOMPLSDA`. `POPPLSClassifier`: `AOMPLSDA(selection="per_component")` |
 | `AOMRidgeClassifier` | `AOMRidgeClassifier` |
 | `SingleChainPLSRidge`, `HardAOMChainPLSRidge`, `SoftAOMChainPLSRidge` | `AOMChainRidgePLS` with `policy="single"`, `"hard"` or `"soft"` |
+
+`POPPLSClassifier` of earlier versions was wrong: its classifier was trained on one set
+of scores and applied to another. Train again with its replacement.
 
 Give the same operators, folds and penalties: the default banks are not the same.
 The two classifiers are new implementations, and their results are not those of 1.10.0.

@@ -197,13 +197,13 @@ number of components for your data.
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `roles.PLSRegression` | `solver="nipals"`, `scale_x=True`, `scale_y=True` | PLS regression. `solver="simpls"` selects the SIMPLS algorithm |
-| `roles.RobustPLS` | `huber_k=1.345`, `max_irls_iter=5`, `weighting="prm"` | PLS that gives less weight to outliers |
+| `roles.RobustPLS` | `huber_k=0` (the published constant of the weighting), `max_irls_iter=30`, `weighting="prm"` | PLS that gives less weight to outliers |
 | `roles.RecursivePLS` | `window_size` (required) | PLS on a moving window of recent samples |
 | `roles.OPLS` | `pls_components=1`, `scale_x=True` | Orthogonal PLS: separates the variation of X that is not related to y |
 | `roles.KOPLS` | `n_components=1`, `n_orthogonal=1`, `kernel="rbf"`, `gamma=0` | OPLS with a kernel, for nonlinear relations |
 | `roles.KernelPLS` | `kernel="rbf"`, `gamma=0`, `degree=3`, `coef0=1` | PLS on a kernel matrix |
-| `roles.LWPLS` | `n_neighbors` (required), `mode="weighted"`, `lambda_in_similarity=0` | Locally weighted PLS: a local model for each predicted sample |
-| `roles.MBPLS` | `block_weighting="sqrt_width"`, `solver="nipals"`, `standardize=False` | Multi-block PLS. Needs a dataset with several sources |
+| `roles.LWPLS` | `n_neighbors` (required), `mode="weighted"`, `lambda_in_similarity=1` | Locally weighted PLS: a local model for each predicted sample |
+| `roles.MBPLS` | `block_weighting="sqrt_width"`, `solver="nipals"`, `standardize=False`, `scale_y=False` | Multi-block PLS. `scale_y=True` gives every target the same weight. Needs a dataset with several sources |
 | `roles.SparseSIMPLS` | `sparsity_lambda=0.05` | PLS with some loadings set to zero |
 
 Classifiers:
@@ -212,7 +212,7 @@ Classifiers:
 |-------|---------------|-------------|
 | `roles.PLSDA` | `scale_x=True` | PLS discriminant analysis, two or more classes |
 | `roles.OPLSDA` | `pls_components=1`, `scale_x=True` | OPLS followed by discriminant analysis |
-| `roles.SparsePLSDA` | `sparsity_lambda=0.05` | PLS discriminant analysis with sparse loadings |
+| `roles.SparsePLSDA` | `sparsity_lambda=0.05`, `classifier="lda"` | PLS discriminant analysis with sparse loadings |
 
 `KOPLS`, `KernelPLS` and `LWPLS` need their training rows to predict, so the rows
 are written in every exported model. A run refuses them until you accept this

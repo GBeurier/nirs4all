@@ -145,6 +145,11 @@ Or give one entry per branch, to choose its models:
 | `"mean"` | The average of the models |
 | `"weighted_mean"` | The average, weighted by the validation scores for `metric` |
 
+For classifiers, `"proba": True` in an entry gives the class probabilities in place of
+the predicted class. Each model then gives one column for each class, in the sorted
+order of the training labels, also with two classes. `MetaModel(use_proba=True)` gives
+one column with two classes, so the two forms can give slightly different scores.
+
 Positions follow the order in which the branches are written, also when the
 branches have names.
 

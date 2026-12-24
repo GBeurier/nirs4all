@@ -71,6 +71,8 @@ Detect outliers based on target (y) values.
 | `percentile` | Direct percentile cutoffs | 1-99 or 5-95 |
 | `mad` | Median Absolute Deviation (robust) | 3.0 to 3.5 |
 
+Without `threshold`, the filter uses 1.5 for `iqr`, 3 for `zscore` and 3.5 for `mad`.
+
 **Examples:**
 
 ```python
