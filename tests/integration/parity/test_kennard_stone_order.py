@@ -6,10 +6,12 @@ import numpy as np
 import pytest
 from n4m import roles
 from n4m.model_selection.splitters import KennardStone
+from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.feature_selection import SelectKBest
 from sklearn.linear_model import Ridge
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -301,3 +303,28 @@ def test_train_only_repetition_design_uses_exact_preceding_transforms(tmp_path: 
             expected = model.fit(x[train], y[train]).predict(x[valid])
             np.testing.assert_allclose(np.ravel(validation["y_pred"]), expected, rtol=0, atol=1e-5)
     assert len(memberships) == 3
+
+
+def test_choices_before_a_distance_splitter_with_several_models(tmp_path: Path) -> None:
+    """Each choice gives its own distances and folds, for every model of the recipe."""
+    rng = np.random.default_rng(0)
+    x = (5 + rng.normal(size=(45, 20)).cumsum(1)).astype("f").astype(float)  # the dataset keeps 32-bit spectra
+    y = x[:, 3] + rng.normal(size=45) / 10
+    choices, models = [roles.SNV(), roles.MSC()], [Ridge(), KNeighborsRegressor(3)]
+    splitter = roles.SPXYFold(n_splits=3)
+    result = nirs4all.run(
+        [{"_or_": choices}, splitter, *({"model": model} for model in models)], (x, y),
+        workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
+    )
+    assert isinstance(result, RunResult)
+    rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("0", "1", "2")]
+    assert len(rows) == 12
+    for choice in choices:
+        for fold, (train, valid) in enumerate(splitter.split(clone(choice).fit_transform(x), y)):
+            for model in models:
+                expected = make_pipeline(clone(choice), clone(model)).fit(x[train], y[train]).predict(x[valid])
+                same = [
+                    row for row in rows
+                    if row["fold_id"] == str(fold) and list(row["sample_indices"]) == list(valid) and np.allclose(np.ravel(row["y_pred"]), expected, atol=1e-5, rtol=0)
+                ]
+                assert len(same) == 1, (choice, model, fold)

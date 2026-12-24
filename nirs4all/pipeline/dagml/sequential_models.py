@@ -172,6 +172,8 @@ def freeze_splitter(splitter: Any, pool: list[int], folds: list[tuple[list[int],
 
 
 def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any]]:
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
     from .folds import _build_folds, use_declared_groups
     from .run_backend import _strip_chart_steps, _unwrap_preprocessing_steps
 
@@ -195,6 +197,10 @@ def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[An
         geometry = _unwrap_preprocessing_steps(_strip_chart_steps(pipeline))
         _, splitter = _split_pipeline([step for step in geometry if not (isinstance(step, dict) and "exclude" in step and step.get("keep_in_oof") is True)])
         wrapper = use_declared_groups(splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter), spectro)
+        if any(PipelineConfigs._has_gen_keys(step) for step in wrapper.distance_prefix):
+            # Each choice gives other distances, thus other folds: the run of each model computes them.
+            result.append(pipeline)
+            continue
         key = id(original), tuple(map(id, wrapper.distance_prefix))
         if key not in captured:
             folds = _build_folds(splitter if wrapper.group_by is None else wrapper, spectro, pool, set())

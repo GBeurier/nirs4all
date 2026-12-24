@@ -684,6 +684,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   `curvature_type="concave"`, and with `"convex"`. SDK 1.10.0 documented both
   names and refused them. A concave baseline bends down at the edges, like
   `"frown"`, and a convex one bends up, like `"smile"`.
+- Several models after a choice of preprocessing (`_or_`, `_cartesian_`) and a
+  distance splitter such as `SPXYFold`: each choice gives its own folds.
 - `sample_augmentation`, a transform and then a `mean` of branches, with an
   export that predicts like the run.
 - Preprocessing steps and `y_processing` before the base models of a
