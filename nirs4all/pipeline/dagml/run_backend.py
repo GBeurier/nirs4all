@@ -87,6 +87,7 @@ from .finetune_lowering import (
 from .folds import (
     FoldDraws,
     _build_folds,
+    _has_repeated_samples,
     _is_repetition_dataset,
     _repetition_groups_for_pool,
     check_repetition_columns,
@@ -1468,7 +1469,7 @@ def _dispatch_run(
         )
     checkpoint_branch = _detect_checkpoint_before_duplication_branch(pipeline)
     if checkpoint_branch is not None:
-        if _is_repetition_dataset(spectro):
+        if _has_repeated_samples(spectro):
             raise DagMlUnsupported("checkpoint duplication branches on repetition datasets require grouped folds")
         branches, first_model, last_model = checkpoint_branch
         return _run_checkpoint_before_duplication_branch(
@@ -1478,7 +1479,7 @@ def _dispatch_run(
         )
     checkpoint_merge = _detect_checkpoint_inside_duplication_feature_merge(pipeline)
     if checkpoint_merge is not None:
-        if _is_repetition_dataset(spectro):
+        if _has_repeated_samples(spectro):
             raise DagMlUnsupported("checkpoint duplication feature merges on repetition datasets require grouped folds")
         branches, first_model, last_model = checkpoint_merge
         return _run_checkpoint_inside_duplication_feature_merge(
@@ -1488,7 +1489,7 @@ def _dispatch_run(
         )
     source_auto = _detect_by_source_auto_models(pipeline, spectro.features_sources())
     if source_auto is not None and not declared_validation and not any(_is_split_step(step) for step in pipeline):
-        if _is_repetition_dataset(spectro):
+        if _has_repeated_samples(spectro):
             raise DagMlUnsupported("by_source model comparison on repetition datasets requires grouped folds")
         from .full_train import run_by_source_auto_full_train
 
@@ -1692,24 +1693,16 @@ def _dispatch_run(
     # envelope emits `group_id` so dag-ml-data refuses any fold that splits a group. The first slice handles
     # the supported transform+model+splitter shape only.
     #
-    # This guard runs BEFORE the branch/augmentation/exclude dispatch below: those paths build folds
-    # WITHOUT the group constraint, so a repetition dataset reaching them could split a sample's reps
-    # across train/val (silent leakage). An unhandled composition therefore fails LOUD here (naming #21)
-    # rather than taking a non-group path and running wrong.
-    if _is_repetition_dataset(spectro):
-        if (
-            detected is not None
-            or detected_separation_preproc_concat is not None
-            or detected_duplication is not None
-            or detected_stacking is not None
-            or detected_named_metamodel_stack is not None
-            or detected_by_source is not None
-            or detected_by_source_auto is not None
-            or detected_by_source_stacking is not None
-            or detected_source_concat is not None
-            or detected_sequential_metamodel is not None
-            or detected_multi_level_metamodel is not None
-        ):
+    # This guard runs BEFORE the branch/augmentation/exclude dispatch below, whose paths do not reduce
+    # the scans of a sample. An unhandled composition therefore fails LOUD here (naming #21).
+    composed = any(found is not None for found in (
+        detected, detected_separation_preproc_concat, detected_duplication, detected_stacking, detected_named_metamodel_stack, detected_by_source,
+        detected_by_source_auto, detected_by_source_stacking, detected_source_concat, detected_sequential_metamodel, detected_multi_level_metamodel,
+    ))
+    # The folds of every path keep a declared group whole: a branch or a merge then runs below, as with ``group_by``.
+    joined = composed or any(isinstance(step, dict) and {"branch", "merge"} & step.keys() for step in pipeline)
+    if _has_repeated_samples(spectro) or _is_repetition_dataset(spectro) and not joined:
+        if composed:
             raise NotImplementedError(
                 f"A dataset with repetitions does not run with a branch, a merge or a MetaModel. {ONE_RECIPE_EACH}"
             )

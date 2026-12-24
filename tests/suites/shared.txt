@@ -56,6 +56,7 @@ tests/integration/api/test_data_provider.py::test_native_source_executes_once_be
 tests/integration/api/test_data_provider.py::test_partial_provider_adds_raw_modalities_to_fixed_base
 tests/integration/api/test_data_provider.py::test_provider_lineage_is_retained_by_late_fusion_export
 tests/integration/api/test_dataset_with_synthetic_rows.py
+tests/integration/api/test_declared_groups.py
 tests/integration/api/test_declared_validation.py
 tests/integration/api/test_feature_augmentation_generator.py
 tests/integration/api/test_filter_routing.py

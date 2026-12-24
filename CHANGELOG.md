@@ -669,7 +669,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck runs of `DatasetConfigs.from_io` with `sample_index.group_id`.** SDK
   1.10.0 ignored the group. Every splitter now keeps the rows of a group in one
   fold, and needs at least as many groups as folds. A warning gives the number of
-  groups that are in both the training and the test data. For a split by rows,
+  groups that are in both the training and the test data. Recipes with a branch or a
+  merge give the same result as with this column in `group_by`. For a split by rows,
   leave `group_id` out. Rows of a declared validation partition are not used with
   `group_id`, as in SDK 1.10.0; a warning now says it.
 - **Recheck runs of `DatasetConfigs.from_io` with an `aggregate` block.** SDK 1.10.0
