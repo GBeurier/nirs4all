@@ -26,7 +26,7 @@ complete numeric source, one or more fully observed regression targets, or one
 integer classification target. The last step is a native regressor/classifier;
 preceding steps are catalog-native transformers/selectors. Parameters are checked
 against the live Methods manifest before any FIT. Use BigInt for integer parameters outside the safe Number range. The
-[package README](../bindings/wasm/README.md#browser-methods-workflows) shows how to pass sample weights.
+[package README](https://github.com/GBeurier/nirs4all-core/blob/main/bindings/wasm/README.md#browser-methods-workflows) shows how to pass sample weights.
 
 Groups require explicit fold IDs. Native leakage validation checks their split;
 repetition and independent-unit overrides require a different qualified profile.
