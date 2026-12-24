@@ -154,7 +154,8 @@ recipes through the
 Every binding wraps the native Methods role pipeline (ABI 2.14), which owns
 recipe validation, target routing, feature identity and recipe/state
 consistency; the bindings keep only the envelope JSON (including the additive
-`feature_names` and per-state `contains_training_rows`). The gates replay the
+`feature_names` and per-state `contains_training_rows`). Readers ignore an additive
+field that they do not know, so a later version may add one to v8. The gates replay the
 Python- and R-trained fixture envelopes (`tests/parity/fixtures/n4m_roles_v8_*`)
 within 1e-12, round-trip an envelope trained in the binding itself, and replay
 the Methods shared fixture (`n4m_role_pipeline_methods.json`) with identical

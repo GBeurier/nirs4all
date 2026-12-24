@@ -279,6 +279,9 @@ class N4mRolePipeline:
             raise ValueError(f"n_features must be a positive JSON integer, got {n_features!r}")
         payloads = []
         for state in states:
+            missing = [key for key in ("method_id", "n4me_base64", "sha256") if key not in state]
+            if missing:
+                raise ValueError(f"a state of the trained n4m pipeline envelope lacks {', '.join(missing)}")
             payload = base64.b64decode(state["n4me_base64"], validate=True)
             if hashlib.sha256(payload).hexdigest() != state["sha256"]:
                 raise ValueError(f"N4ME state of {state['method_id']} fails its checksum")

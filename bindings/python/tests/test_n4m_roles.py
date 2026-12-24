@@ -129,6 +129,14 @@ class N4mRoleRecipeTests(unittest.TestCase):
         from_r = n4core.N4mRolePipeline.from_json(json.dumps(migrated))
         self.assertLessEqual(_max_abs_diff(from_r.predict(R_ORACLE["x_test"]).ravel(), R_ORACLE["predict"]), 1e-12)
 
+    def test_a_state_without_its_checksum_is_refused_and_an_unknown_field_is_ignored(self) -> None:
+        envelope = json.loads(json.dumps(PYTHON_TRAINED["regression"]["envelope"]))
+        envelope["later_field"] = envelope["states"][0]["later_field"] = 1
+        n4core.N4mRolePipeline.from_json(json.dumps(envelope))
+        del envelope["states"][1]["sha256"]
+        with self.assertRaisesRegex(ValueError, "envelope lacks sha256"):
+            n4core.N4mRolePipeline.from_json(json.dumps(envelope))
+
     def test_fitted_envelopes_round_trip(self) -> None:
         x_train, x_test = PYTHON_TRAINED["x_train"], PYTHON_TRAINED["x_test"]
         for name, tolerance in (("regression", 1e-9), ("classification", 0)):
