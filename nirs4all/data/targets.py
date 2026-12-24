@@ -327,7 +327,7 @@ class Targets:
 
     def add_targets(
         self, targets: np.ndarray | list | tuple, *, fit_indices: list[int] | np.ndarray | None = None,
-        preserve_regression_precision: bool = False,
+        preserve_regression_precision: bool = False, training_rows: np.ndarray | None = None,
     ) -> None:
         """
         Add target samples. Can be called multiple times to append.
@@ -341,6 +341,9 @@ class Targets:
                 converter and infer the task. All rows retain their original
                 order. Classification labels outside this subset must already
                 occur in it. Only supported on the first call.
+            training_rows: Rows that number the classes when a later call adds
+                targets. A class that only other rows have comes after them.
+                All rows by default.
             preserve_regression_precision: Keep typed regression measurements in
                 double precision when converting them for the DAG.
 
@@ -350,7 +353,8 @@ class Targets:
 
         Notes:
         - First call: creates 'raw' and 'numeric' processings
-        - Subsequent calls: appends to existing arrays
+        - Subsequent calls: appends to existing arrays. Class labels are
+          numbered again over all parts, as if they were added at once.
         - Invalidates statistics cache
 
         Examples:
@@ -381,6 +385,19 @@ class Targets:
             if np.any(selected < 0) or np.any(selected >= len(targets)) or len(np.unique(selected)) != len(selected):
                 raise ValueError("fit_indices must contain distinct row indices within the target array")
 
+        classes = self._data["numeric"] if self.num_processings else None
+        if classes is not None and targets.shape[1] == self.num_targets and (
+            self._task_type != TaskType.REGRESSION or not self._task_type_forced and np.unique(classes[~np.isnan(classes)]).size < 2
+        ):
+            # A later part can hold a class that the first one did not have: number the classes of all parts together.
+            targets = np.vstack([self._data["raw"], targets])
+            known = np.arange(len(targets)) if training_rows is None else np.asarray(training_rows)
+            known = known[known < len(targets)]
+            selected = known if known.size else None
+            self._data.clear()
+            self._processing_chain = ProcessingChain()
+            self._transformer = TargetTransformer(self._processing_chain)
+
         # First time: initialize structure
         if self.num_processings == 0:
             measured = self._read_measurements(targets) if self._task_type_forced and self._task_type == TaskType.REGRESSION else targets
@@ -399,7 +416,7 @@ class Targets:
             if detected_task is None and numeric_fit.size > 0:
                 detected_task = detect_task_type(numeric_fit)
             if selected is not None:
-                if detected_task is not None and detected_task.is_classification:
+                if fit_indices is not None and detected_task is not None and detected_task.is_classification:
                     for column in range(targets.shape[1]):
                         if not np.isin(targets[:, column], fit_targets[:, column]).all():
                             raise ValueError(f"Classification target column {column} contains labels absent from training; unknown held-out classes are unsupported. For a regression on integer values, declare task_type='regression'")

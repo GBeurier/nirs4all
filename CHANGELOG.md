@@ -920,6 +920,11 @@ refused now get a message that says what to write instead.
 - The rows of a classifier store the class probabilities in `y_proba`, for each
   fold and for the final model. In SDK 1.10.0 this array was empty for a
   classifier without other steps. The scores are the same.
+- **Recheck classifications whose targets were added with several calls of
+  `add_targets`.** Two classes that first appeared in two different later calls
+  became one class. With a new class between the first ones, the workspace did
+  not store the run. The classes are now those of all training rows, as with a
+  single call.
 
 ### Workspaces
 
