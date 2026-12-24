@@ -139,7 +139,7 @@ def warn_of_changed_files(path: Path, measured: dict[str, Any]) -> None:
     named = (RUN_ATTEMPT.get() or {}).setdefault("changed_files", set())
     if changed := [file for file in changed if file not in named]:
         named.update(changed)
-        warnings.warn(f"These files changed during the training: {', '.join(changed)}. The training used the code loaded before the change, "
+        warnings.warn(f"These files changed during the training: {', '.join(changed)}. This process used the code that it had loaded, "
                       "and the stored run describes the files as they were at the start.", UserWarning, stacklevel=3)
 
 

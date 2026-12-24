@@ -1014,8 +1014,8 @@ refused now get a message that says what to write instead.
   classes without probabilities. With targets coded 0/1, the run says so in a
   warning. SDK 1.10.0 refused these runs with a splitter. The score is the mean of
   the scores of the targets in every fit, also with generators, `finetune_params`
-  or no splitter. With a splitter the targets must be coded 0/1. Without one, other
-  numbers and texts train as in SDK 1.10.0.
+  or no splitter. With a splitter or `finetune_params` the targets must be coded
+  0/1. Without them, other numbers and texts train as in SDK 1.10.0.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.

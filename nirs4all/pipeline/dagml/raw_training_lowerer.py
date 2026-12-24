@@ -590,7 +590,7 @@ def _portable_methods_stacking_dsl(
                 "kind": "merge_model",
                 "id": stacking.meta_node_id,
                 "operator": {"class": "sklearn.linear_model._ridge.Ridge"},
-                "params": {"ridge_lambda": stacking.ridge_lambda},
+                "params": {"ridge_lambda": stacking.ridge_lambda, "scale_x": False},
                 "metadata": {
                     "controller_id": "controller:methods.ridge",
                     "stacking_oof_execution": "nested_oof_v1",

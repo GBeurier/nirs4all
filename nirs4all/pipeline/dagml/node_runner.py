@@ -2382,7 +2382,7 @@ def run_model_node(
         y_train = np.asarray(target_block["values"], dtype=float)
         fitted_names = target_block.get("target_names", ["y"] if y_train.ndim == 1 else [f"y{i}" for i in range(y_train.shape[1])])
         if len(fitted_names) > 1 and not indicators and phase == "FIT_CV" and resolver._dataset.is_classification:
-            raise ValueError("This pipeline cannot cross-validate several class targets. Run each target separately, or train without a splitter. "
+            raise ValueError("This pipeline cannot cross-validate several class targets. Run each target separately, or train without a splitter and without finetune_params. "
                              "Columns of 0 and 1 also work with one model, without separation branches or sample augmentation")
         if residual_mode:
             residual_targets = task.get("residual_targets")
