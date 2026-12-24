@@ -246,7 +246,7 @@ class ExcelLoader(FileLoader):
             else:
                 data = result
 
-            header_is_data = not header_declared and first_row_looks_like_data(data, data_type)
+            header_is_data = not header_declared and first_row_looks_like_data(data, data_type, header_unit=header_unit)
             if header_is_data and header_unit == "none":
                 # "none" declares a sheet without a header row.
                 report["has_header"] = header_is_data = False

@@ -291,6 +291,11 @@ def _load_beside_x(path: Any, params: dict[str, Any], x_report: dict[str, Any], 
     rows = (loaded[1].get("initial_shape") or (None,))[0]
     if x_header_unit == "none" and x_report.get("has_header") is False and "has_header" not in params and rows == x_report["initial_shape"][0] - 1:
         return _load_file_with_registry(path, **{**params, "has_header": False})
+    if x_header_unit == "none" and loaded[1].get("has_header") is False and "has_header" not in params and rows == x_report["initial_shape"][0] + 1:
+        # pandas writes an array with the names 0, 1, 2... This row of names was read as a sample.
+        named = _load_file_with_registry(path, **{**params, "has_header": True})
+        if named[3] == [str(index) for index in range(len(named[3]))]:
+            return named
     if loaded[1].get("numbered_names") and (rows != x_report["initial_shape"][0] or HEADER_IS_DATA in x_report.get("warnings", ())):
         warn_about_choice(loaded[1], path, HEADER_IS_DATA)
     return loaded

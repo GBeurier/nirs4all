@@ -189,3 +189,30 @@ def test_the_refusal_of_a_text_column_shows_its_cell_and_an_empty_cell_gets_no_h
     values[3, 2] = np.nan
     with pytest.raises(ValueError, match=r"First NA in column '1020' \(row: 3\)\.$"):
         DatasetConfigs({"train_x": write(tmp_path / "gap.csv", values, AXIS)}).get_dataset_at(0)
+
+
+def test_a_title_above_the_band_names_is_refused(tmp_path):
+    config = {"train_x": write(tmp_path / "x.csv", SPECTRA, AXIS), "train_y": write(tmp_path / "y.csv", TARGETS, ["protein"])}
+    for path in config.values():
+        Path(path).write_text("export\n" + Path(path).read_text())
+    with pytest.raises(ValueError, match="first line has 1 column.* lines below have 6: it looks like a title.*Declare skiprows: 1"):
+        load(config)
+    dataset, _ = load({**config, "global_params": {"skiprows": 1}})
+    np.testing.assert_allclose(dataset.x({}), SPECTRA, rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(dataset.y({})), TARGETS, rtol=1e-6)
+
+
+@pytest.mark.parametrize(("names", "before", "after", "params"), [
+    (AXIS, "", ";", {}),
+    (AXIS, "s1;", "", {}),
+    (AXIS, "s1;a;", "", {}),
+    (["id", "site", *AXIS], "s1;a;", "", {"index_col": [0, 1]}),
+    (["a", "b", "c", "d", "e", "f", "g", *AXIS], "a;b;c;d;e;f;g;", "", {"index_col": list(range(7))}),
+], ids=["delimiter at the end", "unnamed row names", "two unnamed row names", "index_col", "long index_col"])
+def test_other_first_lines_are_not_a_title(tmp_path, names, before, after, params):
+    path = tmp_path / "x.csv"
+    path.write_text("\n".join([";".join(names), *(before + ";".join(map(repr, map(float, row))) + after for row in SPECTRA)]))
+    dataset, _ = load({"train_x": str(path), "train_x_params": {"delimiter": ";", "na_policy": "ignore", **params}})
+    assert dataset.x({}).shape == SPECTRA.shape
+    if after == "":
+        np.testing.assert_allclose(dataset.x({}), SPECTRA, rtol=1e-6)

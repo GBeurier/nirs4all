@@ -244,7 +244,7 @@ dataset = DatasetConfigs({
 |---------------|-------------|-----------------|
 | `"nm"` | Wavelengths in nanometers | `900, 902, 904, ...` |
 | `"cm-1"` | Wavenumbers in cm⁻¹ | `4000, 3998, 3996, ...` |
-| `"none"` | No header row. A first row of text is still read as a header | - |
+| `"none"` | No header row. A first row of text or of evenly spaced numbers is still read as a header | - |
 | `"text"` | Text labels (ignored) | `V1, V2, V3, ...` |
 | `"index"` | Numeric indices | `1, 2, 3, ...` |
 

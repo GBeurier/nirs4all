@@ -407,7 +407,15 @@ class CSVLoader(FileLoader):
                     report["error"] = msg
                     return LoaderResult(report=report, header_unit=header_unit)
 
-            header_is_data = "has_header" not in user_params and "header" not in user_params and first_row_looks_like_data(data, data_type, decimal_sep)
+            if data.index.nlevels > data.shape[1] and "index_col" not in user_params:
+                # pandas makes a row index of the first columns when the first line is shorter than the others.
+                raise ValueError(
+                    f"The first line has {data.shape[1]} column(s) and the lines below have {data.shape[1] + data.index.nlevels}: it looks like a title above the column names. "
+                    "Declare skiprows: 1, or the number of lines above the column names, in global_params or in the parameters of this file "
+                    "(train_x_params, train_y_params...). If the first columns name the rows, declare index_col."
+                )
+
+            header_is_data = "has_header" not in user_params and "header" not in user_params and first_row_looks_like_data(data, data_type, decimal_sep, header_unit)
             if header_is_data and header_unit == "none":
                 # "none" declares a file without a header row.
                 report["has_header"] = header_is_data = False

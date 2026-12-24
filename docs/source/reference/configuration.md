@@ -152,7 +152,7 @@ dataset = DatasetConfigs(
 |-------|-------------|
 | `"nm"` | Wavelengths in nanometers |
 | `"cm-1"` | Wavenumbers in cm⁻¹ |
-| `"none"` | No header row. A first row of text is still read as a header |
+| `"none"` | No header row. A first row of text or of evenly spaced numbers is still read as a header |
 | `"text"` | Text labels (ignored) |
 | `"index"` | Numeric indices |
 

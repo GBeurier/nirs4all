@@ -60,11 +60,13 @@ def warn_about_header(report: dict[str, Any], path: Any, data: pd.DataFrame, dat
         warn_about_choice(report, path, HEADER_IS_DATA)
 
 
-def first_row_looks_like_data(data: pd.DataFrame, data_type: str, decimal_separator: str = ".") -> bool:
+def first_row_looks_like_data(data: pd.DataFrame, data_type: str, decimal_separator: str = ".", header_unit: str | None = None) -> bool:
     """Whether the column names read from the first row look like one more row of ``data``.
 
     All names are numbers, their median lies near the values below them, and
     for features they do not rise or fall steadily, as the axis of a spectrum does.
+    The ``header_unit`` "none" declares that there is no axis: a steady row is then
+    a sample, unless its steps are all equal.
     """
 
     def number(name: str) -> float | None:
@@ -80,7 +82,7 @@ def first_row_looks_like_data(data: pd.DataFrame, data_type: str, decimal_separa
         return False
     row = np.array(values, dtype=float)
     steps = np.diff(row)
-    if data_type == "x" and ((steps > 0).all() or (steps < 0).all()):
+    if data_type == "x" and ((steps > 0).all() or (steps < 0).all()) and (header_unit != "none" or len(steps) > 1 and np.allclose(steps, steps[0])):
         return False
     cells = data.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     cells = cells[np.isfinite(cells)]

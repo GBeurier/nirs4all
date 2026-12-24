@@ -251,6 +251,8 @@ def _record_group_labels(
         table = labels.setdefault(column, {})
         for key, value in zip(identities, values, strict=True):
             value = None if value != value else value  # NaN is a missing label. It differs from itself and is not JSON.
+            if isinstance(value, (np.number, np.bool_)):
+                value = value.item()  # An object array keeps NumPy numbers, which are not JSON.
             if table.setdefault(key, value) != value:
                 raise ValueError(f"Conflicting {column!r} labels for observation {key!r}")
 

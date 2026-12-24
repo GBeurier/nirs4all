@@ -157,8 +157,10 @@ def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
         raise TypeError("X must be an array, or a list with one array per source")
     if len({len(source) for source in sources}) != 1:
         raise ValueError(f"All sources of X must have the same number of rows, got {[len(source) for source in sources]}")
-    if y is not None and (not np.shape(y) or len(sources[0]) != np.shape(y)[0]):
-        raise ValueError("X and y must have the same number of rows")
+    if y is not None:
+        y = np.asarray(y)  # X and y are paired by position. A pandas object would be selected by its index.
+        if not y.ndim or len(sources[0]) != len(y):
+            raise ValueError("X and y must have the same number of rows")
     partition_info = dataset[2] if len(dataset) > 2 else None
     if len(dataset) > 3 or not isinstance(partition_info, (dict, type(None))):
         raise TypeError("A dataset tuple is (X, y), (X, y, {'groups': labels}) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")

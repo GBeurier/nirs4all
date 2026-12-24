@@ -70,3 +70,53 @@ def test_a_real_header_stays_a_header(tmp_path, extra):
 def test_a_declared_header_row_of_numbers_is_skipped(tmp_path):
     data = DatasetConfigs({**files(tmp_path, header=False), "global_params": {"header_unit": "none", "has_header": True}}).get_dataset_at(0)
     np.testing.assert_allclose(data.x({}), X[1:], rtol=1e-6)
+
+
+STEADY = np.sort(RNG.random((8, 4)), axis=1)[:, ::-1]
+
+
+def write(path, values, names=None) -> str:
+    frame = pd.DataFrame(values, columns=names)
+    if path.suffix == ".xlsx":
+        frame.to_excel(path, index=False, header=names is not None)
+    else:
+        frame.to_csv(path, sep=";", index=False, header=names is not None)
+    return str(path)
+
+
+@pytest.mark.parametrize("suffix", ["csv", "xlsx"])
+def test_a_first_row_that_rises_or_falls_steadily_is_a_sample(tmp_path, suffix):
+    if suffix == "xlsx":
+        pytest.importorskip("openpyxl")
+    config = {"train_x": write(tmp_path / f"x.{suffix}", STEADY), "global_params": {"header_unit": "none"}}
+    np.testing.assert_allclose(DatasetConfigs(config).get_dataset_at(0).x({}), STEADY, rtol=1e-6)
+    config["train_y"] = write(tmp_path / f"y.{suffix}", np.arange(8) + 0.5)
+    data = DatasetConfigs(config).get_dataset_at(0)
+    np.testing.assert_allclose(data.x({}), STEADY, rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(data.y({})), np.arange(8) + 0.5)
+
+
+@pytest.mark.parametrize("scale", [1, 5], ids=["bands above the values", "bands among the values"])
+@pytest.mark.parametrize("target", ["0", "protein"])
+def test_evenly_spaced_bands_stay_a_header(tmp_path, scale, target):
+    config = {
+        "train_x": write(tmp_path / "x.csv", STEADY * scale, ["1", "2", "3", "4"]),
+        "train_y": write(tmp_path / "y.csv", np.arange(8) + 0.5, [target]),
+        "train_m": write(tmp_path / "m.csv", np.arange(16).reshape(8, 2), ["0", "1"]),
+        "global_params": {"header_unit": "none"},
+    }
+    data = DatasetConfigs(config).get_dataset_at(0)
+    np.testing.assert_allclose(data.x({}), STEADY * scale, rtol=1e-6)
+    np.testing.assert_allclose(np.ravel(data.y({})), np.arange(8) + 0.5)
+    assert data.metadata_column("1").tolist() == list(range(1, 16, 2))
+
+
+def test_a_target_file_that_is_one_row_longer_is_refused(tmp_path):
+    """Its first row is a measured value, not a name written by pandas."""
+    config = {
+        "train_x": write(tmp_path / "x.csv", STEADY, ["1", "2", "3", "4"]),
+        "train_y": write(tmp_path / "y.csv", np.arange(9) + 0.5),
+        "global_params": {"header_unit": "none"},
+    }
+    with pytest.raises(ValueError, match=r"Row count mismatch: X\(8\) Y\(9\)"):
+        DatasetConfigs(config).get_dataset_at(0)
