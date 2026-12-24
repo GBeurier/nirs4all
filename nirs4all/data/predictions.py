@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -759,8 +760,11 @@ class Predictions:
 
         # Phase 4: deduplicate refit (final) entries by model identity.
         candidates = self._dedupe_final_candidates(candidates, display_partition)
-        if effective_scope == "refit" and any(row.get("stacking_role") == "meta" for row in candidates):
-            candidates = [row for row in candidates if row.get("stacking_role") == "meta"]
+        if effective_scope == "refit":
+            # The base models of a stack are its inputs. They do not hide the models of the other pipelines.
+            roles = [row.get("stacking_role") or ((row.get("result_metadata") or {}).get("dagml_projection") or {}).get("stacking_role") for row in candidates]
+            stacks = {row.get("config_name") for row, role in zip(candidates, roles, strict=True) if role == "meta"}
+            candidates = [row for row, role in zip(candidates, roles, strict=True) if role == "meta" or row.get("config_name") not in stacks]
 
         if not candidates:
             if return_grouped:
@@ -1160,7 +1164,7 @@ class Predictions:
         def variant(row: dict[str, Any]) -> tuple:
             metadata = row.get("result_metadata") or {}
             return (
-                row.get("dataset_name"), str(row.get("config_name") or "").removesuffix("_refit"), row.get("model_name"), row.get("step_idx"),
+                row.get("dataset_name"), re.sub(r"_refit(_[a-z_]+t\d+)*$", "", str(row.get("config_name") or "")), row.get("model_name"), row.get("step_idx"),
                 row.get("branch_id"), (metadata.get("dagml_projection") or {}).get("variant_id"), metadata.get("workspace_run"),
             )
 

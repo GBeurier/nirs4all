@@ -180,7 +180,7 @@ def project_named_stacking(
                 row["n_features"] = meta_width
             row["branch_id"] = branch_id
             row["branch_name"] = branch_name
-            row["stacking_role"] = stacking_role
+            row["stacking_role"] = row["result_metadata"]["dagml_projection"]["stacking_role"] = stacking_role
             row["result_metadata"] = {**(row.get("result_metadata") or {}), "dagml_producer_node": producer, "stacking_role": stacking_role}
             if producer == meta_node_id and meta_per_branch:
                 scope = (row["partition"], str(row["fold_id"]))

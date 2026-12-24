@@ -629,6 +629,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `score_scope="refit", rank_partition="test"`. The default still ranks them by
   validation. `top(by_repetition=...)` uses the aggregation method of the dataset
   when you do not pass `repetition_method`.
+- With a repetition column, `row["scores"]`, `branch_summary` and the branch charts
+  hold the score of the scans, as `test_score` does. SDK 1.10.0 put the score of the
+  sample averages there: 0.3246 beside a `test_score` of 0.6865 in one example.
 - `plot_heatmap` shows the final models by default, and the confusion matrix shows
   your class names. `chart_2d` keeps the wavelengths after a preprocessing step.
 - A grid of `finetune_params` that is larger than `n_trials` gives a warning with
@@ -824,6 +827,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   classification. In one example the balanced accuracy on 60 test samples was
   0.500 and is now 0.689. `"metric": "rmse"` gives the old choice.
   `"metric": "balanced_accuracy"` was refused and is now accepted.
+- **Recheck and export again the best model of these recipes with a stack** (branches,
+  `{"merge": "predictions"}` and a model). SDK 1.10.0 named another model in
+  `result.best` and in the file of `result.export`, without a message. For a new
+  sample of an example, the file predicted 1.060 where the best model gives 1.443.
+  - *A stack without test rows, in a list of pipelines.* Another pipeline was
+    exported, even with a worse validation score.
+  - *A stack with named branches or `by_source` branches, without test rows.* The
+    file held one of its base models. It now holds the stack, as with test rows.
+  - *A stack with named branches and test rows, in a list of pipelines.* The stack
+    was exported, even when another pipeline had a better validation score.
+  - *What stays.* All scores, `cv_best`, and a stack with test rows that is the only
+    pipeline.
+  - *New row.* A stack without test rows now has a `final` row with its predictions
+    of the training rows, as any other model. `result.best` gives this row, where it
+    gave the out-of-fold predictions; they are in `result.cv_best`. With
+    `N4A_DAGML_INPROCESS=0` this row is still missing: export with `source=row`.
 - A merge with `aggregate: "weighted_mean"` and `proba: True` says in a warning
   that the models count equally, because class probabilities have no validation
   score. The result is the one of SDK 1.10.0.
@@ -892,6 +911,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `{"exclude": [filter]}` there as if they came first, and ignored
   `{"exclude": filter}`. A transform or a `tag` after the last model still has
   no effect, and now gives a warning.
+- **Recheck recipes with two or more `y_processing` steps.** SDK 1.10.0 applied
+  the first one only, without a message. Every step now applies, in the order of
+  the recipe. This matters for models that depend on the scale of the target, such as
+  `SVR`: with `StandardScaler()`, then `MinMaxScaler((0, 50))`, the RMSECV of an
+  example goes from 1.933 to 2.578, the value of scikit-learn.
 - `{"y_processing": [A, B]}` is accepted and applies `A`, then `B`.
 - `sample_augmentation` refuses a `count` that is not a whole number of at least
   0, and a `selection` other than `"random"` or `"all"`. A negative count
@@ -1179,6 +1203,9 @@ refused now get a message that says what to write instead.
   the same model. Text labels are refused with the same explanation. Wrap the
   classifier in scikit-learn's `CalibratedClassifierCV` to explain
   probabilities.
+- `explain(..., explainer_type="kernel")` gives the same values at each call, and
+  `explain` leaves the global NumPy generator as it was. In SDK 1.10.0 one value of
+  an example was 0.056, then 0.000.
 - **Draw the spectral SHAP figure again if the last bin did not end on the last
   channel.** SDK 1.10.0 left out the remaining channels: with 125 channels and
   the default bins, the last 5. A shorter last bin now shows them. The SHAP
@@ -1313,6 +1340,12 @@ refused now get a message that says what to write instead.
   `Predictions.from_workspace` and `WorkspaceStore.query_predictions`, as in SDK
   1.10.0. Its row has `refit_context="standalone_prediction"` and no run, chain
   or score, so no ranking returns it. SDK 1.10.0 made a run and a chain for it.
+- `query_predictions(limit=...)` returns the rows of the newest run first. SDK 1.10.0
+  sorted by partition and fold, so the same limit gave other rows.
+- `created_at` is empty in `list_conformal_results`, `list_robustness_results` and
+  `list_tuning_results`. The newest result still comes first.
+- `predict` with a row of a run made with `save_artifacts=False` raises a
+  `ValueError`. SDK 1.10.0 raised an `RtError`.
 - A list with several datasets gives a warning, because their raw errors are
   not comparable. Filter the query to one dataset before you choose a model.
 - `Predictions.merge_stores` copies each run with its name, scores and final

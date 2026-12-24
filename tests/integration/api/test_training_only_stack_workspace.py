@@ -1,4 +1,4 @@
-"""A native workspace can replay a stack REFIT that has no test measurement."""
+"""A native workspace stores and replays the REFIT of a stack that has no test rows."""
 
 from pathlib import Path
 from unittest.mock import patch
@@ -47,32 +47,26 @@ def training_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit(training_only, tmp_path: Path) -> None:
     project, run_id, archive, x, y, score_set, terminal = training_only
-    assert not terminal["predictions"]
+    (final,) = terminal["predictions"]
+    assert final["partition"] == "final" and len(final["sample_ids"]) == 48
     with open_workspace(project) as workspace:
         (entry,) = workspace.runs()
         assert entry["run_id"] == run_id and entry["model_retained"]
-        assert entry["validation_level"] == "native_results_and_unmeasured_host_refit"
+        assert entry["validation_level"] == "native_results_and_opaque_host_bytes"
         pin = {"expected_workspace_id": workspace.workspace_id, "expected_revision": workspace.revision}
         experiment = workspace.experiment(run_id).view
         assert experiment["score_set"] == score_set
-        lineage = experiment["manifest"]["refit_lineage"]
-        assert lineage["schema"] == "dag-ml.refit-lineage.v1"
-        for field in ("record_id", "run_id", "node_id", "phase", "controller_id", "controller_version", "variant_id"):
-            assert lineage[field] == terminal["lineage"][field]
-        (artifact,) = terminal["artifacts"]
-        for field in ("id", "kind", "controller_id", "backend"):
-            assert lineage["artifact"][field] == artifact[field]
-        assert lineage["run_id"] != run_id
         rows = workspace.query_predictions(run_id)
     assert [(row["partition"], row["fold_id"]) for row in rows] == [
-        ("val", "0"), ("val", "1"), ("val", "2"), ("val", "avg"), ("val", "w_avg"),
+        ("val", "0"), ("val", "1"), ("val", "2"), ("val", "avg"), ("val", "w_avg"), ("train", "final"),
     ]
-    assert [len(row["sample_ids"]) for row in rows] == [16, 16, 16, 48, 48]
+    assert [len(row["sample_ids"]) for row in rows] == [16, 16, 16, 48, 48, 48]
     assert all(row["arrays_present"] and row["test_score"] is None for row in rows)
     for row in rows:
         key = row["score_links"]["val"]["report"]
         assert key["producer_node"] == _TERMINAL and key["producer_port"] == "oof"
         assert key["partition"] == "validation"
+    assert rows[5]["score_links"]["train"]["report"]["partition"] == "final"
     avg = rows[3]
     oof_rmse = np.sqrt(np.mean(np.square(np.asarray(avg["y_pred"]) - np.asarray(avg["y_true"]))))
     request = x[[9, 2, 19, 3]]
@@ -82,7 +76,8 @@ def test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit(train
         assert chain is not None
         assert chain["selection_basis"] == "oof" and chain["cv_fold_count"] == 3
         assert chain["selection_val_score"] == pytest.approx(oof_rmse, rel=1e-12, abs=1e-10)
-        assert chain["final_test_score"] is None and chain["final_train_score"] is None
+        residuals = np.ravel(final["values"]) - np.asarray(rows[5]["y_true"])
+        assert chain["final_test_score"] is None and chain["final_train_score"] == pytest.approx(np.sqrt(np.mean(np.square(residuals))))
         assert store.query_top_chains(run_id=run_id, score_column="final_test_score")["final_test_score"].to_list() == [None]
         with patch("joblib.load", side_effect=AssertionError("untrusted or stale replay must not hydrate state")):
             with pytest.raises(ValueError, match="trust_host_state"):

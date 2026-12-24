@@ -6,10 +6,11 @@ import numpy as np
 import pytest
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression, Ridge, RidgeClassifier
+from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all import explain
+from nirs4all import explain, run
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from tests._runner_guard import forbid_pipeline_runner
 
@@ -354,3 +355,31 @@ def test_general_explain_writes_table_and_provenance_before_optional_plot(tmp_pa
         assert pd.read_csv(output / "input_features.csv").columns.tolist() == ["a, quoted", "b", "c"]
     finally:
         result.close()
+
+
+@pytest.mark.parametrize("explainer_type", ["kernel", "auto"])
+def test_sampled_shap_repeats_and_leaves_the_global_generator(tmp_path, explainer_type):
+    """With 20 columns, SHAP draws the coalitions, and its summary plot draws a jitter."""
+    from sklearn.svm import SVR
+
+    X = np.random.default_rng(5).normal(size=(40, 20))
+    archive = _capture_archive(tmp_path, [SVR()], X, X[:, 0] - X[:, 3] ** 2)
+    np.random.seed(11)
+    expected = np.random.rand(3)
+    values = []
+    for seed in (11, 12):
+        np.random.seed(seed)
+        values.append(explain(archive, X[:4], n_samples=4, explainer_type=explainer_type, plots_visible=False, verbose=0, output_dir=tmp_path / str(seed)).values)
+        if seed == 11:
+            np.testing.assert_array_equal(np.random.rand(3), expected)
+    np.testing.assert_array_equal(values[0], values[1])
+
+
+def test_a_result_with_branches_explains_its_best_model(tmp_path):
+    x = np.random.default_rng(3).normal(size=(40, 5))
+    y = x @ [1.0, 2.0, 0.0, -1.0, 0.5]
+    branches = {"weak": [StandardScaler(), Ridge(1000.0)], "good": [StandardScaler(), Ridge(1e-3)]}
+    options = {"n_samples": 6, "explainer_type": "linear", "plots_visible": False}
+    with run([KFold(3), {"branch": branches}], (x, y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        explained, expected = (explain(source, x, **options) for source in (result, result.best))
+    np.testing.assert_array_equal(explained.shap_values, expected.shap_values)

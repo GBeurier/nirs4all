@@ -15,6 +15,7 @@ from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 import nirs4all
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_n4a_source
 from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.sklearn import NIRSPipeline
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
 
@@ -114,3 +115,20 @@ def test_an_archive_of_several_final_models_retrains_the_best_one(tmp_path: Path
     winner = min(scores, key=scores.__getitem__)
     assert best in (None, winner)
     np.testing.assert_allclose(predicted, Ridge(winner).fit(new, new_y).predict(x), rtol=1e-4)
+
+
+def test_a_file_and_a_ranking_of_several_final_models_use_the_best_one(tmp_path: Path) -> None:
+    x = np.random.default_rng(1).normal(3.0, 2.0, (40, 6))
+    y = x @ np.arange(1.0, 7.0)
+    recipe = [KFold(3), {"_or_": [StandardScaler(), MinMaxScaler()]}, Ridge(1.0)]
+    with nirs4all.run(recipe, (x, y), refit={"top_k": 2}, workspace_path=tmp_path, verbose=0, save_charts=False) as result:
+        best = result.best["preprocessings"]
+        archive = result.export(tmp_path / "several.n4a")
+        ranked = {metric: result.top(20, rank_metric=metric) for metric in ("rmse", "r2")}
+    assert [sum(row["fold_id"] == "final" for row in rows) for rows in ranked.values()] == [2, 2]
+    scaler = StandardScaler() if "Standard" in best else MinMaxScaler()
+    model = NIRSPipeline.from_bundle(archive)
+    np.testing.assert_allclose(model.transform(x), scaler.fit_transform(x), atol=1e-6)
+    assert isinstance(model.model_, Ridge)
+    explained = nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False)
+    np.testing.assert_allclose(np.asarray(explained.shap_values).sum(1) + explained.base_value, model.predict(x).ravel(), rtol=1e-5)

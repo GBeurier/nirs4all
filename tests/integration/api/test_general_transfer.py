@@ -178,3 +178,19 @@ def test_transfer_classification_preserves_recorded_class_axis_and_probabilities
                 np.asarray(nirs4all.predict(exported, x + 2, verbose=0).y_pred).ravel(),
                 np.asarray(expected).ravel(),
             )
+
+
+def test_transfer_trains_on_the_training_rows_when_the_data_declare_validation_and_test_rows(tmp_path):
+    rng = np.random.default_rng(17)
+    x, new = rng.normal(size=(60, 6)), rng.normal(size=(60, 6)) + 1
+    y, new_y = x[:, 0] + 3, new[:, 1] - 2
+    with nirs4all.run([StandardScaler(), Ridge()], (x, y), workspace_path=tmp_path / "source", verbose=0, save_charts=False) as source:
+        bundle = source.export(tmp_path / "source.n4a")
+    data = {"train_x": new[:30], "train_y": new_y[:30], "val_x": new[30:40], "val_y": new_y[30:40], "test_x": new[40:], "test_y": new_y[40:]}
+    with pytest.warns(UserWarning, match="10 rows of the declared validation set are not used: .*mode='transfer'"):
+        result = nirs4all.retrain(bundle, data, mode="transfer", verbose=0, save_charts=False)
+    with result:
+        exported = result.export(tmp_path / "transfer.n4a")
+    scaler = StandardScaler().fit(x)
+    expected = Ridge().fit(scaler.transform(new[:30]), new_y[:30]).predict(scaler.transform(x))
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(exported, x, verbose=0).y_pred), expected, atol=1e-6)

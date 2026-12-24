@@ -3281,6 +3281,21 @@ def run_meta_model_node(
                 fit_estimator, x_test, test_ids, "test", None, target["target_names"], trace_specs=test_specs,
             ))
             fold_targets.append(target)
+        elif not (graph_metadata and "python_torch_profile" in graph_metadata):  # Its signed outcome has no predictions here.
+            # Without test rows, the final stack predicts its training rows, as a plain model does. Without this
+            # report it has no final row, and another model of the run is taken for the best one.
+            fit_ids, inputs = sorted(sample_ids, key=resolver._identity.to_int), {}
+            for key, spec in task["prediction_inputs"].items():
+                rows = model_store.get(("refit_rows", spec["producer_node"], variant_label, spec["source_port"]), {})
+                if not partial_profile:  # There, a row without this source has no prediction and keeps its placeholder.
+                    fit_ids = [sample for sample in fit_ids if sample in rows]
+                inputs[key] = {**spec, "values": [rows.get(sample, value) for sample, value in zip(spec["sample_ids"], spec["values"], strict=True)]}
+            if fit_ids:
+                ids, x_fit = feature_matrix(_stacking_specs({**task, "prediction_inputs": inputs}, "oof"))
+                target = _meta_target_block(fit_ids, resolver.resolve_targets(fit_ids), allow_partial=partial_profile and target_policy == "per_target")
+                position = {sample: row for row, sample in enumerate(ids)}
+                fold_predictions.extend(prediction_blocks(fit_estimator, x_fit[[position[sample] for sample in fit_ids]], fit_ids, "final", None, target["target_names"]))
+                fold_targets.append(target)
 
     result = _build_result(task, fold_predictions, artifacts, artifact_handles, fold_targets, fold_class_probabilities)
     result["lineage"]["metrics"]["n_features"] = float(x_meta.shape[1])
@@ -3377,8 +3392,15 @@ def _run_node(
             return _run_prediction_feature_join_node(task, model_store, metadata)
     if kind in ("model", "tuner"):
         if node_plan["controller_id"] == _META_MODEL_CONTROLLER_ID:
-            return run_meta_model_node(task, resolver, node_lookup, model_store, graph_metadata=graph_metadata)
-        return run_model_node(task, resolver, node_lookup, model_store, edges, target_nodes, sample_metadata, generated_views, graph_metadata=graph_metadata)
+            result = run_meta_model_node(task, resolver, node_lookup, model_store, graph_metadata=graph_metadata)
+        else:
+            result = run_model_node(task, resolver, node_lookup, model_store, edges, target_nodes, sample_metadata, generated_views, graph_metadata=graph_metadata)
+        if task["phase"] == "REFIT":  # DAG-ML gives a stack the out-of-fold predictions of its models, not these.
+            model_store.update({
+                ("refit_rows", node_plan["node_id"], task.get("variant_id") or "base", block.get("producer_port", "oof")): dict(zip(block["sample_ids"], block["values"], strict=True))
+                for block in result["predictions"] if block["partition"] == "final"
+            })
+        return result
     return _build_result(task, [], [], {})
 
 

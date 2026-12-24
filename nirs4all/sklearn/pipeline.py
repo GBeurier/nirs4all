@@ -425,6 +425,8 @@ class NIRSPipeline:
 
     def _selected_bundle_model(self) -> Any:
         """Get the selected fitted artifact with its captured preprocessing intact."""
+        from nirs4all.pipeline.dagml.ranked_refit import RankedRefits
+
         if self._bundle_loader is not None and self._bundle_loader.artifact_provider is not None:
             model_step = self._model_step_index
 
@@ -448,7 +450,8 @@ class NIRSPipeline:
                 )
                 if artifacts:
                     _, model = artifacts[0]
-                    return model
+                    # Several refits: the first one, as predict uses it.
+                    return model.models[model.bindings[0][0]] if isinstance(model, RankedRefits) else model
 
         return None
 

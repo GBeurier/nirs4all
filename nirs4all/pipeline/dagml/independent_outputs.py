@@ -118,17 +118,19 @@ def _same_validation(left: dict[str, Any], right: dict[str, Any]) -> bool:
     """Confirm the two in-memory projections carry the same observed target data."""
     a = left["result_metadata"]["dagml_projection"]
     b = right["result_metadata"]["dagml_projection"]
+    # A stack lists the rows of a fold in the order of the dataset, a plain model in the order of the splitter.
+    order, other_order = (np.argsort(np.asarray(row["metadata"]["physical_sample_id"]), kind="stable") for row in (left, right))
     weights, other_weights = left.get("weights"), right.get("weights")
     if weights is None or other_weights is None:
         if weights is not other_weights:
             return False
-    elif not np.array_equal(weights, other_weights):
+    elif len(weights) != len(other_weights) or len(weights) and not np.array_equal(np.asarray(weights)[order], np.asarray(other_weights)[other_order]):
         return False
     return (
         left["task_type"] == right["task_type"] and left["metric"] == right["metric"]
         and a["target_names"] == b["target_names"] and a.get("target_domain_context") == b.get("target_domain_context")
-        and np.array_equal(left["metadata"]["physical_sample_id"], right["metadata"]["physical_sample_id"])
-        and np.array_equal(left["y_true"], right["y_true"])
+        and np.array_equal(np.asarray(left["metadata"]["physical_sample_id"])[order], np.asarray(right["metadata"]["physical_sample_id"])[other_order])
+        and np.array_equal(np.asarray(left["y_true"])[order], np.asarray(right["y_true"])[other_order])
     )
 
 

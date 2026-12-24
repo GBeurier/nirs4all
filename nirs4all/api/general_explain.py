@@ -17,7 +17,9 @@ from nirs4all.data._features.axis import feature_index_axis, recorded_axis
 from nirs4all.data.bands import align_new_data, source_read
 from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
+from nirs4all.pipeline.dagml.ranked_refit import RankedRefits, selected_model
 from nirs4all.pipeline.explain_lineage import derive_relation_explain_lineage
+from nirs4all.pipeline.random_state import default_run_generators
 
 from .explanation_envelope import build_explanation_v1, describe_groups
 from .result import ExplainResult, RunResult
@@ -161,7 +163,9 @@ def _load_captured_source(model: Any, session: Any, workspace_path: Any = None, 
     if isinstance(model, (str, Path)):
         expected = getattr(session, "_general_archive_fingerprint", None)
         return load_general_archive(model, expected_archive_fingerprint=expected)
-    result = model if isinstance(model, RunResult) else getattr(session, "_last_result", None)
+    result: Any = model if isinstance(model, RunResult) else getattr(session, "_last_result", None)
+    if hasattr(result, "_source_run"):
+        result = result._source_run(model if isinstance(model, dict) else None)
     if (
         not isinstance(result, RunResult)
         or not getattr(result, "_dagml_refit_artifacts", None)
@@ -169,8 +173,6 @@ def _load_captured_source(model: Any, session: Any, workspace_path: Any = None, 
     ):
         raise ValueError("General explain requires a captured .n4a archive or a trained DAG Session/result")
     if isinstance(model, dict):
-        if hasattr(result, "_source_run"):
-            result = result._source_run(model)
         identifier = model.get("id") or model.get("prediction_id")
         if identifier != (result.best.get("id") or result.best.get("prediction_id")):
             raise ValueError("This source does not identify the captured final predictor; fold artifacts are not available")
@@ -215,6 +217,8 @@ def _affine_shap(predictor: _CapturedPredictor, X: np.ndarray, rows: list[int], 
     return (X[rows] - reference) * weights, float(reference @ weights + intercept)
 
 
+# SHAP draws from the global NumPy generator, in KernelExplainer and in its plots.
+@default_run_generators(True)
 def explain_general(
     model: Any, data: Any, *, name: str, session: Any, verbose: int,
     plots_visible: bool, n_samples: int | None, explainer_type: str, options: dict[str, Any],
@@ -287,6 +291,8 @@ def explain_general(
     # Relation aggregates are derived features: their headers are names, not coordinates.
     axis = recorded_axis(dataset, X.shape[1]) if relation is None else feature_index_axis(X.shape[1])
     captured = loaded["artifact"]["estimator"]
+    if isinstance(captured, RankedRefits):
+        captured = selected_model(captured, model_manifest, None)
     # General exports retain the complete X-chain and optional target inverse.
     # A target inverse decodes labels. It names the probability columns of a
     # classifier and never applies to the probabilities.

@@ -107,3 +107,32 @@ def test_resampled_stacking_outer_target_poison_does_not_enter_its_model():
     np.testing.assert_array_equal(left["y_pred"], right["y_pred"])
     before.close()
     after.close()
+
+
+def test_a_stack_and_a_model_are_compared_when_validation_rows_repeat(tmp_path):
+    """A stack lists the rows of a fold in the order of the dataset, a plain model in the shuffled order of the splitter."""
+    import nirs4all
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(45, 20))
+    y = X[:, :5].sum(axis=1) + rng.normal(size=45)
+    splitter = ShuffleSplit(4, test_size=0.3, random_state=1)
+    stack = [{"branch": [[Ridge(1.0)], [Ridge(100.0)]]}, {"merge": "predictions"}, {"model": Ridge(), "name": "stack"}]
+
+    def run(steps, name):
+        return nirs4all.run([splitter, *steps], (X, y), workspace_path=tmp_path / name, save_charts=False, verbose=0)
+
+    with run(stack, "alone") as alone, run([{"branch": {"a": stack, "b": [{"model": Ridge(5.0), "name": "plain"}]}}], "both") as result:
+        total, count = np.zeros(45), np.zeros(45)
+        for train, held_out in splitter.split(X):
+            total[held_out] += Ridge(5.0).fit(X[train], y[train]).predict(X[held_out])
+            count[held_out] += 1
+        seen = count > 0
+        plain = np.sqrt(np.mean(np.square(total[seen] / count[seen] - y[seen])))
+        scores = {row["model_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")}
+        assert scores["plain"] == pytest.approx(plain) and scores["stack"] == pytest.approx(alone.cv_best_score)
+        assert result.cv_best_score == min(scores.values()) and result.best["model_name"] == min(scores, key=scores.get)
+        archive = result.export(tmp_path / "model.n4a")
+        reference = alone.export(tmp_path / "alone.n4a")
+    if min(scores, key=scores.get) == "stack":
+        np.testing.assert_allclose(nirs4all.predict(archive, X, verbose=0).y_pred, nirs4all.predict(reference, X, verbose=0).y_pred)

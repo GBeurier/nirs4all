@@ -621,6 +621,7 @@ def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:
 
 def validation_holdout_conflict(pipeline: list[Any], spectro: Any) -> Exception | None:
     """Say why the declared validation rows cannot be the one holdout of this recipe."""
+    from nirs4all.api.general_transfer import _frozen_transforms
     from nirs4all.operators.models.meta import MetaModel
     from nirs4all.operators.models.residual import ResidualModel
 
@@ -630,6 +631,8 @@ def validation_holdout_conflict(pipeline: list[Any], spectro: Any) -> Exception 
 
     if any(_is_split_step(step) for step in pipeline):
         return ValueError("A declared validation partition cannot be combined with a second outer splitter")
+    if any(_frozen_transforms(value) for step in pipeline if isinstance(step, dict) for value in step.values()):
+        return ValueError("retrain(mode='transfer') keeps the captured preprocessing and has one model to train, so nothing is chosen")
     if any(
         isinstance(step.get("model") if isinstance(step, dict) else step, (MetaModel, ResidualModel))
         or isinstance(step, dict) and "residual" in step for step in pipeline

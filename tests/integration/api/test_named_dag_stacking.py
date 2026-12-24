@@ -4,7 +4,10 @@ import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.preprocessing import StandardScaler
+
+from nirs4all.pipeline.storage import WorkspaceStore
 
 
 def _run(X, y):
@@ -32,16 +35,10 @@ def test_named_stacking_preserves_model_views_and_selected_exports(tmp_path, mon
     for index, child in enumerate(result.runs):
         archive = result.export(tmp_path / f"producer-{index}.n4a", source=child.best)
         predicted = nirs4all.predict(archive, X).y_pred
-        if index < 2:
-            final_rows = child.predictions.filter_predictions(fold_id="final", partition="train", load_arrays=True)
-            assert len(final_rows) == 1
-            expected = final_rows[0]["y_pred"]
-        else:
-            # No held-out test was supplied. The meta REFIT artifact exists,
-            # but no raw-input training score should be fabricated for it.
-            base = [view._dagml_refit_artifacts[0]["estimator"].predict(X.astype(np.float32)) for view in result.runs[:2]]
-            meta = next(artifact["estimator"] for artifact in child._dagml_refit_artifacts if artifact["controller_id"] == "controller:nirs4all.meta_model")
-            expected = meta.predict(np.column_stack(base))
+        # Without test rows, each final model reports its training rows, the stack included.
+        final_rows = child.predictions.filter_predictions(fold_id="final", partition="train", load_arrays=True)
+        assert len(final_rows) == 1
+        expected = final_rows[0]["y_pred"]
         np.testing.assert_array_equal(predicted, expected)
     result.close()
 
@@ -60,3 +57,49 @@ def test_named_stacking_double_digit_branches_keep_numeric_identity():
         assert {row["branch_name"] for row in child.predictions.filter_predictions()} == {f"alias-{index}"}
         assert {row["branch_id"] for row in child.predictions.filter_predictions()} == {index}
     result.close()
+
+
+@pytest.mark.parametrize(("form", "tested", "best"), [
+    ("[list, ridge]", False, "M"), ("named", False, "M"), ("[named, ridge]", False, "M"), ("[named, neighbours]", False, "B1"), ("[named, neighbours]", True, "B1"),
+])
+def test_every_view_of_a_run_holds_the_best_model_when_a_stack_is_involved(tmp_path, form, tested, best):
+    """Compared with scikit-learn. Validation errors: neighbours 1.06, stack 1.18, ridge 1.25."""
+    import nirs4all
+    from nirs4all.data.predictions import Predictions
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(60, 6))
+    y = X[:, 0] + 2 * np.abs(X[:, 1]) + 0.3 * rng.normal(size=60)
+    new = rng.normal(size=(4, 6))
+
+    def stack(named):
+        bodies = {"a": [{"model": Ridge(1.0), "name": "A"}], "b": [{"model": KNeighborsRegressor(5), "name": "B"}]}
+        return [KFold(3), {"branch": bodies if named else list(bodies.values())}, {"merge": "predictions"}, {"model": Ridge(0.1), "name": "M"}]
+
+    recipe = {
+        "[list, ridge]": [stack(False), [KFold(3), {"model": Ridge(1.0), "name": "A1"}]],
+        "named": stack(True),
+        "[named, ridge]": [stack(True), [KFold(3), {"model": Ridge(1.0), "name": "A1"}]],
+        "[named, neighbours]": [stack(True), [KFold(3), {"model": KNeighborsRegressor(5), "name": "B1"}]],
+    }[form]
+    models = [Ridge(1.0), KNeighborsRegressor(5)]
+    oof = np.zeros((60, 2))
+    for train, held_out in KFold(3).split(X):
+        for column, model in enumerate(models):
+            oof[held_out, column] = model.fit(X[train], y[train]).predict(X[held_out])
+    inputs = np.column_stack([model.fit(X, y).predict(new) for model in models])
+    expected = {"M": Ridge(0.1).fit(oof, y).predict(inputs), "B1": inputs[:, 1]}[best]
+
+    data = (np.r_[X, new], np.r_[y, new[:, 0]], {"train": 60}) if tested else (X, y)
+    with nirs4all.run(recipe, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        assert (result.best["model_name"], result.best["fold_id"], result.best["partition"]) == (best, "final", "test" if tested else "train")
+        assert np.isfinite(result.best_score) == tested
+        archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new, verbose=0).y_pred), expected, atol=1e-6)
+    stored, = Predictions.from_workspace(tmp_path / "workspace").top(1, score_scope="refit")
+    assert stored["model_name"] == best
+    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
+        reopened = store.export_chain(stored["chain_id"], tmp_path / "reopened.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(reopened, new, verbose=0).y_pred), expected, atol=1e-6)
+    with nirs4all.retrain(archive, (X, y), verbose=0, save_charts=False) as again:
+        np.testing.assert_allclose(np.ravel(nirs4all.predict(again.export(tmp_path / "again.n4a"), new, verbose=0).y_pred), expected, atol=1e-6)
