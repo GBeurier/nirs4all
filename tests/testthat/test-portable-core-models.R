@@ -30,3 +30,12 @@ test_that("a portable run accepts the models, selectors and parameters of Core",
   recipe$pipeline[[1L]]$params$noise_seed <- 9007199254740993
   expect_error(nirs4all_run_portable_pipeline(recipe, data), "integer of 2^53 or more", fixed = TRUE)
 })
+
+test_that("a classifier refuses a target of decimal numbers", {
+  skip_if_not(core_available, "nirs4all-core-archive")
+  X <- outer(1:24, 1:12, function(i, j) sin(i * j / 9) + cos(i + j / 7))
+  recipe <- list(pipeline = list(
+    list(model = list(class = "n4m.SparsePLSDA", params = list(n_components = 2L)))))
+  expect_error(nirs4all_run_portable_pipeline(recipe, list(X = X, y = X[, 2L])), "holds decimal numbers",
+               fixed = TRUE)
+})

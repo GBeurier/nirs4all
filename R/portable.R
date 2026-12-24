@@ -986,6 +986,9 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
     if (is.list(y)) y <- unlist(y, use.names = FALSE)
     if (is.numeric(y) && !is.factor(y) && !is.matrix(y) &&
         length(y) == nrow(X) && !anyNA(y) && all(is.finite(y))) {
+      if (any(y != floor(y)))
+        stop("classification dataset y holds decimal numbers, not classes; ",
+             "give a factor, text or whole numbers", call. = FALSE)
       class_values <- sort(unique(y))
       y <- factor(y, levels = class_values)
     }

@@ -44,6 +44,8 @@
 - `nirs4all_export_pipeline()` writes every number exactly. JSON recipes were
   rounded to 4 decimals and YAML recipes to 7 digits, so a small penalty could
   be exported as 0. Export affected recipes again.
+- `nirs4all_run_portable_pipeline()` refuses a target of decimal numbers for a
+  classifier, as `nirs4all_fit()` and Python do. It made one class of each value.
 - `nirs4all_run_portable_pipeline()` and `nirs4all_parse_execution_plan()`
   accept the Methods sample filters (`n4m:filters.*`), which Core already ran
   for the other hosts. A local fitted pipeline still refuses them.
