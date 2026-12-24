@@ -215,7 +215,8 @@ def run_full_train(
     elif test:
         message = (
             "No splitter provided: fitting all training rows once; the test set is also used as validation. "
-            "There is no cross-validation or independent model-selection holdout."
+            "There is no cross-validation or independent model-selection holdout, so no model is selected: "
+            "with several models, result.best is empty. Add a splitter to compare them."
         )
     else:
         message = "No splitter or test set provided: fitting all training rows once; scores are training resubstitution only, not independent validation."
