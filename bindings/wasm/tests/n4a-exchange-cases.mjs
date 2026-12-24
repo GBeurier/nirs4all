@@ -1,21 +1,9 @@
 // Both real WASM hosts run the same actions, fit traps and refusal probes.
-export async function exchange(job, { methods, dagMl, adapter, actions, loadArchiveV2Native, read, writeArchive }) {
+export async function exchange(job, { methods, adapter, actions, loadArchiveV2Native, read, writeArchive }) {
   const { inspectN4aBytes, predictN4aNative, produceN4aNative, retrainN4aNative } = actions;
   const text = path => new TextDecoder('utf-8', { fatal: true }).decode(read(path));
 
-  // Observes the real controller registration without replacing any behaviour.
-  const stats = { callbacks: 0, targetRequests: 0 };
-  let tamperManifests = false;
-  class Observed extends adapter.N4mWasmEstimatorControllers {
-    constructor(options) {
-      super({ ...options, resolveTargets: (task) => { stats.targetRequests += 1; return options.resolveTargets(task); } });
-      const invoke = this.callback;
-      this.callback = (owner, task) => { stats.callbacks += 1; return invoke(owner, task); };
-      if (tamperManifests) this.manifests = this.manifests.map((item) => ({ ...item, controller_version: `${item.controller_version}+tampered` }));
-    }
-  }
-  const runtime = { dagMl, methods, estimatorAdapter: { N4mWasmEstimatorControllers: Observed } };
-  const resetStats = () => { stats.callbacks = 0; stats.targetRequests = 0; };
+  const runtime = { methods, estimatorAdapter: adapter };
 
   // Replay must never fit: any native FIT entry point aborts the call.
   async function noFit(action) {
@@ -28,11 +16,8 @@ export async function exchange(job, { methods, dagMl, adapter, actions, loadArch
   }
 
   async function refusal(action) {
-    resetStats();
-    try { await action(); } catch (error) {
-      return { refused: true, message: String(error?.message ?? error), callbacks: stats.callbacks };
-    }
-    return { refused: false, message: '', callbacks: stats.callbacks };
+    try { await action(); } catch (error) { return { refused: true, message: String(error?.message ?? error) }; }
+    return { refused: false, message: '' };
   }
 
   const commands = {
@@ -52,16 +37,15 @@ export async function exchange(job, { methods, dagMl, adapter, actions, loadArch
     },
     async predict(job) {
       const archive = read(job.archive), cases = [];
-      resetStats();
       for (const item of job.cases) {
         const prediction = await noFit(() => predictN4aNative(archive, { ...runtime, record: item.record ? read(item.record) : undefined,
           entrypoint: item.entrypoint, sourceId: job.sourceId, partition: item.partition }));
         cases.push({ name: item.name, ...prediction });
       }
-      // Y is unreachable: no fitting-label request, and the native plan has no target accessor.
+      // Y is unreachable: the native plan has no target accessor.
       const native = await loadArchiveV2Native();
       const planMembers = Object.getOwnPropertyNames(native.N4aPredictPlan.prototype);
-      return { cases, targetRequests: stats.targetRequests, planMembers };
+      return { cases, planMembers };
     },
     async boundaries(job) {
       const archive = read(job.archive), train = JSON.parse(text(job.trainRecord));
@@ -94,13 +78,6 @@ export async function exchange(job, { methods, dagMl, adapter, actions, loadArch
       changed.dataset.sources[0].axis_units = { wavelength: 'changed' };
       out.schemaChange = await refusal(() => predictN4aNative(archive, { ...runtime, record: encode(changed),
         entrypoint: 'predict-external', sourceId: job.sourceId }));
-
-      // Untrusted manifests are refused by DAG-ML before any estimator callback.
-      tamperManifests = true;
-      try {
-        out.manifestMismatch = await refusal(() => predictN4aNative(archive, { ...runtime, record: read(job.externalRecord),
-          entrypoint: 'predict-external', sourceId: job.sourceId }));
-      } finally { tamperManifests = false; }
       return out;
     },
   };

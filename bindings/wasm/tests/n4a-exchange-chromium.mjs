@@ -60,10 +60,10 @@ export async function inChromium(job) {
       const actions = await import('/core/src/index.js');
       const { loadArchiveV2Native } = await import('/core/src/archive-v2.js');
       const adapter = await import('/core/src/methods/n4m_estimator_controller.mjs');
-      const [methods, dagMl] = await Promise.all([actions.loadMethodsWasm(), actions.loadDagMlWasm()]);
+      const methods = await actions.loadMethodsWasm();
       let archive;
       const result = await exchange(job, {
-        methods, dagMl, adapter, actions, loadArchiveV2Native,
+        methods, adapter, actions, loadArchiveV2Native,
         read: path => Uint8Array.fromBase64(bytes[path]),
         writeArchive: data => { archive = data.toBase64(); },
       });

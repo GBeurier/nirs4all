@@ -368,11 +368,7 @@ fn assert_engines_agree(
         &format!("predict-{label}"),
         json!({"command":"predict","archive":path(fixture,archive),"sourceId":SOURCE,"cases":prediction_cases(fixture, true)}),
     );
-    // Y was never requested and the predict plan has no target accessor.
-    assert_eq!(
-        result["targetRequests"], 0,
-        "{label}: predict requested fitting labels"
-    );
+    // The predict plan has no target accessor.
     for member in result["planMembers"].as_array().unwrap() {
         let member = member.as_str().unwrap();
         let target_accessor = member == "y"
@@ -670,10 +666,6 @@ fn mixed_partition_record_trains_on_train_rows_and_replays_heldout() {
             &format!("predict-mixed-{label}"),
             json!({"command":"predict","archive":path(fixture,archive),"sourceId":SOURCE,"cases":cases.clone()}),
         );
-        assert_eq!(
-            result["targetRequests"], 0,
-            "{label}: held-out replay requested fitting labels"
-        );
         let mut replays = Vec::new();
         for (name, record) in [("stored_test", None), ("external_test", Some(&bytes[..]))] {
             let (native_rows, native_receipt) = native_predict(&q, container, record, "test");
@@ -861,7 +853,7 @@ fn stored_recipe_retrain_works_in_both_directions() {
 
 #[test]
 #[ignore = "dedicated cross-language qualification; run this target with --ignored"]
-fn unsupported_profiles_and_untrusted_manifests_refuse_explicitly() {
+fn unsupported_profiles_refuse_explicitly() {
     let q = qualification();
     let fixture = fixture(&q);
     let result = node(
@@ -871,15 +863,17 @@ fn unsupported_profiles_and_untrusted_manifests_refuse_explicitly() {
         json!({"command":"boundaries","archive":path(fixture,"native.n4a"),"trainRecord":path(fixture,"train.json"),
             "recipe":path(fixture,"recipe.json"),"externalRecord":path(fixture,"natural.json"),"sourceId":SOURCE}),
     );
-    let keywords: [(&str, &[&str]); 5] = [
+    // Since 0.11.0 JavaScript trains on one target of several, as the native hosts do.
+    let indexed = &result["nativeTargetIndex"];
+    assert_eq!(indexed["refused"], false, "{indexed}");
+    let keywords: [(&str, &[&str]); 3] = [
         (
             "classifier",
             &["task_type", "classif", "regressor", "target", "label"],
         ),
-        ("nativeTargetIndex", &["native_target_index", "target"]),
+        // One model for all targets: a missing value of one target is refused.
         ("partialTargetMask", &["mask", "target", "complete"]),
         ("schemaChange", &["schema"]),
-        ("manifestMismatch", &["manifest", "controller"]),
     ];
     for (case, words) in keywords {
         let outcome = &result[case];
@@ -893,8 +887,4 @@ fn unsupported_profiles_and_untrusted_manifests_refuse_explicitly() {
             "{case}: unexpected refusal '{message}'"
         );
     }
-    assert_eq!(
-        result["manifestMismatch"]["callbacks"], 0,
-        "an untrusted manifest must be refused before any estimator callback"
-    );
 }

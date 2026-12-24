@@ -254,8 +254,8 @@ impl Scenario<'_> {
         let run = &self.plan["run_id"];
         if name == "predict" {
             let query = self.input("query")?;
-            return Ok(ask(json!({"name": "predict_matrix", "run_id": run,
-                "x": query["x"], "sample_ids": query["sample_ids"]}))?);
+            return ask(json!({"name": "predict_matrix", "run_id": run,
+                "x": query["x"], "sample_ids": query["sample_ids"]}));
         }
         let group = json!({"name": "read_record", "profile": "nirs4all.python.run-group.v1",
             "record_id": self.plan["interrupted_run_id"]});
