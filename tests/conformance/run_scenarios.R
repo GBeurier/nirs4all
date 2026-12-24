@@ -16,7 +16,77 @@ to_json <- function(value, ...) jsonlite::toJSON(value, auto_unbox = TRUE, digit
 raw <- function(text) structure(text, class = "json")
 owner <- function(result) raw(nirs4all_native_json(result))
 
+# A file of an earlier release: each operation answers with JSON text or refuses.
+saved_file <- function(plan, work) {
+  answers <- vapply(unlist(plan$operations), function(name) tryCatch(
+    paste0("{\"status\":\"ok\",\"value\":", saved_operation(name, plan, work), "}"),
+    error = function(error) to_json(list(status = "refused", message = conditionMessage(error)))), "")
+  list(fit = raw(paste0("{", paste0(vapply(unlist(plan$operations), to_json, ""), ":", answers, collapse = ","), "}")),
+       replay = raw("null"))
+}
+
+saved_operation <- function(name, plan, work) {
+  file <- plan$file
+  answer <- function(prediction, model = "null") paste0("{\"model\":", model, ",\"prediction\":", prediction, "}")
+  read <- function(path) jsonlite::fromJSON(read_text(path), simplifyVector = FALSE)
+  matrix_of <- function(document) do.call(rbind, lapply(document$x, unlist))
+  retrain <- identical(name, "retrain")
+  if (plan$kind %in% c("recipe", "canonical", "host")) {
+    archive <- nirs4all_n4a_inspect(file)
+    if (identical(name, "open")) return(owner(archive))
+    if (identical(plan$kind, "recipe")) {
+      members <- nirs4all_n4a_read(file, file.path(work, paste0(host, ".members")), artifact = "recipe")
+      recipe <- file.path(work, paste0(host, ".recipe.json"))
+      file.copy(members$member_files, recipe)
+      return(owner(nirs4all_run_portable_pipeline(recipe, jsonlite::fromJSON(read_text(plan$data)))))
+    }
+    model <- "null"
+    if (retrain) {
+      archive <- nirs4all_n4a_retrain(archive, plan$data, file.path(work, paste0(host, ".retrained.n4a")))
+      model <- owner(archive)
+    }
+    return(answer(owner(nirs4all_n4a_predict(archive, plan$query, "test")), model))
+  }
+  if (identical(plan$kind, "pipeline")) {
+    model <- nirs4all_pipeline_load(file)
+    if (identical(name, "open")) return(model$native_json)
+    if (retrain) model <- nirs4all_pipeline_retrain(model, read_text(plan$data))
+    query <- read(plan$query)
+    return(answer(owner(nirs4all_pipeline_predict(model, matrix_of(query), unlist(query$sample_ids))), model$native_json))
+  }
+  if (identical(plan$kind, "multimodal")) {
+    model <- nirs4all_native_multimodal_load(file)
+    if (identical(name, "open")) return(model$native_json)
+    if (retrain) model <- nirs4all_multimodal_retrain(model, read_text(plan$data))
+    return(answer(owner(nirs4all_multimodal_predict(model, read_text(plan$query))), model$native_json))
+  }
+  if (identical(plan$kind, "roles")) {
+    model <- nirs4all_import_trained_pipeline(file)
+    if (identical(name, "open")) return(nirs4all_export_trained_pipeline(model))
+    if (retrain) {
+      new <- read(plan$data)
+      model <- nirs4all_retrain(model, matrix_of(new), unlist(new$y))
+    }
+    query <- read(plan$query)
+    values <- as.character(nirs4all_predict(model, matrix_of(query)))
+    return(to_json(list(sample_ids = query$sample_ids, values = values)))
+  }
+  if (identical(plan$kind, "experiment")) return(owner(nirs4all_open_experiment(file)))
+  if (retrain) stop("the R SDK has no function that retrains a model of a workspace")
+  workspace <- nirs4all_open_workspace(file)
+  on.exit(nirs4all_workspace_close(workspace))
+  if (identical(name, "predict")) {
+    query <- read(plan$query)
+    session <- nirs4all_workspace_session(workspace, plan$run_id)
+    return(owner(nirs4all_workspace_predict(session, matrix_of(query), unlist(query$sample_ids))))
+  }
+  group <- nirs4all_workspace_record(workspace, "nirs4all.python.run-group.v1", plan$interrupted_run_id)
+  run <- nirs4all_native_workspace(file, "query", list(run_id = plan$run_id), read_only = TRUE)
+  paste0("{\"run\":", owner(run), ",\"interrupted\":", owner(group), "}")
+}
+
 observe <- function(plan, work) {
+  if (identical(plan$route, "archive")) return(saved_file(plan, work))
   data_text <- read_text(plan$data)
   record <- identical(jsonlite::fromJSON(data_text, simplifyVector = FALSE)$schema, "nirs4all.dataset.v1")
   operands <- if (!is.null(plan$operands)) jsonlite::fromJSON(read_text(plan$operands), simplifyVector = FALSE)
