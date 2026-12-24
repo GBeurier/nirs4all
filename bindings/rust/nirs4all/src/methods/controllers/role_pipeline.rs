@@ -127,6 +127,21 @@ impl Payload {
     }
 }
 
+/// The form that the JavaScript controller writes, in the native form: a step
+/// names `class` or `methodId`, and values left out keep the Methods defaults.
+fn native_form(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut saved: Payload = serde_json::from_slice(bytes)?;
+    if saved.schema != "dagml.methods.regression.v1" {
+        return Err(failure("unsupported JavaScript role-pipeline state"));
+    }
+    saved.schema = "dagml.methods.pipeline_steps.v1".into();
+    saved.steps = pipeline_steps_recipe(&BTreeMap::from([(
+        "pipeline_steps_v1".into(),
+        json!(saved.steps),
+    )]))?;
+    Ok(serde_json::to_vec(&saved)?)
+}
+
 fn exact_json_integer(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| {
         value
@@ -488,6 +503,8 @@ pub struct MethodsNativeRegressionController {
     next: AtomicU64,
     pipeline_steps_v1: bool,
     classifier: bool,
+    /// Prediction only, from the models that JavaScript `run` saves.
+    browser: bool,
     /// Classifier only: `RolePipeline::classes()` of the latest fit per node,
     /// phase and fold, taken once by the owner classification bank.
     fitted_classes: FittedClasses,
@@ -502,6 +519,7 @@ impl MethodsNativeRegressionController {
             runtime,
             pipeline_steps_v1: false,
             classifier: false,
+            browser: false,
             fitted_classes: Mutex::new(BTreeMap::new()),
             next: AtomicU64::new(0),
             exported: Mutex::new(BTreeMap::new()),
@@ -525,6 +543,14 @@ impl MethodsNativeRegressionController {
         controller.classifier = true;
         controller
     }
+    /// Replay of the role pipelines that JavaScript `run` saves. It never fits.
+    pub(crate) fn browser_replay(runtime: MethodsRuntime) -> Self {
+        let mut controller = Self::pipeline_steps_v1(runtime);
+        controller.id =
+            ControllerId::new(crate::methods::METHODS_BROWSER_CONTROLLER).expect("constant ID");
+        controller.browser = true;
+        controller
+    }
     fn terminal(&self) -> PortableTerminal {
         if self.classifier {
             PortableTerminal::Classifier
@@ -535,6 +561,8 @@ impl MethodsNativeRegressionController {
     fn version(&self) -> &'static str {
         if self.classifier {
             crate::methods::PORTABLE_CLASSIFIER_VERSION
+        } else if self.browser {
+            crate::methods::METHODS_BROWSER_VERSION
         } else if self.pipeline_steps_v1 {
             crate::methods::PORTABLE_STEPS_VERSION
         } else {
@@ -547,6 +575,35 @@ impl MethodsNativeRegressionController {
         } else {
             "dagml.methods.regression.v1"
         }
+    }
+    fn plugin(&self) -> &'static str {
+        if self.browser {
+            crate::methods::METHODS_BROWSER_PLUGIN
+        } else {
+            METHODS_NATIVE_REGRESSION_PLUGIN
+        }
+    }
+    /// The state hydrated for this PREDICT task, taken once.
+    fn hydrated_state(&self, task: &NodeTask) -> Result<Payload> {
+        let input = task
+            .artifact_inputs
+            .values()
+            .find(|a| a.controller_id == self.id && a.artifact.kind == "methods_role_pipeline")
+            .ok_or_else(|| failure("PREDICT requires retained RAW reference"))?;
+        let handle = task
+            .input_handles
+            .get(&refit_artifact_input_key(&input.artifact.id))
+            .ok_or_else(|| failure("PREDICT requires fresh hydrated handle"))?;
+        if handle.kind != HandleKind::Model || handle.owner_controller != self.id {
+            return Err(failure("PREDICT cannot consume a foreign handle"));
+        }
+        let bytes = self
+            .hydrated
+            .lock()
+            .map_err(failure)?
+            .remove(&handle.handle)
+            .ok_or_else(|| failure("missing invocation-local hydrated bytes"))?;
+        Payload::read_for(&bytes, self.terminal())
     }
     fn handle(&self, kind: HandleKind) -> HandleRef {
         HandleRef {
@@ -668,7 +725,15 @@ impl RuntimeController for MethodsNativeRegressionController {
         {
             return Err(failure("task controller identity mismatch"));
         }
-        let steps = if self.pipeline_steps_v1 {
+        let browser = match (self.browser, task.phase) {
+            (false, _) => None,
+            (true, Phase::Predict) => Some(self.hydrated_state(task)?),
+            _ => return Err(failure(crate::methods::BROWSER_ROLE_REFUSAL)),
+        };
+        // The saved states fit these steps only; archive admission compares them with the plan.
+        let steps = if let Some(saved) = &browser {
+            saved.steps.clone()
+        } else if self.pipeline_steps_v1 {
             pipeline_steps_recipe(&task.node_plan.params)?
         } else {
             NativePlsRoleParams::from_params(&task.node_plan.params)?.recipe(task.phase)
@@ -681,9 +746,19 @@ impl RuntimeController for MethodsNativeRegressionController {
         let data = provider.numeric_view(&request)?;
         data.validate_for(&request)?;
         let context = Context::new().map_err(failure)?;
-        let names = (0..data.fit.x.cols)
-            .map(|i| format!("feature:{i}"))
-            .collect::<Vec<_>>();
+        let names = match &browser {
+            Some(saved) if saved.feature_names.len() != data.fit.x.cols => {
+                return Err(failure(format!(
+                    "the model has {} features, X has {}",
+                    saved.feature_names.len(),
+                    data.fit.x.cols
+                )))
+            }
+            Some(saved) => saved.feature_names.clone(),
+            None => (0..data.fit.x.cols)
+                .map(|i| format!("feature:{i}"))
+                .collect::<Vec<_>>(),
+        };
         let mut model = pipeline(&context, &steps, &names)?;
         let mut artifact = None;
         match task.phase {
@@ -759,27 +834,10 @@ impl RuntimeController for MethodsNativeRegressionController {
                 }
             }
             Phase::Predict => {
-                let input = task
-                    .artifact_inputs
-                    .values()
-                    .find(|a| {
-                        a.controller_id == self.id && a.artifact.kind == "methods_role_pipeline"
-                    })
-                    .ok_or_else(|| failure("PREDICT requires retained RAW reference"))?;
-                let handle = task
-                    .input_handles
-                    .get(&refit_artifact_input_key(&input.artifact.id))
-                    .ok_or_else(|| failure("PREDICT requires fresh hydrated handle"))?;
-                if handle.kind != HandleKind::Model || handle.owner_controller != self.id {
-                    return Err(failure("PREDICT cannot consume a foreign handle"));
-                }
-                let bytes = self
-                    .hydrated
-                    .lock()
-                    .map_err(failure)?
-                    .remove(&handle.handle)
-                    .ok_or_else(|| failure("missing invocation-local hydrated bytes"))?;
-                let saved = Payload::read_for(&bytes, self.terminal())?;
+                let saved = match browser {
+                    Some(saved) => saved,
+                    None => self.hydrated_state(task)?,
+                };
                 if saved.schema != self.payload_schema()
                     || saved.node_id != task.node_plan.node_id.as_str()
                     || saved.params_fingerprint != task.node_plan.params_fingerprint
@@ -1009,7 +1067,7 @@ impl RuntimeController for MethodsNativeRegressionController {
             || a.controller_id != self.id
             || a.kind != "methods_role_pipeline"
             || a.backend != Some(ArtifactBackend::Raw)
-            || a.plugin.as_deref() != Some(METHODS_NATIVE_REGRESSION_PLUGIN)
+            || a.plugin.as_deref() != Some(self.plugin())
             || a.plugin_version.as_deref() != Some(self.version())
             || a.abi_major.is_some()
             || a.abi_min_minor.is_some()
@@ -1021,6 +1079,8 @@ impl RuntimeController for MethodsNativeRegressionController {
         {
             return Err(failure("RAW identity/hash/relative path mismatch"));
         }
+        let native = self.browser.then(|| native_form(payload)).transpose()?;
+        let payload = native.as_deref().unwrap_or(payload);
         let saved = Payload::read_for(payload, self.terminal())?;
         if saved.schema != self.payload_schema()
             || saved.node_id != request.node_id.as_str()

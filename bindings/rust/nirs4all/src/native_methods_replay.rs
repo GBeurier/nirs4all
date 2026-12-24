@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::methods::{
     execute_loaded_methods_portable_refit_replay_v3, execute_loaded_methods_predictor_replay,
-    inspect_methods_native_predictor_descriptor_v1, MethodsPortablePredictorReplayInput,
-    MethodsPortableRefitReplayInputV3, MethodsRuntime, MethodsRuntimeIdentity,
-    MethodsRuntimeLinkage,
+    inspect_methods_native_predictor_descriptor_v1, is_browser_role_package,
+    MethodsPortablePredictorReplayInput, MethodsPortableRefitReplayInputV3, MethodsRuntime,
+    MethodsRuntimeIdentity, MethodsRuntimeLinkage,
 };
 use dag_ml_core::training::PredictionSource;
 use dag_ml_core::{
@@ -985,7 +985,10 @@ pub fn predict_methods_archive_v2_matrix(
     } = compose_methods_archive_matrix_predict(&package, input)?;
     let snapshot_path =
         configure_attested_methods_library(&input.methods_library_path, &expected_library_sha256)?;
-    inspect_package_native_predictors(archive, &package)?;
+    // The role-pipeline controller checks the models of JavaScript `run` itself.
+    if !is_browser_role_package(&package) {
+        inspect_package_native_predictors(archive, &package)?;
+    }
     require_configured_archive_methods_abi(archive, "Archive V2")?;
     let mut input = input;
     input.methods_library_path = snapshot_path;
@@ -1058,7 +1061,7 @@ pub(crate) fn predict_tuning_archive_v2_calibrated(
     let package = load_v2_predictor_package(archive)?;
     let composition = compose_methods_archive_matrix_predict(&package, input.clone())?;
     let request_json = serde_json::to_string(&composition.input.request).map_err(replay_error)?;
-    let outcome = predict_tuning_archive_v2_matrix(archive, input)?;
+    let outcome = replay_matrix(archive, input).map_err(replay_error)?;
     let result = crate::conformal_json::calibrated_prediction_json(
         &serde_json::to_string(&package).map_err(replay_error)?,
         &request_json,

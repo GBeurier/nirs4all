@@ -168,6 +168,10 @@
   `preprocessing: 'raw'` and browser tuning do not change. An archive of an
   earlier version still predicts and retrains with `mirror`. Call `run` to train
   with `interp`. JavaScript 0.10.0 cannot load an archive that uses `interp`.
+- Python, R, Octave, Rust and the command line predict with the `.n4a` that `run` writes in
+  JavaScript, also when JavaScript calibrated it, and with those of earlier versions. They
+  refused it with "N4MM declarations do not exactly cover". Only JavaScript calibrates and
+  retrains such a model.
 - `predictCalibrated` in JavaScript also returns the fields of the native
   hosts: `point_prediction`, `dimensions`, `target_names` and `guarantee`.
 - `runBrowserPortablePipeline` also evaluates classification recipes and

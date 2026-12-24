@@ -7,6 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
+import { calibrate, predictCalibrated } from '../src/conformal.js';
 import { Workflow, run, predict, retrain, exportWorkflow, load, workflowRecipe } from '../src/workflow.js';
 
 const methodsPath = process.env.NIRS4ALL_METHODS_JS;
@@ -162,4 +163,51 @@ test('Savitzky-Golay archives written with the mirror default replay as fitted a
       assert.ok(Math.abs(interp[i] - values[i]) > 0.1, `${interp[i]} ${values[i]}`);
     });
   } finally { direct.dispose(); }
+});
+
+const { NIRS4ALL_CORE_CLI: cli, N4M_LIBRARY_PATH: library } = process.env;
+test('the native hosts predict with the archives of JavaScript run', { skip: !(qualified && cli && library) }, async () => {
+  const methods = await import(pathToFileURL(methodsPath)), io = await import(pathToFileURL(ioPath));
+  dag.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
+  const X = Array.from({ length: 24 }, (_, row) => Array.from({ length: 7 }, (_, col) => Math.sin((row + 1) * (col + 1) * 0.13) + row * 0.11 + col * 0.2));
+  const y = X.map((row, i) => 2 * row[0] - row[2] + i * 0.13), options = { dagMl: dag, methods, io };
+  const rows = (first, last, labels) => record(X.slice(first, last), labels && y.slice(first, last), X.slice(first, last).map((_, i) => `r${first + i}`));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nirs4all-js-archive-'));
+  const native = (operation, archive, flags, input) => {
+    const files = { archive: 'model.n4a', input: 'input.json', output: 'output.json' };
+    fs.rmSync(path.join(directory, files.output), { force: true });
+    fs.writeFileSync(path.join(directory, files.archive), archive);
+    if (input) fs.writeFileSync(path.join(directory, files.input), JSON.stringify(input)); else delete files.input;
+    const done = spawnSync(cli, [operation, ...Object.entries({ ...files, ...flags }).flatMap(([name, value]) => [`--${name}`, value])], { cwd: directory, encoding: 'utf8' });
+    return done.status === 0 ? JSON.parse(fs.readFileSync(path.join(directory, files.output))) : done.stderr;
+  };
+  const same = (actual, expected) => {
+    assert.equal(actual.length, expected.length);
+    actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= 1e-9, `${value} ${expected[i]}`));
+  };
+  const values = (replay) => replay.outputs[0].predictions[0].values.flat();
+  const runtime = { 'methods-library': library, 'run-id': 'run:js-archive' }, refused = /saved by JavaScript run\(\).*JavaScript calibrates and retrains it/;
+  const query = { sample_ids: ['r20', 'r21', 'r22', 'r23'], x: X.slice(20) };
+  try {
+    const trained = [];
+    for (const preprocessing of ['raw', 'snv_savgol']) trained.push(await run(rows(0, 12, true), { ...options, preprocessing }));
+    // Written before Savitzky-Golay declared its edges.
+    trained.push(await load(new Uint8Array(gunzipSync(fs.readFileSync(new URL('./fixtures/workflow-mirror-0.11.0.n4a.gz', import.meta.url)))), options));
+    for (const model of trained) {
+      const replay = native('workflow-predict', model.archive, runtime, query);
+      assert.equal(typeof replay, 'object', replay);
+      same(values(replay), values(await predict(model, rows(20, 24), options)));
+      assert.match(native('workflow-predict', model.archive, runtime, { ...query, x: query.x.map((row) => row.slice(1)) }), /the model has 7 features, X has 6/);
+      assert.match(native('workflow-load', model.archive, {}), refused);
+    }
+    const cohort = rows(12, 20, true);
+    assert.match(native('conformal-calibrate', trained[1].archive, { ...runtime, 'source-id': 'spectra', destination: 'calibrated.n4a',
+      coverages: '[0.8]', 'small-sample-policy': '"error"' }, cohort), refused);
+    const calibrated = await calibrate(trained[1], cohort, { ...options, coverages: [0.8] });
+    const expected = await predictCalibrated(calibrated, rows(20, 24), options);
+    const actual = native('conformal-predict', calibrated.archive, runtime, query);
+    assert.equal(typeof actual, 'object', actual);
+    const bounds = ({ point_prediction: point, interval_block: block }) => [point.values.flat(), ...['lower', 'upper'].map((side) => block.intervals[0].cells.flat().map((cell) => cell[side]))];
+    bounds(actual).forEach((side, i) => same(side, bounds(expected)[i]));
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

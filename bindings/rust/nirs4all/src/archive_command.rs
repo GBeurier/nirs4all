@@ -1585,7 +1585,9 @@ fn workflow_predict(values: &BTreeMap<String, OsString>, conformal: bool) -> Res
     )?;
     if conformal {
         let package = archive.predictor_package()?;
-        if package.execution_bundle.native_hpo_resume_state.is_some() {
+        if package.execution_bundle.native_hpo_resume_state.is_some()
+            || crate::methods_contracts::is_browser_role_package(package)
+        {
             let presentation = crate::native_methods_replay::predict_tuning_archive_v2_calibrated(
                 &archive, request,
             )?;

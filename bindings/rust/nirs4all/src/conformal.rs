@@ -234,6 +234,9 @@ pub fn calibrate_archive_from_file(
         .training_outcome()
         .map_err(|e| e.to_string())?
         .clone();
+    if crate::methods_contracts::is_browser_role_package(&pkg) {
+        return Err(crate::methods_contracts::BROWSER_ROLE_REFUSAL.into());
+    }
     if training.outcome_fingerprint != pkg.training_outcome.outcome_fingerprint {
         return Err("training outcome differs from archived package".into());
     }

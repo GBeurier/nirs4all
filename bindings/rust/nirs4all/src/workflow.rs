@@ -219,6 +219,9 @@ pub fn preflight_workflow_archive_path(path: &Path) -> Result<(), String> {
 pub fn dense_regression_workflow_config(
     package: &dag_ml_core::PortablePredictorPackage,
 ) -> Result<Value, String> {
+    if crate::methods_contracts::is_browser_role_package(package) {
+        return Err(crate::methods_contracts::BROWSER_ROLE_REFUSAL.into());
+    }
     bounded_workflow_config(&serde_json::to_value(package).map_err(|error| error.to_string())?)
 }
 

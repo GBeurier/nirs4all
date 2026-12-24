@@ -11,6 +11,20 @@ pub const METHODS_PLS_ROLE_PROFILE: &str = "n4m.pls_role_pipeline.v1";
 pub const METHODS_NATIVE_REGRESSION_CONTROLLER: &str = "controller:methods.native.regression";
 pub const METHODS_NATIVE_REGRESSION_PLUGIN: &str = "dagml.methods.native.regression";
 pub const METHODS_NATIVE_REGRESSION_VERSION: &str = "1.0.0";
+/// The role pipelines that JavaScript `run` saves; native hosts only predict with them.
+pub(crate) const METHODS_BROWSER_CONTROLLER: &str = "controller:methods.wasm.regression";
+pub(crate) const METHODS_BROWSER_PLUGIN: &str = "dagml.methods.wasm.regression";
+pub(crate) const METHODS_BROWSER_VERSION: &str = "1.0.0";
+pub(crate) const BROWSER_ROLE_REFUSAL: &str = "this model was saved by JavaScript run(): this host only predicts with it, JavaScript calibrates and retrains it";
+
+/// Whether the models of a package are the role pipelines of JavaScript `run`.
+pub(crate) fn is_browser_role_package(package: &dag_ml_core::PortablePredictorPackage) -> bool {
+    let records = &package.execution_bundle.refit_artifacts;
+    !records.is_empty()
+        && records
+            .iter()
+            .all(|record| record.controller_id.as_str() == METHODS_BROWSER_CONTROLLER)
+}
 
 fn refuse(reason: &str) -> DagMlError {
     DagMlError::RuntimeValidation(format!("native PLS phase profile: {reason}"))
