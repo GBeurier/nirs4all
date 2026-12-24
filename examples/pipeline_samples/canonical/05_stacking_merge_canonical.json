@@ -3,7 +3,12 @@
   "description": "",
   "pipeline": [
     {
-      "class": "sklearn.preprocessing._data.MinMaxScaler"
+      "class": "n4m:preprocessing.derivatives.savitzky_golay",
+      "params": {
+        "window_length": 11,
+        "polyorder": 2,
+        "mode": "interp"
+      }
     },
     {
       "y_processing": {

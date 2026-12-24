@@ -10,8 +10,13 @@
 # This pipeline demonstrates ensemble stacking via prediction merging.
 
 pipeline:
-  # Step 1: Feature scaling
-  - class: sklearn.preprocessing.MinMaxScaler
+  # Step 1: Smoothing. Scaling each wavelength here would change the shape of
+  # the spectra before the scatter corrections (SNV, MSC) of the branches.
+  - class: n4m:preprocessing.derivatives.savitzky_golay
+    params:
+      window_length: 11
+      polyorder: 2
+      mode: interp
 
   # Step 2: Target scaling
   - y_processing:
