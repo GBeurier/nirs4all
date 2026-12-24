@@ -325,13 +325,15 @@ fn role_pipeline(ctx: &Context, recipe: &Value) -> Result<RolePipeline, String> 
     RolePipeline::new(ctx, &steps).map_err(native)
 }
 
-/// Names in a recipe step the values of its state that the step alone would not give: Methods
+/// The recipe step `token` with the values of its state that the step alone would not give: Methods
 /// changed defaults since. The ABI of a state says nothing: a later release can write it again.
-fn name_former_defaults(ctx: &Context, token: &mut Value, state: &[u8]) -> Result<(), String> {
-    let (id, given) = recipe_step(ctx, token)?;
-    let present = roles::Estimator::new(ctx, &id, Some(&given)).map_err(native)?;
-    let present = present.params(ctx).map_err(native)?;
-    let state = roles::Estimator::from_n4me(ctx, state).map_err(native)?;
+/// A state that Methods refuses changes nothing: a retrain is its remedy.
+pub(crate) fn name_former_defaults(mut token: Value, state: &[u8]) -> Result<Value, String> {
+    let ctx = &Context::new().map_err(native)?;
+    let (id, present) = recipe_step(ctx, &token)?;
+    let Ok(state) = roles::Estimator::from_n4me(ctx, state) else {
+        return Ok(token);
+    };
     let held = state.params(ctx).map_err(native)?;
     for param in roles::method_info(&id).map_err(native)?.params {
         let read = |params: &Params| -> Result<Value, String> {
@@ -349,12 +351,12 @@ fn name_former_defaults(ctx: &Context, token: &mut Value, state: &[u8]) -> Resul
         let value = read(&held)?;
         if value != read(&present)? {
             if token.is_string() {
-                *token = json!({"class": token.take()});
+                token = json!({"class": token});
             }
             token["params"][&param.name] = value;
         }
     }
-    Ok(())
+    Ok(token)
 }
 
 fn matrix(data: &[f64], rows: usize, cols: usize) -> Result<MatrixRef<'_>, String> {
@@ -573,7 +575,7 @@ impl N4mRolePipeline {
                     step.method_id
                 ));
             }
-            name_former_defaults(&ctx, token, payload)?;
+            *token = name_former_defaults(token.take(), payload)?;
         }
         let fitted = Self::fitted(&recipe, pipeline, class_names)?;
         if fitted.n_features as u64 != n_features {
@@ -1017,11 +1019,7 @@ mod tests {
             data: numbers(&oracle["y_train"]),
             cols: 1,
         };
-        // The recipe names the former values. Methods 1.11 also changed the centring of
-        // robust PLS, which no state holds: this preset gives the one of 1.10.
-        let mut recipe = replayed.recipe().clone();
-        recipe["pipeline"][2]["params"]["preset"] = "chemometrics_1_4_4".into();
-        let refit = N4mRolePipeline::fit_recipe(&recipe, &x, n, p, None, &y).unwrap();
+        let refit = N4mRolePipeline::fit_recipe(replayed.recipe(), &x, n, p, None, &y).unwrap();
         let expected = numbers(&candidate["r_refit"]["predict"]);
         let diff = max_diff(&values(refit.predict(&x_test, m, None).unwrap()), &expected);
         eprintln!("rust-fitted regression vs Methods 1.10 max diff {diff:e}");
@@ -1062,7 +1060,10 @@ mod tests {
             _ => values(model.predict(&x_test, m, None).unwrap()),
         };
         for (name, former) in [
-            ("robust_pls", json!({"huber_k": 1.345, "max_irls_iter": 5})),
+            (
+                "robust_pls",
+                json!({"huber_k": 1.345, "max_irls_iter": 5, "preset": "chemometrics_1_4_4"}),
+            ),
             ("sparse_pls_da", json!({"classifier": "indicator"})),
             (
                 "random_subspace_pls",
@@ -1091,12 +1092,7 @@ mod tests {
                 assert_eq!(&named[key], value, "{name}.{key}");
             }
 
-            let mut recipe = loaded.recipe().clone();
-            if name == "robust_pls" {
-                // The centring of 1.10, which its states do not hold.
-                recipe["pipeline"][0]["params"]["preset"] = "chemometrics_1_4_4".into();
-            }
-            let fit = refit(name, &recipe);
+            let fit = refit(name, loaded.recipe());
             let refitted = numbers(&expected["predictions"][name]);
             let diff = max_diff(&output(name, &fit), &refitted);
             let text = refit(name, &envelope["recipe"]);
@@ -1122,7 +1118,8 @@ mod tests {
                 let kept = N4mRolePipeline::from_json(&envelope.to_string()).unwrap();
                 assert_eq!(
                     kept.recipe()["pipeline"][0]["params"],
-                    json!({"max_irls_iter": 5, "huber_k": 1.345})
+                    json!({"max_irls_iter": 5, "huber_k": 1.345, "centring": "column_median",
+                        "preset": "chemometrics_1_4_4"})
                 );
             }
         }

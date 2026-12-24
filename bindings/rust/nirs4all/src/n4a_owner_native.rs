@@ -485,10 +485,13 @@ pub(crate) fn retrain_stored(
     stored: &StoredTraining,
     request: NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeProduction> {
+    configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
+    let (recipe, outcome) = (stored.recipe.clone(), &stored.view.outcome);
+    let recipe = crate::pipeline_workflow::retrain_recipe(recipe, outcome);
     produce_n4a_native_with_view(NativeProduceRequest {
         record: request.record,
         source_id: &stored.view.source_id,
-        recipe: &stored.recipe,
+        recipe: &recipe.map_err(NativeActionError::Record)?,
         runtime: request.runtime,
         run_id: request.run_id,
         container_id: request.container_id,

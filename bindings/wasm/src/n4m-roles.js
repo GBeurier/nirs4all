@@ -250,6 +250,9 @@ export class N4mRolePipeline {
         pipeline.dispose();
         pipeline = labelled;
       }
+      pipeline.stepsInfo().forEach(({ stateIndex }, i) => {
+        if (stateIndex >= 0) steps[i] = nameFormerDefaults(methods, steps[i], payloads[stateIndex]);
+      });
       return await N4mRolePipeline.#wrap(recipe, pipeline, methods);
     } catch (error) {
       pipeline.dispose();
@@ -604,6 +607,19 @@ function fitOperands(methods, { fitInputs, rowInputs, sampleIds, targetDomain, o
   }
   if (inputs.externalParameter !== undefined && sampleIds === undefined) requireOperandAbi(methods, 'externalParameter', 28);
   return inputs;
+}
+
+/** The rule of `name_former_defaults` in the Rust sources of Core, for a recipe step and its N4ME state. */
+export function nameFormerDefaults(methods, token, bytes) {
+  let state;
+  try { state = methods.NativeEstimator.fromN4me(bytes); } catch { return token; }
+  try {
+    const present = new (methods.methodClass(stepMethodId(token)))(token.params ?? {}).getParams();
+    const former = Object.entries(state.getParams())
+      .filter(([name, value]) => JSON.stringify(value) !== JSON.stringify(present[name]));
+    if (former.length === 0) return token;
+    return { class: token.class ?? token, params: { ...token.params, ...Object.fromEntries(former) } };
+  } finally { state.dispose(); }
 }
 
 function stepMethodId(token) {

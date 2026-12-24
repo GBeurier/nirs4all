@@ -1047,6 +1047,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     if let Some(operands) = record.get("operands") {
                         retrain["operands"] = operands.clone();
                     }
+                    // The schema of release 1.10. A stack takes no method with a changed default.
+                    if model["schema"] == "nirs4all.native-pipeline.v1" {
+                        retrain["retrain_of"] = model["training_outcome"].clone();
+                    }
                     crate::pipeline_workflow::run_pipeline(
                         &retrain,
                         model["config"]["source_id"]

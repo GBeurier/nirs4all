@@ -517,6 +517,11 @@ pub(crate) mod n4m_roles {
         )?)
     }
 
+    pub(crate) fn name_former_defaults(token: Value, state: &[u8]) -> Transport<Value> {
+        let state = Uint8Array::from(state).into();
+        decode(call("formerDefaults", &[token.to_string().into(), state])?)
+    }
+
     pub struct N4mRolePipeline;
     impl N4mRolePipeline {
         pub fn from_refit_states(recipe: &Value, states: &[&[u8]]) -> Transport<Value> {

@@ -1,5 +1,5 @@
 import { ownerCoordinates } from '../n4m-role-spectra.js';
-import { roleEnvelope } from '../n4m-roles.js';
+import { nameFormerDefaults, roleEnvelope } from '../n4m-roles.js';
 import { wireOutputs, n4mProcedureOutputsJson } from './n4m_procedure_chart.mjs';
 import { analysis } from './browser-analysis.mjs';
 
@@ -171,6 +171,7 @@ export function bindOperations(methods, native, options, inspectState) {
       String(inspectState(methods, payloads.get(model), catalog.get(model.methodId), {}).bits),
     check: (model, id, params) =>
       inspectState(methods, payloads.get(model), catalog.get(id), Object.fromEntries(parseExact(params))),
+    formerDefaults: (token, bytes) => exactJson(nameFormerDefaults(methods, parseExact(token), bytes)),
     rolePipeline: (steps) => methods.RolePipeline.fromSteps(parseExact(steps)),
     roleFit: (pipeline, x, { y, labels, ...inputs }, featureNames) => {
       if (y !== undefined && labels !== undefined) throw new TypeError('Expected either targets or class IDs');

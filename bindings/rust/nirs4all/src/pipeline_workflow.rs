@@ -67,6 +67,32 @@ pub(crate) fn type_native_recipe(
     recipe.type_params(&manifest)
 }
 
+/// The recipe of a retrain: each step names the values that its refit state holds and that the
+/// recipe and the selected candidate would not give any more. Needs a configured Methods runtime.
+pub(crate) fn retrain_recipe(
+    mut recipe: NativePipelineRecipe,
+    outcome: &TrainingOutcome,
+) -> Result<NativePipelineRecipe, String> {
+    let (first, last) = (recipe.splitter().is_some(), recipe.steps.len() - 1);
+    for record in &outcome.execution_bundle.refit_artifacts {
+        let index = record.node_id.as_str().strip_prefix("transform:");
+        let index = index.and_then(|index| index.parse::<usize>().ok());
+        let step = &mut recipe.steps[index.map_or(last, |index| index + usize::from(first))];
+        let known = n4m::roles::method_info(&step.method_id).map_err(|e| e.to_string())?;
+        let plan = &outcome.effective_plan.node_plans[&record.node_id];
+        let mut given = plan.params.clone();
+        given.retain(|name, _| known.params.iter().any(|param| &param.name == name));
+        let class = format!("n4m:{}", step.method_id);
+        let token = serde_json::json!({"class": class, "params": given});
+        let state = &outcome.execution_bundle.raw_artifact_payloads[&record.artifact.id];
+        let named = crate::n4m_roles::name_former_defaults(token, state)?;
+        let mut named = named["params"].as_object().cloned().unwrap_or_default();
+        named.retain(|name, _| !given.contains_key(name));
+        step.params.extend(named);
+    }
+    Ok(recipe)
+}
+
 fn native_controller_manifests(
     library: &Path,
     recipe: &mut NativePipelineRecipe,
@@ -400,6 +426,7 @@ fn execute_native(
             != 2 + usize::from(o.contains_key("operands"))
                 + usize::from(o.contains_key("prediction_names"))
                 + usize::from(o.contains_key("folds"))
+                + usize::from(o.contains_key("retrain_of"))
             || !o.contains_key("dataset")
             || !o.contains_key("pipeline")
     }) {
@@ -409,6 +436,13 @@ fn execute_native(
     }
     let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
+    if let Some(outcome) = record.get("retrain_of") {
+        let outcome: TrainingOutcome =
+            serde::Deserialize::deserialize(outcome).map_err(|e| e.to_string())?;
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        recipe = retrain_recipe(recipe, &outcome)?;
+    }
     let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
         &record["dataset"],
         source_id,

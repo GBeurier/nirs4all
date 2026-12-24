@@ -1011,3 +1011,47 @@ test('an exported recipe keeps integers beyond 2^53', async (t) => {
   await assert.rejects(N4mRolePipeline.fromJSON(text.replaceAll('9007199254740991', '9007199254740993'), { methods }),
     /9007199254740991 in the state but 9007199254740993 in the recipe/);
 });
+
+test('an envelope of 1.10 names its values and retrains as 1.10', async (t) => {
+  const methods = await loadMethods(t);
+  if (!methods) return;
+  // Written and refitted by the published release 1.10.
+  const written = new URL('../../rust/nirs4all/tests/parity/', import.meta.url);
+  const load = (path) => JSON.parse(readFileSync(new URL(path, written), 'utf8'));
+  const published = load('fixtures/portable_roles_v8_published_1_10.json');
+  const refits = load('expected/portable_roles_v8_published_1_10_refit.json');
+  const heldOut = matrix(published.x_test);
+  const flat = { ...heldOut, data: Float64Array.from(published.x_test.flat()) };
+  const former = {
+    robust_pls: { huber_k: 1.345, max_irls_iter: 5, preset: 'chemometrics_1_4_4', centring: 'column_median' },
+    sparse_pls_da: { classifier: 'indicator' },
+    lw_pls: { n_neighbors: 12, lambda_in_similarity: 0 },
+  };
+  for (const [name, params] of Object.entries(former)) {
+    const { envelope: stored, predictions } = published.cases[name];
+    const classifier = name === 'sparse_pls_da';
+    const y = classifier ? refits.labels_train : refits.y_train;
+    const output = (model) => Array.from(classifier
+      ? model.pipeline.decisionFunction(flat).data : model.predict(heldOut).data);
+
+    const model = await N4mRolePipeline.fromJSON(JSON.stringify(stored), { methods });
+    if (classifier) assert.deepEqual(model.predict(heldOut).labels, predictions);
+    else assert.ok(maxAbsDiff(output(model), predictions) <= 1e-9, name);
+    assert.deepEqual(model.recipe.pipeline[0].params, params, name);
+
+    const again = await model.retrain({ ...matrix(refits.x_train), y }, { methods });
+    const difference = maxAbsDiff(output(again), refits.predictions[name]);
+    t.diagnostic(`${name}: retrain vs 1.10 ${difference}`);
+    assert.ok(difference <= 1e-9, `${name}: ${difference}`);
+
+    // A model of this release keeps the text of its recipe.
+    const text = await N4mRolePipeline.fit(stored.recipe, { ...matrix(refits.x_train), y }, { methods });
+    const reloaded = await N4mRolePipeline.fromJSON(JSON.stringify(text.toJSON({ allowTrainingRows: true })), { methods });
+    assert.deepEqual(reloaded.recipe, stored.recipe);
+    for (const each of [model, again, text, reloaded]) each.dispose();
+  }
+  // A value that the recipe names is never replaced.
+  const contradiction = structuredClone(published.cases.robust_pls.envelope);
+  contradiction.recipe.pipeline[0] = { class: 'n4m:models.regularized.robust_pls', params: { max_irls_iter: 30 } };
+  await assert.rejects(N4mRolePipeline.fromJSON(contradiction, { methods }), /'max_irls_iter' is 5 in the state but 30 in the recipe/);
+});

@@ -19,17 +19,17 @@
   [native workspaces](docs/native_workspace.md).
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
-- A role envelope (`nirs4all.n4m.trained_pipeline.v8`) saved up to release 1.10 is
-  trained again with the values it was trained with. `N4mRolePipeline.recipe` (Python),
-  `N4mRolePipeline::recipe()` (Rust) and the `recipe` that `role-apply` now returns
-  (command line, `nirs4all.roleOperation('apply', ...)` in Octave) name the former
-  defaults that the states hold, when the envelope did not write them. Robust PLS also
-  changed its centring in Methods 1.11, which the states do not hold: add
-  `preset="chemometrics_1_4_4"` to its recipe for the numbers of 1.10. In JavaScript
-  the recipe keeps its text, and a `.n4a` archive that leaves such a parameter out is
-  trained again with the defaults of Methods 1.11 in every language. Write the former
-  values in the recipe to keep them; the changelog of Methods 1.11 names them. A sample
-  filter keeps no state: write `threshold` for `filters.y_outlier`.
+- A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a
+  `pipeline-retrain` model saved up to release 1.10 is trained again with the values it
+  was trained with, in every language. Its recipe then names the former defaults that
+  the saved states hold. One exception: a sample filter keeps no state, so write the
+  `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10.
+  `NativePipeline.retrain` of Python, `retrain` of a browser pipeline and
+  `native-multimodal` models still take the present defaults for what their recipe
+  leaves out.
+- A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
+  it, because Methods 1.11 has another search engine. Finish a search before the update,
+  or run it again.
 - An experiment whose `predictions.parquet` is compressed is refused, on import
   and on reading. The browser module could not read it.
 - **Changed results.** A portable recipe that names Savitzky-Golay by an owner ID
