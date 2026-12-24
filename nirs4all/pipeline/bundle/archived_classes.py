@@ -19,6 +19,9 @@ from nirs4all.operators._removed_names import AOM_MODULES, REPLACEMENTS, current
 
 
 class StandardNormalVariate(TransformerMixin, BaseEstimator):
+    def __init__(self, axis: int = 1, with_mean: bool = True, with_std: bool = True, ddof: int = 0, copy: bool = True):  # A retrain clones the step.
+        self.axis, self.with_mean, self.with_std, self.ddof, self.copy = axis, with_mean, with_std, ddof, copy
+
     def fit(self, X: Any, y: Any = None) -> Any:
         return self
 
@@ -29,6 +32,9 @@ class StandardNormalVariate(TransformerMixin, BaseEstimator):
 
 
 class SavitzkyGolay(StandardNormalVariate):
+    def __init__(self, window_length: int = 11, polyorder: int = 3, deriv: int = 0, delta: float = 1.0, *, copy: bool = True):
+        self.window_length, self.polyorder, self.deriv, self.delta, self.copy = window_length, polyorder, deriv, delta, copy
+
     def transform(self, X: Any) -> np.ndarray:
         X, params = np.asarray(X), {name: getattr(self, name) for name in ("window_length", "polyorder", "deriv", "delta")}
         return np.asarray(import_module("n4m.transform.smoothing").SavitzkyGolay(**params, mode="interp").transform(X), dtype=np.float32 if X.dtype == np.float32 else np.float64)

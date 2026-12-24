@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from n4m import roles
+from sklearn.base import clone
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle.archived_classes import load_archived, rename_steps
@@ -39,9 +40,11 @@ def test_removed_transforms_give_the_values_of_n4m_in_the_input_type(tmp_path: P
         ("nirs", "SavitzkyGolay", {"window_length": 7, "polyorder": 2, "deriv": 1, "delta": 2.0, "copy": True},
          roles.SavitzkyGolay(window_length=7, polyorder=2, deriv=1, delta=2.0, mode="interp").fit_transform(X)),
     ):
-        values = load_archived(_member(tmp_path, transforms + module, name, state), "1.10.0").transform(X)
-        assert values.dtype == dtype
-        np.testing.assert_array_equal(values, np.asarray(now, dtype=dtype))
+        archived = load_archived(_member(tmp_path, transforms + module, name, state), "1.10.0")
+        for step in (archived, clone(archived)):  # A retrain clones the step: its settings must stay.
+            values = step.transform(X)
+            assert values.dtype == dtype
+            np.testing.assert_array_equal(values, np.asarray(now, dtype=dtype))
 
 
 @pytest.mark.parametrize("module,name,action", [

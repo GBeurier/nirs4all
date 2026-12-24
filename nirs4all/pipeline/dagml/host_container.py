@@ -638,7 +638,7 @@ def former_engine_message(source: N4aSource | None) -> str:
     exporter = f"nirs4all {version}" if version else f"an older nirs4all that did not record its version ({(manifest or {}).get('exported_at', 'no date')})"
     return (
         f"this legacy .n4a model requires conversion: {exporter} exported it without a DAG model. "
-        "nirs4all.pipeline.bundle.BundleLoader(path).predict(X) still reads it; for every other use, run and export the pipeline again"
+        "nirs4all.pipeline.bundle.BundleLoader(path).predict(X) can still read some of these files; otherwise run the pipeline again and export it with result.export"
     )
 
 
