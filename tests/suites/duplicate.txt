@@ -16,7 +16,6 @@ tests/unit/data/test_predictions.py::TestPredictions::test_top_group_by_with_ret
 tests/unit/data/test_predictions_store.py::TestPredictionsFilter
 tests/unit/data/test_predictions_store.py::TestPredictionsTop
 tests/unit/data/test_predictions_store.py::TestResultBestScore
-tests/unit/operators/transforms/test_scalers.py::TestSNV
 tests/unit/pipeline/config/test_generator_phase1.py
 tests/unit/pipeline/config/test_pipeline_config_separation_gen_keys.py
 tests/unit/pipeline/execution/refit/test_p4a_advanced_refit.py::TestInferAscending

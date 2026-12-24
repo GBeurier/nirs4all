@@ -262,7 +262,6 @@ tests/unit/operators/data/test_merge_config.py::TestMergeMode
 tests/unit/operators/data/test_merge_config.py::TestSelectionStrategy
 tests/unit/operators/data/test_merge_config.py::TestShapeMismatchStrategy
 tests/unit/operators/data/test_rep_fusion.py
-tests/unit/operators/transforms/test_resampler_catalog.py::test_resampling_runs_through_pipeline_controller_and_persists_predictions
 tests/unit/operators/transforms/test_sequence.py
 tests/unit/operators/transforms/test_sequence_domain.py
 tests/unit/optimization/test_audit_fold_preprocessing.py::test_finetuning_feature_selection_matches_independent_training_only_fit
