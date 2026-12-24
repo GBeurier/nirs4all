@@ -202,12 +202,15 @@ def test_group_sparse_recipe_rejects_unknown_parameter() -> None:
     [
         ("n4m.Ridge", [1.119585507454503, 2.2247502591042467, 0.8880639379404299]),
         ("n4m.RidgePLS", [1.0198316595260772, 2.1663592175515474, 0.9217940505573639]),
-        ("n4m.RobustPLS", [1.2000108169670543, 1.5460522175157725, 0.7548630520848121]),
+        # chemometrics::prm(opt="l1m", fairct=4) of R chemometrics 1.4.4, limited to 5 iterations, with an L1 median
+        # exact to rounding and each score less its own median (prm_l1m.R of nirs4all-methods, recycled=FALSE).
+        ("n4m.RobustPLS", [1.289905544103506, 2.228203596765503, 0.5768445811401308]),
         ("n4m.CPPLS", [0.9908421322688001, 2.2185030364862115, 0.9364520576202219]),
         ("n4m.SparseSIMPLS", [0.9908421322687999, 2.2185030364862115, 0.9364520576202217]),
         ("n4m.ECR", [1.1953068770625324, 2.0055006340124004, 0.4704252881332379]),
         ("n4m.ContinuumRegression", [0.9908421322688001, 2.21850303648621, 0.9364520576202217]),
-        ("n4m.MIRPLS", [1.184521178890891, 2.2497913086895096, 0.26128963080778034]),
+        # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (1.000001 a'a).
+        ("n4m.MIRPLS", [1.1845212449051223, 2.249790792971598, 0.2612902009884681]),
     ],
 )
 def test_affine_recipe_held_out_matches_reference(alias: str, expected: list[float]) -> None:
@@ -217,6 +220,8 @@ def test_affine_recipe_held_out_matches_reference(alias: str, expected: list[flo
     y = 1.3 + 0.7 * X[:, 1] - 0.4 * X[:, 5]
     X_test = X[[1, 7, 16], :] + 0.031
     params = {} if alias == "n4m.Ridge" else {"n_components": 2}
+    if alias == "n4m.RobustPLS":  # Later iterations multiply the rounding errors on these data: 1e-7 after 30.
+        params["max_irls_iter"] = 5
     operator = StepParser().parse({"model": {"class": alias, "params": params}}).operator
     np.testing.assert_allclose(operator.fit(X, y).predict(X_test), expected, rtol=0, atol=1e-10)
 
