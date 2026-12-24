@@ -578,7 +578,7 @@ class TestDatasetGenerator:
         # Repetition
         if spec.repetition and spec.repetition_column:
             config["repetition"] = spec.repetition_column
-            config["repetition_method"] = spec.repetition_method
+            config["aggregate_method"] = spec.repetition_method
 
         # Folds
         if spec.custom_folds:
@@ -965,7 +965,7 @@ class TestDatasetGenerator:
             repetition_column="sample_id",
             repetition_method="mean",
             include_metadata=True,
-            extra_config={"repetition_exclude_outliers": True},
+            extra_config={"aggregate_exclude_outliers": True},
         ))
 
         # E06: Three scans per specimen, classified by the dominant component.

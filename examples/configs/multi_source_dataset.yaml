@@ -36,4 +36,4 @@ task_type: regression
 
 # Aggregation (if samples have replicates)
 repetition: sample_id
-repetition_method: mean
+aggregate_method: mean

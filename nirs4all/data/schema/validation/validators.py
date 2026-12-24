@@ -144,6 +144,7 @@ class ConfigValidator:
         self._validate_task_type(normalized, errors, warnings)
         self._validate_loading_params(normalized, errors, warnings)
         self._validate_aggregation(normalized, errors, warnings)
+        self._validate_known_keys(normalized, errors, warnings)
 
         if self.check_file_existence:
             self._validate_file_existence(normalized, errors, warnings)
@@ -244,7 +245,7 @@ class ConfigValidator:
                 params = config.get(params_key)
                 if params is None:
                     continue
-                if params_key == "val_x_params" and isinstance(params, list):
+                if data_type == "x" and isinstance(params, list):
                     for i, source_params in enumerate(params):
                         self._validate_params_dict(source_params, f"{params_key}[{i}]", errors, warnings)
                 else:
@@ -336,6 +337,23 @@ class ConfigValidator:
                     value=aggregate_method,
                     suggestion=f"Valid values: {valid_methods}"
                 ))
+
+    def _validate_known_keys(
+        self,
+        config: dict[str, Any],
+        errors: list[ValidationError],
+        warnings: list[ValidationWarning]
+    ) -> None:
+        """Warn about a key that a run ignores, such as a key with a typing error."""
+        from nirs4all.data.loaders.loader import _LOADING_PARAM_KEYS, _TABLE_OPTIONS
+
+        from ..config import DatasetConfigSchema
+
+        known = {*DatasetConfigSchema.model_fields, *_LOADING_PARAM_KEYS, *_TABLE_OPTIONS,
+                 "folder", "metadata", "partition", "partitions", "repetition", "target_column", "targets"}
+        for key in config:
+            if key not in known and not str(key).startswith("_"):
+                warnings.append(ValidationWarning(code="UNKNOWN_KEY", message=f"Unknown key '{key}'. A run ignores it.", field=str(key)))
 
     def _validate_file_existence(
         self,

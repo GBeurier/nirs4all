@@ -124,7 +124,7 @@ class FolderParser(BaseParser):
         if not path.exists():
             return ParserResult(
                 success=False,
-                errors=[f"Folder does not exist: {folder_path}"],
+                errors=[f"{'File' if path.suffix else 'Folder'} does not exist: {folder_path}"],
                 source_type="folder"
             )
 

@@ -389,6 +389,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accuracy goes from 0.594 to 0.946.
 - Targets given as bytes, for example from an HDF5 file, are read as UTF-8 text.
   The labels of a prediction are text: they were bytes.
+- A CSV file of spectra with another delimiter or a decimal comma gives a message
+  that names the format found and the `global_params` to declare. A cell of text
+  gives a message with this text. Both said only `NA values detected`, with the
+  name of a column.
+- The message for a missing data file is `File does not exist: ...`. It was in
+  French for a path in a configuration, and spoke of a folder for a path given to
+  `run` or `predict`.
+- `nirs4all dataset export` works. It always stopped with `cannot import name
+  'SerializationFormat'`.
+- `nirs4all dataset validate` accepts `sources:` and `variations:` files that `run`
+  accepts. It stopped with `Expected dict for train_x_params, got list`. It also
+  warns about a key that a run ignores, such as a key with a typing error.
 
 ### Folds, groups and tuning
 
@@ -982,6 +994,9 @@ refused now get a message that says what to write instead.
   probability of the class that you select, in the order of the sorted labels.
   This applies to both explainer backends. Labels 0, 1, 2, ... and regressors
   keep their values.
+- A regressor such as `PLSRegression` on text labels gives a warning. It learns
+  the numbers of the labels as quantities, and the run gave an RMSE without a
+  message. The warning names the classifier to use. Results stay the same.
 - SHAP of a classifier without `predict_proba`, such as `SVC` or
   `RidgeClassifier`, now gives a warning. The values explain the number of the
   predicted class, so classes 0, 1, 2 and 10, 20, 40 give different values for

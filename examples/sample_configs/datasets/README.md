@@ -83,9 +83,9 @@ Multi-instrument datasets and sample aggregation.
 | `E01_dual_source` | `sources: [NIR, MIR]` | Two spectral sources (NIR + MIR) |
 | `E02_nir_markers` | `sources: [NIR, markers]` | NIR spectra + auxiliary marker features |
 | `E03_shared_targets` | `shared_targets` entries with `path` and `partition` | Both sources share one target file per partition |
-| `E04_aggregate_mean` | `repetition: sample_id`, `repetition_method: mean` | Mean aggregation across repeated scans |
-| `E05_aggregate_outliers` | `repetition_exclude_outliers: true` | Mean aggregation with outlier exclusion enabled |
-| `E06_repeated_classification` | `repetition: sample_id`, `repetition_method: vote` | Three-class voting across repeated scans |
+| `E04_aggregate_mean` | `repetition: sample_id`, `aggregate_method: mean` | Mean aggregation across repeated scans |
+| `E05_aggregate_outliers` | `aggregate_exclude_outliers: true` | Mean aggregation with outlier exclusion enabled |
+| `E06_repeated_classification` | `repetition: sample_id`, `aggregate_method: vote` | Three-class voting across repeated scans |
 
 E01–E03 use the same row order in every source, target and metadata file within a partition. Only metadata contains `sample_id`. E01 and E02 supply `train_y` and `test_y` directly.
 

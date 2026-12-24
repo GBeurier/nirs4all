@@ -17,4 +17,4 @@ test_y: sample_datasets/E04_aggregate_mean/Yval.csv
 train_group: sample_datasets/E04_aggregate_mean/Mcal.csv
 test_group: sample_datasets/E04_aggregate_mean/Mval.csv
 repetition: sample_id
-repetition_method: mean
+aggregate_method: mean

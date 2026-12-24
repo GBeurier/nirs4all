@@ -15,7 +15,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.cli.commands import dataset as dataset_cli
 from nirs4all.cli.commands import workspace as workspace_cli
-from nirs4all.data import SpectroDataset
+from nirs4all.data import DatasetConfigs, SpectroDataset
 from nirs4all.workspace.store import WorkspaceStore
 
 
@@ -225,3 +225,19 @@ def test_dataset_warnings_preserve_code_message_and_field(tmp_path, capsys, form
         assert all(message["severity"] == "warning" for message in report["messages"])
         assert {message["context"]["field"] for message in report["messages"]} == {"train_x", "train_y"}
         assert all(message["code"] == "FILE_NOT_FOUND" for message in report["messages"])
+
+
+@pytest.mark.parametrize("format", ["json", "yaml"])
+def test_dataset_export_writes_a_configuration_that_loads_the_same_data(tmp_path, format):
+    np.savetxt(tmp_path / "x.csv", np.arange(12.0).reshape(4, 3), delimiter=",", header="1100,1110,1120", comments="")
+    np.savetxt(tmp_path / "y.csv", np.arange(4.0), header="protein", comments="")
+    source, exported = tmp_path / "dataset.json", tmp_path / f"exported.{format}"
+    source.write_text(json.dumps({"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv"), "global_params": {"delimiter": ",", "header_unit": "nm"}}))
+    parser = argparse.ArgumentParser()
+    dataset_cli.add_dataset_commands(parser.add_subparsers())
+    args = parser.parse_args(["dataset", "export", str(source), "-o", str(exported), "--format", format])
+    args.func(args)
+    expected, loaded = (DatasetConfigs(str(path)).get_dataset_at(0) for path in (source, exported))
+    np.testing.assert_array_equal(loaded.x({}), expected.x({}))
+    np.testing.assert_array_equal(loaded.y({}), expected.y({}))
+    assert loaded.headers(0) == expected.headers(0) and loaded.header_unit(0) == expected.header_unit(0) == "nm"

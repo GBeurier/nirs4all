@@ -145,6 +145,13 @@ def test_missing_folder_error_is_actionable(tmp_path):
         DatasetConfigs(str(tmp_path / "does_not_exist"))
 
 
+def test_a_missing_file_is_named_as_a_file(tmp_path):
+    path = str(tmp_path / "nope.csv")
+    for config in (path, {"train_x": path}):
+        with pytest.raises(ValueError, match=r"File does not exist: .*nope\.csv"):
+            DatasetConfigs(config).get_dataset_at(0)
+
+
 def test_bare_csv_input_loads_as_a_dataset(tmp_path):
     path = _write(tmp_path, "spectra.csv")
     dataset = DatasetConfigs(path).get_dataset_at(0)

@@ -179,3 +179,14 @@ def test_a_classifier_keeps_text_labels(labels: np.ndarray, tmp_path: Path) -> N
             archive = result.export(tmp_path / "model.n4a")
     reference = LogisticRegression().fit(X[:48], labels[:48])
     np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).y_pred), reference.predict(X[48:60]))
+
+
+@pytest.mark.parametrize("source", ["array", "file"])
+def test_a_regressor_on_text_labels_gives_a_warning(source: str, tmp_path: Path) -> None:
+    labels = np.array(["barley", "maize", "wheat"])[GRADE]
+    data = _dataset(labels) if source == "array" else _files(tmp_path, labels)
+    with pytest.warns(UserWarning, match=r"text labels \(barley, maize, wheat\) and the model is a regressor.*PLSDA of n4m.roles"):
+        nirs4all.run([KFold(3), PLSRegression(2)], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0).close()
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*the model is a regressor.*")
+        nirs4all.run([StratifiedKFold(3), LogisticRegression()], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0).close()

@@ -6,11 +6,11 @@ This guide helps diagnose and resolve common issues when loading NIRS datasets.
 
 | Message | Cause | Solution |
 |------|-------------|----------|
-| `NA values detected and na_policy is 'abort'` | A cell is empty or is not a number. The delimiter or the decimal separator is often wrong: the message then names the whole header line, or the first column | Declare `delimiter` and `decimal_separator` ([scenario 1](#scenario-1-european-csv-format)). For cells that are really empty, see {ref}`handle-missing-values` |
+| `NA values detected and na_policy is 'abort'` | A cell is empty or is not a number. The delimiter or the decimal separator is often wrong: the message then says which ones the file seems to use | Declare `delimiter` and `decimal_separator` ([scenario 1](#scenario-1-european-csv-format)). For cells that are really empty, see {ref}`handle-missing-values` |
 | `Target array contains only NaN values. The dataset has no target` | No target is declared | Add `train_y`, or `target_column` for a column of the feature file |
 | `target_column '...' is not in ...` | The name of the column is wrong | Use one of the names that the message lists |
 | `Row count mismatch: X(...) Y(...)` | The spectra and the targets have different numbers of rows | Look for missing rows, and check `has_header` for both files |
-| `Folder does not exist: ...` | The path given to `run` is wrong | Check the path. A relative path starts at the folder where Python runs |
+| `Folder does not exist: ...` or `File does not exist: ...` | A path given to `run` or `predict`, or in the configuration, is wrong | Check the path. A relative path starts at the folder where Python runs |
 | `The training rows and the test rows both read their targets from ...` | One targets file is declared for the training rows and the test rows | Give one file for each, with `train_y` and `test_y` |
 
 ## Messages of `nirs4all dataset validate`
@@ -22,6 +22,7 @@ This guide helps diagnose and resolve common issues when loading NIRS datasets.
 | `E100` | The structure of the configuration is wrong. The text after the code says what is missing |
 | `E900` | Unexpected error while the configuration is read |
 | `FILE_NOT_FOUND` | Warning: a file of the configuration does not exist |
+| `UNKNOWN_KEY` | Warning: a run ignores this key. Look for a typing error, and compare with {doc}`/reference/configuration` |
 
 **Example - no data source:**
 ```yaml
@@ -35,9 +36,6 @@ name: my_dataset
 train_x: data/spectra.csv
 train_y: data/targets.csv
 ```
-
-`validate` does not report a key that it does not know, for example a key with a typing error.
-Compare your keys with {doc}`/reference/configuration`.
 
 ---
 

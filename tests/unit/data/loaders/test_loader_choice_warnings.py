@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import warnings
 from pathlib import Path
 
@@ -140,3 +141,24 @@ def test_an_array_with_three_dimensions_is_named(tmp_path):
     dataset, messages = load({"train_x": str(tmp_path / "a.npy"), "train_y": TARGETS})
     assert dataset.x({}).shape == (30, 6)
     assert len(messages) == 1 and "3 dimensions" in messages[0]
+
+
+@pytest.mark.parametrize(("sep", "decimal"), [(",", "."), (";", ","), ("\t", ".")])
+def test_the_refusal_of_another_csv_format_gives_the_parameters_that_read_it(tmp_path, sep, decimal):
+    path = tmp_path / "x.csv"
+    pd.DataFrame(SPECTRA, columns=AXIS).to_csv(path, sep=sep, decimal=decimal, index=False)
+    with pytest.raises(ValueError, match="NA values detected") as refusal:
+        DatasetConfigs({"train_x": str(path)}).get_dataset_at(0)
+    declared = ast.literal_eval(str(refusal.value).split("Declare them in global_params: ")[1].rstrip("."))
+    dataset, _ = load({"train_x": str(path), "global_params": declared})
+    np.testing.assert_allclose(dataset.x({}), SPECTRA, rtol=1e-6)
+
+
+def test_the_refusal_of_a_text_column_shows_its_cell_and_an_empty_cell_gets_no_hint(tmp_path):
+    labelled = write(tmp_path / "x.csv", SPECTRA, AXIS, Sample=[f"S{row}" for row in range(30)])
+    with pytest.raises(ValueError, match=r"First NA in column 'Sample' \(row: 0\)\. This cell reads 'S0', which is not a number.*metadata file"):
+        DatasetConfigs({"train_x": labelled}).get_dataset_at(0)
+    values = SPECTRA.copy()
+    values[3, 2] = np.nan
+    with pytest.raises(ValueError, match=r"First NA in column '1020' \(row: 3\)\.$"):
+        DatasetConfigs({"train_x": write(tmp_path / "gap.csv", values, AXIS)}).get_dataset_at(0)

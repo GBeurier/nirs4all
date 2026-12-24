@@ -9,6 +9,7 @@ prevents decoded labels from leaking back into DAG score blocks.
 from __future__ import annotations
 
 import copy
+import warnings
 from typing import Any
 
 import numpy as np
@@ -375,6 +376,13 @@ def with_measured_targets(spectro: Any, pipeline: Any = None) -> Any:
                 raise ValueError(
                     f"The regression targets are numbers with a comma or a space, such as {number!r}, and would be read as labels. "
                     "Write a decimal point and no thousands separator, as in 1234.5."
+                )
+            if pipeline is None or any("regression" in own for own in _declared_tasks(pipeline)):
+                names = sorted({str(cell) for cell in raw[:, labels][:, 0] if cell is not None and cell == cell})
+                warnings.warn(
+                    f"The targets are text labels ({', '.join(names[:3])}{', ...' if len(names) > 3 else ''}) and the model is a regressor. It learns the numbers "
+                    "of the labels, 0, 1, 2..., as quantities, and the scores are errors on these numbers. For a classification, use a classifier: "
+                    "for PLS-DA, PLSDA of n4m.roles.", UserWarning, stacklevel=2,
                 )
             return spectro
         fallback = "classification" if detect_task_type(values).is_classification else "regression"

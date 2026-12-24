@@ -238,6 +238,21 @@ def _determine_csv_parameters(
         "has_header": has_header,
     }
 
+def _shorten(text: Any) -> str:
+    return str(text) if len(str(text)) <= 60 else f"{str(text)[:57]}..."
+
+def _format_hint(cell: Any, content: str, delimiter: str, decimal_sep: str) -> str:
+    """Say why a cell of spectra is no number: another file format, or a column of text."""
+    if not isinstance(cell, str):
+        return ""
+    from nirs4all.data.detection import AutoDetector
+
+    found = AutoDetector().detect(io.StringIO(content))
+    if (found.delimiter, found.decimal_separator) != (delimiter, decimal_sep):
+        return (f" The file was read with delimiter {delimiter!r} and decimal_separator {decimal_sep!r}, and it seems to use {found.delimiter!r} and "
+                f"{found.decimal_separator!r}. Declare them in global_params: {{'delimiter': {found.delimiter!r}, 'decimal_separator': {found.decimal_separator!r}}}.")
+    return f" This cell reads {_shorten(cell)!r}, which is not a number. Each column of this file is read as a feature, except target_column. Correct this cell, or move a text column to a metadata file."
+
 @register_loader
 class CSVLoader(FileLoader):
     """Loader for CSV files.
@@ -341,7 +356,7 @@ class CSVLoader(FileLoader):
         try:
             file_path = Path(path)
             if not file_path.exists():
-                raise FileNotFoundError(f"Le fichier n'existe pas: {path}")
+                raise FileNotFoundError(f"File does not exist: {path}")
 
             # Read file content
             content = self._read_content(file_path, encoding, member)
@@ -422,6 +437,8 @@ class CSVLoader(FileLoader):
                     header_unit=header_unit,
                 )
 
+            read_cells = data.copy(deep=False)  # As the file has them, for the message about a missing value.
+
             # Handle type conversion
             report["categorical_info"] = {}
             local_categorical_mappings = {}
@@ -476,8 +493,10 @@ class CSVLoader(FileLoader):
                 first_na_col = data.loc[first_na_row].isna().idxmax()
                 report["error"] = (
                     f"NA values detected and na_policy is 'abort'. "
-                    f"First NA in column '{first_na_col}' (row: {first_na_row})."
+                    f"First NA in column '{_shorten(first_na_col)}' (row: {first_na_row})."
                 )
+                if data_type == "x":
+                    report["error"] += _format_hint(read_cells.loc[first_na_row, first_na_col], content, delimiter, decimal_sep)
                 return LoaderResult(report=report, na_mask=na_mask, header_unit=header_unit)
 
             report["na_handling"] = na_report

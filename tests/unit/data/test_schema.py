@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from nirs4all.data.parsers.normalizer import ConfigNormalizer
 from nirs4all.data.schema import (
     AggregateMethod,
     ColumnConfig,
@@ -568,3 +569,16 @@ class TestNAError:
         from nirs4all.core.exceptions import NAError as ImportedNAError
         with pytest.raises(ImportedNAError, match="test message"):
             raise ImportedNAError("test message")
+
+
+def test_validation_accepts_several_sources_and_names_the_keys_that_a_run_ignores():
+    """A configuration with two sources is valid, and a typing error is not silent."""
+    config, _ = ConfigNormalizer().normalize({
+        "sources": [{"name": "nir", "train_x": "a.csv", "params": {"header_unit": "nm"}},
+                    {"name": "mir", "train_x": "b.csv", "params": {"header_unit": "cm-1"}}],
+        "train_y": "y.csv",
+    })
+    result = ConfigValidator().validate(config)
+    assert result.is_valid and not result.warnings
+    typed = {"train_x": "x.csv", "train_y": "y.csv", "delimiter": ";", "repetition": "sample", "aggregate_metod": "mean"}
+    assert [(item.code, item.field) for item in ConfigValidator().validate(typed).warnings] == [("UNKNOWN_KEY", "aggregate_metod")]

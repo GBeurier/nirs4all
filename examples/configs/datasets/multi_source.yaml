@@ -35,7 +35,7 @@ signal_type: absorbance
 
 # Repetition by sample ID
 repetition: sample_id
-repetition_method: mean
+aggregate_method: mean
 
 # Global loading parameters
 global_params:
