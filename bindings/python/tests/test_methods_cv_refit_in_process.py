@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import struct
 import unittest
 
 import dag_ml
@@ -334,6 +335,46 @@ class MethodsCvRefitInProcessTests(unittest.TestCase):
                     self.assertEqual(test["target_names"], ["y"])
                     values = oracle.predict(expected_test).reshape(len(test_ids), 1)
                     np.testing.assert_allclose(test["values"], values, rtol=1e-10, atol=1e-10)
+
+    def test_matrices_as_bytes_equal_the_json_inputs_bit_by_bit(self) -> None:
+        envelope = _envelope()
+        dsl = _dsl(envelope, _steps("models.pls.cppls", n_components=2))
+        source = _inputs()["transform:compat.0.x"]
+        source["x"][0][:3] = [-0.0, 5e-324, 0.1 + 0.2]
+
+        def pack(rows: list[list[float]]) -> tuple[bytes, int, int]:
+            return b"".join(struct.pack("<d", value) for row in rows for value in row), len(rows), len(rows[0])
+
+        def run(rows: dict, **options: object) -> tuple[str, dict]:
+            payload, states = _run(dsl, envelope, {"transform:compat.0.x": rows}, **options)
+            for frame in payload["node_results"]:
+                frame.pop("operator_elapsed_ns", None)
+            return json.dumps(payload), states
+
+        names = {**source, "x": [], "y": None}
+        x, y = pack(source["x"]), pack(source["y"])
+        self.assertEqual(run(names, matrices=(x, y)), run(source))
+
+        def refusal(rows: dict, **options: object) -> str:
+            with self.assertRaises(dag_ml.DagMlError) as caught:
+                run(rows, **options)
+            return str(caught.exception)
+
+        short = {"sample_ids": source["sample_ids"][:-1]}
+        self.assertEqual(refusal({**names, **short}, matrices=(x, y)), refusal({**source, **short}))
+        self.assertIn("rows do not match sample identities", refusal({**names, **short}, matrices=(x, y)))
+        self.assertEqual(refusal(names, matrices=((b"", 0, 0), y)), refusal({**source, "x": []}))
+        rectangular = "`x` is not a non-empty rectangular matrix"
+        for wrong in ((x[0], N_SAMPLES, N_FEATURES + 1), (x[0][:-1], *x[1:]), (x[0], 2**63, 2**63)):
+            self.assertIn(rectangular, refusal(names, matrices=(wrong, y)))
+        self.assertIn("`y` is not a non-empty", refusal(names, matrices=(x, (y[0], N_SAMPLES, 2))))
+        for value in (math.nan, math.inf, -math.inf):
+            broken = (struct.pack("<d", value) + x[0][8:], *x[1:])
+            self.assertIn("contains a non-finite value", refusal(names, matrices=(broken, y)))
+        self.assertIn("both in JSON and in `matrices`", refusal(source, matrices=(x, y)))
+        # Only immutable bytes are accepted: no buffer of the caller can change during or after the call.
+        with self.assertRaises(TypeError):
+            run(names, matrices=((bytearray(x[0]), *x[1:]), y))
 
     def test_core_binding_exposes_the_lane(self) -> None:
         from nirs4all_core import methods

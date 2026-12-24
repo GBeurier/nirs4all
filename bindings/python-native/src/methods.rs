@@ -55,6 +55,32 @@ pub(crate) struct MethodsTrainingInputJson {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     operands: Option<nirs4all::methods::MethodsDatasetOperands>,
     target_names: Vec<String>,
+    /// X and y given as bytes beside the JSON, shared by the heads. `x` is then empty and `y` absent.
+    #[serde(skip)]
+    matrices: Option<SharedMatrices>,
+}
+
+type SharedMatrices = std::sync::Arc<(NumericMatrix, Option<NumericMatrix>)>;
+
+/// Row-major little-endian binary64 values, rows and columns. Python `bytes`
+/// never change, and the values are copied before the call goes on.
+type MatrixBytes<'py> = (Bound<'py, pyo3::types::PyBytes>, usize, usize);
+
+/// The owner of the matrix validates its shape and its values.
+fn matrix_from_bytes((bytes, rows, cols): MatrixBytes<'_>) -> NumericMatrix {
+    let values = bytes.as_bytes().chunks_exact(8);
+    let value = |bytes: &[u8]| f64::from_le_bytes(bytes.try_into().expect("8 bytes"));
+    NumericMatrix {
+        values: values.map(value).collect(),
+        rows,
+        cols,
+    }
+}
+
+fn not_rectangular(label: &str) -> CoreDagMlError {
+    CoreDagMlError::RuntimeValidation(format!(
+        "native Methods training input `{label}` is not a non-empty rectangular matrix"
+    ))
 }
 
 fn prepare_inputs<'a>(
@@ -1831,6 +1857,7 @@ fn methods_predict_dataset_from_json(
             x: input.x,
             y: None,
             operands: None,
+            matrices: None,
             y_validity_masks: None,
             target_names: input.target_names,
         },
@@ -2233,9 +2260,7 @@ pub(crate) fn methods_dataset_from_json(
         let row_count = rows.len();
         let columns = rows.first().map(Vec::len).unwrap_or(0);
         if row_count == 0 || columns == 0 || rows.iter().any(|row| row.len() != columns) {
-            return Err(dag_ml_core::DagMlError::RuntimeValidation(format!(
-                "native Methods training input `{label}` is not a non-empty rectangular matrix"
-            )));
+            return Err(not_rectangular(label));
         }
         let values = rows.into_iter().flatten().collect::<Vec<_>>();
         Ok(NumericMatrix {
@@ -2254,11 +2279,24 @@ pub(crate) fn methods_dataset_from_json(
             "this profile does not bind additional Methods operands".into(),
         ));
     }
+    let (x, y) = match input.matrices {
+        Some(_) if !input.x.is_empty() || input.y.is_some() => {
+            return Err(CoreDagMlError::RuntimeValidation(
+                "native Methods training input gives its values both in JSON and in `matrices`"
+                    .into(),
+            ))
+        }
+        Some(shared) => std::sync::Arc::unwrap_or_clone(shared),
+        None => (
+            rows_to_matrix(input.x, "x")?,
+            input.y.map(|rows| rows_to_matrix(rows, "y")).transpose()?,
+        ),
+    };
     let dataset = NumericView {
         y_validity_masks: input.y_validity_masks,
         sample_ids,
-        x: rows_to_matrix(input.x, "x")?,
-        y: input.y.map(|rows| rows_to_matrix(rows, "y")).transpose()?,
+        x,
+        y,
         target_names: input.target_names,
     };
     dataset.validate("native Methods input", require_targets)?;
@@ -2555,6 +2593,11 @@ fn cv_refit_options(
     Ok((metric, resource_limits))
 }
 
+/// Run a CV and refit campaign on the inputs of `methods_inputs_json`.
+///
+/// `matrices` optionally gives the X and y that every input shares, each as
+/// `(bytes, rows, columns)` with row-major little-endian doubles. The JSON
+/// inputs then keep their identities and names, with an empty `x` and no `y`.
 #[pyfunction]
 #[pyo3(signature = (
     dsl_json,
@@ -2565,7 +2608,7 @@ fn cv_refit_options(
     resource_limits_json = None,
     refit = true,
     refit_top_k = 1,
-    host_manifests_json=None, op_callback=None, training_sample_ids=None,
+    host_manifests_json=None, op_callback=None, training_sample_ids=None, matrices=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn run_cv_refit_methods_in_process<'py>(
@@ -2581,6 +2624,7 @@ pub fn run_cv_refit_methods_in_process<'py>(
     host_manifests_json: Option<&str>,
     op_callback: Option<Py<PyAny>>,
     training_sample_ids: Option<Vec<String>>,
+    matrices: Option<(MatrixBytes<'py>, Option<MatrixBytes<'py>>)>,
 ) -> PyResult<(String, Bound<'py, pyo3::types::PyDict>)> {
     use pyo3::types::{PyBytes, PyDict};
 
@@ -2613,7 +2657,7 @@ pub fn run_cv_refit_methods_in_process<'py>(
         build_explicit_phase_plan, parse_pipeline_dsl_json, ExplicitPhaseDataProvider, Phase,
         RunContext, SequentialScheduler,
     };
-    let raw = parse_strict_json::<BTreeMap<String, MethodsTrainingInputJson>>(
+    let mut raw = parse_strict_json::<BTreeMap<String, MethodsTrainingInputJson>>(
         methods_inputs_json,
         "native Methods input map",
     )?;
@@ -2662,6 +2706,22 @@ pub fn run_cv_refit_methods_in_process<'py>(
         .values()
         .flat_map(|node| node.data_bindings.iter().cloned())
         .collect::<Vec<_>>();
+    if let Some((x, y)) = matrices {
+        let decode = |matrix: MatrixBytes<'_>, label: &str| {
+            let size = matrix.0.as_bytes().len();
+            let cells = matrix.1.checked_mul(matrix.2);
+            if size == 0 || cells.and_then(|cells| cells.checked_mul(8)) != Some(size) {
+                return Err(py_core_error(not_rectangular(label)));
+            }
+            Ok(matrix_from_bytes(matrix))
+        };
+        let x = decode(x, "x")?;
+        let y = y.map(|y| decode(y, "y")).transpose()?;
+        let shared = SharedMatrices::new((x, y));
+        for input in raw.values_mut() {
+            input.matrices = Some(shared.clone());
+        }
+    }
     let (inputs, operands) =
         prepare_inputs(raw, false, &bindings, |_| relations).map_err(py_core_error)?;
     let mut runtime_controllers = RuntimeControllerRegistry::new();
@@ -2818,20 +2878,21 @@ impl dag_ml_core::RuntimeController for HostOperator {
                         test.map(|rows| host_rows(py, rows)).transpose()?,
                         columns,
                     ))?;
-                    type Matrix = (Vec<f64>, usize, usize);
-                    type Response = (
-                        dag_ml_core::NodeResult,
-                        Option<(Matrix, Option<Matrix>, Option<Matrix>, bool)>,
+                    type Views<'py> = (
+                        MatrixBytes<'py>,
+                        Option<MatrixBytes<'py>>,
+                        Option<MatrixBytes<'py>>,
+                        bool,
                     );
-                    let (node, output): Response = pythonize::depythonize(&result)?;
-                    let numeric = |(values, rows, cols)| NumericMatrix { values, rows, cols };
+                    type Response<'py> = (Bound<'py, PyAny>, Option<Views<'py>>);
+                    let (node, output): Response<'_> = result.extract()?;
                     Ok::<_, PyErr>((
-                        node,
+                        pythonize::depythonize(&node)?,
                         output.map(|(fit, validation, test, column_aligned)| {
                             nirs4all::methods::HostTransform {
-                                fit: numeric(fit),
-                                validation: validation.map(numeric),
-                                test: test.map(numeric),
+                                fit: matrix_from_bytes(fit),
+                                validation: validation.map(matrix_from_bytes),
+                                test: test.map(matrix_from_bytes),
                                 column_aligned,
                             }
                         }),
