@@ -1061,8 +1061,18 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
                     )?
                 } else {
                     crate::multimodal_workflow::validate_multimodal(model)?;
+                    let mut pipeline = model["config"]["pipeline"].clone();
+                    // The models of all targets have one recipe, and so the same former defaults.
+                    let first = &model["target_models"][0]["model"];
+                    if first["schema"] == "nirs4all.native-pipeline.v1" {
+                        let outcome = &first["training_outcome"];
+                        let recipe = serde_json::from_value(pipeline)?;
+                        let recipe =
+                            crate::pipeline_workflow::former_recipe(recipe, outcome, library)?;
+                        pipeline = serde_json::to_value(recipe)?;
+                    }
                     crate::multimodal_workflow::run_multimodal(
-                        &json!({"dataset":record["dataset"], "pipeline":model["config"]["pipeline"],
+                        &json!({"dataset":record["dataset"], "pipeline":pipeline,
                             "source_policies":model["config"]["source_policies"]}),
                         library,
                         run_id,

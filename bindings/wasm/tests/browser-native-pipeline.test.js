@@ -238,3 +238,12 @@ test('the names of the samples change neither the folds nor the scores', {skip:!
   assert.deepEqual(scores[1],scores[0]);
   assert.deepEqual(scores[2],scores[0]);
 });
+test('a model of 1.10 retrains with the defaults that it was trained with', {skip:!qualified}, async()=>{
+  const options=await dependencies(), folder=new URL('../../rust/nirs4all/tests/parity/fixtures/n4a_published_1_10/',import.meta.url);
+  const expected=JSON.parse(await readFile(new URL('retrained.json',folder),'utf8'));
+  const stored=await loadBrowserPipeline(await readFile(new URL('robust_pls.pipeline.json',folder),'utf8'),options);
+  const again=await stored.retrain(expected.train.regression,options);
+  const {predictions}=(await again.predict(expected.predict,options)).outputs[0];
+  predictions[0].values.flat().forEach((value,i)=>assert.ok(Math.abs(value-expected.cases.robust_pls.retrained[i])<=1e-9,`${value}`));
+  assert.equal(predictions[0].values.length,expected.cases.robust_pls.retrained.length);
+});

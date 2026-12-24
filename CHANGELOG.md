@@ -19,14 +19,11 @@
   [native workspaces](docs/native_workspace.md).
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
-- A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a
-  `pipeline-retrain` model saved up to release 1.10 is trained again with the values it
+- A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a native
+  pipeline or multimodal model saved up to release 1.10 is trained again with the values it
   was trained with, in every language. Its recipe then names the former defaults that
   the saved states hold. One exception: a sample filter keeps no state, so write the
   `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10.
-  `NativePipeline.retrain` of Python, `retrain` of a browser pipeline and
-  `native-multimodal` models still take the present defaults for what their recipe
-  leaves out.
 - A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
   it, because Methods 1.11 has another search engine. Finish a search before the update,
   or run it again.

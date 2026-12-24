@@ -67,6 +67,19 @@ pub(crate) fn type_native_recipe(
     recipe.type_params(&manifest)
 }
 
+/// `retrain_recipe` for an outcome in JSON.
+pub(crate) fn former_recipe(
+    recipe: NativePipelineRecipe,
+    outcome: &Value,
+    library: &Path,
+) -> Result<NativePipelineRecipe, String> {
+    let outcome: TrainingOutcome =
+        serde::Deserialize::deserialize(outcome).map_err(|e| e.to_string())?;
+    let _runtime =
+        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
+    retrain_recipe(recipe, &outcome)
+}
+
 /// The recipe of a retrain: each step names the values that its refit state holds and that the
 /// recipe and the selected candidate would not give any more. Needs a configured Methods runtime.
 pub(crate) fn retrain_recipe(
@@ -437,11 +450,7 @@ fn execute_native(
     let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
     if let Some(outcome) = record.get("retrain_of") {
-        let outcome: TrainingOutcome =
-            serde::Deserialize::deserialize(outcome).map_err(|e| e.to_string())?;
-        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
-            .map_err(|e| e.to_string())?;
-        recipe = retrain_recipe(recipe, &outcome)?;
+        recipe = former_recipe(recipe, outcome, library)?;
     }
     let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
         &record["dataset"],

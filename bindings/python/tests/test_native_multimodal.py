@@ -144,6 +144,23 @@ def predict_record(data):
     "real runtime required",
 )
 class NativeMultimodalTest(unittest.TestCase):
+    def test_a_model_of_1_10_retrains_with_its_defaults(self):
+        folder = Path(__file__).resolve().parents[2] / (
+            "rust/nirs4all/tests/parity/fixtures/n4a_published_1_10"
+        )
+        expected = json.loads((folder / "retrained.json").read_bytes())
+        stored = NativeMultimodal.load(folder / "robust_pls.multimodal.json")
+        again = stored.retrain(expected["train"]["regression"])
+        block, = again.predict(expected["predict"])["target_results"][0]["replay"][
+            "outputs"
+        ][0]["predictions"]
+        np.testing.assert_allclose(
+            np.ravel(block["values"]),
+            expected["cases"]["robust_pls"]["retrained"],
+            atol=1e-9,
+            rtol=0,
+        )
+
     def test_masked_observations_survive_without_fitted_state(self):
         data, policies, pipeline, *_ = ragged_fixture()
         model = run_multimodal(data, pipeline, policies).to_dict()["target_models"][0]["model"]

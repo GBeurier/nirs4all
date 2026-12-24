@@ -8,6 +8,7 @@ import { workflowHashes } from './workflow.js';
 import { exactJson, parseExact } from './methods/browser-operations.mjs';
 
 const models = new WeakMap();
+const formerOutcome = Symbol('retrain_of');
 const ioPeer = (options) => options.io ?? import('@nirs4all/io-wasm/public-dataset');
 
 export async function executeBrowserMethods(operation, request, options) {
@@ -28,7 +29,7 @@ export async function executeBrowserMethods(operation, request, options) {
 }
 
 export async function runBrowserPipeline(value, options = {}) {
-  const { pipeline, stack, operands, predictionNames, sourceId = 'spectra', seed = 91, folds = 2 } = options;
+  const { pipeline, stack, operands, predictionNames, sourceId = 'spectra', seed = 91, folds = 2, [formerOutcome]: former = '' } = options;
   const list = Array.isArray(folds) ? folds : undefined;
   if (!Number.isSafeInteger(seed) || seed < 0 || (!list && (!Number.isSafeInteger(folds) || folds < 2)))
     throw new TypeError('Safe nonnegative seed and at least two folds required');
@@ -46,7 +47,7 @@ export async function runBrowserPipeline(value, options = {}) {
   // The IO measurements are binary64. Recipe integer tokens and keyed
   // metadata use BigInt when the value cannot round-trip through Number.
   const config = exactJson({ pipeline, stack, operands, folds: list, prediction_names: predictionNames }, true);
-  const request = config.slice(0, -1) + ',"dataset":' + exactJson(dataset) + '}';
+  const request = config.slice(0, -1) + former + ',"dataset":' + exactJson(dataset) + '}';
   const text = await executeBrowserMethods('train', request, { ...options, schema });
   if (JSON.parse(text).schema === 'nirs4all.native-operation.v1') return parseExact(text);
   return loadBrowserPipeline(text);
@@ -75,7 +76,9 @@ export class BrowserNativePipeline {
     // Only the automatic KFold count transfers. IO assigns the new rows.
     const defaults = { seed: campaign.root_seed ?? undefined };
     if (fold_set?.id === 'native:folds') defaults.folds = fold_set.folds.length;
-    return runBrowserPipeline(value, { ...defaults, ...options, sourceId: source_id, pipeline, stack });
+    // The schema of release 1.10, whose recipes can leave out a former default.
+    const former = pipeline && !pipeline.schema ? ',"retrain_of":' + models.get(this).fragments.training_outcome_json : '';
+    return runBrowserPipeline(value, { ...defaults, ...options, sourceId: source_id, pipeline, stack, [formerOutcome]: former });
   }
   compare(query = {}) {
     return models.get(this).view.compare(query);

@@ -77,10 +77,13 @@ class NativePipeline:
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
         config = self.config
+        # The schema of release 1.10, whose recipes can leave out a former default.
+        former = self._record.get("schema") == "nirs4all.native-pipeline.v1"
         return run_pipeline(
             data,
             config.get("pipeline"),
             stack=config.get("stack"),
+            _retrain_of=self.outcome if former else None,
             **(
                 {
                     "source_id": config["source_id"],
@@ -125,6 +128,7 @@ def run_pipeline(
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
     cli: str | Path | None = None,
+    _retrain_of: Mapping[str, Any] | None = None,
 ) -> NativePipeline:
     """Compile a live-catalog native recipe, execute CV/OOF selection and refit.
 
@@ -154,6 +158,8 @@ def run_pipeline(
         request["operands"] = dict(operands)
     if folds is not None:
         request["folds"] = [dict(fold) for fold in folds]
+    if _retrain_of is not None:
+        request["retrain_of"] = _retrain_of
     record = _invoke(
         cli,
         "pipeline-run",

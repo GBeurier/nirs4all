@@ -123,34 +123,44 @@ fn archives_of_1_10_retrain_as_1_10() {
         if name != "robust_pls" {
             continue;
         }
-        // The same model in the JSON of `pipeline-run`, through the command line.
-        let model: Value = serde_json::from_slice(&published("robust_pls.pipeline.json")).unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let (input, made) = (
-            folder.path().join("in.json"),
-            folder.path().join("out.json"),
-        );
-        let request = json!({"model": model, "dataset": expected["train"][task]});
-        std::fs::write(&input, request.to_string()).unwrap();
-        let done = std::process::Command::new(env!("CARGO_BIN_EXE_nirs4all-core-archive"))
-            .args(["pipeline-retrain", "--run-id", "run:cli", "--input"])
-            .arg(&input)
-            .arg("--output")
-            .arg(&made)
-            .arg("--methods-library")
-            .arg(&runtime.0)
-            .output()
-            .unwrap();
-        assert!(
-            done.status.success(),
-            "{}",
-            String::from_utf8_lossy(&done.stderr)
-        );
-        let made: Value = serde_json::from_slice(&std::fs::read(&made).unwrap()).unwrap();
-        let outcome = serde_json::from_value(made["training_outcome"].clone()).unwrap();
-        let diff = max_diff(&output(&outcome, x), &numbers(&case["retrained"]));
-        eprintln!("{name}: pipeline-retrain vs 1.10 {diff:e}");
-        assert!(diff <= 1e-9, "{name}: {diff:e}");
+        // The same model in the JSON of the two run commands, through the command line.
+        for (file, command, outcome) in [
+            ("pipeline", "pipeline-retrain", "/training_outcome"),
+            (
+                "multimodal",
+                "native-multimodal-retrain",
+                "/target_models/0/model/training_outcome",
+            ),
+        ] {
+            let model = published(&format!("robust_pls.{file}.json"));
+            let model: Value = serde_json::from_slice(&model).unwrap();
+            let folder = tempfile::tempdir().unwrap();
+            let (input, made) = (
+                folder.path().join("in.json"),
+                folder.path().join("out.json"),
+            );
+            let request = json!({"model": model, "dataset": expected["train"][task]});
+            std::fs::write(&input, request.to_string()).unwrap();
+            let done = std::process::Command::new(env!("CARGO_BIN_EXE_nirs4all-core-archive"))
+                .args([command, "--run-id", "run:cli", "--input"])
+                .arg(&input)
+                .arg("--output")
+                .arg(&made)
+                .arg("--methods-library")
+                .arg(&runtime.0)
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "{}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+            let made: Value = serde_json::from_slice(&std::fs::read(&made).unwrap()).unwrap();
+            let outcome = serde_json::from_value(made.pointer(outcome).unwrap().clone()).unwrap();
+            let diff = max_diff(&output(&outcome, x), &numbers(&case["retrained"]));
+            eprintln!("{name}: {command} vs 1.10 {diff:e}");
+            assert!(diff <= 1e-9, "{command}: {diff:e}");
+        }
     }
 }
 

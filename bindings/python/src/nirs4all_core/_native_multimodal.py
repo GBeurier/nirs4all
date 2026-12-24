@@ -68,16 +68,24 @@ class NativeMultimodal:
         )
         return path
 
-    def retrain(self, data: Any, **options: Any) -> NativeMultimodal:
-        return run_multimodal(
-            data,
-            self.config["pipeline"],
-            self.config["source_policies"],
-            **(
-                {"cli": self._cli, "methods_library_path": self._methods_library_path}
-                | options
-            ),
+    def retrain(
+        self,
+        data: Any,
+        *,
+        methods_library_path: str | Path | None = None,
+        run_id: str | None = None,
+        cli: str | Path | None = None,
+    ) -> NativeMultimodal:
+        cli = cli or self._cli
+        library = _library(methods_library_path or self._methods_library_path)
+        record = _invoke(
+            cli,
+            "native-multimodal-retrain",
+            {"model": self.to_dict(), "dataset": dataset(data).to_dict()},
+            methods_library=library,
+            run_id=run_id or "run:multimodal:" + uuid4().hex,
         )
+        return NativeMultimodal(record, cli, library)
 
     @classmethod
     def load(
