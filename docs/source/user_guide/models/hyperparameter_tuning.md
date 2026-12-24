@@ -199,6 +199,7 @@ Optimizes separately for each preprocessing variant:
 "eval_mode": "mean"  # the default
 ```
 - **`eval_mode`**: `"mean"` ranks a trial by the mean of its fold scores. `"best"` and `"robust_best"` rank it by its best single fold, so a trial that is good on one easy fold can win. The default was `"best"` before 1.11.
+  One aberrant spectrum can make a whole fold bad and so decide the mean. Remove such spectra first with [`exclude`](../data/sample_filtering.md).
 - **Balanced**: Each preprocessing gets its own optimal hyperparameters
 - **Use when**: Using `feature_augmentation` to compare preprocessings
 
