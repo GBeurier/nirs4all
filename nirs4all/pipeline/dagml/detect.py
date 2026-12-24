@@ -29,6 +29,11 @@ def _has_step(value: Any, matches: Callable[[Any], bool]) -> bool:
     return isinstance(value, (list, tuple)) and any(_has_step(item, matches) for item in value)
 
 
+def _reads_test_rows(step: dict[str, Any]) -> bool:
+    """Tell whether a step fits on the spectra of the test rows, or chooses with them."""
+    return step.get("fit_on_all") is True or "auto_transfer_preproc" in step
+
+
 # Stands for the synthetic rows a dataset already holds when a run starts. It
 # selects the augmentation path, which keeps each row with its origin, and adds
 # no row itself.

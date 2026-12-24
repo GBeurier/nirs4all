@@ -896,6 +896,12 @@ def _is_explicit_dataset_calibration_data(calibration_data: Any) -> bool:
     return isinstance(calibration_data, Mapping) and ("dataset" in calibration_data or "spectro_dataset" in calibration_data)
 
 
+def _shows_test_rows(row: Mapping[str, Any]) -> bool:
+    """Without a splitter, the test rows are also stored as ``val``. A model that nothing chose has not used them."""
+    evaluation = (row.get("result_metadata") or {}).get("evaluation") or {}
+    return row["partition"] == "val" and row.get("refit_context") == "full_train" and evaluation.get("test_only_measures") is True
+
+
 def _samples_known_to_model(
     spectro: SpectroDataset,
     selector: dict[str, Any],
@@ -927,7 +933,7 @@ def _samples_known_to_model(
     seen = {
         sample
         for row in predictions.filter_predictions(load_arrays=True)
-        if row.get("chain_id") == chain_id and row["partition"] in {"train", "val"}
+        if row.get("chain_id") == chain_id and row["partition"] in {"train", "val"} and not _shows_test_rows(row)
         for sample in (row.get("metadata") or {}).get("physical_sample_id") or ()
     }
     if not seen:

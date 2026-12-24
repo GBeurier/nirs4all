@@ -854,6 +854,9 @@ refused now get a message that says what to write instead.
   - *Recipes with `sample_augmentation`.* Their training samples are recognized
     too. The original rows now keep the generated sample IDs of the dataset.
     These IDs changed when synthetic rows were added. Predictions do not change.
+  - *One model without a splitter.* Its test rows remain valid calibration
+    samples: they neither trained nor chose it. With several models, only the
+    test scores can compare them, so the guarantee is `invalidated`.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`. `data={"X": X, "sample_ids": ids}`
   names the rows. When the names do not identify each row, for example one name

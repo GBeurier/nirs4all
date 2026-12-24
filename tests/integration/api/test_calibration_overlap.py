@@ -10,6 +10,7 @@ import pytest
 from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -132,3 +133,41 @@ def test_training_samples_of_an_augmented_recipe_invalidate_the_guarantee(steps,
     assert [trained_on.conformal_guarantee_status["status"], held_out.conformal_guarantee_status["status"]] == ["invalidated", "active"]
     coverages = [nirs4all.conformal_metrics(calibrated, y_true=cohorts[1][-NEW:])[0.9].observed_coverage for calibrated in (trained_on, held_out)]
     assert coverages[0] < 0.8 and coverages[1] > 0.85
+
+
+@pytest.mark.parametrize("kind", ["run result", "workspace chain"])
+def test_test_rows_calibrate_the_only_model_of_a_run_without_folds(kind, cohorts, tmp_path) -> None:
+    """The run also stores these rows as ``val``, but it fits on the training rows and has nothing to choose."""
+    x, y = cohorts
+    dataset = _dataset(x, y, {"train": TRAIN, "test": HELD_OUT})
+    with nirs4all.run([{"model": Ridge(1e-3)}], dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        source = _source(kind, (result, dataset, tmp_path))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message=".*calibration samples were used")
+            calibrated = _calibrate(dataset, "test", source, cohorts)
+        with pytest.warns(UserWarning, match="80 of 80 calibration samples were used"):
+            assert _calibrate(dataset, "train", source, cohorts).conformal_guarantee_status["status"] == "invalidated"
+    assert calibrated.conformal_guarantee_status["status"] == "active"
+    errors = np.sort(np.abs(y[TRAIN:TRAIN + HELD_OUT] - Ridge(1e-3).fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:TRAIN + HELD_OUT])))
+    np.testing.assert_allclose(calibrated.prediction.interval(0.9).qhat, errors[72], rtol=1e-4)  # rank ceil(81 * 0.9) = 73
+    assert nirs4all.conformal_metrics(calibrated, y_true=y[-NEW:])[0.9].observed_coverage > 0.85
+
+
+@pytest.mark.parametrize("pipeline", [
+    [{"model": Ridge(), "_grid_": {"alpha": [1e-3, 100.0]}}],
+    [[Ridge(1e-3)], [Ridge(100.0)]],
+    [{"model": Ridge(1e-3)}, {"model": Ridge(100.0)}],
+    [{"branch": [[{"model": Ridge(1e-3)}], [{"model": Ridge(100.0)}]]}],
+    [{"model": Ridge(1e-3)}, AUGMENTATION, {"model": Ridge(100.0)}],
+    [{"preprocessing": StandardScaler(), "fit_on_all": True}, {"model": Ridge(1e-3)}],
+], ids=["grid", "two pipelines", "two models", "two branches", "a model before the augmentation", "scaler fitted on the test rows"])
+def test_test_rows_that_can_choose_or_fit_do_not_calibrate_without_folds(pipeline, cohorts, tmp_path) -> None:
+    """Without folds, only the scores on the test rows can compare the models of a run."""
+    dataset = _dataset(*cohorts, {"train": TRAIN, "test": HELD_OUT})
+    with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = [result.best] if result.best else result.predictions.filter_predictions(partition="test", fold_id="final")
+        for row in rows:
+            with pytest.warns(UserWarning, match="80 of 80 calibration samples were used"):
+                calibrated = _calibrate(dataset, "test", {"predictor_result": row, "workspace_path": tmp_path}, cohorts)
+            assert calibrated.conformal_guarantee_status["status"] == "invalidated"
+    assert rows

@@ -71,6 +71,7 @@ from .detect import (
     _is_stacking_merge_step,
     _is_unconstrained_operator_generator,
     _merged_feature_branches,
+    _reads_test_rows,
     model_step_name,
     with_prepared_rows,
 )
@@ -715,6 +716,13 @@ def run_via_dagml(
                 configurations=configurations,
                 native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and retain_state else None,
             )
+        one_candidate = output is None and not _several_candidates and not PipelineConfigs._has_gen_keys(pipeline, skip_branch=False)
+        if one_candidate and not _has_step(pipeline, _reads_test_rows):
+            for info in [*result.per_dataset.values(), *(row["result_metadata"] for row in result.predictions.iter_entries())]:
+                evaluation = info.get("evaluation") or {}
+                # A sequence of models is ``ranked=False``: the user can compare its test scores.
+                if evaluation.get("test_used_for_validation") and "ranked" not in evaluation:
+                    evaluation["test_only_measures"] = True
         if generated_view_store is not None:
             manifest = getattr(spectro, "_dagml_generated_view_manifest", None)
             if not isinstance(manifest, dict):

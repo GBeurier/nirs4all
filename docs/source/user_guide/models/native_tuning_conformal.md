@@ -1132,6 +1132,12 @@ validation samples of the model if the model comes from a run result, a
 prediction row or a workspace chain. If they overlap, it gives a warning that
 names the samples, and the guarantee status is `invalidated`. The comparison uses
 declared sample IDs, or the content of the dataset if no ID is declared.
+
+Without a splitter, the test rows can calibrate the only model of a run. If the
+run has several models or choices, only the test scores can compare them, and
+the status is `invalidated`. It is also `invalidated` if a step reads the test
+spectra (`fit_on_all`, `auto_transfer_preproc`).
+
 It cannot find these overlaps:
 
 - the model is an archive, an estimator or an array of predictions, which do
