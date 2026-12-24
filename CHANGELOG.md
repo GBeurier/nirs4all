@@ -29,6 +29,10 @@
   1, 2, 10 or 0, 1, 2 gave other wavelengths. You are affected when your labels
   are not 0, 1, 2, ... The predicted classes keep your labels, and saved models
   predict as before.
+- In Python, `classification_diagnostics` and `validation_diagnostics` give the mean
+  of the scores of the targets for classes with one column per target, as a run
+  does. A score of all cells together, as `nirs4all.core.metrics` of SDK 1.10.0
+  gave, rewards the difference of prevalence between targets.
 - `query` accepts `arrays: false`, to list scores without the values of each
   sample. A write returns after its files and their folder are on the disk.
 - Python, R, Octave and JavaScript warn about the runs of a project that

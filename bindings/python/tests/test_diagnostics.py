@@ -244,22 +244,47 @@ def test_regression_refuses_nonfinite_values(invalid):
         n4a.regression_diagnostics([1, 2], [1, invalid])
 
 
-def test_multioutput_classification_pools_only_aligned_hard_labels():
+def test_multioutput_classification_is_the_mean_of_the_targets():
     truth = [["a", "b"], ["b", "b"], ["a", "b"]]
     labels = [["a", "b"], ["a", "a"], ["a", "b"]]
     report = n4a.classification_diagnostics(truth, labels)
     assert report["accuracy"] == pytest.approx(4 / 6)
-    assert report["balanced_accuracy"] == pytest.approx((2 / 2 + 2 / 4) / 2)
+    # Recalls: 1 and 0 in the first target, 2/3 in the second, whose rows hold one class.
+    # All cells together would give 3/4.
+    assert report["balanced_accuracy"] == pytest.approx((1 / 2 + 2 / 3) / 2)
     assert "roc_auc" not in report
     score, _ = n4a.validation_diagnostics(
         [{"truth": truth, "predicted": labels, "sample_ids": [13, 8, 2]}],
         task="classification", metric="balanced_accuracy",
     )
     assert score == report["balanced_accuracy"]
+    # Two folds with the class lists of the run give the same score.
+    folds = [{"truth": truth[rows], "predicted": labels[rows], "class_labels": ["a", "b"]} for rows in (slice(2), slice(2, 3))]
+    assert n4a.validation_diagnostics(folds, task="classification", metric="balanced_accuracy")[0] == score
     with pytest.raises(ValueError, match="one class label"):
         n4a.classification_diagnostics(truth, [[1, 0], [1, 0], [1, 0]], prediction_kind="probabilities")
     with pytest.raises(ValueError, match="one class label"):
         n4a.classification_diagnostics(truth, [["a", "a", "b"]] * 3)
+
+
+def test_a_constant_prediction_loses_when_targets_differ_in_prevalence():
+    import numpy as np
+
+    metrics = pytest.importorskip("sklearn.metrics")
+    row = np.arange(10)
+    truth = np.column_stack([row == 0, row != 9]).astype(int)
+    constant = np.tile([0, 1], (10, 1))
+    model = np.column_stack([row < 3, row < 7]).astype(int)
+    references = {"accuracy": metrics.accuracy_score, "balanced_accuracy": metrics.balanced_accuracy_score,
+                  "f1": lambda *pair: metrics.f1_score(*pair, average="weighted")}
+    for predicted, expected in ((constant, 1 / 2), (model, 8 / 9)):
+        report = n4a.classification_diagnostics(truth, predicted)
+        assert report["balanced_accuracy"] == pytest.approx(expected)
+        for name, reference in references.items():
+            assert report[name] == pytest.approx(np.mean([reference(truth[:, k], predicted[:, k]) for k in (0, 1)]))
+    # All cells together rank the constant prediction first.
+    assert metrics.balanced_accuracy_score(truth.ravel(), constant.ravel()) == pytest.approx(0.9)
+    assert metrics.balanced_accuracy_score(truth.ravel(), model.ravel()) == pytest.approx(0.8)
 
 
 @pytest.mark.parametrize("second", (["a", "c"], ["c", "a"]))

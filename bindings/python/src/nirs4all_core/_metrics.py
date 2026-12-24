@@ -116,8 +116,10 @@ def classification_diagnostics(
 ) -> dict[str, float]:
     """Evaluate aligned labels, class probabilities or a binary decision score.
 
-    Equal-shape hard-label matrices pool independent target cells using a
-    shared label vocabulary. Score columns require one observed target.
+    Equal-shape hard-label matrices hold one target per column. Each score is
+    the mean of the target scores, as for a run and for regression. Scoring all
+    cells together would reward the difference of prevalence between targets.
+    Score columns require one observed target.
     Supply the class order in ``class_labels`` when it differs from sorted observed labels or a class is unobserved.
     A single score column addresses the second of two classes. Raw scores
     supply AUC only. Probability decisions use DAG-ML's first maximum rule.
@@ -132,8 +134,13 @@ def classification_diagnostics(
     predictions = _matrix(y_pred, "y_pred", labels=prediction_kind == "labels")
     _check_rows(targets, predictions)
     if prediction_kind == "labels" and targets.shape == predictions.shape and targets.shape[1] > 1:
-        targets = targets.reshape(-1, 1)
-        predictions = predictions.reshape(-1, 1)
+        reports = [
+            classification_diagnostics(
+                targets[:, [i]], predictions[:, [i]], class_labels=class_labels, multiclass=multiclass
+            )
+            for i in range(targets.shape[1])
+        ]
+        return {name: float(np.mean([report[name] for report in reports])) for name in reports[0]}
     truth = _labels(targets)
     if class_labels is not None:
         labels = _labels(_matrix(class_labels, "class_labels", labels=True))
@@ -263,7 +270,7 @@ def validation_diagnostics(
         )
     else:
         if labels is not None:
-            labels = list(dict.fromkeys([*labels, *_labels(truth)]))
+            labels = list(dict.fromkeys([*labels, *_labels(truth.reshape(-1, 1))]))
         scores = classification_diagnostics(
             truth, np.concatenate(estimates, dtype=object),
             class_labels=labels, multiclass=task == "multiclass_classification"
