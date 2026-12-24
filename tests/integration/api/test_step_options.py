@@ -74,6 +74,7 @@ UNUSED: dict[str, tuple[Any, dict[str, Any], str]] = {
     "merge": (lambda **key: [_branches(), {"merge": "features", **key}], {"foo": 1}, r"beside 'merge': \['foo'\]"),
     "component": (lambda **key: [{"class": "sklearn.decomposition.PCA", "params": {"n_components": 3}, **key}], {"param": {"n_components": 2}},
                   r"beside 'class': \['param'\]. Accepted keys: \['class', 'params'\]"),
+    "component-fit_inputs": (lambda **key: [{"class": "n4m.roles.EPO", **key}], {"fit_inputs": {"external_parameter": "site"}}, r"beside 'class': \['fit_inputs'\]"),
 }
 UNUSED_BY_A_MODEL: dict[str, tuple[dict[str, Any], str]] = {
     "params": ({"params": {"alpha": 500.0}}, r"beside 'model': \['params'\].*Write 'model_params'"),

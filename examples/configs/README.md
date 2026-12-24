@@ -78,6 +78,6 @@ nirs4all config validate examples/configs/datasets/regression_basic.yaml
 | `repetition_spec` | object | Physical sample key, source repetition columns, cardinalities and missing policies |
 | `representations` | list | Materialization plans such as `per_source_aggregate` or `cartesian_full` |
 | `reducers` | list | `ReductionPlan` declarations for score, refit, meta features and final output |
-| `fit_influence` | object | Fit influence policy for derived rows, separate from prediction reducers |
+| `fit_influence` | object | Not used: every training row has weight 1, and a warning says so |
 | `meta_features` | object | Late-fusion or stacking alignment contract |
 | `refit_slots` | list | Scope-aware refit selection slots |

@@ -75,6 +75,11 @@ adapted = nirs4all.retrain(
 )
 ```
 
+If the recipe declares `fit_inputs` for its model, such as a weight column, only
+`mode="full"` from an exported `.n4a` file reads the column of the new data. A
+transfer, and a full retrain from `result.best`, are refused. A transfer from an
+archive of SDK 1.10.0 learns with weights 1, and a warning says so.
+
 ### Transfer with Different Model
 
 Use `new_model` only with transfer when the captured predictor has a

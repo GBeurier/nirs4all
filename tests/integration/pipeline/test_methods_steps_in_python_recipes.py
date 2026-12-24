@@ -161,3 +161,63 @@ def test_recipes_in_python_match_independent_fits() -> None:
     result = nirs4all.run([CV, pls, noisy, Ridge()], _dataset(False), save_artifacts=False, save_charts=False, verbose=0)
     (row,) = (row for row in result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True) if row["model_name"] == "PLSRegression")
     np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(row["sample_indices"])], np.ravel(PLSRegression(3).fit(train, targets).predict(new)), atol=1e-5)
+
+
+FITS: list[int] = []
+
+
+class CountingRidge(Ridge):
+    """Records that a training took place."""
+
+    def fit(self, X: Any, y: Any, sample_weight: Any = None) -> CountingRidge:
+        FITS.append(len(X))
+        return super().fit(X, y, sample_weight=sample_weight)
+
+
+BASE = {"model": CountingRidge()}
+MERGED = {"merge": "predictions"}
+
+
+def _weighted(model: Any) -> dict[str, Any]:
+    return {"model": model, "fit_inputs": {"sample_weight": "w"}}
+
+
+@pytest.mark.parametrize(("name", "steps"), [
+    ("WeightedPLS", [{"branch": [[_weighted(roles.WeightedPLS(n_components=2))], [BASE]]}, MERGED, BASE]),
+    ("WeightedPLS", [{"branch": [[BASE], [{"model": Ridge(3.0)}]]}, MERGED, _weighted(roles.WeightedPLS(n_components=1))]),
+    ("WeightedPLS", [{"branch": [[_weighted(roles.WeightedPLS(n_components=2))], [BASE]]}, {"merge": "mean"}]),
+    ("WeightedPLS", [{"branch": {"by_metadata": "group", "steps": [_weighted(roles.WeightedPLS(n_components=2))]}}, {"merge": "concat"}]),
+    ("weighted", [{"branch": [[{**_weighted(CountingRidge()), "name": "weighted"}], [BASE]]}, MERGED, BASE]),
+    ("EPO", [{"branch": [[{"preprocessing": roles.EPO(), "fit_inputs": {"external_parameter": "w"}}, BASE], [BASE]]}, MERGED, BASE]),
+    ("Ridge", [BASE, _weighted(Ridge()), {"model": MetaModel(Ridge())}]),
+], ids=["base", "head", "mean", "by_metadata", "scikit-learn", "transformer", "MetaModel"])
+def test_a_declared_column_is_refused_before_training_where_no_step_reads_it(name, steps):
+    x, y = _data()
+    data = {"X": x, "y": y, "metadata": {"w": np.arange(1.0, 61), "group": np.repeat(["a", "b"], 30)}}
+    FITS.clear()
+    with pytest.raises(Exception, match=f"{name} declares `fit_inputs`, which this pipeline shape does not read.*'merge': 'features'"):
+        nirs4all.run([KFold(3), *steps], data, verbose=0, save_charts=False)
+    assert not FITS
+
+
+@pytest.mark.parametrize("steps", [
+    [KFold(3)],
+    [KFold(3), {"branch": [[StandardScaler()], [roles.SNV()]]}, {"merge": "features"}],
+    [KFold(3), {"sample_augmentation": {"transformers": [roles.LinearDrift()], "count": 1}}, {"branch": [[StandardScaler()], [roles.SNV()]]}, {"merge": "features"}],
+    [{"branch": [[StandardScaler()], [roles.SNV()]]}, {"merge": "features"}],
+], ids=["alone", "feature-merge", "augmentation-and-feature-merge", "feature-merge-without-splitter"])
+def test_a_single_chain_reads_the_declared_column(steps):
+    x, y = _data()
+    data = {"X": x, "y": y, "metadata": {"w": np.arange(1.0, 61)}}
+    model = roles.WeightedPLS(n_components=2)
+    fitted = []
+    for step in (_weighted(model), {"model": model}):
+        with nirs4all.run([*steps, step], data, verbose=0, save_charts=False, random_state=0) as result:
+            fitted.append(np.ravel(result._dagml_refit_artifacts[0]["estimator"].predict(x)))
+    assert np.abs(fitted[0] - fitted[1]).max() > 1e-3
+
+
+def test_a_scikit_learn_model_without_a_splitter_refuses_a_declared_column():
+    x, y = _data()
+    with pytest.raises(ValueError, match="fit_inputs requires a Methods node"):
+        nirs4all.run([_weighted(Ridge())], {"X": x, "y": y, "metadata": {"w": np.arange(1.0, 61)}}, verbose=0, save_charts=False)

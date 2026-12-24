@@ -11,6 +11,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.pipeline.dagml import native_results
 
 
 class Shift(TransformerMixin, BaseEstimator):
@@ -80,3 +81,37 @@ def test_a_row_step_on_transformed_spectra_is_refused(tmp_path, step):
             nirs4all.retrain(original.best, NEW, mode="full", verbose=0, save_charts=False, trust_host_state=True)
     with pytest.raises(Exception, match="mode='transfer'.*StandardScaler"):
         nirs4all.retrain(origin, NEW, mode="transfer", verbose=0, save_charts=False)
+
+
+def _weighted_run():
+    data = {"X": OLD[0], "y": OLD[1], "metadata": {"w": np.arange(1.0, len(OLD[1]) + 1)}}
+    model = {"model": roles.WeightedPLS(n_components=2), "fit_inputs": {"sample_weight": "w"}}
+    return nirs4all.run([KFold(3), roles.MSC(), model], data, verbose=0, save_charts=False)
+
+
+def test_a_retrain_that_would_forget_the_weight_column_is_refused(tmp_path, monkeypatch):
+    """The captured model does not hold the declaration. The recipe of an archive does."""
+    monkeypatch.chdir(tmp_path)
+    weights = np.random.default_rng(3).permutation(len(NEW[1])) + 1.0
+    new = {"X": NEW[0], "y": NEW[1], "metadata": {"w": weights}}
+    with _weighted_run() as original:
+        archive = original.export(tmp_path / "source.n4a")
+        for origin, mode in ((original.best, "full"), (original.best, "transfer"), (archive, "transfer")):
+            with pytest.raises(Exception, match=f"mode='{mode}' would train without the `fit_inputs` of the recipe"):
+                nirs4all.retrain(origin, new, mode=mode, verbose=0, save_charts=False)
+        nirs4all.retrain(archive, new, mode="transfer", new_model=Ridge(), verbose=0, save_charts=False).close()
+    with nirs4all.retrain(archive, new, mode="full", verbose=0, save_charts=False) as result:
+        predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "again.n4a"), NEW[0], verbose=0).y_pred)
+    x = roles.MSC().fit(NEW[0]).transform(NEW[0])
+    np.testing.assert_allclose(predicted, np.ravel(roles.WeightedPLS(n_components=2).fit(x, NEW[1], sample_weight=weights).predict(x)), atol=1e-3)
+
+
+def test_a_transfer_from_an_archive_without_the_record_says_that_all_weights_are_1(tmp_path, monkeypatch):
+    """SDK 1.10.0 wrote the declaration in the recipe only."""
+    monkeypatch.chdir(tmp_path)
+    write = native_results._manifest_header
+    monkeypatch.setattr(native_results, "_manifest_header", lambda *args, **kwargs: {key: value for key, value in write(*args, **kwargs).items() if key != "training_fit_inputs"})
+    with _weighted_run() as original:
+        archive = original.export(tmp_path / "source.n4a")
+    with pytest.warns(UserWarning, match="new training uses sample weights 1"):
+        nirs4all.retrain(archive, {"X": NEW[0], "y": NEW[1]}, mode="transfer", verbose=0, save_charts=False).close()

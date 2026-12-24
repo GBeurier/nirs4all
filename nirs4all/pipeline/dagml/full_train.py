@@ -227,6 +227,8 @@ def run_full_train(
 
     steps, dsl = bind_branches(steps, dsl)
     roles = [_role(step) for step in steps]
+    if any(isinstance(step, dict) and step.get("fit_inputs") and role is None for step, role in zip(steps, roles, strict=True)):
+        raise ValueError("fit_inputs requires a Methods node")
     separate_tables = bool(base_fit_model_count) or named_inputs is not None
     if any(role is not None for role in roles) and not runs_in_python(steps, roles, dsl, spectro, separate_tables=separate_tables):
         if separate_tables:

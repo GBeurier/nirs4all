@@ -68,6 +68,15 @@ def fresh_training_estimator(estimator: Any) -> Any:
     return fresh
 
 
+def training_fit_inputs(pipeline: Any) -> list[str]:
+    """The keywords of the steps that declare ``fit_inputs``, which a captured estimator does not hold."""
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+    from nirs4all.pipeline.dagml.detect import steps_with_fit_inputs
+
+    steps = pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(pipeline)  # noqa: SLF001
+    return sorted({"model" if "model" in step else "preprocessing" for step in steps_with_fit_inputs(steps)})
+
+
 def training_row_steps(pipeline: Any) -> list[Any] | str:
     """The ``exclude`` and ``sample_augmentation`` steps of a recipe, for a transfer, or why it cannot repeat them.
 

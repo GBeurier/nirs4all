@@ -15,6 +15,8 @@ The **repetition** feature handles this by:
 
 Setting `repetition` automatically enables both behaviors. You only need a single parameter.
 
+`repetition` alone gives no weights: the model learns from every spectrum with weight 1, so a sample with more spectra counts more. See [Fit Influence](heterogeneous_repetitions.md#fit-influence) for equal weights.
+
 ## Quick Start
 
 ```python

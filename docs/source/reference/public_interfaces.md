@@ -469,8 +469,9 @@ An explicit component count in `method_params` takes precedence.
 
 The Python transformer and model controllers read declared Methods fit inputs
 from the current fit rows. They use numeric feature headers for `axis`, source
-widths for `blocks`, dataset group IDs for `groups`, and fit-influence
-weights for `sample_weight`. Source blocks require contiguous columns after
+widths for `blocks`, and dataset group IDs for `groups`. `sample_weight` comes
+from a metadata column that the step declares, as described below. Without this
+declaration every row has weight 1. Source blocks require contiguous columns after
 flattening. Axis conversions propagate the fitted output coordinates and units.
 Cross-validation fits selectors, scalers, transfers and exclusion filters on
 each fold's training rows, including transforms inside feature augmentation.
@@ -503,8 +504,11 @@ fold and each training set must be the complement of validation. If the
 split cannot be represented, a required request raises an error and optional
 forwarding leaves the estimator's own CV in effect.
 
-Optuna and n4m trials resolve fit inputs and weights on their own training
-rows. A missing required input stops the study. A single holdout groups
+Optuna and n4m trials resolve fit inputs on their own training rows, and give
+every row weight 1. `finetune_params` on a model that declares `fit_inputs` is
+refused: give the values to try as choices instead, for example
+`"n_components": {"_range_": [1, 10]}` beside `model`.
+A missing required input stops the study. A single holdout groups
 observations by the dataset's repetition column, falling back to
 `physical_sample_id` and then augmentation origin. All repetitions stay
 together. Only children of training observations join the training set,
@@ -515,7 +519,14 @@ A step can declare `fit_inputs` beside `model` or `preprocessing`. For example,
 column in fit-row order. A `groups` declaration can name a different metadata
 column. Use `{"fit_inputs": {"feature_groups": [0, 0, 1, 1]}}` for a static
 feature partition. A feature-group column can also hold the same list on every
-fit row.
+fit row. `{"model": roles.WeightedPLS(n_components=5), "fit_inputs":
+{"sample_weight": "w"}}` weights each training row with the column `w`.
+
+A run reads `fit_inputs` in a single chain of `n4m` and other steps, which can
+join features with `{"merge": "features"}`, and in branches without a merge. A
+stack, a merge of predictions or rows by metadata, `by_source` branches, a
+`MetaModel` and a scikit-learn step refuse them before the training. `retrain`
+reads them from the new data in both modes.
 
 With two aligned sources the controller can provide the other source as
 `X_target`. This source is a fit input only: the model does not receive its

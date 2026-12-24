@@ -1550,6 +1550,8 @@ def _dagml_native_bundle_provenance(
         provenance["random_state"] = native_manifest["random_state"]
     if native_manifest.get("training_row_steps"):
         provenance["training_row_steps"] = native_manifest["training_row_steps"]
+    if native_manifest.get("training_fit_inputs"):
+        provenance["training_fit_inputs"] = native_manifest["training_fit_inputs"]
     if native_manifest.get("training_bands"):
         provenance["training_bands"] = native_manifest["training_bands"]
     if native_manifest.get("evaluation"):

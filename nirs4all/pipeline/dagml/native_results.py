@@ -1173,10 +1173,11 @@ def _manifest_header(result: RunResult, predictions: Predictions, score_set: dic
         },
     }
     if spec := getattr(result, "_dagml_export_spec", None):
-        from nirs4all.api.general_transfer import training_row_steps
+        from nirs4all.api.general_transfer import training_fit_inputs, training_row_steps
 
         manifest["random_state"] = spec["random_state"]
         manifest["training_row_steps"] = training_row_steps(spec["pipeline"])
+        manifest["training_fit_inputs"] = training_fit_inputs(spec["pipeline"])
     if (training_bands := getattr(result, "_dagml_training_bands", None)) is not None:
         manifest["training_bands"] = training_bands
     stacking_replay = _stacking_replay_manifest(

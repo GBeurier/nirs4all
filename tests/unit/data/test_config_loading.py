@@ -397,6 +397,12 @@ class TestDatasetConfigsWithFiles:
 
         return {"x": str(x_file), "y": str(y_file)}
 
+    @pytest.mark.parametrize("key", [{"fit_influence": {"mode": "equal_sample_influence"}}, {"strict_weight_support": True}], ids=["fit_influence", "strict_weight_support"])
+    def test_fit_influence_keys_give_a_warning(self, sample_data_files, key):
+        """No run reads these keys: every training row counts once."""
+        with pytest.warns(UserWarning, match=f"{next(iter(key))}.*have no effect"):
+            parse_config({"train_x": sample_data_files["x"], "train_y": sample_data_files["y"], **key})
+
     def test_dataset_configs_from_json_file(self, tmp_path, sample_data_files):
         """Test DatasetConfigs initialization from JSON file."""
         config_data = {

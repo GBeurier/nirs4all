@@ -6,6 +6,7 @@ and produces a canonical representation of dataset configurations.
 """
 
 import json
+import warnings
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional, Union
@@ -291,6 +292,8 @@ class ConfigNormalizer:
             Tuple of (normalized_config, name).
         """
         config = self._apply_key_aliases(config)
+        if ignored := [key for key in ("fit_influence", "strict_weight_support") if key in config]:
+            warnings.warn(f"The dataset key(s) {ignored} have no effect: they give no weight to any training row.", UserWarning, stacklevel=2)
 
         # Relation staging consumes source observations and shared references,
         # not positional train_x blocks. Keep its full source topology intact.

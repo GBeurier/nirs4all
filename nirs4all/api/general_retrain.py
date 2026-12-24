@@ -7,6 +7,7 @@ generator search, or make these Python artifacts portable Core archives.
 
 from __future__ import annotations
 
+import warnings
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from sklearn.pipeline import Pipeline
 from nirs4all.data.bands import SourceBands
 from nirs4all.pipeline.bundle.archived_classes import before_1_11, published_model
 from nirs4all.pipeline.config.component_serialization import deserialize_component
+from nirs4all.pipeline.dagml.detect import steps_with_fit_inputs
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
 
@@ -74,6 +76,11 @@ def captured_training_spec(
                 if recorded and not (transfer_source and b"FrozenTransferTransform" in host.read("train_pipeline.json")):
                     return None
             loaded = load_general_archive(path, source=opened)
+            host = opened.require_host()
+            unrecorded = new_model is None and "training_fit_inputs" not in manifest and "train_pipeline.json" in host.namelist()
+            if unrecorded and any("model" in step for step in steps_with_fit_inputs(host.read_json("train_pipeline.json"))):
+                warnings.warn(f"{path.name} comes from an earlier release: a transfer cannot read the `fit_inputs` of its model, and the new training uses sample weights 1. "
+                              "To use the weight column, choose mode='full' or run the recipe on the new data.", UserWarning, stacklevel=5)
         estimator, target_transform = _training_components(loaded, mode)
         identity = {
             "source_kind": "n4a_bundle", "source_bundle": path.name,
@@ -95,6 +102,9 @@ def captured_training_spec(
 
     training_bands = loaded["manifest"].get("training_bands")
     row_steps = loaded["manifest"].get("training_row_steps", [])
+    declared = loaded["manifest"].get("training_fit_inputs", [])
+    if declared and (mode == "full" or new_model is None and "model" in declared):
+        raise _unsupported(f"mode={mode!r} would train without the `fit_inputs` of the recipe. Export the run and use mode='full' from the .n4a file, or run the recipe on the new data", mode)
     if isinstance(row_steps, str):
         other = "Use mode='full'" if mode == "transfer" else "Export the run and retrain from the .n4a file"
         raise _unsupported(f"mode={mode!r} cannot select or augment the new rows as the recipe did: {row_steps}. {other}, or run the recipe on the new data", mode)

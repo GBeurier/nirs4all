@@ -151,6 +151,6 @@ def _warn_component_keys(value: Any) -> None:
     """A component is written ``{"class": path, "params": {...}}``; a generator may complete it."""
     if not isinstance(value, dict) or "class" not in value or any(str(key).startswith("_") for key in value.keys() - _DESCRIPTIVE):
         return
-    unknown = [key for key in value if key not in {"class", "params", "fit_inputs"} | _DESCRIPTIVE]
+    unknown = [key for key in value if key not in {"class", "params"} | _DESCRIPTIVE]
     if unknown:
         _warn(f"Keys without effect beside 'class': {unknown}. Accepted keys: ['class', 'params'].")

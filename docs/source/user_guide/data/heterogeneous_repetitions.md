@@ -72,8 +72,9 @@ late prediction fusion. Branch predictions must then be aligned by
 
 `cartesian_full` and `cartesian_mc` create derived combo observations. They are
 valid when feature-level interactions across sources matter, but require a
-bounded `CombinationPlan`, grouped CV by `physical_sample_id`, sample-level
-scoring, and a declared `fit_influence` policy.
+bounded `CombinationPlan`, grouped CV by `physical_sample_id` and sample-level
+scoring. In the training, every derived row counts 1, see
+[Fit Influence](#fit-influence).
 
 `stack_fixed` requires stable ordered repetitions. Use `stack_padded_masked`
 when prediction may have missing repetitions or sources and the model can handle
@@ -81,19 +82,41 @@ mask/padding features.
 
 ## Fit Influence
 
-Fit influence is separate from prediction reduction. `FitInfluencePolicy`
-controls how much each physical sample contributes during model fitting when a
-representation creates multiple derived rows.
+Fit influence is how much each physical sample counts when the model learns. It
+is separate from prediction reduction. By default, every training row has
+weight 1. A sample with six combinations counts six times as much as a sample with one.
+Folds, final model and trials of a search all do this.
 
-Use:
+The dataset keys `fit_influence` and `strict_weight_support` have no effect: a
+run does not read them, and a warning says so. `FitInfluencePolicy` and
+`resolve_fit_influence` only compute weights for your own code.
 
-- `uniform_rows` when every physical sample creates the same number of derived
-  rows and row influence is acceptable.
-- `equal_sample_influence` when cardinalities vary and the backend supports
-  sample weights.
-- `resample_equalized` when the backend does not support weights but samples
-  must contribute equally.
-- `strict_weight_support` when the run must fail instead of choosing a fallback.
+To give each sample the same total weight, use one of these two ways:
+
+- **A weight column.** Add a metadata column with 1 / number of rows of the
+  sample, and declare it on `n4m.roles.WeightedPLS`:
+
+  ```python
+  import numpy as np
+  from n4m import roles
+  from sklearn.model_selection import KFold
+
+  dataset = result.to_spectro_dataset("combinations")  # The materialized table.
+  names, row, count = np.unique(result.sample_ids, return_inverse=True, return_counts=True)
+  dataset.add_metadata_column("weight", (1 / count[row]).tolist())
+
+  model = {"model": roles.WeightedPLS(n_components=5), "fit_inputs": {"sample_weight": "weight"}}
+  nirs4all.run([KFold(5), model], dataset)
+  ```
+
+  Use the model alone, after other steps, or after `{"merge": "features"}`. A
+  stack, a merge of predictions and a `MetaModel` do not read the column and
+  refuse it. `retrain` reads the column of the new data. A scikit-learn model
+  cannot read a column.
+- **Independent units.** Declare `independent_unit_ids` in a `MultimodalDataset`.
+  A run then gives each row the weight 1 / number of rows of its unit, also with
+  a scikit-learn model that accepts `sample_weight`. See
+  [Multimodal data](multimodal.md).
 
 Reducers still define how predictions are reduced back to the sample level for
 scoring, ranking, final prediction, and export.

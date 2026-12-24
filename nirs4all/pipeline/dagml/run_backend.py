@@ -73,6 +73,7 @@ from .detect import (
     _merged_feature_branches,
     _reads_test_rows,
     model_step_name,
+    steps_with_fit_inputs,
     with_prepared_rows,
 )
 from .errors import BRANCH_FORMS, ONE_RECIPE_EACH, DagMlUnavailable, DagMlUnsupported, _OperatorLoweringUnsupported
@@ -1164,6 +1165,20 @@ def _unsupported_fallback_reason(pipeline: list[Any]) -> str | None:
     return None
 
 
+def _refuse_unread_fit_inputs(pipeline: list[Any], n_sources: int) -> None:
+    """Refuse ``fit_inputs`` unless one chain of steps, which may join features, reaches the model."""
+    from nirs4all.operators.models import MetaModel, ResidualModel
+
+    rows = _detect_separation_preproc_concat(pipeline)
+    joins_features = rows is not None and "by_metadata" not in rows[0]["branch"] or n_sources == 1 and (
+        _detect_feature_merge_choices(pipeline) is not None or any(_merged_feature_branches(*pair) is not None for pair in zip(pipeline, pipeline[1:], strict=False)))
+    if any(isinstance(step, dict) and (isinstance(step.get("model"), (MetaModel, ResidualModel)) or "residual" in step
+                                       or not joins_features and {"branch", "merge"} & step.keys()) for step in pipeline):
+        for step in steps_with_fit_inputs(pipeline):
+            name = step.get("name") or type(step.get("model", step.get("preprocessing"))).__name__
+            raise DagMlUnsupported(f"{name} declares `fit_inputs`, which this pipeline shape does not read. Remove `fit_inputs`, or fit the model alone or after {{'merge': 'features'}}")
+
+
 def _dispatch_run(
     pipeline: Any,
     spectro: Any,
@@ -1338,6 +1353,7 @@ def _dispatch_run(
     expanded_pipeline = pipeline
     pipeline = with_prepared_rows(pipeline, spectro)
     spectro = bind_reference_source(pipeline, spectro)
+    _refuse_unread_fit_inputs(pipeline, spectro.n_sources)
     observer = execution_progress()
     if observer is not None:
         observer.configure(len(variant_config_names) or 1, spectro.name)
