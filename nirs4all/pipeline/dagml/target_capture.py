@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone, is_classifier, is_regressor
+from sklearn.pipeline import Pipeline
 
 from .errors import DagMlUnsupported
 
@@ -92,6 +93,10 @@ def declares_task(estimator: Any, task: str) -> bool:
     The mixins count only then: a classifier built on ``PLSRegression`` inherits ``RegressorMixin`` too.
     """
     mixin, is_task = (ClassifierMixin, is_classifier) if task == "classification" else (RegressorMixin, is_regressor)
+    while isinstance(estimator, Pipeline):
+        estimator = estimator.steps[-1][1]
+    if isinstance(estimator, ClassifierMixin) and isinstance(estimator, RegressorMixin):  # class PLSDA(PLSRegression, ClassifierMixin)
+        return task == "classification"
     try:
         if is_classifier(estimator) or is_regressor(estimator):
             return bool(is_task(estimator))
@@ -112,7 +117,8 @@ def _predicts_encoded_classes(estimator: Any) -> bool:
         # A network of the SDK declares its task, not scikit-learn tags.
         if declares_task(candidate, "classification") or "classification" in str(getattr(candidate, "task_type", None)):
             return True
-        candidates.extend(getattr(candidate, name, None) for name in ("model", "_model", "_final_estimator"))
+        if not declares_task(candidate, "regression"):
+            candidates.extend(getattr(candidate, name, None) for name in ("model", "_model", "_final_estimator", "estimator"))
     return False
 
 
@@ -236,7 +242,7 @@ def _model_task(model: Any) -> str | None:
         seen.add(id(candidate))
         if isinstance(candidate, ResidualModel) or declares_task(candidate, "regression"):
             return "regression"
-        candidates.extend(getattr(candidate, name, None) for name in ("model", "_model"))
+        candidates.extend(getattr(candidate, name, None) for name in ("model", "_model", "_final_estimator", "estimator"))
     return None
 
 
@@ -244,7 +250,10 @@ def _declared_tasks(pipeline: list[Any]) -> list[set[str | None]]:
     """The tasks of each model step. ``{"model": {"_or_": [...]}}`` is one step with several models."""
     from .public_normalization import normalize_model_steps
 
-    models = [step["model"] for step in _executable_steps(normalize_model_steps(pipeline)) if "model" in step]
+    steps = normalize_model_steps(pipeline)
+    models = [step["model"] for step in _executable_steps(steps) if "model" in step]
+    if not models and steps and callable(getattr(type(steps[-1]), "predict", None)):  # StackingRegressor() has predict once it is fitted
+        models = [steps[-1]]
     return [{_model_task(model) for model in (item["_or_"] if isinstance(item, dict) and "_or_" in item else [item])} for item in models]
 
 

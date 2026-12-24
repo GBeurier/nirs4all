@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import numpy as np
+from sklearn.pipeline import Pipeline
 
 from nirs4all.api.result import RunResult
 from nirs4all.pipeline.config.component_serialization import serialize_component
@@ -212,7 +213,7 @@ def _output_chain(
     artifact = fitted.get(_artifact_id(producer, variant), {})
     estimator = artifact.get("estimator")
     if estimator is not None:
-        steps = getattr(estimator, "steps", None)
+        steps = estimator.steps if isinstance(estimator, Pipeline) else None
         operator = type(steps[-1][1] if steps else estimator)
         model_class = f"{operator.__module__}.{operator.__qualname__}"
         if steps and not preprocessing:

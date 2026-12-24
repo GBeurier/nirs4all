@@ -321,7 +321,7 @@ def _has_split_method(step: Any) -> bool:
     """Return True only for splitter-like objects, not string class paths."""
     if isinstance(step, (str, bytes, bytearray)):
         return False
-    return callable(getattr(step, "split", None))
+    return callable(getattr(step, "split", None)) and not (callable(getattr(step, "fit", None)) and callable(getattr(step, "transform", None)))
 
 
 def _is_split_step(step: Any) -> bool:
@@ -611,7 +611,13 @@ def _expand_operator_generators(
         return [pipeline]
     from .public_normalization import normalize_model_steps
 
-    return [normalize_model_steps(_flatten_steps(deserialize_component(steps))) for steps in configs.steps]
+    variants = [_flatten_steps(deserialize_component(steps)) for steps in configs.steps]
+    for steps in variants:  # RFECV() or a Pipeline that ends with KMeans() is a step when a choice puts it before the model
+        for index, step in enumerate(steps):
+            if (not isinstance(step, (dict, type)) and callable(getattr(step, "transform", None)) and callable(getattr(step, "predict", None))
+                    and any("model" in later if isinstance(later, dict) else hasattr(later, "predict") for later in steps[index + 1:])):
+                steps[index] = {"preprocessing": step}
+    return [normalize_model_steps(steps) for steps in variants]
 
 
 def _restore_networks(variants: list[list[Any]], pipeline: list[Any]) -> list[list[Any]]:

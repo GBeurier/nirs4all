@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Optional, TypeGuard, Union
 
 import yaml
+from sklearn.pipeline import Pipeline
 
 from nirs4all.data.relations import check_repetition_exclusivity
 from nirs4all.pipeline.random_state import run_seed
@@ -295,6 +296,8 @@ class PipelineConfigs:
             return PipelineConfigs._load_str_steps(definition, strict_wrapper=strict_wrapper)
         elif isinstance(definition, list):
             return definition
+        elif isinstance(definition, (tuple, Pipeline)):
+            return list(definition)
         elif isinstance(definition, dict):
             if strict_wrapper and (len(set(definition) & {"pipeline", "steps"}) != 1 or set(definition) - {"pipeline", "steps"}):
                 raise ValueError("native pipeline wrapper supports exactly one pipeline/steps key; root parameters must be explicit run options")

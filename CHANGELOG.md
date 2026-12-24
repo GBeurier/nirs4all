@@ -56,9 +56,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the usual order before scikit-learn 1.7. On whole-number targets SDK 1.10.0 took
   them for classifiers. In one example the predictions were 17.0 and 7.5, and are
   now 38.5 and 28.3. After a new training, the `.n4a` file of a classifier with the
-  bases in this order predicts your labels, `mid` where SDK 1.10.0 gave 2.0. A model without
-  `RegressorMixin` or `ClassifierMixin`, and `GridSearchCV` around your own model,
-  still need `task_type="regression"` in the dataset.
+  bases in this order predicts your labels, `mid` where SDK 1.10.0 gave 2.0. The same holds
+  for `GridSearchCV` around such a model, for `StackingRegressor` without a
+  `final_estimator`, and for a regressor that holds a classifier in `model`. A model without
+  `RegressorMixin` or `ClassifierMixin` still needs `task_type="regression"` in the dataset.
+- **Recheck a classifier of yours written `class PLSDA(PLSRegression, ClassifierMixin)`.**
+  scikit-learn takes it for a regressor, because of its first base. SDK 1.10.0 gave
+  an RMSE on the class numbers, and its file predicted 0, 1, 1. A class with
+  `ClassifierMixin` is now scored with balanced accuracy, and its file predicts your labels.
+- **Recheck a `{"merge": "features"}` after your own transformer with a method named
+  `split`.** SDK 1.10.0 left this transformer out without a message, and the branch gave the
+  raw spectra: 1.391 in one example, where the right error is 1.431.
 - A regressor on whole numbers beside a text target, such as moisture and a grade
   `low`, `mid`, `high`, learns the measured numbers, as in SDK 1.10.0.
 - `bool` targets are stored as the whole numbers 0 and 1.
