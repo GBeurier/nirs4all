@@ -440,5 +440,4 @@ the matching JSON Schema for bindings, CLI validators and Studio forms.
 ## Notes
 
 - All commands default to `workspace/` if `--workspace` is not specified
-- The catalog must be populated using `Predictions.archive_to_catalog()` before querying
 - Use `--help` with any command for detailed options: `nirs4all workspace <command> --help`

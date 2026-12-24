@@ -12,8 +12,10 @@ nirs4all.predict(
     data=None,           # numpy array, tuple, dict, path, or SpectroDataset
     *,
     chain_id=None,       # Chain ID for store-based prediction (alternative to model)
+    trust_host_state=False, # Allow the Python model of a reopened workspace
     workspace_path=None, # Workspace root (required with chain_id outside a session)
     name="prediction_dataset",
+    output=None,         # Name of one output, for a model with several outputs
     all_predictions=False,
     session=None,
     verbose=0,
@@ -30,9 +32,11 @@ Main prediction paths:
 - **Store-based** (preferred): pass `chain_id` to replay a stored chain directly from the workspace.
 - **Model-based**: pass `model` (bundle path, prediction dict, or config path).
 - **Calibrated replayed-array**: pass a `CalibratedRunResult` or conformal result archive as `model`, plus `data={"y_pred": ..., "sample_ids": ...}`.
-- **Attached conformal model bundle**: pass a model `.n4a` bundle carrying a conformal sidecar and `coverage=...`; nirs4all replays the model prediction first, then selects already-materialized intervals.
+- **Attached conformal model bundle**: `predict()` gives the points of a model `.n4a` bundle carrying a conformal sidecar, and refuses `coverage=...`. Give the points to `nirs4all.predict_calibrated(bundle, y_pred=..., prediction_sample_ids=...)` to get the intervals.
 
-`coverage` accepts one finite coverage or a non-empty list of finite, unique coverages that were materialized during calibration. It selects existing intervals and updates `conformal_guarantee_status`; it does not fit a new calibrator. With a conformal sidecar, `all_predictions=True` remains fail-closed until every returned prediction entry can carry calibrated identity mapping. If a model bundle contains an invalid `conformal/` sidecar, prediction fails validation instead of falling back to an uncalibrated path. A structurally complete sidecar whose `calibrated_result.json` has non-empty predictions but no canonical physical `sample_ids` is also rejected before the raw model prediction runs.
+`coverage` accepts one finite coverage or a non-empty list of finite, unique coverages that were materialized during calibration. It selects existing intervals and updates `conformal_guarantee_status`; it does not fit a new calibrator. `predict_calibrated()` validates the sidecar of a bundle.
+
+The contract of the direct call `predict(bundle, coverage=...)`, which this release refuses, is: `all_predictions=True` remains fail-closed until every returned prediction entry can carry calibrated identity mapping. If a model bundle contains an invalid `conformal/` sidecar, prediction fails validation instead of falling back to an uncalibrated path. A structurally complete sidecar whose `calibrated_result.json` has non-empty predictions but no canonical physical `sample_ids` is also rejected before the raw model prediction runs.
 
 `save_to_workspace=True` publishes the returned prediction through
 `nirs4all.save_workspace_predict_result(...)`, adds
@@ -151,8 +155,8 @@ Returned by `nirs4all.run()` and `nirs4all.retrain()`.
 - `ascending`: Sort order (None infers from metric)
 - `group_by`: Group results by column(s) -- returns top N per group
 - `return_grouped`: If True with group_by, return dict of group to results
-- `aggregate`: Aggregate predictions by metadata column or `"y"`
-- `aggregate_method`: `"mean"`, `"median"`, or `"vote"`
+- `by_repetition` (or `aggregate`): Aggregate the predictions of each sample. `True` uses the `repetition` column of the dataset; a string is a metadata column or `"y"`
+- `repetition_method` (or `aggregate_method`): `"mean"`, `"median"`, or `"vote"`
 
 ### PredictResult
 
@@ -165,6 +169,9 @@ Returned by `nirs4all.predict()`.
 | `y_pred` | numpy.ndarray | Predicted values |
 | `metadata` | dict | Additional prediction metadata |
 | `sample_indices` | numpy.ndarray or None | Indices of predicted samples |
+| `sample_ids` | list[str] or None | Identities of predicted samples |
+| `y_proba` | numpy.ndarray or None | Class probabilities |
+| `class_names` | list or None | Classes, in the order of the `y_proba` columns |
 | `model_name` | str | Name of the model used |
 | `preprocessing_steps` | list[str] | Preprocessing steps applied |
 | `intervals` | dict[float, Any] | Materialized conformal intervals keyed by coverage |

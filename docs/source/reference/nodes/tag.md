@@ -75,7 +75,7 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | `tag` with one filter | Add its boolean flag column |
 | `tag` with a list of filters | Add separate flags for each criterion |
 | `tag` with named filter mapping | Give each criterion an explicit column name |
-| Filter `tag_name` | Name the flag; otherwise the exclusion reason supplies a name |
+| `tag` without a name | The flag takes the class name of the filter, such as `YOutlierFilter` |
 | `YOutlierFilter` | Flag extreme known target values |
 | `XOutlierFilter` | Flag spectral distance/density/reconstruction anomalies |
 | `SpectralQualityFilter` | Flag NaN, infinity, zeros, flatness or saturation |
@@ -97,7 +97,7 @@ A tag judges the original spectra and the target in its original unit, wherever 
 
 The filter mask uses `True = keep`. The tag controller inverts that mask so a boolean outlier tag uses `True = flagged`. A tag therefore needs a clear name; a filter's keep-mask and the stored tag do not have the same boolean meaning. Multiple filters produce separate tag columns rather than one implicit combined exclusion rule.
 
-During training, the legacy controller fits the criterion on base training rows and tags the selected cohort. Prediction can apply persisted filter state; if that state is absent, the controller can fit on the incoming cohort. These are different thresholds and should not be conflated when interpreting deployment monitoring.
+During training, the step fits the criterion on base training rows and tags the selected cohort. Prediction can apply persisted filter state; if that state is absent, the controller can fit on the incoming cohort. These are different thresholds and should not be conflated when interpreting deployment monitoring.
 
 `YOutlierFilter` requires known targets to evaluate an observation. Use it for training diagnostics; for unlabeled prediction routes, choose a criterion that uses available spectra or metadata. A metadata route also requires that column in every prediction request. Tags preserve observations, making them useful for reporting a model's error separately on flagged and unflagged cohorts.
 

@@ -50,7 +50,7 @@ sklearn-compatible regressor wrapper for trained nirs4all pipelines.
 
 #### Class Methods
 
-**`NIRSPipeline.from_result(result, fold=0)`**
+**`NIRSPipeline.from_result(result, source=None)`**
 
 Create wrapper from a `RunResult`.
 
@@ -58,23 +58,20 @@ Create wrapper from a `RunResult`.
 import nirs4all
 from nirs4all.sklearn import NIRSPipeline
 
-result = nirs4all.run(pipeline, dataset, save_artifacts=True)
+result = nirs4all.run(pipeline, dataset)
 pipe = NIRSPipeline.from_result(result)
-
-# Specify which fold to use (default: 0)
-pipe = NIRSPipeline.from_result(result, fold=2)
 ```
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `result` | `RunResult` | Result from `nirs4all.run()` |
-| `fold` | `int` | CV fold index to use (default: 0) |
+| `source` | `dict` or `None` | Prediction row whose model is wrapped (default: `result.best`) |
 
 **Returns:** `NIRSPipeline` instance.
 
 ---
 
-**`NIRSPipeline.from_bundle(path)`**
+**`NIRSPipeline.from_bundle(bundle_path)`**
 
 Load wrapper from an exported `.n4a` bundle.
 
@@ -88,7 +85,7 @@ y_pred = pipe.predict(X_new)
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `path` | `str` or `Path` | Path to `.n4a` bundle file |
+| `bundle_path` | `str` or `Path` | Path to `.n4a` bundle file |
 
 **Returns:** `NIRSPipeline` instance.
 
@@ -123,7 +120,6 @@ X_preprocessed = pipe.transform(X)
 Useful for:
 - Debugging preprocessing
 - Getting intermediate features for analysis
-- Base model predictions in stacking
 
 ---
 
@@ -136,29 +132,13 @@ r2 = pipe.score(X_test, y_test)
 print(f"R² = {r2:.4f}")
 ```
 
----
-
-**`get_transformers()`**
-
-Get list of preprocessing transformers.
-
-```python
-transformers = pipe.get_transformers()
-for name, transformer in transformers:
-    print(f"{name}: {type(transformer).__name__}")
-```
-
 #### Properties
 
 | Property | Type | Description |
 |----------|------|-------------|
 | `model_` | `object` | Underlying fitted model (for SHAP) |
 | `is_fitted_` | `bool` | Always True (wrapper wraps fitted model) |
-| `model_name` | `str` | Name of the model |
-| `preprocessing_chain` | `list` | List of preprocessing step names |
 | `model_step_index` | `int` | Index of model step in pipeline |
-| `n_folds` | `int` | Number of CV folds |
-| `fold_weights` | `list` | Weights for each fold |
 
 ### NIRSPipelineClassifier
 
@@ -261,8 +241,7 @@ result = nirs4all.run(
         MinMaxScaler(),
         PLSRegression(n_components=10)
     ],
-    dataset="sample_data/regression",
-    save_artifacts=True
+    dataset="sample_data/regression"
 )
 
 # 2. Wrap for sklearn compatibility
@@ -286,7 +265,7 @@ import nirs4all
 from nirs4all.sklearn import NIRSPipeline
 
 # Training environment
-result = nirs4all.run(pipeline, dataset, save_artifacts=True)
+result = nirs4all.run(pipeline, dataset)
 result.export("exports/production_model.n4a")
 
 # Deployment environment (different machine/script)
@@ -335,15 +314,15 @@ Cross-validate with a splitter in `nirs4all.run()`.
 
 ## Best Practices
 
-### 1. Save Artifacts for Wrapping
+### 1. Keep the Final Model
 
 ```python
-# ✅ Enable artifacts for NIRSPipeline.from_result()
-result = nirs4all.run(pipeline, dataset, save_artifacts=True)
+# ✅ The default run fits a final model
+result = nirs4all.run(pipeline, dataset)
 pipe = NIRSPipeline.from_result(result)
 
-# ❌ Without artifacts, from_result() may fail
-result = nirs4all.run(pipeline, dataset, save_artifacts=False)
+# ❌ Without the final model, from_result() raises an error
+result = nirs4all.run(pipeline, dataset, refit=False)
 ```
 
 ### 2. Export for Deployment

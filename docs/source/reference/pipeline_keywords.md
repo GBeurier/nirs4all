@@ -382,6 +382,9 @@ derived from `winner`. Studio and bindings should use these registry schemas to
 build forms, then still rely on runtime validation for Python objects and array
 shape checks.
 
+In a pipeline with several steps, a tuning path starts with the name of the step
+(`model.alpha`). A pipeline with one model takes the argument alone (`alpha`).
+
 The same public subset can be expressed with typed helper objects. These helpers
 only normalize syntax; they do not widen the supported runtime. Their
 ``to_dict()`` output is the same mapping consumed by ``run(tuning=...)``.
@@ -408,12 +411,15 @@ tuning = nirs4all.NativeTuning(
         metric="rmse",
         sample_ids=physical_sample_ids,
     ),
-    workspace_tuning_id="single-estimator-hpo",
+    workspace_tuning_id="single-estimator-hpo-typed",
     workspace_metadata={"purpose": "typed-public-run-tuning-subset"},
 )
 
 result = nirs4all.run(
-    pipeline=[{"model": estimator}],
+    pipeline=[
+        {"name": "scale", "transform": StandardScaler()},
+        {"model": estimator},
+    ],
     dataset=(X_dev, y_dev, train_sample_ids, train_groups, train_metadata),
     engine="dag-ml",
     workspace_path="workspace/",
@@ -935,6 +941,9 @@ The first compiler seam is
 It accepts only the currently honest single-estimator and linear forms:
 
 ```python
+from nirs4all.pipeline.dagml.pipeline_objective import make_prediction_score_extractor
+from nirs4all.pipeline.dagml.pipeline_objective_compiler import compile_pipeline_objective
+
 compiled = compile_pipeline_objective(
     [{"model": estimator}],
     X,
@@ -1015,7 +1024,7 @@ verified result can now be stored in a nirs4all workspace through
 ```python
 tuning_id = nirs4all.save_workspace_tuning_result(
     "workspace/",
-    tuning_result,
+    result.tuning_result,
     tuning_id="pls-hpo-main",
     name="PLS HPO",
 )
@@ -1065,6 +1074,8 @@ The same helper can also project an explicit refit winner prediction when the
 caller supplies `winner_x` and `winner_y_true`:
 
 ```python
+from nirs4all.pipeline.dagml.tuning_projection import project_objective_tuning_to_run_result
+
 run_result = project_objective_tuning_to_run_result(
     objective_result,
     winner_x=X_external_test,
@@ -1131,7 +1142,7 @@ bindings and audit tools can distinguish final `tuning.winner` evidence from
 `tuning.score_data` objective-ranking data.
 
 ```python
-run_result = nirs4all.tune_single_estimator(
+tuned = nirs4all.tune_single_estimator(
     [{"model": estimator}],
     X_dev,
     y_dev,
@@ -1625,25 +1636,24 @@ calibrated_bundle = nirs4all.attach_calibrated_result_to_bundle(
 )
 ```
 
-That attached bundle can then replay raw spectra through the normal model bundle
-loader and apply the stored conformal intervals. Physical sample ids remain
-mandatory because the V1 guarantee is defined at `unit="physical_sample"`.
-Attached sidecar prediction currently applies intervals only to the single
-selected prediction returned by `all_predictions=False`; requesting all model
-predictions stays fail-closed until each returned prediction entry can carry its
-own calibrated identity mapping.
-If a model bundle contains a `conformal/` sidecar but the sidecar is incomplete,
-duplicated, or contains unexpected members, prediction fails sidecar validation
-instead of falling back to an uncalibrated prediction path.
+The attached bundle predicts raw spectra and holds the calibrator. `predict()`
+does not apply the intervals of an attached bundle: with `coverage=` it raises
+`NotImplementedError`. Predict the points first, then apply the calibrator:
 
 ```python
-predict_result = nirs4all.predict(
-    model=calibrated_bundle,
-    data={"X": X_new, "sample_ids": new_sample_ids},
-    coverage=0.9,
+points = nirs4all.predict(model=calibrated_bundle, data=X_new)
+predict_result = nirs4all.predict_calibrated(
+    calibrated_bundle,
+    y_pred=points.y_pred,
+    prediction_sample_ids=new_sample_ids,
 )
 interval_90 = predict_result.interval(0.9)
 ```
+
+Physical sample ids remain mandatory because the V1 guarantee is defined at
+`unit="physical_sample"`. If the `conformal/` sidecar of the bundle is incomplete,
+duplicated, or contains unexpected members, `predict_calibrated()` fails sidecar
+validation instead of falling back to an uncalibrated prediction path.
 
 Every conformal result carries explicit guarantee metadata under
 `conformal_guarantee_status`. `CalibratedRunResult.conformal_guarantee_status`
@@ -1892,22 +1902,17 @@ JSON-native metadata mappings. They affect persisted calibrated result metadata
 and fingerprint only; they do not refit the calibrator or renew a coverage
 guarantee, and generated guarantee/source metadata is appended by nirs4all after
 validation.
-`predict(model="model.calibrated.n4a",
-data={"X": ..., "sample_ids": ...}, coverage=...)` replays the model bundle and
-then applies the attached conformal sidecar. All these conformal paths carry
-`conformal_guarantee_status`; selecting a subset with `coverage=...` updates
-that status to the selected coverages without recalibrating.
-`predict.all_predictions` controls the prediction entry selection boundary:
-`all_predictions=False` is the only conformal sidecar mode currently supported,
-while `all_predictions=True` remains fail-closed until every returned prediction
-entry can carry calibrated identity mapping. The coverage selector
+All these conformal paths carry `conformal_guarantee_status`; selecting a subset
+with `coverage=...` updates that status to the selected coverages without
+recalibrating. The coverage selector
 accepts one finite coverage or a non-empty list of finite, unique coverages
 strictly between 0 and 1; invalid selectors are rejected before interval
 selection. Selectors that are valid but absent from the calibrated artifact are
 also rejected instead of triggering implicit recalibration.
-If a model bundle advertises a `conformal/` sidecar, that sidecar is validated
-strictly; incomplete, duplicated, or unexpected sidecar members fail closed
-instead of falling back to an uncalibrated prediction path.
+For a model bundle with an attached calibrator, `predict()` refuses `coverage=`
+with `all_predictions=False` too. The keyword `predict.all_predictions` with
+`all_predictions=True` remains fail-closed until every returned prediction entry can carry
+calibrated identity mapping.
 
 (workspace-prediction-bridge)=
 
@@ -2259,8 +2264,8 @@ from n4m import roles
 
 **Notes:**
 - Tags are metadata annotations, not data modifications.
-- Tag names are auto-generated from the filter class and method (e.g., `y_outlier_iqr`).
-- Use `tag_name` parameter on the filter to set a custom tag name.
+- The tag takes the class name of the filter, such as `YOutlierFilter`.
+- To choose the name, write `{"tag": {"my_name": filter}}`.
 
 ---
 
@@ -2315,15 +2320,15 @@ Branches receive disjoint subsets of samples.
 
 **By metadata column:**
 ```python
-{"branch": {"by_metadata": "site"}}
+{"branch": {"by_metadata": "site", "steps": [roles.SNV()]}}
 ```
 
 **By tag values:**
 ```python
-{"branch": {"by_tag": "y_outlier_iqr", "values": {
+{"branch": {"by_tag": "YOutlierFilter", "values": {
     "clean": False,
     "outliers": True,
-}}}
+}, "steps": [roles.SNV()]}}
 ```
 
 **By source (multi-source datasets):**

@@ -11,13 +11,13 @@ import nirs4all
 result = nirs4all.run(pipeline, dataset)
 
 # Prediction
-predictions = nirs4all.predict(model, new_data)
+predictions = nirs4all.predict(result.best, new_data)
 
 # Explanation
-explanations = nirs4all.explain(model, data)
+explanations = nirs4all.explain(result.best, new_data)
 
 # Retraining
-new_result = nirs4all.retrain(model, new_data)
+new_result = nirs4all.retrain(result.best, new_dataset)
 
 # Session for multiple runs
 with nirs4all.session(verbose=1) as s:
@@ -82,13 +82,13 @@ estimator = nirs4all.fit_native_pipeline(
     [KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
     X_train,
     y_train,
-    sample_ids=["train-0", "train-1", "train-2"],
+    sample_ids=[f"train-{i}" for i in range(len(X_train))],
     methods_library_path=methods_library,
 )
 estimator.export_native_archive("model.n4a", archive_id="archive:demo.pls")
 prediction = estimator.predict_with_identity(
     X_predict,
-    sample_ids=["predict-0", "predict-1"],
+    sample_ids=[f"predict-{i}" for i in range(len(X_predict))],
 )
 ```
 
@@ -221,11 +221,7 @@ dimensions and prediction semantics, but cannot independently attest the
 training algorithm, hyperparameters or class-name mapping declared by the
 manifest. Its SHA-256 checks are not digital signatures; load artifacts only
 from a trusted source.
-With the current Methods source binding, MSC/EMSC references are exported and
-restored by the native ABI. The published `nirs4all-methods` 1.0.21 wheel
-does not yet expose those accessors: this API reconstructs only the documented
-training-column mean as portable metadata and restores it through a one-row
-native fit. Both paths pass the same held-out numerical tests; neither fits
+The native ABI exports and restores the MSC/EMSC references. Prediction fits no
 state on validation rows.
 `retrain` performs a fresh Methods fit; it does not reuse the imported model or
 training references. This envelope is **not** a DAG-ML Archive V2/V3 package:
@@ -248,7 +244,7 @@ result = nirs4all.run(
     save_charts=True,   # Save visualization charts
     plots_visible=False,  # Show plots interactively
     random_state=None,  # Seed of the run; None uses seed 0
-    engine="dag-ml",    # General Python pipeline
+    engine=None,        # "dag-ml", "native", or None to choose from the inputs
 )
 ```
 
@@ -326,12 +322,12 @@ from sklearn.model_selection import KFold
 import nirs4all
 
 pipeline = [KFold(n_splits=2), {"model": PLSRegression(n_components=1)}]
-dataset = {"X": X_train, "y": y_train, "sample_ids": ["train-0", "train-1"]}
+dataset = {"X": X_train, "y": y_train, "sample_ids": [f"train-{i}" for i in range(len(X_train))]}
 
 with nirs4all.session(pipeline, engine="native") as native:
     result = nirs4all.run(pipeline, dataset, engine="native", session=native, save_charts=False)
     prediction = nirs4all.predict(
-        data={"X": X_predict, "sample_ids": ["predict-0", "predict-1"]},
+        data={"X": X_predict, "sample_ids": [f"predict-{i}" for i in range(len(X_predict))]},
         session=native,
         engine="native",
     )
@@ -386,7 +382,7 @@ Methods variant on a new explicitly identified cohort:
 with nirs4all.session(pipeline, engine="native") as native:
     native.run(dataset)
     refitted = native.retrain(
-        {"X": X_next, "y": y_next, "sample_ids": ["next-0", "next-1"]}
+        {"X": X_next, "y": y_next, "sample_ids": [f"next-{i}" for i in range(len(X_next))]}
     )
 ```
 
@@ -450,14 +446,12 @@ Make predictions with a trained model.
 
 ```python
 result = nirs4all.predict(
-    source,             # Trained model (prediction dict, bundle path, etc.)
-    dataset,            # New data for prediction
-    *,
+    model,              # Trained model (prediction dict, bundle path, etc.)
+    data,               # New data for prediction
     verbose=0,          # Verbosity level
     all_predictions=False,  # Return all non-conformal prediction entries
     coverage=None,      # Select materialized conformal interval coverage(s)
     save_to_workspace=False,  # Publish prediction/evidence row to workspace
-    **kwargs            # Additional options
 )
 ```
 
@@ -465,11 +459,11 @@ result = nirs4all.predict(
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `source` | `PredictionSource` | Trained model as prediction dict, `RunResult`, or bundle path |
-| `dataset` | `DatasetSpec` | New data for prediction |
+| `model` | `dict`, `str` or `Path` | Trained model as a prediction dict such as `result.best`, or a bundle path |
+| `data` | array, `dict`, path or dataset | New data for prediction |
 | `verbose` | `int` | Verbosity level |
-| `all_predictions` | `bool` | If True, return predictions from all CV folds/entries for non-conformal predictions. With a conformal sidecar and `coverage=...`, only `all_predictions=False` is currently supported. |
-| `coverage` | `float \| list[float] \| None` | Select already-materialized conformal interval coverages for calibrated replayed-array results or model `.n4a` bundles carrying a conformal sidecar. It never recalibrates or creates a new guarantee; invalid sidecars fail validation instead of falling back to uncalibrated prediction, including sidecars whose non-empty calibrated prediction cohort is missing canonical physical `sample_ids`. |
+| `all_predictions` | `bool` | If True, return predictions from all CV folds/entries for non-conformal predictions. A model that keeps the final model only returns its prediction, with a warning. Contract of `predict(bundle, coverage=...)`, a call that this release refuses: With a conformal sidecar and `coverage=...`, only `all_predictions=False` is currently supported. |
+| `coverage` | `float \| list[float] \| None` | Select already-materialized conformal interval coverages for calibrated replayed-array results. It never recalibrates or creates a new guarantee. For model `.n4a` bundles carrying a conformal sidecar, use `predict_calibrated()`: invalid sidecars fail validation instead of falling back to uncalibrated prediction, including a sidecar whose non-empty calibrated prediction cohort is missing canonical physical `sample_ids`. |
 | `save_to_workspace` | `bool` | If True, publish the returned `PredictResult` through the workspace prediction store and add `workspace_prediction_id` to `result.metadata`. This writes prediction/evidence rows only; conformal artifacts remain owned by `save_workspace_calibrated_result(...)`. |
 
 **Returns:** `PredictResult` containing prediction values.
@@ -642,8 +636,8 @@ matched recalibration/refit protocols are implemented.
 The supported scenario `kind` values are `observed`, `prediction_bias`,
 `prediction_noise`, `spectral_noise`, `spectral_offset`, `spectral_scale`,
 `spectral_slope`, and `spectral_shift`; `distribution` is currently
-accepted only for `prediction_noise` and `spectral_noise`, and is fail-closed
-to `"normal"` when provided. Spectral replay scenarios require explicit `X=`
+accepted only for `prediction_noise` and `spectral_noise`: `"normal"` or
+`"uniform"`. Spectral replay scenarios require explicit `X=`
 and exactly one frozen replay source: an in-memory `predictor=` or a saved
 `predictor_bundle=` path. The bundle path is replayed through public
 `nirs4all.predict(model=predictor_bundle, data={"X": X, "sample_ids": ...},
@@ -794,13 +788,11 @@ Generate SHAP explanations for model predictions.
 
 ```python
 result = nirs4all.explain(
-    source,             # Trained model
-    dataset,            # Data to explain
-    *,
-    n_samples=200,      # Number of samples for SHAP
+    model,              # Trained model
+    data,               # Data to explain
+    n_samples=None,     # Number of background samples for SHAP
     explainer_type="auto",  # SHAP explainer type
-    verbose=0,          # Verbosity level
-    **kwargs            # Additional SHAP options
+    verbose=1,          # Verbosity level
 )
 ```
 
@@ -808,10 +800,10 @@ result = nirs4all.explain(
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `source` | `PredictionSource` | Trained model |
-| `dataset` | `DatasetSpec` | Data to explain |
+| `model` | `dict`, path or `RunResult` | Trained model |
+| `data` | array, `dict`, path or dataset | Data to explain |
 | `n_samples` | `int` | Number of background samples for SHAP |
-| `explainer_type` | `str` | "auto", "tree", "kernel", "deep", or "linear"; with `explainer_backend="methods"`: "auto", "permutation", "exact", "kernel", "lime", "occlusion", "linear" or "tree" |
+| `explainer_type` | `str` | "auto", "tree", "kernel", "deep", or "linear" (a pipeline with preprocessing takes "auto", "kernel" or, for a linear model, "linear"); with `explainer_backend="methods"`: "auto", "permutation", "exact", "kernel", "lime", "occlusion", "linear" or "tree" |
 | `explainer_backend` | `str` | Keyword option: "shap" (default) or "methods" (nirs4all-methods kernels, general lane only); see the SHAP user guide for its options |
 
 **Returns:** `ExplainResult` containing SHAP values and feature importance.
@@ -1038,7 +1030,7 @@ Dataset accepts multiple formats:
 
 # Numpy arrays
 (X, y)
-X  # y inferred as None
+X  # Without target, for prediction only
 
 # Dict with arrays
 {"X": X, "y": y, "metadata": meta}

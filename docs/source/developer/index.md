@@ -149,6 +149,7 @@ Here's a minimal example of creating a custom controller:
 
 ```python
 from nirs4all.controllers import register_controller, OperatorController
+from nirs4all.pipeline.execution.result import StepOutput
 
 @register_controller
 class MyController(OperatorController):
@@ -164,7 +165,7 @@ class MyController(OperatorController):
 
     def execute(self, step_info, dataset, context, runtime_context, **kwargs):
         # Your implementation here
-        return context, output
+        return context, StepOutput()
 ```
 
 See {doc}`controllers` for the complete guide.

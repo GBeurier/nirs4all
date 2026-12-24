@@ -15,11 +15,11 @@ array cache.
 
 ### Problem
 
-The previous implementation stored all processings in a single 3D numpy array of shape `(samples, processings, features)`. Every call to `add_processing()` allocated a new 3D array and copied all existing data via `np.concatenate`. Peak memory during the concatenation was ~2x steady-state.
+A single 3D numpy array of shape `(samples, processings, features)` is costly to extend. Every call to `add_processing()` would allocate a new 3D array and copy all existing data. Peak memory during the copy would be ~2x steady-state.
 
 ### Solution
 
-`ArrayStorage` now maintains a list of 2D blocks, one per processing:
+`ArrayStorage` keeps a list of 2D blocks, one per processing:
 
 ```
 Before (monolithic):
@@ -53,8 +53,12 @@ Code paths that only need 2D access (e.g., per-processing iteration) can avoid t
 `FeatureSource.evict_oldest_processings(max_processings)` removes the oldest non-raw processings (by insertion order, preserving the raw processing at index 0). This prevents unbounded growth during feature augmentation.
 
 ```python
-# In FeatureSource:
-evicted = source.evict_oldest_processings(max_processings=50)
+import numpy as np
+from nirs4all.data._features.feature_source import FeatureSource
+
+source = FeatureSource()
+source.add_samples(np.ones((10, 5)))
+evicted = source.evict_oldest_processings(max_processings=50)  # Number of removed processings
 ```
 
 The eviction works with `ProcessingManager.remove_processing()` to drop the processing ID and reindex, and `ArrayStorage.remove_processing()` to drop the corresponding 2D block.
@@ -77,10 +81,10 @@ Branch execution deep-copies the entire feature set for each branch. For N dupli
 class SharedBlocks:
     __slots__ = ("_array", "_refcount")
 
-    def acquire(self) -> "SharedBlocks"   # refcount += 1, return self
-    def release(self) -> None             # refcount -= 1
-    def is_shared(self) -> bool           # refcount > 1
-    def detach(self) -> "SharedBlocks"    # copy only if shared
+    def acquire(self) -> "SharedBlocks": ...  # refcount += 1, return self
+    def release(self) -> None: ...            # refcount -= 1
+    def is_shared(self) -> bool: ...          # refcount > 1
+    def detach(self) -> "SharedBlocks": ...   # copy only if shared
 ```
 
 The key insight is `detach()`: if the array is shared by multiple branches (`refcount > 1`), it creates an independent copy and decrements the original's refcount. If only one holder exists, it returns self — no copy.
@@ -90,6 +94,11 @@ The key insight is `detach()`: if the array is shared by multiple branches (`ref
 `ArrayStorage` provides three methods for CoW lifecycle:
 
 ```python
+from nirs4all.data._features.array_storage import ArrayStorage
+
+storage = ArrayStorage()
+storage.add_samples(np.ones((10, 5)))
+
 # 1. Before branching: wrap current data in SharedBlocks
 shared = storage.ensure_shared()
 

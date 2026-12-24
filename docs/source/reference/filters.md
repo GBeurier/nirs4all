@@ -71,11 +71,9 @@ Detects samples with outlier target (y) values.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `method` | `"iqr"` | Detection method: `"iqr"`, `"zscore"`, `"percentile"`, `"mad"` |
-| `threshold` | `1.5` | Method-specific threshold (see below) |
+| `threshold` | `0` | Method-specific threshold (see below). `0` takes the published value: 1.5 for `"iqr"`, 3 for `"zscore"`, 3.5 for `"mad"` |
 | `lower_percentile` | `1.0` | Lower cutoff for percentile method |
 | `upper_percentile` | `99.0` | Upper cutoff for percentile method |
-| `reason` | `None` | Custom reason string for reports |
-| `tag_name` | `None` | Custom tag name (defaults to auto-generated) |
 
 ### Method Details
 
@@ -95,23 +93,21 @@ Detects samples with outlier spectral features (X values).
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `method` | `"mahalanobis"` | Detection method (see below) |
-| `threshold` | `None` | Detection threshold (auto-computed if None for some methods) |
-| `n_components` | `None` | Number of PCA components (for PCA-based methods) |
-| `contamination` | `0.1` | Expected outlier proportion (for sklearn methods) |
-| `random_state` | `None` | Random seed for reproducibility |
-| `support_fraction` | `None` | Support fraction for robust covariance estimation |
-| `reason` | `None` | Custom reason string for reports |
-| `tag_name` | `None` | Custom tag name |
+| `threshold` | `None` | Detection threshold; `None` computes it (see below) |
+| `n_components` | `0` | Number of PCA components (not for `"isolation_forest"` and `"lof"`); `0` chooses it |
+| `contamination` | `0.1` | Expected outlier proportion (for `"isolation_forest"` and `"lof"`) |
+| `seed` | `None` | Random seed; `None` takes `0` |
+| `mcd_support_fraction` | `None` | Support fraction for robust covariance estimation |
 
 ### Method Details
 
 | Method | Description | Key Parameters |
 |--------|-------------|----------------|
-| `"mahalanobis"` | Mahalanobis distance from center | `threshold` (default 3.0) |
-| `"robust_mahalanobis"` | Robust Mahalanobis using MinCovDet | `threshold`, `support_fraction` |
+| `"mahalanobis"` | Mahalanobis distance from center | `threshold` (default: square root of the 97.5% chi-square quantile) |
+| `"robust_mahalanobis"` | Robust Mahalanobis using MinCovDet | `threshold`, `mcd_support_fraction` |
 | `"pca_residual"` | Q-statistic (squared reconstruction error) | `n_components`, `threshold` |
 | `"pca_leverage"` | Hotelling's T-squared in PCA score space | `n_components`, `threshold` |
-| `"isolation_forest"` | Isolation Forest anomaly detection | `contamination`, `random_state` |
+| `"isolation_forest"` | Isolation Forest anomaly detection | `contamination`, `seed` |
 | `"lof"` | Local Outlier Factor | `contamination` |
 
 ---
@@ -128,8 +124,6 @@ Detects samples with poor spectral quality.
 | `max_value` | `None` | Maximum allowed value (saturation detection) |
 | `min_value` | `None` | Minimum allowed value |
 | `check_inf` | `True` | Whether to check for infinite values |
-| `reason` | `None` | Custom reason string |
-| `tag_name` | `None` | Custom tag name |
 
 ---
 
@@ -142,7 +136,7 @@ Detects high-leverage samples that may unduly influence model fitting.
 | `method` | `"hat"` | Leverage computation: `"hat"` (direct hat matrix) or `"pca"` (PCA-based) |
 | `threshold_multiplier` | `2.0` | Multiple of average leverage used as threshold |
 | `absolute_threshold` | `None` | Absolute threshold (overrides multiplier if set) |
-| `n_components` | `None` | Number of PCA components (for `"pca"` method) |
+| `n_components` | `0` | Number of PCA components (for `"pca"` method); `0` chooses it |
 
 Common threshold guidelines:
 - `threshold_multiplier=2.0` -- 2x average leverage (standard rule)
@@ -161,6 +155,9 @@ Filters samples based on metadata column values.
 | `condition` | `None` | Callable returning True for samples to KEEP |
 | `values_to_exclude` | `None` | List of values that should be excluded |
 | `values_to_keep` | `None` | List of values that should be kept |
+| `exclude_missing` | `True` | Exclude samples without a value |
+| `reason` | `None` | Custom reason string for reports |
+| `tag_name` | `None` | Custom tag name |
 
 Usage examples (the callable condition is Python-only; value-list filters can be saved in recipes for the Python library):
 
@@ -193,8 +190,10 @@ Combines multiple filters with AND/OR logic.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `filters` | *(required)* | List of `SampleFilter` instances |
+| `filters` | `None` | List of filters: `n4m` filters or `SampleFilter` instances |
 | `mode` | `"any"` | Combination logic: `"any"` (OR) or `"all"` (AND) |
+| `reason` | `None` | Custom reason string for reports |
+| `tag_name` | `None` | Custom tag name |
 
 ::::{tab-set}
 :sync-group: language
@@ -208,7 +207,7 @@ Combines multiple filters with AND/OR logic.
   "params": {
     "filters": [
       "n4m:filters.y_outlier",
-      "n4m:filters.x_outlier"
+      "n4m:filters.spectral_quality"
     ]
   }
 }
@@ -223,7 +222,7 @@ class: nirs4all.operators.filters.base.CompositeFilter
 params:
   filters:
   - n4m:filters.y_outlier
-  - n4m:filters.x_outlier
+  - n4m:filters.spectral_quality
 ```
 :::
 
@@ -232,13 +231,12 @@ params:
 
 ```python
 from n4m import roles
-from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.filters import CompositeFilter
 
 composite = CompositeFilter(
     filters=[
-        NativeRoleFilter(roles.YOutlierFilter(method="iqr")),
-        NativeRoleFilter(roles.XOutlierFilter(method="mahalanobis")),
+        roles.YOutlierFilter(method="iqr"),
+        roles.SpectralQualityFilter(),
     ],
     mode="any",  # Exclude if ANY filter flags the sample
 )

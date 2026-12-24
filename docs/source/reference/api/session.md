@@ -35,11 +35,7 @@ Context manager for creating a session with automatic resource cleanup.
 
 **Signature:**
 ```python
-nirs4all.session(
-    pipeline: Optional[List[Any]] = None,
-    name: str = "",
-    **kwargs: Any
-) -> Generator[Session, None, None]
+nirs4all.session(pipeline=None, name="", **kwargs)
 ```
 
 **Parameters:**
@@ -90,14 +86,21 @@ Load a session from a saved `.n4a` bundle file.
 
 **Signature:**
 ```python
-nirs4all.load_session(path: Union[str, Path]) -> Session
+nirs4all.load_session(
+    path: str | Path,
+    *,
+    engine: str | None = None,
+    methods_library_path: str | Path | None = None,
+) -> Session | NativeArchiveSession
 ```
 
 **Parameters:**
 - `path` (str|Path): Path to the `.n4a` bundle file to load
+- `engine` (str, optional): `"native"` opens a portable archive as a `NativeArchiveSession`
+- `methods_library_path` (str|Path, optional): Methods library for a portable archive
 
 **Returns:**
-- Session object ready for prediction, with status set to `"trained"`. Native prediction requires a portable Core Archive V2 state.
+- Session object ready for prediction, with status set to `"trained"`
 
 **Raises:**
 - `FileNotFoundError`: If the bundle file does not exist
@@ -119,7 +122,7 @@ predictions = session.predict(X_new)
 
 **Notes:**
 - The loaded session maintains a reference to the bundle file for predictions
-- The session can predict, retrain, or be saved to a new location when the selected engine supports the loaded bundle; use `retrain_preflight()` before retraining
+- The session can predict and be saved to a new location. It cannot run or retrain: use `nirs4all.retrain("model.n4a", dataset)` instead
 - The original bundle file is not modified by the loaded session
 
 ## Session Methods
@@ -130,11 +133,7 @@ Initialize a new session.
 
 **Signature:**
 ```python
-Session(
-    pipeline: Optional[List[Any]] = None,
-    name: str = "",
-    **runner_kwargs: Any
-)
+Session(pipeline=None, name="", **runner_kwargs)
 ```
 
 **Parameters:**
@@ -172,12 +171,7 @@ Train the session's pipeline on a dataset.
 
 **Signature:**
 ```python
-session.run(
-    dataset: Union[str, Path, Any],
-    *,
-    plots_visible: bool = False,
-    **kwargs: Any
-) -> RunResult
+session.run(dataset, *, plots_visible=False, **kwargs)  # RunResult
 ```
 
 **Parameters:**
@@ -194,12 +188,12 @@ session.run(
 
 **Raises:**
 - `ValueError`: If no pipeline was provided to the session
-- `Exception`: Propagates any training errors (sets session status to `"error"`)
+- Any training error. The status of the session does not change
 
 **Side Effects:**
-- Sets `session.status` to `"trained"` on success or `"error"` on failure
+- Sets `session.status` to `"trained"` on success
 - Updates `session.history` with training record
-- Stores result in `session._last_result` for prediction
+- Keeps the result for prediction
 
 **Example:**
 ```python
@@ -226,10 +220,7 @@ Make predictions using the trained pipeline.
 
 **Signature:**
 ```python
-session.predict(
-    dataset: Union[str, Path, Any],
-    **kwargs: Any
-) -> PredictResult
+session.predict(dataset, **kwargs)  # PredictResult
 ```
 
 **Parameters:**
@@ -238,7 +229,7 @@ session.predict(
   - NumPy array: X
   - Dict with 'X' key: `{"X": X}`
   - DatasetConfigs object
-- `**kwargs`: Additional arguments for prediction
+- `**kwargs`: `engine` or, for a portable archive, `methods_library_path`
 
 **Returns:**
 - PredictResult with predictions array and metadata
@@ -248,21 +239,17 @@ session.predict(
 - `ValueError`: If no trained model is available
 
 **Behavior:**
-- Uses the best model from the last training run
+- Uses the final model of the last training run, fitted on all training rows
 - For loaded sessions, uses the bundle file directly
 - Applies all preprocessing steps automatically
-- Performs ensemble averaging for cross-validation models
 
 **Example:**
 ```python
-import numpy as np
-
 # Train session
 session = nirs4all.Session(pipeline=pipeline, name="Demo")
 result = session.run("data/train/")
 
-# Predict on new data
-X_new = np.random.randn(20, 100)
+# Predict on new data: an array with the columns of the training data
 predictions = session.predict(X_new)
 
 print(f"Shape: {predictions.shape}")
@@ -281,11 +268,7 @@ Retrain the pipeline on new data.
 
 **Signature:**
 ```python
-session.retrain(
-    dataset: Union[str, Path, Any],
-    mode: str = "full",
-    **kwargs: Any
-) -> RunResult
+session.retrain(dataset, mode="full", **kwargs)  # RunResult
 ```
 
 **Parameters:**
@@ -304,10 +287,10 @@ schedule is not repeated.
 
 **Raises:**
 - `ValueError`: If session has not been trained (call `session.run()` first)
-- `ValueError`: If no trained model is available for retraining
+- `ValueError`: If no trained model is available for retraining, as in a loaded session
 
 **Side Effects:**
-- Updates `session._last_result` with new training result
+- Uses the new training result for the next predictions
 - Appends entry to `session.history` with retrain mode
 
 **Example:**
@@ -334,7 +317,7 @@ Save the trained session to a `.n4a` bundle file.
 
 **Signature:**
 ```python
-session.save(path: Union[str, Path]) -> Path
+session.save(path)  # Path
 ```
 
 **Parameters:**
@@ -349,7 +332,7 @@ session.save(path: Union[str, Path]) -> Path
 **Bundle Contents:**
 - Pipeline definition (chain of steps)
 - Fitted preprocessing artifacts (scalers, transformers, etc.)
-- Trained model weights for all CV folds
+- Final model, fitted on all training rows
 - Metadata (name, configuration, training info)
 - Artifact checksums for integrity verification
 
@@ -381,7 +364,7 @@ Clean up session resources.
 
 **Signature:**
 ```python
-session.close() -> None
+session.close()
 ```
 
 **Parameters:**
@@ -452,7 +435,7 @@ Get the current session status.
 **Possible Values:**
 - `"initialized"`: Session created but not yet trained
 - `"trained"`: Training completed successfully
-- `"error"`: Training encountered an error
+- `"closed"`: `close()` was called
 
 **Example:**
 ```python
@@ -500,6 +483,7 @@ Get the run history for this session.
 - List of dictionaries, one per `run()` or `retrain()` call
 - Each entry contains:
   - `dataset` (str): Dataset identifier
+  - `engine` (str): Engine used (for `run()` calls)
   - `best_score` (float): Best score from that run
   - `num_predictions` (int): Number of predictions generated
   - `mode` (str): Retrain mode (for `retrain()` calls)
@@ -545,7 +529,7 @@ Context manager protocol support.
 
 **Signature:**
 ```python
-def __enter__(self) -> Session:
+def __enter__(self) -> "Session":
     ...
 
 def __exit__(self, exc_type, exc_val, exc_tb) -> None:
@@ -580,7 +564,8 @@ def __repr__(self) -> str:
 
 **Format:**
 - With pipeline: `Session(name='...', status='...', steps=N)`
-- Without pipeline: `Session(active/idle, kwargs=[...])`
+- Without pipeline: `Session(idle, kwargs=[...])`
+- After `close()`: `Session(name='...', status='closed')`
 
 **Example:**
 ```python
@@ -668,7 +653,6 @@ for entry in session.history:
 
 ```python
 import nirs4all
-import numpy as np
 
 # Load a saved session
 session = nirs4all.load_session("exports/deployed_model.n4a")
@@ -678,8 +662,7 @@ assert session.is_trained, "Model not trained"
 print(f"Loaded model: {session.name}")
 
 # Predict on new samples
-X_samples = np.random.randn(10, 100)
-predictions = session.predict(X_samples)
+predictions = session.predict(X_new)
 
 print(f"Predicted {len(predictions)} samples")
 print(f"Mean prediction: {predictions.values.mean():.2f}")

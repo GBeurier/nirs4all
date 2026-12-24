@@ -89,7 +89,7 @@ The JSON, YAML and Python examples here require the nirs4all Python library. See
 | `mode: any` | Exclude if at least one criterion flags the row |
 | `mode: all` | Exclude only if every criterion flags the row |
 | `cascade_to_augmented` | Control propagation from an excluded origin to synthetic descendants |
-| Filter `reason`, `tag_name` | Preserve an understandable diagnostic trail |
+| `reason` of a `MetadataFilter` or `CompositeFilter` | Preserve an understandable diagnostic trail |
 
 | Flag A | Flag B | `any` excludes? | `all` excludes? |
 |---|---|---|---|

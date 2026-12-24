@@ -23,8 +23,7 @@ nirs4all uses **pytest** for testing, with a comprehensive test suite covering:
 pytest tests/
 ```
 
-By default, `pytest` uses parallel workers (`-n auto --dist worksteal`) from
-`pyproject.toml`.
+By default, `pytest` runs one test after the other. Add `-n auto` for parallel workers.
 
 Install test dependencies (including `pytest-xdist`) with:
 
@@ -41,8 +40,8 @@ pytest tests/ -n auto --dist worksteal
 # Use a fixed worker count
 pytest tests/ -n 4 --dist worksteal
 
-# Disable parallel workers for local debugging
-pytest tests/ -n 0
+# No parallel workers, for local debugging
+pytest tests/
 ```
 
 ### Run Specific Test Categories
@@ -54,8 +53,8 @@ pytest tests/unit/
 # Integration tests
 pytest tests/integration/
 
-# Full integration tests (end-to-end)
-pytest tests/integration_tests/
+# End-to-end workflows
+pytest tests/e2e/
 ```
 
 ### Run Tests for Specific Modules
@@ -68,10 +67,10 @@ pytest tests/unit/data/
 pytest tests/unit/pipeline/
 
 # Transform tests
-pytest tests/unit/transforms/
+pytest tests/unit/operators/transforms/
 
 # Model tests
-pytest tests/unit/models/
+pytest tests/unit/operators/models/
 
 # Controller tests
 pytest tests/unit/controllers/
@@ -89,7 +88,7 @@ pytest tests/unit/data/test_metadata.py -v
 ### Run Specific Test Function
 
 ```bash
-pytest tests/unit/data/test_metadata.py::test_metadata_creation -v
+pytest tests/unit/data/test_metadata.py::TestMetadataBasics::test_empty_metadata -v
 ```
 
 ## Test Markers
@@ -106,6 +105,8 @@ nirs4all uses pytest markers to categorize tests by framework requirements:
 | `@pytest.mark.jax` | Tests requiring JAX |
 | `@pytest.mark.slow` | Longer-running tests |
 | `@pytest.mark.gpu` | Tests requiring GPU |
+
+`pyproject.toml` has the complete list.
 
 ### Running Tests by Marker
 
@@ -128,7 +129,7 @@ pytest -m "sklearn or tensorflow"
 
 ### Skipping Framework Tests
 
-If a framework isn't installed, its tests are automatically skipped:
+If a framework isn't installed, its tests are skipped by `skipif` or `importorskip`:
 
 ```bash
 $ pytest -m tensorflow
@@ -158,29 +159,26 @@ pytest tests/unit/data/ --cov=nirs4all.data --cov-report=term-missing
 ```
 tests/
 ├── conftest.py                    # Shared fixtures, pytest config
-├── run_tests.py                   # Test runner script
 ├── README.md                      # Test documentation
-│
-├── unit/                          # Unit tests
-│   ├── data/                      # Dataset, metadata, loaders
-│   ├── pipeline/                  # Runner, config, serialization
-│   ├── transforms/                # Signal processing, NIRS transforms
-│   ├── models/                    # TensorFlow, PyTorch models
-│   ├── controllers/               # Augmentation, split, transformer
-│   └── utils/                     # Utility functions
-│
-├── integration/                   # Integration tests
-│   └── augmentation/              # Multi-component integration
-│
-├── integration_tests/             # End-to-end tests
-│   ├── test_basic_pipeline.py
-│   ├── test_classification.py
-│   ├── test_regression.py
+├── suites/                        # Selectors: lists of tests by responsibility
+├── unit/                          # Unit tests, one folder per package
+│   ├── api/
+│   ├── controllers/
+│   ├── data/
+│   ├── operators/                 # Transforms, models, filters, splitters
+│   ├── pipeline/
 │   └── ...
-│
+├── integration/                   # Several components together
+│   ├── parity/                    # Comparison with stored reference results
+│   ├── pipeline/
+│   └── ...
+├── batteries/                     # Each step called directly, in a pipeline, from its archive
+├── conformance/                   # Scenarios shared with the other SDKs
+├── e2e/                           # End-to-end workflows
 └── fixtures/                      # Test data
-    ├── datasets/                  # Sample datasets
-    └── pipelines/                 # Test configurations
+    ├── data_generators.py
+    ├── sample_datasets/
+    └── sample_pipelines/
 ```
 
 ## Writing Tests
@@ -341,15 +339,14 @@ cd examples
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = "-v --tb=short -n auto --dist worksteal"
+addopts = "-v --tb=short"
 markers = [
     "sklearn: sklearn-only tests",
     "tensorflow: TensorFlow tests",
     "torch: PyTorch tests",
-    "jax: JAX tests",
-    "slow: slow running tests",
-    "gpu: GPU-requiring tests",
+    # ...
 ]
 ```
 
@@ -419,11 +416,11 @@ def test_snv_transform():
 ```python
 def test_controller_matches():
     """Test controller matching."""
-    from nirs4all.controllers.transforms import TransformerController
+    from nirs4all.controllers.transforms import TransformerMixinController
     from sklearn.preprocessing import StandardScaler
 
     # Should match sklearn transformers
-    assert TransformerController.matches(
+    assert TransformerMixinController.matches(
         step=StandardScaler(),
         operator=StandardScaler(),
         keyword=""
@@ -436,21 +433,15 @@ def test_controller_matches():
 def test_pipeline_serialization():
     """Test pipeline can be serialized and deserialized."""
     from nirs4all.pipeline import PipelineConfigs
+    from sklearn.cross_decomposition import PLSRegression
+    from sklearn.preprocessing import StandardScaler
     import yaml
 
-    pipeline = [
-        StandardScaler(),
-        PLSRegression(n_components=10),
-    ]
+    config = PipelineConfigs([StandardScaler(), PLSRegression(n_components=10)], "TestPipeline")
 
-    config = PipelineConfigs(pipeline, "TestPipeline")
-
-    # Serialize
-    yaml_str = yaml.dump(config.to_dict())
-
-    # Deserialize
-    loaded = yaml.safe_load(yaml_str)
-    assert loaded['name'] == "TestPipeline"
+    # Serialize, then deserialize
+    loaded = yaml.safe_load(config.get_template_yaml())
+    assert PipelineConfigs(loaded).steps == config.steps
 ```
 
 ## Debugging Tests
@@ -488,12 +479,9 @@ def test_with_debug():
 
 ## Continuous Integration
 
-Tests run automatically on:
-- Pull requests
-- Commits to main branch
-- Release builds
-
-See `.github/workflows/` for CI configuration.
+Tests run automatically on pull requests, on pushes to `main` and every night. The
+[test README](https://github.com/GBeurier/nirs4all/blob/main/tests/README.md) says which
+tests each workflow in `.github/workflows/` runs.
 
 ## Best Practices
 

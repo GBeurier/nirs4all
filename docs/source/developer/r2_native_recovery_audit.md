@@ -1,5 +1,11 @@
 # Audit de récupération R2 — backend natif
 
+```{note}
+Historical record of the work before version 1.1, kept in its original language. The
+present version has no `legacy` engine and no `allow_legacy_fallback` argument:
+see {doc}`architecture`.
+```
+
 Ce document fixe la méthode de récupération des travaux R2 historiques avant
 tout cutover du moteur par défaut. Il est une trace de portage : ce n'est pas
 une déclaration que R2 est prêt.

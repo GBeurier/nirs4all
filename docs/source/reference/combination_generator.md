@@ -236,20 +236,17 @@ Calculate total number of combinations without generating them:
 - Extremely fast even for large configuration spaces
 - Essential for performance planning and safety checks
 
-#### `_expand_with_pick(choices, pick_spec, count, then_pick, then_arrange)`
-Handles the `pick` keyword (combinations):
+#### `pick` (combinations)
 - Generates C(n, k) combinations where order doesn't matter
 - Supports int or tuple (from, to) range specification
 - Handles second-order with `then_pick` or `then_arrange`
 
-#### `_expand_with_arrange(choices, arrange_spec, count, then_pick, then_arrange)`
-Handles the `arrange` keyword (permutations):
+#### `arrange` (permutations)
 - Generates P(n, k) permutations where order matters
 - Supports int or tuple (from, to) range specification
 - Handles second-order with `then_pick` or `then_arrange`
 
-#### `_generate_range(range_spec)`
-Generate numeric sequences from range specifications:
+#### `_range_` (numeric sequences)
 - Supports array syntax: `[from, to]` or `[from, to, step]`
 - Supports dict syntax: `{"from": start, "to": end, "step": step}`
 - Handles positive and negative steps

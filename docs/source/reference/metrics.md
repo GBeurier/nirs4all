@@ -167,6 +167,8 @@ for pred in result.top(n=5, display_metrics=['rmse', 'r2', 'mae']):
     print(f"RMSE: {pred['rmse']:.4f}, R²: {pred['r2']:.4f}, MAE: {pred['mae']:.4f}")
 ```
 
+These are test metrics. If the dataset has no test rows, add `display_partition="val"`.
+
 ### Ranking by Different Metrics
 
 ```python

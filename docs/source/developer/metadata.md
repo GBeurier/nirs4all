@@ -58,10 +58,11 @@ dataset/
 - `Mcal.csv`, `Mtest.csv`, `Mval.csv`
 - `Meta_train.csv`, `Metatest.csv`
 - `metadata_train.csv`, `metadata_test.csv`
-- And many more variations...
+
+`nirs4all/data/parsers/folder_parser.py` has the complete list.
 
 ```python
-from nirs4all.data.dataset_config import DatasetConfigs
+from nirs4all.data import DatasetConfigs
 
 configs = DatasetConfigs("path/to/dataset/folder")
 dataset = configs.get_dataset_at(0)
@@ -89,30 +90,31 @@ dataset = configs.get_dataset_at(0)
 ### Programmatic Addition
 
 ```python
+import numpy as np
 import pandas as pd
-from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data import SpectroDataset
 
 dataset = SpectroDataset(name="my_dataset")
 
 # Add samples and targets
-X_train = ...  # Your spectral data
-y_train = ...  # Your targets
+rng = np.random.default_rng(0)
+X_train = rng.normal(size=(50, 100))
+y_train = rng.normal(size=50)
 dataset.add_samples(X_train, {"partition": "train"})
 dataset.add_targets(y_train)
 
-# Add metadata as DataFrame
+# Add metadata as DataFrame, one row per sample
 metadata_df = pd.DataFrame({
-    'sample_id': [1, 2, 3, ...],
-    'batch': [1, 1, 2, ...],
-    'location': ['A', 'A', 'B', ...]
+    'batch': np.repeat([1, 2, 3, 4, 5], 10),
+    'location': np.tile(['A', 'B', 'C', 'D', 'A'], 10),
+    'instrument': np.tile(['A', 'B'], 25),
+    'temperature': rng.normal(25, 2, size=50),
 })
 dataset.add_metadata(metadata_df)
-
-# Or as numpy array with headers
-import numpy as np
-metadata_array = np.array([[1, 'A'], [1, 'A'], [2, 'B']], dtype=object)
-dataset.add_metadata(metadata_array, headers=['batch', 'location'])
 ```
+
+A numpy array needs the column names: `dataset.add_metadata(array, headers=['batch', 'location'])`.
+Each call adds rows, in the order of the `add_samples` calls.
 
 ---
 
@@ -148,7 +150,7 @@ batch_location = dataset.metadata(columns=['batch', 'location'])
 ```python
 # Get batch numbers as numpy array
 batch_numbers = dataset.metadata_column('batch')
-print(batch_numbers)  # array([1, 1, 2, 2, 3, ...])
+print(batch_numbers)  # [1 1 1 ... 5 5 5]
 
 # Get batch numbers for training samples only
 train_batches = dataset.metadata_column('batch', selector={"partition": "train"})
@@ -162,7 +164,7 @@ Metadata is often categorical (strings, labels), but machine learning models req
 
 ### Label Encoding
 
-Converts categories to integers (0, 1, 2, ...):
+Converts text categories to numbers (0, 1, 2, ...). A numeric column keeps its values:
 
 ```python
 location_encoded, encoding_info = dataset.metadata_numeric(
@@ -170,7 +172,7 @@ location_encoded, encoding_info = dataset.metadata_numeric(
     method='label'
 )
 
-print(location_encoded)  # array([0, 0, 1, 1, 2, ...])
+print(location_encoded)  # [0. 1. 2. 3. 0. ...]
 print(encoding_info)
 # {
 #   'method': 'label',
@@ -190,9 +192,9 @@ location_onehot, encoding_info = dataset.metadata_numeric(
 
 print(location_onehot.shape)  # (n_samples, n_categories)
 print(location_onehot[:3])
-# array([[1, 0, 0, 0],   # Location A
-#        [1, 0, 0, 0],   # Location A
-#        [0, 1, 0, 0]])  # Location B
+# [[1. 0. 0. 0.]   Location A
+#  [0. 1. 0. 0.]   Location B
+#  [0. 0. 1. 0.]]  Location C
 ```
 
 ### Encoding Consistency
@@ -216,10 +218,11 @@ assert np.array_equal(encoded1, encoded2)  # True
 ### Update Existing Values
 
 ```python
-# Update location for first 5 training samples
+# One value per selected sample
+locations = dataset.metadata_column('location', selector={"partition": "train"})
 dataset.update_metadata(
     column='location',
-    values=['Updated', 'Updated', 'Updated', 'Updated', 'Updated'],
+    values=np.where(locations == 'D', 'C', locations),
     selector={"partition": "train"}
 )
 ```
@@ -234,7 +237,7 @@ quality_scores = np.random.rand(dataset.num_samples)
 dataset.add_metadata_column('quality', quality_scores)
 
 print(dataset.metadata_columns)
-# ['batch', 'location', 'instrument', 'quality']
+# ['batch', 'location', 'instrument', 'temperature', 'quality']
 ```
 
 ---
@@ -251,11 +254,10 @@ X_spectra = dataset.x({"partition": "train"})
 y = dataset.y({"partition": "train"})
 
 # Get numeric metadata
-instrument_encoded, _ = dataset.metadata_numeric('instrument', method='onehot')
+instrument_encoded, _ = dataset.metadata_numeric('instrument', selector={"partition": "train"}, method='onehot')
 temperature = dataset.metadata_column('temperature', selector={"partition": "train"})
 
 # Combine features
-import numpy as np
 X_combined = np.hstack([
     X_spectra,
     instrument_encoded,
@@ -264,7 +266,7 @@ X_combined = np.hstack([
 
 # Train model
 model = RandomForestRegressor()
-model.fit(X_combined, y)
+model.fit(X_combined, y.ravel())
 ```
 
 ### Filter Samples by Metadata
@@ -276,8 +278,8 @@ batch_col = dataset.metadata_column('batch', selector={"partition": "train"})
 # Manually filter batch 1 samples
 batch_1_mask = (batch_col == 1)
 
-X_batch_1 = X_train[batch_1_mask]
-y_batch_1 = y_train[batch_1_mask]
+X_batch_1 = X_spectra[batch_1_mask]
+y_batch_1 = y[batch_1_mask]
 ```
 
 ---
@@ -292,18 +294,11 @@ Use clear, descriptive column names:
 
 ### 2. Keep Metadata Aligned
 
-Metadata must have the same number of rows as samples:
+Metadata must have the same number of rows as samples. Files are checked when they are
+loaded. `add_metadata` does not compare the row counts, so check them:
 
 ```python
-# CORRECT: Same number of rows
-dataset.add_samples(X_train, {"partition": "train"})  # 100 samples
-metadata_df = pd.DataFrame({...})  # 100 rows
-dataset.add_metadata(metadata_df)  # ✅
-
-# INCORRECT: Mismatched rows
-dataset.add_samples(X_train, {"partition": "train"})  # 100 samples
-metadata_df = pd.DataFrame({...})  # 50 rows
-dataset.add_metadata(metadata_df)  # ❌ Error!
+assert len(dataset.metadata()) == dataset.num_samples
 ```
 
 ### 3. Use Appropriate Encoding
@@ -314,11 +309,11 @@ dataset.add_metadata(metadata_df)  # ❌ Error!
 ```python
 # Good: Few categories
 instrument_encoded, _ = dataset.metadata_numeric('instrument', method='onehot')
-# Result: 3 binary columns for 3 instruments
+# Result: 2 binary columns for 2 instruments
 
 # Careful: Many categories
-sample_id_encoded, _ = dataset.metadata_numeric('sample_id', method='onehot')
-# Result: 1000 binary columns for 1000 unique IDs (sparse!)
+quality_encoded, _ = dataset.metadata_numeric('quality', method='onehot')
+# Result: one binary column per distinct value
 ```
 
 ### 4. Cache-Aware Operations
@@ -330,26 +325,16 @@ Modifying metadata clears the encoding cache:
 encoded1, _ = dataset.metadata_numeric('location', method='label')
 
 # Update metadata
-dataset.update_metadata('location', ['New'], selector={"partition": "train"})
+dataset.update_metadata('location', ['New'] * 50, selector={"partition": "train"})
 
 # Encoding is recalculated (cache was cleared)
 encoded2, _ = dataset.metadata_numeric('location', method='label')
-# encoded2 may differ from encoded1 due to new category 'New'
+# encoded2 differs from encoded1: the only category is now 'New'
 ```
 
 ### 5. Documentation
 
-Document your metadata columns:
-
-```python
-# Good practice: Document what each column means
-metadata_df = pd.DataFrame({
-    'batch': batch_numbers,        # Production batch (1-10)
-    'instrument': instruments,      # Instrument ID (A, B, C)
-    'temp_c': temperatures,         # Collection temperature (°C)
-    'operator': operators,          # Lab technician name
-})
-```
+Document what each metadata column means: its unit, its possible values and where it comes from.
 
 ---
 
@@ -363,11 +348,11 @@ from sklearn.model_selection import StratifiedKFold
 # Get batch information
 batch_col = dataset.metadata_column('batch', selector={"partition": "train"})
 
-# Use for stratified CV
+# Same share of each batch in every fold
 skf = StratifiedKFold(n_splits=5)
-for train_idx, val_idx in skf.split(X_train, batch_col):
-    X_train_fold = X_train[train_idx]
-    X_val_fold = X_train[val_idx]
+for train_idx, val_idx in skf.split(X_spectra, batch_col):
+    X_train_fold = X_spectra[train_idx]
+    X_val_fold = X_spectra[val_idx]
     # Train and validate...
 ```
 
@@ -391,7 +376,7 @@ print(f"Cross-instrument R²: {score:.3f}")
 ### Pattern 3: Temporal Splits
 
 ```python
-# Assuming metadata has 'date' column
+dataset.add_metadata_column('date', [f"2026-01-{day % 28 + 1:02d}" for day in range(50)])
 dates = dataset.metadata_column('date', selector={"partition": "train"})
 
 # Sort by date
@@ -419,16 +404,17 @@ Add metadata rows.
 - `data`: 2D array, pandas DataFrame, or polars DataFrame
 - `headers`: Column names (required if data is ndarray)
 
-#### `metadata(selector=None, columns=None)`
+#### `metadata(selector=None, columns=None, include_augmented=True)`
 Get metadata as DataFrame.
 
 **Parameters:**
 - `selector`: Filter dict (e.g., `{"partition": "train"}`)
 - `columns`: List of column names to return
+- `include_augmented`: Also return the augmented copies of the selected samples (also in the three methods below)
 
 **Returns:** Polars DataFrame
 
-#### `metadata_column(column, selector=None)`
+#### `metadata_column(column, selector=None, include_augmented=True)`
 Get single metadata column as array.
 
 **Parameters:**
@@ -437,7 +423,7 @@ Get single metadata column as array.
 
 **Returns:** Numpy array
 
-#### `metadata_numeric(column, selector=None, method='label')`
+#### `metadata_numeric(column, selector=None, method='label', include_augmented=True)`
 Convert metadata column to numeric.
 
 **Parameters:**
@@ -447,12 +433,12 @@ Convert metadata column to numeric.
 
 **Returns:** Tuple of (numeric_array, encoding_info)
 
-#### `update_metadata(column, values, selector=None)`
+#### `update_metadata(column, values, selector=None, include_augmented=True)`
 Update metadata values.
 
 **Parameters:**
 - `column`: Column name
-- `values`: New values
+- `values`: New values, one per selected sample
 - `selector`: Filter dict
 
 #### `add_metadata_column(column, values)`
@@ -478,7 +464,7 @@ Property returning list of metadata column names.
 
 ```python
 # Debug: Check what files were detected
-from nirs4all.data.dataset_config_parser import browse_folder
+from nirs4all.data.config_parser import browse_folder
 config = browse_folder("path/to/folder")
 print(config.get('train_group'))  # Should show metadata file path
 ```
@@ -487,17 +473,11 @@ print(config.get('train_group'))  # Should show metadata file path
 
 **Error:** `ValueError: Row count mismatch: X(100) Metadata(50)`
 
-**Solution:** Ensure metadata has the same number of rows as X data:
-
-```python
-print(f"X rows: {len(X_train)}")
-print(f"Metadata rows: {len(metadata_df)}")
-# They must match!
-```
+**Solution:** The metadata file must have one row per row of the X file.
 
 ### Issue: Missing metadata columns
 
-**Error:** `ValueError: Column 'instrument' not found`
+**Error:** `ValueError: Column 'instrument' not found. Available: [...]`
 
 **Solution:** Check column names:
 
@@ -509,12 +489,7 @@ print(dataset.metadata_columns)  # See what's available
 
 ## Examples
 
-See `examples/developer/05_advanced_features/D01_metadata_branching.py` for complete working examples including:
-- Loading datasets with metadata
-- Filtering and accessing metadata
-- Numeric encoding
-- Using metadata in pipelines
-- Cross-instrument validation
+See `examples/developer/05_advanced_features/D01_metadata_branching.py` for pipelines that branch on a metadata column.
 
 ---
 

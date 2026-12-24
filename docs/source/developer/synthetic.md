@@ -11,7 +11,7 @@ nirs4all/synthesis/
 ├── builder.py            # SyntheticDatasetBuilder (fluent API)
 ├── components.py         # NIRBand, SpectralComponent, ComponentLibrary
 ├── config.py             # Configuration dataclasses
-├── _constants.py         # Predefined components (111 total), defaults
+├── _constants.py         # Predefined components (126 total), defaults
 ├── metadata.py           # MetadataGenerator
 ├── targets.py            # TargetGenerator (regression/classification)
 ├── sources.py            # MultiSourceGenerator
@@ -30,8 +30,8 @@ nirs4all/synthesis/
 ├── detectors.py          # DetectorSimulator, detector response curves
 │
 ├── # === Phase 3: Environmental and Matrix Effects ===
-├── environmental.py      # Temperature and moisture/water activity effects
-└── scattering.py         # Particle size effects, EMSC-style scattering
+├── environmental.py      # Temperature and moisture configuration
+└── scattering.py         # Particle size and EMSC-style scattering configuration
 ```
 
 ## Physical Model
@@ -59,8 +59,8 @@ from nirs4all.synthesis import NIRBand
 
 band = NIRBand(
     center=1450,    # Peak center in nm
-    sigma=25,       # Gaussian width (FWHM)
-    gamma=3,        # Lorentzian width
+    sigma=25,       # Gaussian width (standard deviation, nm)
+    gamma=3,        # Lorentzian width (HWHM, nm)
     amplitude=0.8,  # Peak height
     name="O-H 1st overtone"
 )
@@ -79,7 +79,7 @@ generator = SyntheticNIRSGenerator(
     wavelength_start=1000,
     wavelength_end=2500,
     wavelength_step=2,
-    component_library=library,    # Optional custom components
+    component_library=None,       # Default components, or your ComponentLibrary
     complexity="realistic",
     random_state=42,
 )
@@ -104,6 +104,7 @@ X, C, E, metadata = generator.generate(
 Manages collections of spectral components:
 
 ```python
+import numpy as np
 from nirs4all.synthesis import (
     ComponentLibrary,
     SpectralComponent,
@@ -148,6 +149,11 @@ spectra_matrix = library.compute_all(wavelengths)
 Different distributions for component concentrations:
 
 ```python
+generator = SyntheticNIRSGenerator(
+    component_library=ComponentLibrary.from_predefined(["water", "protein", "lipid"]),
+    random_state=42,
+)
+
 # Dirichlet: Sum-to-one constraint (natural compositions)
 C = generator.generate_concentrations(
     n_samples=1000,
@@ -211,7 +217,7 @@ generator = SyntheticNIRSGenerator(
 
 ### Custom Noise Models
 
-The generator supports configurable noise through complexity parameters:
+The complexity level sets the noise parameters. Override them with `custom_params`:
 
 ```python
 from nirs4all.synthesis._constants import COMPLEXITY_PARAMS
@@ -219,20 +225,19 @@ from nirs4all.synthesis._constants import COMPLEXITY_PARAMS
 # Default complexity parameters
 print(COMPLEXITY_PARAMS["realistic"])
 # {
-#     'noise_scale': 0.005,
-#     'baseline_degree': 2,
-#     'baseline_amplitude': 0.1,
-#     'scatter_intensity': 0.02,
+#     'path_length_std': 0.05,
+#     'baseline_amplitude': 0.02,
+#     'scatter_alpha_std': 0.05,
+#     'noise_base': 0.005,
+#     'noise_signal_dep': 0.01,
 #     ...
 # }
 
-# For custom noise, subclass or modify generator parameters
-class CustomNoiseGenerator(SyntheticNIRSGenerator):
-    def _set_complexity_params(self):
-        super()._set_complexity_params()
-        # Override specific parameters
-        self.params['noise_scale'] = 0.01
-        self.params['noise_wavelength_dependence'] = True
+generator = SyntheticNIRSGenerator(
+    complexity="realistic",
+    custom_params={"noise_base": 0.01, "noise_signal_dep": 0.02},
+    random_state=42,
+)
 ```
 
 ### Custom Target Transformations
@@ -276,13 +281,13 @@ The module defines 7 NIR spectral zones in wavenumber space:
 
 | Zone | Wavenumber (cm⁻¹) | Wavelength (nm) | Description |
 |------|-------------------|-----------------|-------------|
-| 3rd overtones | 9000-12500 | 800-1111 | Electronic transitions |
-| 2nd overtones | 7500-9000 | 1111-1333 | C-H, N-H 2nd overtones |
+| 3rd overtones | 9000-12500 | 800-1111 | C-H, O-H, N-H 3rd overtones |
+| 2nd overtones | 7500-9000 | 1111-1333 | C-H 2nd overtones |
 | 1st O-H/N-H | 6000-7500 | 1333-1667 | O-H, N-H 1st overtones |
 | 1st C-H | 5500-6250 | 1600-1818 | C-H 1st overtones |
 | O-H comb | 5000-5500 | 1818-2000 | O-H combination bands |
-| N-H comb | 4500-5200 | 1923-2222 | N-H, C-H combinations |
-| C-H comb | 4000-4545 | 2200-2500 | C-H, C-O combinations |
+| N-H comb | 4500-5200 | 1923-2222 | N-H combination bands |
+| C-H comb | 4000-4545 | 2200-2500 | C-H combination bands |
 
 ### Fundamental Vibrations
 
@@ -319,7 +324,7 @@ print(f"Amplitude factor: {result.amplitude_factor:.3f}")
 # C-H overtone series
 for n in [2, 3, 4]:  # 1st, 2nd, 3rd overtones
     result = calculate_overtone_position("C-H_stretch_CH3_asym", n)
-    print(f"C-H {n-1}st overtone: {result.wavelength_nm:.1f} nm")
+    print(f"C-H overtone {n-1}: {result.wavelength_nm:.1f} nm")
 
 # Use numeric frequency directly
 result = calculate_overtone_position(3400, 2, anharmonicity=0.022)
@@ -352,8 +357,8 @@ from nirs4all.synthesis import apply_hydrogen_bonding_shift
 free_oh = 3650  # cm⁻¹
 
 # Apply H-bonding (shifts to lower wavenumber = longer wavelength)
-bonded_oh = apply_hydrogen_bonding_shift(free_oh, strength=0.5)
-print(f"H-bonded O-H: {bonded_oh:.0f} cm⁻¹")  # ~3400 cm⁻¹
+bonded_oh = apply_hydrogen_bonding_shift(free_oh, h_bond_strength=0.5)
+print(f"H-bonded O-H: {bonded_oh:.0f} cm⁻¹")  # 3431 cm⁻¹
 ```
 
 ### Zone Classification
@@ -491,7 +496,7 @@ base = generator.generate_component("base_compound")
 for i in range(5):
     variant = generator.generate_variant(
         base,
-        perturbation_scale=0.1,  # 10% variation
+        variation_scale=0.1,  # 10% variation
     )
     print(f"Variant {i+1}: {len(variant.bands)} bands")
 ```
@@ -531,8 +536,8 @@ The `domains` module provides domain-aware configuration for synthetic data gene
 from nirs4all.synthesis import DomainCategory
 
 print(list(DomainCategory))
-# [AGRICULTURE, FOOD, PHARMACEUTICAL, PETROCHEMICAL,
-#  ENVIRONMENTAL, BIOMEDICAL, INDUSTRIAL, RESEARCH]
+# [AGRICULTURE, FOOD, PHARMACEUTICAL, PETROCHEMICAL, TEXTILE,
+#  ENVIRONMENTAL, BIOMEDICAL, POLYMER, BEVERAGE]
 ```
 
 ### Available Domains
@@ -540,12 +545,13 @@ print(list(DomainCategory))
 | Category | Domains |
 |----------|---------|
 | Agriculture | `agriculture_grain`, `agriculture_forage`, `agriculture_oilseeds`, `agriculture_fruit` |
-| Food | `food_dairy`, `food_meat`, `food_beverages`, `food_baking` |
-| Pharmaceutical | `pharma_tablets`, `pharma_powders`, `pharma_liquids` |
-| Petrochemical | `petrochem_fuel`, `petrochem_polymers`, `petrochem_lubricants` |
-| Environmental | `environ_water`, `environ_soil` |
-| Biomedical | `biomed_tissue`, `biomed_blood` |
-| Industrial | `industrial_textiles`, `industrial_coatings` |
+| Food | `food_dairy`, `food_meat`, `food_bakery`, `food_chocolate` |
+| Pharmaceutical | `pharma_tablets`, `pharma_powder_blends`, `pharma_raw_materials` |
+| Petrochemical | `petrochem_fuels`, `petrochem_polymers` |
+| Textile | `textile_natural`, `textile_synthetic` |
+| Environmental | `environmental_soil`, `environmental_water` |
+| Biomedical | `biomedical_tissue` |
+| Beverage | `beverage_wine`, `beverage_juice` |
 
 ### Getting Domain Configuration
 
@@ -586,9 +592,10 @@ from nirs4all.synthesis import DomainConfig
 # - wavelength_range: (start, end) in nm
 # - n_components_range: (min, max) components per sample
 # - noise_level: "low", "medium", "high"
-# - measurement_mode: "reflectance", "transmission", etc.
+# - measurement_mode: "reflectance", "transmittance", etc.
 # - typical_sample_types: Example sample types
 # - complexity: "simple", "realistic", "complex"
+# - additional_params: Extra domain parameters
 ```
 
 ### Concentration Priors
@@ -602,16 +609,17 @@ import numpy as np
 # Get grain domain priors
 grain = get_domain_config("agriculture_grain")
 
-# Starch typically 50-80% in grains
+# Starch: normal distribution, clipped to 30-80%
 starch_prior = grain.concentration_priors.get("starch")
 if starch_prior:
     print(f"Starch prior: {starch_prior.distribution}")
-    print(f"  Mean: ~65%, Range: 30-80%")
+    print(f"  Mean: {starch_prior.params['mean']}, range: {starch_prior.min_value}-{starch_prior.max_value}")
 
 # Sample from priors
 rng = np.random.default_rng(42)
-concentrations = grain.sample_concentrations(n_samples=100, rng=rng)
-print(f"Sampled starch mean: {concentrations.get('starch', []).mean():.2f}")
+components = ["starch", "protein", "moisture"]
+concentrations = grain.sample_concentrations(rng, components, n_samples=100)
+print(f"Sampled starch mean: {concentrations[:, 0].mean():.2f}")
 ```
 
 ### Domain-Aware Library Creation
@@ -678,7 +686,7 @@ print(f"Domains using protein: {domains}")
 
 ## Extended Component Library (Phase 1)
 
-The predefined component library has been extended from 31 to **111 components** covering diverse application areas.
+The predefined component library has **126 components** covering diverse application areas.
 
 ### Component Categories
 
@@ -690,10 +698,11 @@ The predefined component library has been extended from 31 to **111 components**
 | Carbohydrates | 18 | starch, cellulose, glucose, maltose, raffinose, inulin, trehalose, xylose |
 | Alcohols & Polyols | 9 | ethanol, methanol, glycerol, sorbitol, mannitol, xylitol, isopropanol |
 | Organic Acids | 12 | acetic_acid, citric_acid, ascorbic_acid, formic_acid, fumaric_acid, butyric_acid |
-| Pigments & Phenolics | 8 | chlorophyll, carotenoid, anthocyanin, lycopene, lutein, melanin, tannins |
+| Petroleum | 5 | gasoline, diesel, kerosene, crude_oil, pah |
+| Pigments & Phenolics | 18 | chlorophyll, carotenoid, anthocyanin, lycopene, tannins, hemoglobin_oxy, bilirubin |
 | Pharmaceuticals | 10 | aspirin, paracetamol, ibuprofen, metformin, omeprazole, amoxicillin |
 | Fibers & Textiles | 2 | polyester, nylon |
-| Polymers & Plastics | 10 | polyethylene, polystyrene, pmma, pet, abs, pvc, polypropylene, ptfe |
+| Polymers & Plastics | 9 | polyethylene, polystyrene, pmma, pet, abs, pvc, polypropylene, ptfe |
 | Solvents | 6 | acetone, dmso, ethyl_acetate, toluene, chloroform, hexane |
 | Soil Minerals | 8 | kaolinite, montmorillonite, silica, talc, goethite, carbonates, gypsum |
 
@@ -858,7 +867,7 @@ multi_sensor = MultiSensorConfig(
 | `average` | Simple average in overlap region |
 | `first` | Use first sensor's data in overlap |
 | `last` | Use second sensor's data in overlap |
-| `optimal` | SNR-weighted combination |
+| `optimal` | Noise-weighted combination |
 
 ### Multi-Scan Averaging
 
@@ -884,7 +893,7 @@ multi_scan = MultiScanConfig(
 |--------|-------------|----------|
 | `mean` | Arithmetic mean | Standard averaging |
 | `median` | Median filter | Robust to outliers |
-| `weighted` | SNR-weighted average | Variable quality scans |
+| `weighted` | Inverse-variance weighted average | Variable quality scans |
 | `savgol` | Savitzky-Golay smoothing | Spectral smoothing |
 
 ### Using Instruments with the Generator
@@ -901,8 +910,8 @@ gen = SyntheticNIRSGenerator(
 )
 
 X, C, pure, metadata = gen.generate(n_samples=100, return_metadata=True)
-print(f"Multi-sensor applied: {metadata.get('multi_sensor')}")
-print(f"Multi-scan applied: {metadata.get('multi_scan')}")
+print(f"Multi-sensor applied: {metadata['multi_sensor']}")
+print(f"Multi-scan applied: {metadata['multi_scan']}")
 
 # Generate with custom multi-sensor/multi-scan config
 gen = SyntheticNIRSGenerator(
@@ -957,7 +966,7 @@ print(f"Detector types: {list_detector_types()}")
 # ['si', 'ingaas', 'ingaas_ext', 'pbs', 'pbse', 'mems', 'mct']
 
 # Get response curve
-wavelengths = np.linspace(800, 2500, 1000)
+detector_wl = np.linspace(800, 2500, 1000)
 ingaas = get_detector_response(DetectorType.INGAAS)
 
 print(f"InGaAs sensitivity: {ingaas.short_cutoff}-{ingaas.cutoff_wavelength} nm")
@@ -965,7 +974,7 @@ print(f"Peak wavelength: {ingaas.peak_wavelength} nm")
 print(f"Peak QE: {ingaas.peak_qe}")
 
 # Get responsivity at specific wavelengths
-responsivity = ingaas.get_response_at(wavelengths)
+responsivity = ingaas.get_response_at(detector_wl)
 ```
 
 #### Detector Specifications
@@ -974,11 +983,11 @@ responsivity = ingaas.get_response_at(wavelengths)
 |------|------------|-----------|---------|----------|
 | Si | 350-1100 | 850 | 0.85 | Visible/short-NIR |
 | InGaAs | 850-1700 | 1300 | 0.92 | Standard NIR |
-| InGaAs Ext | 850-2500 | 1700 | 0.85 | Extended NIR |
+| InGaAs Ext | 850-2500 | 1600 | 0.80 | Extended NIR |
 | PbS | 1000-3000 | 2200 | 0.85 | Long-NIR |
-| PbSe | 1500-5000 | 3500 | 0.75 | MIR |
-| MEMS | 900-1700 | 1300 | 0.60 | Miniature/embedded |
-| MCT | 1000-14000 | 5000 | 0.70 | Cooled high-perf |
+| PbSe | 1500-5000 | 4000 | 0.80 | MIR |
+| MEMS | 900-2400 | 1600 | 0.75 | Miniature/embedded |
+| MCT | 2000-12000 | 6000 | 0.85 | Cooled high-perf |
 
 ### Detector Noise Models
 
@@ -996,22 +1005,22 @@ from nirs4all.synthesis import (
 noise_config = NoiseModelConfig(
     shot_noise_factor=1.0,       # Signal-dependent (√signal)
     thermal_noise_factor=0.5,    # Temperature-dependent
-    read_noise_factor=0.3,       # Constant per-pixel
-    flicker_noise_factor=0.1,    # 1/f noise
-    dark_current=0.001,          # Counts/ms
-    integration_time_ms=50.0,
+    read_noise_electrons=30.0,   # Constant per-pixel
+    flicker_noise_enabled=True,  # 1/f noise
 )
 
 detector_config = DetectorConfig(
     detector_type=DetectorType.INGAAS,
+    integration_time_ms=50.0,
     gain=1.0,
-    nonlinearity=0.01,           # Nonlinearity coefficient
-    noise=noise_config,
+    apply_nonlinearity=True,
+    nonlinearity_coefficient=0.01,
+    noise_model=noise_config,
 )
 
 # Apply detector effects
 simulator = DetectorSimulator(detector_config, random_state=42)
-processed = simulator.apply(spectra, wavelengths, add_noise=True)
+processed = simulator.apply(spectra, wavelengths)
 ```
 
 ### Measurement Modes
@@ -1021,12 +1030,12 @@ Different sampling geometries produce different spectral characteristics:
 ```python
 from nirs4all.synthesis import (
     MeasurementModeSimulator,
-    MeasurementModeConfig,
     MeasurementMode,
     TransmittanceConfig,
     ReflectanceConfig,
     ATRConfig,
 )
+from nirs4all.synthesis.measurement_modes import MeasurementModeConfig
 
 # Transmittance (liquid samples)
 trans_config = MeasurementModeConfig(
@@ -1080,102 +1089,63 @@ Phase 3 introduces simulation of environmental and matrix effects that affect NI
 
 ### Temperature Effects
 
-Temperature affects NIR spectra through peak shifts, intensity changes, and band broadening. The `environmental.py` module provides comprehensive temperature simulation:
+Temperature affects NIR spectra through peak shifts, intensity changes, and band broadening. `environmental.py` holds the configuration and the effect values; the generator applies them with the Methods operator `n4m.roles.Temperature`:
 
 ```python
 from nirs4all.synthesis import (
-    TemperatureEffectSimulator,
+    EnvironmentalEffectsConfig,
+    SyntheticNIRSGenerator,
     TemperatureConfig,
-    TemperatureEffectParams,
-    SpectralRegion,
-)
-import numpy as np
-
-# Configure temperature effects
-temp_config = TemperatureConfig(
-    sample_temperature=35.0,           # Sample temperature (°C)
-    reference_temperature=25.0,        # Reference/calibration temperature
-    temperature_variation=2.0,         # Sample-to-sample variation (σ)
-    enable_wavelength_shift=True,      # Enable peak position shifts
-    enable_intensity_change=True,      # Enable intensity changes
-    enable_broadening=True,            # Enable thermal broadening
 )
 
-# Create simulator
-simulator = TemperatureEffectSimulator(temp_config, random_state=42)
+env_config = EnvironmentalEffectsConfig(
+    temperature=TemperatureConfig(
+        sample_temperature=35.0,       # Sample temperature (°C)
+        reference_temperature=25.0,    # Reference/calibration temperature
+        temperature_variation=2.0,     # Sample-to-sample variation (σ)
+        enable_shift=True,             # Peak position shifts
+        enable_intensity=True,         # Intensity changes
+        enable_broadening=True,        # Thermal broadening
+    ),
+    enable_moisture=False,
+)
 
-# Apply to spectra
-wavelengths = np.linspace(1000, 2500, 751)
-spectra = np.random.randn(100, 751) * 0.1 + 0.5  # Example spectra
+generator = SyntheticNIRSGenerator(environmental_config=env_config, random_state=42)
 
-# Generate per-sample temperatures
-sample_temps = simulator.sample_temperatures(n_samples=100)
-
-# Apply effects
-modified_spectra = simulator.apply(spectra, wavelengths, sample_temperatures=sample_temps)
+# Temperatures are drawn from the configuration, or given as temperatures=...
+X, C, E, metadata = generator.generate(n_samples=100, return_metadata=True)
+sample_temps = metadata["environmental_config"]["temperatures"]
 ```
 
 #### Spectral Regions
 
-The module defines 8 spectral regions with distinct temperature responses:
+`TEMPERATURE_EFFECT_PARAMS` lists 8 spectral regions with distinct temperature responses:
 
 | Region | Wavelength (nm) | Shift (nm/°C) | Intensity (%/°C) | Reference |
 |--------|-----------------|---------------|------------------|-----------|
-| O-H 1st overtone | 1400-1520 | -0.30 | -0.20 | Maeda et al. (1995) |
+| O-H 1st overtone | 1400-1520 | -0.30 | -0.20 | Maeda et al. (1995), Segtnan et al. (2001) |
 | O-H combination | 1900-2000 | -0.40 | -0.30 | Segtnan et al. (2001) |
-| C-H 1st overtone | 1650-1780 | -0.05 | -0.05 | Literature estimate |
-| C-H combination | 2200-2400 | -0.08 | -0.08 | Literature estimate |
-| N-H 1st overtone | 1500-1550 | -0.20 | -0.15 | Literature estimate |
-| N-H combination | 2000-2100 | -0.25 | -0.20 | Literature estimate |
-| Free water | N/A | -0.35 | -0.25 | Luck (1998) |
-| Bound water | N/A | -0.20 | -0.35 | Büning-Pfaue (2003) |
-
-#### Custom Temperature Parameters
-
-```python
-from nirs4all.synthesis import TemperatureEffectParams, SpectralRegion
-
-# Define custom parameters for a specific region
-custom_params = TemperatureEffectParams(
-    wavelength_range=(1400, 1520),
-    shift_per_degree=-0.30,           # nm/°C (negative = blue shift)
-    intensity_change_per_degree=-0.002,  # fraction/°C
-    broadening_per_degree=0.001,      # fraction/°C
-    reference="Custom application"
-)
-
-# Use in configuration
-temp_config = TemperatureConfig(
-    sample_temperature=40.0,
-    custom_params={SpectralRegion.OH_FIRST_OVERTONE: custom_params}
-)
-```
+| C-H 1st overtone | 1650-1780 | -0.05 | -0.05 | Workman & Weyer (2012) |
+| C-H combination | 2200-2400 | -0.08 | -0.06 | Workman & Weyer (2012) |
+| N-H 1st overtone | 1490-1560 | -0.20 | -0.15 | Burns & Ciurczak (2007) |
+| N-H combination | 2000-2150 | -0.25 | -0.20 | Burns & Ciurczak (2007) |
+| Free water | 1380-1420 | -0.10 | +0.30 | Luck (1998) |
+| Bound water | 1440-1500 | -0.35 | -0.40 | Luck (1998), Segtnan et al. (2001) |
 
 ### Moisture/Water Activity Effects
 
 Water content and activity affect hydrogen bonding, which in turn modifies water-related bands:
 
 ```python
-from nirs4all.synthesis import (
-    MoistureEffectSimulator,
-    MoistureConfig,
-)
+from nirs4all.synthesis import MoistureConfig
 
-# Configure moisture effects
 moisture_config = MoistureConfig(
     water_activity=0.6,              # Water activity (0-1)
+    reference_aw=0.5,                # Reference water activity
     moisture_content=0.15,           # Fractional moisture content
     free_water_fraction=0.3,         # Fraction of water that is free
     bound_water_shift=20.0,          # nm shift for bound water
-    enable_band_shift=True,
-    enable_intensity_modulation=True,
 )
-
-# Create simulator
-moisture_sim = MoistureEffectSimulator(moisture_config, random_state=42)
-
-# Apply effects
-modified_spectra = moisture_sim.apply(spectra, wavelengths)
 ```
 
 #### Water Activity Effects
@@ -1188,17 +1158,9 @@ modified_spectra = moisture_sim.apply(spectra, wavelengths)
 
 ### Combined Environmental Effects
 
-The `EnvironmentalEffectsSimulator` combines all environmental effects:
+`EnvironmentalEffectsConfig` combines both effects:
 
 ```python
-from nirs4all.synthesis import (
-    EnvironmentalEffectsSimulator,
-    EnvironmentalEffectsConfig,
-    TemperatureConfig,
-    MoistureConfig,
-)
-
-# Combine temperature and moisture
 env_config = EnvironmentalEffectsConfig(
     temperature=TemperatureConfig(
         sample_temperature=35.0,
@@ -1210,20 +1172,13 @@ env_config = EnvironmentalEffectsConfig(
     ),
 )
 
-# Create combined simulator
-env_simulator = EnvironmentalEffectsSimulator(env_config, random_state=42)
-
-# Apply all effects
-modified_spectra = env_simulator.apply(
-    spectra,
-    wavelengths,
-    sample_temperatures=temps,  # Optional: explicit temperatures
-)
+generator = SyntheticNIRSGenerator(environmental_config=env_config, random_state=42)
+X, C, E = generator.generate(n_samples=100)
 ```
 
 ## Scattering Effects (Phase 3)
 
-The `scattering.py` module simulates light scattering effects, which are critical for diffuse reflectance spectra. Rather than implementing full Mie theory, this module uses empirical EMSC-style models that approximate real-world scattering distortions.
+The `scattering.py` module configures light scattering effects, which matter for diffuse reflectance spectra. The generator applies them with the Methods operators `n4m.roles.ParticleSize` and `n4m.roles.EMSCDistort`. These are empirical models, not full Mie theory.
 
 ### Particle Size Effects
 
@@ -1231,37 +1186,21 @@ Particle size strongly affects NIR spectra through scattering:
 
 ```python
 from nirs4all.synthesis import (
-    ParticleSizeSimulator,
     ParticleSizeConfig,
     ParticleSizeDistribution,
 )
 
-# Configure particle size distribution
-psd = ParticleSizeDistribution(
-    mean_size_um=50.0,       # Mean size in micrometers
-    std_size_um=15.0,        # Standard deviation
-    min_size_um=5.0,         # Minimum (truncation)
-    max_size_um=200.0,       # Maximum (truncation)
-    distribution="lognormal", # lognormal, normal, or uniform
-)
-
-# Configure particle size effects
 ps_config = ParticleSizeConfig(
-    distribution=psd,
-    reference_size_um=50.0,  # Reference size for calibration
-    enable_baseline_shift=True,
-    enable_multiplicative_scatter=True,
-    enable_wavelength_dependence=True,
+    distribution=ParticleSizeDistribution(
+        mean_size_um=50.0,           # Mean size in micrometers
+        std_size_um=15.0,            # Standard deviation
+    ),
+    reference_size_um=50.0,          # Reference size for calibration
+    size_effect_strength=1.0,        # How strongly size affects scattering
+    wavelength_exponent=1.5,         # Wavelength dependence of scattering
+    include_path_length_effect=True,
+    path_length_sensitivity=0.5,
 )
-
-# Create simulator
-ps_simulator = ParticleSizeSimulator(ps_config, random_state=42)
-
-# Sample particle sizes for each sample
-sizes = psd.sample(n_samples=100, rng=np.random.default_rng(42))
-
-# Apply effects
-modified_spectra = ps_simulator.apply(spectra, wavelengths, particle_sizes=sizes)
 ```
 
 #### Particle Size Regimes
@@ -1274,115 +1213,31 @@ modified_spectra = ps_simulator.apply(spectra, wavelengths, particle_sizes=sizes
 
 ### EMSC-Style Transformations
 
-Extended Multiplicative Scatter Correction (EMSC) models are used to simulate realistic scattering distortions:
+`EMSCConfig` sets the random distortion of each spectrum:
 
 ```python
-from nirs4all.synthesis import (
-    EMSCTransformSimulator,
-    EMSCConfig,
-)
+from nirs4all.synthesis import EMSCConfig
 
-# Configure EMSC-style effects
 emsc_config = EMSCConfig(
-    baseline_offset_range=(-0.1, 0.1),      # Additive offset
-    multiplicative_range=(0.8, 1.2),         # Multiplicative scaling
-    linear_slope_range=(-0.0001, 0.0001),   # Linear baseline
-    quadratic_range=(-1e-7, 1e-7),          # Quadratic baseline
-    inverse_lambda_range=(0.0, 0.01),       # 1/λ scattering term
-    sample_variation=0.3,                    # Sample-to-sample variation
+    multiplicative_scatter_std=0.1,  # Gain drawn in 1 ± 2 std
+    additive_scatter_std=0.05,       # Offset drawn in ± 2 std
+    polynomial_order=2,              # Order of the wavelength baseline
+    wavelength_coef_std=0.02,        # Strength of the wavelength baseline
 )
-
-# Create simulator
-emsc_simulator = EMSCTransformSimulator(emsc_config, random_state=42)
-
-# Apply EMSC-style distortions
-distorted_spectra = emsc_simulator.apply(spectra, wavelengths)
 ```
-
-#### EMSC Model
-
-The EMSC model transforms spectra as:
-
-```
-A_observed = a + b × A_pure + c × λ + d × λ² + e × (1/λ)
-```
-
-Where:
-- `a`: Baseline offset (scattering-induced)
-- `b`: Multiplicative scaling (path length variation)
-- `c`: Linear wavelength dependence
-- `d`: Quadratic term (curvature)
-- `e`: Inverse wavelength term (Rayleigh-like scattering)
-
-### Scattering Coefficient Generation
-
-For Kubelka-Munk reflectance simulation, generate realistic scattering coefficients:
-
-```python
-from nirs4all.synthesis import (
-    ScatteringCoefficientGenerator,
-    ScatteringCoefficientConfig,
-)
-
-# Configure scattering coefficient generation
-scat_config = ScatteringCoefficientConfig(
-    baseline_scattering=1.0,         # S₀ reference value
-    wavelength_reference_nm=1700.0,  # Reference wavelength
-    wavelength_exponent=1.5,         # λ dependence exponent
-    particle_size_um=50.0,           # Affects wavelength exponent
-)
-
-# Generate scattering coefficients
-generator = ScatteringCoefficientGenerator(scat_config, random_state=42)
-S_lambda = generator.generate(wavelengths)
-
-# Use with Kubelka-Munk
-# R∞ = 1 + K/S - √((K/S)² + 2K/S)
-```
-
-#### Wavelength Exponent vs Particle Size
-
-| Particle Size | Wavelength Exponent b | Model |
-|---------------|----------------------|-------|
-| < 10 μm | 2-4 | Rayleigh (λ⁻⁴) |
-| 10-50 μm | 1-2 | Mixed |
-| 50-100 μm | 0.5-1 | Mie |
-| > 100 μm | 0-0.5 | Geometrical |
 
 ### Combined Scattering Effects
 
-The `ScatteringEffectsSimulator` combines all scattering-related effects:
+`ScatteringEffectsConfig` combines the scattering effects:
 
 ```python
-from nirs4all.synthesis import (
-    ScatteringEffectsSimulator,
-    ScatteringEffectsConfig,
-    ParticleSizeConfig,
-    EMSCConfig,
-    ScatteringCoefficientConfig,
-)
+from nirs4all.synthesis import ScatteringEffectsConfig
 
-# Combine all scattering effects
 scatter_config = ScatteringEffectsConfig(
-    particle_size=ParticleSizeConfig(
-        distribution=ParticleSizeDistribution(mean_size_um=50.0),
-    ),
-    emsc=EMSCConfig(
-        multiplicative_range=(0.85, 1.15),
-    ),
-    scattering_coefficient=ScatteringCoefficientConfig(
-        baseline_scattering=1.0,
-    ),
-)
-
-# Create combined simulator
-scatter_simulator = ScatteringEffectsSimulator(scatter_config, random_state=42)
-
-# Apply all scattering effects
-modified_spectra = scatter_simulator.apply(
-    spectra,
-    wavelengths,
-    particle_sizes=sizes,  # Optional: explicit sizes
+    particle_size=ps_config,
+    emsc=emsc_config,
+    enable_particle_size=True,
+    enable_emsc=True,
 )
 ```
 
@@ -1397,6 +1252,7 @@ from nirs4all.synthesis import (
     ScatteringEffectsConfig,
     TemperatureConfig,
     ParticleSizeConfig,
+    ParticleSizeDistribution,
 )
 
 # Configure environmental and scattering effects
@@ -1449,10 +1305,11 @@ result = metadata_gen.generate(
 )
 
 # Access generated metadata
-print(result.sample_ids)          # ['wheat_001', 'wheat_002', ...]
-print(result.groups)              # ['Field_A', 'Field_A', 'Field_B', ...]
-print(result.biological_samples)  # Sample indices for repetitions
-print(result.repetition_counts)   # [3, 2, 4, ...]
+print(result.sample_ids)      # ['wheat0000', 'wheat0001', ...]
+print(result.groups)          # Group name of each sample
+print(result.bio_sample_ids)  # ['B0000', 'B0000', 'B0001', ...]
+print(result.repetitions)     # Repetition number of each sample: [1, 2, 1, ...]
+print(result.n_bio_samples)   # Number of biological samples
 ```
 
 ## Classification Generation
@@ -1460,14 +1317,15 @@ print(result.repetition_counts)   # [3, 2, 4, ...]
 The `TargetGenerator` creates separable classes:
 
 ```python
-from nirs4all.synthesis import TargetGenerator, ClassSeparationConfig
+from nirs4all.synthesis import SyntheticNIRSGenerator, TargetGenerator
 
+X, C, E = SyntheticNIRSGenerator(random_state=42).generate(n_samples=1000)
 target_gen = TargetGenerator(random_state=42)
 
 # Generate classification targets
 y = target_gen.classification(
     n_samples=1000,
-    concentrations=C,              # From generator
+    concentrations=C,
     n_classes=3,
     class_weights=[0.4, 0.4, 0.2], # Class proportions
     separation=2.0,                # Higher = more separable
@@ -1503,7 +1361,7 @@ config = NonLinearTargetConfig(
     # Proposition 2: Confounders
     signal_to_confound_ratio=0.7,         # 1.0=fully predictable
     n_confounders=2,                       # Confounding variables
-    spectral_masking=0.0,                  # Future: hide signal in noisy regions
+    spectral_masking=0.0,                  # Not used by the processor yet
     temporal_drift=True,                   # Relationship changes over samples
 
     # Proposition 3: Multi-regime
@@ -1513,6 +1371,7 @@ config = NonLinearTargetConfig(
     noise_heteroscedasticity=0.5,          # Noise varies by regime
 )
 
+y_linear = target_gen.regression(n_samples=1000, concentrations=C).reshape(-1, 1)
 processor = NonLinearTargetProcessor(config, random_state=42)
 y_complex = processor.process(
     concentrations=C,
@@ -1535,7 +1394,7 @@ Hidden factors are latent variables that affect the target but have **no spectra
 This creates irreducible prediction error, testing whether models overfit:
 
 ```python
-# With hidden_factors=3, about 30% of target variance is unexplainable
+# The hidden effect has a standard deviation of 0.3 times that of y
 config = NonLinearTargetConfig(
     nonlinear_interactions="none",
     hidden_factors=3
@@ -1547,10 +1406,10 @@ config = NonLinearTargetConfig(
 Different regions of the feature space have different target-spectra relationships:
 
 ```python
-# Regime 0: y ∝ C₁ (linear)
-# Regime 1: y ∝ C₁² (quadratic)
-# Regime 2: y ∝ max(y) - y (inverse)
-# Regime 3+: y ∝ C₁/C₂ (ratio)
+# Regime 0: y (unchanged)
+# Regime 1: y plus a C₁² term (quadratic)
+# Regime 2: max(y) + min(y) - y (inverse)
+# Regime 3+: y plus a ratio of two components
 
 config = NonLinearTargetConfig(
     n_regimes=4,
@@ -1586,14 +1445,16 @@ result = generator.generate(
         SourceConfig(
             name="NIR",
             source_type="nir",
-            wavelength_range=(1000, 2500),
+            wavelength_start=1000,
+            wavelength_end=2500,
             complexity="realistic",
             components=["water", "protein", "lipid"]
         ),
         SourceConfig(
             name="VIS",
             source_type="nir",
-            wavelength_range=(400, 1000),
+            wavelength_start=400,
+            wavelength_end=1000,
             complexity="simple"
         ),
         SourceConfig(
@@ -1618,7 +1479,17 @@ X_all = result.get_combined_features()
 Export synthetic data to various formats:
 
 ```python
-from nirs4all.synthesis import DatasetExporter, CSVVariationGenerator
+from nirs4all.synthesis import (
+    CSVVariationGenerator,
+    DatasetExporter,
+    SyntheticNIRSGenerator,
+    TargetGenerator,
+)
+
+generator = SyntheticNIRSGenerator(random_state=42)
+X, C, E = generator.generate(n_samples=100)
+wavelengths = generator.wavelengths
+y = TargetGenerator(random_state=42).regression(n_samples=100, concentrations=C)
 
 exporter = DatasetExporter()
 
@@ -1640,16 +1511,13 @@ path = exporter.to_folder(
 
 # For testing CSV loaders with format variations
 csv_gen = CSVVariationGenerator()
-variations = csv_gen.generate_variations(
-    X, y, wavelengths,
-    output_dir="test_data",
-    variations=[
-        "comma_delimiter",
-        "tab_delimiter",
-        "no_headers",
-        "european_decimals"
-    ]
-)
+paths = csv_gen.generate_all_variations("test_data", X, y, wavelengths=wavelengths)
+# {'standard_semicolon': ..., 'comma_separated': ..., 'tab_separated': ...,
+#  'no_headers': ..., 'with_index': ..., 'single_file': ..., 'fragmented': ...,
+#  'low_precision': ..., 'high_precision': ...}
+
+# Or one variation
+path = csv_gen.with_comma_delimiter("test_data/comma", X, y, wavelengths=wavelengths)
 ```
 
 ## Real Data Fitting
@@ -1660,6 +1528,7 @@ Analyze real data and generate similar synthetic data:
 from nirs4all.synthesis import RealDataFitter, compute_spectral_properties
 
 # Compute properties of real data
+# X_real: your spectra (n_samples, n_wavelengths), wavelengths: their axis in nm
 props = compute_spectral_properties(
     X_real,
     wavelengths=wavelengths,
@@ -1678,7 +1547,8 @@ print(f"Fitted wavelength range: {params.wavelength_start}-{params.wavelength_en
 print(f"Recommended complexity: {params.complexity}")
 
 # Generate similar data
-X_synth = fitter.generate(n_samples=1000, random_state=42)
+matched = fitter.create_matched_generator(random_state=42)
+X_synth, C, E = matched.generate(n_samples=1000)
 ```
 
 ## Validation System
@@ -1694,7 +1564,7 @@ from nirs4all.synthesis import (
 )
 
 try:
-    validate_spectra(X, wavelengths)
+    validate_spectra(X)
     validate_concentrations(C)
     validate_wavelengths(wavelengths)
 except ValidationError as e:
@@ -1733,15 +1603,6 @@ def test_loader(synthetic_dataset_folder):
 
 ## Performance Considerations
 
-| Operation | Samples | Time |
-|-----------|---------|------|
-| Generation (simple) | 10,000 | ~0.3s |
-| Generation (realistic) | 10,000 | ~0.5s |
-| Generation (complex) | 10,000 | ~1.0s |
-| Metadata generation | 10,000 | ~0.05s |
-| Export to CSV | 10,000 | ~0.5s |
-| Real data fitting | N/A | ~0.2s |
-
 Tips:
 - Use `complexity="simple"` for unit tests
 - Reuse generators with same random_state
@@ -1750,7 +1611,7 @@ Tips:
 
 ## Predefined Spectral Components
 
-The synthetic generator includes **111 predefined spectral components** with band assignments based on published NIR spectroscopy literature. Each component's absorption bands are modeled using Voigt profiles with accurate wavelength positions, widths, and relative intensities.
+The synthetic generator includes **126 predefined spectral components** with band assignments based on published NIR spectroscopy literature. Each component's absorption bands are modeled using Voigt profiles with accurate wavelength positions, widths, and relative intensities.
 
 ### Available Components
 
@@ -1852,7 +1713,17 @@ The synthetic generator includes **111 predefined spectral components** with ban
 | `butyric_acid` | Short-chain fatty acid | 1420, 1702, 1940, 2248 | — |
 | `ascorbic_acid` | Vitamin C | 1445, 1565, 1918, 2062 | — |
 
-#### Plant Pigments and Phenolics (8)
+#### Petroleum (5)
+
+| Component | Description | Key Bands (nm) | Reference |
+|-----------|-------------|----------------|-----------|
+| `gasoline` | Light fuel | 1140, 1195, 1665, 1720, 2140, 2305 | — |
+| `diesel` | Middle distillate fuel | 1142, 1675, 1725, 1762, 2310, 2355 | — |
+| `kerosene` | Aviation fuel | 1138, 1190, 1670, 1722, 1758, 2308, 2352 | — |
+| `crude_oil` | Unrefined petroleum | 1145, 1647, 1712, 1759, 2207, 2310, 2348 | — |
+| `pah` | Polycyclic aromatic hydrocarbons | 1140, 1647, 2150, 2450 | — |
+
+#### Pigments and Phenolics (18)
 
 | Component | Description | Key Bands (nm) | Reference |
 |-----------|-------------|----------------|-----------|
@@ -1864,6 +1735,16 @@ The synthetic generator includes **111 predefined spectral components** with ban
 | `lutein` | Yellow carotenoid | 1048, 1415, 1678, 2132 | — |
 | `xanthophyll` | General yellow pigments | 1052, 1418, 1682, 2135 | — |
 | `melanin` | Brown-black pigment | 1100, 1510, 1680, 2055 | — |
+| `chlorophyll_a` | Chlorophyll a | 430, 662, 715, 1070, 1400 | — |
+| `chlorophyll_b` | Chlorophyll b | 453, 642, 705, 1065, 1395 | — |
+| `beta_carotene` | β-carotene | 425, 450, 478, 1050, 1685, 2140 | — |
+| `anthocyanin_red` | Red anthocyanin | 275, 508, 1035, 1420, 1670 | — |
+| `anthocyanin_purple` | Purple anthocyanin | 285, 548, 1045, 1430, 1675 | — |
+| `hemoglobin_oxy` | Oxygenated hemoglobin | 414, 542, 577, 700, 920 | — |
+| `hemoglobin_deoxy` | Deoxygenated hemoglobin | 430, 555, 680, 760, 920 | — |
+| `myoglobin` | Muscle oxygen carrier | 418, 544, 580, 760 | — |
+| `cytochrome_c` | Electron transport protein | 410, 520, 550 | — |
+| `bilirubin` | Bile pigment | 380, 453, 1025 | — |
 
 #### Pharmaceutical Compounds (10)
 
@@ -1935,8 +1816,8 @@ Components within the same correlation group can be configured to have correlate
 | 2 | protein, nitrogen_compound, urea, amino_acid, casein, gluten, albumin, collagen, keratin, zein, gelatin, whey | Nitrogen/protein analysis |
 | 3 | lipid, oil, saturated_fat, unsaturated_fat, waxes, oleic_acid, linoleic_acid, linolenic_acid, palmitic_acid, stearic_acid, phospholipid, cholesterol, cocoa_butter | Fat/oil analysis |
 | 4 | starch, cellulose, glucose, fructose, sucrose, hemicellulose, lactose, dietary_fiber, cotton, maltose, raffinose, inulin, xylose, arabinose, galactose, mannose, trehalose, microcrystalline_cellulose | Carbohydrate analysis |
-| 5 | chlorophyll, carotenoid, lignin, tannins, anthocyanin, lycopene, lutein, xanthophyll, melanin | Plant constituents |
-| 6 | aromatic, alkane | Petrochemical |
+| 5 | chlorophyll, chlorophyll_a, chlorophyll_b, carotenoid, beta_carotene, lignin, tannins, anthocyanin, anthocyanin_red, anthocyanin_purple, lycopene, lutein, xanthophyll, melanin | Plant constituents |
+| 6 | aromatic, alkane, gasoline, diesel, kerosene, crude_oil, pah | Petrochemical |
 | 7 | ethanol, methanol, glycerol, propanol, butanol, sorbitol, mannitol, xylitol, isopropanol | Alcohols/polyols |
 | 8 | acetic_acid, citric_acid, lactic_acid, malic_acid, tartaric_acid, formic_acid, oxalic_acid, succinic_acid, fumaric_acid, propionic_acid, butyric_acid, ascorbic_acid | Organic acids |
 | 9 | caffeine, aspirin, paracetamol, ibuprofen, naproxen, diclofenac, metformin, omeprazole, amoxicillin | Pharmaceuticals |
@@ -1944,13 +1825,14 @@ Components within the same correlation group can be configured to have correlate
 | 11 | polyethylene, polystyrene, natural_rubber, nylon, pmma, pvc, polypropylene, pet, ptfe, abs | Polymers |
 | 12 | acetone, dmso, ethyl_acetate, toluene, chloroform, hexane | Solvents |
 | 13 | carbonates, gypsum, kaolinite, montmorillonite, illite, goethite, talc, silica | Soil minerals |
+| 14 | hemoglobin_oxy, hemoglobin_deoxy, myoglobin, cytochrome_c, bilirubin | Blood and tissue pigments |
 
 ### Usage Example
 
 ```python
 from nirs4all.synthesis import ComponentLibrary
 
-# List all available components (111 total)
+# List all available components (126 total)
 library = ComponentLibrary.from_predefined()
 print(f"Available components: {library.component_names}")
 

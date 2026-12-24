@@ -287,8 +287,8 @@ dataset = DatasetConfigs("path/to/data/")
 # Iterate over datasets
 for ds in dataset.iter_datasets():
     print(f"Dataset: {ds.name}")
-    print(f"  Samples: {len(ds)}")
-    print(f"  Features: {ds.n_features}")
+    print(f"  Samples: {ds.num_samples}")
+    print(f"  Features: {ds.num_features}")
     print(f"  Task: {ds.task_type}")
 
 # Get specific dataset by index

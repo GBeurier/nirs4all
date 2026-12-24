@@ -126,7 +126,10 @@ The native path is explicit by design:
 import nirs4all
 
 result = nirs4all.run(
-    pipeline=[{"model": estimator}],
+    pipeline=[
+        {"name": "scale", "transform": StandardScaler()},
+        {"model": estimator},
+    ],
     dataset=(X_train, y_train, sample_ids),
     engine="dag-ml",
     workspace_path="workspace/",
@@ -149,6 +152,9 @@ result = nirs4all.run(
     },
     calibration={
         "coverage": [0.8, 0.9, 0.95],
+        "y_pred": first_y_pred,
+        "prediction_sample_ids": first_prediction_ids,
+        "as_predict_result": False,  # keep the calibrator
         "workspace_conformal_id": "pls-conformal",
     },
 )
@@ -161,7 +167,6 @@ prediction = nirs4all.predict_calibrated(
     result.calibrated,
     y_pred=y_pred,
     prediction_sample_ids=prediction_ids,
-    coverage=0.9,
 )
 
 report = prediction.robustness(
@@ -265,7 +270,8 @@ Important effects:
 - `calibration.coverage` controls the conformal intervals that are materialized
   on the calibrated prediction result.
 - `predict.coverage` selects already-materialized intervals; it does not fit a
-  new conformal calibrator.
+  new conformal calibrator. This release refuses it for a model `.n4a` bundle:
+  use `predict_calibrated()`. The next three points are the contract of that call.
 - `predict.all_predictions` remains a conformal sidecar boundary: model `.n4a`
   bundles with `coverage=...` support the single selected prediction entry
   (`all_predictions=False`) and reject `all_predictions=True` until each entry
@@ -482,7 +488,7 @@ monolithic test run after every edit. Relevant gates include:
   `tests/unit/api/test_result.py`;
 - public API and storage regression tests:
   `tests/regression/test_public_api_contract.py`,
-  `tests/regression/test_storage_schema_contract.py`;
+  `tests/regression/test_native_workspace_history.py`;
 - keyword/effect registry and docs coverage:
   `tests/unit/pipeline/test_keyword_registry.py`,
   `tests/unit/docs/test_keyword_registry_extension.py`,
