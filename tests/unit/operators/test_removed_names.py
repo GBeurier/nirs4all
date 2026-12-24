@@ -54,7 +54,8 @@ def test_an_old_class_is_read_as_its_replacement(path: str, params: dict[str, An
     ({"class": MODELS + "sklearn.aom_ridge.AOMRidgeRegressor", "params": {"alpha": 1.0}}, "Use n4m.roles.AOMRidgeSuperblock, or AOMRidgeGlobal"),
     (MODELS + "sklearn.AOMPLSAomlibRegressor", "Use n4m.model_selection.aom_search.AOMPLSRegressor(max_components=n_components"),
     (MODELS + "AOMPLSClassifier", "Use n4m.roles.AOMPLSDA."),
-    (MODELS + "AOMRidgeBlender", MODELS + "AOMRidgeBlender left nirs4all in 1.11. It has no replacement."),
+    (MODELS + "AOMRidgeBlender", "Use n4m.roles.AOMRidgeBlender for a fast blend, or for the same errors the stack in the migration guide"),
+    (MODELS + "AOMLocalRidge", MODELS + "AOMLocalRidge left nirs4all in 1.11. It has no replacement."),
     (MODELS + "_aom_nirs.ridge.residual_tabpfn.AOMRidgeResidualTabPFN", "It has no replacement."),
 ])
 def test_an_old_class_without_an_equal_is_refused(blob: Any, message: str) -> None:

@@ -575,10 +575,50 @@ To predict with that archive, use the version of nirs4all that the message names
 Give the same operators, folds and penalties: the default banks are not the same.
 The two classifiers are new implementations, and their results are not those of 1.10.0.
 The page of each method in the Methods documentation lists the differences.
-These classes were removed and have no equal: `AOMRidgeAutoSelector`, `AOMRidgeBlender`,
-`AOMMultiBranchMKL`, `AOMLocalRidge`, `SparseMultiKernelRidge`, `FastAOMPLSRidge`,
-`FastAOMConfig` and the operators with their banks. `roles.AOMRidgeBlender` has the same
-name and blends other candidates.
+
+Three classes have no equal, but another form gives the same errors. The errors were
+measured on 8 datasets with 3 random splits each. A ratio below 1 means a smaller error
+than the class of 1.10.0.
+
+| Class of 1.10.0 | What to write | Error, new / old |
+| --- | --- | --- |
+| `AOMRidgeBlender` | The stack below | 0.91 (0.79 to 1.01) |
+| `AOMRidgeAutoSelector` | The search below | 0.94 (0.80 to 1.05) |
+| `FastAOMPLSRidge`, `FastAOMConfig` | `roles.AOMPLS(max_components=15)` | 1.00 (0.86 to 1.17) |
+
+```python
+import numpy as np
+from n4m import roles
+from sklearn.ensemble import StackingRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+
+penalties = tuple(np.logspace(-6, 4, 21))
+folds = KFold(5, shuffle=True, random_state=0)
+
+def ridge(*steps):
+    return make_pipeline(*steps, roles.AOMRidgeGlobal(ridge_lambdas=penalties))
+
+def aom_pls():
+    return roles.AOMPLS(max_components=10)
+
+# In place of AOMRidgeBlender
+stack = [folds, {"model": StackingRegressor(
+    [("raw", ridge()), ("snv", ridge(roles.SNV())), ("msc", ridge(roles.MSC())),
+     ("asls", ridge(roles.AsLS())), ("aompls", aom_pls())],
+    final_estimator=LinearRegression(positive=True), cv=5)}]
+
+# In place of AOMRidgeAutoSelector
+search = [folds, {"_or_": [None, roles.SNV(), roles.MSC(), roles.AsLS()]},
+          {"model": {"_or_": [roles.AOMRidgeGlobal(ridge_lambdas=penalties),
+                              roles.AOMRidgeSuperblock(alphas=penalties), aom_pls()]}}]
+```
+
+`roles.AOMRidgeBlender` has the same name as the old class and blends other candidates.
+It is about 70 times faster, with an error 9 % larger (1 % to 20 %).
+These classes were removed and have no replacement: `AOMMultiBranchMKL`, `AOMLocalRidge`,
+`SparseMultiKernelRidge` and the operators with their banks.
 
 ## Workspaces
 

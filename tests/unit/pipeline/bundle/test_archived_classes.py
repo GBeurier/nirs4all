@@ -46,7 +46,7 @@ def test_removed_transforms_give_the_values_of_n4m_in_the_input_type(tmp_path: P
 
 @pytest.mark.parametrize("module,name,action", [
     ("_aom_nirs.ridge.aom_ridge_pls", "AOMRidgePLS", "Train again with n4m.roles.AOMRidgePLSSuperblock(ridge_space='scores')."),
-    ("_aom_nirs.ridge.blender", "AOMRidgeBlender", "The class was removed."),
+    ("_aom_nirs.ridge.local_ridge", "AOMLocalRidge", "The class was removed."),
 ])
 def test_a_model_of_the_python_aom_copy_is_refused(tmp_path: Path, module: str, name: str, action: str) -> None:
     message = f"exported by nirs4all 1.10.0 and holds {name}. This class belonged to the Python copy of AOM, which nirs4all no longer has. {action}"

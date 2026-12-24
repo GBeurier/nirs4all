@@ -25,12 +25,15 @@ REPLACEMENTS = {
     "POPPLSClassifier": "roles.AOMPLSDA(selection='per_component')",
     "AOMRidgeClassifier": "roles.AOMRidgeClassifier",
     **{f"{name}PLSRidge": f"roles.AOMChainRidgePLS(policy='{policy}')" for name, policy in (("SingleChain", "single"), ("HardAOMChain", "hard"), ("SoftAOMChain", "soft"))},
+    "AOMRidgeBlender": "roles.AOMRidgeBlender for a fast blend, or for the same errors the stack in the migration guide to 1.11",
+    "AOMRidgeAutoSelector": "roles.AOMRidgeGlobal and AOMPLS in a search over the preprocessing, as in the migration guide to 1.11",
+    "FastAOMPLSRidge": "roles.AOMPLS(max_components=15)",
     "AOMPLSAomlibRegressor": "model_selection.aom_search.AOMPLSRegressor(max_components=n_components, scale_x=False, scale_y=False)",
     "MethodsPLS": "roles.PLSRegression(scale_x=True)",
     "savgol": "roles.SavitzkyGolay(window_length=11, polyorder=3, mode='interp')",
 }
 _NO_REPLACEMENT = (
-    "AOMRidgeBlender AOMRidgeAutoSelector AOMMultiBranchMKL AOMLocalRidge SparseMultiKernelRidge FastAOMPLSRidge FastAOMConfig "
+    "AOMMultiBranchMKL AOMLocalRidge SparseMultiKernelRidge FastAOMConfig "
     "LinearSpectralOperator IdentityOperator SavitzkyGolayOperator DetrendProjectionOperator ComposedOperator NorrisWilliamsOperator FiniteDifferenceOperator WhittakerOperator "
     "default_operator_bank default_bank compact_bank extended_bank bank_by_name")
 _NAMES = {*_OLD_STEPS, *REPLACEMENTS, *_NO_REPLACEMENT.split()}
