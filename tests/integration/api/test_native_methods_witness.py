@@ -288,6 +288,40 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
         result.close()
 
 
+def test_installed_native_stacking_fits_the_final_ridge_like_scikit_learn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("N4M_LIB_PATH", raising=False)
+    _require_installed_runtime()
+
+    import nirs4all
+
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(60, 12)) @ rng.normal(size=(12, 12))
+    y = 10 + X[:, 0] * 0.3 + rng.normal(size=60) * 0.2
+    fit, new = slice(48), slice(48, None)
+    oof = np.empty((48, 2))
+    for train, test in KFold(4).split(X[fit]):
+        for column, k in enumerate((2, 4)):
+            oof[test, column] = PLSRegression(k).fit(X[train], y[train]).predict(X[test]).ravel()
+    bases = np.column_stack([PLSRegression(k).fit(X[fit], y[fit]).predict(X[new]).ravel() for k in (2, 4)])
+    ids = [f"s{index}" for index in range(60)]
+    result = nirs4all.run(
+        [
+            KFold(4),
+            {"branch": [[{"model": PLSRegression(2)}], [{"model": PLSRegression(4)}]]},
+            {"merge": "predictions"},
+            {"model": Ridge()},
+        ],
+        {"X": X[fit], "y": y[fit], "sample_ids": ids[fit]},
+        engine="native",
+        save_charts=False,
+    )
+    try:
+        predicted = nirs4all.predict(result, {"X": X[new], "sample_ids": ids[new]}, engine="native")
+        np.testing.assert_allclose(np.ravel(predicted.y_pred), Ridge().fit(oof, y[fit]).predict(bases), rtol=1e-9)
+    finally:
+        result.close()
+
+
 def test_installed_native_stacking_keeps_normal_oof_cache_payloads(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
