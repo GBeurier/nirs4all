@@ -2,9 +2,9 @@
  "schema": "nirs4all.node-battery.v0",
  "generated_by": "generate_nodes.py",
  "methods": {
-  "package": "1.10.1",
+  "package": "1.11.0",
   "abi": "2.32.0",
-  "library_sha256": "4eba641076ee569648d47566b4de12713c97406861a72efaddc196fa53fc7dc2"
+  "library_sha256": "b943ff20d163ade9f4e93cd860e19765da46cc8899ffaad96c2399755c3b970a"
  },
  "downstream": {
   "regression": {
