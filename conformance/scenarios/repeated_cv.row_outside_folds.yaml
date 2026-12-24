@@ -29,3 +29,7 @@ hosts:
     pending:
       failing: [average., score.]
       gap: "The JavaScript controller route returns the predictions of each fold; no public function averages them over the visits"
+  rust:
+    pending:
+      refused: "the Rust SDK has no public function for a model of the host"
+      gap: "The crate has no route for models of the host; run_pipeline takes a fold list (native.repeated_cv.row_outside_folds)"

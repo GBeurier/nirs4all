@@ -1,7 +1,7 @@
 # Shared conformance pack
 
-The same analysis must give the same result in Python, R, Octave and JavaScript.
-This folder holds the tests that prove it, once for all four SDKs.
+The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
+This folder holds the tests that prove it, once for all five SDKs.
 
 - **`scenarios/`**: 166 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
@@ -29,15 +29,16 @@ One command per host, from the root of the repository named in the table:
 | R | `nirs4all-r` | `tests/conformance/run.sh <out>` | `RSCRIPT`, with `nirs4all` installed |
 | Octave | `nirs4all-core` | `bindings/matlab/tests/conformance/run.sh <out>` | `OCTAVE`, `NIRS4ALL_MATLAB` (default: this checkout) |
 | Node | `nirs4all-core` | `bindings/wasm/tests/conformance/run.sh <out>` | `NODE` (22), `NODE_CLIENT`: the folder whose `node_modules` holds `nirs4all`, `@nirs4all/methods` and `dag-ml-wasm` |
+| Rust | `nirs4all-core` | `bindings/rust/nirs4all/tests/conformance/run.sh <out>` | Cargo, which builds the launcher, or `RUST_LAUNCHER`: one that is already built |
 
-All four, then the comparison between hosts:
+All five, then the comparison between hosts:
 
 ```sh
 conformance/run_all.sh <out>
 ```
 
 - Every host needs `NIRS4ALL_CORE_CLI`, `NIRS4ALL_DAGML_CLI` and
-  `N4M_LIBRARY_PATH`, as for the workflow examples.
+  `N4M_LIBRARY_PATH`, as for the workflow examples. Rust needs only the last one.
 - `NIRS4ALL_CONFORMANCE` locates this folder. Its default is the `nirs4all-core`
   checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
   exits with 0. A CI job must therefore check that the folder is there.
@@ -223,13 +224,14 @@ once or never:
   and is refused (`native.structural.fold_gap_refused`);
 - a fold that trains on one of its validation rows is refused.
 
-`native.repeated_cv.*` runs the same folds on the four hosts, against the same anchors,
+`native.repeated_cv.*` runs the same folds on the five hosts, against the same anchors,
 with the member `folds` of the `run_pipeline` request. `native.structural.repeated_visits`
 adds a scaler and a choice between two penalties. The verifier expects the warning
 (`warnings`) and reads the training rows from the list (`fit_scope: {folds: listed}`).
 
 `repeated_cv.*` itself uses the models of the host. Python runs these cases. Node runs the
 folds and the refit but returns no average. R and Octave take no fold list on that route.
+Rust has no such route.
 
 ## Seeded augmentation follows the order of the rows
 

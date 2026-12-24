@@ -31,3 +31,5 @@ hosts:
     pending: {refused: "the Octave SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
   node:
     pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
+  rust:
+    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}

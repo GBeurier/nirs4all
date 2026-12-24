@@ -1,5 +1,5 @@
 # The shared scenarios of conformance/. A pull request checks the pack itself.
-# The four hosts run on demand: this checkout is Core, the owner packages are
+# The five hosts run on demand: this checkout is Core, the owner packages are
 # the published ones, and the SDK checkouts are the given refs.
 name: Shared conformance
 
@@ -8,6 +8,7 @@ on:
     paths:
       - conformance/**
       - bindings/matlab/tests/conformance/**
+      - bindings/rust/nirs4all/tests/conformance/**
       - bindings/wasm/tests/conformance/**
       - .github/workflows/conformance.yml
   workflow_dispatch:
@@ -67,7 +68,7 @@ jobs:
           ! grep -E "conformance|n4t-verify" crate.txt
 
   hosts:
-    name: Python, R, Octave and Node
+    name: Python, R, Octave, Node and Rust
     if: github.event_name == 'workflow_dispatch'
     needs: pack
     runs-on: ubuntu-24.04
@@ -160,7 +161,7 @@ jobs:
             R CMD INSTALL -l "$R_LIBS_USER" "$archive"
           done
           R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
-      - name: Run the scenarios on the four hosts
+      - name: Run the scenarios on the five hosts
         run: |
           for launcher in clients/sdk clients/r; do test -f "$launcher/tests/conformance/run.sh"; done
           conformance/run_all.sh evidence

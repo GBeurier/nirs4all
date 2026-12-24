@@ -67,6 +67,12 @@ include = [
 [lib]
 path = "src/lib.rs"
 
+# The launcher of the shared scenarios (conformance/README.md) takes a folder.
+[[test]]
+name = "conformance"
+path = "tests/conformance/run_scenarios.rs"
+harness = false
+
 [features]
 # The bundled aggregate is methods + formats + io (+ dag-ml). nirs4all-datasets
 # stays EXTERNAL/OPTIONAL to avoid bloat: it is exposed behind this OFF-by-default

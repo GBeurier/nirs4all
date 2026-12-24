@@ -32,3 +32,5 @@ hosts:
     pending: {refused: "the Octave SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
   node:
     pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+  rust:
+    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}

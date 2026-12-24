@@ -47,3 +47,5 @@ hosts:
     pending: {refused: "the Octave SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
   node:
     pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+  rust:
+    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}

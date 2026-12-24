@@ -3,7 +3,7 @@
 #
 #   run_all.sh <output-dir>
 #
-# HOSTS selects hosts (default: "python r octave node"). With HOSTS="" only the
+# HOSTS selects hosts (default: "python r octave node rust"). With HOSTS="" only the
 # observations already in <output-dir> are compared. NIRS4ALL_SDK and
 # NIRS4ALL_R locate the SDK checkouts (default: next to nirs4all-core).
 set -euo pipefail
@@ -16,10 +16,11 @@ declare -A launcher=(
     [r]="${NIRS4ALL_R:-$core/../nirs4all-r}/tests/conformance/run.sh"
     [octave]="$core/bindings/matlab/tests/conformance/run.sh"
     [node]="$core/bindings/wasm/tests/conformance/run.sh"
+    [rust]="$core/bindings/rust/nirs4all/tests/conformance/run.sh"
 )
 
 status=0
-for host in ${HOSTS-python r octave node}; do
+for host in ${HOSTS-python r octave node rust}; do
     bash "${launcher[$host]}" "$out" || status=1
 done
 

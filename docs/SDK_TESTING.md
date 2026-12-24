@@ -1,8 +1,8 @@
 # How the SDKs are tested
 
-The same analysis must give the same result in Python, R, MATLAB/Octave and
-JavaScript. This page explains which test proves what, where a new test goes, and
-how to read a result.
+The same analysis must give the same result in Python, R, MATLAB/Octave,
+JavaScript and Rust. This page explains which test proves what, where a new test
+goes, and how to read a result.
 
 ## The idea in four rules
 
@@ -24,7 +24,7 @@ how to read a result.
 | Folds, out-of-fold predictions, selection, refit, leakage refusals | [DAG-ML](https://github.com/GBeurier/dag-ml) |
 | Sample identity and alignment | [DAG-ML-Data](https://github.com/GBeurier/dag-ml-data) |
 | File reading, dataset assembly | Formats and IO |
-| The same scenario in Python, R, Octave and Node.js, with one judge | Core, [`conformance/scenarios`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md) |
+| The same scenario in Python, R, Octave, Node.js and Rust, with one judge | Core, [`conformance/scenarios`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md) |
 | A node gives the same result alone, in a pipeline and from its archive | Each SDK, from the list in Core, [`conformance/batteries`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/batteries/README.md) |
 | Archives and projects exchanged between languages | Core, [`tests/parity/workflows`](https://github.com/GBeurier/nirs4all-core/tree/main/tests/parity/workflows) |
 | Controllers of other libraries (scikit-learn, PyTorch, mlr3) | The SDK of that language |
@@ -69,7 +69,7 @@ HOSTS="python r" SCENARIOS='native.stack.*' conformance/run_all.sh results
 
 For one language, run `tests/conformance/run.sh results` in the `nirs4all` or
 `nirs4all-r` repository. The [conformance guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
-gives the commands for Octave and Node.js, and every variable.
+gives the commands for Octave, Node.js and Rust, and every variable.
 
 ### Add a scenario
 

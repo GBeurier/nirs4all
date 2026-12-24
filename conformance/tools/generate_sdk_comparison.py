@@ -30,6 +30,8 @@ PAGE = "docs/SDK_COMPARISON.md"
 SOURCE_URL = "https://github.com/GBeurier/nirs4all-core/blob/main/"
 
 LABELS = {"python": "Python", "r": "R", "octave": "Octave", "node": "Node/WASM"}
+# Hosts that run the scenarios and have no node battery yet: the page does not show them.
+WITHOUT_BATTERY = {"rust"}
 CHECKS = ("direct", "pipeline", "archive")
 # The stage names of the host files. "json" is the pipeline package, which is not one of the three checks.
 STAGES = {"direct": "direct", "pipeline": "pipeline", "export": "archive", "replay": "archive", "n4a": "archive", "n4a-replay": "archive", "json": "package", "json-replay": "package"}
@@ -135,7 +137,7 @@ def scenario_rows(folder: Path, hosts: list[str]) -> list[dict[str, Any]]:
         if path.name != f"{name}.yaml":
             raise ValueError(f"{path.name} holds the scenario {name}")
         outcome, own = scenario["expect"]["outcome"], scenario.get("hosts", {})
-        if unknown := own.keys() - set(hosts):
+        if unknown := own.keys() - set(hosts) - WITHOUT_BATTERY:
             raise ValueError(f"{name}: unknown hosts {sorted(unknown)}")
         everywhere = outcome.get("pending") if isinstance(outcome, dict) else None
         statuses = {}
