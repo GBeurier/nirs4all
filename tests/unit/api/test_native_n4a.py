@@ -756,6 +756,16 @@ def test_yaml_recipe_with_duplicate_keys_is_refused_without_a_fit(
     assert bridge.produce_calls == []
 
 
+def test_yaml_recipe_with_an_ambiguous_number_is_refused_without_a_fit(
+    bridge: Bridge, library: Path, record_file: Path, tmp_path: Path
+) -> None:
+    recipe_path = tmp_path / "recipe.yaml"
+    recipe_path.write_text("steps:\n  - {method_id: n4m:pls, role: regressor, params: {n_components: 010}}\ncandidates: [{}]\n")
+    with pytest.raises(ValueError, match="ambiguous YAML value '010'"):
+        _run(record_file, library, pipeline=str(recipe_path))
+    assert bridge.produce_calls == []
+
+
 # --- Canonical retrain: public routing and owner boundary (stubbed Core; no native claim) ---------------------------
 
 
