@@ -81,7 +81,7 @@ def current_step(path: str, params: dict[str, Any], archive: bool = False, warn:
 class _OldClass(ABCMeta):
     """The class of an old name: a call takes the old arguments and gives an object of the class that replaces it."""
 
-    def __call__(cls, *args: Any, **params: Any) -> Any:
+    def __call__(cls: Any, *args: Any, **params: Any) -> Any:
         named = dict(zip(_POSITIONS.get(cls.__name__, ())[:len(args)], args, strict=True))
         method, values = cls.step({**named, **params}).values()
         target: Any = import_module("n4m.roles").method_class(method[4:]) if method.startswith("n4m:") else locate(method)
