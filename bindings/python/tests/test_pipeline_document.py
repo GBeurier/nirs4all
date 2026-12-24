@@ -78,7 +78,7 @@ class PipelineDocumentTests(unittest.TestCase):
         for suffix, text, control in ((".json", json_text, "search"), (".yaml", yaml_text, "target")):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / ("recipe" + suffix)
-                path.write_text(text, encoding="utf-8")
+                path.write_text(text, encoding="utf-8", newline="\n")
                 inline = n4core.load_pipeline_definition(text)
                 file_definition = n4core.load_pipeline_definition(path)
                 self.assertEqual(inline.source_text, text)
