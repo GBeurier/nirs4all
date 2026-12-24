@@ -560,7 +560,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck runs of `DatasetConfigs.from_io` and `from_io_infer` on data with
   several scans for each `sample_id`.** SDK 1.10.0 put scans of one sample in
   several folds unless you gave `repetition`, so the scores were too good. The
-  scans of a sample now stay together, as with `repetition="sample_id"`.
+  scans of a sample now stay together, as with `repetition="sample_id"`. The
+  limits of a declared repetition hold too: a recipe with a branch or a merge is
+  refused. The recipes can run one by one, each with one model.
+- With `DatasetConfigs.from_io` and `from_io_infer`, sample names that are both in the
+  training and in the test data give a warning, when each name has one scan in
+  each of them. The run is right if the numbers restart in the test file, and its
+  test score is too good if the samples are the same. A name with several scans is
+  refused there, as for a declared repetition.
+- **Recheck runs of `DatasetConfigs.from_io` with `sample_index.group_id`.** SDK
+  1.10.0 ignored the group. Every splitter now keeps the rows of a group in one
+  fold, and needs at least as many groups as folds. Groups that are in both the
+  training and the test data are refused. For a split by rows, leave `group_id` out;
+  `group_by` accepts such groups with a warning.
 - **Recheck runs of `DatasetConfigs.from_io` with an `aggregate` block.** SDK 1.10.0
   dropped the block of an IO specification, such as `"aggregate": {"by": "sample_id"}`,
   without a message: scores were per scan, and folds could separate the scans of one

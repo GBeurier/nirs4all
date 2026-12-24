@@ -479,7 +479,11 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
 
     column = _repetition_column(spectro)
     required = declared_split_columns(spectro)
-    if not column and not required:
+    roles = getattr(spectro, "identity_columns", {})
+    names = roles.get("sample_id")
+    if names in (column, *required):
+        names = None
+    if not column and not required and not names:
         return
     test = spectro.index_column("sample", {"partition": "test"})
     train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
@@ -493,11 +497,21 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
     for name in required:
         if name != column:
             constraints[name] = spectro._metadata.get_column(name, origins).tolist()
+    if names:
+        labels = spectro._metadata.get_column(names, origins).tolist()
+        if shared := set(labels[:len(train)]) & set(labels[len(train):]):
+            warnings.warn(
+                f"{len(shared)} name(s) of {names!r} are in the training data and in the test or validation data. If they are the same samples, the "
+                "test score is too good. If the numbers restart in each file, the score is right.", UserWarning, stacklevel=2,
+            )
     for name, labels in constraints.items():
         boundary = len(train) + len(test)
         if not set(labels[:len(train)]).isdisjoint(labels[len(train):boundary]):
-            raise ValueError(f"Grouping column {name!r} identifies the same sample in train and test partitions. "
-                             "Keep every measurement of one physical sample in a single partition.")
+            if name == roles.get("group_id"):
+                raise ValueError(f"The declared group column {name!r} has groups in both the train and test partitions. Keep each group in one "
+                                 "partition, or use group_by in place of sample_index.group_id: the run then gives a warning.")
+            raise ValueError(f"Grouping column {name!r} identifies the same sample in train and test partitions. Keep every measurement of one "
+                             "physical sample in a single partition. If the names restart in each file, give each sample its own name.")
         if not set(labels[:boundary]).isdisjoint(labels[boundary:]):
             raise ValueError(f"Grouping column {name!r} overlaps validation and another declared partition")
 
@@ -532,7 +546,7 @@ def warn_about_inner_folds(pipeline: Any, spectro: Any) -> None:
 
 def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] | None) -> None:
     """Warn once per run about an ineffective option, unused or missing group labels, and ``group_by`` groups in both training and test."""
-    from nirs4all.controllers.splitters.split import _freeze_group_value, _is_missing_label, _normalize_group_alias, _repetition_column, compute_effective_groups
+    from nirs4all.controllers.splitters.split import _freeze_group_value, _is_missing_label, _normalize_group_alias, _repetition_column, compute_effective_groups, declared_split_columns
 
     from .steps import _split_pipeline
 
@@ -548,7 +562,7 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
             "{'split': splitter, 'group_by': 'groups'}.",
             UserWarning, stacklevel=2,
         )
-    grouping = [_repetition_column(spectro), *([declared] if isinstance(declared, str) else declared or [])]
+    grouping = [_repetition_column(spectro), *declared_split_columns(spectro), *([declared] if isinstance(declared, str) else declared or [])]
     for column in dict.fromkeys(name for name in grouping if name):
         labels = spectro._metadata.get_column(column, spectro.index_column("origin", {"sample": [int(sample) for sample in train]}))
         if missing := sum(_is_missing_label(_freeze_group_value(label)) for label in labels):

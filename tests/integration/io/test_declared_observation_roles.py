@@ -152,8 +152,14 @@ def test_group_across_specimens_cannot_cross_the_test_boundary(tmp_path, monkeyp
     rows = [(*row[:4], "g-a", *row[5:]) if row[0] == "test" else row for row in _ROWS]
     config = _config(_spec(tmp_path / "group.parquet", rows))
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("A leaked group reached fit"))
-    with pytest.raises(ValueError, match="group.*train and test"):
+    with pytest.raises(ValueError, match="declared group column.*train and test.*group_by"):
         _run(config, tmp_path / "project")
+
+
+def test_a_missing_group_or_scan_label_gives_one_block_and_a_warning(tmp_path):
+    rows = [(*row[:3], None, None if row[1] == "002" else row[4], *row[5:]) for row in _ROWS]
+    with pytest.warns(UserWarning, match="2 of 4 training rows have no label in 'group'"), _run(_config(_spec(tmp_path / "missing.parquet", rows)), tmp_path / "project"):
+        pass
 
 
 def test_group_and_scan_labels_do_not_need_to_be_wire_ids(tmp_path):

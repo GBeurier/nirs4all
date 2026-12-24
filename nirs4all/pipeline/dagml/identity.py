@@ -17,13 +17,12 @@ divergence (several stored rows share one ``sample_id``) and reuse this machiner
 
 from __future__ import annotations
 
-import math
 import re
 import warnings
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from functools import cached_property
-from numbers import Integral, Real
+from numbers import Integral
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -102,7 +101,7 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
     """Mint the stable identity map for ``dataset``.
 
     The per-dataset ``content_hash()`` anchors generated IDs. Declared row IDs
-    survive feature transformations. Samples a run holds out for a missing target
+    survive feature transformations when every row has its own valid ID. Samples a run holds out for a missing target
     (:func:`~nirs4all.pipeline.dagml.target_missing.isolate_target_missing`)
     keep their ids and are carried as ``target_missing`` for fold-set declaration.
     Dense replay can supply explicit ``sample_ids`` in row order before creating
@@ -122,19 +121,14 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
         roles = dataset.identity_columns
         role = "observation_id" if "observation_id" in roles or dataset.specimen_column else "sample_id"
         base = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin]
-        for key in roles:
-            for sample, value in zip(base, dataset.identity_values(key, base), strict=True):
-                if key != role:
-                    if not ((isinstance(value, str) and value.strip()) or (isinstance(value, Real) and math.isfinite(value))):
-                        raise ValueError(f"Missing declared identity in {key} at storage row {sample}")
-                    continue
-                if isinstance(value, Integral) and not isinstance(value, bool):
-                    value = str(value)
-                if not isinstance(value, str) or not _ID_RE.fullmatch(value):
-                    raise ValueError(f"Invalid declared identity in {key} at storage row {sample}")
-                declared[sample] = value
-        if len(set(declared.values())) != len(declared):
-            raise ValueError(f"Declared {role} identity must be unique for each observation. Supply a distinct observation_id for repeated samples.")
+        names = dataset.identity_values(role, base).tolist() if role in roles else []
+        names = [str(name) if isinstance(name, Integral) and not isinstance(name, bool) else name for name in names]
+        unique = len(set(names)) == len(names)
+        if role == "observation_id" and not unique:
+            raise ValueError("Declared observation_id identity must be unique for each observation. Supply a distinct observation_id for repeated samples.")
+        # DAG-ML accepts no name with a space or an accent. The rows then get generated IDs, and the metadata keep the names.
+        if unique and all(isinstance(name, str) and _ID_RE.fullmatch(name) for name in names):
+            declared = dict(zip(base, names, strict=False))
     if sample_ids is not None:
         if explicit_ids is not None or declared:
             raise ValueError("sample_ids cannot override identities already carried by a dataset")

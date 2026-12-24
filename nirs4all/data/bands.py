@@ -141,7 +141,8 @@ def project(training: SourceBands, other: SourceBands, label: str) -> list[int]:
     names, other_names = training["names"], other["names"]
     named = bool(names and other_names)
     keys, others = [_key(name) for name in names or ()], [_key(name) for name in other_names or ()]
-    contradictory = None not in (training["unit"], other["unit"]) and training["unit"] != other["unit"]
+    # IO records "text" for names without a unit.
+    contradictory = not {None, "text"} & {training["unit"], other["unit"]} and training["unit"] != other["unit"]
     if named and not contradictory and len(set(keys)) == len(keys) and len(set(others)) == len(others) and set(keys) <= set(others):
         found = {key: column for column, key in enumerate(others)}
         return [found[key] for key in keys]

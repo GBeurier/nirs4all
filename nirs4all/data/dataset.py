@@ -806,14 +806,20 @@ class SpectroDataset:
 
     @property
     def specimen_column(self) -> str | None:
-        """The declared ``sample_id`` column when it names specimens, which can have several scans, and not rows."""
+        """The declared ``sample_id`` column when it names specimens, which can have several scans, and not rows.
+
+        Names that are unique in each partition name rows: numbers can restart in the test file.
+        """
         column = self._identity_columns.get("sample_id")
         if column is None or column == self._identity_columns.get("observation_id"):
             return None
         if "observation_id" in self._identity_columns:
             return column
-        names = self._metadata.get(columns=[column])
-        return column if names.n_unique() < len(names) else None
+        for partition in self._indexer.uniques("partition"):
+            names = self.metadata_column(column, {"partition": partition}, include_augmented=False).tolist()
+            if len(set(names)) < len(names):
+                return column
+        return None
 
     def identity_values(self, role: str, origins: list[int]) -> np.ndarray:
         """Read identity metadata for explicit storage origins, including excluded rows."""

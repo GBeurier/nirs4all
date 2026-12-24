@@ -74,6 +74,7 @@ CASES = {
     "same gap, no header": ((None, 3), (None, 3), None, WITHOUT_3),
     "same gap, one unit declared (D2)": ((NM, 3), (NM, 3), ("nm", None), WITHOUT_3),
     "same gap, other unit declared (D2)": ((NM, 3), (NM, 3), (None, "nm"), WITHOUT_3),
+    "same gap, text unit of IO": ((NM, 3), (NM, 3), ("nm", "text"), WITHOUT_3),
     "same gap, one decimal (D3)": ((EXACT, 3), (["1000.4", "1100.4", "1200.5", "1300.5", "1400.6"], 3), None, WITHOUT_3, WARN),
     "same gap, integers (D3)": ((EXACT, 3), (NM, 3), None, WITHOUT_3, WARN),
     "same gap, X1000 (D3)": ((NM, 3), ([f"X{name}" for name in NM], 3), None, WITHOUT_3, WARN),

@@ -94,15 +94,15 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
 
 @pytest.mark.parametrize(("bad_id", "missing_column"), [
     pytest.param("v-10", True, id="absent-column"),
-    pytest.param("", False, id="missing-id"),
-    pytest.param("t-9", False, id="duplicate-id"),
-    pytest.param("v:10", False, id="invalid-id"),
+    pytest.param("v-2", False, id="duplicate-observation"),
 ])
 def test_bad_declared_dense_id_refuses_before_fit(tmp_path, monkeypatch, bad_id, missing_column):
     rows = (("val", bad_id, 2.0, 12.25), *_ROWS[1:])
     spec = _spec(tmp_path / "bad.csv", rows)
     if missing_column:
         spec["sample_index"]["key"] = "missing_sid"
+    else:
+        spec["sample_index"]["observation_id"] = "sid"
     project = tmp_path / "workspace"
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("Invalid declared identity reached fitting"))
     with pytest.raises(ValueError, match=r"(?i)(identity|identifier|sample.id|missing_sid)"):
@@ -114,3 +114,19 @@ def test_bad_declared_dense_id_refuses_before_fit(tmp_path, monkeypatch, bad_id,
     if project.exists():
         with open_workspace(project) as workspace:
             assert workspace.runs() == []
+
+
+@pytest.mark.parametrize(("name", "warning"), [("v:10", None), ("Blé dur 10", None), ("2026/10 (b)", None), ("", None), ("t-9", "1 name(s) of 'sid' are in the training data and in the test")])
+def test_a_sample_name_that_is_no_wire_id_trains_as_in_1_10(tmp_path, recwarn, name, warning):
+    rows = (("val", name, 2.0, 12.25), *_ROWS[1:])
+    dataset = DatasetConfigs.from_io(_spec(tmp_path / "names.csv", rows), task_type="regression")
+    assert dataset.get_dataset_at(0).repetition is None
+    with nirs4all.run([Ridge()], dataset, workspace_path=tmp_path / "workspace", engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+        test, = [row for row in result.predictions.to_dicts() if (row["partition"], str(row["fold_id"])) == ("test", "final")]
+    train = [row for row in rows if row[0] == "train"]
+    oracle = Ridge().fit([[row[2]] for row in train], [row[3] for row in train])
+    np.testing.assert_allclose(np.ravel(test["y_pred"]), oracle.predict([[row[2]] for row in rows if row[0] == "test"]), atol=2e-6, rtol=0)
+    messages = [str(item.message) for item in recwarn if "name(s) of" in str(item.message)]
+    assert len(messages) == (warning is not None)
+    if warning:
+        assert messages[0].startswith(warning)

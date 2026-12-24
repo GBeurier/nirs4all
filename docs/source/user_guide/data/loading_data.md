@@ -358,19 +358,22 @@ Use `DatasetConfigs.from_io(spec)` with `nirs4all-io>=0.8.0,<0.9`.
 In a dense table, declare the metadata columns in `sample_index`.
 
 - `key` names the specimen ID when `by` is `"id"`. A specimen can occur on
-  several rows when each row has a distinct `observation_id`.
+  several rows.
 - `observation_id` names the ID used for each row in DAG-ML and in saved
-  predictions. If omitted, the specimen ID must itself be unique per row.
-- `group_id` names optional grouping metadata, such as a batch ID.
+  predictions. If omitted, a specimen ID with several rows keeps these rows
+  together. A specimen ID that is unique per row becomes the row ID when it has
+  only letters without accents, digits, `_`, `.` and `-`. Otherwise the row IDs
+  are generated, and the metadata keep the names.
+- `group_id` names a group, such as a batch ID. Every splitter keeps the rows
+  of a group in one fold, and a group cannot be in both training and test.
   `repetition_id` names optional scan metadata. Scan numbers can repeat
   across specimens.
 
 Set `repetition="specimen"` to keep scans of the same specimen together and
 reject specimens shared by the declared training and test partitions. To
-split the training rows by batch, explicitly use `GroupKFold` with
-`group_by="batch"`. Declaring the two metadata roles alone does not configure
-the splitter. For a one-to-one metadata join, use the unique observation
-column as the join key.
+split the training rows by batch when groups can also be in the test data, use
+`GroupKFold` with `group_by="batch"` and no `group_id`. For a one-to-one
+metadata join, use the unique observation column as the join key.
 
 The CSV reader can infer digit-only values such as `1` or `10` as integers
 even in declared ID columns. In the example below, Parquet string columns
