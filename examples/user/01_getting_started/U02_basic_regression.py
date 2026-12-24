@@ -53,7 +53,7 @@ print("U02 - Basic Regression Pipeline")
 print("=" * 60)
 
 print("\n📋 NIRS Preprocessing Options:")
-print("   • StandardNormalVariate (SNV) - scatter correction")
+print("   • roles.SNV - scatter correction")
 print("   • roles.MSC - scatter correction")
 print("   • Detrend - baseline correction")
 print("   • FirstDerivative - removes baseline, enhances peaks")

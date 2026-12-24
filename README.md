@@ -328,8 +328,7 @@ from n4m import roles
 | `roles.Gaussian` | Gaussian smoothing |
 | `roles.Haar` | Haar approximation and detail coefficients |
 
-Import `roles.SNV` and `roles.SavitzkyGolay` from `nirs4all.operators.transforms`, and the names
-that start with `roles.` with `from n4m import roles`.
+Import the names that start with `roles.` with `from n4m import roles`.
 
 ### Signal Processing
 
@@ -346,15 +345,16 @@ that start with `roles.` with `from n4m import roles`.
 
 | Model | Description |
 |-------|-------------|
-| `AOMPLSRegressor` / `AOMPLSClassifier` | Adaptive Operator-Mixture PLS — auto-selects best preprocessing |
-| `POPPLSRegressor` / `POPPLSClassifier` | Per-Operator-Per-component PLS |
+| `AOMPLSRegressor` | Adaptive Operator-Mixture PLS — auto-selects best preprocessing |
+| `POPPLSRegressor` | Per-Operator-Per-component PLS |
 | `FCKPLS` | Fractional Convolution Kernel PLS |
 | `roles.PLSDA` / `roles.OPLSDA` | PLS and orthogonal PLS discriminant analysis |
 | `roles.OPLS` | Orthogonal PLS |
 | `roles.MBPLS` | Multi-block PLS |
 | `roles.RobustPLS` | PLS that gives less weight to outliers |
 
-The names without `roles.` come from `nirs4all.operators.models`.
+`AOMPLSRegressor` and `POPPLSRegressor` come from `n4m.model_selection.aom_search`,
+`FCKPLS` from `nirs4all.operators.models`.
 
 ### Splitting Methods
 

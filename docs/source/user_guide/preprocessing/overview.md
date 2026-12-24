@@ -53,7 +53,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 
 | Operator | Description | Typical Use |
 |----------|-------------|-------------|
-| `roles.SNV` (StandardNormalVariate) | Row-wise normalization: subtract mean, divide by std | General scatter correction |
+| `roles.SNV` | Row-wise normalization: subtract mean, divide by std | General scatter correction |
 | `roles.MSC` (multiplicative scatter correction) | Reference-based correction for multiplicative effects | When reference spectrum available |
 | `roles.RNV` (robust normal variate) | Outlier-resistant SNV variant | Noisy/heterogeneous samples |
 | `roles.LSNV` | Window-based local SNV | Heterogeneous materials |
@@ -74,7 +74,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 
 | Operator | Description | Parameters |
 |----------|-------------|------------|
-| `roles.SavitzkyGolay` | Polynomial smoothing filter | `window_length=11, polyorder=3, deriv=0` |
+| `roles.SavitzkyGolay` | Polynomial smoothing filter | `window_length=5, polyorder=2, deriv=0, mode="mirror"` |
 | `roles.Gaussian` | Gaussian filter | `sigma=1, order=2` |
 
 #### Baseline & Normalization

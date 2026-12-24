@@ -297,14 +297,14 @@ def test_pls_components(n_components):
     assert model.n_components == n_components
 
 @pytest.mark.parametrize("transform,expected", [
-    ("SNV", "StandardNormalVariate"),
-    ("MSC", "MultiplicativeScatterCorrection"),
+    ("SNV", "SNV"),
+    ("MSC", "MSC"),
     ("Detrend", "Detrend"),
 ])
 def test_transform_names(transform, expected):
     """Test transform naming."""
-    from nirs4all.operators import transforms
-    cls = getattr(transforms, transform)
+    from n4m import roles
+    cls = getattr(roles, transform)
     assert expected in str(cls)
 ```
 

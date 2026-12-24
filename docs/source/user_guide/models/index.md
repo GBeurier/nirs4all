@@ -70,7 +70,7 @@ Use TensorFlow, PyTorch, and JAX models in pipelines.
 :link: aom_models
 :link-type: doc
 
-Use AOM-PLS, AOM-Ridge, AutoSelector, Blender, and FastAOM with pipeline folds.
+Learn the preprocessing with the calibration: AOM-PLS, AOM-Ridge, Blender and operator chains.
 
 +++
 {bdg-primary}`Spectroscopy`
@@ -120,13 +120,10 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 | Model | Description |
 |-------|-------------|
 | **AOMPLSRegressor** | Adaptive Operator-Mixture PLS — auto-selects best preprocessing from operator bank |
-| **AOMPLSClassifier** | AOM-PLS for classification with probability calibration |
-| **AOMRidgeRegressor** | AOM-Ridge with operator-bank selection and internal CV |
-| **AOMRidgeAutoSelector** | Selects the best AOM-Ridge variant under outer CV |
-| **AOMRidgeBlender** | Convex blend of AOM-Ridge variants; strongest general AOM-Ridge recipe |
-| **FastAOMPLSRidge** | Fast screened operator-chain AOM PLS/Ridge |
+| **roles.AOMRidgeGlobal** / **roles.AOMRidgeSuperblock** | AOM-Ridge with one selected operator / with all operators |
+| **roles.AOMRidgeBlender** | Convex blend of AOM-Ridge variants |
+| **roles.AOMChainRidgePLS** | PLS-Ridge on chains of operators |
 | **POPPLSRegressor** | Per-Operator-Per-component PLS — different operator per component via PRESS |
-| **POPPLSClassifier** | POP-PLS for classification with probability calibration |
 | **FCKPLS** | Fractional Convolution Kernel PLS |
 | **roles.PLSDA** / **roles.OPLSDA** | PLS / orthogonal PLS discriminant analysis |
 | **roles.OPLS** | Orthogonal PLS |
@@ -135,13 +132,14 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 | **roles.LWPLS** | Locally Weighted PLS |
 | **roles.SparseSIMPLS** | Sparse PLS |
 
-Import the names that start with `roles.` with `from n4m import roles`, the others
-from `nirs4all.operators.models`. The {doc}`/reference/models` page lists their
+Import the names that start with `roles.` with `from n4m import roles`, `AOMPLSRegressor`
+and `POPPLSRegressor` from `n4m.model_selection.aom_search`, and `FCKPLS` from
+`nirs4all.operators.models`. The {doc}`/reference/models` page lists their
 parameters.
 
 ```python
+from n4m import roles
 from n4m.model_selection.aom_search import AOMPLSRegressor, POPPLSRegressor
-from nirs4all.operators.models import AOMRidgeBlender
 
 # Native n4m AOM-PLS: select preprocessing and component count by CV
 pipeline = [
@@ -149,13 +147,10 @@ pipeline = [
     {"model": AOMPLSRegressor(max_components=10, cv=5)}
 ]
 
-# AOM-Ridge Blender: strong split-aware operator-mixture Ridge recipe
+# Native n4m AOM-Ridge Blender: convex blend of AOM-Ridge variants
 pipeline = [
     KFold(n_splits=5),
-    {
-        "model": AOMRidgeBlender(outer_cv=5, inner_cv=5),
-        "train_params": {"use_pipeline_folds_for_aom": "required"},
-    },
+    {"model": roles.AOMRidgeBlender(cv=5)}
 ]
 
 # Native n4m POP-PLS: selects a different operator per component

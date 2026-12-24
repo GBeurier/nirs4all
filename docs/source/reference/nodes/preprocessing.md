@@ -59,7 +59,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Problem | Starting operators | What to inspect |
 |---|---|---|
 | Additive/multiplicative scatter | `roles.SNV`, `RNV`, `MSC`, `EMSC` | Relative shape after gain/offset correction |
-| Noisy neighboring wavelengths | `SavitzkyGolay(deriv=0)`, `roles.Gaussian`, `roles.WaveletDenoise` | Noise reduction and preservation of narrow peaks |
+| Noisy neighboring wavelengths | `roles.SavitzkyGolay(deriv=0)`, `roles.Gaussian`, `roles.WaveletDenoise` | Noise reduction and preservation of narrow peaks |
 | Broad background | `roles.Detrend`, `roles.AsLS`, `roles.AirPLS`, `roles.ArPLS`, `roles.SNIP`, `roles.RollingBall` | Background subtraction and weak-band survival |
 | Overlapping bands | `roles.FirstDerivative`, `roles.SecondDerivative`, `roles.NorrisWilliams`, `roles.SavitzkyGolay` | Slopes/curvature, noise amplification and boundary effects |
 | Reflectance to absorbance | `roles.ToAbsorbance`, `roles.ToAbsorbance` | Fractional reflectance 0.1 becomes absorbance 1 |

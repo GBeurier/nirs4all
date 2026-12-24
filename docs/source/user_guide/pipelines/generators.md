@@ -54,7 +54,7 @@ for row in result.top(10, fold_id="avg"):
 
 **Key features:**
 - Each item in the list becomes a separate variant
-- An item can be a list of steps: `{"_or_": [SNV(), [SNV(), SavitzkyGolay()]]}`
+- An item can be a list of steps: `{"_or_": [roles.SNV(), [roles.SNV(), roles.SavitzkyGolay()]]}`
 - The best variant is chosen on the validation score, so give the pipeline a splitter
 - Can use classes, instances, or dicts
 - Order doesn't matter (may be shuffled if using `count`)

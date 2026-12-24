@@ -1,17 +1,17 @@
 """
-U07 - AOM Panoply: AOM-PLS, AOM-Ridge, AutoSelector, Blender
-=============================================================
+U07 - AOM Panoply: AOM-PLS, AOM-Ridge, Blender, chains
+=======================================================
 
-Use the AOM family with the same user-defined split that drives the
-nirs4all pipeline.
+Compare the AOM models on one user-defined split.
 
 This tutorial covers:
 
 * AOM-PLS with operator-bank selection
-* AOM-Ridge global selection
-* AOMRidgeAutoSelector across candidate variants
-* AOMRidgeBlender, the strongest empirical AOM-Ridge recipe
-* FastAOM for faster screened chain calibration
+* AOM-Ridge with one selected operator, with all operators and with learned weights
+* AOMRidgeBlender, a convex blend of AOM-Ridge variants
+* AOMChainRidgePLS, which selects chains of operators
+
+Every model comes from ``n4m``.
 
 Duration: ~2-5 minutes
 Difficulty: *****
@@ -31,7 +31,6 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
-from nirs4all.operators.models import AOMRidgeAutoSelector, AOMRidgeBlender, AOMRidgeRegressor, FastAOMConfig, FastAOMPLSRidge
 
 EXAMPLES_ROOT = Path(__file__).resolve().parents[2]
 
@@ -58,42 +57,21 @@ print("U07 - AOM Panoply")
 print("=" * 60)
 print("""
 This example uses one user-defined KFold split for the whole pipeline.
-For AOM models, nirs4all forwards these same folds into the estimator's
-internal CV when train_params.use_pipeline_folds_for_aom is set.
+AOMPLSRegressor uses these same folds for its internal CV, because its step sets
+train_params.use_pipeline_folds_for_aom. The nodes of n4m.roles make their own
+cv folds inside the training rows of each outer fold.
 """)
 
-
-QUICK_AOM_RIDGE_CANDIDATES = [
-    {
-        "label": "AOMRidge-superblock-identity",
-        "selection": "superblock",
-        "operator_bank": "identity",
-        "block_scaling": "none",
-        "extra": {
-            "alpha": 1.0,
-        },
-    },
-    {
-        "label": "AOMRidge-superblock-compact",
-        "selection": "superblock",
-        "operator_bank": "compact",
-        "block_scaling": "none",
-        "extra": {
-            "alpha": 1.0,
-        },
-    },
-]
 
 AOM_SPLIT_REQUIRED = {"use_pipeline_folds_for_aom": "required"}
 
 # Replace this step with {"split": GroupKFold(n_splits=4), "group_by": "sample_id"}
-# when grouped samples must stay together. The AOM models below will receive that
-# grouped split too.
+# when grouped samples must stay together. AOMPLSRegressor will receive that
+# grouped split too. The nodes of n4m.roles do not know the groups.
 user_split = KFold(n_splits=4, shuffle=True, random_state=42)
 
 pipeline = [
     MinMaxScaler(),
-    {"y_processing": MinMaxScaler()},
     roles.SNV(),
     user_split,
     {"model": PLSRegression(n_components=5, scale=False), "name": "PLS-5"},
@@ -107,55 +85,11 @@ pipeline = [
         "name": "AOMPLS-compact",
         "train_params": AOM_SPLIT_REQUIRED,
     },
-    {
-        "model": AOMRidgeRegressor(
-            selection="global",
-            operator_bank="compact",
-            block_scaling="none",
-            alpha=1.0,
-            random_state=42,
-        ),
-        "name": "AOMRidge-global",
-        "train_params": AOM_SPLIT_REQUIRED,
-    },
-    {
-        "model": AOMRidgeAutoSelector(
-            candidates=QUICK_AOM_RIDGE_CANDIDATES,
-            outer_cv=4,
-            inner_cv=4,
-            outer_cv_kind="kfold",
-            random_state=42,
-            n_jobs=1,
-        ),
-        "name": "AOMRidge-auto",
-        "train_params": AOM_SPLIT_REQUIRED,
-    },
-    {
-        "model": AOMRidgeBlender(
-            candidates=QUICK_AOM_RIDGE_CANDIDATES,
-            outer_cv=4,
-            inner_cv=4,
-            outer_cv_kind="kfold",
-            regularizer=0.01,
-            random_state=42,
-            n_jobs=1,
-        ),
-        "name": "AOMRidge-blender",
-        "train_params": AOM_SPLIT_REQUIRED,
-    },
-    {
-        "model": FastAOMPLSRidge(
-            config=FastAOMConfig(
-                model="sparse_mkr",
-                primitive_bank="compact",
-                max_chain_depth=2,
-                top_global=12,
-                sparse_mkr_max_chains=4,
-                random_state=42,
-            )
-        ),
-        "name": "FastAOM-sparse",
-    },
+    {"model": roles.AOMRidgeGlobal(cv=4), "name": "AOMRidge-global"},
+    {"model": roles.AOMRidgeSuperblock(cv=4), "name": "AOMRidge-superblock"},
+    {"model": roles.AOMRidgeMKLSuperblock(cv=4), "name": "AOMRidge-mkl"},
+    {"model": roles.AOMRidgeBlender(cv=4), "name": "AOMRidge-blender"},
+    {"model": roles.AOMChainRidgePLS(pls_components=(2, 5), cv=4), "name": "AOM-chains"},
 ]
 
 result = nirs4all.run(
@@ -177,11 +111,9 @@ for rank, pred in enumerate(top_rows, 1):
 
 print("""
 Split note:
-  Native n4m AOMPLSRegressor receives fold_ids from the pipeline.
-  AOMRidgeRegressor receives cv from the pipeline.
-  AOMRidgeAutoSelector and AOMRidgeBlender receive both outer_cv and inner_cv.
-  Set train_params.use_pipeline_folds_for_aom='required' to fail fast if a
-  future pipeline cannot provide compatible folds.
+  AOMPLSRegressor receives the folds of the pipeline as fold_ids. "required"
+  refuses the run when the pipeline cannot give compatible folds.
+  The other AOM models use their own cv folds.
 """)
 
 if args.plots:

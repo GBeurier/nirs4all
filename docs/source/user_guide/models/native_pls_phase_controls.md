@@ -72,9 +72,9 @@ The profile keeps centering enabled and the native NIPALS solver. Keep
 `epochs`, `warm_start`, and native flag aliases are refused.
 
 Supported recipes are PLS alone or `roles.SNV()` followed by
-`SavitzkyGolay(window_length=5, polyorder=2)` and PLS. Savitzky–Golay smoothing
+`roles.SavitzkyGolay(window_length=5, polyorder=2, mode="interp")` and PLS. Savitzky–Golay smoothing
 requires an odd window from 3 to 501, degree below the window, `deriv=0`,
-`delta=1.0`, and `copy=True`. The recipe order remains fixed. This profile
+`delta=1.0`, and `mode="interp"`. The recipe order remains fixed. This profile
 accepts one model and explicit array data; local and nested native HPO are
 outside this profile.
 

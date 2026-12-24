@@ -6,11 +6,9 @@ Standard Normal Variate (SNV) is a scatter correction technique commonly used in
 
 ## Implementation
 
-The `roles.SNV` class in `nirs4all` provides a flexible implementation that can work in two modes:
+`roles.SNV` comes from `n4m`, the numerical library that nirs4all uses.
 
-### 1. Row-wise SNV (Default - Spectroscopy Standard)
-
-By default, SNV operates row-wise (axis=1), which is the standard approach in spectroscopy. Each spectrum (row) is centered and scaled independently:
+Each spectrum (row) is centered and scaled independently:
 
 ```python
 from n4m import roles
@@ -21,7 +19,7 @@ X = np.array([[1, 2, 3, 4, 5],
               [10, 20, 30, 40, 50],
               [100, 200, 300, 400, 500]], dtype=float)
 
-# Apply SNV (row-wise by default)
+# Apply SNV
 snv = roles.SNV()
 X_transformed = snv.fit_transform(X)
 
@@ -33,23 +31,10 @@ X_transformed = snv.fit_transform(X)
 SNV(x) = (x - mean(x)) / std(x)
 ```
 
-### 2. Column-wise SNV (Like StandardScaler)
-
-You can also apply SNV column-wise (axis=0), which makes it equivalent to sklearn's StandardScaler:
-
-```python
-# Apply SNV column-wise
-snv_colwise = StandardNormalVariate(axis=0)
-X_transformed = snv_colwise.fit_transform(X)
-
-# Each column now has mean≈0 and std≈1
-```
+To center and scale the columns (wavelengths) instead, use `sklearn.preprocessing.StandardScaler`,
+which learns the mean and the deviation of the training rows.
 
 ## Parameters
-
-- **axis** (int, default=1): Axis along which to compute mean and standard deviation
-  - `axis=1`: Row-wise (default, standard SNV for spectroscopy)
-  - `axis=0`: Column-wise (equivalent to StandardScaler)
 
 - **with_mean** (bool, default=True): If True, center the data before scaling
 
@@ -57,19 +42,15 @@ X_transformed = snv_colwise.fit_transform(X)
 
 - **ddof** (int, default=0): Delta Degrees of Freedom for standard deviation calculation
 
-- **copy** (bool, default=True): If False, try to avoid a copy and do inplace scaling
+- **zero_spread** (str, default="unscaled"): What to do with a row whose values are all equal
+
+The output is always float64.
 
 ## Use Cases
 
-### Row-wise SNV (axis=1) - Spectroscopy
 - **Purpose**: Remove multiplicative scatter effects from individual spectra
 - **When to use**: Standard preprocessing for NIRS, Raman, and other spectroscopic data
 - **Effect**: Each spectrum is normalized independently, removing baseline shifts and scaling differences
-
-### Column-wise SNV (axis=0) - Feature Scaling
-- **Purpose**: Standardize features across samples
-- **When to use**: When you want to normalize features (wavelengths) rather than samples
-- **Effect**: Equivalent to sklearn's StandardScaler
 
 ## Examples
 
@@ -82,7 +63,7 @@ from sklearn.decomposition import PCA
 
 # Create preprocessing pipeline
 pipeline = Pipeline([
-    ('snv', roles.SNV()),  # Row-wise SNV
+    ('snv', roles.SNV()),
     ('pca', PCA(n_components=10))
 ])
 
@@ -107,19 +88,11 @@ pipelines = {
 }
 ```
 
-### Example 3: Column-wise Standardization
-
-```python
-# If you need column-wise standardization (like StandardScaler)
-snv_colwise = StandardNormalVariate(axis=0)
-X_scaled = snv_colwise.fit_transform(X)
-```
-
 ## Technical Details
 
 ### Mathematical Formulation
 
-For each sample (row) when axis=1:
+For each sample (row):
 ```
 x_i,transformed = (x_i - μ_i) / σ_i
 ```
@@ -131,36 +104,19 @@ Where:
 
 ### Handling Edge Cases
 
-- **Zero standard deviation**: If a sample has zero standard deviation (all values are the same), the std is set to 1.0 to avoid division by zero
-- **Sparse matrices**: Not supported (will raise TypeError)
+- **Zero standard deviation**: a sample whose values are all the same is centered and not scaled
+- **Missing values**: a sample that holds NaN gives a row of NaN. Remove or replace missing values first
 
 ## Comparison with StandardScaler
 
-| Feature | StandardNormalVariate (axis=1) | StandardNormalVariate (axis=0) | sklearn.StandardScaler |
-|---------|-------------------------------|-------------------------------|------------------------|
-| Default behavior | Row-wise (per sample) | Column-wise (per feature) | Column-wise (per feature) |
-| Typical use case | Spectroscopy | Feature scaling | Feature scaling |
-| Fits parameters | No (stateless) | No (stateless) | Yes (stores mean/std) |
-| Memory in pipeline | Minimal | Minimal | Stores statistics |
+| Feature | roles.SNV | sklearn.StandardScaler |
+|---------|-----------|------------------------|
+| Works on | Rows (samples) | Columns (features) |
+| Typical use case | Spectroscopy | Feature scaling |
+| Learns from the training rows | No | Yes (mean and deviation) |
 
-## Migration from Previous Implementation
-
-If you were using the old alias (`StandardScaler` as `roles.SNV`), the behavior has changed:
-
-**Old behavior (column-wise):**
-```python
-# This used to be sklearn's StandardScaler (column-wise)
-snv = roles.SNV()
-```
-
-**New behavior (row-wise - proper SNV):**
-```python
-# Now it's true row-wise SNV by default
-snv = roles.SNV()  # Row-wise by default
-
-# To get the old behavior (column-wise):
-snv = StandardNormalVariate(axis=0)
-```
+The SNV of nirs4all 1.10 had an option `axis=0`. It has no equal in `n4m`:
+see {doc}`/migration/python_1_11`.
 
 ## References
 

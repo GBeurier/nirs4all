@@ -92,27 +92,27 @@ These models automatically select the best preprocessing operator for each PLS c
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `AOMPLSRegressor` | `max_components=3`, `operators=None`, `cv=3`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Adaptive Operator-Mixture PLS -- selects preprocessing and component count by CV |
-| `AOMPLSClassifier` | `n_components="auto"`, `max_components=25`, `operator_bank="compact"`, `cv=5` | AOM-PLS for classification with probability calibration |
 | `POPPLSRegressor` | `max_components=3`, `operators=None`, `cv=3`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Per-Operator-Per-component PLS -- selects a different operator per component |
-| `POPPLSClassifier` | `n_components="auto"`, `max_components=25`, `operator_bank="compact"`, `cv=5` | POP-PLS for classification with probability calibration |
 
-`operators=None` uses the native n4m default bank. For an explicit Python-side bank, use `default_operator_bank(p)`, `compact_bank(p)`, `extended_bank(p)`, or `bank_by_name(name, p)` and pass the resulting operators to `operators=`.
+Import them from `n4m.model_selection.aom_search`. `n4m.model_selection` exports another algorithm with the name `AOMPLSRegressor`. `operators=None` uses the default bank of n4m. `roles.AOMPLS` and `roles.POPPLS` are the same methods as pipeline nodes, with the bank given as arrays.
 
 ---
 
-## AOM-Ridge and FastAOM
+## AOM-Ridge and Operator Chains
 
-These models extend Ridge/PLS-Ridge calibration with AOM operator banks and
-variant aggregation.
+These nodes of `n4m.roles` extend Ridge and PLS-Ridge calibration with banks of operators.
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `AOMRidgeRegressor` | `selection="superblock"`, `operator_bank="compact"`, `cv=5` | Single AOM-Ridge estimator with operator selection and alpha CV |
-| `AOMRidgeAutoSelector` | `candidates=None`, `outer_cv=3`, `inner_cv=3`, `scoring="rmse_mean"` | Runs outer CV over AOM-Ridge variants and refits the best one |
-| `AOMRidgeBlender` | `candidates=None`, `outer_cv=3`, `inner_cv=3`, `regularizer=0.01` | Convex non-negative blend of AOM-Ridge variants; strongest general AOM-Ridge recipe |
-| `FastAOMPLSRidge` | `config=FastAOMConfig(...)` | Fast screened chain-search family for PLS/Ridge calibration |
+| `roles.AOMRidgeGlobal` | `ridge_lambdas=(1e-4, 0.01, 1, 100)`, `cv=5` | One operator and one penalty chosen by CV |
+| `roles.AOMRidgeSuperblock` | `alphas=(1e-4, 0.01, 1, 100)`, `block_scaling="rms"`, `cv=5` | Ridge on all operators together |
+| `roles.AOMRidgeActiveSuperblock` | `active_top_m=20`, `cv=5` | Ridge on the operators kept by a screening |
+| `roles.AOMRidgeMKLSuperblock` | `weight_strategy="kta"`, `mkl_top_k=6`, `cv=5` | Ridge with a learned weight for each operator |
+| `roles.AOMRidgePLSSuperblock` | `pls_components=(2,)`, `ridge_lambdas=(0, 0.1, 1, 10)`, `cv=5` | PLS on all operators with a ridge penalty |
+| `roles.AOMRidgeBlender` | `profile="compact"`, `regularizer=0.01`, `cv=5` | Convex blend of AOM-Ridge variants |
+| `roles.AOMChainRidgePLS` | `pls_components=(2,)`, `policy="grid"`, `cv=5` | PLS-Ridge on chains of operators |
 
-Split-aware usage:
+Usage:
 
 ::::{tab-set}
 :sync-group: language
@@ -129,15 +129,10 @@ Split-aware usage:
     },
     {
       "model": {
-        "class": "nirs4all.operators.models._aom_nirs.ridge.blender.AOMRidgeBlender",
+        "class": "n4m:aom_pop.ridge_blender",
         "params": {
-          "outer_cv": 5,
-          "inner_cv": 5,
-          "random_state": 42
+          "cv": 5
         }
-      },
-      "train_params": {
-        "use_pipeline_folds_for_aom": "required"
       }
     }
   ]
@@ -153,13 +148,9 @@ pipeline:
 - split: sklearn.model_selection._split.GroupKFold
   group_by: batch_id
 - model:
-    class: nirs4all.operators.models._aom_nirs.ridge.blender.AOMRidgeBlender
+    class: n4m:aom_pop.ridge_blender
     params:
-      outer_cv: 5
-      inner_cv: 5
-      random_state: 42
-  train_params:
-    use_pipeline_folds_for_aom: required
+      cv: 5
 ```
 :::
 
@@ -167,15 +158,12 @@ pipeline:
 :sync: python
 
 ```python
+from n4m import roles
 from sklearn.model_selection import GroupKFold
-from nirs4all.operators.models import AOMRidgeBlender
 
 pipeline = [
     {"split": GroupKFold(n_splits=5), "group_by": "batch_id"},
-    {
-        "model": AOMRidgeBlender(outer_cv=5, inner_cv=5, random_state=42),
-        "train_params": {"use_pipeline_folds_for_aom": "required"},
-    },
+    {"model": roles.AOMRidgeBlender(cv=5)},
 ]
 ```
 :::
@@ -263,21 +251,6 @@ Source model selectors: `SourceModelSelector`, `AllPreviousModelsSelector`, `Exp
 
 ---
 
-## AOM-PLS Operator Bank
-
-The AOM-PLS operator bank contains preprocessing operators that can be applied per-component:
-
-| Operator Class | Description |
-|----------------|-------------|
-| `IdentityOperator` | No-op (pass-through) |
-| `SavitzkyGolayOperator` | Savitzky-Golay smoothing/derivatives |
-| `DetrendProjectionOperator` | Detrending projection |
-| `NorrisWilliamsOperator` | Norris-Williams gap derivative |
-| `FiniteDifferenceOperator` | Finite difference derivative |
-| `ComposedOperator` | Composition of multiple operators |
-
----
-
 ## See Also
 
 - {doc}`../reference/transforms` -- Preprocessing transforms
@@ -322,8 +295,7 @@ automatically support every image, sequence or missing-source schema. See
 
 **Adaptive operator banks.** AOM/POP families learn preprocessing alongside
 latent components. AOM-Ridge variants search regularized calibrations;
-AutoSelector chooses a candidate while Blender combines candidates. FastAOM
-screens chain candidates to reduce search cost. Internal tuning is additional
+Blender combines candidates. AOMChainRidgePLS searches chains of operators. Internal tuning is additional
 to the workflow's outer evaluation. Forward independent-unit/group-aware
 folds where supported, and preserve the bank and chosen state in export.
 

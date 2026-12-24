@@ -88,7 +88,7 @@ folds, then score the selected complete predictor on independent test data.
 | OPLS/OSC plus PLS | A large part of X variation is unrelated to y | Supervised filtering must stay inside training folds |
 | Kernel PLS/SVR | Relationships are nonlinear but samples are limited | Kernel scale and regularization are sensitive; dense kernels use quadratic memory |
 | Random forests/boosting | Thresholds and interactions matter | Extrapolation outside training ranges is weak |
-| AOM/POP/FastAOM | Preprocessing choice should be learned with the calibration | Internal model selection adds CV and resource cost |
+| AOM/POP | Preprocessing choice should be learned with the calibration | Internal model selection adds CV and resource cost |
 | MBPLS/early fusion | Sources contain complementary feature information | Large or highly scaled blocks can dominate |
 | Stacking/late fusion | Source-specific predictors make complementary errors | The final model must learn from out-of-fold predictions |
 | Neural models | Enough data justify representation learning | Dependency, device, stochasticity and fitted-artifact profile |

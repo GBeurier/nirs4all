@@ -135,8 +135,8 @@ either role and `model` is the final estimator.
 
 | Pipeline order | Features used to choose validation samples |
 | --- | --- |
-| `[split, SNV(), StandardScaler(), model]` | Original spectra |
-| `[SNV(), split, StandardScaler(), model]` | Spectra normalized per row |
+| `[split, roles.SNV(), StandardScaler(), model]` | Original spectra |
+| `[roles.SNV(), split, StandardScaler(), model]` | Spectra normalized per row |
 | `[SNV(), StandardScaler(), split, model]` | Normalized and column-scaled spectra |
 
 The calibration design may use statistics of the calibration population.

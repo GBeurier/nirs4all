@@ -286,7 +286,7 @@ Model training, hyperparameter tuning, ensembles, PLS variants, and AOM models.
 | [U04: PLS Variants](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U04_pls_variants.py) | ★★★★☆ | SIMPLS, IKPLS, OPLS, wavelength selection |
 | [U05: Advanced Fine-Tuning](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U05_advanced_finetuning.py) | ★★★★☆ | Advanced model fine-tuning workflows |
 | [U06: TabPFN NIRS](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U06_tabpfn_nirs.py) | ★★☆☆☆ | Fixed-recipe TabPFN regressor for NIRS |
-| [U07: AOM Panoply](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U07_aom_panoply.py) | ★★★★★ | AOM-PLS, AOM-Ridge, AutoSelector, Blender, FastAOM with pipeline folds |
+| [U07: AOM Panoply](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U07_aom_panoply.py) | ★★★★★ | AOM-PLS, AOM-Ridge, Blender and operator chains |
 
 **Key APIs**: `finetune_params`, `StackingRegressor`, PLS variants, AOM models, hyperparameter search
 

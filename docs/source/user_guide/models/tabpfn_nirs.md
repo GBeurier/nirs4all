@@ -25,7 +25,7 @@ the HPO cost.
 
 | Step | Operator | Why |
 |---|---|---|
-| 1 | `SavitzkyGolay(window_length=11, polyorder=2, deriv=1)` | Smoothing + first derivative — the most universally robust SG kernel in the TabPFN-paper winners |
+| 1 | `roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")` | Smoothing + first derivative — the most universally robust SG kernel in the TabPFN-paper winners |
 | 2 | `OSC(n_components=1)` | Removes one orthogonal-to-y signal direction. Net win on the cohort (helps more than it hurts) |
 | 3 | `linspace` subsample to `max_features` | TabPFN v3 has a 2000-feature hard limit. Uniformly-spaced column indices keep spectral structure |
 | 4 | `StandardScaler(with_mean=True, with_std=False)` | Center, do not scale (TabPFN is scale-aware) |

@@ -785,10 +785,10 @@ pipeline = [
 **Expands to**: All combinations of 2 items from 4 options = 6 pipelines:
 - `[Detrend, FirstDerivative]`
 - `[Detrend, Gaussian]`
-- `[Detrend, StandardNormalVariate]`
+- `[Detrend, roles.SNV]`
 - `[FirstDerivative, Gaussian]`
-- `[FirstDerivative, StandardNormalVariate]`
-- `[Gaussian, StandardNormalVariate]`
+- `[FirstDerivative, roles.SNV]`
+- `[Gaussian, roles.SNV]`
 
 ---
 

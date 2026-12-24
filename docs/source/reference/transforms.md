@@ -56,7 +56,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `roles.SNV` (alias: `roles.SNV`) | `axis=1`, `with_mean=True`, `with_std=True`, `ddof=0` | Row-wise centering and scaling to remove scatter effects |
+| `roles.SNV` | `with_mean=True`, `with_std=True`, `ddof=0` | Row-wise centering and scaling to remove scatter effects |
 | `roles.LSNV` | `window=11`, `pad_mode="reflect"` | Per-sample local normalization with a sliding window along features |
 | `roles.RNV` | `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
 | `roles.MSC` | No parameters | Corrects scatter by regressing each spectrum against the mean reference |
@@ -71,7 +71,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `roles.SavitzkyGolay` | `window_length=11`, `polyorder=3`, `deriv=0`, `delta=1.0` | Savitzky-Golay polynomial smoothing and optional derivative computation |
+| `roles.SavitzkyGolay` | `window_length=5`, `polyorder=2`, `deriv=0`, `delta=1.0`, `mode="mirror"` | Savitzky-Golay polynomial smoothing and optional derivative computation |
 | `roles.Gaussian` | `order=0`, `sigma=1` | Gaussian smoothing. Set order=2 for the former second derivative. |
 | `roles.WaveletDenoise` | `family="db4"`, `level=5`, `mode="periodization"`, `threshold_mode="soft"`, `noise_estimator="median"` | Multi-level wavelet decomposition with thresholding for denoising |
 

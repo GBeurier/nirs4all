@@ -53,7 +53,7 @@ workspace, and predicts again from the archive.
 Declare exactly one `None` alternative for raw features and at least one
 nonempty preprocessing branch. Each branch can be a single operator instance
 or a flat ordered list of instances. The allowed operators are
-`StandardScaler`, `roles.SNV` (the `roles.SNV` alias) and
+`StandardScaler`, `roles.SNV` and
 `roles.SavitzkyGolay`. Chains can contain more than two operators, including repeated
 operators with distinct constructor settings. Nested lists, nested generators,
 model steps and `None` inside a chain are refused.
@@ -91,8 +91,8 @@ candidate is fitted:
 | Operator | Constructor requirements |
 | --- | --- |
 | `StandardScaler` | `copy`, `with_mean` and `with_std` must be booleans. |
-| `roles.SNV` | `axis=1`, a nonnegative integer `ddof`, boolean `with_mean` and `with_std`, and `copy=True`. When `with_std=True`, `ddof` must be smaller than the feature width. |
-| `roles.SavitzkyGolay` | Positive integer `window_length` no larger than the feature width; integer `polyorder` between zero and `window_length - 1`; nonnegative integer `deriv`; finite, nonzero `delta`; and `copy=True`. |
+| `roles.SNV` | A nonnegative integer `ddof`, boolean `with_mean` and `with_std`, and `zero_spread="unscaled"`. When `with_std=True`, `ddof` must be smaller than the feature width. |
+| `roles.SavitzkyGolay` | Positive integer `window_length` no larger than the feature width; integer `polyorder` between zero and `window_length - 1`; nonnegative integer `deriv`; finite, nonzero `delta`; and `mode="interp"`. |
 
 Savitzky-Golay accepts even windows, negative `delta`, and derivative orders
 greater than `polyorder` according to the existing transform's semantics.

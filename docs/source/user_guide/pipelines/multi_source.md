@@ -71,7 +71,7 @@ Rules:
 - Name every source of the dataset. A missing or unknown name is refused. Use an
   empty list for a source that needs no preparation.
 - To apply the same steps to every source, pass a list:
-  `{"branch": {"by_source": True, "steps": [SNV()]}}`.
+  `{"branch": {"by_source": True, "steps": [roles.SNV()]}}`.
 - Write the merge when one model learns from all the sources. `{"merge": "concat"}` and `{"merge_sources": "concat"}`
   mean the same as `{"merge": {"sources": "concat"}}`.
 - Steps can follow the merge, for example a scaler for all the joined features.
@@ -104,7 +104,7 @@ pipeline = [
 
 Without the last model, the run gives one model per source. Remove the merge, or
 write `{"merge": {"sources": "concat"}}`. A source can then hold choices, such as
-`{"_or_": [SNV(), StandardScaler()]}`. Each source keeps the choice with the
+`{"_or_": [roles.SNV(), StandardScaler()]}`. Each source keeps the choice with the
 best validation score of its own model.
 
 ## Complete Example

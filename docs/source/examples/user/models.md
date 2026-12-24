@@ -41,7 +41,7 @@ Different models have different strengths:
 | Family | Models | Strengths |
 |--------|--------|-----------|
 | **Linear** | PLS, Ridge, Lasso, ElasticNet | Handles collinearity, interpretable |
-| **AOM models** | AOM-PLS, POP-PLS, AOM-Ridge, AOMRidgeBlender, FastAOM | Auto-selects preprocessing/operators, split-aware internal CV |
+| **AOM models** | AOM-PLS, POP-PLS, AOM-Ridge, AOM-Ridge Blender, AOM chains | Auto-selects preprocessing/operators, split-aware internal CV |
 | **Specialized PLS** | OPLS, MBPLS, LWPLS, FCKPLS | Domain-specific PLS extensions |
 | **Tree-based** | RandomForest, GradientBoosting, ExtraTrees | Handles non-linearity, feature importance |
 | **Other** | SVR, KNeighbors | Local patterns, non-parametric |
@@ -484,50 +484,39 @@ Savitzky-Golay derivative, OSC, feature subsampling, centering, then TabPFN.
 
 ## U07: AOM Panoply
 
-**Compare AOM-PLS, AOM-Ridge, AutoSelector, Blender, and FastAOM in one pipeline.**
+**Compare AOM-PLS, AOM-Ridge, the Blender and operator chains in one pipeline.**
 
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U07_aom_panoply.py)
 
 ### What You'll Learn
 
-- Using AOM-PLS and AOM-Ridge from `nirs4all.operators.models`
-- Running `AOMRidgeAutoSelector` and `AOMRidgeBlender` with a compact candidate set
-- Forwarding the user-defined pipeline split into AOM internal CV
+- Using AOM-PLS and AOM-Ridge from `n4m`
+- Forwarding the user-defined pipeline split into the internal CV of AOM-PLS
 - Failing fast with `train_params.use_pipeline_folds_for_aom="required"`
 
 ### Split-Aware AOM Pipeline
 
 ```python
+from n4m import roles
+from n4m.model_selection.aom_search import AOMPLSRegressor
 from sklearn.model_selection import KFold
-from nirs4all.operators.models import AOMRidgeBlender
 
 pipeline = [
     KFold(n_splits=4, shuffle=True, random_state=42),
     {
-        "model": AOMRidgeBlender(outer_cv=4, inner_cv=4, random_state=42),
-        "name": "AOMRidge-blender",
+        "model": AOMPLSRegressor(max_components=5),
+        "name": "AOMPLS",
         "train_params": {"use_pipeline_folds_for_aom": "required"},
     },
+    {"model": roles.AOMRidgeBlender(cv=4), "name": "AOMRidge-blender"},
 ]
 ```
 
-With a grouped protocol, the same pattern works with a split step such as:
-
-```python
-from sklearn.model_selection import GroupKFold
-
-pipeline = [
-    {"split": GroupKFold(n_splits=4), "group_by": "sample_id"},
-    {
-        "model": AOMRidgeBlender(outer_cv=4, inner_cv=4, random_state=42),
-        "train_params": {"use_pipeline_folds_for_aom": "required"},
-    },
-]
-```
-
+With a grouped protocol, use a split step such as
+`{"split": GroupKFold(n_splits=4), "group_by": "sample_id"}` and `AOMPLSRegressor`.
 When the policy is `required`, nirs4all raises if the pipeline folds cannot be
-mapped into the AOM estimator. This is the recommended setting for grouped or
-stratified protocols where leakage would be costly.
+mapped into the estimator. The nodes of `n4m.roles` make their own folds, which
+do not know the groups.
 
 ---
 
@@ -537,8 +526,8 @@ stratified protocols where leakage would be costly.
 
 | Data Characteristic | Recommended Models |
 |---------------------|-------------------|
-| Strong spectroscopy baseline | AOMRidgeBlender, AOMRidgeAutoSelector |
-| Fast AOM screening | FastAOMPLSRidge |
+| Strong spectroscopy baseline | roles.AOMRidgeBlender, roles.AOMRidgeSuperblock |
+| Chains of operators | roles.AOMChainRidgePLS |
 | Linear relationships | PLS, Ridge, AOM-Ridge |
 | Non-linear relationships | Random Forest, Gradient Boosting |
 | High collinearity | PLS (designed for this) |

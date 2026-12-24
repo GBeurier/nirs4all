@@ -121,7 +121,7 @@ Peak Memory (RSS)   : 1847 MB
 During execution (when `verbose >= 2`):
 
 ```
-Step [Transform] StandardNormalVariate (RSS: +45 MB)
+Step [Transform] SNV (RSS: +45 MB)
 Step [Transform] SavitzkyGolay (RSS: +23 MB)
 Step [Model] PLSRegression (RSS: +12 MB)
 ```
