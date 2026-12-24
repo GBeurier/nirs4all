@@ -114,7 +114,8 @@ def test_unsupported_topology_refused_without_native_callbacks(mutation: str) ->
     elif mutation == "bad_meta":
         sequence[2]["model"] = Ridge(positive=True)
     else:
-        pipeline[0] = GroupKFold(3, shuffle=True, random_state=17)
+        pipeline[0] = GroupKFold(3)
+        pipeline[0].shuffle = True  # an argument from scikit-learn 1.6
     with pytest.raises((ValueError, TypeError)):
         declared_topologies(pipeline[1:], pipeline[0])
 

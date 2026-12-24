@@ -248,7 +248,7 @@ def test_partial_learned_state_survives_joblib_roundtrip_and_preserves_values(pr
     stream.seek(0)
     restored = joblib.load(stream)
     assert _late_learned_state_sha256(restored) == expected
-    np.testing.assert_array_equal(restored.predict(X), model.predict(X))
+    np.testing.assert_allclose(restored.predict(X), model.predict(X), rtol=1e-14)  # the strides decide the last bit
     restored.named_steps["ridge"].coef_[0] += 1
     assert _late_learned_state_sha256(restored) != expected
 

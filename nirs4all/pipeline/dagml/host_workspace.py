@@ -247,7 +247,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             return
         if model and type(component) in (MultiOutputClassifier, ClassifierChain):
             params = component.get_params(deep=False)
-            member = params.pop("estimator")
+            member = params.pop("estimator" if "estimator" in params else "base_estimator")  # ClassifierChain before scikit-learn 1.7
             if (not type(member).__module__.startswith("sklearn.") or not isinstance(member, BaseEstimator)
                     or not is_classifier(member) or type(member) in (MultiOutputClassifier, ClassifierChain)):
                 raise ValueError("A multi-output classifier requires a concrete scikit-learn classifier")

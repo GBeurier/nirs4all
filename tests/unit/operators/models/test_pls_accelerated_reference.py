@@ -195,7 +195,8 @@ def test_accelerated_single_response_reference(algorithm):
 
     X = np.random.default_rng(42).normal(size=(50, 12))
     y = (X[:, :1] - X[:, 2:3]) + 3
-    with jax.enable_x64():
+    enable_x64 = getattr(jax, "enable_x64", None) or jax.experimental.enable_x64  # older jax
+    with enable_x64():
         train, response, query = map(jnp.asarray, (X[:40], y[:40], X[40:]))
         if algorithm == "simpls":
             fit, predict = _jax_simpls_reference()

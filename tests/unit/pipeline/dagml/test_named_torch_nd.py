@@ -5,10 +5,10 @@ import io
 import joblib
 import numpy as np
 import pytest
-import torch
 
 from nirs4all.pipeline.dagml.named_torch_estimator import DagMLNamedTorchEstimator
 
+torch = pytest.importorskip("torch")
 pytestmark = pytest.mark.torch
 
 

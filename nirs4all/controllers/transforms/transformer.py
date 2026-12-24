@@ -71,9 +71,9 @@ class TransformerMixinController(OperatorController):
                 # protocol. Keep supporting those without changing their API.
                 pass
 
-        # Check _more_tags() method (legacy sklearn convention)
-        if hasattr(operator, '_more_tags'):
-            tags = operator._more_tags()
+        # Legacy sklearn tags: _get_tags() also collects those of the parent classes
+        if hasattr(operator, '_get_tags') or hasattr(operator, '_more_tags'):
+            tags = operator._get_tags() if hasattr(operator, '_get_tags') else operator._more_tags()
             if tags.get('requires_y', False):
                 return True
 

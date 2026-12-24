@@ -1251,7 +1251,10 @@ def test_run_tuning_score_data_spectro_dataset_mapping_transports_identities(mon
             "metric": "rmse",
             "direction": "minimize",
             "score_data": {
-                "dataset": _make_run_tuning_spectro_dataset(),
+                "dataset": _make_run_tuning_spectro_dataset_with_metadata(
+                    name="score", sample_ids=["score-a", "score-b"], groups=["batch-1", "batch-2"],
+                    sites=["north", "south"], x_values=[10.0, 20.0], y_values=[5.0, 5.0],
+                ),
                 "selector": {"partition": "train"},
                 "sample_id_column": "sample_id",
                 "group_column": "group_id",

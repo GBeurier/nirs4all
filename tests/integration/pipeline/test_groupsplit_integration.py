@@ -168,10 +168,10 @@ class TestGroupSplitIntegration:
         """Keep the original unshuffled case and exercise the seeded shuffle."""
         dataset_folder = str(test_data_with_groups.get_temp_directory() / "classification")
 
-        for label, splitter in (
-            ("historical", GroupKFold(n_splits=3)),
-            ("shuffled", GroupKFold(n_splits=3, shuffle=True, random_state=42)),
-        ):
+        splitters = {"historical": GroupKFold(n_splits=3)}
+        if "shuffle" in GroupKFold.__init__.__code__.co_varnames:  # scikit-learn 1.6 or later
+            splitters["shuffled"] = GroupKFold(n_splits=3, shuffle=True, random_state=42)
+        for label, splitter in splitters.items():
             pipeline = [
                 {"split": splitter, "group": "Sample_ID"},
                 RandomForestClassifier(max_depth=10, random_state=42),

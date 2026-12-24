@@ -97,7 +97,8 @@ def test_invalid_public_sequence_grammar_refuses(kind: str) -> None:
         sequence[2]["model"].positive = True
     else:
         from sklearn.model_selection import GroupKFold
-        pipeline[0] = GroupKFold(3, shuffle=True, random_state=17)
+        pipeline[0] = GroupKFold(3)
+        pipeline[0].shuffle = True  # an argument from scikit-learn 1.6
     with pytest.raises((ValueError, TypeError)):
         declared_torch_topologies(pipeline[1:], pipeline[0])
 
