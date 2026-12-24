@@ -581,6 +581,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scans of a sample now stay together, as with `repetition="sample_id"`. The
   limits of a declared repetition hold too: a recipe with a branch or a merge is
   refused. The recipes can run one by one, each with one model.
+- With `DatasetConfigs.from_io` and `from_io_infer`, the inner folds of a stack are
+  drawn from the sample names, as in R, Octave and Node, and not from the positions of
+  the rows. The validation score of a stack can move: 0.142 to 0.136 in one example,
+  with the same test score.
 - With `DatasetConfigs.from_io` and `from_io_infer`, sample names that are both in the
   training and in the test data give a warning, when each name has one scan in
   each of them. The run is right if the numbers restart in the test file, and its
