@@ -431,6 +431,36 @@ def test_from_io_aggregation_keeps_the_declared_samples_together(tmp_path):
     assert (dataset.repetition, dataset.aggregate) == ("sample_id", "batch")
 
 
+@pytest.mark.parametrize("names", ["repeated", "unique"])
+def test_a_repeated_sample_name_keeps_the_scans_of_a_sample_together(tmp_path, names):
+    """SDK 1.10.0 trained on three scans for each name and put them in several folds."""
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
+
+    import nirs4all
+    from nirs4all.pipeline.dagml.identity import mint_identity
+
+    rng = np.random.default_rng(0)
+    table = pd.DataFrame(rng.normal(size=(36, 8)), columns=[str(1100 + 10 * i) for i in range(8)])
+    samples = [f"S{i // 3:02d}" for i in range(36)] if names == "repeated" else [f"S{i:02d}" for i in range(36)]
+    table.insert(0, "protein", table.sum(axis=1))
+    table.insert(0, "sample_id", samples)
+    table.to_csv(tmp_path / "scans.csv", index=False)
+
+    configs, _plan = DatasetConfigs.from_io_infer(str(tmp_path / "scans.csv"))
+    dataset = configs.get_dataset_at(0)
+    assert dataset.repetition == ("sample_id" if names == "repeated" else None)
+    observations = mint_identity(dataset).observation_ids()
+    assert len(set(observations)) == 36
+    assert (observations == samples) == (names == "unique")
+
+    result = nirs4all.run([KFold(4, shuffle=True, random_state=1), Ridge()], configs, workspace_path=tmp_path / "ws", verbose=0, save_artifacts=False)
+    folds = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in {"0", "1", "2", "3"}]
+    validated = [{samples[i] for i in row["sample_indices"]} for row in folds]
+    assert sorted(i for row in folds for i in row["sample_indices"]) == list(range(36))
+    assert sum(map(len, validated)) == len(set(samples))  # no name in two folds
+
+
 def test_from_io_refuses_an_outlier_threshold_that_the_scores_do_not_use(tmp_path):
     spec = _io_spec(_config_with_groups(tmp_path), aggregate={"by": "sample_id", "exclude_outliers": True, "outlier_threshold": 0.5})
     with pytest.raises(ValueError, match="aggregate.outlier_threshold: 0.5 is not supported"):

@@ -228,8 +228,8 @@ def declared_split_columns(dataset: SpectroDataset) -> list[str]:
     """Keep groups and specimens declared by IO intact across fold boundaries."""
     roles = getattr(dataset, "identity_columns", {})
     columns = [roles["group_id"]] if "group_id" in roles else []
-    if "sample_id" in roles and "observation_id" in roles and roles["sample_id"] != roles["observation_id"]:
-        columns.append(roles["sample_id"])
+    if specimen := getattr(dataset, "specimen_column", None):
+        columns.append(specimen)
     return list(dict.fromkeys(columns))
 
 

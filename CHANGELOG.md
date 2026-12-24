@@ -557,6 +557,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2 to 1.354.
 - A `SpectroDataset` built in memory with `set_aggregate` now gets its `_agg`
   rows. SDK 1.10.0 ignored the setting, also with one target.
+- **Recheck runs of `DatasetConfigs.from_io` and `from_io_infer` on data with
+  several scans for each `sample_id`.** SDK 1.10.0 put scans of one sample in
+  several folds unless you gave `repetition`, so the scores were too good. The
+  scans of a sample now stay together, as with `repetition="sample_id"`.
 - **Recheck runs of `DatasetConfigs.from_io` with an `aggregate` block.** SDK 1.10.0
   dropped the block of an IO specification, such as `"aggregate": {"by": "sample_id"}`,
   without a message: scores were per scan, and folds could separate the scans of one
@@ -738,8 +742,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   column and splitters with `group_by`.
 - `finetune_params` with `storage`: `resume` runs the interrupted trial again,
   and a larger `n_trials` tries new values, the same as one longer search.
-- **Breaking:** each phase of `phases` has its own seed. Before, a random phase
-  tried the values of the random phase before it.
+- **Breaking:** each phase of `phases` has its own seed, so any search with
+  phases can choose other values. Before, a random phase tried the values of the
+  random phase before it.
 - `run(tuning=...)`: `resume` without a finished search says what to do.
 - `TuningWinner` and `winner_x` no longer need a score when the true values are
   given: the result reports the metric of the winner predictions, by default the

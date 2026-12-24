@@ -804,6 +804,17 @@ class SpectroDataset:
                 raise ValueError(f"Unknown metadata column {column!r} for identity role {role}")
         self._identity_columns = columns
 
+    @property
+    def specimen_column(self) -> str | None:
+        """The declared ``sample_id`` column when it names specimens, which can have several scans, and not rows."""
+        column = self._identity_columns.get("sample_id")
+        if column is None or column == self._identity_columns.get("observation_id"):
+            return None
+        if "observation_id" in self._identity_columns:
+            return column
+        names = self._metadata.get(columns=[column])
+        return column if names.n_unique() < len(names) else None
+
     def identity_values(self, role: str, origins: list[int]) -> np.ndarray:
         """Read identity metadata for explicit storage origins, including excluded rows."""
         return self._metadata.get_column(self._identity_columns[role], np.asarray(origins, dtype=np.int64))
@@ -829,9 +840,7 @@ class SpectroDataset:
             return self._repetition
         # A scan label (repetition_id) identifies a measurement within a specimen.
         # Only the specimen key may bind multiple observation rows together.
-        if "observation_id" in self._identity_columns and self._identity_columns.get("sample_id") != self._identity_columns["observation_id"]:
-            return self._identity_columns.get("sample_id")
-        return None
+        return self.specimen_column
 
     def set_repetition(self, column: str | None) -> None:
         """

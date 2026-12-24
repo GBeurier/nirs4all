@@ -120,7 +120,7 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
     declared: dict[int, str] = {}
     if not isinstance(dataset, MultimodalSpectroDataset) and dataset.identity_columns:
         roles = dataset.identity_columns
-        role = "observation_id" if "observation_id" in roles else "sample_id"
+        role = "observation_id" if "observation_id" in roles or dataset.specimen_column else "sample_id"
         base = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin]
         for key in roles:
             for sample, value in zip(base, dataset.identity_values(key, base), strict=True):
