@@ -60,7 +60,7 @@ training rows before model fitting, because the original fold indices no longer
 align with `X_train`. With `use_pipeline_folds_for_aom="required"`, this raises
 instead of falling back.
 
-`AOMPLSRegressor` accepts `max_components`, `operators`, `cv`, `fold_ids`,
-`center_x`, `scale_x`, `center_y`, and `scale_y`. Older Python-only arguments
+`AOMPLSRegressor` accepts `max_components` (15), `operators` (the compact bank of
+the AOM paper), `cv` (5), `fold_ids`, `center_x` and `center_y`. Older Python-only arguments
 such as `n_components="auto"`, `operator_bank`, `criterion`, `auto_select`,
 `bank`, `repeats`, and `backend` are not accepted and are not silently ignored.

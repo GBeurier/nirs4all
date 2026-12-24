@@ -7,12 +7,15 @@ from importlib.machinery import ModuleSpec
 from importlib.util import module_from_spec
 from typing import Any
 
+#: The operators that ``AOMPLSRegressor`` and ``POPPLSRegressor`` of 1.10 tried by default.
+_AOM_BANK = ["identity", ["detrend_poly", [1]], ["detrend_poly", [2]], ["savgol_smooth", [5, 2]], ["savgol_smooth", [7, 2]], ["savgol_derivative", [7, 2, 1]],
+             ["savgol_derivative", [11, 2, 2]], ["norris_williams", [5, 5, 1]], ["finite_difference", [1]]]
 #: Read as another class, with the defaults of 1.10 written out.
 _OLD_STEPS: dict[str, tuple[str, dict[str, Any]]] = {
     **dict.fromkeys(("StandardNormalVariate", "SNV", "MethodsSNV"), ("n4m:preprocessing.scatter.snv", {})),
     "SavitzkyGolay": ("n4m:preprocessing.derivatives.savitzky_golay", {"window_length": 11, "polyorder": 3, "mode": "interp"}),
     "IdentityTransformer": ("sklearn.preprocessing.FunctionTransformer", {}),
-    **{name: (f"n4m.model_selection.aom_search.{name}", {}) for name in ("AOMPLSRegressor", "POPPLSRegressor")},
+    **{name: (f"n4m.model_selection.aom_search.{name}", {"max_components": 3, "cv": 3, "operators": _AOM_BANK}) for name in ("AOMPLSRegressor", "POPPLSRegressor")},
 }
 #: Refused, with the name to write in ``n4m``. The AOM-Ridge models were measured on the same operators, folds and penalties.
 REPLACEMENTS = {
@@ -28,7 +31,7 @@ REPLACEMENTS = {
     "AOMRidgeBlender": "roles.AOMRidgeBlender for a fast blend, or for the same errors the stack in the migration guide to 1.11",
     "AOMRidgeAutoSelector": "roles.AOMRidgeGlobal and AOMPLS in a search over the preprocessing, as in the migration guide to 1.11",
     "FastAOMPLSRidge": "roles.AOMPLS(max_components=15)",
-    "AOMPLSAomlibRegressor": "model_selection.aom_search.AOMPLSRegressor(max_components=n_components, scale_x=False, scale_y=False)",
+    "AOMPLSAomlibRegressor": "model_selection.aom_search.AOMPLSRegressor(max_components=n_components)",
     "MethodsPLS": "roles.PLSRegression(scale_x=True)",
     "savgol": "roles.SavitzkyGolay(window_length=11, polyorder=3, mode='interp')",
 }
@@ -61,7 +64,9 @@ def current_step(path: str, params: dict[str, Any], archive: bool = False) -> di
         raise ValueError(message if old is None else f"{path}(axis={params['axis']}) left nirs4all in 1.11. It has no replacement.")
     if not archive:
         warnings.warn(f"{message} This recipe is read in this way, with the values that it gives.", UserWarning, stacklevel=2)
-    return {"class": old[0], "params": {**old[1], **{key: value for key, value in params.items() if key not in ("copy", "axis")}}}
+    # These four never had an effect, and ``operators=None`` meant the bank of 1.10.
+    given = {key: value for key, value in params.items() if key not in ("copy", "axis", "scale_x", "scale_y") and (key != "operators" or value is not None)}
+    return {"class": old[0], "params": {**old[1], **given}}
 
 
 def missing_name(module: str) -> Any:

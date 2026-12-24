@@ -20,6 +20,12 @@ from nirs4all.pipeline.config.component_serialization import deserialize_compone
 
 TRANSFORMS, MODELS = "nirs4all.operators.transforms.", "nirs4all.operators.models."
 SAVGOL = "n4m.roles.SavitzkyGolay(window_length=11, polyorder=3, mode='interp')"
+#: The defaults of the two AOM classes in 1.10. n4m has other ones since Methods 1.11.
+AOM_BANK_1_10 = [
+    "identity", ["detrend_poly", [1]], ["detrend_poly", [2]], ["savgol_smooth", [5, 2]], ["savgol_smooth", [7, 2]], ["savgol_derivative", [7, 2, 1]],
+    ["savgol_derivative", [11, 2, 2]], ["norris_williams", [5, 5, 1]], ["finite_difference", [1]],
+]
+AOM_1_10 = f"n4m.model_selection.aom_search.AOMPLSRegressor(max_components=3, cv=3, operators={AOM_BANK_1_10})"
 KFOLD = {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}
 RIDGE = {"model": {"class": "sklearn.linear_model.Ridge", "params": {"alpha": 1.0}}}
 
@@ -36,7 +42,8 @@ def _messages(record: list[warnings.WarningMessage]) -> list[str]:
     (TRANSFORMS + "nirs.SavitzkyGolay", {}, SAVGOL, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")),
     ("nirs4all.operators.SavitzkyGolay", {"window_length": 7, "deriv": 1}, SAVGOL, roles.SavitzkyGolay(window_length=7, polyorder=3, deriv=1, mode="interp")),
     (TRANSFORMS + "IdentityTransformer", {}, "sklearn.preprocessing.FunctionTransformer()", FunctionTransformer()),
-    (MODELS + "AOMPLSRegressor", {"max_components": 4}, "n4m.model_selection.aom_search.AOMPLSRegressor()", aom_search.AOMPLSRegressor(max_components=4)),
+    (MODELS + "AOMPLSRegressor", {"max_components": 4, "operators": None, "scale_x": False}, AOM_1_10, aom_search.AOMPLSRegressor(max_components=4, cv=3, operators=AOM_BANK_1_10)),
+    (MODELS + "POPPLSRegressor", {}, AOM_1_10.replace("AOM", "POP"), aom_search.POPPLSRegressor(max_components=3, cv=3, operators=AOM_BANK_1_10)),
 ])
 def test_an_old_class_is_read_as_its_replacement(path: str, params: dict[str, Any], now: str, expected: Any) -> None:
     for blob in ([{"class": path, "params": params}, {"instance": path, "params": params}] + ([] if params else [path, {"class": path}])):

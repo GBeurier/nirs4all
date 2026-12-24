@@ -91,10 +91,10 @@ These models automatically select the best preprocessing operator for each PLS c
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `AOMPLSRegressor` | `max_components=3`, `operators=None`, `cv=3`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Adaptive Operator-Mixture PLS -- selects preprocessing and component count by CV |
-| `POPPLSRegressor` | `max_components=3`, `operators=None`, `cv=3`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Per-Operator-Per-component PLS -- selects a different operator per component |
+| `AOMPLSRegressor` | `max_components=15`, `operators=None`, `cv=5`, `fold_ids=None`, `center_x=None`, `center_y=None` | Native n4m Adaptive Operator-Mixture PLS -- selects preprocessing and component count by CV |
+| `POPPLSRegressor` | `max_components=15`, `operators=None`, `cv=5`, `fold_ids=None`, `center_x=None`, `center_y=None` | Native n4m Per-Operator-Per-component PLS -- selects a different operator per component |
 
-Import them from `n4m.model_selection.aom_search`. `n4m.model_selection` exports another algorithm with the name `AOMPLSRegressor`. `operators=None` uses the default bank of n4m. `roles.AOMPLS` and `roles.POPPLS` are the same methods as pipeline nodes, with the bank given as arrays.
+Import them from `n4m.model_selection.aom_search`. `n4m.model_selection` exports another algorithm with the name `AOMPLSRegressor`. `operators=None` uses the compact bank of the AOM paper. `roles.AOMPLS` and `roles.POPPLS` are the same methods as pipeline nodes, with the bank given as arrays.
 
 ---
 

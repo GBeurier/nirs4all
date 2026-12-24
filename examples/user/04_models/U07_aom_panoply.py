@@ -80,7 +80,6 @@ pipeline = [
             max_components=5,
             operators=None,
             cv=4,
-            scale_x=False,
         ),
         "name": "AOMPLS-compact",
         "train_params": AOM_SPLIT_REQUIRED,

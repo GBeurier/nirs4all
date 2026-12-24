@@ -507,6 +507,23 @@ The parameters below are the defaults of 1.10.0: write them to keep the same met
 The class of 1.10.0 is in `n4m.model_selection.aom_search`.
 :::
 
+`AOMPLSRegressor`, `POPPLSRegressor` and their roles `AOMPLS` and `POPPLS` have the
+defaults of the AOM paper since Methods 1.11: up to 15 components, 5 folds and the
+compact bank. In 1.10 they stopped at 3 components, with 3 folds and other operators.
+For the results of 1.10, write:
+
+```python
+AOMPLSRegressor(
+    max_components=3, cv=3,
+    operators=[
+        "identity", ("detrend_poly", [1]), ("detrend_poly", [2]),
+        ("savgol_smooth", [5, 2]), ("savgol_smooth", [7, 2]),
+        ("savgol_derivative", [7, 2, 1]), ("savgol_derivative", [11, 2, 2]),
+        ("norris_williams", [5, 5, 1]), ("finite_difference", [1]),
+    ],
+)
+```
+
 What is different:
 
 - **The output is always float64.** In 1.10.0 it had the type of the input, and spectra
