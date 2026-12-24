@@ -38,7 +38,7 @@ jobs:
         python -m build --outdir dist
         python -m twine check dist/*
     - name: Install built wheel
-      run: python -m pip install dist/*.whl "nirs4all-methods>=1.10.1,<1.11"
+      run: python -m pip install dist/*.whl "nirs4all-methods>=1.11,<1.12"
     - name: Verify installed package metadata, origins and native ABI
       shell: bash
       run: |

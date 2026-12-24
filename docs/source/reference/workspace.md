@@ -499,7 +499,7 @@ of archive metadata.
 ## Run a mixed regression DAG in a native project
 
 `MixedProcessHost` is an experimental Linux CPU client for Python SDK 1.11,
-R SDK 0.12, Core 0.11, IO 0.7 and DAG-ML 0.13. Start with a **separate native project**.
+R SDK 0.12, Core 0.11, IO 0.8 and DAG-ML 0.13. Start with a **separate native project**.
 Inspection is inert. Calling `train` or `predict` starts trusted local processes.
 Only use tools, controller modules, package digests and immutable installations
 you approve independently. The launchers isolate package paths and working

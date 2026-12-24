@@ -60,7 +60,7 @@ See {doc}`/reference/public_interfaces` for the nirs4all Python functions and th
 ## Native runtime setup
 
 The Python SDK 1.11 series requires Core 0.11, DAG-ML 0.13, DAG-ML Data 0.3,
-IO 0.7, Formats 0.5 and Methods 1.10 (at least 1.10.1). Installing `nirs4all`
+IO 0.8, Formats 0.5 and Methods 1.11. Installing `nirs4all`
 brings in these Python dependencies, including `nirs4all-methods` (import
 `n4m`) and `pls4all`.
 

@@ -1,9 +1,9 @@
 # Public execution matrix
 
-The Python SDK 1.10 series uses Core 0.10, DAG-ML 0.12 (at least 0.12.1), DAG-ML-Data 0.3,
-IO 0.6, Formats 0.5 and Methods 1.10. See {ref}`native-runtime-setup` for
+The Python SDK 1.11 series uses Core 0.11, DAG-ML 0.13, DAG-ML-Data 0.3,
+IO 0.8, Formats 0.5 and Methods 1.11. See {ref}`native-runtime-setup` for
 native executables and the [workspace guide](workspace.md#run-a-mixed-regression-dag-in-a-native-project)
-for the optional R 0.11 host.
+for the optional R 0.12 host.
 
 `Existing` and `New` describe when the routes entered the matrix.
 `Refused` means execution stops without retrying another engine. Each row has

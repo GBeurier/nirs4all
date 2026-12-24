@@ -131,8 +131,8 @@ def test_release_metadata_closes_the_published_v1_stack_and_legal_files() -> Non
         "nirs4all-io>=0.8,<0.9",
         "nirs4all-formats>=0.5,<0.6",
         "nirs4all-core>=0.11,<0.12",
-        "nirs4all-methods>=1.10.1,<1.11",
-        "pls4all>=1.10,<1.11",
+        "nirs4all-methods>=1.11,<1.12",
+        "pls4all>=1.11,<1.12",
     } <= dependencies
     assert pyproject["project"]["license"] == "CeCILL-2.1 OR AGPL-3.0-or-later"
     assert set(pyproject["project"]["license-files"]) == {

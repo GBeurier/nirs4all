@@ -14,26 +14,26 @@ projections; raw N-D encoders and licensed MATLAB are separate profiles.
 
 ## Prepare the runtime
 
-Use Python SDK 1.10, DAG-ML `>=0.12.1,<0.13`, Core 0.10 and Methods 1.10 (ABI 2.31).
+Use Python SDK 1.11, DAG-ML `>=0.13,<0.14`, Core 0.11 and Methods 1.11 (ABI 2.32).
 The installed Linux CPU test used Node 22 and GNU Octave 10.3. You need
-the Methods 1.10 headers and generated export header for your platform.
+the Methods 1.11 headers and generated export header for your platform.
 Build the two MEX files against the same library used at runtime.
 
 ```bash
-export N4M_INCLUDE_DIR=/absolute/path/to/methods-1.10/cpp/include
-export N4M_GENERATED_DIR=/absolute/path/to/methods-1.10/build/dev-release/generated
-export N4M_LIB_DIR=/absolute/path/to/public-methods-1.10/lib
-export DAG_ML_OCTAVE_METHODS_PATH=/absolute/path/to/methods-1.10/bindings/matlab
+export N4M_INCLUDE_DIR=/absolute/path/to/methods-1.11/cpp/include
+export N4M_GENERATED_DIR=/absolute/path/to/methods-1.11/build/dev-release/generated
+export N4M_LIB_DIR=/absolute/path/to/public-methods-1.11/lib
+export DAG_ML_OCTAVE_METHODS_PATH=/absolute/path/to/methods-1.11/bindings/matlab
 export DAG_ML_OCTAVE_MEX_PATH="$DAG_ML_OCTAVE_METHODS_PATH"
 export LD_LIBRARY_PATH="$N4M_LIB_DIR:${LD_LIBRARY_PATH:-}"
 (cd "$DAG_ML_OCTAVE_METHODS_PATH" && octave --no-gui --no-history --eval \
   "build_mex({'n4m_role_pipeline_mex','n4m_version_mex'})")
 ```
 
-DAG-ML 0.12 no longer ships the Methods example adapter. From the Python
+DAG-ML no longer ships the Methods example adapter. From the Python
 SDK checkout, provide a local DAG-ML Git repository containing commit
 `efc6d07389c161321d07d378f54f2c05a8003cf3` and a trusted Node installation
-with `dag-ml-wasm` 0.12, `@nirs4all/methods` 1.10 and `nirs4all` 0.10.
+with `dag-ml-wasm` 0.13, `@nirs4all/methods` 1.11 and `nirs4all` 0.11.
 The preparation command reads the fixed drivers, adapter and fixtures from
 that commit. It uses the installed DAG-ML WASM binding and Core controllers
 to generate a new reference and check archive replay in a second Node process.
