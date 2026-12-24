@@ -5,6 +5,9 @@ validation score and no choice of a variant changes. The other run has other
 values in half of the validation rows of one fold, other test targets, and the
 test rows in another order. The model of this fold gives the same predictions
 for its training rows, for the other validation rows and for each test row.
+
+Two more tests change rows that are foreign to a result: those of another
+dataset of the same run, and the rows predicted together with a new one.
 """
 from __future__ import annotations
 
@@ -46,6 +49,10 @@ def _pca(components: int = 3) -> PCA:
     return PCA(components, random_state=0)
 
 
+def _tuned(**options: Any) -> dict[str, Any]:
+    return {"model": Ridge(), "finetune_params": {"n_trials": 3, "sampler": "random", "seed": 1, "model_params": {"alpha": ("float_log", 1e-3, 1e4)}} | options}
+
+
 def _noise(**options: Any) -> dict[str, Any]:
     return {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.05)], "random_state": 42, **({"count": 1} | options)}}
 
@@ -82,6 +89,11 @@ SHAPES: dict[str, tuple[Callable[[], list[Any]], dict[str, Any]]] = {
     "sources": (lambda: [CV, {"branch": {"by_source": True, "steps": [_best(3)]}}, {"merge": {"sources": "concat"}}, NEAR], {"sources": True}),
     "grouped_scans": (lambda: [GroupKFold(3), _best(), NEAR], {"scans": True}),
     "methods_steps": (lambda: [CV, roles.SNV(), roles.OSC(), {"model": roles.PLSRegression(n_components=3)}], {}),
+    "tuned_on_grouped_scans": (lambda: [GroupKFold(3), _best(), _tuned(eval_mode="mean")], {"scans": True}),
+    "tuned_by_methods": (lambda: [CV, _tuned(engine="n4m", approach="individual")], {}),
+    "tuned_after_two_filters": (lambda: [CV, {"exclude": [_outliers()["exclude"], roles.XOutlierFilter(method="mahalanobis", threshold=5.0, seed=0)], "mode": "any"}, _tuned(sampler="tpe")], {}),
+    "sources_by_group": (lambda: [{"split": GroupKFold(3), "group_by": "site"}, {"branch": {"by_source": True, "steps": [StandardScaler(), _best(3)]}}, {"merge": {"sources": "concat"}}, NEAR], {"sources": True, "site": True}),
+    "balanced_classes": (lambda: [BLOCKS, _noise(balance="y", ref_percentage=1.0, count=None), {"model": KNeighborsClassifier(1)}], {"classes": True}),
     "class_stack": (lambda: [BLOCKS, {"branch": [[{"model": LogisticRegression(max_iter=500)}], [{"model": KNeighborsClassifier(1)}]]}, STACK, {"model": GaussianNB()}], {"classes": True}),
 }
 
@@ -163,3 +175,39 @@ def test_held_out_rows_do_not_change_a_fit(tmp_path, shape):
             np.testing.assert_allclose(other[key][1][row], base[key][1][row], atol=1e-5, err_msg=f"{key} row {row}")
             compared += 1
     assert compared >= 9
+
+
+@pytest.mark.parametrize("shape", ["tuned", "stack"])
+def test_another_dataset_of_the_run_does_not_change_a_result(tmp_path, shape):
+    X, y = _cohort()
+    rows, found = np.arange(N_ROWS), []
+    for number, (spectra, targets) in enumerate(((X[:, ::-1], 2 * y), (1000 * X, 500 - 3 * y))):
+        datasets = [_dataset(X, y, rows), _dataset(spectra, targets, rows)]
+        datasets[0].name, datasets[1].name = "own", "foreign"
+        with nirs4all.run(SHAPES[shape][0](), datasets, workspace_path=tmp_path / str(number), save_charts=False, verbose=0, random_state=0) as result:
+            found.append({(row["fold_id"], row["partition"], str(row["best_params"])): [row["val_score"], *np.ravel(row["y_pred"])]
+                          for row in result.predictions.filter_predictions(dataset_name="own", load_arrays=True)})
+    own, other = found
+    assert len(own) >= 6
+    assert own.keys() == other.keys()
+    for key, values in own.items():
+        np.testing.assert_allclose(other[key], values, atol=1e-5, err_msg=str(key))
+
+
+@pytest.mark.parametrize("shape", ["selection_and_scaled_y", "stack"])
+def test_rows_predicted_together_do_not_change_each_other(tmp_path, shape):
+    X, y = _cohort()
+    steps = [CV, SCALED_Y, _pca(5), NEAR] if shape == "selection_and_scaled_y" else [CV, BASES, STACK, LINEAR]
+    data = _dataset(X, np.column_stack([y, 100 - 20 * X[:, 4] + X[:, 9]]), np.arange(N_ROWS))
+    new, extreme = X[N_TRAIN:], np.vstack([X[N_TRAIN:N_TRAIN + 1], 1000 * X[N_TRAIN + 1:]])
+    archive, again = tmp_path / "model.n4a", tmp_path / "again.n4a"
+    with nirs4all.run(steps, data, workspace_path=tmp_path / "run", save_charts=False, verbose=0, random_state=0) as result:
+        result.export(archive)
+    with nirs4all.retrain(archive, data, verbose=0) as result:
+        result.export(again)
+    for source in (archive, again):
+        together = np.asarray(nirs4all.predict(source, new, verbose=0).y_pred)
+        assert together.shape == (len(new), 2)
+        for spectra, rows in ((extreme, [0]), (new[:1], [0]), (new[::-1], range(len(new))[::-1])):
+            predicted = np.asarray(nirs4all.predict(source, spectra, verbose=0).y_pred)
+            np.testing.assert_allclose(predicted[:len(rows)], together[list(rows)], atol=1e-5)
