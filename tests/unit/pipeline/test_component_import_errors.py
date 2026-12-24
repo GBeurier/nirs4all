@@ -77,9 +77,9 @@ def test_unknown_constructor_parameters_are_errors_not_defaults(params, rejected
 def test_aom_pls_rejects_legacy_parameter_names():
     pytest.importorskip("n4m")
     with pytest.raises(ValueError, match=r"does not accept parameter\(s\) \['center', 'n_components', 'scale'\]") as caught:
-        deserialize_component({"class": "nirs4all.operators.models.AOMPLSRegressor", "params": {"n_components": 12, "center": True, "scale": False}})
+        deserialize_component({"class": "n4m.model_selection.aom_search.AOMPLSRegressor", "params": {"n_components": 12, "center": True, "scale": False}})
     assert "max_components" in str(caught.value)
-    model = deserialize_component({"class": "nirs4all.operators.models.AOMPLSRegressor", "params": {"max_components": 12}})
+    model = deserialize_component({"class": "n4m.model_selection.aom_search.AOMPLSRegressor", "params": {"max_components": 12}})
     assert model.max_components == 12
 
 

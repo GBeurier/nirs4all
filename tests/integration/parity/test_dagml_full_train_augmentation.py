@@ -21,6 +21,7 @@ from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
@@ -28,6 +29,7 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.run_paths import _apply_sample_augmentation
+from tests._historical_snv import HistoricalSNV
 
 from ._datasets import PARSER_FIXTURES, dataset_path
 from ._float32_targets import assert_complete_oof_rows, assert_float64_targets, float32_target_copy
@@ -436,7 +438,8 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
             "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
-        {"_or_": [roles.SNV(), StandardScaler()]},
+        # The measured score of 1.10 has the float32 rounding of its SNV. The next test runs roles.SNV with a splitter.
+        {"_or_": [HistoricalSNV() if with_splitter else roles.SNV(), StandardScaler()]},
     ]
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
@@ -476,6 +479,45 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
     assert_float64_targets(current, source)
     if with_splitter:
         assert_complete_oof_rows(current, source, variants=2)
+
+
+def test_a_choice_of_methods_and_sklearn_after_an_augmentation_matches_numpy(tmp_path) -> None:
+    """The rows of the augmentation are read from the SDK. NumPy and scikit-learn compute the rest in float64."""
+    path = float32_target_copy(dataset_path("regression"), tmp_path)
+    augmentation = {"sample_augmentation": {
+        "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42,
+    }}
+    folds = KFold(n_splits=3, shuffle=True, random_state=42)
+    result = nirs4all.run([augmentation, {"_or_": [roles.SNV(), StandardScaler()]}, folds, {"model": PLSRegression(n_components=3)}],
+                          path, engine="dag-ml", save_artifacts=False, verbose=0)
+
+    dataset = DatasetConfigs(path).get_dataset_at(0)
+    _apply_sample_augmentation(augmentation, dataset)
+    samples, origins = (np.asarray(dataset.index_column(name, {"partition": "train"})) for name in ("sample", "origin"))
+    x = np.asarray(dataset.x_rows(samples.tolist(), layout="2d"), dtype=float)
+    y = np.asarray(dataset.y({"partition": "train"}, include_augmented=True), dtype=float).ravel()
+    x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"), dtype=float)
+    y_test = np.asarray(dataset.y({"partition": "test"}), dtype=float).ravel()
+
+    def snv(rows: np.ndarray) -> np.ndarray:
+        return (rows - rows.mean(axis=1, keepdims=True)) / rows.std(axis=1, keepdims=True)
+
+    measured = np.flatnonzero(samples == origins)
+    scores = {}
+    for name, steps in {"snv": [], "scaler": [StandardScaler()]}.items():
+        def predict(rows: np.ndarray, new: np.ndarray, name=name, steps=steps) -> np.ndarray:
+            fit_x, new_x = (snv(x[rows]), snv(new)) if name == "snv" else (x[rows], new)
+            return np.ravel(make_pipeline(*steps, PLSRegression(n_components=3)).fit(fit_x, y[rows]).predict(new_x))
+
+        errors = [y[measured[held_out]] - predict(np.flatnonzero(np.isin(origins, samples[measured[train]])), x[measured[held_out]])
+                  for train, held_out in folds.split(measured)]
+        scores[name] = (np.sqrt(np.mean(np.concatenate(errors) ** 2)), root_mean_squared_error(y_test, predict(np.arange(len(x)), x_test)))
+    assert scores["snv"][0] < scores["scaler"][0]
+    assert result.execution_lane == "mixed"
+    assert (result.cv_best_score, result.best_rmse) == pytest.approx(scores["snv"], abs=1e-9)
+    result.export(tmp_path / "choice.n4a")
+    replay = nirs4all.predict(tmp_path / "choice.n4a", x_test)
+    assert root_mean_squared_error(y_test, np.ravel(replay.y_pred)) == pytest.approx(result.best_rmse, abs=1e-9)
 
 
 @pytest.mark.parametrize("placement", ["before", "between"])
@@ -1128,7 +1170,7 @@ def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, tr
                 {"model": PLSRegression(n_components=3)}]
     result = nirs4all.run(pipeline, configs, engine="dag-ml", save_artifacts=False)
     historical_best_rmse = {
-        'StandardNormalVariate': 5.672091769537753,
+        'SNV': 5.672091769537753,
         'StandardScaler': 3.7545045262047325,
         'PCA': 4.263919486201984,
     }[type(transform).__name__]
@@ -1214,3 +1256,22 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, 
     assert result.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
     assert_float64_targets(nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False), source)
+
+
+@pytest.mark.parametrize("step", [roles.MSC(), roles.SNV()])
+def test_exported_step_before_augmentation_rounds_like_the_run(tmp_path, step) -> None:
+    """The run stores that step as float32: the exported model gives the same predictions and stays affine to explain."""
+    from nirs4all.api.general_explain import _is_affine_predictor
+
+    path = float32_target_copy(dataset_path("regression"), tmp_path)
+    augmentation = {"sample_augmentation": {
+        "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42,
+    }}
+    result = nirs4all.run([step, augmentation, KFold(3), {"model": PLSRegression(3)}], path, save_artifacts=False, verbose=0)
+    held_out = DatasetConfigs(path).get_dataset_at(0).x({"partition": "test"}, layout="2d")
+    replay = np.ravel(nirs4all.predict(result.export(tmp_path / "step.n4a"), held_out).y_pred)
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(replay, np.ravel(final["y_pred"]), rtol=0, atol=1e-9)
+
+    linear = nirs4all.run([StandardScaler(), augmentation, KFold(3), {"model": PLSRegression(3)}], path, save_artifacts=False, verbose=0)
+    assert _is_affine_predictor(linear._dagml_refit_artifacts[0]["estimator"])

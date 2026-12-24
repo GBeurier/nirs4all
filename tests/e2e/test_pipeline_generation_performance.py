@@ -7,14 +7,17 @@ import json
 import subprocess
 import time
 import warnings
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from n4m import roles
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from tests import _legacy_oracle
+from tests._historical_snv import HistoricalSNV
 from tests.integration.parity import cases_generators  # noqa: F401 - registers generator cases
 from tests.integration.parity._datasets import dataset_path
 from tests.integration.parity._registry import get as get_case
@@ -323,11 +326,13 @@ def _run_timed_best(
 ) -> tuple[Any, float, list[str], list[dict[str, Any]]]:
     best: tuple[Any, float, list[str]] | None = None
     samples: list[dict[str, Any]] = []
+    # The former engine stores spectra as float32, so both engines get the SNV that rounds. The next test runs roles.SNV.
+    pipeline = [HistoricalSNV() if isinstance(step, roles.SNV) else step for step in _pipeline_from_descriptor(descriptor)]
     for sample_index in range(repeats):
         result, elapsed, warning_messages = _run_timed(
             engine,
             artifacts_dir,
-            _pipeline_from_descriptor(descriptor),
+            deepcopy(pipeline),
             dataset_key,
             sample_index=sample_index,
         )
@@ -508,7 +513,7 @@ def test_native_reopened_zip_family_preserves_all_variant_predictions(tmp_path: 
     test_ids = np.asarray(dataset.index_column("sample", {"partition": "test"}))
     x = dataset.x({}, layout="2d").astype(np.float64)
     centered = x - x.mean(axis=1, keepdims=True)
-    x = (centered / x.std(axis=1, keepdims=True)).astype(np.float32)
+    x = centered / x.std(axis=1, keepdims=True)
     y = np.asarray(dataset.y({})).ravel()
     expected = {}
     validation_scores = {}

@@ -128,8 +128,8 @@ def test_resolver_serves_real_spectra_not_a_hash(regression_dataset) -> None:
 def test_route_operator_per_kind_and_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     """route_graph_node resolves each node-kind operator-ref shape; variants win; unknowns raise."""
     monkeypatch.delenv("N4A_DAGML_METHODS_SNV", raising=False)
-    transform = route_graph_node({"kind": "transform", "operator": {"class": "n4m:preprocessing.scatter.snv"}, "params": {"with_std": True}})
-    assert type(transform).__name__ == "StandardNormalVariate"
+    transform = route_graph_node({"kind": "transform", "operator": {"class": "n4m.roles.SNV"}, "params": {"with_std": True}})
+    assert type(transform).__name__ == "SNV"
     # y_transform carries params nested under the operator, not on the node.
     y_transform = route_graph_node({"kind": "y_transform", "operator": {"class": "sklearn.preprocessing._data.MinMaxScaler", "params": {"feature_range": [0, 1]}}})
     assert type(y_transform).__name__ == "MinMaxScaler"
@@ -156,7 +156,7 @@ def test_route_real_compiled_vertical_slice_nodes(monkeypatch: pytest.MonkeyPatc
 
     plan = build_dagml_plan(get("baseline_vertical_slice").pipeline, plan_id="p", dsl_id="vs").to_dict()
     routed = {node["kind"]: type(route_graph_node(node)).__name__ for node in plan["graph_plan"]["graph"]["nodes"]}
-    assert routed == {"transform": "StandardNormalVariate", "y_transform": "MinMaxScaler", "model": "PLSRegression"}
+    assert routed == {"transform": "SNV", "y_transform": "MinMaxScaler", "model": "PLSRegression"}
 
 
 def test_envelope_builds_and_uses_execution_core_relation_authority(regression_dataset) -> None:

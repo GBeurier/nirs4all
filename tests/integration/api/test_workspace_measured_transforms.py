@@ -31,13 +31,15 @@ def test_native_replay_measures_the_transform_adapters_used_in_concat(tmp_path, 
     np.testing.assert_allclose(restored.y_pred.ravel(), expected, rtol=2e-6, atol=2e-6)
 
     original = host_dependencies.provider_files
-    changed = tmp_path / "scalers.py"
+    concat = "nirs4all.operators.transforms.concat"
+    changed = tmp_path / "concat.py"
 
     def replace_adapter(names):
         files = original(names)
-        assert set(files) == {"nirs4all.operators.transforms.concat", roles.SNV.__module__}
-        changed.write_bytes(Path(files[roles.SNV.__module__]).read_bytes() + b"\n# altered controller\n")
-        files[roles.SNV.__module__] = str(changed)
+        # The two steps come from n4m and scikit-learn. The class that joins them is a file of the SDK.
+        assert set(files) == {concat}
+        changed.write_bytes(Path(files[concat]).read_bytes() + b"\n# altered controller\n")
+        files[concat] = str(changed)
         return files
 
     # Another build of the SDK opens the model and says so. Without the measured adapter there would be no warning.

@@ -13,6 +13,7 @@ from sklearn.pipeline import make_pipeline
 import nirs4all
 from nirs4all.data import SpectroDataset
 from tests import _legacy_oracle
+from tests._historical_snv import HistoricalSNV
 
 
 def test_plain_dag_preprocessing_uses_concatenated_unequal_sources():
@@ -179,7 +180,7 @@ import nirs4all
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import MinMaxScaler
 from n4m.roles import FirstDerivative, MSC
-from nirs4all.operators.transforms import StandardNormalVariate
+from n4m.roles import SNV
 from nirs4all.workspace.store import WorkspaceStore
 
 workspace = pathlib.Path(sys.argv[1]).resolve()
@@ -193,7 +194,7 @@ def refuse(*args, **kwargs):
 
 sys.addaudithook(audit)
 WorkspaceStore.__init__ = refuse
-for cls in (Ridge, MinMaxScaler, StandardNormalVariate, MSC, FirstDerivative):
+for cls in (Ridge, MinMaxScaler, SNV, MSC, FirstDerivative):
     cls.fit = refuse
 
 with np.load(sys.argv[3]) as values:
@@ -235,7 +236,7 @@ def test_historical_source_concat_requires_its_raw_input_closure(tmp_path):
     # bypassed while constructing the deliberately incomplete historical file.
     with patch("tests._legacy_fitted.prepare_sequential_fitted_capture", return_value=False):
         result = _legacy_oracle.run(
-            [KFold(2), {"branch": {"by_source": True, "steps": [roles.SNV()]}}, {"merge": "concat"}, {"model": Ridge(.2)}],
+            [KFold(2), {"branch": {"by_source": True, "steps": [HistoricalSNV()]}}, {"merge": "concat"}, {"model": Ridge(.2)}],
             dataset, engine="legacy", workspace_path=tmp_path / "historical", save_charts=False, verbose=0,
         )
     final = next(row for row in result.predictions.iter_entries()

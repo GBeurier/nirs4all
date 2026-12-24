@@ -20,7 +20,7 @@ def batch():
 
 
 def test_inline_snv_sg_pca_statistics_and_repetitions_are_real(batch):
-    result = execute_preview(batch, [PreviewStep("snv", "preprocessing", "StandardNormalVariate", roles.SNV()),
+    result = execute_preview(batch, [PreviewStep("snv", "preprocessing", "SNV", roles.SNV()),
                                      PreviewStep("sg", "preprocessing", "SavitzkyGolay", roles.SavitzkyGolay(window_length=5, polyorder=3, mode="interp"))])
     expected = roles.SavitzkyGolay(window_length=5, polyorder=3, mode="interp").fit_transform(roles.SNV().fit_transform(batch.x))
     assert result["success"] is True
@@ -129,7 +129,7 @@ def test_budget_precedes_projection_array_construction(batch, monkeypatch):
 
 
 def test_step_count_is_bounded_only_by_an_explicit_host_option(batch):
-    steps = [PreviewStep(f"snv-{index}", "preprocessing", "StandardNormalVariate", roles.SNV()) for index in range(60)]
+    steps = [PreviewStep(f"snv-{index}", "preprocessing", "SNV", roles.SNV()) for index in range(60)]
     assert execute_preview(batch, steps, options={"compute_repetitions": False})["success"] is True
     with pytest.raises(ValueError, match="step count"):
         execute_preview(batch, steps, options={"max_steps": 59})

@@ -1,4 +1,4 @@
-"""Tests for scalers.py transforms: StandardNormalVariate, Normalize, Derivate, SimpleScale."""
+"""Tests for the scalers of ``n4m.roles``: SNV, Normalize, Derivate, SimpleScale."""
 
 import numpy as np
 import pytest
@@ -11,8 +11,8 @@ def spectra():
     rng = np.random.default_rng(42)
     return rng.normal(0.5, 0.1, size=(10, 50)).astype(np.float64)
 
-class TestStandardNormalVariate:
-    """Tests for StandardNormalVariate (SNV) transform."""
+class TestSNV:
+    """Tests for SNV transform."""
 
     def test_output_shape(self, spectra):
         snv = roles.SNV()
@@ -65,14 +65,6 @@ class TestStandardNormalVariate:
         assert Xt.shape == X.shape
         np.testing.assert_allclose(np.mean(Xt, axis=1), 0.0, atol=1e-12)
         np.testing.assert_allclose(np.std(Xt, axis=1), 1.0, atol=1e-12)
-
-    def test_column_wise_axis(self, spectra):
-        # axis=0 should center/scale column-wise
-        snv = StandardNormalVariate(axis=0)
-        Xt = snv.fit_transform(spectra)
-        assert Xt.shape == spectra.shape
-        col_means = np.mean(Xt, axis=0)
-        np.testing.assert_allclose(col_means, 0.0, atol=1e-12)
 
     def test_fit_then_transform_consistent(self, spectra):
         snv = roles.SNV()

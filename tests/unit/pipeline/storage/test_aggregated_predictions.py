@@ -136,7 +136,7 @@ class TestAggregation:
             (row,) = store.query_aggregated_predictions().to_dicts()
             (pipeline,) = store.list_pipelines(run_id=run_id).to_dicts()
         assert row["model_class"] == f"{PLSRegression.__module__}.{PLSRegression.__name__}"
-        assert row["preprocessings"] == "StandardNormalVariate"
+        assert row["preprocessings"] == "SNV"
         assert row["model_name"] == "PLSRegression"
         assert row["metric"] == "rmse"
         assert row["dataset_name"] == "wheat"

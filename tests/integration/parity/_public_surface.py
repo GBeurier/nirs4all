@@ -25,7 +25,6 @@ _OPERATOR_PACKAGES = (
     "nirs4all.operators",
     "nirs4all.operators.augmentation",
     "nirs4all.operators.filters",
-    "nirs4all.operators.methods",
     "nirs4all.operators.models",
     "nirs4all.operators.splitters",
     "nirs4all.operators.transforms",

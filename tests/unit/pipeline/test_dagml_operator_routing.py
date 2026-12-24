@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
-import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
-import numpy as np
 import pytest
 
 
@@ -28,88 +25,6 @@ def _load_operator_routing() -> ModuleType:
     return module
 
 
-def _install_fake_nirs4all(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, calls: list[dict[str, object]]) -> type:
-    nirs4all = ModuleType("nirs4all")
-    nirs4all.__path__ = []
-    operators = ModuleType("nirs4all.operators")
-    operators.__path__ = []
-    transforms = ModuleType("nirs4all.operators.transforms")
-    transforms.__path__ = []
-    scalers = ModuleType("nirs4all.operators.transforms.scalers")
-    methods = ModuleType("nirs4all.operators.methods")
-    methods.__path__ = []
-    n4m_ops = ModuleType("nirs4all.operators.methods.n4m_ops")
-
-    class StandardNormalVariate:
-        def __init__(self, axis: int = 1, with_mean: bool = True, with_std: bool = True, ddof: int = 0, copy: bool = True) -> None:
-            self.axis = axis
-            self.with_mean = with_mean
-            self.with_std = with_std
-            self.ddof = ddof
-            self.copy = copy
-
-        def get_params(self, deep: bool = True) -> dict[str, Any]:  # noqa: ARG002 - sklearn-compatible signature
-            return {"axis": self.axis, "with_mean": self.with_mean, "with_std": self.with_std, "ddof": self.ddof, "copy": self.copy}
-
-    class FakeN4MSNV:
-        def __init__(self, *, with_mean: bool, with_std: bool, ddof: int) -> None:
-            calls.append({"with_mean": with_mean, "with_std": with_std, "ddof": ddof})
-
-        def fit_transform(self, X: object) -> np.ndarray:
-            return np.asarray(X, dtype=float) + 7.0
-
-    class MethodsSNV:
-        def __init__(self, with_mean: bool = True, with_std: bool = True, ddof: int = 0) -> None:
-            self.with_mean = with_mean
-            self.with_std = with_std
-            self.ddof = ddof
-
-        def fit_transform(self, X: object) -> np.ndarray:
-            backend = n4m_ops._N4MSNV(with_mean=self.with_mean, with_std=self.with_std, ddof=self.ddof)
-            return backend.fit_transform(X)
-
-        def get_params(self, deep: bool = True) -> dict[str, Any]:  # noqa: ARG002 - sklearn-compatible signature
-            return {"with_mean": self.with_mean, "with_std": self.with_std, "ddof": self.ddof}
-
-    StandardNormalVariate.__module__ = "nirs4all.operators.transforms.scalers"
-    MethodsSNV.__module__ = "nirs4all.operators.methods.n4m_ops"
-    scalers.StandardNormalVariate = StandardNormalVariate  # type: ignore[attr-defined]
-    transforms.StandardNormalVariate = StandardNormalVariate  # type: ignore[attr-defined]
-    n4m_ops.MethodsSNV = MethodsSNV  # type: ignore[attr-defined]
-    n4m_ops._N4MSNV = FakeN4MSNV  # type: ignore[attr-defined]
-    methods.MethodsSNV = MethodsSNV  # type: ignore[attr-defined]
-    methods.n4m_ops = n4m_ops  # type: ignore[attr-defined]
-
-    fake_lib = tmp_path / "libn4m.so"
-    fake_lib.write_text("")
-    n4m = ModuleType("n4m")
-    n4m.abi_version = lambda: "test-abi"  # type: ignore[attr-defined]
-    n4m.library_path = lambda: str(fake_lib)  # type: ignore[attr-defined]
-
-    for module in (nirs4all, operators, transforms, scalers, methods, n4m_ops, n4m):
-        monkeypatch.setitem(sys.modules, module.__name__, module)
-    return StandardNormalVariate
-
-
-@pytest.mark.parametrize("switch", ["0","1"])
-def test_standard_snv_defaults_to_python_route(switch,monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    calls: list[dict[str, object]] = []
-    standard_snv = _install_fake_nirs4all(monkeypatch, tmp_path, calls)
-    routing = _load_operator_routing()
-    monkeypatch.setenv("N4A_DAGML_METHODS_SNV",switch)
-
-    transform = routing.route_graph_node(
-        {
-            "kind": "transform",
-            "operator": {"class": "n4m:preprocessing.scatter.snv"},
-            "params": {"axis": 1, "with_mean": True, "with_std": True, "ddof": 0, "copy": True},
-        }
-    )
-
-    assert isinstance(transform, standard_snv)
-    assert calls == []
-
-
 def test_transform_callback_accepts_transformers_and_refuses_classifier_only_roles():
     routing = _load_operator_routing()
     from n4m import roles
@@ -119,15 +34,8 @@ def test_transform_callback_accepts_transformers_and_refuses_classifier_only_rol
         routing.route_operator("transform", "n4m.roles.PLSDA")
 
 
-def test_pls_short_alias_stays_sklearn_until_methods_route_has_pipeline_parity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Automatic PLSRegression -> MethodsPLS routing is intentionally not enabled.
-
-    MethodsPLS is available as an explicit opt-in operator, but replacing a
-    sklearn PLS node requires a dedicated pipeline-parity gate for single-target
-    shape, scaling, fold scope, and native component-selection semantics.
-    """
-    calls: list[dict[str, object]] = []
-    _install_fake_nirs4all(monkeypatch, tmp_path, calls)
+def test_pls_short_alias_stays_sklearn_until_methods_route_has_pipeline_parity() -> None:
+    """``PLSRegression`` names the scikit-learn class; ``n4m.roles.PLSRegression`` is an explicit choice."""
     routing = _load_operator_routing()
 
     model = routing.route_operator("model", "PLSRegression", {"n_components": 2})

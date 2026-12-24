@@ -43,7 +43,7 @@ def test_kennard_stone_respects_snv_position(tmp_path: Path, snv_first: bool) ->
     reference = PLSRegression(n_components=10).fit(normalized[train], y[train])
     expected = reference.predict(normalized[valid]).ravel()
     rmse = np.sqrt(np.mean((expected - y[valid]) ** 2))
-    assert rmse == pytest.approx(14.7353184493 if snv_first else 18.4273046605, abs=1e-6)
+    assert rmse == pytest.approx(14.7353206705 if snv_first else 18.4273046605, abs=1e-6)
 
     snv = roles.SNV()
     splitter = roles.KennardStone(test_size=0.3)
@@ -67,20 +67,22 @@ def test_kennard_stone_ordered_prefix_never_fits_the_pool(monkeypatch: pytest.Mo
     data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     ids = np.asarray(data.index_column("sample", {"partition": "train"}))[::-2]
     x = np.asarray(data.x_rows(ids.tolist(), layout="2d"), dtype=np.float64)
-    snv = roles.SNV(ddof=1)
     sg = roles.SavitzkyGolay(window_length=9, polyorder=3, deriv=1, delta=0.5, mode="interp")
     role_snv = roles.SNV(ddof=1)
     role_sg = roles.SavitzkyGolay(window_length=9, polyorder=3, deriv=1, delta=0.5, mode="interp")
 
+    snv_first = clone(sg).fit_transform(roles.SNV(ddof=1).fit_transform(x))
+    sg_first = roles.SNV(ddof=1).fit_transform(clone(sg).fit_transform(x))
+
     def forbid_fit(*args: object, **kwargs: object) -> None:
         pytest.fail("A distance transform fitted the unsplit cohort")
 
-    for cls in (roles.SNV, roles.SavitzkyGolay, roles.SNV, roles.SavitzkyGolay):
+    for cls in (roles.SNV, roles.SavitzkyGolay):
         monkeypatch.setattr(cls, "fit", forbid_fit)
     validations = []
     for prefix, features in (
-        ([role_snv, role_sg], sg.transform(snv.transform(x))),
-        ([role_sg, role_snv], snv.transform(sg.transform(x))),
+        ([role_snv, role_sg], snv_first),
+        ([role_sg, role_snv], sg_first),
     ):
         ((train, valid),) = roles.KennardStone(test_size=0.3).split(features)
         steps, split = _split_pipeline([*prefix, {"split": KennardStone(test_size=0.3)}])
@@ -126,7 +128,6 @@ def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> No
     "source, step",
     [
         ("regression", SelectKBest(k=3)),
-        ("regression", StandardNormalVariate(axis=0)),
         ("regression", roles.SNV(zero_spread="nan")),
         ("multi_distinct", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")),
     ],
@@ -173,7 +174,7 @@ def test_methods_splitters_receive_the_representation_at_the_splitter(splitter: 
         step = {"split": splitter, "group_by": "subject"}
     snv = roles.SNV()
     results = []
-    for pipeline, features in (([step, snv], x), ([snv, step], snv.transform(x))):
+    for pipeline, features in (([step, snv], x), ([snv, step], roles.SNV().fit_transform(x))):
         _, split = _split_pipeline(pipeline)
         folds = _build_folds(split, data, list(range(len(x))), set())
         assert folds == [(train.tolist(), valid.tolist()) for train, valid in splitter.split(features, **kwargs)]
@@ -213,7 +214,7 @@ def test_repeated_splitter_object_observes_each_checkpoint_geometry() -> None:
     first, second, third = share_model_folds(children, data)
     assert second[-2] is third[-2]
     ((_, raw),) = ks.split(x)
-    ((_, normalized),) = ks.split(snv.transform(x))
+    ((_, normalized),) = ks.split(roles.SNV().fit_transform(x))
     assert set(raw) != set(normalized)
     np.testing.assert_array_equal(first[0].folds[0][1], ids[raw])
     np.testing.assert_array_equal(second[-2].folds[0][1], ids[normalized])
@@ -250,7 +251,7 @@ def test_split_design_excludes_augmentation_children_without_moving_preprocessin
     augment = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}}
     prefix, coordinates = {
         "split-first": ([ks, snv, augment], x[:40]),
-        "snv-first": ([snv, ks, augment], snv.transform(x[:40])),
+        "snv-first": ([snv, ks, augment], roles.SNV().fit_transform(x[:40])),
         "scaler-first": ([scaler, ks, augment], StandardScaler().fit_transform(x[:40])),
         "split-last": ([scaler, augment, ks], StandardScaler().fit_transform(x[:40])),
     }[order]

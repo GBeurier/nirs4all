@@ -57,6 +57,11 @@ def _operator_name(node: dict[str, Any]) -> str:
     return (operator["class"] if isinstance(operator, dict) else operator).rsplit(".", 1)[-1]
 
 
+def _fitted_by_core(node: dict[str, Any]) -> bool:
+    """Core fits a node of n4m: Python sees its result as the input of the next node, not its fit."""
+    return _operator_name(node) in ("SNV", "SavitzkyGolay")
+
+
 def _transforms(recipe: dict[str, Any]) -> list[dict[str, Any]]:
     return [node for node in recipe["graph"]["nodes"] if node["kind"] == "transform"]
 
@@ -107,7 +112,7 @@ class _ChainObserver(baseline._NativeObserver):
                 active.reset(token)
 
         monkeypatch.setattr(node_runner, "_run_fitted_transform_node", node)
-        for name, cls in (("StandardNormalVariate", roles.SNV), ("SavitzkyGolay", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"))):
+        for name, cls in (("SNV", roles.SNV), ("SavitzkyGolay", roles.SavitzkyGolay)):
             original_fit = cls.fit
             self.original_fits[name] = original_fit
 
@@ -143,7 +148,7 @@ def _assert_selection(result: Any, catalogue: dict[str, Any], observer: _ChainOb
         assert native["score"] == pytest.approx(np.mean(list(native["objective_fold_scores"].values())), abs=1e-12)
         if observer is not None:
             actual = [entry for entry in observer.entries if entry["search"] == 0 and entry["candidate"] == native["trial_index"]]
-            expected_nodes = {node["id"] for node in recipe["graph"]["nodes"] if node["kind"] in {"transform", "model"}}
+            expected_nodes = {node["id"] for node in recipe["graph"]["nodes"] if node["kind"] in {"transform", "model"} and not _fitted_by_core(node)}
             assert len(actual) == 3 * len(expected_nodes), "unexpected duplicate/missing native FIT"
             assert {(entry["task"]["node_plan"]["node_id"], entry["task"]["fold_id"]) for entry in actual} == {
                 (node, fold) for node in expected_nodes for fold in ("fold0", "fold1", "fold2")
@@ -175,7 +180,7 @@ def _assert_selection(result: Any, catalogue: dict[str, Any], observer: _ChainOb
     assert selection["recipe_id"] == recipe["recipe_id"] and selection["selected_trial_index"] == winner["trial_index"]
     if observer is not None:
         refits = [entry for entry in observer.entries if entry["task"]["phase"] == "REFIT"]
-        expected_ids = {node["id"] for node in recipe["graph"]["nodes"] if node["kind"] in {"transform", "model"}}
+        expected_ids = {node["id"] for node in recipe["graph"]["nodes"] if node["kind"] in {"transform", "model"} and not _fitted_by_core(node)}
         assert len(refits) == len(expected_ids)
         assert {entry["task"]["node_plan"]["node_id"] for entry in refits} == expected_ids
 
@@ -191,7 +196,7 @@ def _oracle_transform(kind: str, params: dict[str, Any], train: np.ndarray, pred
     def owner_result(values: np.ndarray, result: np.ndarray) -> np.ndarray:
         return np.ascontiguousarray(result, dtype=np.float32 if values.dtype == np.float32 else np.float64)
 
-    if kind == "StandardNormalVariate":
+    if kind == "SNV":
         def snv(values: np.ndarray) -> np.ndarray:
             exact = values.astype(np.float64)
             if params["with_mean"]:
@@ -240,6 +245,9 @@ def _assert_fit_oracle(observer: _ChainObserver, dataset: Any, catalogue: dict[s
         recipe = recipes[recipe_id]
         features, prediction_features = X[train], X[predict]
         for node in _transforms(recipe):
+            if _fitted_by_core(node):
+                features, prediction_features, _ = _oracle_transform(_operator_name(node), node["params"], features, prediction_features, observer)
+                continue
             fits = [entry for entry in observer.entries if entry["search"] == model["search"] and entry["candidate"] == model["candidate"]
                     and entry["store"] == model["store"] and entry["task"]["phase"] == task["phase"]
                     and entry["task"].get("fold_id") == task.get("fold_id") and entry["task"]["node_plan"]["node_id"] == node["id"]]
@@ -290,7 +298,7 @@ def test_all_six_native_recipes_have_ordered_identity_and_real_train_only_fits(m
     assert len({entry["variant"]["variant_id"] for entry in catalogue["entries"]}) == 6
     signatures = {(tuple(_operator_name(node) for node in _transforms(entry)), _operator_name(next(node for node in entry["graph"]["nodes"] if node["id"] == entry["target_node"])))
                   for entry in catalogue["entries"]}
-    assert signatures == {(chain, model) for chain in ((), ("StandardScaler",), ("StandardNormalVariate", "SavitzkyGolay")) for model in _MODELS}
+    assert signatures == {(chain, model) for chain in ((), ("StandardScaler",), ("SNV", "SavitzkyGolay")) for model in _MODELS}
     observer = _ChainObserver(monkeypatch)
     _enqueue_recipes(monkeypatch, catalogue, catalogue["entries"])
     with _run(dataset, tmp_path, tuning=tuning, pipeline=pipeline) as result:
@@ -478,7 +486,7 @@ def test_fresh_installed_chain_winner_replays_without_fit_hpo_or_training_worksp
                 return [operator for step in value.steps for operator in operators(step[1] if isinstance(step, tuple) else step)]
             return [value]
         fitted = operators(captured)
-        assert [type(operator).__name__ for operator in fitted] == ['StandardNormalVariate', 'SavitzkyGolay', 'Ridge']
+        assert [type(operator).__name__ for operator in fitted] == ['SNV', 'SavitzkyGolay', 'Ridge']
         transforms = [node for node in expected['graph']['nodes'] if node['kind'] == 'transform']
         for operator, node in zip(fitted[:-1], transforms, strict=True):
             assert operator.get_params(deep=False) == node['params']
@@ -502,5 +510,5 @@ def test_fresh_installed_chain_winner_replays_without_fit_hpo_or_training_worksp
     receipt = json.loads(process.stdout.splitlines()[-1])
     assert receipt["fit_hpo_calls"] == 0 and receipt["evidence"] == evidence
     assert receipt["source_sha256"] == expected["source_sha256"] and receipt["archive_sha256"] == expected["archive_sha256"]
-    assert receipt["chain"] == ["StandardNormalVariate", "SavitzkyGolay", "Ridge"]
+    assert receipt["chain"] == ["SNV", "SavitzkyGolay", "Ridge"]
     assert not root.exists() and not (tmp_path / "study").exists()

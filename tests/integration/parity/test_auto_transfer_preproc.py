@@ -293,6 +293,43 @@ def test_auto_transfer_fits_each_channel_of_a_methods_feature_augmentation(tmp_p
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[48:]).y_pred), expected, atol=1e-6)
 
 
+def _numpy_transfer_prediction(folder: Path, top_k: int) -> np.ndarray:
+    """Compute the prediction in float64 with NumPy and scikit-learn only, from the files.
+
+    The values stored from the old engine agree to 1.4e-5: its SNV rounded each row to float32.
+    The transfer selection of these files is a second Savitzky-Golay derivative (11 channels, cubic),
+    then a second Gaussian derivative (sigma 2, 17 channels).
+    """
+    def rows(name: str) -> np.ndarray:
+        # The reader takes the first row, which holds only numbers, as the header. Spectra are stored as float32.
+        return np.loadtxt(folder / name, delimiter=";", skiprows=1, ndmin=2)
+
+    def snv(x: np.ndarray) -> np.ndarray:
+        return (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
+
+    def savgol(x: np.ndarray) -> np.ndarray:
+        columns = []
+        for channel in range(x.shape[1]):
+            start = min(max(channel - 5, 0), x.shape[1] - 11)  # The first and last windows also give the edges.
+            design = np.vander(np.arange(start, start + 11) - channel, 4, increasing=True).astype(float)
+            columns.append(2 * np.linalg.lstsq(design, x[:, start:start + 11].T, rcond=None)[0][2])
+        return np.stack(columns, axis=1)
+
+    def gaussian(x: np.ndarray) -> np.ndarray:
+        offsets = np.arange(-8, 9)
+        kernel = np.exp(-offsets ** 2 / 8)
+        kernel = kernel / kernel.sum() * (offsets ** 2 / 16 - 1 / 4)
+        padded = np.pad(x, ((0, 0), (8, 8)), mode="symmetric")
+        return np.stack([padded[:, channel:channel + 17] @ kernel for channel in range(x.shape[1])], axis=1)
+
+    def features(name: str) -> np.ndarray:
+        x = rows(name).astype(np.float32).astype(np.float64)
+        # One choice is applied to each channel. Two choices are added to the channels, from the measured one.
+        return np.hstack([savgol(x), savgol(snv(x))] if top_k == 1 else [x, snv(x), savgol(x), gaussian(x)])
+
+    return np.ravel(PLSRegression(3).fit(features("Xcal.csv.gz"), rows("Ycal.csv.gz")).predict(features("Xval.csv.gz")))
+
+
 @pytest.mark.parity
 @pytest.mark.parametrize("top_k", [1, 2])
 def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tmp_path, transfer_data, monkeypatch, top_k: int) -> None:
@@ -309,6 +346,8 @@ def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tm
         PLSRegression(3),
     ]
     historical = _historical_transfer(f"test_feature_augmentation_before_auto_transfer_preserves_processing_lanes[{top_k}]")
+    expected = _numpy_transfer_prediction(Path(path), top_k)
+    np.testing.assert_allclose(expected, historical["y_pred"], atol=2e-5, rtol=0)
     test_x = DatasetConfigs(path).get_dataset_at(0).x({"partition": "test"}, layout="2d")
     for mode in ("1", "0"):
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)
@@ -316,6 +355,6 @@ def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tm
         with pytest.warns(NoSplitEvaluationWarning, match="No splitter"):
             native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
         _assert_transfer_sample_order(native, historical)
-        np.testing.assert_allclose(_test_prediction(native), np.asarray(historical["y_pred"]), atol=1e-6)
+        np.testing.assert_allclose(_test_prediction(native), expected, atol=1e-6)
         archive = native.export(tmp_path / f"transfer_after_feature_augmentation_{top_k}_{mode}.n4a")
-        np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, test_x).y_pred).ravel(), np.asarray(historical["y_pred"]), atol=1e-6)
+        np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, test_x).y_pred).ravel(), expected, atol=1e-6)

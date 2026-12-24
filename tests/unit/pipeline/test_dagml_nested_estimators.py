@@ -1,6 +1,7 @@
 """Composite sklearn models retain their actual constructor graph through DAG."""
 
 import json
+from dataclasses import dataclass
 
 import numpy as np
 import pytest
@@ -17,6 +18,19 @@ from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
 from nirs4all.pipeline.dagml.operator_routing import route_operator
 from nirs4all.pipeline.dagml_bridge import _json_safe_params, _qualname
 from tests._runner_guard import forbid_pipeline_runner
+
+
+@dataclass
+class _DataclassConfig:
+    name: str = "dense"
+    depth: int = 1
+    seed: int | None = None
+
+
+class _ConfiguredRidge(Ridge):
+    def __init__(self, config: _DataclassConfig | None = None) -> None:
+        super().__init__()
+        self.config = config
 
 
 @pytest.mark.parametrize("op, key", [
@@ -97,19 +111,10 @@ def test_plain_parameters_and_marker_like_user_mappings_are_preserved():
 
 
 def test_dataclass_constructor_parameter_roundtrips_as_its_runtime_type():
-    from nirs4all.operators.models import FastAOMConfig, FastAOMPLSRidge
-
-    config = FastAOMConfig(
-        model="sparse_mkr",
-        max_chain_depth=2,
-        top_global=12,
-        sparse_mkr_max_chains=4,
-        random_state=42,
-    )
-    model = FastAOMPLSRidge(config=config)
-    params = _json_safe_params(model)
-    restored = route_operator("model", _qualname(model), params)
-    assert isinstance(restored.config, FastAOMConfig)
+    config = _DataclassConfig(name="sparse", depth=2, seed=42)
+    params = _json_safe_params(_ConfiguredRidge(config=config))
+    restored = route_operator("model", _qualname(_ConfiguredRidge()), params)
+    assert isinstance(restored.config, _DataclassConfig)
     assert restored.config == config
 
 

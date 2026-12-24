@@ -9,7 +9,7 @@ import pytest
 from n4m import roles
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.bundle.archived_classes import AOM_REPLACEMENTS, load_archived, rename_steps
+from nirs4all.pipeline.bundle.archived_classes import load_archived, rename_steps
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext
 from nirs4all.pipeline.execution.preprocessing import PreprocessingReplay
 
@@ -52,12 +52,6 @@ def test_a_model_of_the_python_aom_copy_is_refused(tmp_path: Path, module: str, 
     message = f"exported by nirs4all 1.10.0 and holds {name}. This class belonged to the Python copy of AOM, which nirs4all no longer has. {action}"
     with pytest.raises(ValueError, match=re.escape(message)):
         load_archived(_member(tmp_path, f"nirs4all.operators.models.{module}", name, {}), "1.10.0")
-
-
-def test_the_replacements_are_classes_of_n4m() -> None:
-    for text in AOM_REPLACEMENTS.values():
-        for name in re.findall(r"AOM\w+", text):
-            assert hasattr(roles, name), name
 
 
 def test_the_recorded_recipe_names_n4m_with_the_defaults_of_1_10() -> None:

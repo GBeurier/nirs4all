@@ -317,7 +317,7 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
     path = Path(__file__).parent / "fixtures" / "native_vote_reference.json"
     reference = json.loads(path.read_text(encoding="utf-8"))
     calls = _count_vote_calls(monkeypatch, KNeighborsClassifier)
-    original_run = run_paths.run_cv_refit_bundle
+    original_run = run_paths.run_cv_refit_lane  # both the host lane and the Methods lane, which this recipe takes
     native_scores = []
 
     def capture_run(**kwargs):
@@ -325,7 +325,7 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
         native_scores.append(copy.deepcopy(outcome["scores"]))
         return outcome
 
-    monkeypatch.setattr(run_paths, "run_cv_refit_bundle", capture_run)
+    monkeypatch.setattr(run_paths, "run_cv_refit_lane", capture_run)
     native = _run_repetition(case.pipeline, configs.get_dataset_at(0), "", "", sys.executable,
                                       tmp_path / "native", "balanced_accuracy", "classification")
     # E06 has 48 calibration specimens and 12 external specimens, each scanned three times.

@@ -266,5 +266,5 @@ def test_a_classifier_of_two_classes_behind_a_scaled_target(scaler: type, names:
 
 
 def test_a_choice_between_a_regressor_and_a_classifier_of_more_classes_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(nirs4all.pipeline.dagml.rt.RtError, match="cannot mix classification and regression.*AOMPLSClassifier"):
+    with pytest.raises(nirs4all.pipeline.dagml.rt.RtError, match="cannot mix classification and regression.*PLSDA of n4m.roles"):
         _rows([KFold(3), {"model": {"_or_": [Ridge(), LogisticRegression()]}}], _dataset(), tmp_path / "workspace")

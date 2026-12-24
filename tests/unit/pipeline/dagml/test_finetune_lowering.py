@@ -99,7 +99,7 @@ def test_native_refit_noop_proof_is_exact_and_preserves_original_config() -> Non
     assert pipeline[2] is model_step
     assert model_step["model"] is model
     assert model_step["refit_params"] is refit_params
-    assert _derive_config_name(pipeline, "") == "config_b2d6a46d"
+    assert _derive_config_name(pipeline, "") == "config_0442a450"
 
 
 def test_native_refit_noop_is_not_serialized_as_pls_fit_metadata() -> None:
@@ -158,7 +158,7 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
     assert result is native_result
     assert dataset.target_queries == [{"partition": "train"}]
     assert result.execution_lane == "host_callback"
-    assert captured["config_name"] == "config_b2d6a46d"
+    assert captured["config_name"] == "config_0442a450"
     assert captured["variant"][2] is model_step
     assert model_step["model"] is model
     assert model_step["refit_params"] is refit_params

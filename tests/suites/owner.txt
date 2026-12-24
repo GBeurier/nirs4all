@@ -291,11 +291,9 @@ tests/unit/operators/filters/test_high_leverage.py
 tests/unit/operators/filters/test_x_outlier.py
 tests/unit/operators/methods/test_n4m_ops.py::TestSNVFixtureParity
 tests/unit/operators/methods/test_n4m_ops.py::TestSNVPLSvsSklearn
-tests/unit/operators/models/test_aom_pls_classifier.py
 tests/unit/operators/models/test_audit_model_selection.py
 tests/unit/operators/models/test_audit_scientific_pls.py
 tests/unit/operators/models/test_pls_accelerated_reference.py
-tests/unit/operators/models/test_pop_pls.py::TestPOPPLSClassifier
 tests/unit/operators/models/test_sklearn_pls.py
 tests/unit/operators/splitters/test_splitters.py
 tests/unit/operators/test_augmentation_splitter_audit.py::test_circular_split_does_not_modify_python_global_rng
@@ -316,12 +314,6 @@ tests/unit/operators/transforms/test_catalog_target_defaults.py
 tests/unit/operators/transforms/test_fck_static.py
 tests/unit/operators/transforms/test_feature_selection.py
 tests/unit/operators/transforms/test_log_transform_crop_transformer.py
-tests/unit/operators/transforms/test_methods_owner_transforms.py::test_savgol_independent_literals_shape_dtype_and_copy
-tests/unit/operators/transforms/test_methods_owner_transforms.py::test_snv_axis_zero_remains_stateless_across_batch_sizes
-tests/unit/operators/transforms/test_methods_owner_transforms.py::test_snv_constants_use_mathematical_expectation
-tests/unit/operators/transforms/test_methods_owner_transforms.py::test_snv_denominator_boundary_precedes_older_owner
-tests/unit/operators/transforms/test_methods_owner_transforms.py::test_snv_independent_literals
-tests/unit/operators/transforms/test_methods_owner_transforms.py::test_snv_unused_denominator_remains_admitted
 tests/unit/operators/transforms/test_norris_williams.py
 tests/unit/operators/transforms/test_orthogonalization.py
 tests/unit/operators/transforms/test_resampler_catalog.py::test_point_count_resampling_matches_per_spectrum_reference

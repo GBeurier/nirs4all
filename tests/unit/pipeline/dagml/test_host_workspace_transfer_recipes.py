@@ -19,7 +19,7 @@ def test_generated_transfer_admits_measured_concrete_candidates(monkeypatch) -> 
 
     monkeypatch.setattr("nirs4all.pipeline.config.component_serialization.deserialize_component", deserialize)
     step = _step(StandardScaler(copy=False, with_std=False), RobustScaler(quantile_range=(20.0, 80.0)), roles.SNV(), pick=2)
-    assert {"sdk-auto-transfer", "nirs4all.operators.transforms.scalers"} <= check_host_pipeline([step, Ridge()])
+    assert {"sdk-auto-transfer"} <= check_host_pipeline([step, Ridge()])
     recipe = _step_to_dsl(step)["preprocessing"]["params"]["config"]["preprocessing_spec"]
     assert recipe["pick"] == 2
     assert recipe["_or_"][0]["params"] == {"copy": False, "with_std": False}

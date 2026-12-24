@@ -1,76 +1,30 @@
-"""Tests for the opt-in ``nirs4all-methods``-backed operators.
+"""The installed ``n4m`` binding and an SNV-PLS pipeline of ``n4m.roles``.
 
-Covers five things:
-
-1. **Packaging / import** — the ``n4m`` binding imports and ``libn4m.so``
-   resolves in the intended env (the operator module reports it available).
-2. **SNV parity vs the methods bit-exact fixture** — the native SNV matches
-   the ``nirs4all-methods`` golden ``snv_v1.json`` fixture (and sklearn) to
-   floating-point precision.
-3. **SNV→PLS parity vs sklearn** — ``MethodsSNV`` → ``MethodsPLS`` matches
-   ``StandardNormalVariate`` → ``PLSRegression`` within tolerance.
-4. **Absent-binding diagnostic** — when the binding is absent, the tests assert
-   the explicit blocker instead of skipping the proof surface.
-5. **Native execution** — the public pipeline reproduces independent fold-wise
-   PLS predictions from the Methods wrappers and scikit-learn.
+1. ``n4m`` loads its library.
+2. ``roles.SNV`` gives the values of the golden ``snv_v1.json`` fixture of ``nirs4all-methods``.
+3. ``roles.PLSRegression`` gives the predictions of scikit-learn, alone and after ``roles.SNV``.
+4. The public pipeline gives the predictions of independent fits on each fold.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-from typing import Any, NoReturn
 
 import numpy as np
 import pytest
+from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
 
-from nirs4all.operators import methods
-
-_REQUIRE_N4M = os.environ.get("NIRS4ALL_REQUIRE_N4M") == "1"
+import nirs4all
+from nirs4all.workspace.store import WorkspaceStore
 
 pytestmark = pytest.mark.methods
-
-MethodsSNV = methods.MethodsSNV
-MethodsPLS = methods.MethodsPLS
 
 # Keep the proof surface self-contained: release CI installs nirs4all-methods as
 # a wheel and must not depend on a developer's sibling source checkout.
 _METHODS_FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "methods"
-
-
-def _assert_useful_unavailable_status(status: dict[str, Any]) -> None:
-    assert status["available"] is False
-    message = str(status["message"])
-    mitigation = str(status["mitigation"])
-    assert "nirs4all-methods" in message
-    assert "n4m" in message
-    assert "MethodsSNV" in message
-    assert "MethodsPLS" in message
-    assert "Install a compatible `nirs4all-methods` wheel" in mitigation
-    assert (
-        status["snv_available"] is False
-        or status["pls_available"] is False
-        or "libn4m" in message
-        or "abi" in message
-        or "library_path" in message
-    )
-
-
-@pytest.fixture
-def methods_available() -> bool:
-    status = methods.methods_binding_status()
-    if status["available"]:
-        return True
-    _assert_useful_unavailable_status(status)
-    if _REQUIRE_N4M:
-        pytest.fail(f"{status['message']} {status['mitigation']}", pytrace=True)
-    return False
-
-
-def _skip_unavailable_binding() -> NoReturn:
-    status = methods.methods_binding_status()
-    pytest.skip(f"{status['message']} {status['mitigation']}")
 
 
 def _hexbe_to_array(hex_list: list[str], rows: int, cols: int) -> np.ndarray:
@@ -79,107 +33,17 @@ def _hexbe_to_array(hex_list: list[str], rows: int, cols: int) -> np.ndarray:
     return np.frombuffer(buf, dtype=">f8").astype(np.float64).reshape(rows, cols)
 
 
-# ----------------------------------------------------------------------
-# 1. Packaging / import
-# ----------------------------------------------------------------------
-
-
 class TestPackaging:
-    def test_binding_status_consumes_installed_n4m_or_reports_blocker(self, methods_available: bool) -> None:
-        status = methods.methods_binding_status()
-        if not methods_available:
-            with pytest.raises(ImportError, match="nirs4all-methods"):
-                MethodsSNV().fit_transform(np.asarray([[1.0, 2.0, 3.0]], dtype=np.float64))
-            with pytest.raises(ImportError, match="nirs4all-methods"):
-                MethodsPLS(n_components=1, cv=2).fit(np.asarray([[1.0, 2.0], [2.0, 3.0]], dtype=np.float64), np.asarray([1.0, 2.0], dtype=np.float64))
-            return
-
-        assert methods.METHODS_AVAILABLE is True
-        assert status["abi_version"]
-        assert status["library_path"]
-        assert Path(str(status["library_path"])).exists()
-
-        X = np.asarray(
-            [
-                [1.0, 2.0, 4.0, 8.0],
-                [2.0, 3.0, 5.0, 7.0],
-                [3.0, 1.0, 4.0, 1.0],
-                [5.0, 9.0, 2.0, 6.0],
-                [8.0, 5.0, 9.0, 7.0],
-                [2.0, 7.0, 1.0, 8.0],
-            ],
-            dtype=np.float64,
-        )
-        y = X[:, 0] - 0.25 * X[:, 2] + 0.1 * X[:, 3]
-        Xs = MethodsSNV().fit_transform(X)
-        np.testing.assert_allclose(Xs.mean(axis=1), 0.0, atol=1e-12)
-        np.testing.assert_allclose(Xs.std(axis=1, ddof=0), 1.0, atol=1e-12)
-
-        pred = MethodsPLS(n_components=2, cv=2, scale_x=True).fit(Xs, y).predict(Xs)
-        assert pred.shape == (X.shape[0],)
-        assert np.all(np.isfinite(pred))
-
-    def test_methods_available(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
-        assert methods.METHODS_AVAILABLE is True
-
-    def test_libn4m_resolves(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
+    def test_libn4m_resolves(self) -> None:
         import n4m
 
         # Loads + queries the embedded libn4m; raises if the .so cannot resolve.
         assert n4m.abi_version()
         assert Path(n4m.library_path()).exists()
 
-    def test_operators_are_fqn_importable(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
-        # The dag-ml path imports operators by fully-qualified name; the FQN
-        # must resolve back to the same classes.
-        import importlib
-
-        mod = importlib.import_module(MethodsSNV.__module__)
-        assert getattr(mod, MethodsSNV.__qualname__) is MethodsSNV
-        assert getattr(mod, MethodsPLS.__qualname__) is MethodsPLS
-
-    def test_params_are_json_serializable(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
-        json.dumps(MethodsSNV(ddof=1).get_params())
-        json.dumps(MethodsPLS(n_components=3, cv=4).get_params())
-
-    def test_set_params_validates_unknown_keys(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
-        # sklearn-contract: set_params with a real param is reflected in
-        # get_params; an unknown param raises ValueError (no silent setattr).
-        snv = MethodsSNV()
-        snv.set_params(ddof=1, with_std=False)
-        assert snv.get_params()["ddof"] == 1
-        assert snv.get_params()["with_std"] is False
-
-        pls = MethodsPLS()
-        pls.set_params(n_components=7, cv=3)
-        assert pls.get_params()["n_components"] == 7
-        assert pls.get_params()["cv"] == 3
-
-        with pytest.raises(ValueError):
-            MethodsSNV().set_params(not_a_param=1)
-        with pytest.raises(ValueError):
-            MethodsPLS().set_params(bogus=2)
-
-
-# ----------------------------------------------------------------------
-# 2. SNV parity vs the methods bit-exact fixture
-# ----------------------------------------------------------------------
-
 
 class TestSNVFixtureParity:
-    def test_snv_matches_methods_golden_fixture(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
+    def test_snv_matches_methods_golden_fixture(self) -> None:
         fixture_path = _METHODS_FIXTURES / "snv_v1.json"
         assert fixture_path.exists(), f"methods SNV fixture missing: {fixture_path}"
         fixture = json.loads(fixture_path.read_text())
@@ -189,14 +53,12 @@ class TestSNVFixtureParity:
         for case in fixture["cases"]:
             params = case["params"]
             expected = _hexbe_to_array(case["output_hex"], rows, cols)
-            got = MethodsSNV(**params).fit_transform(X)
+            got = roles.SNV(**params).fit_transform(X)
             # The repository-local golden was generated by the explicit NumPy
             # row-wise SNV reference; native matches it to floating precision.
             np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12)
 
-    def test_snv_matches_sklearn_default(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
+    def test_snv_matches_sklearn_default(self) -> None:
         fixture_path = _METHODS_FIXTURES / "snv_v1.json"
         assert fixture_path.exists(), f"methods SNV fixture missing: {fixture_path}"
         fixture = json.loads(fixture_path.read_text())
@@ -205,18 +67,12 @@ class TestSNVFixtureParity:
         mu = X.mean(axis=1, keepdims=True)
         sd = X.std(axis=1, ddof=0, keepdims=True)
         ref = (X - mu) / sd
-        got = MethodsSNV().fit_transform(X)
+        got = roles.SNV().fit_transform(X)
         np.testing.assert_allclose(got, ref, rtol=0, atol=1e-12)
 
 
-# ----------------------------------------------------------------------
-# 3. SNV → PLS parity vs sklearn
-# ----------------------------------------------------------------------
-
-
 class TestSNVPLSvsSklearn:
-    def _data(self, methods_available: bool) -> tuple[np.ndarray, np.ndarray]:
-        assert methods_available
+    def _data(self) -> tuple[np.ndarray, np.ndarray]:
         fixture_path = _METHODS_FIXTURES / "synthetic_small_pls2_v1.json"
         if fixture_path.exists():
             fixture = json.loads(fixture_path.read_text())
@@ -232,17 +88,13 @@ class TestSNVPLSvsSklearn:
         y = X[:, 0] - 0.4 * X[:, 5] + 0.02 * rng.standard_normal(60)
         return X, y
 
-    def test_pls_matches_sklearn_on_common_input(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
-        from sklearn.cross_decomposition import PLSRegression
-
-        X, y = self._data(methods_available)
+    def test_pls_matches_sklearn_on_common_input(self) -> None:
+        X, y = self._data()
         # Common SNV input isolates the PLS comparison.
-        Xs = MethodsSNV().fit_transform(X)
+        Xs = roles.SNV().fit_transform(X)
 
-        methods_pls = MethodsPLS(n_components=3, cv=2, scale_x=True).fit(Xs, y)
-        pred_methods = methods_pls.predict(Xs)
+        methods_pls = roles.PLSRegression(n_components=3, scale_x=True).fit(Xs, y)
+        pred_methods = methods_pls.predict(Xs).ravel()
 
         sk = PLSRegression(n_components=3, scale=True).fit(Xs, y)
         pred_sklearn = sk.predict(Xs).ravel()
@@ -250,20 +102,15 @@ class TestSNVPLSvsSklearn:
         max_diff = float(np.max(np.abs(pred_methods - pred_sklearn)))
         assert max_diff < 1e-9, f"methods vs sklearn PLS pred max|diff|={max_diff:.3e}"
 
-    def test_full_snv_pls_pipeline_matches_sklearn(self, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
-        from n4m import roles
-        from sklearn.cross_decomposition import PLSRegression
-
-        X, y = self._data(methods_available)
+    def test_full_snv_pls_pipeline_matches_sklearn(self) -> None:
+        X, y = self._data()
 
         # Methods pipeline.
-        Xs_m = MethodsSNV().fit_transform(X)
-        pred_m = MethodsPLS(n_components=3, cv=2, scale_x=True).fit(Xs_m, y).predict(Xs_m)
+        Xs_m = roles.SNV().fit_transform(X)
+        pred_m = roles.PLSRegression(n_components=3, scale_x=True).fit(Xs_m, y).predict(Xs_m).ravel()
 
-        # Pure-Python nirs4all SNV + sklearn PLS pipeline.
-        Xs_p = roles.SNV().fit_transform(X)
+        # NumPy SNV + sklearn PLS pipeline.
+        Xs_p = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
         pred_p = PLSRegression(n_components=3, scale=True).fit(Xs_p, y).predict(Xs_p).ravel()
 
         rmse_m = float(np.sqrt(np.mean((pred_m - y) ** 2)))
@@ -272,22 +119,8 @@ class TestSNVPLSvsSklearn:
         np.testing.assert_allclose(pred_m, pred_p, rtol=0, atol=1e-8)
 
 
-# ----------------------------------------------------------------------
-# 4. Native execution
-# ----------------------------------------------------------------------
-
-
 class TestNativePipeline:
-    def test_native_snv_pls_matches_fixed_component_fold_oracles(self, tmp_path: Path, methods_available: bool) -> None:
-        if not methods_available:
-            _skip_unavailable_binding()
-        from n4m import roles
-        from sklearn.cross_decomposition import PLSRegression
-        from sklearn.model_selection import ShuffleSplit
-
-        import nirs4all
-        from nirs4all.workspace.store import WorkspaceStore
-
+    def test_native_snv_pls_matches_fixed_component_fold_oracles(self, tmp_path: Path) -> None:
         generated = nirs4all.generate.regression(n_samples=80, random_state=0, target_component=0, engine="dag-ml")
         X = np.asarray(generated.x({}, layout="2d"), dtype=np.float64)
         y = generated.y({}).ravel()
@@ -297,15 +130,15 @@ class TestNativePipeline:
         np.testing.assert_array_equal(X[train_count:], generated.x({"partition": "test"}, layout="2d"))
         splitter = ShuffleSplit(n_splits=2, random_state=0)
         snv = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True)
-        old_snv = MethodsSNV().fit_transform(X)
+        n4m_snv = roles.SNV().fit_transform(X)
         expected = {}
         scopes = [(str(fold), "val", train, val) for fold, (train, val) in enumerate(splitter.split(X[:train_count]))]
         scopes.append(("final", "test", np.arange(train_count), np.arange(train_count, len(X))))
         for fold, partition, train, evaluate in scopes:
             fixed = PLSRegression(n_components=5, scale=True).fit(snv[train], y[train])
             predicted = fixed.predict(snv[evaluate]).ravel()
-            old_pls = MethodsPLS(n_components=5, cv=2).fit(old_snv[train], y[train])
-            np.testing.assert_allclose(old_pls.predict(old_snv[evaluate]), predicted, rtol=0, atol=1e-8)
+            n4m_pls = roles.PLSRegression(n_components=5, scale_x=True).fit(n4m_snv[train], y[train])
+            np.testing.assert_allclose(n4m_pls.predict(n4m_snv[evaluate]).ravel(), predicted, rtol=0, atol=1e-8)
             expected[fold, partition] = (evaluate, predicted)
 
         project = tmp_path / "workspace"

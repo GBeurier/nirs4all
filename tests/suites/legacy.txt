@@ -262,10 +262,6 @@ tests/unit/operators/data/test_merge_config.py::TestMergeMode
 tests/unit/operators/data/test_merge_config.py::TestSelectionStrategy
 tests/unit/operators/data/test_merge_config.py::TestShapeMismatchStrategy
 tests/unit/operators/data/test_rep_fusion.py
-tests/unit/operators/models/test_aom_pls.py::TestOperatorAdjoint
-tests/unit/operators/models/test_aom_pls.py::TestOperatorProperties
-tests/unit/operators/models/test_aom_pls_audit.py
-tests/unit/operators/models/test_aom_ridge_audit.py
 tests/unit/operators/transforms/test_resampler_catalog.py::test_resampling_runs_through_pipeline_controller_and_persists_predictions
 tests/unit/operators/transforms/test_sequence.py
 tests/unit/operators/transforms/test_sequence_domain.py

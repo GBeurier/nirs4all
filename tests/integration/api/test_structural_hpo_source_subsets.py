@@ -157,6 +157,9 @@ def _assert_fit_oracle(observer: _SourceObserver, dataset: Any, catalogue: dict[
         assert selection["columns"] == columns
         np.testing.assert_array_equal(features, X[train][:, columns])
         for node in chains._transforms(recipe):
+            if chains._fitted_by_core(node):
+                features, prediction_features, _ = chains._oracle_transform(chains._operator_name(node), node["params"], features, prediction_features, observer)
+                continue
             fits = [entry for entry in observer.entries if entry["search"] == model["search"] and entry["candidate"] == model["candidate"]
                     and entry["store"] == model["store"] and entry["task"]["phase"] == task["phase"]
                     and entry["task"].get("fold_id") == task.get("fold_id") and entry["task"]["node_plan"]["node_id"] == node["id"]]
@@ -565,7 +568,7 @@ def test_fresh_installed_source_chain_archive_replays_without_fit_or_hpo(monkeyp
                 return [operator for step in value.steps for operator in operators(step[1] if isinstance(step, tuple) else step)]
             return [value]
         fitted = operators(captured)
-        assert [type(operator).__name__ for operator in fitted] == ['ColumnTransformer', 'StandardNormalVariate', 'SavitzkyGolay', 'Ridge']
+        assert [type(operator).__name__ for operator in fitted] == ['ColumnTransformer', 'SNV', 'SavitzkyGolay', 'Ridge']
         selector = next(node for node in expected['graph']['nodes'] if 'nirs4all_structural_source_selection' in node.get('metadata', {}))
         columns = selector['metadata']['nirs4all_structural_source_selection']['columns']
         assert captured.dense_concat_input_layout == selector['metadata']['nirs4all_structural_source_selection']['input_source_layout']
@@ -598,6 +601,6 @@ def test_fresh_installed_source_chain_archive_replays_without_fit_or_hpo(monkeyp
     receipt = json.loads(process.stdout.splitlines()[-1])
     assert receipt["fit_hpo_calls"] == 0 and receipt["evidence"] == evidence
     assert receipt["source_sha256"] == expected["source_sha256"] and receipt["archive_sha256"] == expected["archive_sha256"]
-    assert receipt["chain"] == ["ColumnTransformer", "StandardNormalVariate", "SavitzkyGolay", "Ridge"]
+    assert receipt["chain"] == ["ColumnTransformer", "SNV", "SavitzkyGolay", "Ridge"]
     assert receipt["columns"] == list(range(9, 13)) + list(range(6))
     assert not root.exists() and not (tmp_path / "study").exists()

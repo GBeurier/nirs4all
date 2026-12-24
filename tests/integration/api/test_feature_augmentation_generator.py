@@ -60,9 +60,9 @@ def test_generated_methods_feature_channels_keep_each_candidate_predictions(tmp_
         rows = {str(row["fold_id"]): row for row in validation if row["config_name"] == name}
         assert set(rows) == {"0", "1", "2"}
         # Core's mixed Methods path widens the SDK's float32 feature buffer
-        # before scaling. The all-Python StandardNormalVariate variant keeps float32.
+        # before scaling. A variant without a Methods step keeps float32.
         x_input = x.astype(np.float32)
-        if any(isinstance(op, (roles.Detrend, roles.FirstDerivative, roles.Gaussian)) for op in operations):
+        if any(isinstance(op, (roles.SNV, roles.Detrend, roles.FirstDerivative, roles.Gaussian)) for op in operations):
             x_input = x_input.astype(np.float64)
         expected = np.empty_like(y)
         for fold, (train, val) in enumerate(KFold(3, shuffle=True, random_state=42).split(x)):

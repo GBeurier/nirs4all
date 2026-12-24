@@ -38,6 +38,6 @@ def test_generator_free_canonical_pipeline_deserializes_studio_steps() -> None:
     assert len(variants) == 1
     steps, splitter = _split_pipeline(variants[0])
 
-    assert type(steps[0]).__name__ == "StandardNormalVariate"
+    assert type(steps[0]).__name__ == "SNV"
     assert type(splitter).__name__ == "KFold"
     assert steps[1]["model"].__class__.__name__ == "PLSRegression"

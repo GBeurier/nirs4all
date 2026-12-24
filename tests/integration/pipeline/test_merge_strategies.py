@@ -8,6 +8,8 @@ require Phase 4 branch execution to be complete.
 """
 
 
+from functools import partial
+
 import numpy as np
 import pytest
 from n4m import roles
@@ -181,7 +183,7 @@ class TestMergeModesCombination:
         test_ids = dataset.index_column("sample", test)
         splitter = KFold(3, shuffle=True, random_state=42)
         folds = list(splitter.split(x))
-        transforms = (roles.SNV, roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"))
+        transforms = (roles.SNV, partial(roles.SavitzkyGolay, window_length=11, polyorder=3, mode="interp"))
         pipeline = [splitter, {"branch": [[transform(), PLSRegression(5)] for transform in transforms]}, {"merge": mode}]
 
         with pytest.raises(RtError, match=r"unsupported_shape"):

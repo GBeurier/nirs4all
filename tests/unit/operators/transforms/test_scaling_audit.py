@@ -27,17 +27,6 @@ def test_explicit_trajectory_transposes_and_drops_first_observation():
     np.testing.assert_allclose(roles.Derivate().fit_transform(X.T).T, np.diff(X, axis=0))
 
 
-@pytest.mark.parametrize("transformer", [roles.SNV])
-def test_axis_zero_snv_retains_documented_stateless_batch_statistics(transformer):
-    """OPO-11: document transductive behavior without changing statistics."""
-    training = np.array([[0., 1.], [1., 3.], [2., 5.]])
-    test = np.array([[10., 20.], [11., 21.], [12., 22.]])
-    operator = transformer(axis=0).fit(training)
-    np.testing.assert_array_equal(operator.transform(test[:1]), np.zeros((1, 2)))
-    np.testing.assert_allclose(operator.transform(test), transformer(axis=0).fit_transform(test))
-    assert not np.allclose(operator.transform(test), np.broadcast_to(operator.transform(test[:1]), test.shape))
-
-
 @pytest.mark.parametrize("bounds", [(0., 1.), (2., 4.), (-1., 2.)])
 def test_functional_normalize_maps_matrix_extrema_to_requested_bounds(bounds):
     """OPO-12: preserve the matrix-wide functional range contract."""

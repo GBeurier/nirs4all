@@ -9,6 +9,7 @@ current oracles.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -17,6 +18,7 @@ import pytest
 from n4m import roles
 
 from nirs4all.data import DatasetConfigs
+from tests._historical_snv import HistoricalSNV
 
 from . import _conformance_helpers as H
 from . import _historical_dual as A
@@ -203,6 +205,13 @@ LEGACY_CV_SCORE_DIVERGENCE: dict[str, _LegacyCvScoreDivergence] = {
     },
 }
 
+
+# 1.10.0 rounded the result of SNV to float32 and n4m returns float64. The gap is larger than the tolerance of
+# these cases (Ridge with small alpha values), so their SNV rounds in the same way here.
+FLOAT32_SNV_REFERENCE_CASES = frozenset({
+    "generator_log_range_alpha", "generator_log_range_dict_form", "generator_sample_seeded_alpha",
+    "generator_sample_uniform_alpha",
+})
 
 # SDK 1.10.0 stored regression targets as float32. These measurements are
 # compared, at their original tolerances, with a run on float32-rounded target
@@ -558,6 +567,12 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         _check_native_status(case, current, native)
         assert_float64_targets(current, source, **case.dataset_kwargs)
         dataset = DatasetConfigs(float32_target_copy(source, tmp_path), **case.dataset_kwargs)
+    if case.name in FLOAT32_SNV_REFERENCE_CASES:
+        current, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
+        _check_native_status(case, current, native)
+        H.assert_native_score_evidence(current)
+        steps = [HistoricalSNV() if isinstance(step, roles.SNV) else step for step in case.pipeline]
+        case = replace(case, pipeline_factory=lambda: steps)
     dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
     _check_native_status(case, dagml, native)
     if not native:
@@ -723,7 +738,7 @@ def _assert_cartesian_selection(case: PipelineCase, dataset: Any, historical: di
     data = dataset.get_dataset_at(0)
     x = data.x({"partition": "train"}, layout="2d").astype(float)
     y = data.y({"partition": "train"}).ravel()
-    aliases = {"StandardNormalVariate": "SNV", "MSC": "MSC", "Detrend": "Detr", "FirstDerivative": "1stDer"}
+    aliases = {"SNV": "SNV", "MSC": "MSC", "Detrend": "Detr", "FirstDerivative": "1stDer"}
     names = {row["preprocessings"]: row["config_name"] for row in historical["average_validation_rows"]}
     scores = {row["config_name"]: row["val_score"] for row in dagml.predictions.filter_predictions(partition="val", fold_id="avg")}
     assert len(names) == len(scores) == 6

@@ -335,4 +335,4 @@ def test_variants_before_a_target_transform_keep_their_configuration_name() -> N
     result, _ = H._run_dagml_leg(case, H.make_dataset(case))  # noqa: SLF001
     rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
     assert len({row["config_name"] for row in rows}) == 3 and all(row["config_name"] for row in rows)
-    assert {row["preprocessings"] for row in rows} == {"StandardNormalVariate", "MSC", "Detrend"}
+    assert {row["preprocessings"] for row in rows} == {"SNV", "MSC", "Detrend"}

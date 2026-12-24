@@ -851,7 +851,6 @@ tests/unit/operators/filters/test_metadata.py::TestMetadataFilterValuesToKeep
 tests/unit/operators/filters/test_spectral_quality.py
 tests/unit/operators/filters/test_y_outlier.py
 tests/unit/operators/methods/test_n4m_ops.py::TestNativePipeline
-tests/unit/operators/models/test_aom_pipeline_cv.py
 tests/unit/operators/models/test_multimodal.py::test_classification_does_not_accept_target_masks
 tests/unit/operators/models/test_multimodal.py::test_classifier_fold_local_fit_does_not_learn_held_out_class_or_statistics
 tests/unit/operators/models/test_multimodal.py::test_complete_policy_remains_joint_and_refitting_switches_fitted_state

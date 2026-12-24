@@ -85,7 +85,7 @@ class TestNIRSPipelineIntegration:
             (x, y), engine="dag-ml", verbose=0, save_charts=False,
         )
         wrapped = NIRSPipeline.from_result(result)
-        scaler = result._dagml_refit_artifacts[0]["estimator"].steps[0][1]
+        scaler = result._dagml_refit_artifacts[0]["estimator"].named_steps["minmaxscaler"]
         expected = roles.SNV().fit_transform(scaler.transform(x))
         np.testing.assert_allclose(wrapped.transform(x), expected, atol=1e-12, rtol=1e-12)
         result.close()

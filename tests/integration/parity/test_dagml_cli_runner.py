@@ -616,7 +616,7 @@ def test_public_run_engine_dagml_sweep_fills_per_variant_predictions(inprocess, 
     fold0_train, fold0_val = folds[0]
 
     def predict_one(model: Any, sample_int: int) -> float:
-        return float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d")))).ravel()[0])
+        return float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d"), dtype=float))).ravel()[0])
 
     # Per-variant CV (to pick the winner) + the variant's OWN fold-0 val predictions BY SAMPLE ID.
     def variant_cv_and_fold0(prep_cls: type) -> tuple[float, dict[int, float]]:
@@ -626,7 +626,7 @@ def test_public_run_engine_dagml_sweep_fills_per_variant_predictions(inprocess, 
         fold0_pred: dict[int, float] = {}
         for fold_index, (train_ints, val_ints) in enumerate(folds):
             model = make_pipeline(prep_cls(), PLSRegression(n_components=5))
-            model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
+            model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d"), dtype=float), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
             for sample_int in val_ints:
                 pred = predict_one(model, sample_int)
                 acc[sample_int] = acc.get(sample_int, 0.0) + pred
@@ -2567,8 +2567,8 @@ def test_feature_augmentation_bridge_lowers_to_feature_concat() -> None:
     """
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl
 
-    snv = "n4m:preprocessing.scatter.snv"
-    sg = "nirs4all.operators.transforms.nirs.SavitzkyGolay"
+    snv = "n4m.roles.SNV"
+    sg = "n4m.roles.SavitzkyGolay"
 
     for action in ("extend", "add"):
         dsl = _step_to_dsl({"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=2, deriv=1, mode="interp")], "action": action})

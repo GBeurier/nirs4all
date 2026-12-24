@@ -505,15 +505,14 @@ def test_preprocessing_chains_preserve_order_distinct_nodes_and_every_constructo
 @pytest.mark.parametrize("branch", [
     [], [roles.SNV(), [StandardScaler()]], [roles.SNV(), None], [roles.SNV(), {"preprocessing": StandardScaler()}],
     [roles.SNV(), Ridge()], roles.SNV, roles.SavitzkyGolay, MinMaxScaler(),
-    SNV(axis=0), SNV(axis=True), roles.SNV(ddof=-1), roles.SNV(ddof=0.5), roles.SNV(ddof=True),
-    SNV(copy=False), roles.SNV(with_mean=1), roles.SNV(with_std=0),
+    roles.SNV(zero_spread="nan"), roles.SNV(ddof=-1), roles.SNV(ddof=0.5), roles.SNV(ddof=True),
+    roles.SNV(with_mean=1), roles.SNV(with_std=0),
     roles.SavitzkyGolay(window_length=0, polyorder=0, mode="interp"), roles.SavitzkyGolay(window_length=5.0, polyorder=2, mode="interp"),  # type: ignore[arg-type]
     roles.SavitzkyGolay(window_length=True, polyorder=0, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=-1, mode="interp"),
     roles.SavitzkyGolay(window_length=5, polyorder=5, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2.0, mode="interp"),  # type: ignore[arg-type]
     roles.SavitzkyGolay(window_length=5, polyorder=2, deriv=-1, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, deriv=True, mode="interp"),
     roles.SavitzkyGolay(window_length=5, polyorder=2, delta=0, mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, delta=True, mode="interp"),
     roles.SavitzkyGolay(window_length=5, polyorder=2, delta=float("nan"), mode="interp"), roles.SavitzkyGolay(window_length=5, polyorder=2, delta=float("inf"), mode="interp"),
-    SavitzkyGolay(window_length=5, polyorder=2, copy=False),
 ])
 def test_invalid_preprocessing_chain_refuses_before_native_import_or_fit(branch: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     def forbidden(*args: Any, **kwargs: Any) -> Any:
@@ -524,7 +523,7 @@ def test_invalid_preprocessing_chain_refuses_before_native_import_or_fit(branch:
     monkeypatch.setattr(structural.importlib, "import_module", forbidden)
     for operator in (StandardScaler, roles.SNV, roles.SavitzkyGolay, Ridge, PLSRegression):
         monkeypatch.setattr(operator, "fit", forbidden)
-    with pytest.raises(ValueError, match="(?i)(structural|scaler|normalvariate|savitzkygolay|preprocessing|chains)"):
+    with pytest.raises(ValueError, match="(?i)(structural|scaler|snv|savitzkygolay|preprocessing|chains)"):
         _prepare_structure(pipeline, object(), {"engine": "n4m", "space": {"model.alpha": [0.1], "model.n_components": [2]}}, {})
 
 

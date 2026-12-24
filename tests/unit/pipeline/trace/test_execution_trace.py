@@ -5,9 +5,7 @@ Tests the ExecutionTrace, ExecutionStep, and StepArtifacts classes
 for recording and replaying pipeline execution traces.
 """
 
-from datetime import datetime
 
-import pytest
 
 from nirs4all.pipeline.trace import (
     ExecutionStep,
@@ -153,7 +151,7 @@ class TestExecutionStep:
         data = {
             "step_index": 2,
             "operator_type": "transform",
-            "operator_class": "StandardNormalVariate",
+            "operator_class": "SNV",
             "execution_mode": "predict",
             "artifacts": {
                 "artifact_ids": ["0001:2:all"],
@@ -167,7 +165,7 @@ class TestExecutionStep:
 
         assert step.step_index == 2
         assert step.operator_type == "transform"
-        assert step.operator_class == "StandardNormalVariate"
+        assert step.operator_class == "SNV"
         assert step.execution_mode == StepExecutionMode.PREDICT
         assert "0001:2:all" in step.artifacts.artifact_ids
 

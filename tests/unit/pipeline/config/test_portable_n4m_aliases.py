@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from n4m import roles
 
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -389,3 +390,20 @@ def test_portable_json_envelope_reaches_executable_steps() -> None:
 def test_unknown_portable_model_still_fails_strictly() -> None:
     with pytest.raises(ValueError, match="Could not deserialize component"):
         StepParser().parse({"model": {"class": "n4m.UnknownPortableModel"}})
+
+
+@pytest.mark.parametrize("params, missing", [(None, "window_length, polyorder, mode"), ({"window_length": 7}, "polyorder, mode"), ({"window_length": 7, "polyorder": 2}, "mode")])
+def test_an_incomplete_savitzky_golay_id_warns(params, missing):
+    """The class that left nirs4all had other defaults than n4m."""
+    name = "n4m:preprocessing.derivatives.savitzky_golay"
+    with pytest.warns(UserWarning, match=f"has no {missing}: the defaults of n4m"):
+        role = deserialize_component(name if params is None else {"class": name, "params": params})
+    assert role.get_params() == roles.SavitzkyGolay(**(params or {})).get_params()
+
+
+@pytest.mark.parametrize("role", [roles.SavitzkyGolay(), roles.SavitzkyGolay(window_length=11, mode="interp")])
+def test_a_serialized_savitzky_golay_names_its_three_values(role, recwarn):
+    recipe = serialize_component(role)
+    assert {"window_length", "polyorder", "mode"} <= recipe["params"].keys()
+    assert deserialize_component(recipe).get_params() == role.get_params()
+    assert not recwarn.list

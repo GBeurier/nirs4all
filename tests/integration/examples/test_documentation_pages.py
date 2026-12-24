@@ -41,8 +41,8 @@ PAGES = [
 ]
 COMMON_IMPORTS = """
 import nirs4all
+from n4m import roles
 from n4m.roles import Detrend
-from nirs4all.operators.transforms import SNV, SavitzkyGolay
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit

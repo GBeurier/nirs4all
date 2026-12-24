@@ -67,8 +67,6 @@ def test_augmentation_admits_declared_owner_classes_but_never_constructs_user_cl
             raise AssertionError("admission constructed an unmeasured class")
 
     recipe = [{"feature_augmentation": [[StandardScaler, roles.SNV]], "action": "replace"}, Ridge()]
-    assert check_host_pipeline(recipe) == {
-        "nirs4all.operators.transforms.concat", "nirs4all.operators.transforms.scalers",
-    }
+    assert check_host_pipeline(recipe) == {"nirs4all.operators.transforms.concat"}
     with pytest.raises(ValueError, match="requires measured transform classes"):
         check_host_pipeline([{"feature_augmentation": [[StandardScaler, UnmeasuredScaler]]}, Ridge()])

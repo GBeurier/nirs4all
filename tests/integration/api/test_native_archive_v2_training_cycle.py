@@ -111,7 +111,7 @@ def test_native_archive_training_lowers_defaults_and_refuses_unsupported_pipelin
     defaults = lowerer._portable_methods_pls_params(  # noqa: SLF001 - focused lowering contract
         [
             roles.SNV,
-            roles.SavitzkyGolay,
+            roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
             {"model": PLSRegression(n_components=1)},
         ]
     )

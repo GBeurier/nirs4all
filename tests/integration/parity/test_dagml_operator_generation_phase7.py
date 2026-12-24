@@ -225,7 +225,7 @@ def test_generated_operator_choice_labels_match_dagml() -> None:
     from nirs4all.pipeline.dagml_bridge import operator_choice_variant_label
 
     downstream = [{"model": PLSRegression(n_components=10)}]
-    assert operator_choice_variant_label(roles.SNV, downstream).startswith("90d63b51")
+    assert operator_choice_variant_label(roles.SNV, downstream).startswith("7463e8bc")
     assert operator_choice_variant_label(roles.MSC, downstream).startswith("2a00512e")
     assert operator_choice_variant_label(roles.Detrend, downstream).startswith("6718205f")
 
