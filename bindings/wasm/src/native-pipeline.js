@@ -20,7 +20,7 @@ export class NativePipeline {
     const merged = { ...this.#options, ...options };
     const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
     const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
-    const operands = options.operands === undefined ? '' : `,"operands":${exactJson(options.operands)}`;
+    const operands = options.operands === undefined ? '' : `,"operands":${exactJson(options.operands, true)}`;
     const payload = `{"model":${this.#nativeJson},"dataset":${JSON.stringify(record)}${operands}}`;
     const native = await invoke('pipeline-retrain', payload, merged, {
       methods_library: library(merged), run_id: options.runId ?? `run:retrain:${crypto.randomUUID()}`,
@@ -39,10 +39,12 @@ export async function runPipeline(value, recipe, options = {}) {
   }
   const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
   const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
-  const request = isStack ? { dataset: record, stack: recipe.stack } : { dataset: record, pipeline: recipe };
+  const request = isStack ? { stack: recipe.stack } : { pipeline: recipe ?? null };
   if (options.operands !== undefined) request.operands = options.operands;
   if (options.folds !== undefined) request.folds = options.folds;
-  const native = await invoke('pipeline-run', request, options, {
+  // A rounded integer would train another recipe; dataset cells are real numbers.
+  const payload = exactJson(request, true).slice(0, -1) + ',"dataset":' + exactJson(record) + '}';
+  const native = await invoke('pipeline-run', payload, options, {
     source_id: options.sourceId ?? 'spectra', methods_library: library(options), run_id: options.runId ?? `run:pipeline:${crypto.randomUUID()}`,
   });
   return new NativePipeline(native, options);

@@ -1,10 +1,24 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { NativeMultimodal, NativePipeline, runPipeline } from 'nirs4all';
+import { NativeMultimodal, NativePipeline, runMultimodal, runPipeline } from 'nirs4all';
 
 test('native pipeline refuses a contradictory stack request before dispatch', async () => {
   await assert.rejects(runPipeline(null, { stack: {}, steps: [], candidates: [] }), /exactly one/);
+});
+
+test('native training refuses an integer that JavaScript has rounded', async () => {
+  const io = { dataset: (value) => ({ toJSON: () => value }) };
+  const options = { io, methodsLibrary: 'unused', cli: '/nonexistent/core' };
+  const recipe = (seed) => ({ steps: [{ method_id: 'models.pls.sparse_pls', params: { seed } }], candidates: [{}] });
+  // The dataset holds real numbers of that size.
+  const dataset = { y: [2 ** 60] };
+  for (const [rounded, exact] of [[9007199254740995, 9007199254740995n], [2 ** 53, 2n ** 53n]]) {
+    await assert.rejects(runPipeline(dataset, recipe(rounded), options), /Supply a BigInt/);
+    await assert.rejects(runPipeline(dataset, recipe(exact), options), /ENOENT/);
+    await assert.rejects(runMultimodal(dataset, recipe(rounded), [], options), /Supply a BigInt/);
+    await assert.rejects(runMultimodal(dataset, recipe(exact), [], options), /ENOENT/);
+  }
 });
 
 test('results with a seed above 2^53 are plain JSON and the exact text stays available', () => {

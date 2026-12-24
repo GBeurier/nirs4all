@@ -1,4 +1,5 @@
 import { invoke, library } from './native-cli.js';
+import { exactJson } from './methods/browser-operations.mjs';
 
 export class NativeMultimodal {
   #nativeJson; #options;
@@ -36,13 +37,17 @@ export async function runMultimodal(value, pipeline, sourcePolicies, options = {
   const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
   // A workspace recipe can distinguish a floating parameter (1.0) from an
   // integer (1). Validate one JSON object and pass its original tokens to Core.
-  let payload = { dataset: record, pipeline, source_policies: sourcePolicies };
+  let payload;
   if (typeof pipeline === 'string') {
     const value = JSON.parse(pipeline);
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new TypeError('Expected a native multimodal pipeline JSON object');
     }
     payload = `{"dataset":${JSON.stringify(record)},"pipeline":${pipeline},"source_policies":${JSON.stringify(sourcePolicies)}}`;
+  } else {
+    // A rounded integer would train another recipe.
+    payload = exactJson({ pipeline: pipeline ?? null, source_policies: sourcePolicies }, true).slice(0, -1)
+      + `,"dataset":${JSON.stringify(record)}}`;
   }
   const native = await invoke('native-multimodal-run', payload, options, {
     methods_library: library(options), run_id: options.runId ?? `run:multimodal:${crypto.randomUUID()}`,
