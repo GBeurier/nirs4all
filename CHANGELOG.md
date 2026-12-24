@@ -46,11 +46,6 @@
   gave, rewards the difference of prevalence between targets.
 - `query` accepts `arrays: false`, to list scores without the values of each
   sample. A write returns after its files and their folder are on the disk.
-- A YAML recipe with an unquoted number such as `010`, `1_000` or `1:30` is refused on
-  every host: `n_components: 010` trained 8 components in Python and 10 in JavaScript and
-  Octave. Write plain decimal digits, or quotes for a text. JavaScript, Octave and Rust
-  also refuse an unquoted `yes`, `no`, `on` or `off`, which they read as a text; Python
-  still reads a Boolean.
 - In Node, `runPipeline`, `runMultimodal` and `retrain` refuse a recipe or operand with an
   integer above 2^53 given as a number, which JavaScript has already rounded. Supply a `BigInt`.
 - In Octave, rows predicted by a native pipeline without `sampleIds` are named `predict:0`,

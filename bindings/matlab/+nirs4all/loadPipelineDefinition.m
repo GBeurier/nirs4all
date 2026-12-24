@@ -242,10 +242,6 @@ elseif numel(raw) > 1 && raw(1) == '''' && raw(end) == ''''
 elseif numel(raw) > 1 && raw(1) == '"' && raw(end) == '"'
     value = raw(2:end - 1);
     if any(value == '\'), try, value = jsondecode(raw); catch, end, end
-elseif ~isempty(regexp(raw, ['^([-+]?(0[0-9_]+|[0-9]+_[0-9_]*(\.[0-9_]*)?|[0-9]+\.[0-9]*_[0-9_]*|[0-9][0-9_]*(:[0-5]?[0-9])+(\.[0-9_]*)?)' ...
-        '|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$'], 'once'))
-    error('nirs4all:InvalidYaml', ['ambiguous YAML value ''%s'': write a number in plain decimal digits, ' ...
-        'a Boolean as true or false, and a text in quotes'], raw);
 elseif any(strcmp(raw, {'null', 'Null', 'NULL', '~'}))
     value = [];
 elseif strcmpi(raw, 'true') || strcmpi(raw, 'false')

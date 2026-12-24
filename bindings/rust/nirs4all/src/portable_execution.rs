@@ -1042,7 +1042,9 @@ pub(crate) fn decode_definition(input: &str) -> Result<Value, String> {
             check_json_keys(input)?;
             Ok(value)
         }
-        Err(_) => crate::recipe_yaml::parse(input),
+        Err(_) => serde_yaml::from_str::<serde_yaml::Value>(input)
+            .map_err(|e| e.to_string())
+            .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string())),
     }
 }
 

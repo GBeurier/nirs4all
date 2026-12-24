@@ -1,6 +1,0 @@
-# YAML 1.1 reads 10, YAML 1.2 reads a text.
-pipeline:
-  - class: n4m.SNV
-  - model:
-      class: n4m.PLS
-      params: {n_components: 1_0}

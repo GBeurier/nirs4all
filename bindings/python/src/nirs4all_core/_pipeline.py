@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -11,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from yaml.nodes import MappingNode, ScalarNode
+from yaml.nodes import MappingNode
 
 from ._n4m_roles import n4m_role_method_id, resolves_n4m_role
 
@@ -108,29 +107,7 @@ def _unique_mapping(pairs: Iterable[tuple[Any, Any]]) -> dict[Any, Any]:
     return result
 
 
-# Plain numbers that YAML 1.1 and YAML 1.2 readers decode differently.
-# The words yes, no, on and off stay Booleans in Python.
-_AMBIGUOUS_NUMBER = re.compile(
-    r"[-+]?(0[0-9_]+|[0-9]+_[0-9_]*(\.[0-9_]*)?|[0-9]+\.[0-9]*_[0-9_]*"
-    r"|[0-9][0-9_]*(:[0-5]?[0-9])+(\.[0-9_]*)?)"
-)
-
-
-class RecipeLoader(yaml.SafeLoader):
-    """SafeLoader that refuses the plain numbers other hosts read differently."""
-
-    def compose_scalar_node(self, anchor: dict[Any, Any]) -> ScalarNode:
-        plain = self.peek_event().implicit[0]
-        node = super().compose_scalar_node(anchor)
-        if plain and _AMBIGUOUS_NUMBER.fullmatch(node.value):
-            raise ValueError(
-                f"ambiguous YAML value '{node.value}': write a number in plain decimal digits, "
-                "and a text in quotes"
-            )
-        return node
-
-
-class _PipelineLoader(RecipeLoader):
+class _PipelineLoader(yaml.SafeLoader):
     """Keep PyYAML's safe constructors and reject competing explicit keys."""
 
     def construct_mapping(self, node: MappingNode, deep: bool = False) -> dict[Any, Any]:

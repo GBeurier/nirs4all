@@ -1,7 +1,7 @@
 import { executeBrowserMethods, runBrowserPipeline } from './browser-native-pipeline.js';
 export { runBrowserPipeline };
 export { runBrowserNumericalProcedure, loadBrowserPipeline, predictBrowserPipeline, BrowserNativePipeline } from './browser-native-pipeline.js';
-import { parseDocument, visit } from 'yaml';
+import { parse as parseYaml } from 'yaml';
 import { exactJson, parseExact } from './methods/browser-operations.mjs';
 import { NATIVE_X_AUGMENTATION_CLASS, parseTrainAugmentation } from './native-augmentation.js';
 import { n4mRoleMethodId, resolvesN4mRole } from './n4m-roles.js';
@@ -296,21 +296,9 @@ function importUpstreamCandidate(candidate) {
   }
 }
 
-// Plain scalars that YAML 1.1 and YAML 1.2 readers decode differently.
-const AMBIGUOUS_SCALAR = /^([-+]?(0[0-9_]+|[0-9]+_[0-9_]*(\.[0-9_]*)?|[0-9]+\.[0-9]*_[0-9_]*|[0-9][0-9_]*(:[0-5]?[0-9])+(\.[0-9_]*)?)|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$/;
-
 function parsePipelineText(text) {
   // The YAML 1.2 reader also checks decoded JSON keys before object creation.
-  const document = parseDocument(text, { uniqueKeys: true });
-  if (document.errors.length) throw document.errors[0];
-  visit(document, {
-    Scalar(_, node) {
-      if (node.type === 'PLAIN' && !node.tag && AMBIGUOUS_SCALAR.test(node.source))
-        throw new Error(`ambiguous YAML value '${node.source}': write a number in plain decimal digits, `
-          + 'a Boolean as true or false, and a text in quotes');
-    },
-  });
-  return document.toJS();
+  return parseYaml(text, { uniqueKeys: true });
 }
 
 function clone(value) {

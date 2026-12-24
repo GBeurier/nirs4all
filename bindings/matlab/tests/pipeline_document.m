@@ -50,21 +50,6 @@ for idx = 1:numel(texts)
     assert(isequal(fromFile.pipeline, definition.pipeline));
 end
 
-% These plain scalars have two readings in YAML; a quoted text is exact.
-for text = {'010', '-010', '08', '1_000', '1_0.5', '1:30', '1:30.5', 'yes', 'No', 'OFF'}
-    message = '';
-    try
-        nirs4all.loadPipelineDefinition(sprintf('value: [1, %s]\npipeline: []', text{1}));
-    catch err
-        message = err.message;
-    end
-    assert(~isempty(strfind(message, ['ambiguous YAML value ''' text{1} ''''])));
-    definition = nirs4all.loadPipelineDefinition(sprintf('value: ''%s''\npipeline: [n4m.SNV]', text{1}));
-    assert(strcmp(definition.original_root.value, text{1}));
-end
-definition = nirs4all.loadPipelineDefinition(sprintf('value: [2026-12-24, 10:75]\npipeline: [n4m.SNV]'));
-assert(isequal(definition.original_root.value, {'2026-12-24', '10:75'}));
-
 % DAG-ML reads a DSL recipe: the client only writes the struct as JSON.
 dsl = struct('schema', 'dag-ml.pipeline-dsl.v1', 'dsl', {{struct('model', ...
     struct('class', 'n4m:models.regularized.ridge', 'params', struct('alpha', struct('_or_', {{0.5}}))))}});

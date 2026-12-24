@@ -1,11 +1,9 @@
 """Document retention at the public loader boundary; no model fitting."""
 
 import json
-import re
 import tempfile
 import unittest
 from copy import deepcopy
-from datetime import date
 from pathlib import Path
 
 import nirs4all_core as n4core
@@ -24,25 +22,6 @@ class PipelineDocumentTests(unittest.TestCase):
                 for source in (text, path):
                     with self.subTest(source=source), self.assertRaisesRegex(ValueError, "Duplicate pipeline key 'test_size'"):
                         n4core.parse_execution_plan(source)
-
-    def test_yaml_numbers_with_two_readings_are_refused(self):
-        for text in ("010", "-010", "+07", "08", "1_000", "1_0.5", "1.0_5", "1:30", "1:30:45", "1:30.5"):
-            for form in ("{}", "[1, {}]", "{{{}: 1}}"):
-                with self.subTest(text=text, form=form), self.assertRaisesRegex(ValueError, f"ambiguous YAML value '{re.escape(text)}'"):
-                    n4core.load_pipeline_definition(f"value: {form.format(text)}\npipeline: []")
-            for quoted in (f"'{text}'", f'"{text}"', f"!!str {text}"):
-                definition = n4core.load_pipeline_definition(f"value: {quoted}\npipeline: []")
-                self.assertEqual(definition.as_dict()["value"], text)
-
-    def test_yaml_texts_dates_and_boolean_words_keep_their_reading(self):
-        definition = n4core.load_pipeline_definition(
-            "day: 2026-12-24\nratio: 10:75\nversion: 1.2.3_4\nwords: [yes, no, on, off]\nnumbers: [0, 10, 0.5]\npipeline: []"
-        ).as_dict()
-        self.assertEqual(definition.pop("pipeline"), [])
-        self.assertEqual(definition, {
-            "day": date(2026, 12, 24), "ratio": "10:75", "version": "1.2.3_4",
-            "words": [True, False, True, False], "numbers": [0, 10, 0.5],
-        })
 
     def test_yaml_explicit_override_of_inherited_default_is_unambiguous(self):
         definition = n4core.load_pipeline_definition(
