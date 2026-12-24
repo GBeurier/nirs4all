@@ -565,15 +565,20 @@ To predict with that archive, use the version of nirs4all that the message names
 | --- | --- |
 | `AOMRidgeRegressor` | `AOMRidgeSuperblock`. For another `selection`: `AOMRidgeGlobal`, `AOMRidgeActiveSuperblock` or `AOMRidgeMKLSuperblock` |
 | `AOMRidgePLS` | `AOMRidgePLSSuperblock(ridge_space="scores")`, for `block_scaling="none"` |
+| `AOMRidgePLSCV` | `AOMRidgePLSSuperblock(ridge_space="scores", block_scaling="none")`, with the grids of components and penalties |
 | `AOMMultiKernelRidge` | `AOMRidgeMKLSuperblock(block_scaling="trace")`, for the weights `uniform` and `kta` |
+| `AOMKernelizer` | `AOMRidgeMKLSuperblock(block_scaling="trace", weight_strategy="uniform", mkl_top_k=9, return_kernels=True)` |
+| `AOMPLSClassifier` | `AOMPLSDA`. `POPPLSClassifier`: `AOMPLSDA(selection="per_component")` |
+| `AOMRidgeClassifier` | `AOMRidgeClassifier` |
 | `SingleChainPLSRidge`, `HardAOMChainPLSRidge`, `SoftAOMChainPLSRidge` | `AOMChainRidgePLS` with `policy="single"`, `"hard"` or `"soft"` |
 
 Give the same operators, folds and penalties: the default banks are not the same.
-These classes were removed and have no equal: `AOMPLSClassifier`, `POPPLSClassifier`,
-`AOMRidgeClassifier`, `AOMRidgePLSCV`, `AOMRidgeAutoSelector`, `AOMRidgeBlender`,
-`AOMMultiBranchMKL`, `AOMLocalRidge`, `AOMKernelizer`, `SparseMultiKernelRidge`,
-`FastAOMPLSRidge`, `FastAOMConfig` and the operators with their banks.
-`roles.AOMRidgeBlender` has the same name and blends other candidates.
+The two classifiers are new implementations, and their results are not those of 1.10.0.
+The page of each method in the Methods documentation lists the differences.
+These classes were removed and have no equal: `AOMRidgeAutoSelector`, `AOMRidgeBlender`,
+`AOMMultiBranchMKL`, `AOMLocalRidge`, `SparseMultiKernelRidge`, `FastAOMPLSRidge`,
+`FastAOMConfig` and the operators with their banks. `roles.AOMRidgeBlender` has the same
+name and blends other candidates.
 
 ## Workspaces
 

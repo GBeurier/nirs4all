@@ -18,14 +18,19 @@ _OLD_STEPS: dict[str, tuple[str, dict[str, Any]]] = {
 REPLACEMENTS = {
     "AOMRidgeRegressor": "roles.AOMRidgeSuperblock, or AOMRidgeGlobal, AOMRidgeActiveSuperblock, AOMRidgeMKLSuperblock for another selection",
     "AOMRidgePLS": "roles.AOMRidgePLSSuperblock(ridge_space='scores')",
+    "AOMRidgePLSCV": "roles.AOMRidgePLSSuperblock(ridge_space='scores', block_scaling='none')",
     "AOMMultiKernelRidge": "roles.AOMRidgeMKLSuperblock(block_scaling='trace')",
+    "AOMKernelizer": "roles.AOMRidgeMKLSuperblock(block_scaling='trace', weight_strategy='uniform', mkl_top_k=9, return_kernels=True)",
+    "AOMPLSClassifier": "roles.AOMPLSDA",
+    "POPPLSClassifier": "roles.AOMPLSDA(selection='per_component')",
+    "AOMRidgeClassifier": "roles.AOMRidgeClassifier",
     **{f"{name}PLSRidge": f"roles.AOMChainRidgePLS(policy='{policy}')" for name, policy in (("SingleChain", "single"), ("HardAOMChain", "hard"), ("SoftAOMChain", "soft"))},
     "AOMPLSAomlibRegressor": "model_selection.aom_search.AOMPLSRegressor(max_components=n_components, scale_x=False, scale_y=False)",
     "MethodsPLS": "roles.PLSRegression(scale_x=True)",
     "savgol": "roles.SavitzkyGolay(window_length=11, polyorder=3, mode='interp')",
 }
 _NO_REPLACEMENT = (
-    "AOMPLSClassifier POPPLSClassifier AOMRidgeClassifier AOMRidgePLSCV AOMRidgeBlender AOMRidgeAutoSelector AOMMultiBranchMKL AOMLocalRidge AOMKernelizer SparseMultiKernelRidge FastAOMPLSRidge FastAOMConfig "
+    "AOMRidgeBlender AOMRidgeAutoSelector AOMMultiBranchMKL AOMLocalRidge SparseMultiKernelRidge FastAOMPLSRidge FastAOMConfig "
     "LinearSpectralOperator IdentityOperator SavitzkyGolayOperator DetrendProjectionOperator ComposedOperator NorrisWilliamsOperator FiniteDifferenceOperator WhittakerOperator "
     "default_operator_bank default_bank compact_bank extended_bank bank_by_name")
 _NAMES = {*_OLD_STEPS, *REPLACEMENTS, *_NO_REPLACEMENT.split()}
