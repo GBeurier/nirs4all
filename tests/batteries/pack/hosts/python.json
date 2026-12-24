@@ -26,12 +26,6 @@
       "message": "libn4m ShapeMismatch (3)",
       "kind": "scope",
       "reason": "Methods refuses three targets without a detail text."
-    },
-    "augmentation.splines.spline_y_perturbations#augmenter@batch": {
-      "stage": "pipeline",
-      "message": "Core Methods requires a binding for the distinct per-fold host feature tables",
-      "kind": "scope",
-      "reason": "With all rows in one call this node uses the range of these rows, so the SDK augments inside each fold. That route has no Methods downstream model; a Python model works."
     }
   },
   "defects": {},

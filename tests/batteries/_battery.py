@@ -137,12 +137,17 @@ def draws_per_row(case: dict[str, Any]) -> bool:
     return "variation_scope" not in parameters and "y" not in case["inputs"] and case.get("scope") != "batch"
 
 
-def augmented_rows(case: dict[str, Any], data: Fixture) -> tuple[np.ndarray, np.ndarray]:
-    """One augmented child per training row, drawn once before the folds.
+def draws_in_folds(case: dict[str, Any]) -> bool:
+    """Whether the children come from the training rows of each fold: in one call this node uses the range of all its rows."""
+    return case["node"] == "augmentation.splines.spline_y_perturbations" and case.get("scope") == "batch"
+
+
+def augmented_rows(case: dict[str, Any], data: Fixture, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """One augmented child for each of ``rows``.
 
     The SDK stores spectra as float32, so a child has that precision.
     """
-    x, y, operands = data.x[data.train], data.y[data.train], fit_inputs(case, data, data.train)
+    x, y, operands = data.x[rows], data.y[rows], fit_inputs(case, data, rows)
     if draws_per_row(case):
         children = np.vstack([methods_node(case["node"], {**case["parameters"], "seed": i}).augment(x[i : i + 1], **operands) for i in range(len(x))])
     elif "y" in case["inputs"]:
@@ -158,8 +163,9 @@ def direct_predict(case: dict[str, Any], data: Fixture, fit: np.ndarray, query: 
     if case["role"] == "splitter":
         return downstream().fit(x[fit], y[fit]).predict(x[query])
     if case["role"] == "augmenter":
-        new_x, new_y = augmented_rows(case, data)
-        children = np.searchsorted(data.train, fit)
+        drawn = fit if draws_in_folds(case) else data.train  # drawn once before the folds, except draws_in_folds
+        new_x, new_y = augmented_rows(case, data, drawn)
+        children = np.searchsorted(drawn, fit)
         return downstream().fit(np.vstack([x[fit], new_x[children]]), np.concatenate([y[fit], new_y[children]])).predict(x[query])
     node = methods_node(case["node"], case["parameters"]) if node is None else node
     given = y[fit] if {"y", "labels"} & set(case["inputs"]) else None
