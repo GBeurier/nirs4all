@@ -674,6 +674,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   `curvature_type="concave"`, and with `"convex"`. SDK 1.10.0 documented both
   names and refused them. A concave baseline bends down at the edges, like
   `"frown"`, and a convex one bends up, like `"smile"`.
+- `sample_augmentation`, a transform and then a `mean` of branches, with an
+  export that predicts like the run.
 - Preprocessing steps and `y_processing` before the base models of a
   `MetaModel`, or between them. Each base model fits its own steps in every
   inner fold. `y_processing` applies to the base models; the meta-model learns

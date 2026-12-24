@@ -132,11 +132,14 @@ class DuplicationBranchMergeTransformer:
         return self._as_2d(current)
 
 
-class DuplicationFusionEstimator(RegressorMixin, DuplicationBranchMergeTransformer):
+class DuplicationFusionEstimator(RegressorMixin, DuplicationBranchMergeTransformer, BaseEstimator):
     """Fit branch-local models on one native training pool and average predictions."""
 
     def __init__(self, branches: list[dict[str, Any]], merge_mode: str = "all") -> None:
         super().__init__(branches, merge_mode)
+
+    def __sklearn_is_fitted__(self) -> bool:
+        return hasattr(self, "_fitted_branches")
 
     def predict(self, X: Any) -> np.ndarray:
         x = np.asarray(X)

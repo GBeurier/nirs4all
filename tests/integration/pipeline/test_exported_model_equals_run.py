@@ -136,6 +136,7 @@ SHAPES = {
     "two_models_after_an_augmentation": Shape(lambda: [CV, _noise(), FLAT, _pca(), NEAR], 2),
     "augmented_twice": Shape(lambda: [CV, _noise(), _pca(5), _noise(7), NEAR]),
     "augmented_mean": Shape(lambda: [_noise(), CV, {"branch": [[LINEAR], [_pca(), NEAR]]}, MEAN]),
+    "augmented_and_scaled_mean": Shape(lambda: [_noise(), StandardScaler(), CV, {"branch": [[LINEAR], [_pca(), NEAR]]}, MEAN]),
     # added and joined features
     "added_features_before_two_models": Shape(lambda: [CV, {"feature_augmentation": [StandardScaler, Normalizer], "action": "extend"}, FLAT, NEAR], 2),
     "joined_transforms_in_a_branch": Shape(lambda: [CV, {"branch": [[{"concat_transform": [_pca(), Normalizer()]}, LINEAR, NEAR], [FLAT]]}, MEAN]),
