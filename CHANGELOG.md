@@ -259,8 +259,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the order of the candidates. In SDK 1.10.0 the candidate whose thread
   finished first won: with the same rows as source and target, 12 identical
   calls gave 6 different winners.
-- `CSVVariationGenerator`, `RealDataFitter`, `RealBandFitter` and
-  `compute_spectral_properties` use seed 0 by default. The same data give the
+- `CSVVariationGenerator`, `RealDataFitter`, `RealBandFitter`,
+  `compute_spectral_properties`, `compute_adversarial_validation_auc`,
+  `compute_spectral_realism_scorecard` and `validate_against_benchmark` use
+  seed 0 by default. The same data give the
   same files and the same measures. Pass `random_state=None` for new draws.
 
 ### Loading files
@@ -1105,7 +1107,13 @@ refused now get a message that says what to write instead.
 - **`nirs4all.run` writes a Core project. SDK 1.11 does not open the
   `store.sqlite` workspaces of SDK 1.10.0 and has no converter.** Use a new
   directory, and keep the old environment to read old results.
-  `nirs4all workspace convert` and `copy-v5` are removed.
+  `nirs4all workspace convert` and `copy-v5` are removed. So are
+  `nirs4all.workspace.upgrade` (`upgrade_workspace_copy`) and, in
+  `nirs4all.workspace.compat`, `ConversionRequired`, `build_conversion_command`,
+  `default_conversion_output`, `warn_if_legacy_workspace` and
+  `TARGET_WORKSPACE_FORMAT`. Code that caught `ConversionRequired` catches
+  `UnsupportedWorkspace` of the same module. `WorkspaceFormatInfo` has
+  `supported` in place of `conversion_required` and `conversion_command`.
 - A default run keeps the fitted model of any pipeline that trains,
   including your own transforms, filters, estimators and Torch modules.
   A metadata branch with one model per partition and no merge keeps its
@@ -1295,7 +1303,8 @@ refused now get a message that says what to write instead.
     components, 5 folds and the compact bank of the AOM paper, instead of 3
     components, 3 folds and other operators. The error of `AOMPLS` goes from 0.149 to
     0.133. The migration guide has the old settings. `scale_x` and `scale_y`, which
-    had no effect, are refused.
+    had no effect, are refused. So are `center_x` and `center_y` of the POP classes,
+    and all four in `roles.AOMOperatorPLSStack`. Remove them: the result is the same.
   - `roles.AOMRidgePLSSuperblock`, `roles.AOMPLSSuperblock` and
     `roles.AOMChainRidgePLS`: 1 to 15 components are tried, not 2 only.
     `pls_components=(2,)` gives the old choice.

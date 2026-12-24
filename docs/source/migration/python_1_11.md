@@ -65,7 +65,7 @@ Version 1.10 ran these cases and could give a wrong result. The error of 1.11 sa
 | Regression targets written `1,234.5` or `1234,5` | Write `1234.5` |
 | Training and test files with other wavelengths | Give both files the same bands. For a file without a row of band names, declare `has_header: false` |
 | One targets file for both training and test rows | Give one file for each |
-| `scale_x` or `scale_y` in `AOMPLSRegressor`, `POPPLSRegressor`, `roles.AOMPLS` or `roles.POPPLS` | Remove it. It never had an effect |
+| `scale_x` or `scale_y` in `AOMPLSRegressor`, `POPPLSRegressor`, `roles.AOMPLS` or `roles.POPPLS`; `center_x` or `center_y` in the POP classes; all four in `roles.AOMOperatorPLSStack` | Remove it. It never had an effect |
 
 ## Results that move without a message
 

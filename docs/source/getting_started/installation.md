@@ -115,7 +115,7 @@ operations.
 python -c 'from nirs4all_core import native_workspace_capabilities as caps; print(sorted(caps()["operations"]))'
 ```
 
-Look for `copy_sdk_v5` and `identity` before following the
+Look for `identity` before following the
 {doc}`workspace guide </reference/workspace>`. This query runs without a
 project and does not launch model controllers.
 
