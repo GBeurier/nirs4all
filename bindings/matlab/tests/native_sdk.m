@@ -77,6 +77,8 @@ assert(isequal(block.sample_ids(:).', names));   % query order, not sorted
 expected = ridge(X, y, 0.75, unseen);
 close(block.values, expected, 1e-10);
 assert(isequaln(nirs4all.fromNativeJSON(nativeJson), outcome));
+unnamed = model.predict(unseen);
+assert(isequal(unnamed.outputs(1).predictions(1).sample_ids(:).', {'predict:0', 'predict:1', 'predict:2', 'predict:3'}));
 one = model.predict(unseen(4, :), 'sampleIds', 'b');
 assert(isequal(one.outputs(1).predictions(1).values, block.values(4)));
 refuses(@() model.predict(unseen, 'sampleIds', 1:4), 'nirs4all:SampleIds');
