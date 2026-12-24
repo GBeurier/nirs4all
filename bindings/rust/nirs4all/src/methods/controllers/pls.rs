@@ -827,8 +827,12 @@ mod pls_controller {
             let context = Context::new().map_err(|error| {
                 MethodsPlsController::native_error("ridge_context_create", error)
             })?;
-            let config = Config::new().map_err(|error| {
+            let mut config = Config::new().map_err(|error| {
                 MethodsPlsController::native_error("ridge_config_create", error)
+            })?;
+            // This controller stands for scikit-learn's Ridge, which centres and does not scale.
+            config.set_scale_x(false).map_err(|error| {
+                MethodsPlsController::native_error("ridge_config_scale_x", error)
             })?;
             let x = MatrixRef::row_major(&features.values, features.rows, features.cols)
                 .map_err(|error| MethodsPlsController::native_error("ridge_fit_features", error))?;

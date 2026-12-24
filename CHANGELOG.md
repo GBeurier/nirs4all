@@ -42,6 +42,10 @@
   the `threshold` of `filters.y_outlier` (`YOutlierFilter`), 1.5 in 1.10, and a parameter
   that the chosen candidate sets and another candidate leaves out (`huber_k` of
   `robust_pls`: 1.345 in 1.10).
+- **Recheck a Python stack of PLS models with a final scikit-learn `Ridge` and
+  `engine="native"`.** The predictions of the PLS models were scaled before the `Ridge`,
+  which scikit-learn does not do. In one example the predictions move by up to 0.025, for
+  targets around 10. A saved model predicts as before; train it again for the right values.
 - A search saved with 0.10.0 loads and predicts as before, but `resume_tuning` refuses
   it, because Methods 1.11 has another search engine. Finish a search before the update,
   or run it again.

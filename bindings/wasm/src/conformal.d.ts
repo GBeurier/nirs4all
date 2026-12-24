@@ -23,6 +23,7 @@ export class CalibratedWorkflow {
   export(): Uint8Array;
 }
 export function calibrate(model: Workflow | Uint8Array, value: unknown, options?: Record<string, unknown>): Promise<CalibratedWorkflow>;
+/** Match the rows by `sample_ids`: a model trained in JavaScript returns them sorted by ID, a model of another host in your order. */
 export function predictCalibrated(model: CalibratedWorkflow | Uint8Array, value: unknown, options?: Record<string, unknown>): Promise<CalibratedPrediction>;
 export function conformalMetrics(model: CalibratedWorkflow, prediction: CalibratedPrediction, truth: { sample_ids: string[]; values: number[][] }): Promise<Record<string, unknown>>;
 export function loadCalibrated(archive: Uint8Array, options?: Record<string, unknown>): Promise<CalibratedWorkflow>;
