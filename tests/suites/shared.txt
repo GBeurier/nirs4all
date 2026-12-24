@@ -627,6 +627,7 @@ tests/integration/pipeline/test_exported_model_equals_run.py
 tests/integration/pipeline/test_flexible_inputs_integration.py
 tests/integration/pipeline/test_grid_over_fixed_params.py
 tests/integration/pipeline/test_groupsplit_integration.py
+tests/integration/pipeline/test_held_out_rows_stay_out_of_the_fit.py
 tests/integration/pipeline/test_merge_auto_detect.py
 tests/integration/pipeline/test_merge_strategies.py::TestMergeAutoDetectsBranchType
 tests/integration/pipeline/test_merge_strategies.py::TestSourceMergeUnifiedSyntax
