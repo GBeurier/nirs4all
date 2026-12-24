@@ -68,17 +68,21 @@ def _no_completed_trial(tuning_result: Any) -> str | None:
     return f"None of the {len(trials)} tuning trials completed, so there are no best parameters and no fitted model.{first}"
 
 
-def _winner_score(y_true: Any | None, y_pred: Any, metric: str, given: float) -> float:
+def _winner_score(y_true: Any | None, y_pred: Any, metric: str, given: float | None) -> float:
     """Return the score of the projected predictions, or the given one if it cannot be computed."""
 
     if y_true is None:
+        if given is None:
+            raise ValueError("winner projection requires winner_y_true or winner_score")
         return given
     try:
         computed = float(cast(float, evaluate_metric(y_true, y_pred, metric)))
     except ValueError as exc:
+        if given is None:
+            raise ValueError(f"The winner score cannot be computed: {exc}. Give another winner_metric, or the winner_score") from exc
         warnings.warn(f"The winner score {given:g} is reported as given: {exc}", UserWarning, stacklevel=4)
         return given
-    if not math.isclose(computed, given, rel_tol=1e-3, abs_tol=1e-9):
+    if given is not None and not math.isclose(computed, given, rel_tol=1e-3, abs_tol=1e-9):
         warnings.warn(
             f"The given winner score {given:g} is not the {metric} of the winner predictions. The result reports the computed value {computed:g}.",
             UserWarning,
@@ -104,8 +108,7 @@ def _winner_predictions(
         raise ValueError("winner projection requires a refit_estimator on ObjectiveTuningRunResult")
     if not hasattr(result.refit_estimator, "predict"):
         raise TypeError("winner projection requires refit_estimator.predict")
-    if winner_score is None or not winner_metric:
-        raise ValueError("winner projection requires explicit winner_score and winner_metric")
+    winner_metric = winner_metric or result.tuning_result.tuning.metric
 
     y_pred = _as_1d_array(result.refit_estimator.predict(winner_x), name="winner predictions")
     n_samples = len(y_pred)
@@ -126,7 +129,7 @@ def _winner_predictions(
             raise ValueError(f"winner_sample_ids contains {len(sample_ids)} samples but predict() returned {n_samples} predictions")
         metadata["physical_sample_id"] = sample_ids
 
-    score = _winner_score(y_true, y_pred, winner_metric, float(winner_score))
+    score = _winner_score(y_true, y_pred, winner_metric, None if winner_score is None else float(winner_score))
     predictions = Predictions()
     estimator_name = winner_model_name or type(result.refit_estimator).__name__
     predictions.add_prediction(
@@ -173,10 +176,10 @@ def project_objective_tuning_to_run_result(
 
     By default, the carrier contains zero prediction rows.  When ``winner_x`` is
     supplied, the function calls the refit estimator's ``predict`` method and
-    inserts a single ``fold_id="final"`` prediction row.  In that mode
-    ``winner_score`` and ``winner_metric`` are required. With ``winner_y_true``, the
+    inserts a single ``fold_id="final"`` prediction row.  With ``winner_y_true``, the
     row reports the metric computed from its own predictions, and a warning names a
-    ``winner_score`` that differs. Without ``winner_y_true``, it reports ``winner_score``.
+    ``winner_score`` that differs. Without ``winner_y_true``, ``winner_score`` is
+    required and reported. ``winner_metric`` defaults to the metric of the tuning.
     """
 
     if not isinstance(result, ObjectiveTuningRunResult):

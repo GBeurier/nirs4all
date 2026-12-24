@@ -99,7 +99,6 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
                 winner=nirs4all.TuningWinner(
                     X=X_cal,
                     y_true=y_cal,
-                    score=0.3,
                     metric="rmse",
                     sample_ids=calibration_ids,
                     model_name="RidgeNativeTuned",

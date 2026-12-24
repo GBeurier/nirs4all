@@ -402,7 +402,6 @@ tuning = nirs4all.NativeTuning(
     winner=nirs4all.TuningWinner(
         X=X_cal,
         y_true=y_cal,
-        score=0.3,
         metric="rmse",
         sample_ids=["cal-001", "cal-002", "cal-003", "cal-004"],
     ),
@@ -1077,8 +1076,9 @@ payload. The typed helper form `TuningWinner(dataset=..., selector=...)`
 projects the same selected cohort into `RunResult.best`, preserving physical
 sample ids, optional groups, and selected metadata columns for calibration and
 audit, and rejects the same mixed `dataset` + explicit `X`/`y_true` payloads.
-Use one representation per cohort. `TuningWinner.score` must be a finite number,
-not a boolean or numeric string. `TuningWinner.metadata` and raw
+Use one representation per cohort. `TuningWinner.score` is optional: the result
+reports the metric computed from the winner predictions. A given score must be a
+finite number, not a boolean or numeric string. `TuningWinner.metadata` and raw
 `NativeTuning.winner.metadata` use the same strict metadata key rule as
 `TuningScoreData`; their values must also stay strict JSON-native and finite.
 `TuningWinner.metric`, `dataset_name`, `model_name` and `task_type` are strict

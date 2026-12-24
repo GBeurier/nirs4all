@@ -93,12 +93,22 @@ def test_project_objective_tuning_to_run_result_projects_explicit_winner_predict
     }
 
 
-def test_project_objective_tuning_to_run_result_requires_winner_score_and_metric() -> None:
-    with pytest.raises(ValueError, match="winner_score and winner_metric"):
+def test_winner_without_score_reports_the_score_of_its_predictions(recwarn: pytest.WarningsRecorder) -> None:
+    run = ObjectiveTuningRunResult(tuning_result=_result(), refit_estimator=_PredictingEstimator())
+    projected = project_objective_tuning_to_run_result(run, winner_x=np.asarray([[1.0], [2.0]]), winner_y_true=np.asarray([1.5, 2.5]))
+
+    # The errors are 0.25 and 0.25. The metric is the one of the tuning.
+    [entry] = projected.filter(fold_id="final")
+    assert entry["metric"] == "rmse"
+    assert projected.best_score == pytest.approx(0.25)
+    assert not recwarn.list
+
+
+def test_winner_without_score_and_targets_is_refused() -> None:
+    with pytest.raises(ValueError, match="winner_y_true or winner_score"):
         project_objective_tuning_to_run_result(
             ObjectiveTuningRunResult(tuning_result=_result(), refit_estimator=_PredictingEstimator()),
             winner_x=np.asarray([[1.0], [2.0]]),
-            winner_score=0.1,
         )
 
 

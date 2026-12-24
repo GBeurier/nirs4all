@@ -405,7 +405,6 @@ tuning = nirs4all.NativeTuning(
     winner=nirs4all.TuningWinner(
         X=X_external_test,
         y_true=y_external_test,
-        score=0.42,
         metric="rmse",
         sample_ids=physical_sample_ids,
     ),
@@ -1063,22 +1062,21 @@ separate and available via `get_tuning_space_schema()` and
 `tuning_space_schema_json()`.
 
 The same helper can also project an explicit refit winner prediction when the
-caller supplies `winner_x`, `winner_score`, and `winner_metric`:
+caller supplies `winner_x` and `winner_y_true`:
 
 ```python
 run_result = project_objective_tuning_to_run_result(
     objective_result,
     winner_x=X_external_test,
     winner_y_true=y_external_test,
-    winner_score=0.42,
     winner_metric="rmse",
     winner_sample_ids=physical_sample_ids,
 )
 ```
 
 In that mode, the projection helper calls `refit_estimator.predict(winner_x)` and
-reports the `winner_metric` of these predictions. Without `winner_y_true`, it
-reports `winner_score`. The public `run(tuning=...)`
+reports the `winner_metric` of these predictions, by default the metric of the
+tuning. Without `winner_y_true`, `winner_score` is required and reported. The public `run(tuning=...)`
 single-estimator/linear array subset feeds this projection through its `winner`
 block. The remaining public gate is the broader compiler/wiring for splitters,
 branches, dataset loaders, non-linear preprocessing graphs, and complete
@@ -1107,7 +1105,6 @@ run_result = nirs4all.tune_single_estimator(
     y_score=y_score,
     winner_x=X_external_test,
     winner_y_true=y_external_test,
-    winner_score=0.42,
     winner_metric="rmse",
     winner_sample_ids=physical_sample_ids,
 )
@@ -1154,7 +1151,6 @@ run_result = nirs4all.tune_single_estimator(
         winner=nirs4all.TuningWinner(
             X=X_calibration,
             y_true=y_calibration,
-            score=0.42,
             metric="rmse",
             physical_sample_ids=calibration_sample_ids,
         ),
@@ -1201,7 +1197,6 @@ result = nirs4all.tune_single_estimator(
     y_score=y_score,
     winner_x=X_calibration,
     winner_y_true=y_calibration,
-    winner_score=0.42,
     winner_metric="rmse",
     winner_sample_ids=calibration_sample_ids,
     calibration=nirs4all.TuningCalibration(

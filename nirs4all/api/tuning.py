@@ -807,7 +807,7 @@ def tune_single_estimator(
     if "calibration_data" in calibration_payload:
         raise ValueError("calibration payload must not include calibration_data; tune_single_estimator uses the projected winner entry")
     if not run_result.best:
-        raise ValueError("calibration requires a projected winner entry; provide winner_x, winner_y_true, winner_score, winner_metric and winner_sample_ids")
+        raise ValueError("calibration requires a projected winner entry; provide winner_x, winner_y_true and winner_sample_ids")
 
     from nirs4all.api.calibrate import calibrate
 
