@@ -117,6 +117,16 @@ models. They are not connected to the `nirs4all` package.
 | Write a linear model in ONNX | `nirs4all.export_onnx_linear` | — | — | `writeOnnxLinear`, from an ONNX graph that you supply |
 | Predict from that ONNX model | `core.predict_onnx_linear` | — | — | `predictOnnxLinear` |
 
+There are two kinds of `.n4a` files. Open each one with the functions of its row:
+
+- `core.run`, `nirs4all_native_run`, `run` in MATLAB/Octave and `run` in JavaScript write a
+  file for the function `predict` (`nirs4all_native_predict` in R). A file that the JavaScript
+  `run` wrote opens in JavaScript only. JavaScript opens the files of the three other languages.
+- The functions of the row "Train and write a standard `.n4a` file" write a file for the
+  row "Predict from it". Every language opens the files of the others.
+  [A first model](getting_started.md#a-first-model-in-r-javascript-octave-rust-or-the-command-line)
+  shows the code in each language.
+
 An archive with scikit-learn or PyTorch objects can be listed in every language and
 executed in Python only. A model of Methods operators can be executed in every
 language that supports its archive profile. The

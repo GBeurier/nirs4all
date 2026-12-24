@@ -11,6 +11,10 @@ This package is the runtime surface that `nirs4all-web` should consume. The web
 application lives in `nirs4all-web`; this directory is for the reusable
 JavaScript/WASM binding and package metadata.
 
+New here? [A first model](https://github.com/GBeurier/nirs4all-core/blob/main/docs/getting_started.md#a-first-model-in-r-javascript-octave-rust-or-the-command-line)
+reads a CSV file, trains a PLS model with cross-validation, saves it as `.n4a` and predicts
+in Node.js. The other languages can open the same file.
+
 ## Methods adapters
 
 Import the estimator and procedure chart controllers from

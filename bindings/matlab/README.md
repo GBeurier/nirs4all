@@ -15,6 +15,10 @@ It reads the same portable JSON/YAML pipelines as the other bindings. The
 aggregate metadata and do not advertise npm/WASM package names or
 MATLAB/Octave execution support.
 
+New here? [A first model](https://github.com/GBeurier/nirs4all-core/blob/main/docs/getting_started.md#a-first-model-in-r-javascript-octave-rust-or-the-command-line)
+reads a CSV file, trains a PLS model with cross-validation, saves it as `.n4a` and predicts.
+The other languages can open the same file.
+
 ## Surface
 
 - `nirs4all.loadPipelineDefinition(source)` accepts JSON/YAML text, a
