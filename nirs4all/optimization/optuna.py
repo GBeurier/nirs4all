@@ -746,7 +746,8 @@ class OptunaManager:
         if phases:
             for index, phase in enumerate(phases, start=1):
                 sampler = phase.get("sampler", "tpe")
-                study.sampler = self._create_sampler(sampler, finetune_params, finetune_params.get("seed"))
+                seed = finetune_params.get("seed")  # Another one for each phase: the same would give the same first values.
+                study.sampler = self._create_sampler(sampler, finetune_params, None if seed is None else seed + index - 1)
                 if verbose > 1:
                     logger.info(f"Phase {index}/{len(phases)}: {sampler} sampler, {phase['n_trials']} trials")
                 study.optimize(objective, n_trials=phase["n_trials"], show_progress_bar=False, n_jobs=n_jobs)

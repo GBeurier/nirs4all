@@ -420,6 +420,24 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
     result.close()
 
 
+def test_each_optuna_phase_tries_values_of_its_own():
+    pytest.importorskip("optuna")
+    import nirs4all
+
+    X, y = _data()
+
+    def tried(**budget):
+        settings = {"engine": "optuna", "approach": "grouped", "seed": 7, "model_params": {"alpha": ["float", 0.1, 10.0]}, **budget}
+        with nirs4all.run([KFold(2), {"model": Ridge(), "finetune_params": settings}], (X, y), save_charts=False) as result:
+            history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
+        return [trial["params"]["alpha"] for trial in history[-1]["trials"]]
+
+    phase = {"n_trials": 4, "sampler": "random"}
+    values = tried(n_trials=8, phases=[phase, phase])
+    assert len(set(values)) == 8
+    assert values[:4] == tried(n_trials=4, sampler="random")
+
+
 @pytest.mark.parametrize("mechanism", ["in_process"])
 def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechanism):
     optuna = pytest.importorskip("optuna")
