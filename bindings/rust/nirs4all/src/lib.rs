@@ -219,9 +219,8 @@ pub fn local_implementation_registry<T>() -> LocalImplementationRegistry<T> {
 pub fn load_pipeline_definition_str(input: &str) -> Result<Value, String> {
     let mut value = match serde_json::from_str::<Value>(input) {
         Ok(value) => value,
-        Err(json_error) => recipe_yaml::parse(input).map_err(|yaml_error| {
-            format!("invalid JSON ({json_error}) and YAML ({yaml_error})")
-        })?,
+        Err(json_error) => recipe_yaml::parse(input)
+            .map_err(|yaml_error| format!("invalid JSON ({json_error}) and YAML ({yaml_error})"))?,
     };
 
     normalize_pipeline_root(&mut value)?;
