@@ -508,6 +508,11 @@ def _portable_methods_stacking(steps: list[Any]) -> _PortableMethodsStacking | N
         n_components = getattr(model, "n_components", None)
         if not isinstance(n_components, int) or isinstance(n_components, bool) or n_components < 1:
             raise ValueError(f"portable Methods stacking base branch {index} requires a positive integer PLS n_components")
+        if model.get_params(deep=False) != cls(n_components=n_components).get_params(deep=False):
+            raise ValueError(
+                f"portable Methods stacking base branch {index} reads only n_components of PLSRegression; "
+                "scale, max_iter, tol and copy must keep their defaults. Without engine='native', scikit-learn runs with your options"
+            )
         components.append(n_components)
 
     ridge_cls = ridge if isinstance(ridge, type) else type(ridge)

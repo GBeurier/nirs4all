@@ -322,6 +322,19 @@ def test_installed_native_stacking_fits_the_final_ridge_like_scikit_learn(monkey
         result.close()
 
 
+def test_installed_native_stacking_refuses_pls_options_that_it_does_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("N4M_LIB_PATH", raising=False)
+    _require_installed_runtime()
+
+    import nirs4all
+
+    X = np.random.default_rng(3).normal(size=(24, 4))
+    data = {"X": X, "y": X[:, 0], "sample_ids": [f"s{index}" for index in range(24)]}
+    branches = [[{"model": PLSRegression(2, scale=False)}], [{"model": PLSRegression(1)}]]
+    with pytest.raises(ValueError, match="reads only n_components of PLSRegression"):
+        nirs4all.run([KFold(3), {"branch": branches}, {"merge": "predictions"}, {"model": Ridge()}], data, engine="native", save_charts=False)
+
+
 def test_installed_native_stacking_keeps_normal_oof_cache_payloads(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

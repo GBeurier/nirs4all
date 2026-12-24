@@ -1032,6 +1032,13 @@ refused now get a message that says what to write instead.
   fitted on the new rows, and its `sample_augmentation` now apply. With an
   augmentation, both stopped with an error. A full retrain from an `.n4a` file was
   right.
+- **Recheck a stack of PLS models with a final `Ridge` that you ran with
+  `engine="native"`.** SDK 1.10.0 scaled the PLS predictions before the `Ridge`, which
+  scikit-learn does not do: with `alpha=1` the predictions moved by about 5 % of their
+  standard deviation, with `alpha=100` by 78 %. It also ignored `scale=False` and the
+  other options of `PLSRegression` in the branches. The `Ridge` now equals
+  scikit-learn, and these options are refused. Without `engine="native"` the stack was
+  right.
 
 ### Classifiers and networks
 
