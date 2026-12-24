@@ -115,7 +115,7 @@ SAME_AS_1_10: dict[str, tuple[Any, float, float]] = {
     "feature_augmentation": (lambda step: [{"feature_augmentation": [StandardScaler(), MaxAbsScaler()]}, step, {"model": Ridge()}], 4.756443064, 3.872192524),
     "concat_transform": (lambda step: [{"concat_transform": [StandardScaler(), MaxAbsScaler()]}, step, {"model": Ridge()}], 4.682522685, 3.809151624),
     "combined transforms": (lambda step: [{"_cartesian_": [{"_or_": [StandardScaler(), MaxAbsScaler()]}, {"_or_": [PCA(3), PCA(4)]}]}, step, {"model": Ridge()}], 9.560928944, 9.214090218),
-    "finetune_params": (lambda step: [StandardScaler(), step, {"model": Ridge(), "finetune_params": {"n_trials": 2, "sampler": "grid", "model_params": {"alpha": [1.0, 5.0]}}}], 4.678987649, 4.266810050),
+    "finetune_params": (lambda step: [StandardScaler(), step, {"model": Ridge(), "finetune_params": {"n_trials": 2, "sampler": "grid", "eval_mode": "best", "model_params": {"alpha": [1.0, 5.0]}}}], 4.678987649, 4.266810050),
     "several sources": (lambda step: [StandardScaler(), step, {"model": Ridge()}], 4.678987649, 3.803376426),
 }
 
