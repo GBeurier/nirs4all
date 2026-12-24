@@ -410,7 +410,9 @@ def _run_native_methods(
         x = np.concatenate((x, test_x))
         y = np.concatenate((y, test_y))
     raw = {"operands": operands, "sample_ids": sample_ids, "x": x.tolist(), "y": y.tolist(), "target_names": list(names)}
-    inputs = {f"{head}.x": raw for head in heads}
+    # Each branch head reads the same rows: encode the matrix once.
+    rows = json.dumps(raw)
+    inputs = "{" + ", ".join(f'{json.dumps(f"{head}.x")}: {rows}' for head in heads) + "}"
     methods = importlib.import_module("nirs4all_core.methods")
     from .mixed import HostOperators
     from .node_runner import collect_cv_searches
@@ -419,7 +421,7 @@ def _run_native_methods(
     payload_json, payloads = methods.run_cv_refit_methods_in_process(
         json.dumps(native_dsl),
         json.dumps(native_envelope),
-        json.dumps(inputs),
+        inputs,
         resolve_methods_library_path(),
         selection_metric,
         json.dumps(current_execution_resources().to_contract()),
