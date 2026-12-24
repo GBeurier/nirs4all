@@ -140,7 +140,8 @@ def _source_concat_indices(source_spec: Any, n_sources: int) -> list[int] | None
     if isinstance(source_spec, str):
         strategy = source_spec
     elif isinstance(source_spec, dict):
-        if (set(source_spec) - {"strategy", "mode", "sources", "select"}
+        # The last three keys change no value of a concatenation.
+        if (set(source_spec) - {"strategy", "mode", "sources", "select", "on_incompatible", "output_name", "preserve_source_info"}
                 or {"strategy", "mode"} <= source_spec.keys() or {"sources", "select"} <= source_spec.keys()):
             return None
         raw_strategy = source_spec.get("strategy", source_spec.get("mode", "concat"))

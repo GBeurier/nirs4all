@@ -21,6 +21,7 @@ import contextlib
 import copy
 import hashlib
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -4011,7 +4012,8 @@ class PredictResult:
 
         data: dict[str, Any] = {}
 
-        if self.sample_ids is not None:
+        # A generated name (the hash of the data and the row number) tells the reader nothing.
+        if self.sample_ids and not re.fullmatch(r"[0-9a-f]{64}\.s\d+", str(self.sample_ids[0])):
             data["sample_id"] = list(self.sample_ids)
         if include_indices and self.sample_indices is not None:
             data["sample_index"] = self.sample_indices

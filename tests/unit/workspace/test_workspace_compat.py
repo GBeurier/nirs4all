@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 
 import numpy as np
 import pytest
@@ -52,8 +53,8 @@ def test_inspect_sqlite_prediction_arrays_reports_legacy(tmp_path):
 def test_inspect_sqlite_workspace_closes_format_probe(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    database = workspace / "store.sqlite"
-    sqlite3.connect(database).close()
+    with closing(sqlite3.connect(workspace / "store.sqlite")) as connection, connection:
+        connection.execute("CREATE TABLE runs (run_id TEXT)")
     connections = []
     original_connect = sqlite3.connect
 
@@ -127,7 +128,8 @@ def test_a_run_in_the_folder_of_an_old_script_says_how_to_choose_another_one(tmp
     monkeypatch.chdir(tmp_path)
     old = tmp_path / "workspace" / "store.sqlite"
     old.parent.mkdir()
-    sqlite3.connect(old).close()
+    with closing(sqlite3.connect(old)) as connection, connection:
+        connection.execute("CREATE TABLE runs (run_id TEXT)")
     content = old.read_bytes()
     X = np.random.default_rng(0).normal(size=(12, 3))
     data = X, X @ [1.0, 2.0, 3.0]
@@ -141,6 +143,17 @@ def test_a_run_in_the_folder_of_an_old_script_says_how_to_choose_another_one(tmp
     nirs4all.run([KFold(2), Ridge()], data, save_charts=False, verbose=0).close()
     assert (tmp_path / "new" / "catalog.sqlite").exists() and (tmp_path / "newer" / "catalog.sqlite").exists()
     assert old.read_bytes() == content
+
+
+def test_an_empty_file_with_the_old_name_does_not_block_a_workspace(tmp_path):
+    X = np.random.default_rng(0).normal(size=(12, 3))
+    data = X, X @ [1.0, 2.0, 3.0]
+    for _ in range(2):
+        nirs4all.run([KFold(2), Ridge()], data, save_charts=False, verbose=0, workspace_path=tmp_path).close()
+        sqlite3.connect(tmp_path / "store.sqlite").close()  # As the pages of 1.10 do. It writes 0 bytes.
+        assert (tmp_path / "store.sqlite").stat().st_size == 0
+    with WorkspaceStore(tmp_path) as store:
+        assert store.list_runs().height == 2
 
 
 def test_first_list_of_runs_does_not_load_the_training_api(tmp_path):

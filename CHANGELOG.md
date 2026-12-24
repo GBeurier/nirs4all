@@ -139,8 +139,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck `sample_augmentation` steps where an `n4m` augmenter without an
   axis (for example `GaussianNoise`) comes before one that uses it.** The
   second one then got channel numbers instead of wavelengths:
-  `InstrumentBroaden`, `LinearDrift`, `LocalWarp` and `WavelengthShift`
-  changed. On 60 channels from 1100 to 2280 nm the slope of `LinearDrift`
+  `InstrumentBroaden`, `LinearDrift`, `LocalWarp`, `MagnitudeWarp` and
+  `WavelengthShift` changed. On 60 channels from 1100 to 2280 nm the slope of `LinearDrift`
   was 20 times too small. `Temperature`, `Moisture`, `ParticleSize`,
   `EMSCDistort` and the detector and edge effects were refused. Each
   augmenter now gets the axis in any order.
@@ -1051,6 +1051,9 @@ refused now get a message that says what to write instead.
   A row without a class in one of the targets takes no part in the fits and the
   scores of all targets. `result.predictions` has its predicted classes, in the
   partition `prediction`, but the workspace does not store them.
+- `PredictResult.to_dataframe()` starts with the column `sample_id` when your rows
+  have names. SDK 1.10.0 did not show them. Select the predictions by the name
+  `y_pred`, not by position.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.
@@ -1184,6 +1187,11 @@ refused now get a message that says what to write instead.
   A metadata branch with one model per partition and no merge keeps its
   scores and predictions, and the run warns that its models are not stored.
   Use `result.export("model.n4a")` to keep them.
+- Three columns of the results tell more than in SDK 1.10.0. `model_name` of a final
+  stacked model is the `name` that you wrote (it was `Ridge` or `MetaModel_Ridge`),
+  and `preprocessings` names the steps of a plain recipe (it was empty). Each
+  prediction of `by_source` branches joined by `concat` is stored once, not twice.
+  The scores are the same.
 - A stored model still opens after an update of Python, nirs4all or another
   package. `predict`, `explain` and `retrain` then give one warning with the
   old and the new version of each changed package. They refuse a model when
@@ -1330,8 +1338,9 @@ refused now get a message that says what to write instead.
   `POPPLSRegressor` from their old place in 1.11, with a `FutureWarning` that says
   what to write. They take the arguments and defaults of 1.10 and give an object of
   the class that replaces them, so archives name that class. These imports stop in
-  1.12. Five uses stop now: `transform` without `fit`, a class that inherits from
-  an old name, `SavitzkyGolay` on a 3-D array, `set_params(axis=...)` or
+  1.12. Six uses stop now: `transform` without `fit`, a class that inherits from
+  an old name, `StandardNormalVariate(axis=0)`, which scales each band as
+  `StandardScaler` does, `SavitzkyGolay` on a 3-D array, `set_params(axis=...)` or
   `set_params(copy=...)`, and the search key `standardnormalvariate__with_std` of
   scikit-learn's `make_pipeline`, which is `snv__with_std` now.
 - `roles.SNV` and `roles.SavitzkyGolay` return float64. The removed classes

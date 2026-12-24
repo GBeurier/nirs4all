@@ -11,7 +11,7 @@ from inspect import signature
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from .compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, inspect_workspace_format
+from .compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, has_sqlite_store, inspect_workspace_format
 
 if TYPE_CHECKING:
     from nirs4all_core import Workspace
@@ -66,7 +66,7 @@ def require_project(path: str | Path, *, pin: dict[str, Any] | None = None) -> d
     from nirs4all_core import native_workspace
 
     root = Path(path)
-    if not (root / "catalog.sqlite").exists() or (root / "store.sqlite").exists() or (root / "store.duckdb").exists():
+    if not (root / "catalog.sqlite").exists() or has_sqlite_store(root) or (root / "store.duckdb").exists():
         info = inspect_workspace_format(root)
         if info.format == "new-or-empty":
             raise FileNotFoundError(f"Workspace store does not exist: {root}")

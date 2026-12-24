@@ -1334,6 +1334,10 @@ class TestPredictResultSampleIds:
         result = PredictResult(np.array([1.0]), {"k": 1}, None, "model", ["step"], {})
         assert result.model_name == "model" and result.sample_ids is None
 
+    def test_generated_names_are_no_dataframe_column(self):
+        result = PredictResult(y_pred=np.array([1.0, 2.0]), sample_ids=[f"{'0a' * 32}.s0", f"{'0a' * 32}.s1"])
+        assert list(result.to_dataframe().columns) == ["y_pred"]
+
     def test_sample_ids_become_the_first_dataframe_column(self):
         result = PredictResult(y_pred=np.array([[1.0, 2.0], [3.0, 4.0]]), sample_ids=["s2", "s1"], sample_indices=np.array([5, 6]))
         frame = result.to_dataframe()

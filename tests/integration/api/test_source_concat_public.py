@@ -12,8 +12,10 @@ from nirs4all.pipeline.dagml.detect import _detect_by_source_distinct_preproc_co
 from nirs4all.pipeline.dagml.rt import RtError
 from tests._runner_guard import forbid_pipeline_runner
 
+DOCUMENTED = {"sources": {"strategy": "concat", "sources": ["source_0", "source_1"], "on_incompatible": "error", "output_name": "spectra_and_markers", "preserve_source_info": True}}
 
-@pytest.mark.parametrize("merge", ["concat", {"sources": "concat"}])
+
+@pytest.mark.parametrize("merge", ["concat", {"sources": "concat"}, DOCUMENTED], ids=["concat", "sources", "documented"])
 def test_source_merge_matches_independent_fold_local_oracle(tmp_path, merge, monkeypatch):
     import nirs4all
 

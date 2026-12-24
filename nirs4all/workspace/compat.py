@@ -57,6 +57,12 @@ def _sqlite_has_prediction_arrays(path: Path) -> bool:
         return False
 
 
+def has_sqlite_store(root: Path) -> bool:
+    """Return whether 1.10 wrote a store here. ``sqlite3.connect`` leaves an empty file when there was none."""
+    path = root / "store.sqlite"
+    return path.exists() and path.stat().st_size > 0
+
+
 def _has_legacy_runs_tree(path: Path) -> bool:
     runs_dir = path / "runs"
     if not runs_dir.is_dir():
@@ -75,7 +81,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
     duckdb_path = root / "store.duckdb"
 
     # A filename can prompt a probe. Only Core can identify a native catalog.
-    if (root / "catalog.sqlite").exists() and ((root / "objects").is_dir() or not (sqlite_path.exists() or duckdb_path.exists())):
+    if (root / "catalog.sqlite").exists() and ((root / "objects").is_dir() or not (has_sqlite_store(root) or duckdb_path.exists())):
         import nirs4all_core
 
         native = getattr(nirs4all_core, "native_workspace", None)
@@ -84,7 +90,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
         identity = native(root, "identity", read_only=True)
         if identity["schema"] != NATIVE_WORKSPACE_FORMAT:
             raise RuntimeError(f"Unsupported native workspace schema {identity['schema']!r}")
-        if sqlite_path.exists() or duckdb_path.exists():
+        if has_sqlite_store(root) or duckdb_path.exists():
             raise RuntimeError("Ambiguous workspace contains both native and SDK stores. Keep both histories and reconcile them separately.")
         return WorkspaceFormatInfo(
             root,
@@ -93,10 +99,10 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
             f"Native project {identity['project_id']} ({identity['workspace_id']}) at revision {identity['revision']}.",
         )
 
-    if duckdb_path.exists() and not sqlite_path.exists():
+    if duckdb_path.exists() and not has_sqlite_store(root):
         return WorkspaceFormatInfo(root, "duckdb-workspace", False, "DuckDB workspaces are unsupported.")
 
-    if sqlite_path.exists():
+    if has_sqlite_store(root):
         if _sqlite_has_prediction_arrays(sqlite_path):
             return WorkspaceFormatInfo(root, "sqlite-workspace-legacy-arrays", False, "Embedded prediction arrays are unsupported.")
         return WorkspaceFormatInfo(root, "sqlite-workspace-v2", False, "nirs4all 1.10 or an earlier version wrote it, and this version cannot read it. To read its scores or export its models to .n4a, use that version.")
