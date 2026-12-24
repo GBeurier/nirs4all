@@ -38,7 +38,7 @@ for name, module, expected in (
 
 import n4m
 
-if n4m.__version__ != os.environ["METHODS_VERSION"] or n4m.abi_version() != (2, 31, 0):
+if n4m.__version__ != os.environ["METHODS_VERSION"] or n4m.abi_version() != (2, 32, 0):
     raise SystemExit("Unexpected native Methods version or ABI")
 PY
 "${RSCRIPT:-Rscript}" --vanilla - <<'RS' > "$out/r.txt"
@@ -47,9 +47,9 @@ stopifnot(as.character(packageVersion("nirs4all")) == Sys.getenv("R_VERSION"),
           as.character(packageVersion("n4m")) == Sys.getenv("METHODS_VERSION"),
           as.character(packageVersion("dagml")) == Sys.getenv("DAG_VERSION"),
           as.character(packageVersion("nirs4allio")) == Sys.getenv("IO_VERSION"),
-          as.character(packageVersion("dagmldata")) == "0.3.2",
-          as.character(packageVersion("nirs4allformats")) == "0.5.0",
-          identical(as.integer(n4m::n4m_abi_version()), c(2L, 31L, 0L)),
+          as.character(packageVersion("dagmldata")) == "0.3.3",
+          as.character(packageVersion("nirs4allformats")) == "0.5.1",
+          identical(as.integer(n4m::n4m_abi_version()), c(2L, 32L, 0L)),
           all(c("nirs4all_native_workspace", "nirs4all_native_workspace_capabilities",
                 "nirs4all_open_workspace_experiment") %in% getNamespaceExports("nirs4all")))
 packages <- c("nirs4all", "n4m", "dagml", "nirs4allio", "dagmldata", "nirs4allformats")

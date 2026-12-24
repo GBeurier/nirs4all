@@ -549,8 +549,8 @@ fn class_ids(values: &[f64]) -> Vec<i64> {
 
 fn require_portable_methods_abi((major, minor): (u32, u32)) -> Result<(), String> {
     let (required_major, required_minor) = crate::methods_contracts::PORTABLE_RUN_METHODS_MIN_ABI;
-    // Core's n4m 0.7 binding requires ABI 2.31 even with an older DAG-ML floor.
-    let required_minor = required_minor.max(31);
+    // Core's n4m 0.8 binding requires ABI 2.32 even with an older DAG-ML floor.
+    let required_minor = required_minor.max(32);
     if major != required_major || minor < required_minor {
         return Err(format!(
             "portable-pipeline-run requires Methods ABI {required_major}.{required_minor}; runtime provides {major}.{minor}"
@@ -1192,13 +1192,13 @@ mod tests {
         }
     }
     #[test]
-    fn portable_methods_abi_floor_refuses_230_and_accepts_231() {
+    fn portable_methods_abi_floor_refuses_231_and_accepts_232() {
         assert_eq!(
             require_portable_methods_abi((2, 20)).unwrap_err(),
-            "portable-pipeline-run requires Methods ABI 2.31; runtime provides 2.20"
+            "portable-pipeline-run requires Methods ABI 2.32; runtime provides 2.20"
         );
-        assert!(require_portable_methods_abi((2, 30)).is_err());
-        assert_eq!(require_portable_methods_abi((2, 31)), Ok(()));
+        assert!(require_portable_methods_abi((2, 31)).is_err());
+        assert_eq!(require_portable_methods_abi((2, 32)), Ok(()));
     }
     #[test]
     fn plan_needs_no_dataset_library_or_execution() {

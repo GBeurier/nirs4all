@@ -32,7 +32,7 @@ on:
       methods:
         description: Published Methods version
         type: string
-        default: "1.10.1"
+        default: "1.11.0"
 
 permissions:
   contents: read

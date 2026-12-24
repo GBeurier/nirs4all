@@ -26,8 +26,8 @@ dependencies = ["PyYAML>=6"]
 
 [project.optional-dependencies]
 onnx = ["numpy>=1.24", "onnxruntime>=1.23.2,<1.24"]
-diagnostics = ["dag-ml>=0.13,<0.14", "nirs4all-methods>=1.10.1,<1.11", "numpy>=1.24"]
-multimodal = ["dag-ml>=0.13,<0.14", "numpy>=1.24", "nirs4all-methods>=1.10.1,<1.11", "scikit-learn>=1.3"]
+diagnostics = ["dag-ml>=0.13,<0.14", "nirs4all-methods>=1.11,<1.12", "numpy>=1.24"]
+multimodal = ["dag-ml>=0.13,<0.14", "numpy>=1.24", "nirs4all-methods>=1.11,<1.12", "scikit-learn>=1.3"]
 dag-ml = ["dag-ml>=0.13,<0.14"]
 dag-ml-data = ["dag-ml-data>=0.3,<0.4"]
 formats = ["nirs4all-formats>=0.5,<0.6"]
@@ -35,7 +35,7 @@ io = ["nirs4all-io>=0.8,<0.9"]
 # nirs4all-datasets is kept EXTERNAL/OPTIONAL (to avoid bloat): it is its own
 # extra and is intentionally NOT part of the bundled `all` aggregate below.
 datasets = ["nirs4all-datasets>=0.4,<0.5"]
-methods = ["nirs4all-methods>=1.10.1,<1.11", "pls4all>=1.10,<1.11", "scikit-learn>=1.3"]
+methods = ["nirs4all-methods>=1.11,<1.12", "pls4all>=1.11,<1.12", "scikit-learn>=1.3"]
 # The bundled aggregate = methods + formats + io (+ dag-ml / dag-ml-data).
 # Datasets is deliberately excluded; install nirs4all-core[datasets] (or
 # [everything]) to opt in.
@@ -44,8 +44,8 @@ all = [
     "dag-ml-data>=0.3,<0.4",
     "nirs4all-formats>=0.5,<0.6",
     "nirs4all-io>=0.8,<0.9",
-    "nirs4all-methods>=1.10.1,<1.11",
-    "pls4all>=1.10,<1.11",
+    "nirs4all-methods>=1.11,<1.12",
+    "pls4all>=1.11,<1.12",
     "scikit-learn>=1.3",
 ]
 everything = ["nirs4all-core[all,datasets]"]

@@ -38,7 +38,7 @@ def check(published, resolve_npm=False, published_cargo=False):
             raise ValueError(f"npm root {field} differs from package.json")
 
     owners = (
-        ("methods", ("n4m",), "0.7.0", "@nirs4all/methods"),
+        ("methods", ("n4m",), "0.8.0", "@nirs4all/methods"),
         ("dag_ml", ("dag-ml", "dag-ml-core", "dag-ml-results"), None, "dag-ml-wasm"),
         ("dag_ml_data", ("dag-ml-data", "dag-ml-data-core", "dag-ml-data-provider"), None, "dag-ml-data-wasm"),
         ("io", ("nirs4all-io", "nirs4all-io-core", "nirs4all-io-dagml"), None, "@nirs4all/io-wasm"),

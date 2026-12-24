@@ -88,7 +88,7 @@ harness = false
 default = ["methods-dynamic"]
 onnx-linear = ["dag_ml_core/onnx-linear"]
 datasets = []
-# Methods runtime: exactly one of the next two features. n4m 0.7 stops the build
+# Methods runtime: exactly one of the next two features. n4m 0.8 stops the build
 # with a compile error when neither or both are enabled (Cargo unifies features
 # across the whole graph), so a process maps one libn4m image by construction.
 #
@@ -110,7 +110,7 @@ dag_ml_results = { package = "dag-ml-results", version = "0.13" }
 dag_ml_data_crate = { package = "dag-ml-data", version = "0.3.2" }
 dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.3" }
 libloading = { version = "0.8", optional = true }
-n4m = { version = "0.7", default-features = false }
+n4m = { version = "0.8", default-features = false }
 nirs4all_formats_crate = { package = "nirs4all-formats", version = "0.5", default-features = false }
 nirs4all_io_crate = { package = "nirs4all-io", version = "0.8" }
 nirs4all-io-core = "0.8"

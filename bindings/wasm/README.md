@@ -299,7 +299,7 @@ YAML document or a decoded definition, a single dense dataset and optionally
 `{sourceId, methods}`. The default source ID is `spectra`. Core admits the
 complete definition, IO materializes the data, DAG-ML owns the evaluation
 and selection, and Methods WASM executes the pipeline steps. Use Methods
-ABI 2.31 or a compatible later minor.
+ABI 2.32 or a compatible later minor.
 
 ```js
 import { runBrowserPortablePipeline } from 'nirs4all';
@@ -511,7 +511,7 @@ column-aligned steps need neither.
 
 Steps that take or change the axis use the fitted-coordinate contract
 and `RolePipeline.exportState`. The `@nirs4all/methods` peer range
-is `~1.10.0`.
+is `~1.11.0`.
 
 With `featureNames`, renamed or reordered columns are refused. Nested `X` and
 `y` rows must match the declared `rows`/`cols` (every row is checked before

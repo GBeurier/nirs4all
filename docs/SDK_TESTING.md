@@ -32,7 +32,7 @@ goes, and how to read a result.
 | Packaging, versions, links | Each repository |
 
 The scenarios and node lists are new. Their GitHub workflow has not run yet: it needs
-Methods 1.10.1, DAG-ML 0.13 and IO 0.8, which are not released. Until then, they run on
+Methods 1.11.0, DAG-ML 0.13 and IO 0.8, which are not released. Until then, they run on
 a local computer. MATLAB itself, other systems than Linux, and speed are not tested by
 the scenarios.
 

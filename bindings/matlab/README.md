@@ -39,7 +39,7 @@ MATLAB/Octave execution support.
   `robustness()` expose held-out calibration and frozen native audits.
 
 The installed workflow gate targets `nirs4all-core-archive` 0.11 and
-Methods 1.10.1 (ABI 2.32.0). The retained Core 0.4.7 qualification
+Methods 1.11.0 (ABI 2.32.0). The retained Core 0.4.7 qualification
 used Methods 1.3.13 (ABI 2.20) and does not qualify this new cohort. Current
 release evidence records the checks actually executed and their limits. Supply the
 Core executable through `cli` or

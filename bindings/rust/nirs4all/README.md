@@ -76,7 +76,7 @@ by its bytes and loads a private snapshot, through `n4m::configure_library()` or
 `N4M_LIBRARY_PATH`) or `methods-linked` (the loader maps libn4m, and Core opens
 and copies no file and accepts only the mapped image). Both expose this one
 `N4mRolePipeline`; see `docs/METHODS_RUNTIME.md` in the repository.
-This requires Methods ABI 2.31 or later in the 2.x series (`n4m` 0.7).
+This requires Methods ABI 2.32 or later in the 2.x series (`n4m` 0.8).
 The example also uses the `serde_json` crate.
 
 ```rust
