@@ -117,9 +117,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck runs on a `SpectroDataset` that you filled yourself, when
   `add_metadata` got more or fewer rows than the samples.** Rows are paired by
   position, so SDK 1.10.0 gave the next partition the groups and values of other
-  samples. Such a dataset is now refused. A partition can still have no metadata, and
-  a warning says when rows go to an earlier partition that had none. Files and arrays
-  were already checked.
+  samples. A run now refuses such a dataset, and names the counts for targets too. A
+  partition can still have no metadata, and a warning says when rows go to an earlier
+  partition that had none. Files and arrays were already checked.
 - **Recheck runs on data that you augmented with
   `dataset.augment_samples(data, ["raw"], ...)`.** The dataset ignored
   `data` and stored a copy of each original spectrum. It now stores the
@@ -590,7 +590,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.10.0 ignored the group. Every splitter now keeps the rows of a group in one
   fold, and needs at least as many groups as folds. A warning gives the number of
   groups that are in both the training and the test data. For a split by rows,
-  leave `group_id` out.
+  leave `group_id` out. Rows of a declared validation partition are not used with
+  `group_id`, as in SDK 1.10.0; a warning now says it.
 - **Recheck runs of `DatasetConfigs.from_io` with an `aggregate` block.** SDK 1.10.0
   dropped the block of an IO specification, such as `"aggregate": {"by": "sample_id"}`,
   without a message: scores were per scan, and folds could separate the scans of one

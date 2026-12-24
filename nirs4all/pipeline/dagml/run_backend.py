@@ -694,7 +694,7 @@ def run_via_dagml(
     resolved_recipes: dict[str, list[Any]] = {}
     try:
         with isolate_target_missing(spectro, target_missing):
-            validate_repetition_holdout(spectro, holdout_train_sample_ids)
+            validate_repetition_holdout(spectro, holdout_train_sample_ids, declared_validation)
             warn_about_split_options(execution_pipeline, spectro, holdout_train_sample_ids)
             warn_about_inner_folds(execution_pipeline, spectro)
             result = _dispatch_run(

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import fields, replace
 from typing import Any, cast
 
@@ -473,47 +473,39 @@ def check_repetition_columns(spectro: Any) -> None:
             raise ValueError(f"repetition or aggregate: {name!r} is not a column of the metadata; columns: {spectro.metadata_columns}")
 
 
-def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> None:
-    """Reject the same physical sample on both sides of an external evaluation."""
-    from nirs4all.controllers.splitters.split import _repetition_column, declared_split_columns, split_identities
+def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None, validation_ids: Sequence[int] = ()) -> None:
+    """Refuse one physical sample on both sides of an evaluation, and warn about shared names and groups.
 
-    column = _repetition_column(spectro)
-    required = declared_split_columns(spectro)
+    ``validation_ids`` are the declared validation rows that this run uses. Rows
+    without a label are left out: their sample or group is unknown.
+    """
+    from nirs4all.controllers.splitters.split import _freeze_group_value, _is_missing_label, _repetition_column, declared_split_columns
+
     roles = getattr(spectro, "identity_columns", {})
-    names = roles.get("sample_id")
-    if names in (column, *required):
-        names = None
-    if not column and not required and not names:
+    samples = {_repetition_column(spectro), getattr(spectro, "specimen_column", None)}
+    columns = dict.fromkeys(name for name in (_repetition_column(spectro), *declared_split_columns(spectro), roles.get("sample_id")) if name)
+    held_out = [*spectro.index_column("sample", {"partition": "test"}), *validation_ids]
+    if not columns or not held_out:
         return
-    test = spectro.index_column("sample", {"partition": "test"})
     train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
-    validation = spectro.index_column("sample", {"partition": "val"})
-    if not test and not validation:
-        return
-    # Resolve both populations together. Separately encoded group IDs are local
+    # Resolve all rows together. Separately encoded group IDs are local
     # to each pool and cannot establish independence across the boundary.
-    origins, keys = split_identities(spectro, [*train, *test, *validation])
-    constraints = {column: keys} if column else {}
-    for name in required:
-        if name != column:
-            constraints[name] = spectro._metadata.get_column(name, origins).tolist()
-    if names:
-        labels = spectro._metadata.get_column(names, origins).tolist()
-        if shared := set(labels[:len(train)]) & set(labels[len(train):]):
+    origins = spectro._indexer.get_origins_for_samples([*train, *held_out])
+    for name in columns:
+        labels = [_freeze_group_value(label) for label in spectro._metadata.get_column(name, origins)]
+        shared = {label for label in set(labels[:len(train)]) & set(labels[len(train):]) if not _is_missing_label(label)}
+        if not shared:
+            continue
+        if name in samples:
+            raise ValueError(f"Grouping column {name!r} identifies the same sample in train and test partitions. Keep every measurement of one physical "
+                             "sample in a single partition. If the names restart in each file, give each sample its own name.")
+        if name == roles.get("group_id"):
+            _warn_about_shared_groups(shared, name)
+        else:
             warnings.warn(
-                f"{len(shared)} name(s) of {names!r} are in the training data and in the test or validation data. If they are the same samples, the "
+                f"{len(shared)} name(s) of {name!r} are in the training data and in the test or validation data. If they are the same samples, the "
                 "test score is too good. If the numbers restart in each file, the score is right.", UserWarning, stacklevel=2,
             )
-    for name, labels in constraints.items():
-        boundary = len(train) + len(test)
-        shared = set(labels[:len(train)]) & set(labels[len(train):boundary])
-        if shared and name == roles.get("group_id"):
-            _warn_about_shared_groups(shared - {None}, name)
-        elif shared:
-            raise ValueError(f"Grouping column {name!r} identifies the same sample in train and test partitions. Keep every measurement of one "
-                             "physical sample in a single partition. If the names restart in each file, give each sample its own name.")
-        if not set(labels[:boundary]).isdisjoint(labels[boundary:]):
-            raise ValueError(f"Grouping column {name!r} overlaps validation and another declared partition")
 
 
 def _warn_about_shared_groups(shared: set[Any], columns: Any) -> None:

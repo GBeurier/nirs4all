@@ -155,6 +155,25 @@ def test_a_group_on_both_sides_of_the_test_boundary_gives_a_warning(tmp_path):
         pass
 
 
+@pytest.mark.parametrize("steps", [[Ridge()], [GroupKFold(n_splits=2), Ridge()]], ids=["without a splitter", "with a splitter"])
+def test_a_group_in_training_and_validation_does_not_stop_the_run(tmp_path, steps):
+    """The run does not use the validation rows of grouped data, so their groups cannot change a score."""
+    rows = [*_ROWS, ("val", "003", "0030", "01", "g-a", 2.0, 18.5), ("val", "004", "0040", "01", "g-c", 4.0, 21.5)]
+    spec = _spec(tmp_path / "validation.parquet", rows)
+    spec["partitions"]["val_values"] = ["val"]
+    with pytest.warns(UserWarning, match="The 2 rows of the declared validation set are not used"), nirs4all.run(
+        steps, _config(spec), workspace_path=tmp_path / "project", save_artifacts=False, save_charts=False, verbose=0,
+    ):
+        pass
+
+
+def test_rows_without_a_sample_label_are_not_one_sample(tmp_path):
+    """One empty name in training and one in test stopped the run: "the same sample in train and test"."""
+    rows = [(row[0], None if row[2] in ("10", "0102") else row[1], *row[2:]) for row in _ROWS]
+    with pytest.warns(UserWarning, match="1 of 4 training rows have no label in 'sid'"), _run(_config(_spec(tmp_path / "names.parquet", rows)), tmp_path / "project"):
+        pass
+
+
 def test_a_missing_group_or_scan_label_gives_one_block_and_a_warning(tmp_path):
     rows = [(*row[:3], None, None if row[1] == "002" else row[4], *row[5:]) for row in _ROWS]
     with pytest.warns(UserWarning, match="2 of 4 training rows have no label in 'group'"), _run(_config(_spec(tmp_path / "missing.parquet", rows)), tmp_path / "project"):

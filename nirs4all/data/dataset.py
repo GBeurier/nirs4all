@@ -227,16 +227,7 @@ class SpectroDataset:
             indexes: Optional index dictionary (partition, group, branch, fold)
             headers: Feature headers (wavelengths, feature names)
             header_unit: Unit type for headers ("cm-1", "nm", "none", "text", "index")
-
-        Raises:
-            ValueError: If the metadata or the targets added so far have more or fewer rows than the samples.
         """
-        if "origin" not in (indexes or {}):  # Augmented samples have no rows of their own.
-            before = len(self._indexer.x_indices({}, include_augmented=False, include_excluded=True))
-            for name, rows in (("metadata", self._metadata.num_rows), ("targets", self._targets.num_samples)):
-                # All rows can also come before all samples.
-                if rows < before + get_num_samples(data) and (rows > before or self._rows_cut_a_partition(rows)):
-                    raise ValueError(f"The {name} have {rows} rows for {before} samples, so the rows of the next samples would be shifted. Add one row for each sample.")
         self._feature_accessor.add_samples(data, indexes, headers, header_unit)
         self._invalidate_content_hash()
 
@@ -1797,25 +1788,21 @@ class SpectroDataset:
     def _partition_samples(self) -> dict[str, np.ndarray]:
         return {name: self._indexer.x_indices({"partition": name}, include_augmented=False, include_excluded=True) for name in self._indexer.uniques("partition")}
 
-    def _rows_cut_a_partition(self, rows: int) -> bool:
-        """Row i belongs to sample i. A partition has rows for all its samples or for none."""
-        return rows > 0 and any((ids < rows).any() and (ids >= rows).any() for ids in self._partition_samples().values())
-
     def _warn_about_earlier_samples(self, name: str, before: int, rows: int) -> None:
-        """Say where rows go when an earlier partition got none and samples were added after it."""
+        """Say where rows go when samples of an earlier partition had none left to them."""
         partitions = {part: ids for part, ids in self._partition_samples().items() if len(ids)}
         paired = [part for part, ids in partitions.items() if before and (ids == before).any()]
         last = max(partitions, key=lambda part: partitions[part].max()) if paired else ""
         if paired and paired[0] != last and rows <= partitions[last].min():
-            warnings.warn(f"The {rows - before} rows of {name} belong to the partition {paired[0]!r}, which had none, and not to {last!r}, the last samples added. Add the rows of each partition in the order of the samples.", stacklevel=3)
+            warnings.warn(f"The {rows - before} rows of {name} belong to the partition {paired[0]!r}, which had samples without {name}, and not to {last!r}, the last samples added. Add the rows of each partition in the order of the samples.", stacklevel=3)
 
-    def check_metadata_rows(self) -> None:
-        """Refuse metadata that cannot be paired with the samples. A partition can have no metadata at all."""
-        rows = self._metadata.num_rows
-        partitions = self._partition_samples().values()
-        if rows > sum(map(len, partitions)) or self._rows_cut_a_partition(rows):
-            sizes = " + ".join(str(len(ids)) for ids in sorted(partitions, key=min))
-            raise ValueError(f"The metadata have {rows} rows for {sizes} samples. Row i of the metadata belongs to sample i: add one row for each sample, in the same order.")
+    def check_row_counts(self) -> None:
+        """Refuse targets or metadata that cannot be paired with the samples. A partition can have none at all."""
+        partitions = sorted((ids for ids in self._partition_samples().values() if len(ids)), key=min)
+        for name, rows in (("targets", self._targets.num_samples), ("metadata", self._metadata.num_rows)):
+            if rows > sum(map(len, partitions)) or any((ids < rows).any() and (ids >= rows).any() for ids in partitions):
+                sizes = " + ".join(str(len(ids)) for ids in partitions)
+                raise ValueError(f"The {name} have {rows} rows for {sizes} samples. Row i of the {name} belongs to sample i: add one row for each sample, in the same order.")
 
     def metadata(self,
                  selector: Selector | None = None,
