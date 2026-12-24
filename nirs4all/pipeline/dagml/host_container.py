@@ -688,8 +688,8 @@ def open_n4a_source(path: Path, *, memory_budget_bytes: int | None = None, core_
     over the same handle; the SDK selects no root and admits no entrypoint.
 
     Raises:
-        ValueError: Core refused a ``.n4a`` file, Core refused the memory budget, or the
-            container mixes the host feature with another owner.
+        ValueError: Core refused a ``.n4a`` file, Core refused the memory budget, the file
+            comes from nirs4all Web, or the container mixes the host feature with another owner.
         CoreArchiveDependencyError: Core lacks the file-backed container API.
     """
     candidate = Path(path)
@@ -709,6 +709,8 @@ def open_n4a_source(path: Path, *, memory_budget_bytes: int | None = None, core_
             return N4aSource(candidate, "none", None)
     try:
         manifest = json.loads(core_file.manifest_bytes())
+        if any(artifact["owner"] == "nirs4all.web-host" for artifact in manifest["artifacts"]):
+            raise ValueError(f"{candidate.name} was saved by nirs4all Web and opens only there. Train its pipeline again here, on your data.")
         is_host = is_host_manifest(manifest)
         native_package = None if is_host or not declares_native_package(manifest) else _open_native_package(core, core_file)
     except BaseException:

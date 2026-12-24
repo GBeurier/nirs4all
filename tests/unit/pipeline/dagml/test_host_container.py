@@ -15,8 +15,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 
+import nirs4all
 from nirs4all.pipeline.dagml import host_container as hc
 from nirs4all.pipeline.dagml.host_container import (
     BLOB_CONTENT_TYPE,
@@ -958,3 +960,31 @@ def test_borrowed_core_source_path_is_context_not_reopen(tmp_path):
             assert source.kind == "host"
             assert source.require_host().sha256 == "sha256:" + outer.view()["readability"]["container_sha256"]
         assert not outer.closed
+
+
+@pytest.mark.parametrize("use", [
+    lambda path: nirs4all.predict(path, np.zeros((2, 4))),
+    lambda path: nirs4all.load_session(path),
+    lambda path: nirs4all.retrain(path, (np.zeros((6, 4)), np.arange(6.0))),
+    lambda path: nirs4all.inspect_n4a(path),
+], ids=["predict", "load_session", "retrain", "inspect"])
+def test_a_model_saved_by_web_says_that_it_opens_only_there(tmp_path: Path, use: Any) -> None:
+    path, payload, digest = tmp_path / "web.n4a", b'{"format": "nirs4all-web/n4a"}', hashlib.sha256(b'{"format": "nirs4all-web/n4a"}').hexdigest()
+    owner, member, feature = "nirs4all.web-host", "host/bundle.json", "nirs4all-web-host@1"
+    identity = {"owner": owner, "schema": "nirs4all.web-host.bundle", "schema_version": 1, "fingerprint_profile": "sha256.raw.v1", "fingerprint": digest}
+    manifest = {
+        "schema": "nirs4all.n4a.container.v1", "schema_version": 1, "minimum_reader_version": 1, "container_id": "container:nirs4all.web-host.1",
+        "required_features": [feature], "physical_profile": "zip-stored.v1", "links": [],
+        "members": [{"path": member, "byte_length": len(payload), "sha256": digest}],
+        "artifacts": [{
+            "id": member, "kind": "model", "owner": owner, "content_type": {"id": "nirs4all.web-host.bundle", "version": 1}, "identity": identity,
+            "storage": {"kind": "embedded", "root_member": member, "member_paths": [member]}, "requirements": None,
+        }],
+        "entrypoints": [{
+            "id": "host-predict", "owner": owner, "operation": "host.predict", "root_artifact": member, "input_artifacts": [],
+            "required_features": [feature], "requirements": None,
+        }],
+    }
+    pytest.importorskip("nirs4all_core").write_n4a_file(path, json.dumps(manifest), [(member, payload)])
+    with pytest.raises(ValueError, match=r"web\.n4a was saved by nirs4all Web and opens only there"):
+        use(path)

@@ -1227,6 +1227,8 @@ refused now get a message that says what to write instead.
   stopped on a name with a character outside the code page, such as a Greek letter.
 - The commands `nirs4all workspace` and `nirs4all artifacts` print their results. In
   SDK 1.10.0, `list-runs`, `stats` and `query-best` printed nothing.
+- A `.n4a` file saved by nirs4all Web is refused with a sentence that says it opens
+  only there. The message of SDK 1.10.0 asked for data that cannot help.
 
 ### Methods come from `n4m`
 
