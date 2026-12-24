@@ -107,3 +107,9 @@ for (invalid in list(
   stopifnot(inherits(try(nirs4all_pipeline_from_portable(recipe), silent = TRUE),
                      "try-error"))
 }
+
+# Rust and JavaScript read YAML 1.2, where `no` is a text and not a boolean.
+uncentred <- nirs4all_export_pipeline(nirs4all_pipeline(
+  list(nirs4all_robust_snv(with_center = FALSE)), nirs4all_pls(2L)), "yaml")
+stopifnot(grepl("with_center: false", uncentred, fixed = TRUE),
+          grepl("with_scale: true", uncentred, fixed = TRUE))

@@ -67,10 +67,3 @@ bad <- list(pipeline = list(list(model = list(
   class = "n4m.Ridge", params = list(ridge_lambda = 0.5)))))
 stopifnot(inherits(try(nirs4all_pipeline_from_portable(bad), silent = TRUE),
                    "try-error"))
-
-# Rust and JavaScript read YAML 1.2, where `no` is a text and not a boolean.
-uncentred <- nirs4all_export_pipeline(
-  nirs4all_pipeline(list(nirs4all_snv(with_mean = FALSE)), nirs4all_pls(2L)), "yaml")
-stopifnot(grepl("with_mean: false", uncentred, fixed = TRUE),
-          identical(nirs4all_pipeline_from_portable(uncentred)$steps[[1L]],
-                    nirs4all_snv(with_mean = FALSE)))
