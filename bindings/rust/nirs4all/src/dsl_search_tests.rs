@@ -1,0 +1,391 @@
+//! `tuning` in a DSL recipe. Each trial is compared with a plain run of the same
+//! pipeline with fixed parameters, which knows nothing of the search.
+use super::*;
+
+const LDA: &str = "n4m:models.classification.pls_lda";
+const LOGISTIC: &str = "n4m:models.classification.pls_logistic";
+
+fn space(alpha: Value, components: Value) -> Value {
+    json!({"model.alpha": alpha, "model.n_components": components})
+}
+
+fn tuned(dsl: &Value, tuning: &Value, data: &Value, extra: &Value) -> Result<Value, String> {
+    let mut pipeline = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl, "tuning": tuning});
+    pipeline["tuning"]["engine"] = json!("n4m");
+    let mut record = json!({"dataset": data, "pipeline": pipeline});
+    for (key, value) in extra.as_object().unwrap() {
+        record[key] = value.clone();
+    }
+    run_pipeline(&record, "spectra", &library(), "search-test")
+}
+
+/// A scaler or none, then a ridge or a PLS.
+fn models() -> Value {
+    json!([
+        {"_or_": [null, {"class": SCALE}]},
+        {"model": {"_or_": [{"class": RIDGE, "params": {"scale_x": false}}, {"class": PLS}]}},
+    ])
+}
+
+fn trials(record: &Value) -> &Vec<Value> {
+    record["training_outcome"]["variant_records"]
+        .as_array()
+        .unwrap()
+}
+
+fn summary(record: &Value) -> &Value {
+    &record["training_outcome"]["diagnostics"]["tuning"]
+}
+
+/// The class and the value of the searched parameters of the model of a trial.
+fn model_of(trial: &Value) -> (&str, Value) {
+    let model = trial["choices"].as_array().unwrap().last().unwrap();
+    let mut params = model["params"].clone();
+    params
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| ["alpha", "n_components"].contains(&name.as_str()));
+    (model["operator"].as_str().unwrap(), params)
+}
+
+/// The score of rows (truth, prediction).
+type Score = fn(&[(f64, f64)]) -> f64;
+
+/// The mean over the folds of `score`, from the out-of-fold rows of one run.
+fn fold_mean(record: &Value, data: &Value, score: Score) -> f64 {
+    let rows = oof(record).swap_remove(0);
+    let mut folds = BTreeMap::<String, Vec<(f64, f64)>>::new();
+    for (i, id) in data["dataset"]["sample_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        if let Some(value) = rows.get(id.as_str().unwrap()) {
+            let truth = data["dataset"]["y"]["values"][i].as_f64().unwrap();
+            let fold = data["fold_ids"][i].as_str().unwrap().to_string();
+            folds.entry(fold).or_default().push((truth, value[0]));
+        }
+    }
+    folds.values().map(|rows| score(rows)).sum::<f64>() / folds.len() as f64
+}
+
+fn rmse(rows: &[(f64, f64)]) -> f64 {
+    let squares = rows.iter().map(|(truth, value)| (truth - value).powi(2));
+    (squares.sum::<f64>() / rows.len() as f64).sqrt()
+}
+
+fn balanced_accuracy(rows: &[(f64, f64)]) -> f64 {
+    let mut classes = BTreeMap::<i64, (f64, f64)>::new();
+    for (truth, label) in rows {
+        let class = classes.entry(*truth as i64).or_default();
+        class.0 += f64::from(truth == label);
+        class.1 += 1.0;
+    }
+    classes
+        .values()
+        .map(|(right, all)| right / all)
+        .sum::<f64>()
+        / classes.len() as f64
+}
+
+/// `fixed` writes the pipeline of one trial by hand. Every trial must have the
+/// score of that pipeline alone, and the winner its predictions.
+fn check(record: &Value, data: &Value, maximize: bool, fixed: &dyn Fn(&Value) -> Value) {
+    let score: Score = if maximize { balanced_accuracy } else { rmse };
+    let mut runs = BTreeMap::<String, Value>::new();
+    let mut best: Option<(usize, f64, String)> = None;
+    for (index, trial) in trials(record).iter().enumerate() {
+        let pipeline = fixed(trial).to_string();
+        let alone = runs
+            .entry(pipeline.clone())
+            .or_insert_with(|| run(fixed(trial), data).unwrap());
+        let expected = fold_mean(alone, data, score);
+        assert_eq!(trial["status"], "scored");
+        let found = trial["score"].as_f64().unwrap();
+        assert!(
+            (found - expected).abs() < 1e-12,
+            "{index}: {found} {expected}"
+        );
+        let better = |other: f64| {
+            if maximize {
+                found > other
+            } else {
+                found < other
+            }
+        };
+        if best.as_ref().is_none_or(|(_, other, _)| better(*other)) {
+            best = Some((index, found, pipeline));
+        }
+    }
+    let (index, value, pipeline) = best.unwrap();
+    let alone = &runs[&pipeline];
+    assert_eq!(summary(record)["best_trial"], json!(index));
+    assert_eq!(summary(record)["best_value"], json!(value));
+    assert_eq!(predict(record), predict(alone));
+    assert_eq!(oof(record), oof(alone));
+}
+
+#[test]
+fn a_search_over_structures_equals_each_pipeline_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let tuning = json!({"sampler": "random", "seed": 3, "n_trials": 16,
+        "space": space(json!([0.125, 8]), json!({"type": "int", "low": 1, "high": 2}))});
+    let record = tuned(&models(), &tuning, &data, &json!({})).unwrap();
+    let seen = std::cell::RefCell::new(BTreeSet::new());
+    check(&record, &data, false, &|trial| {
+        let (class, mut params) = model_of(trial);
+        // Core writes the searched parameters only, each in its Methods type.
+        assert_eq!(params.as_object().unwrap().len(), 1);
+        if class == RIDGE {
+            assert!(params["alpha"].is_f64(), "{params}");
+            params["scale_x"] = json!(false);
+        } else {
+            assert!(params["n_components"].is_i64(), "{params}");
+        }
+        let scaled = trial["choices"].as_array().unwrap().len() == 2;
+        seen.borrow_mut().insert((class.to_string(), scaled));
+        let model = json!({"model": {"class": class, "params": params}});
+        if scaled {
+            json!([{"class": SCALE}, model])
+        } else {
+            json!([model])
+        }
+    });
+    assert_eq!(seen.borrow().len(), 4);
+
+    // The seed gives the trials again.
+    let again = tuned(&models(), &tuning, &data, &json!({})).unwrap();
+    let outcome = |record: &Value| record["training_outcome"]["outcome_fingerprint"].clone();
+    assert_eq!(outcome(&again), outcome(&record));
+}
+
+/// The search has the graph of the recipe, not the request itself: steps whose
+/// rows depend on the fold must see the rows of the plain run.
+#[test]
+fn a_search_keeps_the_rows_of_an_augmentation_a_tag_and_a_branch() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let tuning = json!({"n_trials": 5, "space": {"model.alpha": {"type": "float", "low": 0.01, "high": 10, "log": true}}});
+    let noise = |params: Value| {
+        json!({"id": "c", "steps": [
+            {"kind": "augmentation", "id": "noise", "operator": "n4m:augmentation.noise.gaussian_noise",
+             "params": {"sigma": 0.05, "seed": 42},
+             "shape": {"augmentation_policy": {"sample_scope": "train_only", "feature_scope": "none"}}},
+            {"kind": "model", "id": "ridge", "operator": RIDGE, "params": params},
+        ]})
+    };
+    let branch = |params: Value| {
+        json!([
+            {"branch": {"raw": [{"class": SCALE}], "scatter": [{"class": SNV}, {"class": SCALE}]}},
+            {"merge": "features"},
+            {"model": {"class": RIDGE, "params": params}},
+        ])
+    };
+    let routed = |params: Value| {
+        let mut steps = by_filter(leverage(), json!([{"class": SNV}]), json!([{"class": MSC}]));
+        steps[2]["model"]["params"] = params;
+        steps
+    };
+    let recipes: [&dyn Fn(Value) -> Value; 3] = [&noise, &branch, &routed];
+    for recipe in recipes {
+        let record = tuned(&recipe(json!({})), &tuning, &data, &json!({})).unwrap();
+        check(&record, &data, false, &|trial| recipe(model_of(trial).1));
+    }
+}
+
+#[test]
+fn a_classifier_search_equals_each_classifier_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["target_names"] = json!(["class"]);
+    data["dataset"]["y"] =
+        json!({"dtype": "int64", "shape": [12], "values": [0, 1, 1, 0, 0, 1, 1, 1, 0, 1, 0, 0]});
+    data["fold_ids"] = json!((0..12).map(|i| format!("f{}", i / 4)).collect::<Vec<_>>());
+    let dsl = json!([
+        {"_or_": [null, {"class": SNV}]},
+        {"model": {"_or_": [{"class": LDA}, {"class": LOGISTIC}]}},
+    ]);
+    let tuning =
+        json!({"sampler": "random", "n_trials": 10, "space": {"model.n_components": [1, 2, 3]}});
+    let record = tuned(&dsl, &tuning, &data, &json!({})).unwrap();
+    assert_eq!(summary(&record)["metric"], "balanced_accuracy");
+    check(&record, &data, true, &|trial| {
+        let (class, params) = model_of(trial);
+        let model = json!({"model": {"class": class, "params": params}});
+        match trial["choices"].as_array().unwrap().len() {
+            2 => json!([{"class": SNV}, model]),
+            _ => json!([model]),
+        }
+    });
+    let scores = trials(&record)
+        .iter()
+        .map(|trial| trial["score"].to_string());
+    assert!(scores.collect::<BTreeSet<_>>().len() > 1);
+}
+
+#[test]
+fn a_failed_trial_is_named_and_never_wins() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let search = |low: u32| {
+        let range = json!({"type": "int", "low": low, "high": 9});
+        let tuning =
+            json!({"sampler": "random", "n_trials": 12, "space": {"model.n_components": range}});
+        tuned(
+            &json!([{"model": {"class": PLS}}]),
+            &tuning,
+            &data,
+            &json!({}),
+        )
+    };
+    let record = search(5).unwrap();
+    let count = |status: &str| {
+        let trials = trials(&record).iter();
+        trials.filter(|trial| trial["status"] == status).count()
+    };
+    let failed = count("failed");
+    assert!(failed > 0 && count("scored") == 12 - failed);
+    for trial in trials(&record) {
+        // Seven bands: eight components cannot be fitted.
+        let possible = model_of(trial).1["n_components"].as_i64().unwrap() < 8;
+        assert_eq!(trial["status"] == "scored", possible);
+        assert_eq!(trial["score"].is_number(), possible);
+    }
+    let warning = &warnings(&record)[0];
+    assert!(
+        warning.starts_with(&format!("{failed} of 12 trials failed")),
+        "{warning}"
+    );
+    assert_eq!(summary(&record)["n_failed"], json!(failed));
+    let error = search(8).unwrap_err();
+    assert!(
+        error.contains("trial 0") && error.contains("got "),
+        "{error}"
+    );
+}
+
+#[test]
+fn test_rows_change_no_trial() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut rows = data();
+    for i in [4, 9] {
+        rows["dataset"]["partitions"]["values"][i] = json!("test");
+        rows["fold_ids"][i] = Value::Null;
+    }
+    let tuning = json!({"n_trials": 12, "pruner": "median",
+        "space": space(json!([0.125, 8]), json!([1, 2, 3]))});
+    let first = tuned(&models(), &tuning, &rows, &json!({})).unwrap();
+    rows["dataset"]["sources"][0]["array"]["values"][4] =
+        json!([1e6, -1e6, 3.0, 9.0, 1e5, 2.0, 0.0]);
+    rows["dataset"]["y"]["values"][9] = json!(-1e7);
+    let second = tuned(&models(), &tuning, &rows, &json!({})).unwrap();
+    let told = |record: &Value| {
+        let trials = trials(record).iter();
+        trials
+            .map(|trial| {
+                (
+                    trial["choices"].clone(),
+                    trial["status"].clone(),
+                    trial["score"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(&first), told(&second));
+    assert_eq!(summary(&first), summary(&second));
+    assert_eq!(predict(&first), predict(&second));
+}
+
+#[test]
+fn a_retrain_searches_again_on_its_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let tuning = json!({"sampler": "random", "seed": 5, "n_trials": 10,
+        "space": space(json!([0.125, 8]), json!([1, 2, 3]))});
+    let record = tuned(&models(), &tuning, &data, &json!({})).unwrap();
+    let mut rows = data.clone();
+    for i in 0..12 {
+        let row = values(&data, i);
+        rows["dataset"]["y"]["values"][i] = json!(row[1] * row[3] - 3.0 * row[5]);
+    }
+    let retrained = run_pipeline(
+        &json!({"dataset": rows, "pipeline": record["config"]["pipeline"]}),
+        "spectra",
+        &library(),
+        "search-retrain",
+    )
+    .unwrap();
+    let fresh = tuned(&models(), &tuning, &rows, &json!({})).unwrap();
+    assert_eq!(summary(&retrained), summary(&fresh));
+    assert_ne!(
+        summary(&retrained)["best_value"],
+        summary(&record)["best_value"]
+    );
+    assert_eq!(predict(&retrained), predict(&fresh));
+
+    let mut forged = record;
+    forged["config"]["pipeline"]["tuning"]["seed"] = json!(6);
+    assert!(validate_pipeline(&forged).unwrap_err().contains("signed"));
+}
+
+#[test]
+fn one_fold_that_chose_the_winner_gives_no_independent_score() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = no_labels(data());
+    let holdout = |record: &Value| record["training_outcome"]["holdout"].clone();
+    let dsl = json!([
+        {"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}},
+        {"model": {"class": RIDGE}},
+    ]);
+    let tuning = json!({"n_trials": 3, "space": {"model.alpha": [0.125, 8]}});
+    let record = tuned(&dsl, &tuning, &data, &json!({})).unwrap();
+    let plain = run(dsl, &data).unwrap();
+    assert_eq!(holdout(&record)["independent_test"], false);
+    assert_eq!(holdout(&plain)["independent_test"], true);
+}
+
+#[test]
+fn a_space_that_the_models_cannot_take_is_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    for (space, words) in [
+        (json!({"model.n_components": [1.5]}), "has the type `int`"),
+        (
+            json!({"model.n_components": {"type": "float", "low": 1, "high": 3}}),
+            "has the type `int`",
+        ),
+        (json!({"model.solver": [1]}), "has the type `enum`"),
+        (json!({"model.native_target_index": [0]}), "written by Core"),
+        (
+            json!({"model.gamma": [1]}),
+            "no model of the recipe has this parameter",
+        ),
+        (
+            json!({"scale.ddof": [0, 1]}),
+            "write the settings of another step as choices of `_or_`",
+        ),
+    ] {
+        let tuning = json!({"n_trials": 2, "space": space});
+        let error = tuned(&models(), &tuning, &data, &json!({})).unwrap_err();
+        assert!(error.contains(words), "expected `{words}` in: {error}");
+    }
+}

@@ -79,6 +79,47 @@ a row to predict. With several filters, `mode` tells which rows go:
 filter flags. All the filters learn from the rows that enter the step. Two `exclude` steps
 in a row differ: the second filter learns from the rows that the first one kept.
 
+### Search pipelines and parameters
+
+`tuning` beside `dsl` searches the generated pipelines and the numeric parameters of
+their models together, with the optimisers of Methods:
+
+```json
+{
+  "schema": "dag-ml.pipeline-dsl.v1",
+  "dsl": [
+    {"_or_": [null, {"class": "n4m:preprocessing.scaling.standard_scale"}]},
+    {"model": {"_or_": [
+      {"class": "n4m:models.regularized.ridge"},
+      {"class": "n4m:models.pls.pls_regression"}
+    ]}}
+  ],
+  "tuning": {
+    "engine": "n4m", "sampler": "tpe", "pruner": "median", "seed": 17, "n_trials": 40,
+    "space": {
+      "model.alpha": {"type": "float", "low": 0.01, "high": 10, "log": true},
+      "model.n_components": [1, 2, 4, 8]
+    }
+  }
+}
+```
+
+- A name of `space` is `model.<parameter>`, with a list of numbers or a range
+  `{type, low, high, step, log}` of type `int` or `float`. A trial gives a value only
+  to the parameters that its model has. A parameter that no model has is refused.
+- Write any other choice with `_or_`: a text setting, or the settings of a
+  preprocessing step.
+- `sampler` is `tpe` (default), `random`, `sobol`, `lhs`, `ternary`, `ga`, `pso`, `cmaes`
+  or `gp_ei`. `pruner` is `none` (default), `median`, `asha`, `hyperband` or `racing`. The
+  default of `seed` is 0, and of `n_trials` 50.
+- Every trial has the same folds. The rank is the mean of the fold scores, and a tie
+  goes to the first trial. A failed or pruned trial never wins. Test rows are not read.
+- `variant_records` of the outcome gives each trial: its steps, its values, its status
+  and its score. `diagnostics.tuning` gives the winner. The score of the winner is
+  optimistic, because the search chose it: use test rows for an independent score.
+- A retrain searches again on the new rows, with the same seed.
+- The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
+
 ### Rows of a filter in their own branch
 
 A branch by filter sends the rows that a filter keeps to one chain of steps, and the

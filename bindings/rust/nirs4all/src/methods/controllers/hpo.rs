@@ -1233,7 +1233,7 @@ mod native {
         }
     }
 
-    fn create_space(space: &HpoSearchSpace) -> HpoResult<SearchSpace> {
+    pub(crate) fn create_space(space: &HpoSearchSpace) -> HpoResult<SearchSpace> {
         let mut result =
             SearchSpace::new().map_err(|error| native_error("search_space_create", error))?;
         for parameter in &space.parameters {
@@ -1275,7 +1275,7 @@ mod native {
             HpoCategory::Boolean(value) => Category::Bool(*value),
         }
     }
-    fn create_options(config: &HpoOptimizerConfig) -> OptimizerOptions {
+    pub(crate) fn create_options(config: &HpoOptimizerConfig) -> OptimizerOptions {
         OptimizerOptions {
             sampler: match config.sampler {
                 HpoSampler::Random => Sampler::Random,
@@ -1412,6 +1412,7 @@ mod native {
 }
 
 use native::MethodsHpoStudy;
+pub(crate) use native::{create_options, create_space};
 
 #[cfg(test)]
 mod tests {

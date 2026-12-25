@@ -6,6 +6,11 @@
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for
   revision checks and the requirements for prediction.
+- A recipe in the DAG-ML DSL accepts `tuning`: one search over the generated pipelines
+  and the numeric parameters of their models, in Python, R, Octave, Node.js and Rust,
+  with the trials and the winner that the Python SDK gives. The outcome holds each
+  trial with its score. See
+  [Search pipelines and parameters](docs/native_pipeline_contract.md#search-pipelines-and-parameters).
 - A recipe in the DAG-ML DSL accepts `tag`, and branches `by_filter` and `by_tag` before
   `merge: features` or `concat`: the rows that a Methods filter keeps and the rows that it
   flags take their own steps, in every language. The filter learns again in each fold, and

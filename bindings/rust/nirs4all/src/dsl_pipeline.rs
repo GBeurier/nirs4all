@@ -5,18 +5,25 @@ use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_training_request_with, ControllerId, DagMlError, DslOperatorBinding, DslTrainingRecipe,
-    NodeKind, SampleId, SplitFoldIndices, TrainingDataFacts, TrainingTargetFacts, TrainingTask,
+    DslTuningOptions, DslTuningRangeKind, DslTuningValues, NodeKind, SampleId, SplitFoldIndices,
+    TrainingDataFacts, TrainingTargetFacts, TrainingTask,
 };
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
 
-use crate::methods_contracts::{N4mManifest, NativeLinearPipelineFacts};
+use crate::methods_contracts::{N4mManifest, N4mManifestMethod, NativeLinearPipelineFacts};
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 
 /// Fit inputs of one operator, under `params`, as `NativePipelineStep` names them.
 const FIT_INPUTS: &str = "fit_inputs";
 const ALLOW_TRAINING_ROWS: &str = "allow_training_rows_in_artifact";
+/// Parameters of a step that Core writes.
+const RESERVED: [&str; 3] = [
+    "unsafe_flags",
+    "native_target_index",
+    crate::methods_contracts::METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
+];
 
 /// A DSL recipe names its schema. `steps` with `candidates` has none.
 pub(super) fn is_dsl_recipe(record: &Value) -> bool {
@@ -62,14 +69,18 @@ impl Catalog {
         })
     }
 
-    /// The role of a method where the DSL places it. A method has at most one
-    /// role for each kind of node. A `tag` step holds a sample filter.
-    fn role(&self, method_id: &str, kind: &NodeKind) -> Result<&'static str, String> {
+    fn method(&self, method_id: &str) -> Result<&N4mManifestMethod, String> {
         self.manifest
             .methods
             .iter()
             .find(|method| method.method_id == method_id)
-            .ok_or_else(|| format!("unknown native method {method_id}"))?
+            .ok_or_else(|| format!("unknown native method {method_id}"))
+    }
+
+    /// The role of a method where the DSL places it. A method has at most one
+    /// role for each kind of node. A `tag` step holds a sample filter.
+    fn role(&self, method_id: &str, kind: &NodeKind) -> Result<&'static str, String> {
+        self.method(method_id)?
             .roles
             .iter()
             .find(|role| match kind {
@@ -87,17 +98,24 @@ struct Operators<'a> {
     target_names: &'a [String],
     /// The one target that the models predict, when the recipe names it.
     predicted: Option<String>,
+    tuning: Option<&'a DslTuningOptions>,
     /// Every operator of every generated pipeline. The recipe type checks
     /// parameters, retained rows, fit inputs and operands.
     seen: NativePipelineRecipe,
 }
 
 impl<'a> Operators<'a> {
-    fn new(catalog: &'a Catalog, target_names: &'a [String], predicted: Option<String>) -> Self {
+    fn new(
+        catalog: &'a Catalog,
+        target_names: &'a [String],
+        predicted: Option<String>,
+        tuning: Option<&'a DslTuningOptions>,
+    ) -> Self {
         Self {
             catalog,
             target_names,
             predicted,
+            tuning,
             seen: NativePipelineRecipe {
                 steps: Vec::new(),
                 candidates: Vec::new(),
@@ -124,11 +142,7 @@ impl<'a> Operators<'a> {
                     operator.operator
                 )
             })?;
-        for reserved in [
-            "unsafe_flags",
-            "native_target_index",
-            crate::methods_contracts::METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
-        ] {
+        for reserved in RESERVED {
             if params.contains_key(reserved) {
                 return Err(format!(
                     "`{reserved}` is written by Core; use `{FIT_INPUTS}`"
@@ -136,6 +150,9 @@ impl<'a> Operators<'a> {
             }
         }
         let role = self.catalog.role(method_id, &operator.kind)?;
+        if let (Some(tuning), NodeKind::Model) = (self.tuning, &operator.kind) {
+            write_searched(tuning, self.catalog.method(method_id)?, params)?;
+        }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
             role: role.into(),
@@ -186,6 +203,49 @@ impl<'a> Operators<'a> {
         }
         Ok(named.pop_first())
     }
+}
+
+/// Write the Methods default of each searched parameter that the model has. The
+/// request then names each parameter that the trials replace.
+fn write_searched(
+    tuning: &DslTuningOptions,
+    method: &N4mManifestMethod,
+    params: &mut BTreeMap<String, Value>,
+) -> Result<(), String> {
+    for (path, values) in &tuning.space {
+        let name = path.strip_prefix("model.").unwrap_or(path);
+        if RESERVED.contains(&name) {
+            return Err(format!(
+                "`{name}` is written by Core; a search cannot change it"
+            ));
+        }
+        let Some(param) = method.param(name) else {
+            continue;
+        };
+        let whole = match values {
+            DslTuningValues::Range(range) => range.kind == DslTuningRangeKind::Int,
+            DslTuningValues::Choices(choices) => choices
+                .iter()
+                .all(|value| value.as_f64().is_some_and(|value| value.fract() == 0.0)),
+        };
+        match param.param_type.as_str() {
+            "double" => {}
+            "int" if whole => {}
+            kind => {
+                return Err(format!(
+                    "`{name}` has the type `{kind}`, and `{path}` does not search such values; \
+                     write each value as a model of `_or_`"
+                ))
+            }
+        }
+        if !params.contains_key(name) {
+            let default = param.default.clone().ok_or_else(|| {
+                format!("`{name}` has no default; write a value, which the search replaces")
+            })?;
+            params.insert(name.into(), default);
+        }
+    }
+    Ok(())
 }
 
 fn take<T: serde::de::DeserializeOwned>(
@@ -257,6 +317,14 @@ pub(super) fn run_dsl_pipeline(
     if !input.pipeline.refit {
         return Err("a native pipeline exports its refitted model; `refit` must be true".into());
     }
+    let tuning = input.pipeline.tuning.as_ref();
+    if cfg!(target_arch = "wasm32") && tuning.is_some() {
+        return Err(
+            "the browser engine does not search structures yet; use Node.js, or `tuneBrowser` \
+             for one PLS"
+                .into(),
+        );
+    }
     let (dataset, _) =
         nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&input.dataset, source_id)?;
     let task = match dataset.task_type.as_str() {
@@ -292,7 +360,7 @@ pub(super) fn run_dsl_pipeline(
     let (mut provider, mut facts) = open(None)?;
     let names = facts.target_names.clone();
     let first = &names[..1.min(names.len())];
-    let mut operators = Operators::new(&catalog, &names, None);
+    let mut operators = Operators::new(&catalog, &names, None, tuning);
     let mut request = compile(&mut operators, &facts, first)?;
     if let Some(supplied) = &input.operands {
         let unused = operators.seen.unused_operands(supplied)?;
@@ -317,7 +385,7 @@ pub(super) fn run_dsl_pipeline(
             .map_or_else(|| names.clone(), |name| vec![name]);
         (provider, facts) = open(operands)?;
         request = compile(
-            &mut Operators::new(&catalog, &names, predicted),
+            &mut Operators::new(&catalog, &names, predicted, tuning),
             &facts,
             &targets,
         )?;
@@ -360,7 +428,26 @@ pub(super) fn run_dsl_pipeline(
     }
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
-    let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let search = tuning
+        .map(|tuning| dsl_search::search(&request, tuning, &catalog.manifest, &provider, library))
+        .transpose()?;
+    #[cfg(target_arch = "wasm32")]
+    let search: Option<dag_ml_core::StructureSearchOutcome> = None;
+    let request = search
+        .as_ref()
+        .map_or(&request, |search| &search.request)
+        .clone();
+    let (training, package) = execute_described_training(
+        &provider,
+        library,
+        run_id,
+        &request,
+        |training| match search {
+            Some(search) => search.describe(training),
+            None => Ok(training),
+        },
+    )?;
     Ok(json!({
         "schema": DSL_PIPELINE_SCHEMA,
         "schema_version": 1,

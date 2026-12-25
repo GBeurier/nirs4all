@@ -3,6 +3,9 @@
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_pipeline.rs"]
 mod dsl_pipeline;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "dsl_search.rs"]
+mod dsl_search;
 #[path = "pipeline_result.rs"]
 mod pipeline_result;
 #[path = "stack_recipe.rs"]
@@ -137,6 +140,22 @@ fn needs_split(request: &TrainingRequest) -> bool {
 
 /// PLAN resolves the native splitter once, before request fingerprinting.
 /// The returned controller registry owns the handles used by data operations.
+/// The operands of the dataset, for each data input of the request.
+fn operand_bindings(
+    request: &TrainingRequest,
+    provider: &DatasetPackageMethodsProvider,
+) -> crate::methods::MethodsOperandBindings {
+    let bindings = request.campaign.data_bindings.values().flatten();
+    bindings
+        .map(|b| {
+            (
+                dag_ml_core::data_binding_requirement_key(&b.node_id, &b.input_name),
+                provider.operands.clone(),
+            )
+        })
+        .collect()
+}
+
 fn prepare_operation(
     request: &mut TrainingRequest,
     provider: &DatasetPackageMethodsProvider,
@@ -153,18 +172,7 @@ fn prepare_operation(
     let mut controllers = dag::RuntimeControllerRegistry::new();
     let runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let operands = request
-        .campaign
-        .data_bindings
-        .values()
-        .flatten()
-        .map(|b| {
-            (
-                dag::data_binding_requirement_key(&b.node_id, &b.input_name),
-                provider.operands.clone(),
-            )
-        })
-        .collect();
+    let operands = operand_bindings(request, provider);
     let store = crate::methods::register_feature_store(&mut controllers, runtime, operands, names)
         .map_err(|e| e.to_string())?;
     if needs_split(request) {
@@ -381,6 +389,17 @@ fn execute_provider_training(
     run_id: &str,
     request: &TrainingRequest,
 ) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
+    execute_described_training(provider, library, run_id, request, Ok)
+}
+
+/// `describe` completes the outcome before it is packaged.
+fn execute_described_training(
+    provider: &DatasetPackageMethodsProvider,
+    library: &Path,
+    run_id: &str,
+    request: &TrainingRequest,
+    describe: impl FnOnce(TrainingOutcome) -> dag_ml_core::Result<TrainingOutcome>,
+) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
     let mut artifacts = dag_ml_core::InMemoryArtifactStore::new();
     let training = crate::io_training::execute_dataset_package_methods_training(
         provider,
@@ -391,6 +410,7 @@ fn execute_provider_training(
         library,
         &mut artifacts,
     )?;
+    let training = describe(training).map_err(|e| e.to_string())?;
     let package = training
         .to_portable_predictor_package(
             format!("package:{run_id}"),
