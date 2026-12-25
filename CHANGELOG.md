@@ -12,6 +12,10 @@
   marks new rows from their spectra. See
   [Rows of a filter in their own branch](docs/native_pipeline_contract.md#rows-of-a-filter-in-their-own-branch)
   for the refusals and for a branch without training rows.
+- A recipe in the DAG-ML DSL accepts `feature_augmentation`: the next step reads the
+  entering columns, then those of each view, with the numbers of the Python SDK. A view of
+  `concat_transform` can be `null`, which gives the entering columns. See
+  [Several views of the spectra](docs/native_pipeline_contract.md#several-views-of-the-spectra).
 - A saved `.n4a` model can be retrained in mode transfer from Rust, R, Octave, JavaScript
   and the command line, with the same numbers as `nirs4all.retrain(mode="transfer")` in
   Python. The fitted transformers and selectors are kept, and only the model is fitted on

@@ -484,9 +484,9 @@ impl SharedState {
         &self,
         task: &NodeTask,
         provider: &dyn RuntimeDataProvider,
+        port: &str,
         feature_only: bool,
     ) -> Result<Arc<FeatureSet>> {
-        let port = super::residual::feature_port(task);
         let view_name = |partition: &str| format!("data:{port}:{partition}");
         if task
             .node_plan
@@ -1309,7 +1309,9 @@ impl MethodsEstimatorController {
                 .iter()
                 .any(|b| b.input_name == "x")
             && !self.requires_refit_target(&task.node_plan)?;
-        self.shared.input_features(task, provider, feature_only)
+        let port = super::residual::feature_port(task);
+        self.shared
+            .input_features(task, provider, port, feature_only)
     }
     fn emit_features(&self, task: &NodeTask, features: Arc<FeatureSet>) -> Result<HandleRef> {
         let handle = self.handle(HandleKind::Data);
@@ -7332,6 +7334,16 @@ impl RuntimeController for MethodsFeatureJoinController {
         retain_feature_store(&self.shared, run_id, variant_id)
     }
     fn invoke(&self, task: &NodeTask) -> Result<NodeResult> {
+        Err(DagMlError::RuntimeValidation(format!(
+            "native feature join `{}` requires a data provider",
+            task.node_plan.node_id
+        )))
+    }
+    fn invoke_with_data_provider(
+        &self,
+        task: &NodeTask,
+        provider: &dyn RuntimeDataProvider,
+    ) -> Result<NodeResult> {
         let host_ports = self.host_ports.get(&task.node_plan.node_id);
         if task.node_plan.kind != dag_ml_core::NodeKind::FeatureJoin
             || !(task.node_plan.params.len() == 1
@@ -7386,19 +7398,34 @@ impl RuntimeController for MethodsFeatureJoinController {
             .filter(|key| key.starts_with("data:"))
             .cloned()
             .collect::<BTreeSet<_>>();
-        if inputs.len() < 2 || keys != canonical_keys {
+        // A view without a step reads the dataset itself, with its prediction rows.
+        let from_dataset = |port: &str| {
+            let mut bindings = task.node_plan.data_bindings.iter();
+            bindings.any(|binding| {
+                let rows = port.strip_prefix(binding.input_name.as_str());
+                matches!(rows, Some("" | ":validation" | ":test"))
+            })
+        };
+        keys.retain(|key| !from_dataset(&key["data:".len()..]));
+        if inputs.is_empty()
+            || !canonical_keys
+                .iter()
+                .filter(|key| !from_dataset(&key["data:".len()..]))
+                .eq(&keys)
+        {
             return Err(DagMlError::RuntimeValidation(
                 "feature join input handles must exactly match branch_inputs_v1".into(),
             ));
         }
-        let store = self
-            .shared
-            .features
-            .lock()
-            .map_err(|_| lock_poisoned("feature store"))?;
-        let scope = store.get(&FeatureScope::from_task(task));
         let mut branches = Vec::new();
         for input in &inputs {
+            if from_dataset(&input.input) {
+                branches.push(
+                    self.shared
+                        .input_features(task, provider, &input.input, false)?,
+                );
+                continue;
+            }
             let handle = &task.input_handles[&format!("data:{}", input.input)];
             if handle.kind != HandleKind::Data
                 || (host_ports.is_none()
@@ -7411,6 +7438,12 @@ impl RuntimeController for MethodsFeatureJoinController {
                     "feature join requires native preprocessing data handles".into(),
                 ));
             }
+            let store = self
+                .shared
+                .features
+                .lock()
+                .map_err(|_| lock_poisoned("feature store"))?;
+            let scope = store.get(&FeatureScope::from_task(task));
             let data = scope.and_then(|scope| scope.get(handle)).ok_or_else(|| {
                 DagMlError::RuntimeValidation(
                     "feature join handle is absent from this run, variant or controller".into(),
@@ -7418,7 +7451,6 @@ impl RuntimeController for MethodsFeatureJoinController {
             })?;
             branches.push(data);
         }
-        drop(store);
         if branches.iter().any(|b| b.fit_scoring.is_some()) {
             return Err(DagMlError::RuntimeValidation(
                 "feature join cannot combine train augmentation with branches".into(),

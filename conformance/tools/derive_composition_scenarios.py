@@ -400,6 +400,12 @@ def generators(root: Path, anchors: Path) -> None:
             super().__init__([StandardScaler], [FirstDerivative])
 
     anchor("native.generator.topology", [[Snv], [Both]], 1, "NumPy preprocessing and scikit-learn Ridge on each topology")
+    # `feature_augmentation` keeps the entering columns before the views; `concat_transform` does not.
+    text = "NumPy preprocessing, columns of the views side by side, scikit-learn Ridge"
+    anchor("native.views.feature_augmentation", [[lambda: Branches([], [Snv], [StandardScaler, Detrend])]], 0, text)
+    pairs = [[lambda pair=pair: Branches([], *([step] for step in pair))] for pair in itertools.combinations([Snv, Detrend, StandardScaler], 2)]
+    anchor("native.views.feature_augmentation_choice", pairs, 0, text)
+    anchor("native.views.concat_transform", [[StandardScaler, lambda: Branches([Snv, Detrend], [FirstDerivative])]], 0, text)
     # `scale_x: true` of the Methods Ridge is a scaler before the model.
     anchor("native.generator.or_preprocessing", [[Snv, StandardScaler], [StandardScaler, StandardScaler]], 1, "NumPy SNV, scikit-learn StandardScaler and Ridge on each choice")
 

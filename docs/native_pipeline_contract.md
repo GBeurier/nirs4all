@@ -44,6 +44,25 @@ Core adds these rules:
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
   first one.
 
+### Several views of the spectra
+
+`feature_augmentation` adds views beside the columns that enter the step. This model reads
+the raw spectra, their SNV, and the detrended scaled spectra, side by side:
+
+```json
+[
+  {"feature_augmentation": [
+    {"class": "n4m:preprocessing.scatter.snv"},
+    [{"class": "n4m:preprocessing.scaling.standard_scale"}, {"class": "n4m:preprocessing.baselines.detrend"}]
+  ]},
+  {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 4}}}
+]
+```
+
+`concat_transform` takes the same list and gives the views only. `action` can be `extend`,
+`add` or `replace`, with the same result, as in Python. `{"_or_": [A, B, C], "pick": 2}` in
+the place of the list tries every pair of views.
+
 ### Rows of a filter in their own branch
 
 A branch by filter sends the rows that a filter keeps to one chain of steps, and the

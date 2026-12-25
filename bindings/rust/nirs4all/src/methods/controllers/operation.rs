@@ -348,7 +348,12 @@ impl FeatureStore {
             Option<&[String]>,
         ) -> Result<(NodeResult, Option<HostTransform>)>,
     ) -> Result<NodeResult> {
-        let input = self.0.input_features(task, provider, false)?;
+        let input = self.0.input_features(
+            task,
+            provider,
+            super::super::residual::feature_port(task),
+            false,
+        )?;
         if input.mixed_targets
             || input.fit_scoring.as_ref().is_some_and(|raw| {
                 self.0.children.is_empty() || !input.fit.sample_ids.starts_with(&raw.sample_ids)
