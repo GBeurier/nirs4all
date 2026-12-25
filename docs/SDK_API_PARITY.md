@@ -20,14 +20,12 @@ How to read a cell:
 `core.` means the Python package `nirs4all_core`. R names are functions of the
 package `nirs4all`. MATLAB/Octave names are in the namespace `nirs4all.`.
 
-**Write the parameters that matter.** Some default values depend on the route. For
-example, the model `n4m.RidgePLS` has the defaults of Methods in a Core recipe (features
-scaled, `ridge_lambda` 0.1), but not in `nirs4all.run` nor in the local fit of R (not
-scaled, 1). To compare two languages, give every parameter explicitly. This is not
-possible for `n4m.SparseSIMPLS`: it scales the features in Core and not in the two other
-routes, which have no option for it.
+**Write the parameters that matter.** A default value can change between two versions, and
+the direct functions of a language can have their own. To compare two languages, give every
+parameter explicitly. The recipe names `n4m.Ridge`, `n4m.RidgePLS` and `n4m.SparseSIMPLS`
+have the same defaults in a Core recipe, in `nirs4all.run` and in the local fit of R.
 
-<!-- Checked by execution on 60 rows without options: core.run_portable_pipeline with {"model": {"class": "n4m.SparseSIMPLS"}} equals models.sparse.sparse_simpls with its Methods defaults (scale_x true); nirs4all.run differs from it, and so does nirs4all_fit (n_components 3, sparsity_lambda 0.1). n4m.Ridge gives the same numbers on all three routes; n4m.RidgePLS does not: RMSE 0.79 in Core, 4.76 in the two others, on columns of unequal scale. -->
+<!-- Checked by execution on 60 rows without options: core.run_portable_pipeline with {"model": {"class": "n4m.SparseSIMPLS"}} equals models.sparse.sparse_simpls with its Methods defaults (scale_x true); nirs4all.run and nirs4all_fit take the same defaults since SDK 1.11 and R 0.12. n4m.Ridge gives the same numbers on all three routes. -->
 
 ## Train, select, refit
 
