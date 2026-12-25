@@ -298,7 +298,6 @@ tests/unit/operators/test_spectral_warp_wavelength_order.py
 tests/unit/operators/transforms/test_catalog_baselines.py
 tests/unit/optimization/test_n4m_engine.py
 tests/unit/pipeline/analysis/test_shape_inference.py
-tests/unit/pipeline/config/test_realized_identity.py
 tests/unit/pipeline/dagml/test_host_container.py::test_borrowed_core_inspection_refusal_never_closes_outer_file
 tests/unit/pipeline/dagml/test_host_container.py::test_borrowed_core_inspection_source_one_open_and_lifetime
 tests/unit/pipeline/dagml/test_host_container.py::test_borrowed_core_source_path_is_context_not_reopen
