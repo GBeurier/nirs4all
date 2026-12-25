@@ -1761,6 +1761,9 @@ class RunResult:
     _ranked_predictions: Predictions | None = field(default=None, init=False, repr=False)
     _dagml_selected_variant_id: str | None = field(default=None, init=False, repr=False)
     _dagml_ranked_variants: tuple[str, ...] = field(default=(), init=False, repr=False)
+    # Milliseconds in the steps of each projected variant, and its choices when no expanded recipe names them.
+    _dagml_variant_durations: dict[str, float | None] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _dagml_variant_choices: dict[str, list[dict[str, Any]]] = field(default_factory=dict, init=False, repr=False)
     _dagml_target_names: list[str] = field(default_factory=lambda: ["y"], repr=False)
     # The spectral bands that the model reads by position (see ``nirs4all.data.bands``).
     _dagml_training_bands: list[dict[str, Any]] | None = field(default=None, repr=False)

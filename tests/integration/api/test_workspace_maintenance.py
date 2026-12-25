@@ -150,13 +150,13 @@ def test_projects_are_the_labels_of_the_runs(workspace):
         assert project["created_at"] == min(runs["created_at"])
 
 
-def test_a_pipeline_reports_its_pooled_validation_score_and_no_duration(workspace):
+def test_a_pipeline_reports_its_pooled_validation_score_and_times(workspace):
     expected = [root_mean_squared_error(Y[TRAIN], cross_val_predict(Ridge(alpha), X[TRAIN], Y[TRAIN], cv=KFold(FOLDS))) for alpha in (1.0, 50.0)]
     with WorkspaceStore.open_readonly(workspace) as store:
         scores = store.list_pipelines(dataset_name="wheat")
         np.testing.assert_allclose(sorted(scores["best_val"]), sorted(expected), rtol=1e-6)
         assert isinstance(scores["created_at"][0], datetime)
-        assert scores["duration_ms"].to_list() == [None, None]
+        assert scores["duration_ms"].min() > 0
         assert store.get_pipeline(scores["pipeline_id"][0])["generator_choices"] == []
 
 

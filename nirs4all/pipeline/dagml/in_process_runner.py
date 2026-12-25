@@ -240,6 +240,7 @@ def run_cv_refit_bundle(
         "stdout": "",
         "results": node_results,
         "scores": payload.get("scores"),
+        "node_timings": payload.get("node_timings", []),
         "mixed_columns": payload.get("mixed_columns", {}),
         "residual_gates": payload.get("residual_gates", []),
         "variant_catalog": payload.get("variant_catalog", []),

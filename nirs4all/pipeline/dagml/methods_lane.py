@@ -473,6 +473,7 @@ def _run_native_methods(
         "results": node_results,
         "model_ids": [node["id"] for node in graph["nodes"] if node["kind"] == "model"],
         "scores": payload.get("scores"),
+        "node_timings": payload.get("node_timings", []),
         "residual_gates": payload.get("residual_gates", []),
         "variant_catalog": payload.get("variant_catalog", []),
         "selected_refit_variant_ids": payload.get("selected_refit_variant_ids", []),

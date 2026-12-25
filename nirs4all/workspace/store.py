@@ -976,7 +976,7 @@ class WorkspaceStore:
             "best_val": summary["selection_val_score"], "best_test": best_test,
             "created_at": started, "completed_at": completed, "error": None,
             # The rows are written together after the run: their times do not measure a training.
-            "duration_ms": None,
+            "duration_ms": chain.get("duration_ms"),
             "original_template": run["config"]["pipeline"], "expanded_config": expanded,
             "variant_id": chain["variant_id"], "generator_choices": chain.get("generator_choices") or [],
         }
@@ -997,7 +997,12 @@ class WorkspaceStore:
         return pl.DataFrame()
 
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
-        """List newest SDK configurations first, breaking ties by ascending pipeline ID. The filters are exact values."""
+        """List newest SDK configurations first, breaking ties by ascending pipeline ID. The filters are exact values.
+
+        ``duration_ms`` adds up the training and prediction of all steps in each fold, and in the final fit of a selected
+        variant, without reading, scoring and storage. It is ``None`` if the variant was not timed. ``generator_choices``
+        lists the choices that made the variant, for example ``[{"_range_": 4}]``.
+        """
         rows = []
         for entry, run, chain in self._chains(run_id=None if run_id is None else _only(run_id)):
             if dataset_name not in (None, run["dataset"]["name"]):

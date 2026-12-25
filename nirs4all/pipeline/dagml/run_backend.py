@@ -707,6 +707,7 @@ def run_via_dagml(
     transport_token = _DATASET_TRANSPORT_PREPARED.set(transport_prepared)
     methods_token = USED_METHODS_STEP.set(False)
     resolved_recipes: dict[str, list[Any]] = {}
+    generator_choices: dict[str, list[dict[str, Any]]] = {}
     try:
         with isolate_target_missing(spectro, target_missing), explain_words(spectro):
             validate_repetition_holdout(spectro, holdout_train_sample_ids, declared_validation)
@@ -730,6 +731,7 @@ def run_via_dagml(
                 holdout_train_sample_ids=holdout_train_sample_ids,
                 declared_validation=bool(declared_validation),
                 resolved_recipes=resolved_recipes,
+                generator_choices=generator_choices,
                 configurations=configurations,
                 native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and retain_state else None,
             )
@@ -837,6 +839,7 @@ def run_via_dagml(
 
                     header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                           parent_run_id=parent_run_id, random_state=random_state, started_at=started_at, resolved_recipes=resolved_recipes,
+                                          generator_choices=generator_choices,
                                           tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
                     if _recipe_part is not None:
                         header["recipe_part"] = _recipe_part
@@ -1221,6 +1224,7 @@ def _dispatch_run(
     holdout_train_sample_ids: list[int] | None = None,
     declared_validation: bool = False,
     resolved_recipes: dict[str, list[Any]] | None = None,
+    generator_choices: dict[str, list[dict[str, Any]]] | None = None,
     native_workspace: tuple[Path, dict[str, Any]] | None = None,
     configurations: PipelineConfigs | None = None,
 ) -> RunResult:
@@ -1341,6 +1345,8 @@ def _dispatch_run(
         # A second expansion can produce different random choices.
         for label, concrete in zip(configurations.names, configurations.steps, strict=True):
             resolved_recipes[label] = concrete
+        if generator_choices is not None:
+            generator_choices.update(zip(configurations.names, configurations.generator_choices, strict=True))
 
     # Each resolved branch gets the same model normalization when materialized.
     # Rebasing a normalized template would discard its nested generator choices.

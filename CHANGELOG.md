@@ -1506,9 +1506,15 @@ refused now get a message that says what to write instead.
   `TARGET_WORKSPACE_FORMAT`. Code that caught `ConversionRequired` catches
   `UnsupportedWorkspace` of the same module. `WorkspaceFormatInfo` has
   `supported` in place of `conversion_required` and `conversion_command`.
-- `duration_ms` in `list_pipelines()` is now `None`: the time of one pipeline is not
-  measured. SDK 1.10.0 gave the time taken to write its rows, 0 or 1 ms. `created_at` and
-  `completed_at` of `list_runs()` give the time of the whole run.
+- `duration_ms` in `list_pipelines()` is the time of the variant: training and
+  prediction of all its steps in every fold, and in the final fit if the variant is
+  selected. It leaves out reading, scoring and storage. SDK 1.10.0 gave the time taken to
+  write its rows, 0 or 1 ms. It is `None` where a variant is not timed, as for a recipe
+  without folds, with a stack or with an augmentation. `created_at` and `completed_at` of
+  `list_runs()` give the time of the whole run.
+- `generator_choices` in `list_pipelines()` lists the choices that made the variant, for
+  example `[{"_range_": 4}]`. SDK 1.10.0 left it empty.
+- When one variant of a search fails, the message ends with its name and its parameters.
 - Large searches need more memory at the end of the run, because the test rows of each
   fold are now stored: 3.3 GB for 1,000 variants, against 2.1 GB in SDK 1.10.0. Runs on
   large data are faster (PLS on 10,000 rows of 2,000 bands: 14 s of CPU, against 33 s).

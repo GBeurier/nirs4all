@@ -369,6 +369,14 @@ def _project_native_campaign(
         identity=identity, refit_artifacts=outcome["refit_artifacts"], selected_variant_id=winner,
         emit_all_refits=refit_top_k > 1, refit_name_suffix=f"_refit_rmsecvt{refit_top_k}" if refit_top_k > 1 else "_refit",
     )
+    elapsed: dict[str, int] = {}
+    for call in outcome.get("node_timings", []):
+        elapsed[call["variant_id"]] = elapsed.get(call["variant_id"], 0) + call["elapsed_ns"]
+    result._dagml_variant_durations = {variant: spent / 1e6 for variant, spent in elapsed.items()}
+    if not config_names:  # DAG-ML drew these variants itself, so no expanded recipe names their choices.
+        result._dagml_variant_choices = {
+            item["variant_id"]: [{"_grid_": choice["value"]} for choice in item["choices"].values()] for item in outcome["variant_catalog"]
+        }
     if refit_top_k > 1:
         result._dagml_ranked_variants = tuple(selected)
         result.per_dataset[dataset_name]["selected_refit_variant_ids"] = selected
@@ -599,6 +607,12 @@ class _SweepCandidate:
     defer_refit: bool = True
     draws: FoldDraws | None = None
     fit_selected: Callable[[], dict[str, Any]] | None = None
+    elapsed_ns: int = 0
+
+    @property
+    def duration_ms(self) -> float | None:
+        """The time of the DAG-ML calls, unknown when DAG-ML runs as a separate program."""
+        return self.elapsed_ns / 1e6 or None
 
 
 def _run_concrete_scores(
@@ -695,6 +709,8 @@ def _run_concrete_scores(
         )
         if outcome["returncode"] != 0:
             _raise_run_failure(outcome, "dag-ml engine run failed")
+        if candidate is not None:
+            candidate.elapsed_ns += sum(call["elapsed_ns"] for call in outcome.get("node_timings", []))
         return outcome
 
     outcome = execute()
@@ -729,6 +745,8 @@ def _run_operator_variants(
     cv_pool: list[int] | None = None, excluded: set[int] | None = None, tags_by_sample: dict[int, list[str]] | None = None,
 ) -> RunResult:
     """Evaluate each configuration once and defer independent fits until selection."""
+    import dag_ml
+
     from .result import _select_operator_candidate
 
     if len(variants) == 1:
@@ -739,14 +757,18 @@ def _run_operator_variants(
     # Candidates are compared on the same rows: an unseeded splitter is drawn once.
     draws = FoldDraws()
     candidates = [_SweepCandidate(grouped, draws=draws) for _ in variants]
-    runs = [
-        _run_concrete_scores(
-            variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", cv_pool, excluded,
-            tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric,
-            candidate=candidates[index], task_type=task_type,
-        )
-        for index, variant in enumerate(variants)
-    ]
+    runs = []
+    for index, variant in enumerate(variants):
+        try:
+            runs.append(_run_concrete_scores(
+                variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", cv_pool, excluded,
+                tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric,
+                candidate=candidates[index], task_type=task_type,
+            ))
+        except dag_ml.DagMlError as error:
+            label = variant_config_names[index] if variant_config_names else index
+            error.args = (f"{str(error).rstrip()}\nThis error occurred in variant {label}: {variant}", *error.args[1:])
+            raise
     decision = _select_operator_candidate([run[0] for run in runs], metric)
     winner = int(decision["selected_candidate_id"])
     fit_selected = candidates[winner].fit_selected
@@ -766,6 +788,9 @@ def _run_operator_variants(
         refit_artifacts_by_index=[run[4] for run in runs], selected_index=winner,
     )
     result._dagml_selection_decision = decision
+    result._dagml_variant_durations = {
+        "variant:base" if index == winner else f"variant:v{index}": item.duration_ms for index, item in enumerate(candidates)
+    }
     record_execution_lane(result, merge_lane_records([run[5] for run in runs]))
     return result
 
@@ -793,11 +818,12 @@ def _run_concrete(
     ``cv_pool`` is the CV sample-int universe (de-excluded pool in legacy mode, full train in opt-in
     mode); ``excluded`` is marked in the envelope only in the opt-in (``keep_in_oof=True``) mode.
     """
-    candidate = _SweepCandidate(grouped=True, defer_refit=False) if grouped else None
+    candidate = _SweepCandidate(grouped, defer_refit=False)
     scores, model_name, results, identity, refit_artifacts, lane = _run_concrete_scores(
         pipeline, spectro, dataset_arg, cli, venv_python, run_dir, cv_pool, excluded, tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric, candidate=candidate, task_type=task_type,
     )
     result = _scores_to_run_result(scores, spectro.name, model_name, metric, task_type, config_name=config_name, results=results, identity=identity, refit_artifacts=refit_artifacts)
+    result._dagml_variant_durations = {"variant:base": candidate.duration_ms}
     record_execution_lane(result, lane)
     return result
 
