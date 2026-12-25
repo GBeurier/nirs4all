@@ -327,6 +327,7 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "FINETUNE_OPTUNA_PRUNERS",
     "FINETUNE_OPTUNA_SAMPLERS",
     "FINETUNE_SAMPLER_KEY_ALIASES",
+    "FailedVariantWarning",
     "FinetuneApproach",
     "FinetuneEngine",
     "FinetuneEvalMode",
