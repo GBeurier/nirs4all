@@ -221,3 +221,230 @@ fn a_row_without_a_group_is_refused_in_training_and_in_prediction() {
         "a branch by metadata `site` cannot put the rows together: the group `A 1` gives 7 columns, the group `B` 2",
     );
 }
+
+/// One model for each group: the steps and a ridge in the list, and nothing after
+/// the merge.
+fn group_models(steps: &[Value]) -> Value {
+    let steps = [steps, &[ridge()]].concat();
+    json!([{"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}])
+}
+
+/// Each of the three folds holds rows of two groups only out.
+fn group(row: usize) -> &'static str {
+    ["B", "A 1", "Lot é", "Lot é", "B", "A 1"][row % 6]
+}
+
+fn grouped() -> Value {
+    let mut data = residual::full_table();
+    let sites = residual::everything().into_iter().map(group);
+    data["dataset"]["metadata"] = json!({"site": sites.collect::<Vec<_>>()});
+    data
+}
+
+/// The out-of-fold rows of the join; each model has its own block beside it.
+fn joined_oof(record: &Value) -> BTreeMap<String, f64> {
+    let outcome = &record["training_outcome"];
+    let output = &outcome["outputs"][0]["binding"]["node_id"];
+    let mut blocks = outcome["oof_averages"].as_array().unwrap().iter();
+    let block = blocks.find(|block| block["predictions"]["producer_node"] == *output);
+    let block = &block.unwrap()["predictions"];
+    let ids = block["unit_ids"].as_array().unwrap().iter();
+    let ids = ids.map(|unit| unit["id"].as_str().unwrap().to_string());
+    let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
+    ids.zip(values.into_iter().map(|row| row[0])).collect()
+}
+
+/// The final predictions of the stored model for `rows`, each with its group.
+fn ask_groups(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
+    let stored =
+        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let names = rows.iter().map(|row| format!("q{row}")).collect::<Vec<_>>();
+    let x = rows.iter().map(|row| residual::spectrum(*row));
+    let request = json!({"model": stored, "sample_ids": names, "x": x.collect::<Vec<_>>(),
+        "metadata": {"site": rows.iter().map(|row| group(*row)).collect::<Vec<_>>()}});
+    let replay = predict_pipeline(&request, &library(), "groups-replay").unwrap();
+    let blocks = replay["outputs"][0]["predictions"].as_array().unwrap();
+    assert_eq!(blocks.len(), 1);
+    // Like one model, the join answers in the order of the request.
+    assert_eq!(blocks[0]["sample_ids"], request["sample_ids"]);
+    let ids = blocks[0]["sample_ids"].as_array().unwrap().iter();
+    let values: Vec<Vec<f64>> = serde_json::from_value(blocks[0]["values"].clone()).unwrap();
+    let row = |id: &Value| id.as_str().unwrap()[1..].parse::<usize>().unwrap();
+    let asked = ids.map(row).zip(values.into_iter().map(|row| row[0]));
+    let asked = asked.collect::<BTreeMap<_, _>>();
+    assert_eq!(asked.len(), rows.len());
+    asked
+}
+
+/// The recipe gives, for the rows of a group, what the same steps give when they are
+/// trained on a table with the rows of this group alone.
+#[test]
+fn one_model_for_each_group_is_the_model_of_the_rows_of_the_group() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = grouped();
+    let new = [103, 100, 105, 101, 104, 102];
+    for (before, steps) in [
+        (vec![], vec![]),
+        (vec![], vec![json!({"class": SCALE}), json!({"class": SNV})]),
+        (vec![json!({"class": SNV})], vec![json!({"class": SCALE})]),
+    ] {
+        let mut dsl = before.clone();
+        dsl.extend(group_models(&steps).as_array().unwrap().clone());
+        let record = run(json!(dsl), &data).unwrap();
+        let oof = joined_oof(&record);
+        assert_eq!(oof.len(), residual::ROWS);
+        let asked = ask_groups(&record, &new);
+        for site in ["A 1", "B", "Lot é"] {
+            let rows = residual::everything().into_iter();
+            let rows = rows.filter(|row| group(*row) == site).collect::<Vec<_>>();
+            let y = rows.iter().copied().map(residual::target);
+            let folds = rows.iter().map(|row| format!("f{}", row % 3)).collect();
+            let alone = residual::table(&rows, &y.collect::<Vec<_>>(), Some(folds));
+            let model = [before.clone(), steps.clone(), vec![ridge()]].concat();
+            let alone = run(json!(model), &alone).unwrap();
+            for (id, value) in super::oof(&alone).remove(0) {
+                assert!((oof[&id] - value[0]).abs() < 1e-9, "{site} {id}");
+            }
+            let own = new.iter().copied().filter(|row| group(*row) == site);
+            let own = own.collect::<Vec<_>>();
+            for (row, value) in residual::predict_rows(&alone, &own) {
+                assert!((asked[&row] - value).abs() < 1e-9, "{site} {row}");
+            }
+        }
+        // One model alone answers when the new rows have one group.
+        for row in &new[..3] {
+            assert_eq!(ask_groups(&record, &[*row])[row], asked[row]);
+        }
+        let request = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+        let retrained = run_pipeline(&request, "spectra", &library(), "groups-retrain").unwrap();
+        assert_eq!(joined_oof(&retrained), oof);
+        assert_eq!(warnings(&record), Vec::<String>::new());
+
+        // The score is the one of the joined rows.
+        let y = &data["dataset"]["y"]["values"];
+        let ids = data["dataset"]["sample_ids"].as_array().unwrap().iter();
+        let gaps = ids.zip(y.as_array().unwrap());
+        let gaps = gaps.map(|(id, y)| (oof[id.as_str().unwrap()] - y.as_f64().unwrap()).powi(2));
+        let rmse = (gaps.sum::<f64>() / residual::ROWS as f64).sqrt();
+        let reports = record["training_outcome"]["score_set"]["reports"].as_array();
+        let average = reports.unwrap().iter().find(|report| {
+            report["producer_node"]
+                .as_str()
+                .unwrap()
+                .starts_with("merge:")
+                && report["partition"] == "validation"
+                && report["fold_id"] == "avg"
+        });
+        let score = average.unwrap()["metrics"]["rmse"].as_f64().unwrap();
+        assert!((score - rmse).abs() < 1e-9, "{score} {rmse}");
+    }
+}
+
+/// A step on the target comes before the branch, so it learns from the training rows of
+/// every group.
+#[test]
+fn the_models_of_the_groups_share_the_scale_of_the_target() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    // Without an intercept, the origin of the target matters to this model.
+    let model = json!({"model": {"class": RIDGE, "params":
+        {"alpha": 0.3, "center_x": false, "scale_x": false, "center_y": false}}});
+    let mut data = grouped();
+    let far = |row: usize| 50.0 + 4.0 * residual::target(row);
+    let y = residual::everything().into_iter().map(far);
+    let y = y.collect::<Vec<_>>();
+    data["dataset"]["y"]["values"] = json!(y);
+    let mean = y.iter().sum::<f64>() / y.len() as f64;
+    let spread = y.iter().map(|y| (y - mean).powi(2)).sum::<f64>();
+    let deviation = (spread / y.len() as f64).sqrt();
+    let record = run(
+        json!([{"y_processing": {"class": SCALE}},
+            {"branch": {"by_metadata": "site", "steps": [model]}}, {"merge": "concat"}]),
+        &data,
+    )
+    .unwrap();
+    let new = (100..106).collect::<Vec<_>>();
+    let asked = ask_groups(&record, &new);
+    for site in ["A 1", "B", "Lot é"] {
+        let rows = residual::everything().into_iter();
+        let rows = rows.filter(|row| group(*row) == site).collect::<Vec<_>>();
+        let scaled = rows.iter().map(|row| (far(*row) - mean) / deviation);
+        let alone = residual::table(&rows, &scaled.collect::<Vec<_>>(), None);
+        let alone = run(json!([model]), &alone).unwrap();
+        let own = new.iter().copied().filter(|row| group(*row) == site);
+        for (row, value) in residual::predict_rows(&alone, &own.collect::<Vec<_>>()) {
+            let value = value * deviation + mean;
+            assert!((asked[&row] - value).abs() < 1e-8, "{site} {row}");
+        }
+    }
+}
+
+/// Neither a fold, nor a filter, nor a new row can ask a model of another group.
+#[test]
+fn a_group_without_its_own_model_is_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let text = |error: String, text: &str| assert!(error.contains(text), "{error}");
+    let models = group_models(&[json!({"class": SCALE})]);
+    let mut absent = ["A"; 12];
+    for i in [2, 5, 8, 11] {
+        absent[i] = "C";
+    }
+    text(
+        run(models.clone(), &sites(absent)).unwrap_err(),
+        "1 fold has no training row for 'C' (fold:declared:2: 4 validation rows). Use folds that keep each group in training",
+    );
+    let mut classes = sites(SITES);
+    classes["dataset"]["y"] =
+        json!({"dtype": "int64", "shape": [12], "values": [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]});
+    classes["dataset"]["task_type"] = json!("classification");
+    text(
+        run(models.clone(), &classes).unwrap_err(),
+        "regression target",
+    );
+
+    // The filter removes both rows of `B` where they are in training.
+    let mut sites = ["A"; 12];
+    sites[0] = "B";
+    sites[1] = "B";
+    let mut data = super::metadata::sites(sites);
+    data["dataset"]["y"]["values"][0] = json!(1e3);
+    data["dataset"]["y"]["values"][1] = json!(-1e3);
+    let filter = json!({"exclude": {"class": "n4m:filters.y_outlier",
+        "params": {"method": "zscore", "threshold": 2.0}}});
+    text(
+        run(json!([filter, models[0], models[1]]), &data).unwrap_err(),
+        "`B` keeps no training row in",
+    );
+    let augment = json!({"sample_augmentation": {"class": "n4m:augmentation.noise.gaussian_noise", "params": {"sigma": 0.01}}});
+    text(
+        run(
+            json!([augment, models[0], models[1]]),
+            &super::metadata::sites(SITES),
+        )
+        .unwrap_err(),
+        "cannot follow a training augmentation",
+    );
+
+    let record = run(models, &super::metadata::sites(SITES)).unwrap();
+    let data = super::data();
+    for (metadata, expected) in [
+        (
+            Value::Null,
+            "a branch by metadata `site` needs this metadata column",
+        ),
+        (
+            json!({"site": ["C", "B"]}),
+            "has no group for 1 row(s): `q0` of `C`",
+        ),
+    ] {
+        text(
+            ask(&record, &data, &[0, 1], metadata).unwrap_err(),
+            expected,
+        );
+    }
+}

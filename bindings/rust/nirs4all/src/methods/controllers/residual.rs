@@ -1,6 +1,7 @@
 //! Residual models: DAG-ML gives their learner `residual_targets`, the observed
 //! target minus the out-of-fold predictions of the base model, and adds the
-//! weighted correction to the base.
+//! weighted correction to the base. DAG-ML also joins the predictions of the models
+//! of the groups of a branch by metadata; both ends share one declared controller.
 use std::collections::BTreeMap;
 
 use dag_ml_core::runtime::{NodeResult, NumericMatrix, NumericView, RuntimeController};
@@ -11,7 +12,7 @@ use dag_ml_core::{
 
 use crate::methods::contracts::{n4m_controller_id, N4mRole};
 
-/// DAG-ML computes the fusion itself: it holds no state and calls no operator.
+/// DAG-ML joins the predictions itself: it holds no state and calls no operator.
 pub(crate) const METHODS_RESIDUAL_FUSION_CONTROLLER: &str = "controller:n4m.residual_fusion";
 
 /// The port where the learner of a residual model reads its features.
@@ -38,6 +39,15 @@ pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -
                 manifest.data_requirements = Some(serde_json::to_value(inputs)?);
             }
         }
+    }
+    admit_prediction_join(controllers)
+}
+
+/// Declare the join of predictions, once.
+pub(crate) fn admit_prediction_join(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
+    let mut declared = controllers.iter();
+    if declared.any(|manifest| manifest.operator_kind == NodeKind::PredictionJoin) {
+        return Ok(());
     }
     let mut fusion = HostControllerSpec::new(
         METHODS_RESIDUAL_FUSION_CONTROLLER,
@@ -67,7 +77,7 @@ impl RuntimeController for ResidualFusion {
     fn invoke(&self, task: &NodeTask) -> Result<NodeResult> {
         let node = &task.node_plan.node_id;
         Err(DagMlError::RuntimeValidation(format!(
-            "`{node}` is not the fusion of a residual model"
+            "`{node}` joins predictions in a way that DAG-ML does not compute"
         )))
     }
 }

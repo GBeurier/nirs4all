@@ -7,6 +7,7 @@ use dag_ml_core::{
     compile_training_request_with, ControllerId, DagMlError, DslOperatorBinding, DslTrainingRecipe,
     DslTuningOptions, DslTuningRangeKind, DslTuningValues, NodeKind, PortKind, SampleId,
     SplitFoldIndices, TrainingDataFacts, TrainingTargetFacts, TrainingTask,
+    GROUP_MODELS_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -69,6 +70,13 @@ impl Catalog {
         let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
         if !written(&dsl, "residual").is_empty() {
             crate::methods::admit_residual_models(&mut controllers).map_err(|e| e.to_string())?;
+        }
+        // One model for each group of a metadata column: their predictions are joined.
+        let group_models = |branch: &&Value| {
+            branch.get("by_metadata").is_some() && !written(branch, "model").is_empty()
+        };
+        if written(&dsl, "branch").iter().any(group_models) {
+            crate::methods::admit_prediction_join(&mut controllers).map_err(|e| e.to_string())?;
         }
         Ok(Self {
             manifest,
@@ -520,10 +528,14 @@ fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<
         TrainingTask::Regression => "controller:n4m.regressor",
     })
     .map_err(|e| e.to_string())?;
-    let read = request
-        .graph
-        .edges
-        .iter()
+    // The models of the groups end the pipeline together, before the join of their
+    // predictions.
+    let nodes = request.graph.nodes.iter();
+    let joins = nodes.filter(|node| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY));
+    let joins = joins.map(|node| &node.id).collect::<BTreeSet<_>>();
+    let edges = request.graph.edges.iter();
+    let read = edges
+        .filter(|edge| !joins.contains(&edge.target.node_id))
         .map(|edge| &edge.source.node_id)
         .collect::<BTreeSet<_>>();
     let manifest = request
@@ -540,6 +552,7 @@ fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<
         };
         // A residual model ends in the fusion of two regressors.
         if !read.contains(&node.id)
+            && !joins.contains(&node.id)
             && !node.metadata.contains_key("residual_fusion_for")
             && !node
                 .operator

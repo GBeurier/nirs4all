@@ -249,6 +249,19 @@ impl SharedState {
         }))
     }
 
+    /// Whether the model of `task` is the one of a group. Such a model never fits the
+    /// rows of the other groups.
+    pub(super) fn is_group_model(&self, task: &NodeTask, features: &FeatureSet) -> Result<bool> {
+        let RowUse::Part(part) = &features.rows else {
+            return Ok(false);
+        };
+        if let (true, RowKey::Value { value, .. }) = (part.borrowed, &part.key) {
+            let fit = task.fold_id.as_ref().map_or("the refit", |id| id.as_str());
+            return Err(part.key.invalid(format!("fits one model for each group, and `{value}` keeps no training row in {fit} after the steps before the branch")));
+        }
+        Ok(true)
+    }
+
     /// Remember a step that learned from the rows of the other branch. A step
     /// that learns nothing from the rows is the same with any of them.
     pub(super) fn note_borrowed_fit(

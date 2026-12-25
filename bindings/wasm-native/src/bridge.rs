@@ -66,7 +66,9 @@ pub(crate) mod methods {
         facets,
         pls::*,
         replay::*,
-        residual::{admit_residual_models, METHODS_RESIDUAL_FUSION_CONTROLLER},
+        residual::{
+            admit_prediction_join, admit_residual_models, METHODS_RESIDUAL_FUSION_CONTROLLER,
+        },
         role_pipeline::*,
     };
     #[derive(Clone)]

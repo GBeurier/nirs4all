@@ -36,6 +36,10 @@
   `pipeline-predict` the same key for new rows: the argument `metadata` of `predict` in
   Python, Octave and JavaScript. See
   [Rows of a metadata group in their own branch](docs/native_pipeline_contract.md#rows-of-a-metadata-group-in-their-own-branch).
+- A branch `by_metadata` whose steps end with a model, followed by `merge: concat`, fits
+  one model for each group, in every language. The scores are those of the joined
+  predictions, and new rows get the model of their group. See
+  [One model for each group](docs/native_pipeline_contract.md#one-model-for-each-group).
 - A recipe in the DAG-ML DSL accepts `y_processing`, in every language: the model learns the
   transformed target, and every prediction is in the original unit before it is scored.
   Example: with `n4m:preprocessing.scaling.standard_scale`, a PLS with `scale_y: false` and

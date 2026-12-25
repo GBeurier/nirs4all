@@ -235,7 +235,35 @@ The dataset gives one text to each sample: `"metadata": {"site": ["Lot 1", "Lot 
 - Every group must give the same number of columns.
 - A choice inside the branch is refused. Choices after the merge, or between complete
   recipes, run. A residual model can follow the merge.
-- One model for each group is refused: the merge must follow the branch.
+
+### One model for each group
+
+A model at the end of the steps gives one model to each group. The merge then ends the
+recipe, and joins the predictions:
+
+```json
+[
+  {"branch": {"by_metadata": "site", "steps": [
+    {"class": "n4m:preprocessing.scaling.standard_scale"},
+    {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1.0}}}
+  ]}},
+  {"merge": "concat"}
+]
+```
+
+- In each fold and in the refit, the steps and the model of a group learn from the
+  training rows of this group. A step before the branch, on X or on the target, learns
+  from the rows of every group.
+- The scores are those of the joined predictions, where each row is once. The outcome
+  also holds the predictions and the scores of each group model.
+- A new row gets the model of its group. The rules on the column and on unknown groups
+  are those of the branch above.
+- A fold without a training row of a group is refused before any fit, with the names of
+  the group and of the fold: no model could predict these rows. Use folds that keep each
+  group in training, or put one model after the merge.
+- Refused: a classification target, `steps` as an object, several models in the branch, a
+  choice or a search of parameters in it, another model before it, and a training
+  augmentation before it.
 
 ### Classes given by name
 

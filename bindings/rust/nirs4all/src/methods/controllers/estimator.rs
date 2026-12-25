@@ -2061,6 +2061,15 @@ impl MethodsEstimatorController {
                 task.node_plan.node_id
             )));
         }
+        let group_model = self.shared.is_group_model(task, features)?;
+        let outputs = BTreeMap::from([(
+            prediction_port.to_string(),
+            self.handle(HandleKind::Prediction),
+        )]);
+        if group_model && task.phase == Phase::Predict && features.fit.sample_ids.is_empty() {
+            return self.result(task, method, outputs, Scores::default(), None);
+        }
+        let whole = features.rows.whole().filter(|_| group_model).cloned();
         let selected;
         let features = if let Some(index) = method.target_index {
             let project = |rows: &NumericView| {
@@ -2097,12 +2106,27 @@ impl MethodsEstimatorController {
         let residuals = super::residual::residual_rows(task, &features.fit)?;
         let fit = residuals.as_ref().unwrap_or(&features.fit);
         let steps = self.target_steps(task)?;
-        let (learned, target) = match task.phase {
-            Phase::FitCv | Phase::Refit => FittedTarget::fit(&context, &steps, fit)?,
+        let (learned, target) = match (task.phase, whole) {
+            // The steps on the target are before the branch: they learn from every group.
+            (Phase::FitCv | Phase::Refit, Some(whole)) if !steps.is_empty() => {
+                let every = method.target_index.map_or_else(
+                    || Ok(whole.fit.clone()),
+                    |index| target_column(&whole.fit, index),
+                )?;
+                let (every, target) = FittedTarget::fit(&context, &steps, &every)?;
+                let own = fit.sample_ids.iter().collect::<BTreeSet<_>>();
+                let learned = every.map(|every| {
+                    let keep = every.sample_ids.iter().map(|id| own.contains(id));
+                    let y = keep_rows(&every, &keep.collect::<Vec<_>>()).y;
+                    NumericView { y, ..fit.clone() }
+                });
+                (learned, target)
+            }
+            (Phase::FitCv | Phase::Refit, _) => FittedTarget::fit(&context, &steps, fit)?,
             _ => (None, self.hydrated_target(task, &context, &steps)?),
         };
         let fit = learned.as_ref().unwrap_or(fit);
-        let (estimator, artifacts, surfaces) = match task.phase {
+        let (estimator, artifacts, mut surfaces) = match task.phase {
             Phase::FitCv => {
                 let estimator = method.fit(&context, fit, &features.layout, task)?;
                 if self.role == N4mRole::Classifier {
@@ -2190,6 +2214,8 @@ impl MethodsEstimatorController {
                 },
             ));
         }
+        // A partition can have no row of the group.
+        surfaces.retain(|(rows, _)| !group_model || !rows.sample_ids.is_empty());
         for (rows, partition) in surfaces {
             self.score(
                 task,
@@ -2203,10 +2229,6 @@ impl MethodsEstimatorController {
                 &mut scores,
             )?;
         }
-        let outputs = BTreeMap::from([(
-            prediction_port.to_string(),
-            self.handle(HandleKind::Prediction),
-        )]);
         self.result(task, method, outputs, scores, artifacts)
     }
 

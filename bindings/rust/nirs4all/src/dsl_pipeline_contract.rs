@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use dag_ml_core::{
     DslTrainingRecipe, NodeId, NodeKind, PortKind, PortablePredictorPackage,
-    DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA,
+    DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA, GROUP_MODELS_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -40,6 +40,7 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
     let plans = &package.effective_plan.node_plans;
     let mut methods = std::collections::BTreeMap::new();
     let mut fusions = std::collections::BTreeMap::new();
+    let mut joins = BTreeSet::new();
     for node in &package.template.graph.nodes {
         if node.kind == NodeKind::FeatureJoin {
             continue;
@@ -47,6 +48,11 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
         // DAG-ML adds the predictions of the two models of a residual model.
         if let Some(base) = node.metadata.get("residual_base") {
             fusions.insert(&node.id, [base, &node.metadata["residual_learner"]]);
+            continue;
+        }
+        // DAG-ML also joins the predictions of the models of the groups.
+        if node.metadata.contains_key(GROUP_MODELS_METADATA_KEY) {
+            joins.insert(&node.id);
             continue;
         }
         let method = node
@@ -117,6 +123,13 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
     }
     let is_fitted = |id: &str| fitted.iter().any(|node| node.as_str() == id);
     if package.output_bindings.iter().any(|output| {
+        if joins.contains(&output.node_id) {
+            let models = edges
+                .iter()
+                .filter(|edge| edge.target.node_id == output.node_id);
+            let mut models = models.map(|edge| edge.source.node_id.as_str()).peekable();
+            return models.peek().is_none() || !models.all(is_fitted);
+        }
         fusions.get(&output.node_id).map_or_else(
             || !is_fitted(output.node_id.as_str()),
             |models| !models.iter().all(|id| id.as_str().is_some_and(is_fitted)),
