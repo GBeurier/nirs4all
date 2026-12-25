@@ -1,16 +1,33 @@
 """A setting that the user writes is used in every place of a recipe, or a message names it. The referee is the computation by hand."""
 
 import copy
-import warnings
+import decimal
+import operator
+import pathlib
 
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
+
+
+class Holder(TransformerMixin, BaseEstimator):
+    def __init__(self, value=None):
+        self.value = value
+
+    def fit(self, X, y=None):
+        self.n_features_in_ = X.shape[1]
+        return self
+
+    def transform(self, X):
+        return X
 
 _RNG = np.random.default_rng(0)
 X = _RNG.normal(size=(60, 6))
@@ -45,3 +62,38 @@ def test_one_column_is_not_all_columns(tmp_path, place):
         with nirs4all.retrain(path, (X, Y), verbose=0, save_charts=False) as again:
             score = again.cv_best_score
     assert score == pytest.approx(_by_hand(forest), rel=1e-6)
+
+
+def _forest():
+    return RandomForestRegressor(n_estimators=5, random_state=np.random.RandomState(4))
+
+
+@pytest.mark.parametrize("recipe", [
+    [KFold(3), make_pipeline(_forest())], [KFold(3), TransformedTargetRegressor(_forest())], [KFold(3), {"_or_": [make_pipeline(_forest()), Ridge()]}],
+    [KFold(3, shuffle=True, random_state=np.random.RandomState(4)), {"model": Ridge(), "alpha": {"_range_": [1, 3]}}],
+], ids=["pipeline", "inside a model", "choice", "splitter beside a range"])
+def test_a_random_state_without_text_form_is_refused(tmp_path, recipe):
+    with pytest.raises(Exception, match=r"(RandomForestRegressor|KFold) cannot keep random_state=RandomState\(.*Write a whole number, such as random_state=4"):
+        _run(recipe, tmp_path)
+
+
+@pytest.mark.parametrize("value", [{3}, [1, {3}], pathlib.Path("a"), decimal.Decimal(3), b"a", 3 + 1j, slice(3), np.random.default_rng(4), np.log1p], ids=lambda value: type(value).__name__)
+def test_a_value_without_text_form_is_refused_in_a_pipeline(tmp_path, value):
+    with pytest.raises(Exception, match="Holder cannot keep value=.*Write a"):
+        _run([KFold(3), make_pipeline(Holder(value), Ridge())], tmp_path)
+
+
+@pytest.mark.parametrize("step", [FunctionTransformer(np.fix), FunctionTransformer(operator.neg), Holder(np.dtype("float32")), Holder(set()), Holder((1, "a")), Holder(np.arange(3))],
+                         ids=["numpy function", "operator", "dtype", "empty set", "tuple", "array"])
+def test_a_value_with_a_text_form_still_runs_in_a_pipeline(tmp_path, step):
+    with _run([KFold(3), make_pipeline(step, Ridge())], tmp_path) as result:
+        assert result.cv_best_score == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
+
+
+def test_a_random_state_of_the_splitter_alone_still_runs(tmp_path):
+    folds = KFold(3, shuffle=True, random_state=np.random.RandomState(4))
+    predicted = np.empty(len(Y))
+    for train, test in copy.deepcopy(folds).split(X):
+        predicted[test] = Ridge().fit(X[train], Y[train]).predict(X[test])
+    with _run([folds, Ridge()], tmp_path) as result:
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((predicted - Y) ** 2)), rel=1e-5)

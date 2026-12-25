@@ -56,9 +56,9 @@ def encode_constructor_value(value: Any) -> Any:
     if not isinstance(value, type) and (
         isinstance(value, np.ndarray) or callable(getattr(value, "get_params", None)) or is_dataclass(value)
     ):
-        from nirs4all.pipeline.config.component_serialization import serialize_component
+        from nirs4all.pipeline.config.component_serialization import _Scope, _serialize
 
-        return {_COMPONENT: {"kind": "component", "value": encode_constructor_value(serialize_component(value))}}
+        return {_COMPONENT: {"kind": "component", "value": encode_constructor_value(_serialize(value, _Scope.ARGUMENT))}}
     if isinstance(value, dict):
         if _COMPONENT in value or any(not isinstance(key, str) for key in value):
             # Escape marker collisions and keys JSON objects would stringify.

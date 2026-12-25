@@ -14,7 +14,7 @@ from nirs4all.data.relations import check_repetition_exclusivity
 from nirs4all.pipeline.random_state import run_seed
 
 from ._generator.keywords import GENERATION_KEYWORDS, PURE_GRID_KEYS, PURE_ZIP_KEYS
-from .component_serialization import serialize_component
+from .component_serialization import _changed_kwargs, refuse_lost_values, serialize_component
 from .generator import count_combinations, expand_spec, expand_spec_with_choices
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,9 @@ class PipelineConfigs:
         )
         self.steps = self._load_steps(definition)
         self.steps = self._preprocess_steps(self.steps)
+        for item in (item for step in self.steps for item in (step.values() if isinstance(step, dict) else (step,))):
+            if not isinstance(item, type) and (hasattr(item, "get_params") or hasattr(item, "get_n_splits")):
+                refuse_lost_values(item, _changed_kwargs(item))
         self.steps = serialize_component(self.steps)
 
         # Store original template BEFORE expansion (for reproducibility)

@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck a random forest, extra trees or bagging regressor with `max_features=1`** in a scikit-learn
   `Pipeline` or after `retrain`. The run used all columns (the default `1.0`) in place of one. In one
   example the RMSECV was 1.24 in place of 1.44.
+- **An argument that the text of a recipe cannot hold is refused inside a scikit-learn `Pipeline` or a model
+  that holds another one**, for example `RandomForestRegressor(random_state=np.random.RandomState(4))`, a set,
+  a `Path` or `np.log1p`. The message names the class, the argument and what to write: `random_state=4`. The same
+  holds for a splitter beside a choice or a range. SDK 1.10.0 stopped too, with an unclear message.
 - **Recheck a `sample_augmentation` with an entry such as `{"StandardScaler": {}}`**, the
   form of a former page of the guide. SDK 1.10.0 ran it without any augmentation and
   without a message. It is now refused. Write `{"class": "sklearn.preprocessing.StandardScaler"}`.

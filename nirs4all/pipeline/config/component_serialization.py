@@ -10,6 +10,8 @@ from functools import cache, partial
 from numbers import Real
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
+import numpy as np
+
 from .portable_method_specs import PORTABLE_METHOD_SPECS, PORTABLE_ROLE_ALIASES
 
 
@@ -435,6 +437,8 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
     if _selector_role(obj) is not None:
         return {"class": "n4m.Selector", "params": _serialize(obj.get_params(deep=False), _Scope.ARGUMENT)}
     params = _changed_kwargs(obj)
+    if scope is _Scope.ARGUMENT:  # A run makes this object again from the text. A splitter alone in a recipe is used as it is.
+        refuse_lost_values(obj, params)
 
     method_id = _n4m_role_method_id(obj)
     if method_id is not None:
@@ -758,6 +762,26 @@ def _counts_or_fraction(obj: Any, name: str) -> bool:
     declared = getattr(obj, "_parameter_constraints", None)
     options = declared.get(name, ()) if isinstance(declared, dict) else ()
     return any(getattr(option, "type", None) is RealNotInt for option in (options if isinstance(options, list) else ()))
+
+
+def _has_no_text(value: Any) -> bool:
+    """Whether a recipe, which holds only the name of the class, gives another value: an empty set for ``{3}``."""
+    if isinstance(value, (dict, list, tuple)):
+        return any(map(_has_no_text, value.values() if isinstance(value, dict) else value))
+    if isinstance(value, (str, int, float)) or hasattr(value, "__dict__") or callable(value) or isinstance(value, (np.ndarray, np.generic)):
+        return type(value).__name__ == "ufunc"
+    with contextlib.suppress(Exception):
+        return not (all(hasattr(value, name) for name in [*inspect.signature(type(value).__init__).parameters][1:]) or type(value)() == value)
+    return True
+
+
+def refuse_lost_values(owner: Any, params: dict[str, Any]) -> None:
+    """Refuse an argument that the text of a recipe cannot hold, such as ``np.random.RandomState(4)``."""
+    for name, value in params.items():
+        if _has_no_text(value):
+            write = f"a whole number, such as {name}=4" if isinstance(value, (np.random.RandomState, np.random.Generator)) else "a number, a text, a list or a function of your own module"
+            raise NotImplementedError(f"{type(owner).__name__} cannot keep {name}={value!r:.80}: a run makes this object again from the text of the recipe, "
+                                      f"and this value has no text form. Write {write}.")
 
 
 def _changed_kwargs(obj):
