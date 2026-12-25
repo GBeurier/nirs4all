@@ -1,8 +1,5 @@
 """
-Model Controller Components - Modular components for base_model refactoring
-
-This package contains focused, testable components that replace the monolithic
-logic in the original launch_training() method.
+Parts of the model controller of the historical oracle.
 
 Components:
     - identifier_generator: Generate model identifiers and names

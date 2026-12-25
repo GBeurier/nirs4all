@@ -10,10 +10,9 @@ from typing import Any, Optional, cast
 
 import numpy as np
 
+from nirs4all.controllers.models.utilities import ModelControllerUtils as ModelUtils
 from nirs4all.core import metrics as evaluator
 from nirs4all.core.task_type import TaskType
-
-from ..utilities import ModelControllerUtils as ModelUtils
 
 
 @dataclass

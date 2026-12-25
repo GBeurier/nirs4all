@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from joblib import Parallel, delayed
 
-from nirs4all.controllers.models.components import IndexNormalizer, ModelIdentifierGenerator, PredictionDataAssembler, PredictionTransformer, ScoreCalculator
 from nirs4all.controllers.models.utilities import ModelControllerUtils as ModelUtils
 from nirs4all.core.exceptions import NAError
 from nirs4all.core.logging import get_logger
@@ -19,6 +18,7 @@ from nirs4all.pipeline.config.context import ExecutionContext, ExecutionPhase
 from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 from tests._legacy_controllers.stacking.classification import validate_scalar_prediction_targets
+from tests._legacy_model_components import IndexNormalizer, ModelIdentifierGenerator, PredictionDataAssembler, PredictionTransformer, ScoreCalculator
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset

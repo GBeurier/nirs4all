@@ -3,10 +3,8 @@
 import numpy as np
 import pytest
 
-from nirs4all.controllers.models.components.score_calculator import ScoreCalculator
 from nirs4all.core import metrics as evaluator
 from nirs4all.core.metrics import HIGHER_IS_BETTER_METRICS, infer_ascending, is_higher_better
-from nirs4all.core.task_type import TaskType
 
 
 @pytest.mark.parametrize("labels, predictions, task_type", [
@@ -123,10 +121,6 @@ def test_multi_target_regression_metrics_average_per_target() -> None:
     scores = evaluator.eval_multi(y_true, y_pred, "regression")
     assert scores["rmse"] == pytest.approx(5.0)
     assert scores["r2"] == pytest.approx(0.6)
-
-    partitions = {"train": y_true, "val": y_true, "test": y_true}
-    predictions = {"train": y_pred, "val": y_pred, "test": y_pred}
-    assert ScoreCalculator().calculate(partitions, predictions, TaskType.REGRESSION).val == pytest.approx(5.0)
 
 
 def test_multi_target_regression_rejects_missing_prediction_columns() -> None:
