@@ -356,6 +356,7 @@ class MethodsCvRefitInProcessTests(unittest.TestCase):
             payload, states = _run(dsl, envelope, {"transform:compat.0.x": rows}, **options)
             for frame in payload["node_results"]:
                 frame.pop("operator_elapsed_ns", None)
+            payload.pop("node_timings")
             return json.dumps(payload), states
 
         names = {**source, "x": [], "y": None}

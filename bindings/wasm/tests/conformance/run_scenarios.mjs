@@ -312,7 +312,7 @@ async function browserPipeline(plan, request, options, query) {
 /** `predictBrowserPipeline` takes an IO record: the training record with the rows of the query and no labels. */
 function queryRecord(data, { sample_ids: ids, x, metadata }) {
   const repeat = value => ids.map(() => value), { dataset } = data, [source] = dataset.sources;
-  for (const key of ['independent_unit_ids', 'repetition_ids', 'metadata']) delete dataset[key];
+  for (const key of ['independent_unit_ids', 'repetition_ids', 'metadata', 'target_mask']) delete dataset[key];
   Object.assign(source, { sample_ids: ids, array: { ...source.array, shape: [ids.length, x[0].length], values: x } });
   if (source.presence_mask) Object.assign(source.presence_mask, { shape: [ids.length], values: repeat(true) });
   Object.assign(dataset, { sample_ids: ids, y: null, groups: null,

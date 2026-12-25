@@ -191,7 +191,8 @@ def scenario_rows(folder: Path, hosts: list[str]) -> list[dict[str, Any]]:
         if path.name != f"{name}.yaml":
             raise ValueError(f"{path.name} holds the scenario {name}")
         outcome, own = scenario["expect"]["outcome"], scenario.get("hosts", {})
-        if unknown := own.keys() - set(hosts):
+        # `browser` is the second route of the JavaScript SDK; the page has one column for each SDK.
+        if unknown := own.keys() - {*hosts, "browser"}:
             raise ValueError(f"{name}: unknown hosts {sorted(unknown)}")
         everywhere = outcome.get("pending") if isinstance(outcome, dict) else None
         statuses = {}

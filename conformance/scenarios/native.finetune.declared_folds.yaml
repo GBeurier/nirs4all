@@ -35,3 +35,6 @@ expect:
   cross_host:
     fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
     numeric_atol: 0.0
+hosts:
+  browser:
+    pending: {refused: "the browser engine does not search yet; use Node.js", gap: "The WebAssembly engine has no search; the Node.js functions run it"}
