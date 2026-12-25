@@ -140,9 +140,10 @@ def _core_joins(dsl: dict[str, Any], chains: int) -> bool:
 def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spectro: Any, *, separate_tables: bool = False) -> bool:
     """Whether the n4m steps of a recipe run as Python steps that call n4m, because Core does not take the recipe.
 
-    Core reads one feature table. It has no binding for separate tables (``separate_tables``: one for each fold or for each
-    model), for the table of each source or feature channel, for a search that must fit a learned n4m step or a wavelength
-    grid again, for more than one target transform, or for a target transform, a search or training options on an n4m model.
+    Core reads one feature table of finite values. It has no binding for separate tables (``separate_tables``: one for each
+    fold or for each model), for the table of each source or feature channel, for missing values that a Python step such as an
+    imputer fills, for a search that must fit a learned n4m step or a wavelength grid again, for more than one target
+    transform, or for a target transform, a search or training options on an n4m model.
     """
     from n4m.roles import NativeTransformer
 
@@ -163,7 +164,8 @@ def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spec
     return (separate_tables or targets > 1 or "nirs4all_upstream_processing_channels" in controls
             or spectro.n_sources > 1 and not joins_sources
             or "nirs4all_finetune_params" in controls and (learned or any(map(_needs_wavelength_injection, used)))
-            or model and bool(targets or controls & {"nirs4all_train_params", "nirs4all_refit_params"}))
+            or model and bool(targets or controls & {"nirs4all_train_params", "nirs4all_refit_params"})
+            or not all(np.isfinite(source._storage.array).all() for source in spectro._features.sources))
 
 
 def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
@@ -407,9 +409,14 @@ def _run_native_methods(
         sample_ids.extend(test_ids)
         x = np.concatenate((x, test_x))
         y = np.concatenate((y, test_y))
-    # The heads share X and y as bytes. Values that JSON refuses keep the JSON form, for the same refusal at the same place.
-    finite = bool(np.isfinite(x).all() and np.isfinite(y).all())
-    raw = {"operands": operands, "sample_ids": sample_ids, "x": [] if finite else x.tolist(), "y": None if finite else y.tolist(), "target_names": list(names)}
+    for name, values in (("features", x), ("targets", y)):
+        if missing := int((~np.isfinite(values)).any(axis=1).sum()):
+            raise ValueError(
+                f"The {name} of {missing} of {len(values)} rows hold missing or infinite values, and this recipe runs in n4m, which takes finite values only. "
+                "Fill or remove them before the run, for example with na_policy in DatasetConfigs."
+            )
+    # The heads share X and y as bytes.
+    raw = {"operands": operands, "sample_ids": sample_ids, "x": [], "y": None, "target_names": list(names)}
     rows = json.dumps(raw)
     inputs = "{" + ", ".join(f'{json.dumps(f"{head}.x")}: {rows}' for head in heads) + "}"
     methods = importlib.import_module("nirs4all_core.methods")
@@ -439,7 +446,7 @@ def _run_native_methods(
             refit_top_k,
             json.dumps(hosts) if hosts else None,
             call_host if host is not None else None,
-            matrices=(matrix_bytes(x), matrix_bytes(y)) if finite else None,
+            matrices=(matrix_bytes(x), matrix_bytes(y)),
             **({"training_sample_ids": training_sample_ids} if training_sample_ids is not None else {}),
         )
     except Exception as exc:

@@ -240,6 +240,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     keep other rows for testing.
 - `val_x` without `val_y` beside training data is refused. SDK 1.10.0 loaded these
   rows as test rows.
+- An n4m step such as `roles.SNV` runs after a step that fills empty cells, such as
+  `SimpleImputer`. SDK 1.10.0 refused the data with a message about JSON.
 - A test partition without targets, such as new samples given as `test_x` without `test_y`,
   no longer stops the run. The model is trained, validated and refitted. The new samples get
   predictions without a score, in the partition `"prediction"`, and a warning says so, as with
