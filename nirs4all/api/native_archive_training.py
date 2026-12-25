@@ -446,9 +446,10 @@ def run_native_methods_archive(
         }
     }
     request = dag_ml.sign_training_request(prepared.request)
-    from nirs4all.core.logging import configure_logging, get_logger
+    from nirs4all.core.logging import get_logger
+    from nirs4all.core.logging.config import configure_run_logging
 
-    configure_logging(verbose=verbose)
+    configure_run_logging(verbose)
     logger = get_logger(__name__)
     logger.info("Training native Methods pipeline: %d samples, %d features", features.shape[0], features.shape[1])
     logger.debug("Native runtime: %s; seed: %d; HPO: %s", methods_library_path, seed, hpo is not None)

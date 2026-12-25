@@ -383,6 +383,39 @@ class TestFileLogging:
 
             reset_logging()
 
+def test_a_run_writes_in_the_log_file_that_the_user_opened(tmp_path, capsys):
+    """A run changes the level only: the file and the console format of the user stay."""
+    import json
+
+    import numpy as np
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
+
+    import nirs4all
+
+    X = np.random.default_rng(0).normal(size=(20, 4))
+
+    def run(**options):
+        nirs4all.run([KFold(2), Ridge()], (X, X[:, 0]), workspace_path=tmp_path / "workspace", save_charts=False, **options).close()
+
+    try:
+        configure_logging(log_file=True, log_dir=tmp_path / "logs", log_format="json")
+        run(verbose=1)
+        run(verbose=0)
+        get_logger("script").warning("after the runs")
+        file, = (tmp_path / "logs").glob("*.log")
+        text = file.read_text(encoding="utf-8")
+        assert text.count("RMSECV") == 1 and "after the runs" in text
+        assert any("RMSECV" in json.loads(line)["message"] for line in capsys.readouterr().out.splitlines() if line.startswith("{"))
+        configure_logging()
+        get_logger("script").warning("no file any more")
+        assert file.read_text(encoding="utf-8") == text
+        with pytest.raises(ValueError, match=r"configure_logging\(log_file=True, log_dir=<folder>\)"):
+            run(log_file=True)
+    finally:
+        reset_logging()
+
+
 class TestProgressBar:
     """Test progress bar functionality."""
 

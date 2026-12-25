@@ -61,6 +61,9 @@ class LogConfig:
         self._file_handler: RotatingRunFileHandler | None = None
         self._throttle_handler: ThrottledHandler | None = None
 
+        # What the user chose for the console. A run keeps it.
+        self._console_options: dict[str, Any] = {}
+
         # Configured flag
         self._configured: bool = False
 
@@ -179,6 +182,11 @@ def configure_logging(
     """
     global _config
 
+    _config._console_options = {
+        "log_format": log_format, "use_unicode": use_unicode, "use_colors": use_colors,
+        "show_elapsed": show_elapsed, "show_progress": show_progress, "show_progress_bar": show_progress_bar, "run_id": run_id,
+    }
+
     # Apply environment variable overrides
     if os.environ.get("NIRS4ALL_LOG_LEVEL"):
         level_name = os.environ["NIRS4ALL_LOG_LEVEL"].upper()
@@ -223,6 +231,9 @@ def configure_logging(
 
     # Clear existing handlers
     root_logger.handlers.clear()
+    if _config._file_handler is not None:
+        _config._file_handler.close()
+        _config._file_handler = None
 
     # Set level
     log_level = _get_level_from_verbose(verbose)
@@ -290,6 +301,18 @@ def configure_logging(
     root_logger.propagate = False
 
     _config._configured = True
+
+def configure_run_logging(verbose: int) -> None:
+    """Set the verbosity of a run. The console format and the open log file that the user chose stay.
+
+    Args:
+        verbose: Verbosity level (0-3).
+    """
+    file_handler, _config._file_handler = _config._file_handler, None
+    configure_logging(verbose=verbose, **_config._console_options)
+    if file_handler is not None:
+        logging.getLogger("nirs4all").addHandler(file_handler)
+        _config._file_handler = file_handler
 
 def get_config() -> LogConfig:
     """Get the current logging configuration.

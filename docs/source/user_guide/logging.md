@@ -163,10 +163,9 @@ The files are:
 ```
 
 ```{note}
-`nirs4all.run` sets the logging again from `verbose`, and this closes the log file. The
-file does not receive the messages of the run. Call `configure_logging` again after
-the run to write more messages. To keep the console output of a script, redirect it:
-`python my_script.py > run.log 2>&1`.
+`nirs4all.run` keeps the log file and the console format of `configure_logging`. Only the
+level changes: it follows the `verbose` of the run, for the file too. With `verbose=0` the
+file receives only warnings and errors.
 ```
 
 ## Context Tracking

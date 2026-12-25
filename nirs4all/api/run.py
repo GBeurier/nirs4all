@@ -449,10 +449,9 @@ def run(
               is independent of retaining fitted state with ``save_artifacts``.
             - continue_on_error: The general DAG-ML run accepts ``False`` as its default
               fail-fast behavior. ``True`` is rejected. Specialized profiles have separate options.
-            - show_spinner: Whether to show progress spinners
-            - log_file: Whether to write logs to disk
-            - log_format: Output format ("pretty", "minimal", "json")
-            - show_progress_bar: Whether to show progress bars
+            - show_spinner, show_progress_bar: Only ``False`` is accepted. A run shows neither.
+              For a log file or another log format, call
+              ``nirs4all.core.logging.configure_logging`` before the run.
             - max_generation_count: Max pipeline combinations (for generators)
 
     Returns:

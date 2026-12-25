@@ -1172,6 +1172,10 @@ refused now get a message that says what to write instead.
   `name 'ClassVar' is not defined`.
 - `run` and `config validate` warn when a member of `_mutex_`, `_requires_` or
   `_exclude_` matches no choice of its generator, and list the choices.
+- A run keeps the log file and the console format that you set with
+  `nirs4all.core.logging.configure_logging`. It closed the file, which got no message of the
+  run. The help of `run` no longer offers `log_file`, `log_format` and `show_spinner=True`,
+  which it refuses. The refusal of a log option names `configure_logging`.
 
 ### Calibration and prediction
 
