@@ -11,6 +11,9 @@ function prediction = n4aPredict(model, varargin)
 %   or extra ID is refused. `targetNames` and `targetUnits` come from the owner
 %   output binding. `replay` and `receipt` are the owner objects as decoded by
 %   jsondecode; `nativeJson` is the exact native text.
+%   A classifier trained on class names adds two cell arrays of text: `labels`,
+%   the predicted name of each row, and `classLabels`, the name of each class
+%   number (0, 1, ...), which is also the order of the probability columns.
 %
 %   Name-value options: 'record', 'partition' ('predict' external, 'train'
 %   stored), 'entrypoint', 'sourceId' ('spectra'), 'methodsLibrary',
@@ -66,4 +69,7 @@ prediction = struct('sampleIds', {report.sample_ids}, 'targetNames', {report.tar
     'partition', report.partition, 'inputMode', report.input_mode, ...
     'archiveSha256', report.archive_sha256, 'replay', report.replay, 'receipt', report.receipt, ...
     'cli', cli, 'nativeJson', nativeJson);
+if isfield(report, 'labels')
+    prediction.labels = report.labels; prediction.classLabels = report.class_labels;
+end
 end

@@ -92,6 +92,7 @@ pub fn calibrate_workflow_replay_json(
     let [point] = output.predictions.as_slice() else {
         return Err("one native calibration point block required".into());
     };
+    crate::n4a_owner_portable::io_package_provider::refuse_text_classes(&output.binding)?;
     let truth = aligned_calibration_truth(point, &output.binding.target_names, truth)?;
     let calibration = calibrate_attached_training_replay_with_derived_context(
         &mut source,

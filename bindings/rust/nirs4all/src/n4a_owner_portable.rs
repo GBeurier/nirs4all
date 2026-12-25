@@ -43,6 +43,8 @@ use io_package_provider::{
 const TRAINING_RELATIONS_METADATA: &str = "native_pipeline_training_relations";
 /// Outputs of a model whose response columns are not what it predicts.
 pub(crate) const PREDICTION_NAMES_METADATA: &str = "native_pipeline_prediction_names";
+/// The class names of a model without folds, which has no output binding to hold them.
+pub(crate) const CLASS_LABELS_METADATA: &str = "native_pipeline_class_labels";
 /// Fingerprint of the model whose fitted steps a transfer kept.
 pub(crate) const TRANSFER_OF_METADATA: &str = "native_pipeline_transfer_of";
 
@@ -1949,6 +1951,7 @@ pub(crate) fn provider_linear_facts(
         feature_set_id: provider.provider.feature_set_id().to_string(),
         source_id: provider.source_id().to_string(),
         target_names: provider.provider.target_names().to_vec(),
+        class_labels: provider.class_labels(),
         input_sample_ids,
         declared_folds,
         declared_fold_ids,

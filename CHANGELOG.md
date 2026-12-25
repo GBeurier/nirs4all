@@ -2,6 +2,12 @@
 
 ## [0.11.0] - Unreleased
 
+- A classification target may hold text: `"y": {"dtype": "<U6", "values": ["low", "high"]}`.
+  The class numbers follow the names of the training rows in code point order. The model
+  file keeps the names in `class_labels` of its output binding. A prediction adds `labels`,
+  one name for each row, and `class_labels`, the name of each probability column. Integer
+  classes give the same numbers, files and answers as before. A conformal calibration of
+  such a model is refused.
 - Native projects can publish and reopen complete snapshots across hosts.
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for

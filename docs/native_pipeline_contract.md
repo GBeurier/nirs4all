@@ -2,7 +2,7 @@
 
 Python `run_pipeline`, R `nirs4all_run_pipeline`, Node `runPipeline`, and MATLAB/Octave `runPipeline` transport a public dataset plus a recipe to the native Core CLI. A recipe contains ordered `steps` (method_id, declared role, parameter map) and `candidates` (final model parameter maps). Native Methods resolves catalog identities and DAG executes fold training, OOF selection, full refit, and cold prediction. Transformer and selector state is fitted within each training fold.
 
-The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Classification labels outside exact f32 integer representation are refused by IO rather than rounded.
+The finite qualified CPU corpus starts with raw PLS and standard_scale→Ridge, including complete multiple targets and declared grouped folds. Native catalog classifier dispatch is available; classification corpus and browser generic pipelines are qualified separately. Integer classes outside exact f32 integer representation are refused by IO rather than rounded. Classes can also be [given by name](#classes-given-by-name).
 
 ## Recipes in the DAG-ML DSL
 
@@ -236,6 +236,53 @@ The dataset gives one text to each sample: `"metadata": {"site": ["Lot 1", "Lot 
 - A choice inside the branch is refused. Choices after the merge, or between complete
   recipes, run. A residual model can follow the merge.
 - One model for each group is refused: the merge must follow the branch.
+
+### Classes given by name
+
+A classification target can hold the names of the classes. Write them in the dataset as
+they are. Do not sort or number them:
+
+```json
+"task_type": "classification",
+"target_names": ["cereal"],
+"y": {"dtype": "<U8", "shape": [4], "values": ["wheat", "Oat", "épeautre", "wheat"]}
+```
+
+The recipe is the same as for classes given as integers. The prediction holds the names:
+
+- Python: `model = core.run_pipeline(data, recipe)`, then
+  `model.predict(X, sample_ids=ids)["labels"]`
+- R: `model <- nirs4all_run_pipeline(data, recipe)`, then
+  `nirs4all_pipeline_predict(model, X, ids)$labels`. The classes can be a factor; the order
+  of its levels is not used.
+- Octave: `model = nirs4all.runPipeline(data, recipe);`, then
+  `result = model.predict(X, 'sampleIds', ids); result.labels`
+- JavaScript: `const model = await runPipeline(data, recipe)`, then
+  `(await model.predict(X, { sampleIds: ids })).labels`
+- Rust: `predict_pipeline(&request, &library, "run:predict")?["labels"]`, or `class_labels`
+  of the result of `predict_n4a_model`
+
+A prediction of such a model has two more keys:
+
+| Key | Content |
+| --- | --- |
+| `labels` | One name for each row, in the order of the samples of the answer |
+| `class_labels` | The name of each class number, from 0. It is also the order of the probability columns |
+
+The other values of the answer stay numbers: `1` is the second name of `class_labels`.
+In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
+observed training rows, in the order of their code points. A name that only a test row has
+is not a class of the model. See
+[Text classes](https://github.com/GBeurier/nirs4all-io/blob/main/docs/DATASET_EXCHANGE.md#text-classes)
+for the rules on names.
+
+The model file holds the names, in `class_labels` of its output binding, so another language
+reads them without the training data. A model without folds holds them in
+`native_pipeline_class_labels` of its campaign metadata. A retrain takes the names of the
+new rows. When `class_labels` of the binding is empty, the numbers are the classes.
+
+Refused: an empty name that is not masked, `true` and `false` as classes, and a conformal
+calibration of the model.
 
 ### Steps on the target
 

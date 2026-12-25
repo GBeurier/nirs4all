@@ -59,6 +59,7 @@ fn facts() -> NativeLinearPipelineFacts {
         feature_set_id: "spectra".into(),
         source_id: "spectra".into(),
         target_names: vec!["protein".into(), "moisture".into()],
+        class_labels: vec![Vec::new(); 2],
         input_sample_ids: Some(
             [
                 "train-04", "train-01", "train-06", "train-03", "train-05", "train-02",

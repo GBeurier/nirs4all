@@ -31,7 +31,7 @@ use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::bind_reference_source;
 use crate::n4a_owner_portable::{
     canonical_export_training_request, check_training_retention, provider_linear_facts, StoredFit,
-    UnscoredRetrain, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
+    UnscoredRetrain, CLASS_LABELS_METADATA, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
 };
 
 /// Execute a ranked selection pipeline from its JSON recipe, using the
@@ -324,6 +324,10 @@ pub(crate) fn fit_unscored_pipeline(
     let metadata = &mut request.campaign.metadata;
     metadata.insert("raw_source_schema".into(), schema);
     metadata.insert(PREDICTION_NAMES_METADATA.into(), serde_json::json!(names));
+    let classes = request.options.outputs[0].class_labels.concat();
+    if !classes.is_empty() {
+        metadata.insert(CLASS_LABELS_METADATA.into(), serde_json::json!(classes));
+    }
     let UnscoredRetrain { transfer_of, kept } = retrain.unwrap_or_default();
     if let Some(source) = transfer_of {
         metadata.insert(TRANSFER_OF_METADATA.into(), source.into());
@@ -565,6 +569,36 @@ fn execute_native(
     })
 }
 
+/// The names that go beside the numbers of a prediction when the model learned text
+/// classes: `labels` has one name for each of `sample_ids`, and `class_labels` holds
+/// the names by class number, the order of the probability columns. Else empty.
+pub(crate) fn class_names(
+    replay: &Value,
+    sample_ids: &[String],
+    classes: &[String],
+) -> Result<serde_json::Map<String, Value>, String> {
+    let mut names = serde_json::Map::new();
+    if classes.is_empty() {
+        return Ok(names);
+    }
+    let output = &replay["outputs"][0];
+    let block = output
+        .get("prediction")
+        .unwrap_or(&output["predictions"][0]);
+    let rows = |key: &str| block[key].as_array().into_iter().flatten();
+    let ids = rows("sample_ids").map(Value::as_str);
+    let numbers: BTreeMap<_, _> = ids.zip(rows("values")).collect();
+    let label = |id: &String| {
+        let class = numbers.get(&Some(id.as_str()))?[0].as_f64()?;
+        classes.get(class as usize)
+    };
+    let labels: Option<Vec<_>> = sample_ids.iter().map(label).collect();
+    let labels = labels.ok_or("a prediction has a class without a name")?;
+    names.insert("labels".into(), serde_json::json!(labels));
+    names.insert("class_labels".into(), serde_json::json!(classes));
+    Ok(names)
+}
+
 /// Cold, target-free replay is executed entirely by native DAG controllers. A
 /// recipe with a branch by metadata needs its column in `metadata`; the other
 /// columns are not read.
@@ -625,7 +659,13 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let replay =
         crate::native_methods_replay::replay_methods_predictor_package(&package, composition.input)
             .map_err(|e| e.to_string())?;
-    serde_json::to_value(replay).map_err(|e| e.to_string())
+    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
+    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
+    let rows = rows.flat_map(|block| &block.sample_ids);
+    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
+    let names = class_names(&answer, &sample_ids, &binding.class_labels.concat())?;
+    answer.as_object_mut().unwrap().extend(names);
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -898,6 +938,79 @@ mod operand_tests {
         let expected = outcome([0, 1, 2]);
         assert_eq!(expected.1.as_array().unwrap().len(), 12);
         assert_eq!(outcome([1, 2, 10]), expected);
+    }
+
+    /// The names of the training rows come first, and a name that only a test row or a
+    /// masked cell has is not a class. The numbers are those of the classes 0, 1, 2.
+    #[test]
+    fn text_classes_give_the_numbers_of_their_codes_and_their_names() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let names = ["Avoine", "bl\u{e9}", "\u{e9}peautre"];
+        let steps = json!([{"method_id":"models.classification.pls_logistic","role":"classifier","params":{"n_components":1}}]);
+        let fit = |y: Value| {
+            let mut data = crate::test_fixture::dense_training_record();
+            data["dataset"]["task_type"] = json!("classification");
+            data["dataset"]["y"] = y;
+            data["dataset"]["partitions"]["values"][11] = json!("test");
+            data["dataset"]["target_mask"] = json!({"dtype":"bool","shape":[12],
+                "values":(0..12).map(|i| i != 5).collect::<Vec<_>>()});
+            run(steps.clone(), json!({}), data).unwrap()
+        };
+        let code = |i: usize| i * 7 % 12 / 4;
+        let codes = (0..12).map(code).collect::<Vec<_>>();
+        let mut text = codes.iter().map(|code| names[*code]).collect::<Vec<_>>();
+        (text[5], text[11]) = ("masked", "Aaa");
+        let numbers = fit(json!({"dtype":"int64","shape":[12],"values":codes}));
+        let named = fit(json!({"dtype":"<U8","shape":[12],"values":text}));
+        let averages = |record: &Value| {
+            let block = &record["training_outcome"]["oof_averages"][0];
+            (
+                block["predictions"]["values"].clone(),
+                block["classification_probabilities"].clone(),
+            )
+        };
+        assert_eq!(averages(&named), averages(&numbers));
+        let binding =
+            |record: &Value| record["package"]["output_bindings"][0]["class_labels"].clone();
+        assert_eq!(binding(&named), json!([names]));
+        assert_eq!(binding(&numbers), json!([[]]));
+
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let predict = |model: &Value| {
+            let x = crate::test_fixture::dense_training_record();
+            let x = &x["dataset"]["sources"][0]["array"]["values"];
+            let query = json!({"model":model,"sample_ids":["q1","q0"],"x":[x[9],x[0]]});
+            predict_pipeline(&query, Path::new(&library), "names").unwrap()
+        };
+        let (mut answer, plain) = (predict(&named), predict(&numbers));
+        let block = |answer: &Value| answer["outputs"][0]["predictions"][0]["values"].clone();
+        assert_eq!(block(&answer), block(&plain));
+        let found: Vec<Vec<f64>> = serde_json::from_value(block(&answer)).unwrap();
+        let labels = found.iter().map(|row| names[row[0] as usize]);
+        assert_eq!(answer["labels"], json!(labels.collect::<Vec<_>>()));
+        assert_eq!(answer["class_labels"], json!(names));
+        assert!(plain.get("labels").is_none() && plain.get("class_labels").is_none());
+
+        let replay = answer.as_object_mut().unwrap();
+        replay.remove("labels");
+        replay.remove("class_labels");
+        let relations = json!({"records":[{"observation_id":"o0","sample_id":"q0"}]});
+        let truth = json!({"sample_ids":["q1","q0"],"target_names":["target"],
+            "values":[[0.0],[1.0]],"validity_masks":[[true],[true]]});
+        let refusal = crate::conformal_json::calibrate_workflow_replay_json(
+            &named["training_outcome"].to_string(),
+            &answer.to_string(),
+            &relations.to_string(),
+            &truth.to_string(),
+            "[0.9]",
+            "error",
+        );
+        assert_eq!(
+            refusal.unwrap_err(),
+            "Conformal intervals need a regression model"
+        );
     }
 
     fn ridge() -> Value {

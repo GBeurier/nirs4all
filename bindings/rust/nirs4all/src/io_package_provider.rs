@@ -188,6 +188,8 @@ pub struct DatasetPackageMethodsProvider {
     /// The folds that the request lists by sample ID.
     listed_folds: Vec<FoldAssignment>,
     target_masks: Option<BTreeMap<String, Vec<bool>>>,
+    /// The class names that IO gave to the codes of each target, for text classes only.
+    categories: Vec<Vec<String>>,
     handles: Mutex<ProviderHandles>,
     #[cfg(test)]
     pub(crate) training_views: Mutex<Vec<(Phase, DataProviderViewSpec)>>,
@@ -340,6 +342,26 @@ impl DatasetPackageMethodsProvider {
                 }
             }
         }
+        let mut categories = vec![Vec::new(); provider.target_names().len()];
+        let blocks = package.partitions.values().flat_map(|part| &part.payloads);
+        for (_, block) in blocks {
+            if let PayloadBlock::TargetTable(table) = block {
+                for (names, header) in categories.iter_mut().zip(&table.headers) {
+                    if let Some(book) = table.categorical.get(header) {
+                        *names = serde_json::from_value(book["categories"].clone())
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+            }
+        }
+        for (names, target) in categories.iter().zip(provider.target_names()) {
+            let trained = operands.classes.get(target).into_iter().flatten();
+            if !names.is_empty() && !trained.enumerate().all(|(i, code)| *code == i as f64) {
+                return Err(format!(
+                    "the training classes of `{target}` are not numbered first"
+                ));
+            }
+        }
         let mut target_masks = None;
         let mut warnings = package.warnings.clone();
         for audit in &package.audits {
@@ -457,6 +479,7 @@ impl DatasetPackageMethodsProvider {
             declares_folds: !package.folds.is_empty(),
             listed_folds: Vec::new(),
             target_masks,
+            categories,
             handles: Mutex::new(ProviderHandles::default()),
             #[cfg(test)]
             training_views: Mutex::new(Vec::new()),
@@ -551,6 +574,28 @@ impl DatasetPackageMethodsProvider {
 
     pub fn source_id(&self) -> &str {
         &self.source_id
+    }
+
+    /// The names of the training classes of each target, by class number. Empty when
+    /// the numbers are the classes. IO puts the names that only other rows have last.
+    pub(crate) fn class_labels(&self) -> Vec<Vec<String>> {
+        let targets = self.provider.target_names().iter().zip(&self.categories);
+        targets
+            .map(|(target, names)| {
+                let trained = self.operands.classes.get(target).map_or(0, Vec::len);
+                names.iter().take(trained).cloned().collect()
+            })
+            .collect()
+    }
+
+    /// One target cell as a number: IO delivers a text class by its name.
+    fn target_number(&self, value: &serde_json::Value, column: usize) -> Result<f64, String> {
+        let Some(name) = value.as_str() else {
+            return finite_number(value, "target cell");
+        };
+        let code = self.categories[column].iter().position(|c| c == name);
+        code.map(|code| code as f64)
+            .ok_or_else(|| format!("`{name}` is not a class of the dataset"))
     }
 
     pub(crate) fn bind_replay_requirement(
@@ -735,8 +780,8 @@ impl DatasetPackageMethodsProvider {
                             .to_string(),
                     );
                 }
-                for cell in row {
-                    values.push(finite_number(cell, "multi-target cell")?);
+                for (column, cell) in row.iter().enumerate() {
+                    values.push(self.target_number(cell, column)?);
                 }
             }
             values
@@ -765,9 +810,9 @@ impl DatasetPackageMethodsProvider {
                 let observed = masks
                     .get(sample_id.as_str())
                     .ok_or("Native target mask missing sample identity")?;
-                for ((target_values, validity), &mask_bit) in
-                    block.values.iter().zip(&block.validity_masks).zip(observed)
-                {
+                for (column, &mask_bit) in observed.iter().enumerate() {
+                    let target_values = &block.values[column];
+                    let validity = &block.validity_masks[column];
                     let valid = validity[row];
                     if valid != mask_bit {
                         return Err(format!(
@@ -775,7 +820,7 @@ impl DatasetPackageMethodsProvider {
                         ));
                     }
                     values.push(if valid {
-                        finite_number(&target_values[row], "target cell")?
+                        self.target_number(&target_values[row], column)?
                     } else {
                         0.0
                     });
@@ -802,8 +847,8 @@ impl DatasetPackageMethodsProvider {
             }
             let mut values = Vec::with_capacity(sample_ids.len() * target_names.len());
             for row in 0..sample_ids.len() {
-                for block in &blocks {
-                    values.push(finite_number(&block.values[row], "target cell")?);
+                for (column, block) in blocks.iter().enumerate() {
+                    values.push(self.target_number(&block.values[row], column)?);
                 }
             }
             values
@@ -1136,6 +1181,7 @@ impl DatasetPackageMethodsProvider {
             .iter()
             .find(|output| output.binding.binding_id == binding_id)
             .ok_or("Core calibration replay has no requested output binding")?;
+        refuse_text_classes(&output.binding)?;
         if output.binding.target_names != self.provider.target_names() {
             return Err(
                 "Core calibration target order differs from the replay output binding".to_string(),
@@ -1486,6 +1532,14 @@ fn validate_target_samples(expected: &[IoSampleId], actual: &[IoSampleId]) -> Re
         return Err(
             "Core IO provider target rows differ from feature sample identities".to_string(),
         );
+    }
+    Ok(())
+}
+
+/// A conformal interval is a distance between numbers, not between class numbers.
+pub(crate) fn refuse_text_classes(binding: &dag_ml_core::OutputBinding) -> Result<(), String> {
+    if binding.class_labels.iter().any(|names| !names.is_empty()) {
+        return Err("Conformal intervals need a regression model".into());
     }
     Ok(())
 }

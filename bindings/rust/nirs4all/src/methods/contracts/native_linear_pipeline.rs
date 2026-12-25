@@ -317,6 +317,9 @@ pub struct NativeLinearPipelineFacts {
     pub feature_set_id: String,
     pub source_id: String,
     pub target_names: Vec<String>,
+    /// The training classes of each target, when the data names them with text: the
+    /// class number is the position in the list. An empty list keeps the numbers.
+    pub class_labels: Vec<Vec<String>>,
     /// The training rows in the caller's order, from the first
     /// `input_sample_ids` audit; `None` uses relation order. Declared fold
     /// indices and result rows are numbered by it.
@@ -513,6 +516,9 @@ pub(crate) fn lower_pipeline(
     }
     request["campaign"]["metadata"]["native_pipeline_target_names"] =
         request["options"]["outputs"][0]["target_names"].clone();
+    if classification {
+        request["options"]["outputs"][0]["class_labels"] = json!(facts.class_labels);
+    }
     if let Some(index) = nodes
         .last()
         .and_then(|node| node["params"].get("native_target_index"))

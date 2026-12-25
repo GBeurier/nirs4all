@@ -1475,16 +1475,19 @@ fn training_result_view(values: &BTreeMap<String, OsString>) -> Result<()> {
             "classification"
         },
     )?;
-    emit_json(
-        values,
-        &json!({
+    let mut view = json!({
             "schema": "nirs4all.result-view.v1", "run_id": outcome.run_id,
             "training_outcome_fingerprint": outcome.outcome_fingerprint,
             "winner_variant_id": outcome.selected_variant_id, "score_set": outcome.score_set,
             "predictions": predictions, "model_archive": std::fs::canonicalize(path)?,
             "validation_level": "native_model_projection", "label_provenance": "transport_only",
-        }),
-    )
+    });
+    // The class numbers of the rows are positions in this list.
+    let classes = package.output_bindings[0].class_labels.concat();
+    if !classes.is_empty() {
+        view["class_labels"] = json!(classes);
+    }
+    emit_json(values, &view)
 }
 
 fn workflow_run(values: &BTreeMap<String, OsString>) -> Result<()> {
@@ -2300,9 +2303,12 @@ fn n4a_predict(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     let receipt = serde_json::to_value(&prediction.receipt)?;
     let (target_names, target_units, aligned) =
         aligned_prediction(&replay, &prediction.sample_ids)?;
-    emit_json(
-        values,
-        &json!({
+    let names = crate::pipeline_workflow::class_names(
+        &replay,
+        &prediction.sample_ids,
+        &prediction.class_labels,
+    )?;
+    let mut report = json!({
             "operation": "n4a-predict",
             "archive_sha256": container.receipt().container_sha256,
             "entrypoint": entrypoint,
@@ -2316,8 +2322,9 @@ fn n4a_predict(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
             "values": aligned,
             "replay": replay,
             "receipt": receipt,
-        }),
-    )
+    });
+    report.as_object_mut().unwrap().extend(names);
+    emit_json(values, &report)
 }
 
 /// Retraining is owned by Core/DAG: the owner obtains the source ID and the

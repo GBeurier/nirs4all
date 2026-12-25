@@ -292,12 +292,15 @@ fn data_facts(
         relations: facts.relations.clone(),
         feature_set_id: facts.feature_set_id.clone(),
         source_ids: vec![facts.source_id.clone()],
-        targets: targets
+        targets: facts
+            .target_names
             .iter()
-            .map(|name| TrainingTargetFacts {
+            .zip(&facts.class_labels)
+            .filter(|(name, _)| targets.contains(name))
+            .map(|(name, class_labels)| TrainingTargetFacts {
                 name: name.clone(),
                 unit: None,
-                class_labels: Vec::new(),
+                class_labels: class_labels.clone(),
             })
             .collect(),
         task,

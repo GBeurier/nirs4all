@@ -258,6 +258,9 @@ pub struct ModelPrediction {
     pub receipt: NativeActionReceipt,
     /// As in [`NativePrediction`]: the order of the record.
     pub sample_ids: Vec<String>,
+    /// The names of the training classes, by predicted class number. Empty when the
+    /// numbers are the classes.
+    pub class_labels: Vec<String>,
 }
 
 impl ModelPrediction {
@@ -298,8 +301,20 @@ pub(crate) fn predict_prepared_model(
     runtime: NativeRuntime<'_>,
 ) -> ActionResult<ModelPrediction> {
     let (prepared, replay) = execute(prepared, request_id, run_id, runtime)?;
+    let model = &prepared.snapshot.context.owner_proofs[&prepared.root_id];
+    let class_labels = match (model.predictor_package(), model.initial_refit_package()) {
+        (Some(package), _) => package.output_bindings[0].class_labels.concat(),
+        (_, Some(package)) => {
+            let metadata = &package.effective_plan.campaign.metadata;
+            let names = metadata.get(CLASS_LABELS_METADATA).cloned();
+            serde_json::from_value(names.unwrap_or_else(|| serde_json::json!([])))
+                .map_err(FacetRefusal::from)?
+        }
+        _ => Vec::new(),
+    };
     Ok(ModelPrediction {
         replay,
+        class_labels,
         receipt: prepared.receipt,
         sample_ids: prepared.sample_ids,
     })

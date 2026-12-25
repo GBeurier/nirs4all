@@ -369,6 +369,84 @@ fn a_classifier_keeps_its_probabilities() {
     }
 }
 
+/// The file alone gives the names back: after a training with folds, after a transfer
+/// and after a training without folds, which has no output binding.
+#[test]
+fn a_model_of_text_classes_gives_the_names_back() {
+    let text = |mut record: Value, codes: &[usize], names: &[&str]| {
+        let values: Vec<_> = codes.iter().map(|code| [names[*code]]).collect();
+        record["dataset"]["task_type"] = json!("classification");
+        record["dataset"]["y"] =
+            json!({"dtype": "<U8", "shape": [codes.len(), 1], "values": values});
+        record
+    };
+    let answer = |container: &OwnedN4a| {
+        let mut query = record(&scenario!("data/composition.query.json"), "predict");
+        query["dataset"]["task_type"] = json!("classification");
+        let bytes = serde_json::to_vec(&query).unwrap();
+        let predicted = runtime(|runtime| {
+            let action = NativeActionRequest {
+                entrypoint: "predict-external",
+                input: NativeInput::External(&bytes),
+                source_id: "spectra",
+                partition: "predict",
+                schema_policy: NativeSchemaPolicy::RequireTrainingSchema,
+                request_id: "request:text",
+                run_id: "run:predict",
+                memory_budget: N4aMemoryBudget::default(),
+                runtime,
+            };
+            predict_n4a_model(container, action).unwrap()
+        });
+        (
+            predicted.class_labels.clone(),
+            predicted.replay_json().unwrap(),
+        )
+    };
+    let steps = || json!([scale(), logistic()]);
+    let codes = [0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1];
+    let names = ["Avoine", "bl\u{e9}"];
+    let numbers = train(
+        steps(),
+        json!([{}]),
+        &labels(old(), &codes.map(|code| code as i64)),
+    );
+    let (none, expected) = answer(&numbers.container);
+    assert!(none.is_empty());
+    let source = train(steps(), json!([{}]), &text(old(), &codes, &names));
+    let (found, replay) = answer(&source.container);
+    assert_eq!(found, names);
+    assert_eq!(values_of(&replay), values_of(&expected));
+    let probabilities =
+        |replay: &Value| replay["classification_probabilities"][0]["values"].clone();
+    assert_eq!(probabilities(&replay), probabilities(&expected));
+
+    // The new rows give the classes and their names.
+    let three = text(
+        new(),
+        &[0, 1, 2, 0, 1, 2, 0, 1],
+        &["orge", "riz", "\u{e9}peautre"],
+    );
+    let moved = transfer(&source.container, &three).container;
+    let (found, _) = answer(&moved);
+    assert_eq!(found, ["orge", "riz", "\u{e9}peautre"]);
+    // The moved model has no folds: a full retrain reads its recipe and new names.
+    let again = retrain(&moved, &text(old(), &codes, &names), "full", None).unwrap();
+    assert!(again.outcome.is_none());
+    let (found, replay) = answer(&again.container);
+    assert_eq!(found, names);
+    assert_eq!(values_of(&replay), values_of(&expected));
+    // Integer classes after a model of names: the numbers are the classes again.
+    let made = retrain(
+        &moved,
+        &labels(old(), &codes.map(|c| c as i64)),
+        "full",
+        None,
+    )
+    .unwrap();
+    assert!(answer(&made.container).0.is_empty());
+}
+
 /// A model saved without folds, whose output has a name of its own.
 #[test]
 fn a_model_without_folds_is_fitted_again_without_folds() {
