@@ -107,7 +107,7 @@ result_kfold = nirs4all.run(
     verbose=1
 )
 
-print(f"\nKFold (5 splits) - RMSE: {result_kfold.best_score:.4f}")
+print(f"\nKFold (5 splits) - RMSECV: {result_kfold.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 3: ShuffleSplit - Random Splits
@@ -138,7 +138,7 @@ result_shuffle = nirs4all.run(
     verbose=1
 )
 
-print(f"\nShuffleSplit (10 splits, 25% test) - RMSE: {result_shuffle.best_score:.4f}")
+print(f"\nShuffleSplit (10 splits, 25% test) - RMSECV: {result_shuffle.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 4: RepeatedKFold - Multiple Repetitions
@@ -169,7 +169,7 @@ result_repeated = nirs4all.run(
     verbose=1
 )
 
-print(f"\nRepeatedKFold (5×3 = 15 folds) - RMSE: {result_repeated.best_score:.4f}")
+print(f"\nRepeatedKFold (5×3 = 15 folds) - RMSECV: {result_repeated.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 5: StratifiedKFold - Classification
@@ -205,8 +205,7 @@ result_stratified = nirs4all.run(
     verbose=1
 )
 
-accuracy = (1 - result_stratified.best_score) * 100 if not np.isnan(result_stratified.best_score) else float('nan')
-print(f"\nStratifiedKFold - Accuracy: {accuracy:.1f}%" if not np.isnan(accuracy) else "\nStratifiedKFold - (see detailed metrics)")
+print(f"\nStratifiedKFold - Balanced accuracy of the validation folds: {result_stratified.cv_best_score:.3f}")
 
 # =============================================================================
 # Section 6: StratifiedShuffleSplit
@@ -238,8 +237,7 @@ result_strat_shuffle = nirs4all.run(
     verbose=1
 )
 
-accuracy = (1 - result_strat_shuffle.best_score) * 100 if not np.isnan(result_strat_shuffle.best_score) else float('nan')
-print(f"\nStratifiedShuffleSplit - Accuracy: {accuracy:.1f}%" if not np.isnan(accuracy) else "\nStratifiedShuffleSplit - (see detailed metrics)")
+print(f"\nStratifiedShuffleSplit - Balanced accuracy of the validation folds: {result_strat_shuffle.cv_best_score:.3f}")
 
 # =============================================================================
 # Section 7: TimeSeriesSplit
@@ -271,7 +269,7 @@ result_timeseries = nirs4all.run(
     verbose=1
 )
 
-print(f"\nTimeSeriesSplit - RMSE: {result_timeseries.best_score:.4f}")
+print(f"\nTimeSeriesSplit - RMSECV: {result_timeseries.cv_best_score:.4f}")
 print("Note: For truly temporal data, use TimeSeriesSplit to avoid look-ahead bias.")
 
 # =============================================================================
@@ -309,7 +307,7 @@ result_loo = nirs4all.run(
     verbose=1
 )
 
-print(f"\nLeaveOneOut (30 folds) - RMSE: {result_loo.best_score:.4f}")
+print(f"\nLeaveOneOut (30 folds) - RMSECV: {result_loo.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 9: Comparing CV Strategies
@@ -341,7 +339,7 @@ for name, cv in cv_strategies:
         name=name,
         verbose=0
     )
-    print(f"   {name:20s}: RMSE={result.best_score:.4f}")
+    print(f"   {name:20s}: RMSECV={result.cv_best_score:.4f}")
 
 # =============================================================================
 # Summary
