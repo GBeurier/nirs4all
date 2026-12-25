@@ -582,6 +582,30 @@ def c_listed_refit_row(o):
     o["replay"]["outputs"][0]["predictions"][0]["values"] = [[v] for v in anchor["other_replays"]["every_row"].values()]
 
 
+def c_winners_exchanged(o):
+    first, second = outcome(o["fit"])["fold_searches"][:2]
+    first["params"], second["params"] = second["params"], first["params"]
+
+
+def c_one_common_search(o):
+    # The search on the outer folds gives the parameters of every fold, and its score.
+    result = outcome(o["fit"])
+    *folds, final = result["fold_searches"]
+    for search in folds:
+        search.update({key: final[key] for key in ("params", "score", "trials")})
+    selection(result)["ranked_candidates"][0]["score"] = stored(o)["other_scores"]["one_search_on_the_outer_folds"]
+
+
+def c_search_missing(o):
+    outcome(o["fit"])["fold_searches"].pop()
+
+
+def c_inner_score(o):
+    search = outcome(o["fit"])["fold_searches"][1]
+    search["score"] += 1e-9
+    search["trials"][0]["score"] += 1e-9
+
+
 def c_no_warning(o):
     outcome(o["fit"])["warnings"].pop(0)
 
@@ -704,6 +728,10 @@ CONTROLS = [
     ("native.tune.topology", "Pooled score given for a trial", c_trial(6, "score", 0.4227997006143069), ["search.scores"]),
     ("native.tune.topology", "Last of three equal trials wins", c_best_trial, ["search.best_trial"]),
     ("native.tune.topology_pruned", "Pruned trial reported as scored", c_trial(10, "status", "scored"), ["search.scores"]),
+    ("native.finetune.declared_folds", "Winners of two folds exchanged", c_winners_exchanged, ["fold_searches.winner[nir-00]", "fold_searches.winner[nir-07]"]),
+    ("native.finetune.declared_folds", "One common search on the outer folds", c_one_common_search, ["fold_searches.winner", "fold_searches.score", "fold_searches.trials", "selection.ranked_scores"]),
+    ("native.finetune.spxy_group_fold", "Search of the final model missing", c_search_missing, ["fold_searches.count", "fold_searches.winner[refit]"]),
+    ("native.finetune.spxy_group_fold", "Inner score + 1e-9", c_inner_score, ["fold_searches.score", "fold_searches.trials"]),
     ("native.generator.constraints", "A pair that a constraint removes is ranked", c_removed_pair_ranked, ["selection.ranked_scores"]),
     ("native.generator.grid", "One generated pipeline missing", c_pipeline_not_expanded, ["selection.ranked_scores"]),
     ("native.generator.range_dict", "OOF of a pipeline that was not selected", c_other_pipeline, ["oof.values_by_id"]),

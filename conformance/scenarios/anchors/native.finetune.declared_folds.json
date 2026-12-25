@@ -1,0 +1,356 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_composition_scenarios.py: NumPy preprocessing and scikit-learn PLSRegression, every value on every inner fold",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.9.1"
+ },
+ "selection": {
+  "ranked_scores": [
+   0.19231588787919085
+  ]
+ },
+ "other_scores": {
+  "one_search_on_the_outer_folds": 0.17140224740338722
+ },
+ "folds": [
+  [
+   "nir-00",
+   "nir-01",
+   "nir-03",
+   "nir-04",
+   "nir-05",
+   "nir-06",
+   "nir-36",
+   "nir-37",
+   "nir-39"
+  ],
+  [
+   "nir-07",
+   "nir-08",
+   "nir-09",
+   "nir-10",
+   "nir-12",
+   "nir-19",
+   "nir-20",
+   "nir-21",
+   "nir-22",
+   "nir-23"
+  ],
+  [
+   "nir-13",
+   "nir-14",
+   "nir-15",
+   "nir-16",
+   "nir-17",
+   "nir-18",
+   "nir-25",
+   "nir-26",
+   "nir-27",
+   "nir-28",
+   "nir-29",
+   "nir-30",
+   "nir-31",
+   "nir-32",
+   "nir-33",
+   "nir-34",
+   "nir-35"
+  ]
+ ],
+ "fold_searches": [
+  {
+   "held_out": [
+    "nir-00",
+    "nir-01",
+    "nir-03",
+    "nir-04",
+    "nir-05",
+    "nir-06",
+    "nir-36",
+    "nir-37",
+    "nir-39"
+   ],
+   "params": {
+    "n_components": 2
+   },
+   "score": 0.1704816685042478,
+   "trials": [
+    {
+     "params": {
+      "n_components": 1
+     },
+     "score": 0.17206190636575974
+    },
+    {
+     "params": {
+      "n_components": 2
+     },
+     "score": 0.1704816685042478
+    },
+    {
+     "params": {
+      "n_components": 3
+     },
+     "score": 0.18468608518163
+    },
+    {
+     "params": {
+      "n_components": 4
+     },
+     "score": 0.18946100063608484
+    },
+    {
+     "params": {
+      "n_components": 5
+     },
+     "score": 0.19397089766821587
+    },
+    {
+     "params": {
+      "n_components": 6
+     },
+     "score": 0.2069146759699259
+    },
+    {
+     "params": {
+      "n_components": 7
+     },
+     "score": 0.22078216110037469
+    }
+   ]
+  },
+  {
+   "held_out": [
+    "nir-07",
+    "nir-08",
+    "nir-09",
+    "nir-10",
+    "nir-12",
+    "nir-19",
+    "nir-20",
+    "nir-21",
+    "nir-22",
+    "nir-23"
+   ],
+   "params": {
+    "n_components": 3
+   },
+   "score": 0.1665091204297648,
+   "trials": [
+    {
+     "params": {
+      "n_components": 1
+     },
+     "score": 0.18279725258550616
+    },
+    {
+     "params": {
+      "n_components": 2
+     },
+     "score": 0.17816349335058335
+    },
+    {
+     "params": {
+      "n_components": 3
+     },
+     "score": 0.1665091204297648
+    },
+    {
+     "params": {
+      "n_components": 4
+     },
+     "score": 0.17969491815260502
+    },
+    {
+     "params": {
+      "n_components": 5
+     },
+     "score": 0.21622542248792898
+    },
+    {
+     "params": {
+      "n_components": 6
+     },
+     "score": 0.24531597784090606
+    },
+    {
+     "params": {
+      "n_components": 7
+     },
+     "score": 0.25842805017491
+    }
+   ]
+  },
+  {
+   "held_out": [
+    "nir-13",
+    "nir-14",
+    "nir-15",
+    "nir-16",
+    "nir-17",
+    "nir-18",
+    "nir-25",
+    "nir-26",
+    "nir-27",
+    "nir-28",
+    "nir-29",
+    "nir-30",
+    "nir-31",
+    "nir-32",
+    "nir-33",
+    "nir-34",
+    "nir-35"
+   ],
+   "params": {
+    "n_components": 4
+   },
+   "score": 0.18248906130976467,
+   "trials": [
+    {
+     "params": {
+      "n_components": 1
+     },
+     "score": 0.19342465130603234
+    },
+    {
+     "params": {
+      "n_components": 2
+     },
+     "score": 0.19148215597739998
+    },
+    {
+     "params": {
+      "n_components": 3
+     },
+     "score": 0.1876422451521115
+    },
+    {
+     "params": {
+      "n_components": 4
+     },
+     "score": 0.18248906130976467
+    },
+    {
+     "params": {
+      "n_components": 5
+     },
+     "score": 0.18691182622163222
+    },
+    {
+     "params": {
+      "n_components": 6
+     },
+     "score": 0.188804196968702
+    },
+    {
+     "params": {
+      "n_components": 7
+     },
+     "score": 0.18980981099944538
+    }
+   ]
+  },
+  {
+   "params": {
+    "n_components": 3
+   },
+   "score": 0.1729301555486051,
+   "trials": [
+    {
+     "params": {
+      "n_components": 1
+     },
+     "score": 0.1784134342085347
+    },
+    {
+     "params": {
+      "n_components": 2
+     },
+     "score": 0.17500624777655296
+    },
+    {
+     "params": {
+      "n_components": 3
+     },
+     "score": 0.1729301555486051
+    },
+    {
+     "params": {
+      "n_components": 4
+     },
+     "score": 0.19302093469393192
+    },
+    {
+     "params": {
+      "n_components": 5
+     },
+     "score": 0.23416413671331474
+    },
+    {
+     "params": {
+      "n_components": 6
+     },
+     "score": 0.26780345098041186
+    },
+    {
+     "params": {
+      "n_components": 7
+     },
+     "score": 0.28736387483350395
+    }
+   ]
+  }
+ ],
+ "oof": {
+  "nir-07": 1.0720884911442068,
+  "nir-30": 0.9807134804298832,
+  "nir-13": 0.8537019559698116,
+  "nir-36": 1.0417948309531813,
+  "nir-19": 1.249933361435676,
+  "nir-25": 1.1475340206972646,
+  "nir-08": 1.1744576749940248,
+  "nir-31": 0.6540496589001125,
+  "nir-14": 0.7954841207607866,
+  "nir-37": 0.7545501639815645,
+  "nir-20": 0.4249647326090851,
+  "nir-03": 0.35198021672932533,
+  "nir-26": 0.22588395679597517,
+  "nir-09": 0.19101869402859195,
+  "nir-32": 0.3777033618822595,
+  "nir-15": 0.34834615632006527,
+  "nir-21": 0.22568338844914787,
+  "nir-04": 0.2412715862624935,
+  "nir-27": 0.23389179488866707,
+  "nir-10": 0.3276795060308286,
+  "nir-33": 0.2744898047116121,
+  "nir-16": 0.3107239285813477,
+  "nir-39": 0.2999095636654167,
+  "nir-22": 0.38015540923527846,
+  "nir-05": 0.3503875707732509,
+  "nir-28": 0.4923564149638865,
+  "nir-34": 0.43928191894078883,
+  "nir-17": 0.8331317514564207,
+  "nir-00": 0.9759870931641774,
+  "nir-23": 1.0934614595219752,
+  "nir-06": 1.0530517234831103,
+  "nir-29": 0.828803942843239,
+  "nir-12": 1.3167559671457145,
+  "nir-35": 0.9487939366471356,
+  "nir-18": 1.1022498329356294,
+  "nir-01": 0.9869531490053464
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   0.8390214250736622,
+   1.179273532141504,
+   0.9830669107694023,
+   0.2121575603052127
+  ]
+ }
+}

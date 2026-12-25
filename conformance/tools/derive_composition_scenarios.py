@@ -1,5 +1,6 @@
 """Data and anchors of the composition scenarios: residual, transfer, search over
-topologies, generators of the DAG-ML DSL and a source that is absent.
+topologies, generators of the DAG-ML DSL, a search inside each fold and a source that
+is absent.
 
     python derive_composition_scenarios.py [<scenarios-dir>]
 
@@ -570,6 +571,121 @@ def expanded_recipes(root: Path, anchors: Path) -> None:
     anchor("native.generator.sample_seeded", ridges(float(f"{math.exp(draw.uniform(math.log(1e-4), 0.0)):.12g}") for _ in range(5)))
 
 
+# ---------------------------------------------------------------- a search inside each fold
+
+
+def spxy_group_folds(x, y, groups, count):
+    """SPXY (Galvao et al. 2005, doi:10.1016/j.talanta.2005.03.025) dealt into `count` folds of
+    whole groups, from the rule on the page of `splitters.spxy_g_fold` in the Methods documentation:
+    a group is the mean of its rows; a distance is that of the spectra plus that of the target, each
+    over its largest value; the groups with the largest mean distance start the folds, in ascending
+    order; then each fold in turn takes the group that is the farthest from its own groups."""
+    names = list(dict.fromkeys(groups))
+    distance = 0
+    for values in (x, y[:, None]):
+        means = np.array([values[groups == name].mean(0) for name in names])
+        apart = np.sqrt(((means[:, None] - means[None]) ** 2).sum(-1))
+        distance = distance + apart / apart.max()
+    folds = [[int(i)] for i in np.argsort(distance.mean(1), kind="stable")[-count:]]
+    rest = [i for i in range(len(names)) if [i] not in folds]
+    for fold in itertools.cycle(folds):
+        if not rest:
+            return [np.flatnonzero(np.isin(groups, [names[i] for i in fold])) for fold in folds]
+        fold.append(max(rest, key=lambda i: distance[i, fold].min()))
+        rest.remove(fold[-1])
+
+
+def fold_searches(root: Path, anchors: Path) -> None:
+    """`finetune_params`: 1 to 7 PLS components, tried again on inner folds of each outer fold,
+    then on the outer folds for the final model. Every value is tried, so no draw matters."""
+    query = json.loads((root / "data/native_spectra_40x28.query.json").read_text())
+
+    def anchor(name, data, chains, split, text, **wrong_splits):
+        """`split(rows)`: the validation rows of the folds that the recipe makes on these rows."""
+        ids, x, y, _ = training_rows(json.loads((root / "data" / data).read_text()))
+        everything = np.arange(len(y))
+
+        def predict(chain, n, rows, new):
+            fitted = fit_chain(chain, x[rows])
+            return pls(n)().fit(apply_chain(fitted, x[rows]), y[rows]).predict(apply_chain(fitted, new)).ravel()
+
+        def search(chain, rows, split):
+            """The mean of the fold scores of each value, and the best value."""
+            scores = {
+                n: float(np.mean([rmse(predict(chain, n, np.setdiff1d(rows, held), x[held]) - y[held]) for held in split(rows)]))
+                for n in range(1, 8)
+            }
+            assert np.diff(sorted(scores.values()))[0] > 1e-4, (name, "no tie", scores)
+            return min(scores, key=scores.get), scores
+
+        def nested(chain, split_scope):
+            oof, searches = np.empty(len(y)), []
+            for held in split(everything):
+                rows = np.setdiff1d(everything, held)
+                searches.append((held, *search(chain, rows, split_scope)))
+                oof[held] = predict(chain, searches[-1][1], rows, x[held])
+            return rmse(oof - y), oof, [*searches, (None, *search(chain, everything, split))]
+
+        def common(chain):
+            """One search for all the folds, on the folds that also give the score."""
+            n, _ = search(chain, everything, split)
+            return rmse(np.concatenate([predict(chain, n, np.setdiff1d(everything, held), x[held]) - y[held] for held in split(everything)]))
+
+        runs = [nested(chain, split) for chain in chains]
+        best = min(range(len(chains)), key=lambda i: runs[i][0])
+        assert best == len(chains) - 1, (name, "a run that keeps the first pipeline must fail")
+        score, oof, searches = runs[best]
+        wrong = {"one_search_on_the_outer_folds": min(map(common, chains))}
+        wrong.update((key, min(nested(chain, other)[0] for chain in chains)) for key, other in wrong_splits.items())
+        assert all(abs(score - other) > 1e-4 for other in wrong.values()), (name, score, wrong)
+        write(anchors / f"{name}.json", {
+            "provenance": provenance(text),
+            "selection": {"ranked_scores": sorted(run[0] for run in runs)},
+            "other_scores": wrong,
+            "folds": [sorted(ids[i] for i in held) for held in split(everything)],
+            # `held_out`: the validation rows of the outer fold. Absent for the final model.
+            "fold_searches": [
+                {
+                    **({} if held is None else {"held_out": sorted(ids[i] for i in held)}),
+                    "params": {"n_components": n},
+                    "score": scores[n],
+                    "trials": [{"params": {"n_components": k}, "score": v} for k, v in scores.items()],
+                }
+                for held, n, scores in searches
+            ],
+            "oof": by_id(ids, oof),
+            "replay": {"sample_ids": query["sample_ids"], "values": predict(chains[best], searches[-1][1], everything, np.asarray(query["x"], dtype=float)).tolist()},
+        }, 1)
+        print(name, [run[0] for run in runs], [n for _, n, _ in searches], wrong)
+
+    declared = "native_spectra_40x28.json"
+    *_, labels = training_rows(json.loads((root / "data" / declared).read_text()))
+
+    def by_label(rows):
+        # On the rows of an outer fold: the other declared folds.
+        return [rows[labels[rows] == label] for label in sorted(set(labels[rows]))]
+
+    text = "NumPy preprocessing and scikit-learn PLSRegression, every value on every inner fold"
+    anchor("native.finetune.declared_folds", declared, [[Snv]], by_label, text)
+    anchor("native.finetune.preprocessing_choice", declared, [[Snv], [FirstDerivative]], by_label, text)
+
+    grouped = "native_spectra_grouped_no_folds.json"
+    record = json.loads((root / "data" / grouped).read_text())
+    ids, x, y, _ = training_rows(record)
+    group_of = dict(zip(record["dataset"]["sample_ids"], record["dataset"]["groups"]["values"], strict=True))
+    groups = np.array([group_of[i] for i in ids])
+
+    def whole_groups(rows):
+        folds = [rows[held] for held in spxy_group_folds(x[rows], y[rows], groups[rows], 3)]
+        assert all(set(groups[held]).isdisjoint(groups[np.setdiff1d(rows, held)]) for held in folds)
+        return folds
+
+    def rows_alone(rows):
+        return [rows[held] for held in spxy_group_folds(x[rows], y[rows], rows, 3)]
+
+    anchor("native.finetune.spxy_group_fold", grouped, [[Snv]], whole_groups, f"{text}; SPXY folds of whole groups written in NumPy from the published rule", inner_folds_that_split_groups=rows_alone)
+
+
 # ---------------------------------------------------------------- absent source
 
 
@@ -665,6 +781,7 @@ def main() -> None:
     native_topology_search(data, anchors)
     generators(root, anchors)
     expanded_recipes(root, anchors)
+    fold_searches(root, anchors)
     absent_source(data, anchors)
 
 

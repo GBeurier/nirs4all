@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: native.finetune.two_folds_refused
+title: "`finetune_params` with two declared folds is refused: one fold is left inside each fold"
+families: [T04, T05]
+origin:
+  kind: new
+  ref: "the folds of a search are the other declared folds"
+route: native
+data: data/native_dense_14x3.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - model: {class: "n4m:models.pls.pls_regression"}
+      finetune_params:
+        engine: n4m
+        sampler: sobol
+        n_trials: 4
+        model_params: {n_components: {type: int, low: 1, high: 2}}
+expect:
+  outcome: {refused: "leaves one declared fold to search on; declare at least three folds"}

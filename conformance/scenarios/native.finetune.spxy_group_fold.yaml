@@ -1,0 +1,37 @@
+schema: nirs4all.test-scenario.v0
+id: native.finetune.spxy_group_fold
+title: "`finetune_params` applies the splitter of the recipe again inside each fold, and keeps each group together"
+families: [T04, T05]
+origin:
+  kind: new
+  ref: "SPXY folds of whole groups written in NumPy, scikit-learn on every inner fold"
+route: native
+data: data/native_spectra_grouped_no_folds.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {split: {class: "n4m:splitters.spxy_g_fold", params: {n_splits: 3, fit_inputs: {groups: {relations: true}}}}}
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - model: {class: "n4m:models.pls.pls_regression", params: {solver: nipals, scale_x: true, scale_y: true}}
+      finetune_params:
+        engine: n4m
+        sampler: sobol
+        n_trials: 14
+        model_params: {n_components: {type: int, low: 1, high: 7}}
+# The winners are 3, 3 and 2 components, and 2 for the final model. Inner folds that split a specimen
+# would choose 2 components in the second fold.
+expect:
+  outcome: run
+  anchor: anchors/native.finetune.spxy_group_fold.json
+  fold_searches: {atol: 1.0e-10}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: anchor, groups: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

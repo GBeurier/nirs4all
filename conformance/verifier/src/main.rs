@@ -341,13 +341,16 @@ fn check_selection(outcome: &Value, anchor: &Value, spec: &Value, checks: &mut C
     }
 }
 
+fn close(found: &Value, want: &Value, atol: f64) -> bool {
+    match (number(found), number(want)) {
+        (Some(found), Some(want)) => (found - want).abs() <= atol,
+        (found, want) => found == want,
+    }
+}
+
 /// Every trial of a search: its steps, its parameters, its status and its score.
 fn check_search(outcome: &Value, anchor: &Value, spec: &Value, checks: &mut Checks) {
     let atol = spec["atol"].as_f64().unwrap_or(0.0);
-    let close = |found: &Value, want: &Value, atol: f64| match (number(found), number(want)) {
-        (Some(found), Some(want)) => (found - want).abs() <= atol,
-        (found, want) => found == want,
-    };
     let trials = outcome["variant_records"].as_array().cloned().unwrap_or_default();
     let expected = anchor["trials"].as_array().cloned().unwrap_or_default();
     let count = !expected.is_empty() && trials.len() == expected.len();
@@ -367,6 +370,46 @@ fn check_search(outcome: &Value, anchor: &Value, spec: &Value, checks: &mut Chec
     let score = &expected.get(best.as_u64().unwrap_or(0) as usize).unwrap_or(&Value::Null)["score"];
     let ok = !best.is_null() && &summary["best_trial"] == best && close(&summary["best_value"], score, atol);
     push(checks, "search.best_trial", ok, format!("{} {}", summary["best_trial"], summary["best_value"]));
+}
+
+/// The search inside each fold, then that of the final model: the winner, its score and
+/// every trial. The anchor names a fold by its held-out rows, so owner fold names do not matter.
+fn check_fold_searches(outcome: &Value, anchor: &Value, spec: &Value, checks: &mut Checks) {
+    let atol = spec["atol"].as_f64().unwrap_or(0.0);
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let folds = list(&outcome["effective_plan"]["fold_set"]["folds"]);
+    // No row for the final model, and none at all for a fold that the plan does not have.
+    let held = |search: &Value| -> Option<BTreeSet<String>> {
+        let fold = &search["fold_id"];
+        if fold.is_null() {
+            return Some(BTreeSet::new());
+        }
+        folds.iter().find(|f| &f["fold_id"] == fold).map(|f| strings(&f["validation_sample_ids"]).into_iter().collect())
+    };
+    let (found, wanted) = (list(&outcome["fold_searches"]), list(&anchor["fold_searches"]));
+    push(checks, "fold_searches.count", !wanted.is_empty() && found.len() == wanted.len(), format!("{} searches", found.len()));
+    for want in &wanted {
+        let rows: BTreeSet<String> = strings(&want["held_out"]).into_iter().collect();
+        let search = found.iter().find(|search| held(search).as_ref() == Some(&rows)).unwrap_or(&Value::Null);
+        let label = rows.first().map_or("refit", String::as_str);
+        push(checks, &format!("fold_searches.winner[{label}]"), search["params"] == want["params"], format!("{}, expected {}", search["params"], want["params"]));
+        let detail = format!("{}, expected {}, atol {atol}", search["score"], want["score"]);
+        push(checks, &format!("fold_searches.score[{label}]"), close(&search["score"], &want["score"], atol), detail);
+        // Values can be tried twice and in any order, but each one is tried.
+        let (trials, values) = (list(&search["trials"]), list(&want["trials"]));
+        let tried: BTreeSet<Option<usize>> = trials
+            .iter()
+            .map(|trial| {
+                let params = &trial["choices"].as_array().and_then(|steps| steps.last()).unwrap_or(&Value::Null)["params"];
+                values.iter().position(|value| {
+                    let same = |(name, wanted): (&String, &Value)| &params[name] == wanted;
+                    value["params"].as_object().is_some_and(|wanted| wanted.iter().all(same)) && close(&trial["score"], &value["score"], atol)
+                })
+            })
+            .collect();
+        let complete = !values.is_empty() && tried == (0..values.len()).map(Some).collect();
+        push(checks, &format!("fold_searches.trials[{label}]"), complete, format!("{} trials of {} values, atol {atol}", trials.len(), values.len()));
+    }
 }
 
 /// Declared label of one row; None when the mask marks it unobserved.
@@ -1014,6 +1057,9 @@ fn check_outcome(outcome: &Value, anchor: &Value, data: &Value, labels: &Labels,
     }
     if let Some(spec) = wanted("search") {
         check_search(outcome, anchor, spec, checks);
+    }
+    if let Some(spec) = wanted("fold_searches") {
+        check_fold_searches(outcome, anchor, spec, checks);
     }
     if let Some(want) = wanted("warnings") {
         push(checks, "outcome.warnings", &outcome["warnings"] == want, format!("{}", outcome["warnings"]));
