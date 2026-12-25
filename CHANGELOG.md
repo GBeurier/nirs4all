@@ -1492,6 +1492,11 @@ refused now get a message that says what to write instead.
   or score, so no ranking returns it. SDK 1.10.0 made a run and a chain for it.
 - `query_predictions(limit=...)` returns the rows of the newest run first. SDK 1.10.0
   sorted by partition and fold, so the same limit gave other rows.
+- `WorkspaceStore` reads one run at a time, and a ranking reads the scores without
+  the prediction rows. `query_predictions(limit=...)` stops when it has enough rows.
+  After searches of 1,000 configurations, the first ranking or list still takes one to
+  four seconds for each run that it reads, and `get_prediction` two to three. SDK
+  1.10.0 took less than 0.3 seconds.
 - `created_at` of a result row is in UTC and says so (`+00:00`). SDK 1.10.0 gave
   the local time without a zone. The tables of a workspace give UTC without a
   zone, as before.

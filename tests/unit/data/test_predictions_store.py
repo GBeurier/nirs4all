@@ -774,7 +774,7 @@ def test_lists_count_samples_without_reading_their_values(native_project):
     _publish(native_project, Ridge())
     with WorkspaceStore(native_project) as store:
         listed = store.query_predictions()
-        blocks = [block for run in store._listed.values() for block in run[0].values()]
+        blocks = [block for run in store._listed.values() for block in run.values()]
         assert blocks and not any({"y_pred", "y_true", "sample_ids"} & block.keys() for block in blocks)
         sizes = [store.get_prediction(key, load_arrays=True)["y_pred"].shape[0] for key in listed["prediction_id"]]
     assert listed["n_samples"].to_list() == sizes and all(sizes)
@@ -797,7 +797,7 @@ def test_a_run_of_a_later_version_is_named_and_the_others_stay_listed(native_pro
         assert store.query_chain_summaries().height == 1
 
 
-def test_both_lists_of_several_runs_read_core_once(native_project, monkeypatch):
+def test_both_lists_read_each_run_once(native_project, monkeypatch):
     import nirs4all_core
 
     for model in (Ridge(), Lasso(), ElasticNet()):
@@ -808,7 +808,7 @@ def test_both_lists_of_several_runs_read_core_once(native_project, monkeypatch):
     with WorkspaceStore(native_project) as store:
         runs = list(store._runs())
         predictions, summaries = store.query_predictions(), store.query_chain_summaries()
-        assert [run for name, run in asked if name == "query"] == [runs] and len(runs) == 3
+        assert sorted(run for name, run in asked if name.startswith("query")) == [[run] for run in sorted(runs)] and len(runs) == 3
         assert set(predictions["run_id"]) == set(summaries["run_id"]) == set(runs)
         for run_id in runs:
             (owner,) = store._project.score_summaries(run_id)

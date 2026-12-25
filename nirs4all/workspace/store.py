@@ -52,6 +52,7 @@ _PREDICTION_LIST = "nirs4all.python.prediction-list.v1"
 _SCORE_COLUMNS = ("cv_val_score", "cv_test_score", "cv_train_score", "final_test_score", "final_train_score", "selection_val_score")
 _SCORE_ALIASES = {f"{part}_{role}_score": f"cv_{role}_score" for part in ("avg", "min", "max") for role in ("val", "test", "train")}
 _SCORE_SCOPES = ("cv", "final", "all")
+_KEPT_ROWS = 100_000
 
 
 def _record(profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> dict[str, Any]:
@@ -208,8 +209,8 @@ class WorkspaceStore:
         if self._project.workspace_id != self._workspace_id:
             raise RuntimeError("The workspace identity changed while opening the project")
         self._history: dict[str, tuple[dict[str, Any], dict[str, Any]]] | None = None
-        # The rows without arrays and the summaries of each run that was listed.
-        self._listed: dict[str, tuple[_Blocks, dict[_Key, dict[str, Any]]]] = {}
+        self._scores: dict[str, dict[_Key, dict[str, Any]]] = {}
+        self._listed: dict[str, _Blocks] = {}
         self._last_blocks: tuple[str, _Blocks] | None = None
 
     @classmethod
@@ -242,6 +243,7 @@ class WorkspaceStore:
         """Release the pinned reader and its descriptive score cache."""
         self._project.close()
         self._history = None
+        self._scores.clear()
         self._listed.clear()
         self._last_blocks = None
 
@@ -551,7 +553,7 @@ class WorkspaceStore:
         detail = self.get_run(run_id)
         if detail is None:
             return None
-        pipelines = [self._pipeline(entry, run, chain) for entry, run, chain in self._scored_chains(run_id=run_id)]
+        pipelines = [self._pipeline(entry, run, chain) for entry, run, chain in self._chains(run_id=run_id)]
         return deepcopy({**detail, "pipelines": pipelines, "log_summary": detail.get("log_summary", [])})
 
     def run_runtime(self, run_id: str) -> dict[str, Any] | None:
@@ -679,15 +681,11 @@ class WorkspaceStore:
                 if _matches(chain["pipeline_id"], pipeline_id) and _matches(chain["chain_id"], chain_id):
                     yield entry, run, chain
 
-    def _scored_chains(self, **filters: _Filter) -> list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
-        """Find these chains and read the scores of all their runs together."""
-        chains = list(self._chains(**filters))
-        self._read_listed(entry["run_id"] for entry, _, _ in chains)
-        return chains
-
     def _summary(self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
         run_id = entry["run_id"]
-        owner = self._read_listed([run_id])[run_id][1][_output(chain)]
+        if run_id not in self._scores:
+            self._scores[run_id] = {_output(row): row for row in self._read("query_score_summaries", run_id)}
+        owner = self._scores[run_id][_output(chain)]
         metric = owner["metric"]
         cv, final = owner["cv_scores"], owner["final_scores"]
         return {
@@ -742,7 +740,7 @@ class WorkspaceStore:
             for value in (run_id, pipeline_id, chain_id, dataset_name, model_class, metric)
         )
         rows = []
-        for entry, run, chain in self._scored_chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
+        for entry, run, chain in self._chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
             if not _matches(chain["model_class"], model_class):
                 continue
             summary = self._summary(entry, run, chain)
@@ -945,7 +943,7 @@ class WorkspaceStore:
         """Rebuild the in-memory summaries for the affected native runs."""
         chains = list(self._chains(chain_id=chain_ids))
         for run_id in {entry["run_id"] for entry, _, _ in chains}:
-            self._listed.pop(run_id, None)
+            self._scores.pop(run_id, None)
         for entry, run, chain in chains:
             self._summary(entry, run, chain)
 
@@ -958,7 +956,8 @@ class WorkspaceStore:
         times = [_utc(row["created_at"]) for row in chain["predictions"]]
         started, completed = min(times), max(times)
         # ``best_val`` counts each independent unit once, so ``best_test`` does too.
-        units = self._listed[entry["run_id"]][0].get((_output(chain), "test", "final"), {}).get("unit_test")
+        rows = self._listed_blocks(entry["run_id"]) if summary["selection_level"] == "group" else {}
+        units = rows.get((_output(chain), "test", "final"), {}).get("unit_test")
         best_test = units["metrics"].get(summary["metric"]) if units else summary["final_test_score"]
         return {
             "pipeline_id": chain["pipeline_id"], "run_id": run.get("parent_run_id") or entry["run_id"],
@@ -991,7 +990,7 @@ class WorkspaceStore:
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
         """List newest SDK configurations first, breaking ties by ascending pipeline ID. The filters are exact values."""
         rows = []
-        for entry, run, chain in self._scored_chains(run_id=None if run_id is None else _only(run_id)):
+        for entry, run, chain in self._chains(run_id=None if run_id is None else _only(run_id)):
             if dataset_name not in (None, run["dataset"]["name"]):
                 continue
             row = self._pipeline(entry, run, chain)
@@ -1001,7 +1000,7 @@ class WorkspaceStore:
     def _chain_rows(self, pipeline_id: _Filter = None) -> list[dict[str, Any]]:
         """List the chain summaries with the steps and files of each chain, as JSON text."""
         fields = ("steps", "fold_artifacts", "shared_artifacts", "best_params", "relation_replay_manifest")
-        rows = (self._chain(*item) for item in self._scored_chains(pipeline_id=pipeline_id))
+        rows = (self._chain(*item) for item in self._chains(pipeline_id=pipeline_id))
         return [{**row, **{key: _json(row[key]) for key in fields}} for row in rows]
 
     def get_chains_for_pipeline(self, pipeline_id: str) -> pl.DataFrame:
@@ -1228,17 +1227,22 @@ class WorkspaceStore:
             self._last_blocks = run_id, self._view_blocks(view)
         return self._last_blocks[1]
 
-    def _read_listed(self, run_ids: Iterable[str]) -> dict[str, tuple[_Blocks, dict[_Key, dict[str, Any]]]]:
-        """Read these runs without their arrays, once while the store is open. One Core call reads up to 100 runs."""
+    def _read(self, operation: str, run_id: str | list[str], **fields: Any) -> Any:
         from nirs4all_core import native_workspace
 
-        missing = [run_id for run_id in dict.fromkeys(run_ids) if run_id not in self._listed]
-        for at in range(0, len(missing), 100):
-            batch = missing[at:at + 100]
-            views = native_workspace(self.workspace_path, "query", run_id=batch, arrays=False, read_only=True, **self.snapshot())["result"]
-            for run_id, view in zip(batch, views, strict=True):
-                self._listed[run_id] = self._view_blocks(view), {_output(row): row for row in view["score_summaries"]}
-        return self._listed
+        return native_workspace(self.workspace_path, operation, run_id=run_id, read_only=True, **self.snapshot(), **fields)["result"]
+
+    def _listed_blocks(self, run_id: str) -> _Blocks:
+        """Read the rows of a list. The last runs stay in memory for the next call, up to ``_KEPT_ROWS`` rows (0.3 GB) or one run."""
+        if run_id not in self._listed:
+            view, = self._read("query", [run_id], arrays=False)  # The form with a list adds the summaries.
+            self._scores[run_id] = {_output(row): row for row in view["score_summaries"]}
+            self._listed[run_id] = self._view_blocks(view)
+            for row in self._listed[run_id].values():
+                del row["score_links"]  # Half of the memory, and no list shows them.
+            while len(self._listed) > 1 and sum(map(len, self._listed.values())) > _KEPT_ROWS:
+                del self._listed[next(iter(self._listed))]
+        return self._listed[run_id]
 
     @staticmethod
     def _view_blocks(view: dict[str, Any]) -> _Blocks:
@@ -1325,8 +1329,7 @@ class WorkspaceStore:
             fold_id = str(fold_id)
         current = None
         arrays = load_arrays or presentation
-        chains = self._chains if arrays else self._scored_chains
-        for entry, run, chain in chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
+        for entry, run, chain in self._chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
             for item in chain["predictions"]:
                 if (not _matches(item["partition"], partition) or not _matches(item["fold_id"], fold_id)
                         or not _matches(item["prediction_id"], prediction_id)):
@@ -1342,7 +1345,7 @@ class WorkspaceStore:
                     continue
                 if current != entry["run_id"]:
                     current = entry["run_id"]
-                    blocks = self._blocks(current) if arrays else self._listed[current][0]
+                    blocks = self._blocks(current) if arrays else self._listed_blocks(current)
                 if native_role == "prediction":
                     # A stack has no measured training row. Every measured row of one output has the same task and classes.
                     measured = next(row for (output, _, _), row in blocks.items() if output == _output(chain))
@@ -1432,12 +1435,17 @@ class WorkspaceStore:
                                 destination = projection.setdefault("group_labels", {})
                             destination[column] = [labels[key] for key in block["sample_ids"]]
                 yield row
-        if (measurements_only or not include_display_aliases or not self._project.index.get("predictions")
-                or any(value is not None for value in (run_id, pipeline_id, chain_id, fold_id)) or not _matches("prediction", partition)):
+        if not measurements_only and include_display_aliases and all(value is None for value in (run_id, pipeline_id, chain_id, fold_id)):
+            yield from self._standalone_predictions(dataset_name, partition, prediction_id, load_arrays=load_arrays, presentation=presentation)
+
+    def _standalone_predictions(
+        self, dataset_name: _Filter, partition: _Filter, prediction_id: _Filter = None, *, load_arrays: bool = False, presentation: bool = False,
+    ) -> Iterator[dict[str, Any]]:
+        """List the predictions saved without a run. They have no chain, fold or score: a ranking or a model export cannot select them."""
+        if not _matches("prediction", partition) or not self._project.index.get("predictions"):
             return
         from nirs4all.api._native_prediction import _sdk_payload, _to_predict_result, standalone_records
 
-        # A prediction saved without a run has no chain, fold or score: a ranking or a model export cannot select it.
         for record in standalone_records(self):
             saved = _sdk_payload(record) or {}
             if not _matches(saved.get("dataset_name"), dataset_name) or not _matches(record["prediction_id"], prediction_id):
@@ -1479,17 +1487,28 @@ class WorkspaceStore:
         Use ``partition="prediction"`` for the target-free outputs of a fitted
         model or :meth:`iter_prediction_records` to enumerate measurements.
         """
-        rows = [
-            row for row in self._predictions(run_id=None if run_id is None else _only(run_id), pipeline_id=pipeline_id,
-                                             dataset_name=dataset_name, partition=partition, fold_id=fold_id)
-            if _matches(row["model_class"], model_class) and _matches(row["branch_id"], branch_id)
-            and (task_type is None or matches_task_type(row["task_type"], task_type))
-        ]
-        # The newest run comes first. Its rows keep the order of writing.
-        rows.sort(key=lambda row: row["created_at"])
-        started: dict[str, str] = {}
-        for row in rows:
-            started.setdefault(row["run_id"] or row["prediction_id"], row["created_at"])
+        def keep(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [row for row in rows if _matches(row["model_class"], model_class) and _matches(row["branch_id"], branch_id)
+                    and (task_type is None or matches_task_type(row["task_type"], task_type))]
+
+        newest: dict[str, str] = {}
+        for entry, run, chain in self._chains(run_id=None if run_id is None else _only(run_id), pipeline_id=pipeline_id, dataset_name=dataset_name):
+            key = run.get("parent_run_id") or entry["run_id"]
+            newest[key] = max([newest.get(key, ""), *(row["created_at"] for row in chain["predictions"])])
+        alone = self._standalone_predictions(dataset_name, partition) if run_id is None and pipeline_id is None and fold_id is None else ()
+        found = {row["prediction_id"]: [row] for row in keep(alone)}
+        started = {key: row["created_at"] for key, (row,) in found.items()}
+        # The newest run comes first. Stop when the runs that are left are all older than enough rows.
+        for key in sorted(newest, key=newest.__getitem__, reverse=True):
+            if limit is not None and 0 <= limit <= sum(len(found[k]) for k in found if started[k] > newest[key]) - offset:
+                break
+            rows = keep(self._predictions(run_id=[run_id or key], pipeline_id=pipeline_id, dataset_name=dataset_name, partition=partition, fold_id=fold_id))
+            if rows:
+                found[key], started[key] = rows, min(row["created_at"] for row in rows)
+        # The rows of a run keep the order of writing.
+        order = {key: at for at, key in enumerate(self._runs())}
+        rows = [row for part in found.values() for row in part]
+        rows.sort(key=lambda row: (row["created_at"], order.get(row["native_run_id"], len(order))))
         rows.sort(key=lambda row: started[row["run_id"] or row["prediction_id"]], reverse=True)
         return _prediction_frame(_slice(rows, limit, offset))
 
