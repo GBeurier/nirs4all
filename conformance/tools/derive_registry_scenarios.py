@@ -25,6 +25,7 @@ from pathlib import Path
 import n4m.roles as roles
 import numpy as np
 from scipy.signal import savgol_filter
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.cross_decomposition import PLSSVD, PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
@@ -92,18 +93,33 @@ def transform(name, params, fit, rows, reference):
 
 def predict(name, params, x, y, rows, reference):
     p = dict(params)
-    if reference and name == "ridge":
-        assert p.pop("scale_x") is False
-        return Ridge(alpha=p.get("alpha", 1.0)).fit(x, y).predict(rows)
-    if reference and name == "pls":
-        scale = p.pop("scale_x", True)
-        assert p.pop("scale_y", scale) == scale
-        p.pop("tol", None)
-        # Fully converged NIPALS. With two responses the sklearn default `tol`
-        # stops 4e-3 away from it; the n4m default is within 1e-13.
-        return PLSRegression(scale=scale, tol=1e-20, max_iter=20000, **p).fit(x, y).predict(rows)
+    on_target = p.pop("on_target", False)  # a standard scale of the target, learned from the rows of the fit
+    if reference and on_target:
+        return TransformedTargetRegressor(sklearn_model(name, p), transformer=StandardScaler()).fit(x, y).predict(rows)
+    if reference:
+        return sklearn_model(name, p).fit(x, y).predict(rows)
     cls = {"ridge": roles.Ridge, "pls": roles.PLSRegression}[name]
+    if on_target:
+        columns = y.reshape(len(y), -1)
+        scaler = roles.StandardScale().fit(columns)
+        fitted = cls(**p).fit(x, np.asarray(scaler.transform(columns)).reshape(y.shape))
+        return scaler.inverse_transform(np.asarray(fitted.predict(rows)).reshape(len(rows), -1))
     return cls(**p).fit(x, y).predict(rows)
+
+
+def sklearn_model(name, p):
+    p = dict(p)
+    if name == "ridge":
+        assert p.pop("scale_x") is False
+        centered = p.pop("center_x", True)
+        assert p.pop("center_y", centered) == centered
+        return Ridge(alpha=p.get("alpha", 1.0), fit_intercept=centered)
+    scale = p.pop("scale_x", True)
+    assert p.pop("scale_y", scale) == scale
+    p.pop("tol", None)
+    # Fully converged NIPALS. With two responses the sklearn default `tol`
+    # stops 4e-3 away from it; the n4m default is within 1e-13.
+    return PLSRegression(scale=scale, tol=1e-20, max_iter=20000, **p)
 
 
 def augment(name, params, x, reference):
@@ -325,8 +341,8 @@ def native(out: Path) -> None:
 
     reg = "nirs4all/tests/integration/parity/cases_{}.py::{}".format
     pls = ("pls", {"n_components": 4})
-    # Scaling y by any affine map does not change these predictions, so the
-    # y_processing cases share the anchors below.
+    # Scaling y by any affine map does not change the predictions of these two models. The
+    # y_processing scenarios use models for which it does.
     ridge = ("ridge", {"alpha": 1.0, "scale_x": False})
     scaler = StandardScaler().fit(y[:, None])
     z = scaler.transform(y[:, None])[:, 0]
@@ -367,6 +383,15 @@ def native(out: Path) -> None:
     write(data / "native_spectra_two_targets.json", multi)
     anchor("native.registry.multi_target_pls", [("snv", {})], ("pls", {"n_components": 4}), [{}], "task item 2 (multi-target)", rec=multi)
     anchor("native.registry.multi_target_ridge", [("scale", {})], ("ridge", {"scale_x": False}), [{"alpha": 0.5}, {"alpha": 20.0}], "task item 2 (multi-target)", rec=multi)
+
+    # A step on the target. `without_step` is how far the same model without it is.
+    raw = {"n_components": 2, "scale_x": False, "scale_y": False}
+    no_origin = {"alpha": 1.0, "center_x": False, "scale_x": False, "center_y": False}
+    for name, model, rec in (("pls_two_targets", ("pls", raw), multi), ("ridge", ("ridge", no_origin), base)):
+        plain, scaled = (native_anchor(rec, query, [("snv", {})], (model[0], {**model[1], **step}), [{}], "", alone=True) for step in ({}, {"on_target": True}))
+        far_apart = max_abs(list(plain["oof"].values()), list(scaled["oof"].values()))
+        assert far_apart > 0.01
+        anchor(f"native.y_processing.{name}", [("snv", {})], (model[0], {**model[1], "on_target": True}), [{}], reg("baseline", "baseline_vertical_slice"), rec=rec, alone=True, without_step=far_apart)
 
     structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls, ridge)
     classification(data, anchors, x, y, ids, folds, parts, query)

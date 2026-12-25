@@ -1,0 +1,31 @@
+schema: nirs4all.test-scenario.v0
+id: native.y_processing.ridge
+title: "`y_processing` with a scaler: one target and a model without an intercept"
+families: [T04, T05]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_baseline.py::baseline_vertical_slice"
+  adaptation: "Three declared folds, and a ridge that does not center: a model with an intercept would give the same predictions without the step."
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {y_processing: {class: "n4m:preprocessing.scaling.standard_scale"}}
+    - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, center_x: false, scale_x: false, center_y: false}}}
+expect:
+  outcome: run
+  anchor: anchors/native.y_processing.ridge.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

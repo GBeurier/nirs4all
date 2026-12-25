@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.y_processing.classes_refused
+title: "`y_processing` on the classes of a classification target is refused"
+families: [T04, T06]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_baseline.py::baseline_vertical_slice"
+  adaptation: "A classification target."
+route: native
+data: data/native_spectra_classes.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {y_processing: {class: "n4m:preprocessing.scaling.standard_scale"}}
+    - {model: {class: "n4m:models.classification.pls_logistic", params: {n_components: 3}}}
+expect:
+  outcome: {refused: "`y_processing` needs a regression target"}
