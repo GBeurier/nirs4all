@@ -72,6 +72,60 @@ async function foldCv(plan) {
   return { fit: encode({ folds, average: null, rmse: null }), replay: encode(replay) };
 }
 
+/** The dataset record of `{ sample_ids, x, y }` as bytes; `folds` validates each row once. */
+function recordBytes({ sample_ids: ids, x, y }, partition, folds = []) {
+  const fold = id => folds.find(({ validation_sample_ids: held }) => held.includes(id))?.fold_id ?? null;
+  return new TextEncoder().encode(encode({
+    schema: 'nirs4all.dataset.v1', schema_version: 1, origin_ids: ids, fold_ids: ids.map(fold),
+    dataset: {
+      schema: 'nirs4all.multimodal-dataset', schema_version: 1, name: 'scenario', sample_ids: ids, groups: null,
+      sources: [{ name: 'spectra', sample_ids: ids, representation_id: 'tabular_numeric', axes: ['sample', 'feature'],
+        feature_names: null, axis_units: {}, axis_coordinates: {},
+        array: { dtype: 'float64', shape: [ids.length, x[0].length], values: x } }],
+      target_names: y ? ['y'] : [], y: y ? { dtype: 'float64', shape: [ids.length], values: y } : null,
+      partitions: { dtype: '<U5', shape: [ids.length], values: ids.map(() => partition) },
+    },
+  }));
+}
+
+/**
+ * A saved model that is retrained: `{ pipeline: [...], retrain: options }`, with a list of
+ * options for several retrains in a row.
+ */
+async function retrained(plan, recipe) {
+  const refusal = 'the JavaScript SDK has no public function for this recipe';
+  const step = (role, token) => {
+    if (!token.class?.startsWith('n4m:')) throw new Error(refusal);
+    return { method_id: token.class.slice(4), role, params: token.params ?? {} };
+  };
+  if (!recipe.retrain) throw new Error(refusal);
+  const steps = recipe.pipeline.map(token => (token.model ? step('regressor', token.model) : step('transformer', token)));
+  const { folds } = JSON.parse(read(plan.folds));
+  const options = { methods, embedTrainingRecord: false };
+  const first = await core.produceN4aNative(recordBytes(JSON.parse(read(plan.data)), 'train', folds),
+    { ...options, sourceId: 'spectra', recipe: encode({ steps, candidates: [{}] }) });
+  const { oof_averages: [{ predictions }], execution_bundle: bundle } = first.view.training.outcome;
+  // Each row is validated once, so its average is the value of its fold.
+  const block = held => {
+    const rows = predictions.unit_ids.map(({ id }, row) => [id, predictions.values[row][0]]).filter(([id]) => held?.includes(id) ?? true);
+    return { sample_ids: rows.map(([id]) => id), values: rows.map(([, value]) => value) };
+  };
+  const fit = { average: block(), rmse: bundle.selections['selection:rmse'].selected_score,
+    folds: folds.map(fold => ({ fold_id: fold.fold_id, ...block(fold.validation_sample_ids) })) };
+
+  const data = recordBytes(JSON.parse(read(plan.retrain_data)), 'train');
+  let archive = first.archiveBytes;
+  for (const { mode, new_model: model } of [recipe.retrain].flat()) {
+    const newModel = model && encode(step('regressor', model));
+    archive = (await core.retrainN4aNative(archive, data, { ...options, mode, newModel })).archiveBytes;
+  }
+  const { replay, sampleIds: ids } = await core.predictN4aNative(archive, { methods, entrypoint: 'predict-external',
+    sourceId: 'spectra', partition: 'test', record: recordBytes(JSON.parse(read(plan.query)), 'test') });
+  const { prediction, predictions: blocks } = replay.outputs[0];
+  const { sample_ids: rows, values } = prediction ?? blocks[0];
+  return { fit: encode(fit), replay: encode({ sample_ids: ids, values: ids.map(id => values[rows.indexOf(id)][0]) }) };
+}
+
 /** Open, predict and retrain a file of an earlier release; each operation answers or refuses. */
 async function savedFile(plan, work) {
   const fit = {};
@@ -154,7 +208,7 @@ async function savedOperation(name, plan, work) {
 async function observe(plan, recipe, work) {
   if (plan.route === 'archive') return savedFile(plan, work);
   if (plan.route === 'fold-cv') return foldCv(plan);
-  if (plan.route === 'host') throw new Error('the JavaScript SDK has no public function for this recipe');
+  if (plan.route === 'host') return retrained(plan, recipe);
   const operands = plan.operands ? JSON.parse(read(plan.operands)) : undefined;
   const query = plan.query ? JSON.parse(read(plan.query)) : undefined;
   if (plan.route === 'portable') {

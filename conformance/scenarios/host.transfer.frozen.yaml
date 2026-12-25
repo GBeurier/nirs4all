@@ -24,12 +24,3 @@ expect:
   anchor: anchors/host.transfer.frozen.json
   host_run: {atol: 1.0e-9}
   cross_host: {numeric_atol: 1.0e-9}
-hosts:
-  r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
-  octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
-  node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
-  rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}

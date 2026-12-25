@@ -146,6 +146,86 @@ end
 value = ['{"model":' model_json ',"prediction":' prediction_json '}'];
 end
 
+function path = record_file(source, path, partition, folds)
+% The dataset record of a document {sample_ids, x, y}, with the text of its numbers.
+% FOLDS validates each row once.
+text = fileread(source);
+data = nirs4all.fromNativeJSON(text);
+ids = raw_member(text, 'sample_ids'); rows = numel(data.sample_ids);
+quoted = @(name) ['"' name '"'];
+fold_ids = repmat({'null'}, 1, rows);
+for i = 1:numel(folds)
+    fold_ids(ismember(data.sample_ids, folds(i).validation_sample_ids)) = {quoted(folds(i).fold_id)};
+end
+y = '"target_names":[],"y":null';
+if isfield(data, 'y')
+    y = sprintf('"target_names":["y"],"y":{"dtype":"float64","shape":[%d],"values":%s}', rows, raw_member(text, 'y'));
+end
+write_text(path, ['{"schema":"nirs4all.dataset.v1","schema_version":1,"origin_ids":' ids ...
+    ',"fold_ids":[' strjoin(fold_ids, ',') '],"dataset":{"schema":"nirs4all.multimodal-dataset","schema_version":1,' ...
+    '"name":"scenario","sample_ids":' ids ',"groups":null,"sources":[{"name":"spectra","sample_ids":' ids ...
+    ',"representation_id":"tabular_numeric","axes":["sample","feature"],"feature_names":null,"axis_units":{},' ...
+    '"axis_coordinates":{},"array":{"dtype":"float64","shape":' sprintf('[%d,%d]', rows, size(data.x, 2)) ...
+    ',"values":' raw_member(text, 'x') '}}],' y ',"partitions":{"dtype":"<U5","shape":' sprintf('[%d]', rows) ...
+    ',"values":[' strjoin(repmat({quoted(partition)}, 1, rows), ',') ']}}}']);
+end
+
+function step = native_step(role, token)
+% A token {class: "n4m:<method_id>", params} as a step of a native recipe.
+if ~isfield(token, 'class') || ~strncmp(token.class, 'n4m:', 4)
+    error('the Octave SDK has no public function for this recipe');
+end
+step = struct('method_id', token.class(5:end), 'role', role, 'params', struct());
+if isfield(token, 'params'), step.params = token.params; end
+end
+
+function value = block(ids, values, keep)
+value = struct('sample_ids', {ids(keep)}, 'values', {num2cell(values(keep))});
+end
+
+function [fit, replay] = retrained(plan, recipe, work, host)
+% A saved model that is retrained: {"pipeline": [...], "retrain": options}, with a list
+% of options for several retrains in a row.
+recipe = jsondecode(recipe);
+if ~isfield(recipe, 'retrain'), error('the Octave SDK has no public function for this recipe'); end
+as_cells = @(list) reshape(num2cell(list), 1, []);
+tokens = recipe.pipeline; if ~iscell(tokens), tokens = as_cells(tokens); end
+steps = cell(1, numel(tokens));
+for i = 1:numel(tokens)
+    if isfield(tokens{i}, 'model'), steps{i} = native_step('regressor', tokens{i}.model);
+    else, steps{i} = native_step('transformer', tokens{i}); end
+end
+file = @(suffix) fullfile(work, [host '.' suffix]);
+folds = jsondecode(fileread(plan.folds)).folds;
+model = nirs4all.n4aProduce(record_file(plan.data, file('data.json'), 'train', folds), ...
+    struct('steps', {steps}, 'candidates', {{struct()}}), file('n4a'));
+outcome = model.trainingOutcome;
+average = outcome.oof_averages(1).predictions;
+ids = {average.unit_ids.id}; values = average.values(:)';
+% Each row is validated once, so its average is the value of its fold.
+held = cell(1, numel(folds));
+for i = 1:numel(folds)
+    held{i} = block(ids, values, ismember(ids, folds(i).validation_sample_ids));
+    held{i}.fold_id = folds(i).fold_id;
+end
+selections = struct2cell(outcome.execution_bundle.selections);
+fit = nirs4all.nativeJSON(struct('folds', {held}, 'average', block(ids, values, true(size(ids))), ...
+    'rmse', selections{1}.selected_score));
+data = record_file(plan.retrain_data, file('retrain.json'), 'train', []);
+options = recipe.retrain; if ~iscell(options), options = as_cells(options); end
+for i = 1:numel(options)
+    arguments = {'mode', options{i}.mode};
+    if isfield(options{i}, 'new_model')
+        arguments = [arguments {'newModel', native_step('regressor', options{i}.new_model)}];
+    end
+    model = nirs4all.n4aRetrain(model, data, file(sprintf('retrained.%d.n4a', i)), arguments{:});
+end
+predicted = nirs4all.n4aPredict(model, 'record', record_file(plan.query, file('query.json'), 'test', []), ...
+    'partition', 'test');
+replay = nirs4all.nativeJSON(block(reshape(cellstr(predicted.sampleIds), 1, []), predicted.values(:)', ...
+    true(1, numel(predicted.values))));
+end
+
 function [fit, replay, retrain] = observe(plan, plan_text, work, host)
 if strcmp(plan.route, 'archive')
     fit = saved_file(plan, work, host); replay = 'null'; retrain = 'null';
@@ -163,7 +243,10 @@ if strcmp(plan.route, 'fold-cv')
     nirs4all.runPipeline(data_text, recipe, 'foldSet', jsondecode(fileread(plan.folds)));
     error('this route has no Octave function');
 end
-if strcmp(plan.route, 'host'), error('the Octave SDK has no public function for this recipe'); end
+if strcmp(plan.route, 'host')
+    [fit, replay] = retrained(plan, recipe, work, host);
+    return
+end
 if strcmp(plan.route, 'portable')
     source = optional(plan, 'recipe_file');
     if isempty(source), source = recipe; end

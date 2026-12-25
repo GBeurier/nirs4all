@@ -683,6 +683,7 @@ CONTROLS = [
     ("host.residual.oof@r", "Host gap closed without updating the scenario", c_empty_run, ["host.pending"]),
     ("host.transfer.frozen", "Scaler fitted again on the new data", c_other_replay("scaler_fitted_again"), ["replay.refit_on_every_row"]),
     ("host.transfer.frozen", "First model kept", c_other_replay("first_model_kept"), ["replay.refit_on_every_row"]),
+    ("host.transfer.then_full", "Scaler of the first model kept", c_other_replay("transfer_alone"), ["replay.refit_on_every_row"]),
     ("host.tune.topology", "Refit prediction + 1e-4", c_refit_value_single, ["replay.refit_on_every_row"]),
     ("native.generator.constraints", "A pair that a constraint removes is ranked", c_removed_pair_ranked, ["selection.ranked_scores"]),
     ("native.generator.grid", "One generated pipeline missing", c_pipeline_not_expanded, ["selection.ranked_scores"]),

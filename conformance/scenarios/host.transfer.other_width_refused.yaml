@@ -19,12 +19,3 @@ recipe:
 # nirs4all 1.10.0 refuses with the same text, at the end of a Python traceback.
 expect:
   outcome: {refused: "does not match the fitted estimator"}
-hosts:
-  r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
-  octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
-  node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}
-  rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "Retraining always fits the preprocessing again; no public function keeps it"}

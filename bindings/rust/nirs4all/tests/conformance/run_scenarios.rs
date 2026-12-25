@@ -41,6 +41,68 @@ struct Scenario<'a> {
     library: &'a Path,
 }
 
+/// A token `{"class": "n4m:<method_id>", "params": {...}}` as a step of a native recipe.
+fn step(role: &str, token: &Value) -> Result<Value> {
+    let class = token["class"].as_str().unwrap_or_default();
+    let method = class.strip_prefix("n4m:");
+    let method = method.ok_or("the Rust SDK has no public function for this recipe")?;
+    let params = token.get("params").cloned().unwrap_or(json!({}));
+    Ok(json!({"method_id": method, "role": role, "params": params}))
+}
+
+/// The dataset record of a document `{"sample_ids", "x", "y"}`; `folds` validates each row once.
+fn record(data: &Value, partition: &str, folds: &Value) -> Value {
+    let ids = data["sample_ids"].as_array().cloned().unwrap_or_default();
+    let (rows, labelled) = (ids.len(), !data["y"].is_null());
+    let folds = folds["folds"].as_array().cloned().unwrap_or_default();
+    let holds = |fold: &&Value, id| {
+        let held = fold["validation_sample_ids"].as_array();
+        held.is_some_and(|held| held.contains(id))
+    };
+    let fold_of = |id| {
+        let fold = folds.iter().find(|fold| holds(fold, id));
+        fold.map(|fold| &fold["fold_id"])
+    };
+    json!({"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
+        "fold_ids": ids.iter().map(fold_of).collect::<Vec<_>>(),
+        "dataset": {"schema": "nirs4all.multimodal-dataset", "schema_version": 1,
+            "name": "scenario", "sample_ids": ids, "groups": null,
+            "sources": [{"name": SOURCE, "sample_ids": ids, "feature_names": null,
+                "representation_id": "tabular_numeric", "axes": ["sample", "feature"],
+                "axis_units": {}, "axis_coordinates": {},
+                "array": {"dtype": "float64", "values": data["x"],
+                    "shape": [rows, data["x"][0].as_array().map_or(0, Vec::len)]}}],
+            "target_names": if labelled { json!(["y"]) } else { json!([]) },
+            "y": labelled.then(|| json!({"dtype": "float64", "shape": [rows], "values": data["y"]})),
+            "partitions": {"dtype": "<U5", "shape": [rows], "values": vec![partition; rows]}}})
+}
+
+/// The out-of-fold values of a training. Each row is validated once, so its average is
+/// the value of its fold.
+fn host_fit(outcome: &Value, folds: &Value) -> Value {
+    let average = &outcome["oof_averages"][0]["predictions"];
+    let ids = average["unit_ids"].as_array().into_iter().flatten();
+    let values = average["values"].as_array().into_iter().flatten();
+    let rows: Vec<_> = ids
+        .zip(values)
+        .map(|(id, row)| (&id["id"], &row[0]))
+        .collect();
+    let block = |held: Option<&Vec<Value>>| {
+        let rows = rows
+            .iter()
+            .filter(|(id, _)| held.is_none_or(|held| held.contains(id)));
+        let (ids, values): (Vec<_>, Vec<_>) = rows.copied().unzip();
+        json!({"sample_ids": ids, "values": values})
+    };
+    let folds = folds["folds"].as_array().into_iter().flatten().map(|fold| {
+        let mut held = block(fold["validation_sample_ids"].as_array());
+        held["fold_id"] = fold["fold_id"].clone();
+        held
+    });
+    let score = &outcome["execution_bundle"]["selections"]["selection:rmse"]["selected_score"];
+    json!({"folds": folds.collect::<Vec<_>>(), "average": block(None), "rmse": score})
+}
+
 impl Scenario<'_> {
     fn runs(&self, operation: &str) -> bool {
         let operations = self.plan["operations"].as_array();
@@ -99,6 +161,74 @@ impl Scenario<'_> {
         let query = self.input("query")?;
         let query = json!({"x": query["x"], "sample_ids": query["sample_ids"]});
         self.replay(fit, "pipeline", query, predict_pipeline)
+    }
+
+    /// A saved model that is retrained: `{"pipeline": [...], "retrain": options}`,
+    /// with a list of options for several retrains in a row.
+    fn host(&self) -> Result<Observed> {
+        let recipe = &self.plan["recipe"];
+        let retrains = match &recipe["retrain"] {
+            Value::Null => {
+                return Err("the Rust SDK has no public function for this recipe".into());
+            }
+            Value::Array(list) => list.clone(),
+            one => vec![one.clone()],
+        };
+        configure_methods_runtime_for_source(self.library)?;
+        let sha256 = nirs4all::methods_runtime_attestation()?
+            .runtime
+            .library_sha256;
+        let runtime = json!({"run-id": RUN, "methods-library": self.library,
+            "methods-library-sha256": sha256});
+        let with = |extra: Value| {
+            let mut flags = runtime.clone();
+            let extra = extra.as_object().cloned().unwrap_or_default();
+            flags.as_object_mut().unwrap().extend(extra);
+            flags
+        };
+        let steps = recipe["pipeline"].as_array().into_iter().flatten();
+        let steps = steps.map(|token| match token.get("model") {
+            Some(model) => step("regressor", model),
+            None => step("transformer", token),
+        });
+        let steps = steps.collect::<Result<Vec<_>>>()?;
+        let steps = json!({"steps": steps, "candidates": [{}]});
+        let (folds, file) = (self.input("folds")?, self.file("recipe.json"));
+        std::fs::write(&file, steps.to_string())?;
+        let mut archive = self.file("n4a");
+        let made = with(
+            json!({"archive": archive, "recipe": file, "source-id": SOURCE,
+            "container-id": "container:first", "embed-training-record": "false"}),
+        );
+        let data = record(&self.input("data")?, "train", &folds);
+        let mut report = command("n4a-produce", &data, &made)?;
+        let fit = host_fit(&report["training_outcome"], &folds);
+
+        let data = record(&self.input("retrain_data")?, "train", &Value::Null);
+        for (position, options) in retrains.iter().enumerate() {
+            let fresh = self.file(&format!("retrained.{position}.n4a"));
+            let mut flags = with(json!({"archive": archive, "destination": fresh,
+                "expected-archive-sha256": report["archive_sha256"], "mode": options["mode"],
+                "container-id": "container:retrained", "embed-training-record": "false"}));
+            if let Some(model) = options.get("new_model") {
+                let file = self.file("step.json");
+                std::fs::write(&file, step("regressor", model)?.to_string())?;
+                flags["new-model"] = json!(file);
+            }
+            report = command("n4a-retrain", &data, &flags)?;
+            archive = fresh;
+        }
+        let query = record(&self.input("query")?, "test", &Value::Null);
+        let flags = with(
+            json!({"archive": archive, "source-id": SOURCE, "partition": "test",
+            "expected-archive-sha256": report["archive_sha256"],
+            "entrypoint": "predict-external", "request-id": "predict:conformance"}),
+        );
+        let predicted = command("n4a-predict", &query, &flags)?;
+        let values = predicted["values"].as_array().into_iter().flatten();
+        let values: Vec<_> = values.map(|row| &row[0]).collect();
+        let replay = json!({"sample_ids": predicted["sample_ids"], "values": values});
+        Ok([fit, replay, Value::Null])
     }
 
     fn multimodal(&self) -> Result<Observed> {
@@ -369,7 +499,7 @@ impl Scenario<'_> {
             "archive" => self.saved_file(),
             // run_pipeline takes a fold list, for catalog models. This route asks for a model of the host.
             "fold-cv" => Err("the Rust SDK has no public function for a model of the host".into()),
-            "host" => Err("the Rust SDK has no public function for this recipe".into()),
+            "host" => self.host(),
             route => Err(format!("unknown route {route}").into()),
         }
     }

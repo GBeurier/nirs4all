@@ -216,6 +216,16 @@ def transfer(data: Path, anchors: Path) -> None:
             "replay": by_id(QUERY_IDS, final),
         }, 1)
         print("transfer", name, final, wrong)
+    # A full retrain keeps nothing of the transfer before it.
+    write(anchors / "host.transfer.then_full.json", {
+        "provenance": provenance("scikit-learn; a scaler and a Ridge fitted on the new data"),
+        **run,
+        "other_replays": {
+            "transfer_alone": by_id(QUERY_IDS, Ridge(1.0).fit(old.transform(new_x), new_y).predict(old.transform(QUERY))),
+            "first_model_kept": by_id(QUERY_IDS, make_pipeline(StandardScaler(), Ridge(1.0)).fit(X, Y).predict(QUERY)),
+        },
+        "replay": by_id(QUERY_IDS, make_pipeline(StandardScaler(), Ridge(1.0)).fit(new_x, new_y).predict(QUERY)),
+    }, 1)
 
 
 # ---------------------------------------------------------------- search over topologies
