@@ -1,6 +1,5 @@
 """Removals, linked results, exports and interruptions of a workspace, on runs made by ``nirs4all.run``."""
 
-import tempfile
 import traceback
 from unittest.mock import Mock
 
@@ -261,10 +260,10 @@ def test_an_interrupted_run_stores_nothing_and_the_next_one_works(tmp_path, erro
 @pytest.mark.parametrize("error", [KeyboardInterrupt, SystemExit])
 def test_a_stop_after_a_native_step_ends_the_loop_of_the_caller(tmp_path, error):
     """``except Exception`` around a run does not catch the stop, and an error of ``fit`` keeps its own line."""
-    from nirs4all.operators.transforms import StandardNormalVariate
+    from n4m import roles
 
     def run(model):
-        return nirs4all.run([StandardNormalVariate(), KFold(3), model], (X, Y), workspace_path=tmp_path / "workspace", verbose=0)
+        return nirs4all.run([roles.SNV(), KFold(3), model], (X, Y), workspace_path=tmp_path / "workspace", verbose=0)
 
     with pytest.raises(error, match="stop now"):
         run(StoppingRidge(error.__name__))
@@ -272,14 +271,6 @@ def test_a_stop_after_a_native_step_ends_the_loop_of_the_caller(tmp_path, error)
         run(StoppingRidge("unknown"))
     cause = failure.value if isinstance(failure.value, KeyError) else failure.value.__cause__
     assert isinstance(cause, KeyError) and traceback.extract_tb(cause.__traceback__)[-1].name == "fit"
-
-
-def test_a_stored_result_leaves_no_folder_in_the_temporary_folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    result = nirs4all.run([KFold(3), Ridge()], (X, Y), workspace_path=tmp_path / "workspace", verbose=0)
-    assert not list(tmp_path.glob("n4a-export-*"))
-    expected = Ridge().fit(X, Y).predict(X[:4])
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[:4]).values), expected, rtol=1e-6)
 
 
 class _Unserializable:

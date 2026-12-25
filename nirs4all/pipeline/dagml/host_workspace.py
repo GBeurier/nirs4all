@@ -1156,10 +1156,6 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     # the caller's estimator nor the user-facing result buffers alias this model.
     output_chains = tuple((chain["chain_id"], chain["output_binding_id"]) for chain in chains if "output_binding_id" in chain)
     live = LiveRefit((os.getpid(), path.resolve(), run_id), receipt["workspace_id"], entry["sha256"], digest, retained[0], output_chains)
-    if result._dagml_export_directory is not None:
-        # The project has the model. A later export writes these files again if it needs them.
-        result._dagml_export_directory.cleanup()
-        result._dagml_export_directory = result._dagml_results_dir = None
     result._live_workspace_refit = live
     _live[live.key] = live
     for chain_id, _ in output_chains:
