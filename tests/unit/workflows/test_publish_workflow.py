@@ -128,7 +128,7 @@ def test_release_metadata_closes_the_published_v1_stack_and_legal_files() -> Non
     dependencies = set(pyproject["project"]["dependencies"])
     assert {
         "dag-ml>=0.13,<0.14",
-        "dag-ml-data>=0.3,<0.4",
+        "dag-ml-data>=0.4,<0.5",
         "nirs4all-io>=0.8,<0.9",
         "nirs4all-formats>=0.6,<0.7",
         "nirs4all-core>=0.11,<0.12",

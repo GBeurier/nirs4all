@@ -92,8 +92,8 @@ def test_python_recipes_of_the_pages_and_examples() -> None:
     sources += [(script, 0, script.read_text(encoding="utf-8")) for script in SCRIPTS]
     problems = []
     for path, line, body in sources:
-        if "expand_spec" in body:
-            continue  # It shows the generator on plain texts, not a recipe.
+        if "expand_spec" in body or "resolve_presets" in body:
+            continue  # It shows the generator on plain texts, or a recipe before its presets are resolved.
         try:
             tree = ast.parse(body)
         except SyntaxError:
