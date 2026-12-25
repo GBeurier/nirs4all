@@ -242,6 +242,8 @@
 - `run` and `retrain` of a workflow in JavaScript refuse an option that they do not
   know, and list the options. `run(dataset, { component: [2, 3] })` trained the
   default components without a message.
+- In JavaScript, `robustness` takes the truth in the row order of the data, as Python, R
+  and Octave do. It stopped unless the sample IDs were sorted.
 - JavaScript calls refuse a non-finite parameter, which was replaced by its
   default. Refusals of the WASM module are `Error` objects.
 - Typed-array rows and integers beyond 2^53 keep their exact values in the

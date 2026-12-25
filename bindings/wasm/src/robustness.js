@@ -6,6 +6,13 @@ import { independentPhysicalDataset } from './uncertainty-cohort.js';
 const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
 
+/** The truth in the row order of the predictions. Core refuses a truth that does not hold the same samples. */
+function inOrder(ids, truth) {
+  const row = new Map(truth.sample_ids.map((id, index) => [id, index]));
+  if (row.size !== truth.sample_ids.length || row.size !== ids.length || !ids.every(id => row.has(id))) return truth;
+  return { ...truth, sample_ids: ids, values: ids.map(id => truth.values[row.get(id)]) };
+}
+
 /** Frozen Gaussian stress scenarios; Methods transforms and DAG-ML scores. */
 export async function robustness(model, value, truth, options = {}) {
   const deps = await workflowDependencies(options), native = await loadArchiveV2Native();
@@ -55,5 +62,6 @@ export async function robustness(model, value, truth, options = {}) {
   }
   if (cProfile) return JSON.parse(native.robustness_methods_points_json(packageJsonStored,
     JSON.stringify(scenarios), JSON.stringify(replays), JSON.stringify(truth)));
-  return JSON.parse(native.robustness_report_json(packageJson, JSON.stringify(scenarios), JSON.stringify(replays), JSON.stringify(truth)));
+  const ids = JSON.parse(replays[0]).outputs[0].predictions[0].sample_ids; // sorted by the replay
+  return JSON.parse(native.robustness_report_json(packageJson, JSON.stringify(scenarios), JSON.stringify(replays), JSON.stringify(inOrder(ids, truth))));
 }
