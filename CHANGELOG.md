@@ -1024,6 +1024,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   later table or chart could show another best row. The `val_score` of the final model is `None` there, because its validation score is the
   mean of the folds, per scan: a format such as `f"{row['val_score']:.3f}"` must accept it.
   The ranking does not change.
+- **A comparison goes on when a variant fails.** A step or a model that gives an error, or a
+  prediction that is not a finite number, in cross-validation leaves its whole variant out. One
+  `FailedVariantWarning` names the variants that are left out, and `result.failed_variants` and
+  the workspace keep their errors. The best variant is chosen among the others. A failed trial
+  of `finetune_params` is in `result.tuning_results` with the state `FAIL`, and its search goes
+  on. SDK 1.10.0 stopped at the first error. The run still stops when no variant works.
 
 ### Preview of steps on spectra
 

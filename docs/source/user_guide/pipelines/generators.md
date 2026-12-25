@@ -405,6 +405,50 @@ print(f"This will generate {count} variants")  # → 16
 
 ---
 
+## When a Variant Fails
+
+A variant is left out of the comparison when one of its steps or its model gives an error in
+cross-validation, or predicts a value that is not a finite number, even in one fold. The other
+variants keep the scores that they have without it, and the best is chosen among them:
+
+```python
+pipeline = [
+    KFold(n_splits=3),
+    {"model": PLSRegression(), "_grid_": {"n_components": [2, 5, 1000]}},
+]
+result = nirs4all.run(pipeline, dataset="sample_data/regression.yaml")
+
+for variant in result.failed_variants:
+    choices = ", ".join(choice["label"] for choice in variant["choices"].values())
+    print(variant["variant_id"], choices, variant["error"])
+```
+
+One warning, a `nirs4all.core.exceptions.FailedVariantWarning`, names the variants that failed:
+
+```text
+1 of 3 variants failed in cross-validation and are not in the comparison: n_components=1000
+(ValueError: `n_components` upper bound is 87. Got 1000 instead. Reduce `n_components`, fold 0).
+The best one is chosen among the 2 that worked. See `failed_variants` of the result.
+```
+
+The workspace keeps these variants with the status `failed` and their error.
+
+A search with `finetune_params` goes on in the same way after a trial that fails. This trial is in
+`result.tuning_results` with the state `"FAIL"` and its error in `trial.diagnostics["error"]`.
+
+The run still stops:
+
+- when no variant works, with the first error;
+- when the error does not come from a step or a model: a wrong recipe, a missing package, or too little memory;
+- when the best variant fails in its final training on all samples;
+- when the choices are before a sample augmentation.
+
+A variant that fails puts the global random generators of Python, NumPy and PyTorch back as it
+found them, so the next variant draws the same numbers. The generator of TensorFlow is not put back.
+The captured searches and the browser worker windows of DAG-ML still stop at the first error.
+
+---
+
 ## Best Practices
 
 ### 1. Start Small, Scale Up
