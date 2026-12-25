@@ -49,6 +49,14 @@ NOTES = [
      "text": "Only the Python battery runs this form of the case. No entry for another host means that it was not run there."},
 ]
 
+# The keywords of the steps, and the options that change what a step does.
+STEP_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "branch": ("by_source", "by_metadata", "by_tag", "by_filter"), "merge": ("features", "predictions", "sources", "concat"),
+    **dict.fromkeys(("split", "exclude", "tag", "y_processing", "sample_augmentation", "feature_augmentation", "concat_transform",
+                     "rep_to_sources", "rep_to_pp", "model", "finetune_params", "residual", "_or_", "_range_", "_log_range_", "_grid_",
+                     "_zip_", "_cartesian_", "_chain_", "_sample_", "pick", "arrange", "count"), ()),
+}
+
 
 # Scenario files -------------------------------------------------------------
 
@@ -90,6 +98,29 @@ def _flow(text: str, at: int, plain_end: str) -> tuple[Any, int]:
     return text[at : end.start()].strip(), end.start()
 
 
+def _items(lines: list[tuple[int, str]]) -> list[Any]:
+    """The values of a list written with one ``-`` for each item."""
+    result, at = [], 0
+    while at < len(lines):
+        indent, text = lines[at]
+        end = at + 1
+        while end < len(lines) and lines[end][0] > indent:
+            end += 1
+        if indent != lines[0][0] or not text.startswith("- "):
+            raise ValueError(f"YAML form that this reader does not know: {text}")
+        item = text[2:].lstrip()
+        if end > at + 1 or re.match(r"[\w.]+:(?: |$)|- ", item):
+            result.append(_nested([(indent + len(text) - len(item), item), *lines[at + 1 : end]]))
+        else:
+            result.append(_flow(item, 0, "$")[0])
+        at = end
+    return result
+
+
+def _nested(lines: list[tuple[int, str]]) -> Any:
+    return _items(lines) if lines and lines[0][1].startswith("- ") else _block(lines)
+
+
 def _block(lines: list[tuple[int, str]]) -> dict[str, Any]:
     result, at = {}, 0
     while at < len(lines):
@@ -102,7 +133,7 @@ def _block(lines: list[tuple[int, str]]) -> dict[str, Any]:
             end += 1
         rest = match[2] if match[2] and not match[2].startswith("#") else None
         if rest is None:
-            result[match[1]] = _block(lines[at + 1 : end])
+            result[match[1]] = _nested(lines[at + 1 : end])
         else:
             result[match[1]], stop = _flow(rest, 0, "$")
             if end > at + 1 or rest[stop:].strip()[:1] not in ("", "#"):
@@ -121,10 +152,35 @@ def read_scenario(text: str) -> dict[str, Any]:
             continue
         indent = len(line) - len(line.lstrip())
         if indent == 0:
-            keep = content.partition(":")[0] in ("id", "title", "families", "route", "expect", "hosts")
+            keep = content.partition(":")[0] in ("id", "title", "families", "route", "recipe", "expect", "hosts")
         if keep:
             kept.append((indent, content))
     return _block(kept)
+
+
+def recipe_keywords(node: Any) -> set[str]:
+    """The step keywords of a recipe: ``tag``, ``branch.by_filter`` (an option), ``merge=features`` (a value)."""
+    if isinstance(node, list):
+        return set().union(*map(recipe_keywords, node))
+    if not isinstance(node, dict):
+        return set()
+    found = set()
+    for key, value in node.items():
+        if key == "params":
+            continue
+        found |= recipe_keywords(value)
+        if key in STEP_KEYWORDS:
+            found.add(key)
+            options = value if isinstance(value, dict) else {}
+            found |= {f"{key}.{name}" for name in options if name in STEP_KEYWORDS[key]}
+            if key == "merge" and isinstance(value, str):
+                found.add(f"merge={value}")
+            found |= {f"merge.sources={options['sources']}"} if key == "merge" and isinstance(options.get("sources"), str) else set()
+        if key == "group_by":
+            found.add("split.group_by")
+        if key == "mode" and value in ("any", "all"):
+            found.add(f"exclude.mode={value}")
+    return found
 
 
 def scenario_rows(folder: Path, hosts: list[str]) -> list[dict[str, Any]]:
@@ -153,6 +209,7 @@ def scenario_rows(folder: Path, hosts: list[str]) -> list[dict[str, Any]]:
         parts = name.split(".")
         rows.append({
             "id": name, "family": ".".join(parts[: 2 if len(parts) > 2 else 1]), "title": scenario["title"], "themes": scenario["families"], "route": scenario["route"],
+            "keywords": sorted(recipe_keywords(scenario.get("recipe"))),
             "expects": "refusal" if isinstance(outcome, dict) and "refused" in outcome else "run", "hosts": statuses,
         })
     return rows

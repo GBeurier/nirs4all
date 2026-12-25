@@ -72,8 +72,16 @@ class SdkComparisonTests(unittest.TestCase):
             ours, theirs = comparison.read_scenario(source), yaml.load(source, Loader=yaml.BaseLoader)
             self.assertEqual(ours, {key: theirs[key] for key in ours}, path.name)
 
+    def test_the_keywords_of_a_scenario_come_from_its_recipe(self):
+        rows = {row["id"]: row["keywords"] for row in self.data["scenarios"]}
+        self.assertEqual(rows["native.pending.merge_predictions"], ["branch", "merge", "merge=predictions", "model", "split"])
+        self.assertLessEqual({"branch.by_filter", "merge=features"}, set(rows["native.pending.by_filter"]))
+        self.assertIn("exclude.mode=any", rows["native.pending.exclude_any"])
+        parameter = {"model": {"class": "a.B", "params": {"count": 3, "tag": 1}}}
+        self.assertEqual(comparison.recipe_keywords([parameter]), {"model"})
+
     def test_an_unknown_yaml_form_is_refused(self):
-        for source in ("title: |\n  text", "title: [a,\n  b]", "families:\n  - T01"):
+        for source in ("title: |\n  text", "title: [a,\n  b]", "families:\n  - T01\n  b: 1"):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 comparison.read_scenario(source)
 
