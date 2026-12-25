@@ -300,7 +300,7 @@ def observe(plan: dict, work: Path) -> dict:
         options = {"operands": operands} if operands is not None else {}
         observation["retrain"] = model.retrain(retrain_data, **options).outcome
     if "predict" in plan["operations"]:
-        observation["replay"] = model.predict(query["x"], sample_ids=query["sample_ids"])
+        observation["replay"] = model.predict(query["x"], sample_ids=query["sample_ids"], metadata=query.get("metadata"))
     return observation
 
 
