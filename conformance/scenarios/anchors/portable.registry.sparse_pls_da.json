@@ -7,9 +7,9 @@
   },
   "origin": "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified",
   "cross_checks": {
-   "reference": "sparse PLS of Chun and Keles (2010) in NumPy",
+   "reference": "sparse PLS of Chun and Keles (2010) and linear discriminant analysis in NumPy",
    "max_abs_predictions": 0.0,
-   "max_abs_class_scores": 4.718447854656915e-16
+   "max_abs_class_scores": 1.0658141036401503e-14
   },
   "shares_component": "28 of 28 variables stay active, so the anchor does not prove the sparse selection"
  },

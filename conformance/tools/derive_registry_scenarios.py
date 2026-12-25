@@ -695,7 +695,7 @@ def portable(out: Path, core: Path) -> None:
     labels = [float(v) for v in np.asarray(model.predict(snv_x[valid]))]
     plain = transform("snv", {}, x, x, True)
     scores, active = sparse_pls_da(plain[train], codes[train], plain[valid], 2, 0.05)
-    checks = {"reference": "sparse PLS of Chun and Keles (2010) in NumPy", "max_abs_predictions": max_abs(labels, scores.argmax(1)), "max_abs_class_scores": max_abs(model.decision_function(snv_x[valid]), scores)}
+    checks = {"reference": "sparse PLS of Chun and Keles (2010) and linear discriminant analysis in NumPy", "max_abs_predictions": max_abs(labels, scores.argmax(1)), "max_abs_class_scores": max_abs(model.decision_function(snv_x[valid]), scores)}
     assert checks["max_abs_predictions"] == 0 and checks["max_abs_class_scores"] < BOUND, checks
     limits = f"{active} of {x.shape[1]} variables stay active, so the anchor does not prove the sparse selection"
     write(anchors / "portable.registry.sparse_pls_da.json", {
@@ -725,14 +725,14 @@ def simpls(x, y, n_components):
 
 
 def sparse_pls_da(x, labels, rows, n_components, eta):
-    """Class indicators fitted by the sparse PLS of Chun and Keles (2010).
+    """Linear discriminants on the components of the sparse PLS of Chun and Keles (2010).
 
-    The settings of R `spls::splsda`: kappa 0.5, SIMPLS selection and fit, eps 1e-4,
-    100 steps. Returns the class scores and the number of active variables."""
+    The settings of R `spls::splsda`: class indicators, kappa 0.5, SIMPLS selection and fit,
+    eps 1e-4, 100 steps, then the linear discriminant analysis of `MASS::lda` with the class
+    shares as priors. Returns the discriminants and the number of active variables."""
     mean, scale = x.mean(0), x.std(0, ddof=1)
     x, y = (x - mean) / scale, np.eye(labels.max() + 1)[labels]
-    offset = y.mean(0)
-    y, deflated, beta = y - offset, x, np.zeros((x.shape[1], y.shape[1]))
+    y, deflated, beta = y - y.mean(0), x, np.zeros((x.shape[1], y.shape[1]))
     for k in range(1, n_components + 1):
         cross = deflated.T @ y
         cross = cross / np.median(np.abs(cross))
@@ -750,7 +750,13 @@ def sparse_pls_da(x, labels, rows, n_components, eta):
         beta[active] = coefficients
         deflated = x.copy()
         deflated[:, active] -= x[:, active] @ rotations @ np.linalg.pinv(rotations)
-    return offset + (rows - mean) / scale @ beta, len(active)
+    components = x[:, active] @ rotations
+    groups = [components[labels == label] for label in range(labels.max() + 1)]
+    means = np.array([group.mean(0) for group in groups])
+    pooled = sum((group - m).T @ (group - m) for group, m in zip(groups, means)) / (len(labels) - len(groups))
+    weights = np.linalg.solve(pooled, means.T)
+    offsets = np.log(np.bincount(labels) / len(labels)) - 0.5 * np.sum(means.T * weights, axis=0)
+    return ((rows - mean) / scale)[:, active] @ rotations @ weights + offsets, len(active)
 
 
 def max_abs_with(case) -> dict:
