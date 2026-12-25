@@ -16,11 +16,11 @@ from nirs4all.data.dataset import SpectroDataset
 def test_classifier_workspace_replay_keeps_full_nonzero_label_vocabulary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     rng = np.random.default_rng(108)
     classes = np.array([2, 7, 42], dtype=np.int64)
-    centers = np.array([[-4.0, -2.0], [0.0, 4.0], [4.0, -2.0]], dtype=np.float32)
+    centers = np.array([[-4.0, -2.0], [0.0, 4.0], [4.0, -2.0]])
     class_rows = np.tile(np.arange(len(classes)), 12)
-    x_train = centers[class_rows] + rng.normal(0.0, 0.25, size=(len(class_rows), 2)).astype(np.float32)
+    x_train = centers[class_rows] + rng.normal(0.0, 0.25, size=(len(class_rows), 2))
     y_train = classes[class_rows]
-    x = centers[[2, 0, 2]] + np.array([[0.1, 0.0], [0.0, 0.1], [-0.1, 0.1]], dtype=np.float32)
+    x = centers[[2, 0, 2]] + np.array([[0.1, 0.0], [0.0, 0.1], [-0.1, 0.1]])
     reference = LogisticRegression().fit(x_train, y_train)
     expected = reference.predict(x)
     expected_proba = reference.predict_proba(x)

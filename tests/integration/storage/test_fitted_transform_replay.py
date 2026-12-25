@@ -72,10 +72,9 @@ def test_prediction_inverts_all_target_stages_in_reverse_order(tmp_path: Path, r
     project, y = tmp_path / "workspace", (30 + X[:, 0] ** 2).reshape(-1, 1)
     first = StandardScaler().fit(y)
     second = MinMaxScaler().fit(first.transform(y))
-    spectra = np.float32 if route == "store" else np.float64  # A dataset holds its spectra in 32 bits.
-    model = Ridge().fit(X.astype(spectra), second.transform(first.transform(y)).ravel())
+    model = Ridge().fit(X, second.transform(first.transform(y)).ravel())
     fresh = X[::-1] + 0.125
-    scaled = model.predict(fresh.astype(spectra)).astype(np.float64).reshape(-1, 1)
+    scaled = model.predict(fresh).reshape(-1, 1)
     expected = first.inverse_transform(second.inverse_transform(scaled)).ravel()
     if route == "store":
         steps = [{"y_processing": StandardScaler()}, {"y_processing": MinMaxScaler()}]

@@ -9,16 +9,15 @@ current oracles.
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, TypedDict
 
 import numpy as np
 import pytest
 from n4m import roles
+from sklearn.linear_model import Ridge
 
 from nirs4all.data import DatasetConfigs
-from tests._historical_snv import HistoricalSNV
 
 from . import _conformance_helpers as H
 from . import _historical_dual as A
@@ -206,9 +205,9 @@ LEGACY_CV_SCORE_DIVERGENCE: dict[str, _LegacyCvScoreDivergence] = {
 }
 
 
-# 1.10.0 rounded the result of SNV to float32 and n4m returns float64. The gap is larger than the tolerance of
-# these cases (Ridge with small alpha values), so their SNV rounds in the same way here.
-FLOAT32_SNV_REFERENCE_CASES = frozenset({
+# 1.10.0 solved Ridge in float32, which moves these predictions by up to 2 % (small alpha values, 2151 bands).
+# Direct fits check the 1.10.0 measurement in float32 and the current run in float64.
+FLOAT32_RIDGE_REFERENCE_CASES = frozenset({
     "generator_log_range_alpha", "generator_log_range_dict_form", "generator_sample_seeded_alpha",
     "generator_sample_uniform_alpha",
 })
@@ -567,12 +566,6 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         _check_native_status(case, current, native)
         assert_float64_targets(current, source, **case.dataset_kwargs)
         dataset = DatasetConfigs(float32_target_copy(source, tmp_path), **case.dataset_kwargs)
-    if case.name in FLOAT32_SNV_REFERENCE_CASES:
-        current, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
-        _check_native_status(case, current, native)
-        H.assert_native_score_evidence(current)
-        steps = [HistoricalSNV() if isinstance(step, roles.SNV) else step for step in case.pipeline]
-        case = replace(case, pipeline_factory=lambda: steps)
     dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
     _check_native_status(case, dagml, native)
     if not native:
@@ -662,6 +655,13 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         assert_repetition_holdout(dagml, profile="joined")
         return
 
+    if case.name in FLOAT32_RIDGE_REFERENCE_CASES:
+        H.assert_native_score_evidence(dagml)
+        A.assert_winner(historical, dagml)
+        ridge = Ridge(alpha=dagml._dagml_refit_artifacts[0]["estimator"].steps[-1][1].alpha)  # noqa: SLF001
+        _assert_each_precision(historical, dagml, dataset, [roles.SNV()], ridge, historical_tolerance=1e-8)
+        return
+
     # NATIVE: the real both-engines-agree contract. For a KNOWN_DIVERGENCES case
     # these run under the collection-time strict-xfail and are expected to fail.
     H.assert_native_score_evidence(dagml)
@@ -685,33 +685,19 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         "generator_or_with_pick", "generator_cartesian_stages",
         "generator_or_multistep_pick",
     } and (A.final_test_row(historical) or {}).get("preprocessings") in {"SNV>1stDer", "SNV>1stDer>Detr"}:
-        # The private oracle stores each intermediate channel as float32.
-        # Core keeps float64 across this chain. On these spectra PLS amplifies
-        # that rounding to 0.003508, within the derivative family's 0.005.
+        # 1.10.0 stored each intermediate channel as float32. On these spectra PLS
+        # amplifies that rounding to 0.003508, within the derivative family's 0.005.
         # Require the same CV winner and independently reproduce every value.
         from n4m.roles import FirstDerivative
 
-
         A.assert_winner(historical, dagml)
-        data = dataset.get_dataset_at(0)
-        train, test = {"partition": "train"}, {"partition": "test"}
-        y = data.y(train).ravel()
-        ids = data.index_column("sample", test)
-        for is_historical, dtype in ((True, np.float32), (False, np.float64)):
-            x = np.asarray(data.x(train, layout="2d"), dtype=dtype)
-            xt = np.asarray(data.x(test, layout="2d"), dtype=dtype)
-            transforms = [roles.SNV(), FirstDerivative()]
-            if case.name == "generator_or_multistep_pick":
-                transforms.append(roles.Detrend())
-            for transform in transforms:
-                x = transform.fit_transform(x).astype(dtype)
-                xt = transform.transform(xt).astype(dtype)
-            expected = case.pipeline[-1]["model"].fit(x, y).predict(xt).ravel()
-            observed = A.measured_test_points(historical) if is_historical else H._final_test_pred_by_sample(dagml)
-            assert set(observed) == set(ids)
-            # SciPy's float32 detrending depends on matrix batch size.
-            tolerance = 1e-4 if is_historical and len(transforms) == 3 else 1e-8
-            np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=tolerance, rtol=0)
+        transforms = [roles.SNV(), FirstDerivative()]
+        if case.name == "generator_or_multistep_pick":
+            transforms.append(roles.Detrend())
+        # SciPy's float32 detrending depends on matrix batch size.
+        _assert_each_precision(
+            historical, dagml, dataset, transforms, case.pipeline[-1]["model"], historical_tolerance=1e-4 if len(transforms) == 3 else 1e-8,
+        )
         A.assert_test_points(historical, dagml, tol=5e-3)
         return
 
@@ -721,6 +707,28 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         # winning variant — make that claim LOAD-BEARING, not a comment.
         A.assert_winner(historical, dagml)
     A.assert_test_points(historical, dagml, tol=y_pred_tol)
+
+
+def _assert_each_precision(
+    historical: dict[str, Any], dagml: Any, dataset: Any, transforms: list[Any], model: Any, *, historical_tolerance: float,
+) -> None:
+    """Direct fits give the 1.10.0 measurement in float32 and the current run in float64."""
+    data = dataset.get_dataset_at(0)
+    train, test = {"partition": "train"}, {"partition": "test"}
+    y = data.y(train).ravel()
+    ids = data.index_column("sample", test)
+    for is_historical, dtype in ((True, np.float32), (False, np.float64)):
+        x = np.asarray(data.x(train, layout="2d"), dtype=dtype)
+        xt = np.asarray(data.x(test, layout="2d"), dtype=dtype)
+        for transform in transforms:
+            x = transform.fit_transform(x).astype(dtype)
+            xt = transform.transform(xt).astype(dtype)
+        expected = model.fit(x, y).predict(xt).ravel()
+        observed = A.measured_test_points(historical) if is_historical else H._final_test_pred_by_sample(dagml)
+        assert set(observed) == set(ids)
+        np.testing.assert_allclose(
+            [observed[i].item() for i in ids], expected, atol=historical_tolerance if is_historical else 1e-8, rtol=0,
+        )
 
 
 def _assert_cartesian_selection(case: PipelineCase, dataset: Any, historical: dict[str, Any], dagml: Any) -> None:

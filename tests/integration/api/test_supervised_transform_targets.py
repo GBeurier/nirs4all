@@ -52,7 +52,7 @@ class _Copy(TransformerMixin, BaseEstimator):
 
 def _data(n_targets: int) -> tuple[np.ndarray, np.ndarray]:
     rng = np.random.default_rng(3)
-    X = rng.normal(size=(78, 8)).astype(np.float32)
+    X = rng.normal(size=(78, 8))
     y = X @ rng.normal(size=(8, n_targets)) + 0.3 * rng.normal(size=(78, n_targets))
     return X, y
 

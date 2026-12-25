@@ -41,7 +41,7 @@ SHUFFLE = ShuffleSplit(n_splits=2, test_size=0.25, random_state=42)
 @pytest.fixture(scope="module")
 def cohort() -> tuple[np.ndarray, np.ndarray]:
     rng = np.random.default_rng(42)
-    x = (rng.normal(size=(TOTAL, 20)) + 4).astype(np.float32)
+    x = rng.normal(size=(TOTAL, 20)) + 4
     return x, x[:, :4].sum(axis=1) + 0.3 * x[:, 5] ** 2 + rng.normal(scale=0.2, size=TOTAL)
 
 

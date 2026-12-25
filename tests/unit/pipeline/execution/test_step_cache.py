@@ -427,6 +427,6 @@ class TestStepCacheDataIntegrity:
         cache.put("chain", "data", ds)
         state = cache.get("chain", "data")
         assert state is not None
-        # float32 storage: 100 * 200 * 4 = 80,000 bytes
+        # float64 storage: 100 * 200 * 8 = 160,000 bytes
         assert state.bytes_estimate >= 50_000
         assert state.bytes_estimate < 200_000

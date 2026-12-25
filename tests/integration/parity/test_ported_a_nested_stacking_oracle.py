@@ -4,7 +4,7 @@ The historical tests checked chained, scoped and partially covered meta-models
 only through finite scores and replay. These tests recompute every fold
 prediction, every level score and the refit without calling the SDK or DAG-ML.
 The meta learner must see out-of-fold base predictions only, at every depth.
-Published SDK 1.10.0 gives the same values on float32-rounded targets.
+Published SDK 1.10.0 gives the same values in float32.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def cohort() -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
     dataset.add_samples(x[:_N_TRAIN], {"partition": "train"})
     dataset.add_samples(x[_N_TRAIN:], {"partition": "test"})
     dataset.add_targets(y)
-    return dataset, x.astype(np.float32), y
+    return dataset, x, y
 
 
 def _select_transport(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:

@@ -33,8 +33,8 @@ def test_sweep_fit_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profi
     """An extra CV of the winner or a hidden full fit of a loser changes the fit multiset."""
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     rng = np.random.default_rng(42)
-    X = rng.normal(size=(36, 14)).astype(np.float32)
-    y = (X @ np.arange(1, 15) + rng.normal(size=len(X))).astype(np.float32)
+    X = rng.normal(size=(36, 14))
+    y = X @ np.arange(1, 15) + rng.normal(size=len(X))
     train = np.arange(30)
     folds = list(KFold(3).split(train))
     alphas = [100.0, 0.1, 10.0]

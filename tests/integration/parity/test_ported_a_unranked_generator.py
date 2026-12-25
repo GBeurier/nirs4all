@@ -20,11 +20,11 @@ import nirs4all
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 
 from ._datasets import dataset_path
-from ._float32_targets import float32_target_copy
 
 pytestmark = pytest.mark.parity
 
-_PUBLISHED_1_10_0_RMSE = 17.084351194267626
+# Computed with scikit-learn in float64. In float32 it is the 17.084351194267626 that 1.10.0 published.
+_REFERENCE_RMSE = 17.08435125581339
 
 
 def _run(choice: object, path: str, workspace: Path) -> nirs4all.RunResult:
@@ -47,7 +47,7 @@ def _held_out(result: nirs4all.RunResult) -> dict[int, float]:
 
 
 def test_unranked_variants_equal_the_same_recipes_run_alone(tmp_path) -> None:
-    path = float32_target_copy(dataset_path("regression"), tmp_path)
+    path = dataset_path("regression")
     alone = [_run(step, path, tmp_path / f"alone-{index}") for index, step in enumerate([roles.SNV(), StandardScaler()])]
     generated = _run({"_or_": [roles.SNV(), StandardScaler()]}, path, tmp_path / "generated")
     assert generated.best == {}
@@ -60,4 +60,4 @@ def test_unranked_variants_equal_the_same_recipes_run_alone(tmp_path) -> None:
         assert points.keys() == reference.keys()
         np.testing.assert_allclose([points[sample] for sample in reference], list(reference.values()), rtol=0, atol=1e-9)
     assert expected[1].best_rmse - expected[0].best_rmse > 1e-3
-    assert min(abs(result.best_rmse - _PUBLISHED_1_10_0_RMSE) for result in generated.runs) < 1e-9
+    assert min(abs(result.best_rmse - _REFERENCE_RMSE) for result in generated.runs) < 1e-9

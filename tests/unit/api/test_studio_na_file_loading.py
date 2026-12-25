@@ -112,8 +112,8 @@ def test_studio_training_keeps_missing_targets_out_of_training_and_predicts_them
         (summary,) = store.query_chain_summaries().to_dicts()
         assert summary["cv_fold_count"] == 3 and np.isfinite(summary["selection_val_score"])
     observed = [i for i in range(len(features)) if i not in (3, 8)]
-    oracle = Ridge().fit(features[observed].astype(np.float32), features[observed].sum(axis=1))
-    expected = oracle.predict(features[[3, 8]].astype(np.float32))
+    oracle = Ridge().fit(features[observed], features[observed].sum(axis=1))
+    expected = oracle.predict(features[[3, 8]])
     np.testing.assert_array_equal(row["y_pred"], expected)
     import polars as pl
 

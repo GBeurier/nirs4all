@@ -121,7 +121,7 @@ def test_classifier_without_probabilities_warns_about_class_numbers(backend, tmp
         pytest.importorskip("n4m.explain")
     rng = np.random.default_rng(61)
     codes = np.arange(36) % 3
-    X = (np.eye(3, 4)[codes] * 2 + rng.normal(size=(36, 4))).astype(np.float32)
+    X = np.eye(3, 4)[codes] * 2 + rng.normal(size=(36, 4))
     options = {"verbose": 0, "plots_visible": False, "visualizations": [], "explainer_backend": backend, "n_samples": 20,
                "explainer_type": "kernel" if backend == "shap" else "permutation"}
     archive = _capture_archive(tmp_path / "numbers", [RidgeClassifier()], X, np.array([10, 20, 40])[codes])

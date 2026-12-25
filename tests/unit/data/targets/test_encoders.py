@@ -18,7 +18,7 @@ class TestFlexibleLabelEncoder:
         result = encoder.fit_transform(data)
 
         # Check results
-        assert result.dtype == np.float32
+        assert result.dtype == np.float64
         assert len(encoder.classes_) == 3
         assert set(encoder.classes_) == {'cat', 'dog', 'bird'}
 
@@ -73,7 +73,7 @@ class TestFlexibleLabelEncoder:
 
         result = encoder.fit_transform(data)
 
-        assert result.dtype == np.float32
+        assert result.dtype == np.float64
         assert len(encoder.classes_) == 3
         assert np.array_equal(np.unique(result), np.array([0., 1., 2.]))
 

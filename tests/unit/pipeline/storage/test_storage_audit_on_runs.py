@@ -22,9 +22,8 @@ from nirs4all.pipeline.resolver import ResolvedPrediction
 from nirs4all.pipeline.storage import WorkspaceStore
 from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
 
-# A dataset holds spectra in single precision, so scikit-learn fits the same numbers.
-X = np.random.default_rng(4).normal(size=(30, 4)).astype(np.float32)
-Y = X[:, 0].astype(float) + X[:, 1].astype(float) ** 2
+X = np.random.default_rng(4).normal(size=(30, 4))
+Y = X[:, 0] + X[:, 1] ** 2
 TRAIN = 21
 
 

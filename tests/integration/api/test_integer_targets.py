@@ -32,7 +32,7 @@ from nirs4all.operators.models.residual import ResidualModel
 pytestmark = [pytest.mark.sklearn, pytest.mark.filterwarnings("ignore::nirs4all.pipeline.dagml.full_train.NoSplitEvaluationWarning")]
 
 RNG = np.random.default_rng(3)
-X = RNG.normal(size=(60, 6)).astype(np.float32)
+X = RNG.normal(size=(60, 6))
 MOISTURE = np.round(30 + 5 * X[:, 0] + 2 * X[:, 1] + RNG.normal(0, 0.5, 60)).astype(int)
 PROTEIN = 2 * np.round(20 + 3 * X[:, 2]).astype(int)
 GRADE = 5 + 2 * np.digitize(MOISTURE, [27, 33])

@@ -26,7 +26,7 @@ class TestTargetsRefactoredIntegration:
 
         # Get numeric data
         numeric = targets.get_targets("numeric")
-        assert numeric.dtype == np.float32
+        assert numeric.dtype == np.float64
         assert len(np.unique(numeric)) == 3
 
     def test_full_workflow_regression(self):
@@ -64,7 +64,7 @@ class TestTargetsRefactoredIntegration:
 
         # Get numeric data
         numeric = targets.get_targets("numeric")
-        assert numeric.dtype == np.float32
+        assert numeric.dtype == np.float64
         assert len(numeric) == 5
 
     def test_multiple_transformations(self):
@@ -108,7 +108,7 @@ class TestTargetsRefactoredIntegration:
         numeric_preds = targets.transform_predictions(predictions, "scaled", "numeric")
 
         # Should be close to encoded labels
-        assert numeric_preds.dtype == np.float32
+        assert numeric_preds.dtype == np.float64
         assert len(np.unique(numeric_preds)) <= 3
 
     def test_add_targets_append(self):

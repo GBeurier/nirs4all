@@ -27,7 +27,7 @@ def test_plain_dag_preprocessing_uses_concatenated_unequal_sources():
     dataset.add_targets(target)
     result = nirs4all.run([roles.SNV(), KFold(3), {"model": Ridge(0.2)}], dataset,
                          engine="dag-ml", refit=True, verbose=0, save_artifacts=False, save_charts=False)
-    # Compare the same stored float32 inputs/targets as the native callbacks.
+    # Compare the same stored inputs/targets as the native callbacks.
     fused = dataset.x({}, layout="2d", concat_source=True)
     stored_target = dataset.y({}).ravel()
     reference = make_pipeline(roles.SNV(), Ridge(0.2)).fit(fused[:36], stored_target[:36])

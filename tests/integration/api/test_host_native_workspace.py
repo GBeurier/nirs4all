@@ -394,7 +394,7 @@ np.testing.assert_allclose(np.ravel(prediction.y_pred), Ridge().fit(x[:24], x[:2
 def test_host_classification_keeps_dag_labels_and_scores(tmp_path: Path, classes: int) -> None:
     from nirs4all.data import SpectroDataset
 
-    x = np.random.default_rng(42 + classes).normal(size=(60, 7)).astype(np.float32)
+    x = np.random.default_rng(42 + classes).normal(size=(60, 7))
     y = np.arange(len(x)) % classes
     x[:, 0] += 0.6 * y
     x[:, 1] -= 0.25 * y

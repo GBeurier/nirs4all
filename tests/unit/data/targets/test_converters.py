@@ -19,8 +19,8 @@ class TestNumericConverter:
 
         # NumericConverter returns 2D array
         assert result.ndim == 2
-        assert np.array_equal(result.flatten(), data.astype(np.float32))
-        assert result.dtype == np.float32
+        assert np.array_equal(result.flatten(), data)
+        assert result.dtype == np.float64
         assert transformer is not None
 
     def test_convert_string_data(self):
@@ -29,7 +29,7 @@ class TestNumericConverter:
 
         result, transformer = NumericConverter.convert(data)
 
-        assert result.dtype == np.float32
+        assert result.dtype == np.float64
         assert transformer is not None
         assert hasattr(transformer, 'transform')
 
@@ -102,7 +102,7 @@ class TestColumnWiseTransformer:
         result = col_transformer.transform(data)
 
         assert result.shape == data.shape
-        assert result.dtype == np.float32
+        assert result.dtype == np.float64
 
     def test_columnwise_single_column(self):
         """Test with single column (as 2D array)."""
@@ -128,12 +128,12 @@ class TestColumnWiseTransformer:
 
         assert np.allclose(result.flatten(), data)
 
-    def test_columnwise_preserves_dtype(self):
-        """Test that float32 dtype is preserved."""
+    def test_columnwise_gives_float64(self):
+        """The numbers are float64, whatever the input."""
         transformers = {0: None}
         col_transformer = ColumnWiseTransformer(transformers)
 
         data = np.array([1, 2, 3], dtype=np.float32)
         result = col_transformer.transform(data)
 
-        assert result.dtype == np.float32
+        assert result.dtype == np.float64

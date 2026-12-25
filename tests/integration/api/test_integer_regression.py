@@ -27,6 +27,6 @@ def test_integer_regression_keeps_measurements_metrics_and_replay(tmp_path, monk
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("export/replay fitted"))
     archive = result.export(tmp_path / "regression.n4a")
     predicted = nirs4all.predict(archive, X).y_pred
-    expected = result._dagml_refit_artifacts[0]["estimator"].predict(X.astype(np.float32))
+    expected = result._dagml_refit_artifacts[0]["estimator"].predict(X)
     np.testing.assert_array_equal(predicted, expected)
     result.close()

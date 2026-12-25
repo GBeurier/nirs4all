@@ -38,7 +38,6 @@ pytestmark = [pytest.mark.parity]
 
 _ROWS, _TRAIN, _WIDTH = 60, 48, 8
 _FOLDS = KFold(3, shuffle=True, random_state=1)
-# Float32 storage of the spectra bounds the agreement of two linear solvers.
 _TOLERANCE = 1e-5
 
 Preparation = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]

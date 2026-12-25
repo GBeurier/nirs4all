@@ -94,7 +94,7 @@ def test_repeated_named_runs_preserve_both_models_and_export_provenance(tmp_path
             for n_rows, n_features, mean in observed_scalers:
                 assert n_rows == 32
                 assert n_features == X.shape[1]
-                np.testing.assert_allclose(mean, train.astype(np.float32).mean(axis=0, dtype=np.float64), rtol=0, atol=1e-12)
+                np.testing.assert_allclose(mean, train.mean(axis=0, dtype=np.float64), rtol=0, atol=1e-12)
             observed_scalers.clear()
     assert len(set(identities)) == 2
     assert native_workspace(workspace, "list", read_only=True, verify_objects=True) == catalog

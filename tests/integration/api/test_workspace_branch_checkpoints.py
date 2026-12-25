@@ -16,8 +16,8 @@ from nirs4all.workspace.store import WorkspaceStore
 
 
 def _cohorts():
-    train = np.linspace(-2, 2, 24, dtype=np.float32).reshape(-1, 1)
-    heldout = np.array([[3.0], [-4.0], [1.5], [5.0], [-3.0]], dtype=np.float32)
+    train = np.linspace(-2, 2, 24).reshape(-1, 1)
+    heldout = np.array([[3.0], [-4.0], [1.5], [5.0], [-3.0]])
     return train, 3 * train[:, 0] + 1, heldout
 
 

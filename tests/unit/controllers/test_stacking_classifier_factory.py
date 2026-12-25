@@ -34,10 +34,9 @@ def test_meta_estimator_filters_runtime_hints_and_preserves_nested_parameters():
 def test_real_stacking_classifier_pipeline(tmp_path):
     X = np.random.default_rng(54).normal(size=(48, 4))
     y = (X[:, 0] > 0).astype(int)
-    # The public tuple route uses float32 SpectroDataset features.
-    reference = _classifier().fit(X[:40].astype(np.float32), y[:40])
-    expected = reference.predict(X[40:].astype(np.float32))
-    probabilities = reference.predict_proba(X[40:].astype(np.float32))
+    reference = _classifier().fit(X[:40], y[:40])
+    expected = reference.predict(X[40:])
+    probabilities = reference.predict_proba(X[40:])
 
     project = tmp_path / "workspace"
     native_workspace(project, "create", project_id="stacking-classifier")

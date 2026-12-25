@@ -79,7 +79,7 @@ def test_source_models_fit_only_their_columns_and_replay_full_layout(tmp_path, m
     for index, child in enumerate(result.runs[:2]):
         columns = slice(0, 2) if index == 0 else slice(2, 5)
         # sklearn ColumnTransformer's integer-list selection yields F-order
-        # blocks. Match storage order as well as values for float32 BLAS parity.
+        # blocks. Match storage order as well as values for BLAS parity.
         expected = make_pipeline(StandardScaler(), Ridge(0.7, tol=0.003)).fit(np.asfortranarray(X[:, columns]), y)
         actual = child._dagml_refit_artifacts[0]["estimator"]
         np.testing.assert_array_equal(actual.predict(X_new), expected.predict(np.asfortranarray(X_new[:, columns])))

@@ -90,9 +90,8 @@ def test_legacy_multimodel_export_replays_selected_refit(tmp_path):
     rng = np.random.default_rng(37)
     x = rng.normal(size=(48, 5))
     y = x[:, 0] * 4 + x[:, 1] * 2
-    x_fit, y_fit = x.astype(np.float32), y.astype(np.float32)
-    reference = make_pipeline(StandardScaler(), Ridge(alpha=0.01)).fit(x_fit[:36], y_fit[:36])
-    expected = reference.predict(x_fit[36:])
+    reference = make_pipeline(StandardScaler(), Ridge(alpha=0.01)).fit(x[:36], y[:36])
+    expected = reference.predict(x[36:])
     with nirs4all.run(
         [StandardScaler(), KFold(3), {"branch": {"constant": [DummyRegressor()], "ridge": [Ridge(alpha=0.01)]}}],
         {"train_x": x[:36], "train_y": y[:36], "test_x": x[36:], "test_y": y[36:]},
@@ -107,7 +106,7 @@ def test_legacy_multimodel_export_replays_selected_refit(tmp_path):
         for name, model in result.models.items():
             assert model.cv_entry["model_name"] == name
         bundle = result.export(tmp_path / "selected.n4a")
-    replay = nirs4all.predict(bundle, x_fit[36:], verbose=0)
+    replay = nirs4all.predict(bundle, x[36:], verbose=0)
     np.testing.assert_allclose(replay.y_pred.ravel(), selected["y_pred"].ravel(), atol=1e-8)
     np.testing.assert_allclose(replay.y_pred.ravel(), expected, rtol=0, atol=1e-6)
     assert np.std(replay.y_pred) > 1.0

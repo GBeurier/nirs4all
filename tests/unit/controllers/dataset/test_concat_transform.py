@@ -432,10 +432,10 @@ def test_full_replace_preserves_each_processing_input(multi_processing_dataset, 
     result = dataset.x({}, layout="3d")
     assert result.shape == (10, 3, 55)
     for processing in range(3):
-        # Direct sklearn reference: double fit/inference, then float32 storage.
-        values = original[:, processing, :].astype(np.float64)
+        # Direct sklearn reference in float64.
+        values = original[:, processing, :]
         expected = np.hstack([PCA(n_components=5, svd_solver="full").fit(values).transform(values),
-                              StandardScaler().fit(values).transform(values)]).astype(np.float32)
+                              StandardScaler().fit(values).transform(values)])
         np.testing.assert_allclose(result[:, processing, :], expected, atol=1e-5)
 
 

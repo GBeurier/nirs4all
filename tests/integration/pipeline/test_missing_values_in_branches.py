@@ -60,8 +60,7 @@ def test_snv_on_joined_sources_refuses_the_cell(value: float, tmp_path: Path) ->
             return float(result.cv_best_score)
 
     X, y = _data(5.0)
-    joined = X.astype(np.float32).astype(float)
-    held_out = cross_val_predict(_model(), (joined - joined.mean(axis=1, keepdims=True)) / joined.std(axis=1, keepdims=True), y, cv=KFold(4))
+    held_out = cross_val_predict(_model(), (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, keepdims=True), y, cv=KFold(4))
     assert run(5.0) == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-3)
     with pytest.raises(Exception, match="1 of .* rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
         run(value)
@@ -86,6 +85,6 @@ def test_an_imputer_before_the_branches_gives_the_scores_of_scikit_learn(tmp_pat
     X, y = _data(np.nan)
     snv = FunctionTransformer(lambda values: (values - values.mean(axis=1, keepdims=True)) / values.std(axis=1, keepdims=True))
     by_hand = make_pipeline(SimpleImputer(), make_union(snv, FunctionTransformer()), _model())
-    held_out = cross_val_predict(by_hand, X.astype(np.float32).astype(float), y, cv=KFold(4))
+    held_out = cross_val_predict(by_hand, X, y, cv=KFold(4))
     with nirs4all.run([KFold(4), SimpleImputer(), *PLACES["branch"](), _model()], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)

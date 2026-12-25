@@ -1,7 +1,8 @@
 """Executable legacy-controller coverage boundaries for DAG-ML.
 
-The historical scalars, configurations and validation identities below come
-from SDK 1.10.0 runs of the same frozen recipes on the regression fixtures.
+The scalars, configurations and validation identities below come from SDK 1.10.0
+runs of the same frozen recipes on the regression fixtures. The values of the single
+fold are computed with scikit-learn in float64: 1.10.0 fitted Ridge in float32.
 """
 
 from __future__ import annotations
@@ -103,8 +104,8 @@ def test_single_fold_file_becomes_test_holdout_with_native_replay(tmp_path, monk
     pipeline = [{"split": str(fold_file)}, {"model": Ridge(alpha=1.0)}]
 
     historical_train_ids, historical_test_ids, historical_rmse, historical_pred = {
-        False: ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [10, 11, 12, 13, 14], 1.6475901663249433, [8.180870056152344, 8.671431541442871, 9.137807846069336, 9.584362030029297, 10.016242027282715]),
-        True: ([0, 1, 2, 3, 4, 5, 6, 7], [10, 11, 12, 13, 14], 1.801295010641663, [8.293119430541992, 8.804254531860352, 9.29228687286377, 9.761381149291992, 10.216459274291992]),
+        False: ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [10, 11, 12, 13, 14], 1.6475903871661608, [8.180870050875377, 8.67143183641107, 9.137808671126699, 9.584361782293456, 10.016242706483045]),
+        True: ([0, 1, 2, 3, 4, 5, 6, 7], [10, 11, 12, 13, 14], 1.8012934245025172, [8.293118468498886, 8.804253632169777, 9.292285181390149, 9.761379348051651, 10.216457337728198]),
     }[omit_train_rows]
     historical_cv = np.nan
     assert historical_train_ids == train_ids

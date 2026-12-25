@@ -80,12 +80,14 @@ def _direct_transfer_oracles(dataset, *, apply_recommendation=True, top_k=1, use
     replay_order = np.array(sorted(range(len(test)), key=lambda row: replay_ids[row]))
     predictions, feature_blocks = {}, {}
     for backend in ("legacy", "native", "native_replay", "native_rowwise"):
-        predict_input = raw if backend == "legacy" else test[replay_order] if backend == "native_replay" else test
-        current_train, current_predict = train, predict_input
+        # SDK 1.10.0 stored spectra as float32 before and after each transform.
+        predict_input = raw.astype(np.float32) if backend == "legacy" else test[replay_order] if backend == "native_replay" else test
+        fit_input = predict_input[train_rows] if backend == "legacy" else train
+        current_train, current_predict = fit_input, predict_input
         train_outputs, predict_outputs = [current_train], [current_predict]
         for name in names:
             if augment:
-                current_train, current_predict = train, predict_input
+                current_train, current_predict = fit_input, predict_input
             for component in name.split(">"):
                 # The recommendation is joint. Fit each instrument on its
                 # own 44-channel block, as in the two execution paths.
@@ -100,7 +102,6 @@ def _direct_transfer_oracles(dataset, *, apply_recommendation=True, top_k=1, use
                     )
                 current_train, current_predict = np.hstack(fitted), np.hstack(projected)
             if backend == "legacy":
-                # SpectroDataset materializes complete stored-row blocks as float32.
                 current_predict = current_predict.astype(np.float32)
                 current_train = current_predict[train_rows]
             if augment:
@@ -295,15 +296,15 @@ def test_auto_transfer_fits_each_channel_of_a_methods_feature_augmentation(tmp_p
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[48:]).y_pred), expected, atol=1e-6)
 
 
-def _numpy_transfer_prediction(folder: Path, top_k: int) -> np.ndarray:
-    """Compute the prediction in float64 with NumPy and scikit-learn only, from the files.
+def _numpy_transfer_prediction(folder: Path, top_k: int, stored: type = np.float64) -> np.ndarray:
+    """Compute the prediction in float64 with NumPy and scikit-learn only, from the files read as ``stored``.
 
     The values stored from the old engine agree to 1.4e-5: its SNV rounded each row to float32.
     The transfer selection of these files is a second Savitzky-Golay derivative (11 channels, cubic),
     then a second Gaussian derivative (sigma 2, 17 channels).
     """
     def rows(name: str) -> np.ndarray:
-        # The reader takes the first row, which holds only numbers, as the header. Spectra are stored as float32.
+        # The reader takes the first row, which holds only numbers, as the header.
         return np.loadtxt(folder / name, delimiter=";", skiprows=1, ndmin=2)
 
     def snv(x: np.ndarray) -> np.ndarray:
@@ -325,7 +326,7 @@ def _numpy_transfer_prediction(folder: Path, top_k: int) -> np.ndarray:
         return np.stack([padded[:, channel:channel + 17] @ kernel for channel in range(x.shape[1])], axis=1)
 
     def features(name: str) -> np.ndarray:
-        x = rows(name).astype(np.float32).astype(np.float64)
+        x = rows(name).astype(stored).astype(np.float64)
         # One choice is applied to each channel. Two choices are added to the channels, from the measured one.
         return np.hstack([savgol(x), savgol(snv(x))] if top_k == 1 else [x, snv(x), savgol(x), gaussian(x)])
 
@@ -349,7 +350,7 @@ def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tm
     ]
     historical = _historical_transfer(f"test_feature_augmentation_before_auto_transfer_preserves_processing_lanes[{top_k}]")
     expected = _numpy_transfer_prediction(Path(path), top_k)
-    np.testing.assert_allclose(expected, historical["y_pred"], atol=2e-5, rtol=0)
+    np.testing.assert_allclose(_numpy_transfer_prediction(Path(path), top_k, np.float32), historical["y_pred"], atol=2e-5, rtol=0)
     test_x = DatasetConfigs(path).get_dataset_at(0).x({"partition": "test"}, layout="2d")
     for mode in ("1", "0"):
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)

@@ -157,7 +157,7 @@ class TestTargetOperations:
         dataset.add_targets(targets)
         dataset.set_task_type("regression", forced=True)
 
-        assert dataset.y({}).dtype == dtype
+        assert dataset.y({}).dtype == np.float64
         np.testing.assert_array_equal(dataset.y({}).ravel(), targets)
 
     def test_set_task_type_classification_resolves_multiclass(self):

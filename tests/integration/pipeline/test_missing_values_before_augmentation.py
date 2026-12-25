@@ -42,7 +42,7 @@ def _steps(model: Any) -> list[Any]:
 
 
 def _smooth(X: np.ndarray) -> np.ndarray:
-    return savgol_filter(np.asarray(X, dtype=np.float32).astype(float), 5, 2).astype(np.float32)
+    return savgol_filter(X, 5, 2)
 
 
 def test_a_model_that_takes_missing_values_trains_and_predicts(tmp_path: Path) -> None:
@@ -51,12 +51,12 @@ def test_a_model_that_takes_missing_values_trains_and_predicts(tmp_path: Path) -
     smooth = _smooth(X)
     held_out = np.empty(40)
     for train, held in KFold(4).split(smooth):
-        model.fit(np.concatenate((smooth[train], smooth[train] * np.float32(1.25))), np.tile(y[train], 2))
+        model.fit(np.concatenate((smooth[train], smooth[train] * 1.25)), np.tile(y[train], 2))
         held_out[held] = model.predict(smooth[held])
     with nirs4all.run(_steps(model), (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
         result.export(tmp_path / "model.n4a")
-    model.fit(np.concatenate((smooth, smooth * np.float32(1.25))), np.tile(y, 2))
+    model.fit(np.concatenate((smooth, smooth * 1.25)), np.tile(y, 2))
     predicted = np.ravel(nirs4all.predict(tmp_path / "model.n4a", X, verbose=0).y_pred)
     np.testing.assert_allclose(predicted, model.predict(smooth), rtol=1e-5)
 

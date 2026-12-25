@@ -43,7 +43,7 @@ Base = tuple[list[Any], Any, Any]
 @pytest.fixture(scope="module")
 def cohort() -> tuple[Rows, Rows]:
     rng = np.random.default_rng(5)
-    x = (rng.normal(size=(TOTAL, 12)).cumsum(axis=1) + 5).astype(np.float32)
+    x = rng.normal(size=(TOTAL, 12)).cumsum(axis=1) + 5
     return x, 3 * (x[:, 3] - x[:, 8]) + 0.2 * x[:, 1] ** 2 + rng.normal(scale=0.3, size=TOTAL) + 40
 
 

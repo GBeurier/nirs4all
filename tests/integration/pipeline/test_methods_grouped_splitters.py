@@ -39,7 +39,7 @@ def test_methods_splitter_preserves_compound_groups(
         "site": [f"site-{group // 6}" for group in group_ids],
     }))
 
-    expected = list(splitter.split(spectra[:train_size].astype(np.float32), targets[:train_size], groups=group_ids[:train_size]))
+    expected = list(splitter.split(spectra[:train_size], targets[:train_size], groups=group_ids[:train_size]))
     pipeline = [{"split": splitter, "group_by": ["batch", "site"]}, {"model": Ridge()}]
     result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(
         pipeline, dataset, engine=engine, refit=False, workspace_path=tmp_path,

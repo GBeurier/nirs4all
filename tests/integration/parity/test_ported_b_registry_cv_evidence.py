@@ -296,7 +296,7 @@ def test_cross_validation_rows_and_scores_follow_the_declared_folds(name: str) -
     data = H.make_dataset(case).get_dataset_at(0)
     train = {"partition": "train"}
     x, y = np.asarray(data.x(train, layout="2d")), data.y(train).ravel()
-    assert x.dtype == np.float32
+    assert x.dtype == np.float64
     samples = np.asarray(data.index_column("sample", train), dtype=int)
     repetition = case.dataset_kwargs.get("repetition")
     folds = _splits(case, x.astype(float), y, np.asarray(data.metadata_column(repetition, train)) if repetition else None)
@@ -310,9 +310,6 @@ def test_cross_validation_rows_and_scores_follow_the_declared_folds(name: str) -
 
     if name in _ROWS_ONLY:
         return
-    # The host lane computes on the stored float32 spectra; the mixed lane widens them first.
-    # A nearly singular Ridge shows the difference, so the oracle reads the same precision.
-    x = x if result.execution_lane == "host_callback" else x.astype(float)
     count, estimators = _DRAWN.get(name) or (len(_CASES[name]), _CASES[name])
     assert len(variants) == count
     recomputed = [

@@ -142,11 +142,11 @@ def _task_fixture(phase="FIT_CV", resources=None):
     return task, resolver, specification, ids, store.bind_task(task)
 
 
-def test_resolved_named_tables_keep_distinct_width_dtype_and_native_row_order():
+def test_resolved_named_tables_are_float64_with_distinct_width_and_native_row_order():
     task, resolver, specification, ids, views = _task_fixture()
     actual = resolve_named_model_features(task, resolver, specification, ids, "fold_train", views)
     assert tuple(actual) == ("clinical", "nir")
-    assert actual["clinical"].shape == (2, 2) and actual["clinical"].dtype == np.float32
+    assert actual["clinical"].shape == (2, 2) and actual["clinical"].dtype == np.float64
     assert actual["nir"].shape == (2, 3) and actual["nir"].dtype == np.float64
     np.testing.assert_array_equal(actual["clinical"], [[100, 101], [300, 301]])
     np.testing.assert_array_equal(actual["nir"], [[10, 11, 12], [30, 31, 32]])
@@ -172,7 +172,7 @@ def test_named_reads_refuse_false_port_or_identity_contracts_before_fit(change):
     elif change == "width":
         specification["ports"][0]["metadata"]["feature_shape"] = [3]
     else:
-        specification["ports"][0]["metadata"]["dtype"] = "float64"
+        specification["ports"][0]["metadata"]["dtype"] = "float32"
     with pytest.raises(ValueError):
         resolve_named_model_features(task, resolver, specification, ids, "fold_train", views)
 

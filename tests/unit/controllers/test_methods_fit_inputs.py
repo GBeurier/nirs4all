@@ -43,7 +43,7 @@ def test_axis_reaches_transformer_fit(dataset: SpectroDataset) -> None:
     TransformerMixinController().execute(step, dataset, context, RuntimeContext(), mode="train")
     transformed = dataset.x({}, concat_source=False)
     assert isinstance(transformed, list)
-    np.testing.assert_array_equal(transformed[0], expected.astype(np.float32))
+    np.testing.assert_array_equal(transformed[0], expected)
 
 
 def test_model_uses_source_widths(dataset: SpectroDataset) -> None:

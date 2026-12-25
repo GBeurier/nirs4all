@@ -23,7 +23,7 @@ def _run(pipeline, dataset, *, name="", save_artifacts=False):
 
 
 def _ridge_oracle(X, y, training, request, *, alpha=1.0, scaled=True):
-    fit, predict = X[training].astype(np.float32), X[request].astype(np.float32)
+    fit, predict = X[training], X[request]
     if scaled:
         scaler = StandardScaler().fit(fit)
         fit, predict = scaler.transform(fit), scaler.transform(predict)

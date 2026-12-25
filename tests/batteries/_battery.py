@@ -143,10 +143,7 @@ def draws_in_folds(case: dict[str, Any]) -> bool:
 
 
 def augmented_rows(case: dict[str, Any], data: Fixture, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """One augmented child for each of ``rows``.
-
-    The SDK stores spectra as float32, so a child has that precision.
-    """
+    """One augmented child for each of ``rows``."""
     x, y, operands = data.x[rows], data.y[rows], fit_inputs(case, data, rows)
     if draws_per_row(case):
         children = np.vstack([methods_node(case["node"], {**case["parameters"], "seed": i}).augment(x[i : i + 1], **operands) for i in range(len(x))])
@@ -154,7 +151,7 @@ def augmented_rows(case: dict[str, Any], data: Fixture, rows: np.ndarray) -> tup
         children, y = methods_node(case["node"], case["parameters"]).augment(x, y, **operands)
     else:
         children = methods_node(case["node"], case["parameters"]).augment(x, **operands)
-    return children.astype(np.float32).astype(np.float64), y
+    return children, y
 
 
 def direct_predict(case: dict[str, Any], data: Fixture, fit: np.ndarray, query: np.ndarray, *, output: str = "predict", node: Any = None) -> np.ndarray:

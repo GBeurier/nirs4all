@@ -43,7 +43,7 @@ def test_kennard_stone_respects_snv_position(tmp_path: Path, snv_first: bool) ->
     reference = PLSRegression(n_components=10).fit(normalized[train], y[train])
     expected = reference.predict(normalized[valid]).ravel()
     rmse = np.sqrt(np.mean((expected - y[valid]) ** 2))
-    assert rmse == pytest.approx(14.7353206705 if snv_first else 18.4273046605, abs=1e-6)
+    assert rmse == pytest.approx(14.7353206705 if snv_first else 18.4273024250, abs=1e-6)
 
     snv = roles.SNV()
     splitter = roles.KennardStone(test_size=0.3)
@@ -308,7 +308,7 @@ def test_train_only_repetition_design_uses_exact_preceding_transforms(tmp_path: 
 def test_choices_before_a_distance_splitter_with_several_models(tmp_path: Path) -> None:
     """Each choice gives its own distances and folds, for every model of the recipe."""
     rng = np.random.default_rng(0)
-    x = (5 + rng.normal(size=(45, 20)).cumsum(1)).astype("f").astype(float)  # the dataset keeps 32-bit spectra
+    x = 5 + rng.normal(size=(45, 20)).cumsum(1)
     y = x[:, 3] + rng.normal(size=45) / 10
     choices, models = [roles.SNV(), roles.MSC()], [Ridge(), KNeighborsRegressor(3)]
     splitter = roles.SPXYFold(n_splits=3)

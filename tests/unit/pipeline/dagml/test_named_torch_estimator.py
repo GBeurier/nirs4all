@@ -137,7 +137,7 @@ def test_named_public_profile_refuses_unsupported_declarations_before_fit(monkey
         wrapper.fit(list(inputs.values()), target)
 
 
-@pytest.mark.parametrize("mutation", ["name", "shape", "dtype", "overflow"])
+@pytest.mark.parametrize("mutation", ["name", "shape", "overflow"])
 def test_prediction_refuses_changed_contract_before_forward(monkeypatch, mutation):
     inputs, target, _, adapter = fixture()
     adapter.fit(inputs, target)
@@ -146,8 +146,6 @@ def test_prediction_refuses_changed_contract_before_forward(monkeypatch, mutatio
         changed["other"] = changed.pop("clinical")
     elif mutation == "shape":
         changed["clinical"] = changed["clinical"][:, :1]
-    elif mutation == "dtype":
-        changed["clinical"] = changed["clinical"].astype(np.float32)
     else:
         changed["clinical"] = np.full_like(changed["clinical"], np.finfo(np.float64).max)
     monkeypatch.setattr(adapter.model_, "forward", lambda **k: pytest.fail("Invalid input reached forward"))

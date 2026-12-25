@@ -59,7 +59,7 @@ def test_charts_use_captured_refit_without_extra_fits_and_supply_numeric_alterna
         rows = list(csv.DictReader(stream))
     plotted = np.array([float(row["value"]) for row in rows]).reshape(X.shape)
     scaler = result._dagml_refit_artifacts[0]["estimator"].steps[0][1]
-    np.testing.assert_array_equal(plotted, scaler.transform(X.astype(np.float32)))
+    np.testing.assert_array_equal(plotted, scaler.transform(X))
     assert "not out-of-fold" in stage_path.read_text()
 
 

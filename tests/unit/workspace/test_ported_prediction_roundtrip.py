@@ -25,8 +25,8 @@ ARRAYS = ("sample_indices", "y_true", "y_pred", "y_proba", "weights")
 
 
 def _spectra() -> np.ndarray:
-    """Return single precision spectra, the precision a dataset keeps."""
-    return np.random.default_rng(71).normal(size=(N_ROWS, 5)).astype(np.float32)
+    """Return spectra in float64, the precision a dataset keeps."""
+    return np.random.default_rng(71).normal(size=(N_ROWS, 5))
 
 
 def _problem(name: str):

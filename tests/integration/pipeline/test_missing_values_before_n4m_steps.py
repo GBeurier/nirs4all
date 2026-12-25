@@ -100,7 +100,7 @@ def test_one_empty_spectrum_stays_accepted(tmp_path: Path, gaps: slice) -> None:
 
     X, y = _data()
     X = np.nan_to_num(X)
-    smoothed = savgol_filter(X.astype(np.float32).astype(float), 5, 2, axis=1)
+    smoothed = savgol_filter(X, 5, 2, axis=1)
     X[7, gaps] = smoothed[7] = X[30, 10] = smoothed[30, 8:13] = np.nan
     model = HistGradientBoostingRegressor(max_iter=10, min_samples_leaf=3)
     held_out = cross_val_predict(model, smoothed, y, cv=KFold(4))

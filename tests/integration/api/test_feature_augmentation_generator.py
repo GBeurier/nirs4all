@@ -59,23 +59,18 @@ def test_generated_methods_feature_channels_keep_each_candidate_predictions(tmp_
         oracle = make_pipeline(MinMaxScaler(), FeatureUnion(channels), PLSRegression(n_components=2))
         rows = {str(row["fold_id"]): row for row in validation if row["config_name"] == name}
         assert set(rows) == {"0", "1", "2"}
-        # Core's mixed Methods path widens the SDK's float32 feature buffer
-        # before scaling. A variant without a Methods step keeps float32.
-        x_input = x.astype(np.float32)
-        if any(isinstance(op, (roles.SNV, roles.Detrend, roles.FirstDerivative, roles.Gaussian)) for op in operations):
-            x_input = x_input.astype(np.float64)
         expected = np.empty_like(y)
         for fold, (train, val) in enumerate(KFold(3, shuffle=True, random_state=42).split(x)):
             row = rows[str(fold)]
             ids = np.asarray(row["sample_indices"])
             assert set(ids) == set(val)
-            oracle.fit(x_input[train], y[train])
+            oracle.fit(x[train], y[train])
             np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[ids])
-            expected[ids] = oracle.predict(x_input[ids])
+            expected[ids] = oracle.predict(x[ids])
             np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected[ids], rtol=0, atol=1e-10)
             assert row["val_score"] == pytest.approx(np.sqrt(np.mean((y[ids] - expected[ids]) ** 2)), abs=1e-12)
         pooled_errors[name] = np.mean((y - expected) ** 2)
-        fitted[name] = oracle.fit(x_input, y).predict(x_input)
+        fitted[name] = oracle.fit(x, y).predict(x)
 
     winner = min(pooled_errors, key=pooled_errors.__getitem__)
     (refit,) = final

@@ -48,7 +48,7 @@ def test_inputs_are_linked_to_the_experiment_in_one_revision(tmp_path, spectra, 
     raw = path.read_bytes()
     assert hashlib.sha256(raw).hexdigest() == entry["sha256"]
     source = Dataset.from_dict(json.loads(raw)).multimodal.sources["X"]
-    assert source.values.dtype == expected.dtype
+    assert source.values.dtype == np.float64
     np.testing.assert_array_equal(source.values, expected)
     assert source.feature_names == tuple(f"feature_{i}" for i in range(12))
     assert not any(source.axis_units.values())

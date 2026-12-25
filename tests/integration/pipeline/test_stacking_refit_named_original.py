@@ -51,9 +51,7 @@ def test_stacking_refit_preserves_names_order_parameters_and_original_features(t
         assert {(row["model_name"], row["branch_id"], row["branch_name"]) for row in bases} == {
             ("Ridge" if direct_models else "BASE_A", 0, "second_named_first"),
             ("Ridge" if direct_models else "BASE_B", 1, "first_named_second")}
-        # Use the actual dataset storage precision at the SDK boundary.
-        train_x = np.asarray(x[:32], dtype=np.float32)
-        train_y = np.asarray(y[:32], dtype=np.float32)
+        train_x, train_y = x[:32], y[:32]
         prefix = StandardScaler().fit(train_x)
         original = prefix.transform(train_x)
         branch_x = StandardScaler().fit_transform(original)
@@ -108,8 +106,7 @@ def test_stacking_refit_preserves_declared_selection_order(tmp_path, refs):
     with _legacy_oracle.run(steps, data, engine="legacy", refit=True, workspace_path=workspace, save_charts=False, verbose=0) as result:
         rows = [row for row in result.predictions.iter_entries() if str(row["fold_id"]) == "final" and row.get("branch_id") is None]
         assert rows and {row["n_features"] for row in rows} == {len(refs)}
-        train_x = x[:18].astype(np.float32)
-        train_y = y[:18].astype(np.float32)
+        train_x, train_y = x[:18], y[:18]
         predictions = [Ridge(alpha=alpha).fit(train_x, train_y).predict(train_x) for alpha in (.5, 2.)]
         features = np.column_stack([predictions[index] for index in refs])
         expected = Ridge(alpha=.1).fit(features, train_y)
@@ -145,7 +142,7 @@ def test_mixed_selected_refit_preserves_cv_choice_feature_paths_and_training_sco
         steps.append({"model": MetaModel(_RecordedRidge(alpha=.3)), "name": "BranchMeta"})
     steps += [{"merge": {"features": [2], "predictions": configs, "include_original": True}},
               {"model": _RecordedRidge(alpha=.7), "name": "FINAL"}]
-    train_x = x[:36].astype(np.float32)
+    train_x = x[:36]
     train_y = y[:36]
     original = StandardScaler().fit_transform(train_x)
     path0 = StandardScaler().fit_transform(original)

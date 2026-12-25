@@ -91,7 +91,7 @@ def _native_validation_score(result: nirs4all.RunResult, row: dict[str, Any], y:
     ]
     assert reports
     sample_ids = np.asarray(row["sample_indices"])
-    residuals = np.asarray(row["y_pred"]).ravel() - y[sample_ids].astype(np.float32)
+    residuals = np.asarray(row["y_pred"]).ravel() - y[sample_ids]
     rmse = float(np.sqrt(np.mean(np.square(residuals))))
     assert any(report["row_count"] == len(sample_ids) and report["metrics"]["rmse"] == pytest.approx(rmse, abs=2e-6) for report in reports)
 
@@ -134,8 +134,6 @@ def test_branch_merge_is_independent_of_outer_validation_targets(spectra, tmp_pa
 
 def _nested_merge_all_prediction(X: np.ndarray, y: np.ndarray, train: np.ndarray, validation: np.ndarray) -> np.ndarray:
     """Compose the requested merge independently with sklearn and an ID-keyed OOF join."""
-    X = X.astype(np.float32)
-    y = y.astype(np.float32).astype(float)
 
     train_features, val_features = [], []
     train_predictions, val_predictions = [], []
@@ -180,8 +178,6 @@ def _named_outputs(
     X: np.ndarray, y: np.ndarray, train: np.ndarray, predict: np.ndarray, folds: list[tuple[np.ndarray, np.ndarray]],
 ) -> Iterator[tuple[str | None, str, np.ndarray]]:
     """Independently fit both candidates per branch, then select within this training scope."""
-    X = X.astype(np.float32)
-    y = y.astype(np.float32).astype(float)
     inputs, outputs = [], []
     for label, operators in zip(_BRANCH_NAMES, _branch_operators(), strict=True):
         def candidates(fit_ids, future, splits, operators=operators):
@@ -235,7 +231,7 @@ def test_named_selection_uses_fold_local_candidates_and_refit_reselects(spectra,
         assert not result.best["branch_name"]
         monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected refit"))
         with BundleLoader(result.export(tmp_path / "selected.n4a")) as archive:
-            actual = np.asarray(archive.predict(X[final[::-1]].astype(np.float32))).ravel()
+            actual = np.asarray(archive.predict(X[final[::-1]])).ravel()
         np.testing.assert_allclose(actual, terminal_prediction[::-1], atol=2e-6, rtol=2e-6)
     finally:
         result.close()

@@ -20,9 +20,9 @@ pytestmark = pytest.mark.sklearn
 
 TRAIN, TOTAL = 30, 36
 RNG = np.random.default_rng(17)
-X = RNG.normal(size=(TOTAL, 5)).astype(np.float32)
+X = RNG.normal(size=(TOTAL, 5))
 Y = 3 * X[:, 0] + 5 + RNG.normal(size=TOTAL) / 5
-NOISY = (X[:TRAIN, None] + RNG.normal(size=(TRAIN, 2, 5)) * 0.3).astype(np.float32)
+NOISY = X[:TRAIN, None] + RNG.normal(size=(TRAIN, 2, 5)) * 0.3
 
 
 def _dataset(count: int = 2, *, selector: dict | None = None, processing: str = "raw", validation: bool = False) -> SpectroDataset:

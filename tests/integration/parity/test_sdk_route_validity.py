@@ -701,7 +701,6 @@ def test_conformal_intervals_of_an_archived_model_use_held_out_residuals(tmp_pat
         y_pred=np.ravel(nirs4all.predict(archive, x[new]).y_pred), prediction_sample_ids=_names("n", len(new)), coverage=[0.5, 0.8, 0.9, 0.99],
     ).prediction
     residuals = np.abs(y[calibration] - direct[calibration])
-    # The dataset stores 32-bit spectra. scikit-learn alone moves a bound by 5e-7 between 32 and 64 bits.
     for coverage in (0.5, 0.8, 0.9):
         lower, upper = _intervals(calibrated, coverage)
         np.testing.assert_allclose(upper, direct[new] + _radius(residuals, coverage), rtol=0, atol=1e-6)

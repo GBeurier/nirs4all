@@ -81,8 +81,6 @@ def _assert_masked_metrics(result: Any, cohort: MultimodalDataset) -> None:
             for index, name in enumerate(cohort.target_names):
                 valid = mask[:, index]
                 assert valid.any()
-                # Compare scoring against the actual native input values. The
-                # host target manager may store the caller's float64 as float32.
                 truth, pred = observed[:, index][valid], predicted[:, index][valid]
                 expected = {
                     "rmse": root_mean_squared_error(truth, pred),

@@ -24,7 +24,7 @@ def test_probability_stacking_final_cold_labels_probabilities_and_vocabulary(tmp
     indices = np.arange(60) % n_classes
     vocabulary = np.asarray([2., 5., 9.][:n_classes])
     y = vocabulary[indices]
-    x = (rng.normal(size=(60, 4)) + indices[:, None] * np.asarray([1., -.8, .4, 1.2])).astype(np.float32)
+    x = rng.normal(size=(60, 4)) + indices[:, None] * np.asarray([1., -.8, .4, 1.2])
     dataset = SpectroDataset("real_probability_stacking")
     dataset.add_samples(x[:48], {"partition": "train"})
     dataset.add_samples(x[48:], {"partition": "test"})
@@ -73,9 +73,9 @@ def test_probability_stacking_final_cold_labels_probabilities_and_vocabulary(tmp
                 train_prob, test_prob = branch_meta.predict_proba(meta_x), branch_meta.predict_proba(meta_test)
             train_columns.append(train_prob[:, 1:] if n_classes == 2 else train_prob)
             test_columns.append(test_prob[:, 1:] if n_classes == 2 else test_prob)
-        independent = LogisticRegression(C=.3).fit(np.hstack(train_columns).astype(np.float32), numeric_y)
-        np.testing.assert_array_equal(independent.predict(np.hstack(test_columns).astype(np.float32)), expected_labels)
-        np.testing.assert_allclose(independent.predict_proba(np.hstack(test_columns).astype(np.float32)), expected_proba, rtol=1e-5, atol=1e-5)
+        independent = LogisticRegression(C=.3).fit(np.hstack(train_columns), numeric_y)
+        np.testing.assert_array_equal(independent.predict(np.hstack(test_columns)), expected_labels)
+        np.testing.assert_allclose(independent.predict_proba(np.hstack(test_columns)), expected_proba, rtol=1e-5, atol=1e-5)
         bundle = store.export_chain(final["chain_id"], tmp_path / "final.n4a")
     with BundleLoader(bundle) as loader:
         np.testing.assert_array_equal(loader.predict(x[48:]), expected_labels)

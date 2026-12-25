@@ -1,4 +1,4 @@
-"""Target inference must precede storage rounding and use only training rows."""
+"""Numeric targets are float64, and the task comes from the training rows only."""
 
 import numpy as np
 import pytest
@@ -17,7 +17,7 @@ def test_dataset_keeps_wider_appended_measurements(forced: bool) -> None:
     held_out = np.array([1.0, 1.0 + 1e-10])
     dataset.add_samples(np.ones((len(train), 2)), {"partition": "train"})
     dataset.add_targets(train)
-    assert dataset.y({}).dtype == np.float32
+    assert dataset.y({}).dtype == np.float64
     dataset.add_samples(np.ones((len(held_out), 2)), {"partition": "test"})
     dataset.add_targets(held_out)
     assert dataset.task_type == TaskType.REGRESSION
@@ -25,7 +25,7 @@ def test_dataset_keeps_wider_appended_measurements(forced: bool) -> None:
 
 
 @pytest.mark.parametrize("offset", [1e-8, -1e-8])
-def test_continuous_targets_remain_regression_after_float32_rounding(offset: float) -> None:
+def test_targets_close_to_integers_remain_a_regression(offset: float) -> None:
     raw = np.asarray([1 + offset, 2 + offset, 1 + 2 * offset, 2 + 2 * offset])
     targets = Targets()
     targets.add_targets(raw)
@@ -34,7 +34,7 @@ def test_continuous_targets_remain_regression_after_float32_rounding(offset: flo
     assert targets.get_task_type_for_processing("numeric") == TaskType.REGRESSION
     assert targets.get_task_type_for_processing("raw") == TaskType.REGRESSION
     np.testing.assert_array_equal(targets.get_targets("raw").ravel(), raw)
-    np.testing.assert_array_equal(targets.get_targets().ravel(), raw.astype(np.float32))
+    np.testing.assert_array_equal(targets.get_targets().ravel(), raw, strict=True)
 
 
 def test_training_precision_preserves_interleaved_regression_with_new_test_values() -> None:
@@ -44,7 +44,7 @@ def test_training_precision_preserves_interleaved_regression_with_new_test_value
 
     assert targets.task_type == TaskType.REGRESSION
     np.testing.assert_array_equal(targets.get_targets("raw").ravel(), raw)
-    np.testing.assert_array_equal(targets.get_targets().ravel(), raw.astype(np.float32))
+    np.testing.assert_array_equal(targets.get_targets().ravel(), raw, strict=True)
 
 
 @pytest.mark.parametrize("forced", [False, True])

@@ -57,10 +57,9 @@ def assert_source_local_stacking_profile(result: Any, dataset_config: Any) -> No
     oof_sources, test_sources, final_train, final_test, validation_scores = [], [], [], [], []
     for branch, (raw_train, raw_test) in enumerate(zip(sources, tests, strict=True)):
         transform = roles.SNV().fit(raw_train)
-        # Methods owns SNV; the existing feature owner stores processing blocks
-        # as float32. This reference never calls SDK run/model controllers.
-        x = np.asarray(transform.transform(raw_train), dtype=np.float32)
-        test_x = np.asarray(transform.transform(raw_test), dtype=np.float32)
+        # Methods owns SNV. This reference never calls SDK run/model controllers.
+        x = transform.transform(raw_train)
+        test_x = transform.transform(raw_test)
         oof = np.empty(len(y))
         heldout = []
         for fold, (fit, val) in enumerate(folds):
@@ -78,8 +77,8 @@ def assert_source_local_stacking_profile(result: Any, dataset_config: Any) -> No
         final_test.append(np.asarray(fitted.predict(test_x)).ravel())
         compare("PLSRegression", branch, "final", {"train": (train_ids, final_train[-1]), "test": (test_ids, final_test[-1])})
 
-    meta_x = np.column_stack(oof_sources).astype(np.float32)
-    meta_test = np.column_stack(test_sources).astype(np.float32)
+    meta_x = np.column_stack(oof_sources)
+    meta_test = np.column_stack(test_sources)
     meta_oof = np.empty(len(y))
     for fold, (fit, val) in enumerate(folds):
         model = Ridge(alpha=1.0, random_state=42).fit(meta_x[fit], y[fit])
@@ -95,7 +94,7 @@ def assert_source_local_stacking_profile(result: Any, dataset_config: Any) -> No
     np.testing.assert_allclose(result.cv_best_score, validation_scores[winner], rtol=1e-5, atol=1e-8)
     # Retain the established FINAL algorithm, distinct from CV: full-TRAIN
     # bases followed by META on their in-sample TRAIN predictions.
-    final_x = np.column_stack(final_train).astype(np.float32)
-    final_test_x = np.column_stack(final_test).astype(np.float32)
+    final_x = np.column_stack(final_train)
+    final_test_x = np.column_stack(final_test)
     model = Ridge(alpha=1.0, random_state=42).fit(final_x, y)
     compare("Ridge", None, "final", {"train": (train_ids, model.predict(final_x)), "test": (test_ids, model.predict(final_test_x))})

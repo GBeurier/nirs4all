@@ -86,8 +86,8 @@ def _dense(values: Any) -> Any:
 
 
 def _reference(node: Any, role: str, data: battery.Fixture, folds: list[tuple[np.ndarray, np.ndarray]], output: str = "predict") -> battery.Outcome:
-    """The library alone, on the stored spectra: the SDK gives float32 to Python estimators."""
-    x = data.x.astype(np.float32)
+    """The library alone, on the same spectra."""
+    x = data.x
 
     def predict(fit: np.ndarray, query: np.ndarray) -> np.ndarray:
         if role == "splitter":
@@ -130,7 +130,7 @@ def _check(node: Any, role: str, data: battery.Fixture, declared: dict[str, Any]
     outputs = ["predict"]
     if role == "classifier":
         # Some meta-estimators know this only once fitted.
-        fitted = _quietly(lambda: clone(node).fit(data.x[data.train].astype(np.float32), data.y[data.train]))
+        fitted = _quietly(lambda: clone(node).fit(data.x[data.train], data.y[data.train]))
         outputs += ["predict_proba"] if hasattr(fitted, "predict_proba") else []
     elif "labels" in data.raw:
         outputs.append("predict_proba")  # of the downstream LogisticRegression

@@ -215,12 +215,12 @@ def test_fold_training_rows_ignore_validation_rows(case: dict[str, Any], scope: 
     changed = battery.Fixture(data.raw)
     changed.x = data.x.copy()
     changed.x[validation] = changed.x[validation] * 1.25 + 3.0
-    parents = {row.tobytes() for row in data.x[train].astype(np.float32)}
+    parents = {row.tobytes() for row in data.x[train]}
     folds = []
     for source in (data, changed):
         fits, _ = _augmented_fits(case, source)
         # The fit of fold 0 holds its training rows, one child of each, and no validation row.
-        (rows,) = [x for x in fits if len(x) == 2 * len(train) and {row.tobytes() for row in x.astype(np.float32)} >= parents]
+        (rows,) = [x for x in fits if len(x) == 2 * len(train) and {row.tobytes() for row in x} >= parents]
         folds.append(rows)
     np.testing.assert_array_equal(folds[0], folds[1])
 

@@ -27,8 +27,8 @@ def historical_cv_score(request: pytest.FixtureRequest) -> float:
 
 def _data():
     rng = np.random.default_rng(234)
-    X = rng.normal(size=(40, 6)).astype(np.float32)
-    return X, (X @ np.arange(1.0, 7.0) + rng.normal(scale=0.25, size=40)).astype(np.float32)
+    X = rng.normal(size=(40, 6))
+    return X, (X @ np.arange(1.0, 7.0) + rng.normal(scale=0.25, size=40))
 
 
 def _assert_matches_scikit_learn(result, X, y, *, eval_mode="mean", splitter=None):
@@ -231,7 +231,7 @@ def test_grouped_classification_keeps_subjects_disjoint_and_maximizes_native_acc
 
     rng = np.random.default_rng(921)
     groups = np.repeat(np.arange(20), 4)
-    X = rng.normal(size=(80, 5)).astype(np.float32)
+    X = rng.normal(size=(80, 5))
     y = (groups % 2).astype(float)
     X[:, 0] += y
     dataset = SpectroDataset("grouped-classification")
@@ -849,7 +849,6 @@ def test_a_search_behind_a_methods_step_fits_that_step_in_each_inner_fold(tmp_pa
                           workspace_path=tmp_path / type(step).__name__, save_charts=False, verbose=0) as result:
             return result.cv_best_score
 
-    # The host route passes the output of StandardScaler on as float32.
     assert score(getattr(roles, name)()) == pytest.approx(score(HostStep()), abs=1e-6)
 
 

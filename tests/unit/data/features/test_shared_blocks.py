@@ -134,15 +134,18 @@ class TestArrayStorageBlockBased:
 
     def test_lazy_3d_build(self):
         storage = self._make_storage(10, 5)
-        assert storage._cached_3d is None
+        assert np.shares_memory(storage.array, storage._blocks[0])  # one processing needs no copy
 
+        storage.add_processing(np.random.rand(10, 5))
+        assert storage._cached_3d is None
         arr = storage.array
-        assert arr.shape == (10, 1, 5)
+        assert arr.shape == (10, 2, 5)
         assert storage._cached_3d is not None
         assert storage._cached_3d is arr
 
     def test_3d_cache_invalidated_on_mutation(self):
         storage = self._make_storage(10, 5)
+        storage.add_processing(np.random.rand(10, 5))
         _ = storage.array  # populate cache
         assert storage._cached_3d is not None
 
@@ -161,7 +164,7 @@ class TestArrayStorageBlockBased:
 
     def test_nbytes_sums_blocks(self):
         storage = self._make_storage(10, 5)
-        expected = 10 * 5 * 4  # float32 = 4 bytes
+        expected = 10 * 5 * 8  # float64 = 8 bytes
         assert storage.nbytes == expected
 
         storage.add_processing(np.random.rand(10, 5).astype(np.float32))

@@ -82,8 +82,6 @@ def test_general_session_preserves_workspace_predictions_and_captured_export(tmp
             model_path = first.export_model(tmp_path / "captured.joblib")
             model = joblib.load(model_path)
             scored = first.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
-            # SpectroDataset stores features as float32. Replay the exact
-            # materialized input rather than the pre-materialization float64.
             replay_x = data.x({"partition": "test"}, layout="2d")
             np.testing.assert_allclose(np.asarray(model.predict(replay_x)), np.asarray(scored[0]["y_pred"]), atol=1e-10)
         else:

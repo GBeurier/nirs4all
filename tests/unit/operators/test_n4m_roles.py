@@ -304,11 +304,10 @@ def test_result_reports_the_seed_of_every_augmented_row(data, step_seed, monkeyp
     assert seeds == [{"operator": "LinearDrift", "seed": step_seed or 0}]
     with pytest.warns(UserWarning, match="No splitter"), run([{"sample_augmentation": step}, {"model": Ridge()}], data) as result:
         assert [metadata["augmentation_seeds"] for metadata in result.per_dataset.values()] == [[seeds]]
-    stored = X.astype(np.float32).astype(np.float64)
-    expected = np.vstack([roles.LinearDrift(seed=seeds[0]["seed"] + i).augment(stored[i : i + 1]) for i in range(len(X))]).astype(np.float32)
-    refit = {row.tobytes() for row in max(fits, key=len).astype(np.float32)}
+    expected = np.vstack([roles.LinearDrift(seed=seeds[0]["seed"] + i).augment(X[i : i + 1]) for i in range(len(X))])
+    refit = {row.tobytes() for row in max(fits, key=len)}
     assert {row.tobytes() for row in expected} <= refit
-    assert len({row.tobytes() for row in (expected - stored).astype(np.float32)}) == len(X)
+    assert len({row.tobytes() for row in (expected - X)}) == len(X)
 
 
 @pytest.mark.parametrize(("method", "params"), [("models.local.lw_pls", {"n_neighbors": 20}), ("models.specialized.gpr_pls", {})])
@@ -322,7 +321,7 @@ def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_
         run([KFold(3), {"model": Ridge(), "allow_training_rows_in_artifact": True}], data)
     with run([KFold(3), {"model": model, "allow_training_rows_in_artifact": True}], data) as result:
         archive = result.export(tmp_path / "model.n4a")
-    expected = roles.method_class(method)(n_components=2, **params).fit(X.astype(np.float32).astype(float), y).predict(X[:5].astype(np.float32).astype(float))
+    expected = roles.method_class(method)(n_components=2, **params).fit(X, y).predict(X[:5])
     np.testing.assert_allclose(np.ravel(nirs4all.predict(str(archive), X[:5], verbose=0).y_pred), np.ravel(expected), rtol=1e-6)
 
 
@@ -349,8 +348,8 @@ def test_every_unseeded_augmenter_starts_from_zero(data, monkeypatch):
     step = {"transformers": [roles.LinearDrift(), roles.PathLength()], "selection": "all", "count": 2}
     with run([{"sample_augmentation": step}, KFold(3), {"model": Ridge()}], data):
         pass
-    expected = roles.PathLength(seed=0).augment(X.astype(np.float32).astype(np.float64)).astype(np.float32)
-    assert {row.tobytes() for row in expected} <= {row.tobytes() for row in max(fits, key=len).astype(np.float32)}
+    expected = roles.PathLength(seed=0).augment(X)
+    assert {row.tobytes() for row in expected} <= {row.tobytes() for row in max(fits, key=len)}
 
 
 @pytest.mark.parametrize(("method", "columns", "groups"), [

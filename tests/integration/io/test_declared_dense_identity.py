@@ -64,7 +64,7 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
     train_ids = ids_by_partition["train"]
 
     oracle = Ridge().fit(
-        np.array([[x_by_id[sample_id]] for sample_id in train_ids], dtype=np.float32),
+        np.array([[x_by_id[sample_id]] for sample_id in train_ids]),
         [truth_by_id[sample_id] for sample_id in train_ids],
     )
     project = tmp_path / "workspace"
@@ -86,7 +86,7 @@ def test_declared_dense_ids_survive_from_io_training_and_reopen(tmp_path, revers
         assert set(ids) == set(ids_by_partition[partition])
         assert len(ids) == len(set(ids)) == len(ids_by_partition[partition])
         assert current["metadata"]["physical_sample_id"] == ids
-        features = np.array([[x_by_id[sample_id]] for sample_id in ids], dtype=np.float32)
+        features = np.array([[x_by_id[sample_id]] for sample_id in ids])
         np.testing.assert_array_equal(np.ravel(stored["y_true"]), [truth_by_id[sample_id] for sample_id in ids])
         np.testing.assert_allclose(np.ravel(stored["y_pred"]), oracle.predict(features), atol=2e-6, rtol=0)
         np.testing.assert_array_equal(np.ravel(current["y_pred"]), np.ravel(stored["y_pred"]))

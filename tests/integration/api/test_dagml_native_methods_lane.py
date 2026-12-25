@@ -212,7 +212,7 @@ def test_mixed_edges_fit_and_replay_once_per_controller(spectra, monkeypatch, tm
         assert calls.count((phase, "transform")) == count_expected
         assert calls.count((phase, "model")) == (0 if native_model else count_expected)
     assert len(calls) == (4 if native_model else 8)
-    test_x = X[50:].astype(np.float32).astype(float)
+    test_x = X[50:]
     X, y = materialized_xy(X[:50], y[:50])
     for fold, (train, validation) in enumerate(KFold(3).split(X[:50])):
         row = next(r for r in rows(result).values() if r["partition"] == "val" and str(r["fold_id"]) == str(fold))
@@ -402,8 +402,7 @@ def test_feature_join_replays_declared_column_order(spectra, monkeypatch, tmp_pa
     x, y = materialized_xy(x, y)
     reference = make_pipeline(make_union(roles.SNV(), second()), roles.CPPLS(n_components=3)).fit(x, y)
     np.testing.assert_allclose(result._dagml_refit_artifacts[0]["estimator"].predict(x).ravel(), reference.predict(x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
-    # Mixed execution widens the SpectroDataset rows to the Core feature-edge dtype.
-    expected = reference.predict(x if mixed else x.astype(np.float32))
+    expected = reference.predict(x)
     archive = result.export(tmp_path / "joined.n4a")
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), expected.ravel(), rtol=TOLERANCE, atol=TOLERANCE)
 
@@ -478,7 +477,7 @@ def test_target_processing_is_never_dropped_from_a_methods_graph(spectra, monkey
     pipeline = [roles.SNV(), {"y_processing": scaler}, KFold(3), {"model": roles.CPPLS(n_components=3)}]
     result = run(pipeline, (x, y), monkeypatch, native_lane=True)
     expected = TransformedTargetRegressor(make_pipeline(roles.SNV(), roles.CPPLS(n_components=3)), transformer=scaler)
-    rows = x.astype(np.float32).astype(np.float64)
+    rows = x
     for fold, (fit, validation) in enumerate(KFold(3).split(x)):
         (row,) = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
         np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected.fit(rows[fit], y[fit]).predict(rows[validation])), atol=1e-6)
@@ -548,8 +547,7 @@ def test_nested_oof_branch_preserves_core_derivative_and_host_fit(spectra, monke
     assert result.execution_lane == "mixed"
     x, y = materialized_xy(x, y)
     branch = next(a["estimator"] for a in result._dagml_refit_artifacts if "branch:0." in a["artifact_id"])
-    # The host feature store supplies float32 spectra to the first scaler.
-    reference = make_pipeline(MinMaxScaler(), roles.FirstDerivative(), Ridge()).fit(x.astype(np.float32), y)
+    reference = make_pipeline(MinMaxScaler(), roles.FirstDerivative(), Ridge()).fit(x, y)
     np.testing.assert_allclose(branch.predict(x).ravel(), reference.predict(x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
     assert any("merge:stack" in a["artifact_id"] for a in result._dagml_refit_artifacts)
 
@@ -571,7 +569,6 @@ def test_source_channels_apply_methods_before_concatenation(spectra, monkeypatch
     replay = nirs4all.predict(archive, x[48:])
 
     def channels(source):
-        source = source.astype(np.float32).astype(float)
         return np.hstack([source, roles.Gaussian().fit_transform(source), roles.Haar().fit_transform(source)])
 
     features = np.hstack([channels(source) for source in sources])

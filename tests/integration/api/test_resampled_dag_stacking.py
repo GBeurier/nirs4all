@@ -24,8 +24,6 @@ def _independent_nested_prediction(X, y, training, predicted):
     """Fit sklearn independently under the native identity-sorted inner partition."""
     outer_training = list(training)
     training = sorted(training, key=lambda index: f"s{index}")
-    X = X.astype(np.float32)
-    y = y.astype(np.float32).astype(float)
     inner_features, external_features = [], []
     for alpha in (.1, 100):
         oof = {}
@@ -78,7 +76,7 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
         np.testing.assert_allclose(actual["y_pred"], [by_id[index] for index in actual["sample_indices"]], rtol=1e-6, atol=1e-6)
         for index, value in by_id.items():
             occurrences.setdefault(index, []).append(value)
-    expected_rmse = np.sqrt(np.mean([(np.mean(values) - y.astype(np.float32)[index]) ** 2 for index, values in occurrences.items()]))
+    expected_rmse = np.sqrt(np.mean([(np.mean(values) - y[index]) ** 2 for index, values in occurrences.items()]))
     assert meta.cv_best_score == pytest.approx(expected_rmse, rel=1e-6, abs=1e-6)
     expected_final = _independent_nested_prediction(X, y, list(range(36)), list(range(36)))
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("export or predict fitted"))

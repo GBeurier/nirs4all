@@ -41,7 +41,6 @@ def _expected_branch_stacking_oof(mode):
     from sklearn.base import clone
 
     x, y = _data()
-    x, y = x.astype(np.float32), y.astype(np.float32).astype(float)
     models = [[PLSRegression(n_components=2), Ridge(alpha=10000)],
               [Ridge(alpha=1), Ridge(alpha=1000)]]
     expected = np.empty(len(y))

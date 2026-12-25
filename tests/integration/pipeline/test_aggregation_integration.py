@@ -718,7 +718,7 @@ def _group_means(raw):
 
 def _expected_pls_refit(data_path):
     train_x, train_y, test_x = (
-        pd.read_csv(data_path / f"{name}.csv.gz", header=None, sep=";").to_numpy(dtype=np.float32)
+        pd.read_csv(data_path / f"{name}.csv.gz", header=None, sep=";").to_numpy(dtype=np.float64)
         for name in ("Xcal", "Ycal", "Xval")
     )
     estimator = make_pipeline(MinMaxScaler(), PLSRegression(n_components=3))
@@ -1047,7 +1047,7 @@ class TestAggregationEndToEnd:
         }
 
         x, y, held_out = (
-            pd.read_csv(data_path / f"{name}.csv.gz", header=None, sep=";").to_numpy(dtype=np.float32)
+            pd.read_csv(data_path / f"{name}.csv.gz", header=None, sep=";").to_numpy(dtype=np.float64)
             for name in ("Xcal", "Ycal", "Xval")
         )
         finals = {(row["step_idx"], row["partition"]): row for row in final_rows}

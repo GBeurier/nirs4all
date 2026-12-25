@@ -87,7 +87,7 @@ def test_public_workspace_chain_and_best_dict_replay_captured_refit(tmp_path, mo
     selected = result.best
     assert selected["chain_id"]
     artifact = result._dagml_refit_artifacts[0]
-    scaled = artifact["estimator"].predict(X.astype(np.float32))
+    scaled = artifact["estimator"].predict(X)
     expected = artifact["y_transform"].inverse_transform(np.asarray(scaled, dtype=float).reshape(-1, 1)).ravel()
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("workspace replay fitted a model"))
     forbid_pipeline_runner(monkeypatch)

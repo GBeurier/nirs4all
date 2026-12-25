@@ -135,8 +135,7 @@ def test_native_full_train_hydrates_captured_state_without_legacy(tmp_path, monk
     import nirs4all
 
     monkeypatch.chdir(tmp_path)
-    # Use the actual dataset storage precision on both sides of the oracle.
-    x = np.random.default_rng(8).normal(size=(24, 4)).astype(np.float32)
+    x = np.random.default_rng(8).normal(size=(24, 4))
     source = make_pipeline(StandardScaler(), Ridge()).fit(x, x[:, 0])
     steps = transfer_training_steps(source, None)
     expected = Ridge().fit(source[:-1].transform(x + 20), x[:, 1]).predict(source[:-1].transform(x + 20))

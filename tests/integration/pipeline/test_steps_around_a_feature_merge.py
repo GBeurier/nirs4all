@@ -54,7 +54,7 @@ CASES: dict[str, tuple[list[Any], Any]] = {
 @pytest.fixture(scope="module")
 def cohort() -> tuple[np.ndarray, np.ndarray]:
     rng = np.random.default_rng(0)
-    x = rng.normal(size=(TOTAL, 12)).cumsum(axis=1).astype(np.float32)
+    x = rng.normal(size=(TOTAL, 12)).cumsum(axis=1)
     return x, 5 * (x[:, 2] - x[:, 7]) + rng.normal(size=TOTAL) + 30
 
 

@@ -92,7 +92,7 @@ def test_real_pipeline_passes_training_targets_to_selector(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("operator", [PLSRegression(n_components=2), KMeans(n_clusters=3, random_state=19)])
 def test_explicit_transform_uses_only_x_scores_in_cv_and_cold_prediction(tmp_path, operator):
-    features = np.random.default_rng(42).normal(size=(42, 5)).astype(np.float32)
+    features = np.random.default_rng(42).normal(size=(42, 5))
     labels = 3 * features[:, 0] - 2 * features[:, 2]
     split = KFold(2)
 

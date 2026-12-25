@@ -17,7 +17,6 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.sklearn import NIRSPipeline
 from nirs4all.workspace.store import WorkspaceStore
 from tests import _legacy_oracle
-from tests._historical_snv import HistoricalSNV
 from tests.integration.parity._datasets import dataset_path
 
 PIPELINE_DESCRIPTOR = {
@@ -78,7 +77,7 @@ def _vector(value: Any) -> np.ndarray:
     return np.asarray(value, dtype=float).reshape(-1)
 
 
-def _load_saved_pipeline(path: Path, snv: type = roles.SNV) -> list[Any]:
+def _load_saved_pipeline(path: Path) -> list[Any]:
     descriptor = json.loads(path.read_text(encoding="utf-8"))
     if descriptor.get("schema_version") != PIPELINE_DESCRIPTOR["schema_version"]:
         raise AssertionError(f"unexpected saved pipeline schema: {descriptor.get('schema_version')!r}")
@@ -87,7 +86,7 @@ def _load_saved_pipeline(path: Path, snv: type = roles.SNV) -> list[Any]:
         class_name = step["class"]
         params = dict(step.get("params") or {})
         if class_name == "n4m:preprocessing.scatter.snv":
-            reopened.append(snv(**params))
+            reopened.append(roles.SNV(**params))
         elif class_name == "sklearn.model_selection.ShuffleSplit":
             reopened.append(ShuffleSplit(**params))
         elif class_name == "sklearn.cross_decomposition.PLSRegression":
@@ -183,7 +182,7 @@ def _run_reopened(engine: str, saved_pipeline: Path, artifacts_dir: Path) -> tup
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(_load_saved_pipeline(saved_pipeline, HistoricalSNV), dataset_path("regression"), **kwargs)
+        result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(_load_saved_pipeline(saved_pipeline), dataset_path("regression"), **kwargs)
     warning_messages = [str(warning.message) for warning in caught]
     native_results_dir = None
     if engine == "dag-ml":
@@ -221,14 +220,12 @@ def test_reopen_rerun_parity(artifacts_dir: Path) -> None:
     assert bundle_pred.shape == legacy_final_pred.shape
 
     # Independent row-wise SNV and sklearn full-train refit rather than reading the
-    # exported model. The old engine measured SNV in float32: it evaluates in float64 and
-    # rounds to the dataset's storage precision, so the oracle rounds once in the same way.
-    assert x_train.dtype == np.float32 and x_test.dtype == np.float32
+    # exported model.
+    assert x_train.dtype == np.float64 and x_test.dtype == np.float64
 
     def independent_snv(values: np.ndarray) -> np.ndarray:
-        exact = values.astype(np.float64)
-        centered = exact - np.mean(exact, axis=1, keepdims=True)
-        return (centered / np.std(centered, axis=1, keepdims=True)).astype(values.dtype)
+        centered = values - np.mean(values, axis=1, keepdims=True)
+        return centered / np.std(centered, axis=1, keepdims=True)
 
     snv_train = independent_snv(x_train)
     snv_test = independent_snv(x_test)
@@ -331,11 +328,10 @@ def test_native_paper_recipe_reopens_and_replays_held_out_by_id(tmp_path, monkey
     test_ids = dataset.index_column("sample", {"partition": "test"})
     assert len(set(train_ids)) == len(x_train) and len(set(test_ids)) == len(x_test)
     assert set(train_ids).isdisjoint(test_ids)
-    assert x_train.dtype == x_test.dtype == np.float32
+    assert x_train.dtype == x_test.dtype == np.float64
 
     def snv(values: np.ndarray) -> np.ndarray:
-        exact = values.astype(np.float64)
-        return (exact - exact.mean(axis=1, keepdims=True)) / exact.std(axis=1, keepdims=True)
+        return (values - values.mean(axis=1, keepdims=True)) / values.std(axis=1, keepdims=True)
 
     y_train = dataset.y({"partition": "train"})
     y_test = _vector(dataset.y({"partition": "test"}))

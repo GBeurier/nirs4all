@@ -16,7 +16,7 @@ def test_forced_regression_preserves_raw_numeric_values_before_or_after_ingestio
     targets.add_targets(values)
     if not before:
         targets.set_task_type(TaskType.REGRESSION)
-    expected = values.astype(np.float32).reshape(3, -1)
+    expected = values.astype(np.float64).reshape(3, -1)
     np.testing.assert_array_equal(targets.get_targets(), expected)
     np.testing.assert_array_equal(targets.transform_predictions(expected, "numeric", "raw"), expected)
     assert targets.task_type == TaskType.REGRESSION

@@ -150,11 +150,9 @@ def test_public_stacking_executes_real_dag_and_captures_fitted_model(classificat
 
     fresh = X[[12, 3, 21, 4]].copy()
     ids = ["scan.12", "scan.3", "scan.21", "scan.4"]
-    # Independent sklearn fit uses the SDK's dense feature precision.
-    features = X.astype(np.float32)
-    scaler = StandardScaler().fit(features)
-    oracle = clone(model).fit(scaler.transform(features), y)
-    expected = oracle.predict(scaler.transform(fresh.astype(np.float32)))
+    scaler = StandardScaler().fit(X)
+    oracle = clone(model).fit(scaler.transform(X), y)
+    expected = oracle.predict(scaler.transform(fresh))
 
     def forbid_refit(*args, **kwargs):
         pytest.fail("Cold stacking replay invoked fit")

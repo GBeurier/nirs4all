@@ -111,7 +111,7 @@ def test_native_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path, m
     import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
-    x = np.random.default_rng(221).normal(size=(48, 6)).astype("float32")
+    x = np.random.default_rng(221).normal(size=(48, 6))
     y = np.column_stack([3 * x[:, 0] - x[:, 2], 2 * x[:, 1] + x[:, 3]])
     workspace = tmp_path / "workspace"
     archive = tmp_path / "two-target.n4a"

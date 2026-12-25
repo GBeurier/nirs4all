@@ -22,7 +22,7 @@ from nirs4all.pipeline.dagml import folds
 ALPHAS = [0.1, 3.0, 30.0, 300.0, 3000.0]
 SEARCH = {"engine": "optuna", "sampler": "grid", "n_trials": len(ALPHAS), "eval_mode": "mean", "model_params": {"alpha": ALPHAS}}
 _rng = np.random.default_rng(0)
-X = _rng.normal(size=(66, 14)).astype(np.float32)
+X = _rng.normal(size=(66, 14))
 # Plants of unequal size, with their own effect of column 5: the search must hold out a whole plant to see it.
 PLANT = np.repeat([0, 1, 2, 3], [12, 15, 18, 21])[_rng.permutation(66)]
 Y = X[:, :5] @ np.array([1.0, -0.6, 0.4, 0.3, 0.2]) + np.array([0.0, 1.5, -1.5, 4.0])[PLANT] * X[:, 5] + _rng.normal(size=66) * 1.5

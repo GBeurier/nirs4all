@@ -120,8 +120,8 @@ def test_multimodal_retained_inputs_reopen_by_exact_prediction_identity(
     native_workspace(project, "create", project_id="retained-mm")
     train, test = np.arange(24), np.arange(24, 30)
     scaled = [
-        StandardScaler().fit(source.values[train]).transform(source.values)
-        for source in cohort.sources.values()
+        StandardScaler().fit(values[train]).transform(values)
+        for values in (source.values.astype(np.float64) for source in cohort.sources.values())
     ]
     design = np.hstack(scaled)
     independent = (

@@ -208,8 +208,8 @@ def test_hpo_evaluates_actual_training_overrides_and_records_refit_precedence(tm
     import nirs4all
 
     rng = np.random.default_rng(984)
-    X = rng.normal(size=(30, 5)).astype(np.float32)
-    y = (X @ np.arange(1.0, 6.0) + rng.normal(scale=0.1, size=30)).astype(np.float32)
+    X = rng.normal(size=(30, 5))
+    y = X @ np.arange(1.0, 6.0) + rng.normal(scale=0.1, size=30)
     forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run([StandardScaler(), KFold(3, shuffle=True, random_state=23), {
         "model": Ridge(), "train_params": {"tol": 0.003, "verbose": 0}, "refit_params": {"alpha": 5.0},

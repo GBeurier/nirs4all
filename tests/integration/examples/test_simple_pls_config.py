@@ -32,11 +32,8 @@ def test_simple_pls_yaml_keeps_headerless_rows(tmp_path: Path, monkeypatch: pyte
         test, = result.predictions.filter_predictions(partition="test", fold_id="final")
 
     data = Path("examples/sample_data/regression")
-    # The features are read in 32 bits. The targets keep the values of the file: 27.53, where 1.10.0 gave 27.530000686645508.
-    x_train, y_train, x_test, y_test = [
-        np.loadtxt(data / f"{name}.csv.gz", delimiter=";", dtype=dtype)
-        for name, dtype in (("Xcal", np.float32), ("Ycal", np.float64), ("Xval", np.float32), ("Yval", np.float64))
-    ]
+    # The run keeps the values of the files: a target is 27.53, where 1.10.0 gave 27.530000686645508.
+    x_train, y_train, x_test, y_test = [np.loadtxt(data / f"{name}.csv.gz", delimiter=";") for name in ("Xcal", "Ycal", "Xval", "Yval")]
     assert (len(x_train), len(x_test)) == (131, 60)
     reference = make_pipeline(MinMaxScaler(), PLSRegression(n_components=10)).fit(x_train, y_train)
     np.testing.assert_array_equal(test["y_true"], y_test)

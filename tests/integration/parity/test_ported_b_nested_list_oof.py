@@ -23,7 +23,7 @@ from ._dagml_cli import dagml_cli_path
 pytestmark = [pytest.mark.parity]
 
 _CV = KFold(2)
-# Replay tolerance of the original comparison; the spectra are stored as float32.
+# Replay tolerance of the original comparison.
 _TOLERANCE = 1e-5
 _SCALED = make_pipeline(StandardScaler(), MinMaxScaler(), Ridge(alpha=1.0))
 _WRAPPED = {"preprocessing": StandardScaler()}
@@ -49,7 +49,7 @@ def test_nested_list_fits_inside_each_fold_and_replays_the_best_model(tmp_path, 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
     rng = np.random.default_rng(123)
     # Unequal column scales make a transform learned on the wrong rows visible.
-    x = (rng.normal(size=(18, 8)) * np.arange(1, 9)).astype(np.float32)
+    x = rng.normal(size=(18, 8)) * np.arange(1, 9)
     y = 2 * x[:, 0] - x[:, 1] + rng.normal(size=18)
     pipeline, estimators = _RECIPES[recipe]
 

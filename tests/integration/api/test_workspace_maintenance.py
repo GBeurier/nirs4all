@@ -17,9 +17,8 @@ from nirs4all.data import MergeReport, Predictions, SpectroDataset
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.storage import WorkspaceStore
 
-# A dataset holds spectra in single precision, so scikit-learn fits the same numbers.
-X = np.random.default_rng(4).normal(size=(30, 4)).astype(np.float32)
-Y = X[:, 0].astype(float) + X[:, 1].astype(float) ** 2
+X = np.random.default_rng(4).normal(size=(30, 4))
+Y = X[:, 0] + X[:, 1] ** 2
 TRAIN, TEST = np.arange(21), np.arange(21, 30)
 NAMES = np.array([f"s{i // 3}" for i in range(30)])
 FOLDS = 3

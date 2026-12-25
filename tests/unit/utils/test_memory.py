@@ -24,8 +24,8 @@ class TestEstimateDatasetBytes:
 
         estimated = estimate_dataset_bytes(dataset)
 
-        # Feature: 100 samples x 1 processing x 50 features x 4 bytes = 20000
-        expected_features = 100 * 1 * 50 * 4
+        # Feature: 100 samples x 1 processing x 50 features x 8 bytes = 40000
+        expected_features = 100 * 1 * 50 * 8
         # Targets: "raw" (float64, 100 * 8) + "numeric" (float64, 100 * 8)
         expected_targets = sum(
             arr.nbytes for arr in dataset._targets._data.values()
@@ -45,7 +45,7 @@ class TestEstimateDatasetBytes:
 
         estimated = estimate_dataset_bytes(dataset)
 
-        expected = (50 * 1 * 30 * 4) + (50 * 1 * 20 * 4)
+        expected = (50 * 1 * 30 * 8) + (50 * 1 * 20 * 8)
         assert estimated == expected
 
     def test_empty_dataset(self):

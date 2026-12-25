@@ -22,7 +22,7 @@ pytestmark = pytest.mark.sklearn
 
 def test_target_paths_follow_each_model_and_training_scope(tmp_path: Path) -> None:
     rng = np.random.default_rng(744)
-    x = rng.normal(size=(36, 5)).astype("float32")
+    x = rng.normal(size=(36, 5))
     y = np.exp(0.65 * x[:, 0].astype(float)) + 0.1 * rng.normal(size=36)
     splitter = KFold(3, shuffle=True, random_state=5)
     recipe = [
@@ -91,20 +91,18 @@ def published_target_chain(tmp_path_factory: pytest.TempPathFactory, request: py
     data.set_task_type("regression")
     data.add_samples(X, indexes={"partition": "train"})
     data.add_targets(y.ravel())
-    # SpectroDataset admits float32 features; use precisely that training input.
-    X_train = X.astype(np.float32)
-    np.testing.assert_array_equal(data.x({"partition": "train"}), X_train)
+    np.testing.assert_array_equal(data.x({"partition": "train"}), X)
     second_class = PowerTransformer if getattr(request, "param", False) else MinMaxScaler
     second_params = {"standardize": False} if second_class is PowerTransformer else {}
     first = StandardScaler().fit(y)
     second = second_class(**second_params).fit(first.transform(y))
-    model = Ridge().fit(X_train, second.transform(first.transform(y)).ravel())
+    model = Ridge().fit(X, second.transform(first.transform(y)).ravel())
     fresh = X[::-1] + 0.125
     sample_ids = [f"fresh.{i}" for i in [3, 10, 4, 1, 9, 2, 5, 6]]
-    scaled = model.predict(fresh.astype(np.float32)).astype(np.float64).reshape(-1, 1)
+    scaled = model.predict(fresh).reshape(-1, 1)
     expected = first.inverse_transform(second.inverse_transform(scaled)).ravel()
-    omitted = Ridge().fit(X_train, first.transform(y).ravel())
-    without_second = first.inverse_transform(omitted.predict(fresh.astype(np.float32)).astype(np.float64)[:, None]).ravel()
+    omitted = Ridge().fit(X, first.transform(y).ravel())
+    without_second = first.inverse_transform(omitted.predict(fresh)[:, None]).ravel()
     if second_class is PowerTransformer:
         assert np.max(np.abs(without_second - expected)) > 1
     else:

@@ -18,7 +18,7 @@ from nirs4all.workspace.store import WorkspaceStore
 
 def _measurements():
     rng = np.random.default_rng(42)
-    x = rng.normal(size=(36, 5)).astype(np.float32)
+    x = rng.normal(size=(36, 5))
     y = x @ np.arange(1., 6.) + rng.normal(0, .1, 36)
     return x, y
 

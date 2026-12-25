@@ -101,7 +101,7 @@ def cohort() -> tuple[list[np.ndarray], np.ndarray, list[np.ndarray]]:
     rng = np.random.default_rng(42)
 
     def spectra(rows: int, width: int) -> np.ndarray:
-        return (rng.normal(size=(rows, width)).cumsum(axis=1) + 10).astype(np.float32)
+        return rng.normal(size=(rows, width)).cumsum(axis=1) + 10
 
     blocks = [spectra(TOTAL, 24), spectra(TOTAL, 16)]
     y = blocks[0][:, 5] - blocks[0][:, 12] + 0.5 * blocks[1][:, 3] + rng.normal(scale=0.1, size=TOTAL)
@@ -247,7 +247,7 @@ def test_grouped_stacking_never_splits_a_group_between_fit_and_validation(cohort
     fitted: list[frozenset[int]] = []
     original = PLSRegression.fit
     monkeypatch.setattr(PLSRegression, "fit", lambda model, features, target, **kwargs: (
-        fitted.append(frozenset(row_of[np.asarray(row, dtype=np.float32).tobytes()] for row in features)), original(model, features, target, **kwargs))[1])
+        fitted.append(frozenset(row_of[np.asarray(row).tobytes()] for row in features)), original(model, features, target, **kwargs))[1])
     pipeline = [{"split": GroupKFold(3), "group": "group"}, _pls(), {"model": MetaModel(Ridge())}]
     with nirs4all.run(pipeline, _dataset([x], y, groups), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)

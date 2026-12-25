@@ -291,7 +291,7 @@ def test_cv_without_refit_uses_native_scores_and_no_refit_artifact(monkeypatch, 
 
 
 def _sweep_reference(case: str) -> dict[str, Any]:
-    """Read the plain SDK 1.10.0 measurements of the same sweep and data."""
+    """Read the scikit-learn results in float64 for the same sweep and data. In float32 they are the SDK 1.10.0 measurements."""
     fixture = Path(__file__).with_name("fixtures") / "historical-sweep-results.json"
     return json.loads(fixture.read_text(encoding="utf-8"))[case]
 

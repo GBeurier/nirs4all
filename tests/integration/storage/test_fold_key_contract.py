@@ -28,8 +28,8 @@ def test_fold_key_roundtrip_trace_chain_store_replay(tmp_path, monkeypatch):
     assert ChainBuilder(trace).build()["fold_artifacts"] == model.artifacts.fold_artifact_ids
 
     rng = np.random.default_rng(16)
-    x = rng.normal(size=(36, 4)).astype(np.float32)
-    y = (2 * x[:, 0] + np.sin(x[:, 1]) + x[:, 2] ** 2).astype(np.float32)
+    x = rng.normal(size=(36, 4))
+    y = (2 * x[:, 0] + np.sin(x[:, 1]) + x[:, 2] ** 2)
     splitter = KFold(3)
     requested = [32, 24, 34, 29]
     probe = x[requested]

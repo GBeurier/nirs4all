@@ -18,7 +18,6 @@ def test_successive_models_preserve_prefix_and_captured_export(tmp_path, monkeyp
     rng = np.random.default_rng(126)
     X = rng.normal(size=(30, 5))
     y = X @ np.arange(1.0, 6.0)
-    X32 = X.astype(np.float32)
     splitter = KFold(n_splits=3, shuffle=True)
     calls = []
     original_split = splitter.split
@@ -34,14 +33,14 @@ def test_successive_models_preserve_prefix_and_captured_export(tmp_path, monkeyp
     assert len(result.runs) == 2
     assert len(calls) == int(with_split)
     expected = [
-        make_pipeline(StandardScaler(), Ridge(0.1)).fit(X32, y).predict(X32),
-        make_pipeline(StandardScaler(), RobustScaler(), Ridge(10)).fit(X32, y).predict(X32),
+        make_pipeline(StandardScaler(), Ridge(0.1)).fit(X, y).predict(X),
+        make_pipeline(StandardScaler(), RobustScaler(), Ridge(10)).fit(X, y).predict(X),
     ]
     fold_memberships = []
     for index, child in enumerate(result.runs):
         assert child._dagml_score_set is not None
         assert child._dagml_refit_artifacts
-        np.testing.assert_allclose(child._dagml_refit_artifacts[0]["estimator"].predict(X32), expected[index], atol=1e-6)
+        np.testing.assert_allclose(child._dagml_refit_artifacts[0]["estimator"].predict(X), expected[index], atol=1e-6)
         rows = child.predictions.filter_predictions(load_arrays=True)
         position = 2 + int(with_split) + 2 * index
         assert {row["step_idx"] for row in rows} == {position}

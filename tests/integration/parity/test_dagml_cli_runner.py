@@ -294,9 +294,6 @@ def test_end_to_end_cli_snv_pls_chain(tmp_path) -> None:
     sklearn_oof: dict[int, float] = {}
     for train_ints, val_ints in folds:
         model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
-        # Native storage dtype (float32) — the engine fits on what dataset.x() returns (no float64 widen);
-        # matching the oracle to it keeps this a true bit-level parity check (cf. the float32-faithful KFold
-        # oracle above), not a float32-vs-float64 noise comparison.
         model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
         for sample_int in val_ints:
             sklearn_oof[sample_int] = float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d"))))[0][0])
@@ -345,9 +342,6 @@ def test_end_to_end_cli_full_vertical_slice(tmp_path) -> None:
     sklearn_oof: dict[int, float] = {}
     for train_ints, val_ints in folds:
         model = make_pipeline(roles.SNV(), PLSRegression(n_components=5))
-        # Native storage dtype (float32) — the engine fits on what dataset.x() returns (no float64 widen);
-        # matching the oracle to it keeps this a true bit-level parity check (cf. the float32-faithful KFold
-        # oracle above), not a float32-vs-float64 noise comparison.
         model.fit(np.asarray(dataset.x({"sample": train_ints}, layout="2d")), np.asarray(dataset.y({"sample": train_ints}), dtype=float))
         for sample_int in val_ints:
             sklearn_oof[sample_int] = float(np.asarray(model.predict(np.asarray(dataset.x({"sample": [sample_int]}, layout="2d"))))[0][0])
@@ -4967,10 +4961,6 @@ def _variant_oof_and_test(dataset, folds, train, test, transforms, model) -> tup
     from sklearn.pipeline import make_pipeline
 
     def xof(ids):
-        # Native storage dtype (float32) — NOT a float64 widening: the engine fits on what
-        # dataset.x_rows() returns (the resolver/node_runner no longer .tolist()/cast to float),
-        # so the oracle must too. A float64 widening shifts inputs ~1e-7, which an ill-conditioned
-        # Ridge (rcond≈2e-8) amplifies past the score tol — a spurious oracle mismatch, not a real one.
         return np.asarray(dataset.x_rows(ids, layout="2d"))
 
     def yof(ids):

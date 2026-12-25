@@ -216,8 +216,8 @@ class TestAggregation:
     def test_best_params_match_each_selected_refit(self, tmp_path):
         """Every retained grid output carries its own selected value and validation evidence."""
         rng = np.random.default_rng(42)
-        x = rng.normal(size=(38, 15)).astype(np.float32)
-        y = (5 * x[:, 0] + 0.1 * x[:, 1] ** 2 + 0.01 * rng.normal(size=len(x))).astype(np.float32)
+        x = rng.normal(size=(38, 15))
+        y = 5 * x[:, 0] + 0.1 * x[:, 1] ** 2 + 0.01 * rng.normal(size=len(x))
         splitter = KFold(3)
         scores, final_predictions = {}, {}
         for alpha in (2, 10):

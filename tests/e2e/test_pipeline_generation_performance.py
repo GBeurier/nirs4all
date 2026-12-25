@@ -17,7 +17,6 @@ from n4m import roles
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from tests import _legacy_oracle
-from tests._historical_snv import HistoricalSNV
 from tests.integration.parity import cases_generators  # noqa: F401 - registers generator cases
 from tests.integration.parity._datasets import dataset_path
 from tests.integration.parity._registry import get as get_case
@@ -326,8 +325,7 @@ def _run_timed_best(
 ) -> tuple[Any, float, list[str], list[dict[str, Any]]]:
     best: tuple[Any, float, list[str]] | None = None
     samples: list[dict[str, Any]] = []
-    # The former engine stores spectra as float32, so both engines get the SNV that rounds. The next test runs roles.SNV.
-    pipeline = [HistoricalSNV() if isinstance(step, roles.SNV) else step for step in _pipeline_from_descriptor(descriptor)]
+    pipeline = _pipeline_from_descriptor(descriptor)
     for sample_index in range(repeats):
         result, elapsed, warning_messages = _run_timed(
             engine,

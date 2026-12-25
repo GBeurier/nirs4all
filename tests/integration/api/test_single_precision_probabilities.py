@@ -14,6 +14,19 @@ from nirs4all.operators.models import MetaModel
 TRAIN = 60
 
 
+class SinglePrecisionNB(GaussianNB):
+    """A classifier that computes in float32, as neural networks and XGBoost do."""
+
+    def fit(self, X, y, sample_weight=None):
+        return super().fit(np.asarray(X, dtype=np.float32), y, sample_weight)
+
+    def predict(self, X):
+        return super().predict(np.asarray(X, dtype=np.float32))
+
+    def predict_proba(self, X):
+        return super().predict_proba(np.asarray(X, dtype=np.float32))
+
+
 def _spectra():
     """Rows for which GaussianNB of scikit-learn misses a sum of one by more than 1e-6."""
     rng = np.random.default_rng(3)
@@ -39,7 +52,7 @@ def _dataset(X, classes):
                          ids=["folds", "repeated_folds"])
 def test_float32_probabilities_equal_scikit_learn(splitter, tmp_path):
     X, classes, expected = _spectra()
-    with nirs4all.run([splitter, {"model": GaussianNB()}], _dataset(X, classes), verbose=0, save_charts=False,
+    with nirs4all.run([splitter, {"model": SinglePrecisionNB()}], _dataset(X, classes), verbose=0, save_charts=False,
                       random_state=0, workspace_path=tmp_path / "run") as result:
         row = next(item for item in result.predictions.filter_predictions(partition="test", load_arrays=True)
                    if str(item["fold_id"]) == "final")
@@ -49,13 +62,13 @@ def test_float32_probabilities_equal_scikit_learn(splitter, tmp_path):
 
 def test_float32_probabilities_feed_a_stack(tmp_path):
     X, classes, _ = _spectra()
-    pipeline = [StratifiedKFold(4), {"model": GaussianNB()}, {"model": MetaModel(LogisticRegression(), use_proba=True)}]
+    pipeline = [StratifiedKFold(4), {"model": SinglePrecisionNB()}, {"model": MetaModel(LogisticRegression(), use_proba=True)}]
     with nirs4all.run(pipeline, _dataset(X, classes), verbose=0, save_charts=False, random_state=0,
                       workspace_path=tmp_path / "run") as result:
         assert 0.4 < result.best_score <= 1
 
 
-@pytest.mark.parametrize("model", [GaussianNB, lambda: LogisticRegression(max_iter=1000)], ids=["naive_bayes", "logistic"])
+@pytest.mark.parametrize("model", [SinglePrecisionNB, lambda: LogisticRegression(max_iter=1000)], ids=["naive_bayes", "logistic"])
 def test_float32_classifiers_of_a_partial_source_feed_a_stack(model, tmp_path):
     rng = np.random.default_rng(3)
     classes = np.arange(36) % 3

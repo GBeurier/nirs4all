@@ -86,10 +86,7 @@ CASES: dict[str, tuple[Any, list[Any], list[Any]]] = {
 def test_the_error_of_the_folds_chooses_the_candidate(case: str, tmp_path: Path) -> None:
     folds, recipe, candidates = CASES[case]
     rng = np.random.default_rng(4)
-    # The SDK stores 32-bit spectra. scikit-learn reads them as they are, and n4m as 64-bit numbers.
-    x = np.float32(rng.normal(size=(TOTAL, 14)).cumsum(axis=1) + 8)
-    if "sklearn" not in case:
-        x = x.astype(float)
+    x = rng.normal(size=(TOTAL, 14)).cumsum(axis=1) + 8
     y = 3 * (x[:, 3] - x[:, 9]) + rng.normal(size=TOTAL) + 30
     x_train, y_train = x[:TRAIN], y[:TRAIN]
     if isinstance(folds, list):
