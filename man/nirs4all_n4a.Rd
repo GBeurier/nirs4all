@@ -165,10 +165,10 @@ model <- nirs4all_n4a_produce("train.json", "recipe.json", "model.n4a",
   methods_library = "/path/to/libn4m.so",
   methods_library_sha256 = "<attested sha256>", embed_training_record = TRUE)
 nirs4all_n4a_inspect("model.n4a")$executability
-pred <- nirs4all_n4a_predict(model, "future.json", partition = "predict",
+prediction <- nirs4all_n4a_predict(model, "future.json", partition = "predict",
   methods_library = "/path/to/libn4m.so",
   methods_library_sha256 = "<attested sha256>")
-pred$values
+prediction$values
 # Keep the fitted scaler and fit another Ridge on the samples of a second instrument.
 moved <- nirs4all_n4a_retrain(model, "instrument-b.json", "model-b.n4a",
   methods_library = "/path/to/libn4m.so",

@@ -66,6 +66,7 @@ n4a_files <- quote({
   targets <- cbind(protein = protein, moisture = 10 - spectra[, 3])
   io_record("train.json", rownames(spectra), spectra, targets)
   io_record("train-v2.json", rownames(spectra), spectra + 0.01, targets)
+  io_record("instrument-b.json", rownames(spectra), 1.02 * spectra, targets)
   io_record("future.json", c("new.2", "new.1"), spectra[2:1, ] + 0.02)
   writeLines('{"steps": [{"method_id": "preprocessing.scaling.standard_scale", "role": "transformer", "params": {}},
     {"method_id": "models.regularized.ridge", "role": "regressor", "params": {"scale_x": false}}],
