@@ -446,9 +446,8 @@ function features(dataset) {
     ? Array.from({ length: rows }, (_, index) => `sample.${index}`)
     : supplied.slice();
   if (new Set(sampleIds).size !== rows
-    || sampleIds.some((id) => typeof id !== 'string' || id.length === 0 || id.length > 128
-      || !/^[A-Za-z0-9_.:-]+$/.test(id))) {
-    throw new TypeError('Archive V2 sample IDs must be distinct bounded identity strings.');
+    || sampleIds.some((id) => typeof id !== 'string' || id.length === 0)) {
+    throw new TypeError('Archive V2 sample IDs must be distinct non-empty strings.');
   }
   return { X, rows, cols, sampleIds };
 }

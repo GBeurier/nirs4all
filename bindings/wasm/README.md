@@ -265,8 +265,8 @@ Supply the same feature schema on replay. Keep the exported JSON text
 intact for signed package fields. Use BigInt for integer operands outside
 the safe Number range. Training now preserves binary64 measurements through
 IO. Older JS workflows rounded them to float32 before fitting and prediction,
-so results can change. IO's DAG package requires training sample and group
-identifiers of up to 128 ASCII letters, digits, hyphens, underscores or dots.
+so results can change. A sample or group name is any text of 1 to 128
+characters without control characters. It is never changed.
 Keep dependent samples in the same declared fold or use an admitted
 group-aware split. Core refuses missing weights and leaking folds.
 

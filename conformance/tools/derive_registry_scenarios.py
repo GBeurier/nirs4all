@@ -426,7 +426,14 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     write(data / "native_dense_14x3.numeric_like_ids.query.json", q)
     anchor("native.structural.numeric_like_ids", *scale_ridge, [{"alpha": 0.25}, {"alpha": 4.0}], "task item 3 (int64/uint64 and string IDs)", rec=rec, q=q)
     variant("integer_ids", rename([2**53 + i for i in range(14)]))
-    variant("non_ascii_ids", rename(["éch-%02d" % i for i in range(14)]))
+    # Any text without a control character names a row, and it is never changed.
+    texts = ["Blé dur 12", "Blé dur 12 ", " Lot 1 é/1", "Lot 1\\1", 'n° "3"', "l'été", "小麦 1", "🌾", "..", "1e+30", "{}", "a,b;c", "é" * 128, "S:1"]
+    swap = dict(zip(tricky, texts, strict=True))
+    rec = variant("any_text_ids", rename(texts))
+    q = {"sample_ids": [swap.get(name, "Échantillon neuf") for name in q["sample_ids"]], "x": q["x"]}
+    write(data / "native_dense_14x3.any_text_ids.query.json", q)
+    anchor("native.structural.any_text_ids", *scale_ridge, [{"alpha": 0.25}, {"alpha": 4.0}], "names of samples as laboratories write them", rec=rec, q=q)
+    variant("control_character_ids", rename(["Lot\t%02d" % i for i in range(14)]))
 
     def duplicate(rec):
         rec["dataset"]["sample_ids"][1] = rec["dataset"]["sample_ids"][0]

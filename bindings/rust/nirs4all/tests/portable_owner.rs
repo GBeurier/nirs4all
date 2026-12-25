@@ -45,15 +45,15 @@ fn public_no_fit_plan_preserves_flags_and_refuses_controls_without_a_library() {
         "unsupported intent must precede any native load: {error}"
     );
     let invalid_id = json!({"schema_version":1,"definition":[{"model":{"class":"n4m.PLS","params":{"n_components":1}}}],
-        "dataset":{"X":[[1.0],[2.0]],"y":[1.0,2.0],"sample_ids":["external:040","external_039"]}});
+        "dataset":{"X":[[1.0],[2.0]],"y":[1.0,2.0],"sample_ids":["Lot\t1","Lot 2"]}});
     let error = nirs4all::portable_execution::run(
         &invalid_id,
         std::path::Path::new("/missing/native/library"),
     )
     .unwrap_err();
     assert!(
-        error.contains("sample id 'external:040' is not a dag-ml identifier"),
-        "IO must refuse the verbatim unsupported declared ID before native load: {error}"
+        error.contains(r#"sample id "Lot\t1" is not a name of 1 to 128 characters"#),
+        "IO must refuse a name with a control character before native load: {error}"
     );
 }
 

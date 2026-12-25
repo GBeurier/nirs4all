@@ -102,7 +102,7 @@ test('host matrix and identity contracts refuse before archive validation', asyn
       ...dataset,
       sampleIds: ['predict.0', 'predict.0'],
     }),
-    /distinct bounded identity strings/,
+    /distinct non-empty strings/,
   );
 
   const neverIterate = {

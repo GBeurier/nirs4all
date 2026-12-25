@@ -1,12 +1,12 @@
 schema: nirs4all.test-scenario.v0
-id: native.structural.non_ascii_ids_refused
-title: "Non-ASCII sample IDs are refused"
+id: native.structural.control_character_ids_refused
+title: "A sample name with a tab is refused"
 families: [T05]
 origin:
   kind: new
   ref: "task item 3"
 route: native
-data: data/native_dense_14x3.non_ascii_ids.json
+data: data/native_dense_14x3.control_character_ids.json
 operations: [fit]
 recipe:
   steps:
@@ -15,4 +15,4 @@ recipe:
   candidates:
     - {alpha: 1.0}
 expect:
-  outcome: {refused: "is not a dag-ml identifier"}
+  outcome: {refused: "without control characters"}

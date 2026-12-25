@@ -1,0 +1,58 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "names of samples as laboratories write them",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 1.0658141036401503e-14,
+   "max_abs_replay": 1.0658141036401503e-14
+  }
+ },
+ "selection": {
+  "ranked_scores": [
+   3.664620070592319,
+   6.694536334508838
+  ],
+  "selected_patch": {
+   "alpha": 0.25
+  }
+ },
+ "oof": {
+  "Bl\u00e9 dur 12": -14.632199123655985,
+  " Lot 1 \u00e9/1": -10.988086182040094,
+  "n\u00b0 \"3\"": -6.016070830854668,
+  "\u5c0f\u9ea6 1": -7.21980751275351,
+  "..": 1.7920825246941967,
+  "{}": -4.259503780719385,
+  "Bl\u00e9 dur 12 ": 1.8705171531936176,
+  "Lot 1\\1": 2.6705933135044764,
+  "l'\u00e9t\u00e9": 5.123895667307776,
+  "\ud83c\udf3e": 5.9731568944029005,
+  "1e+30": 8.385471692552645,
+  "a,b;c": 9.283917986432034
+ },
+ "replay": {
+  "sample_ids": [
+   "Bl\u00e9 dur 12 ",
+   "Bl\u00e9 dur 12",
+   "l'\u00e9t\u00e9",
+   "n\u00b0 \"3\"",
+   "\ud83c\udf3e",
+   "\u5c0f\u9ea6 1",
+   "\u00c9chantillon neuf"
+  ],
+  "values": [
+   2.420089218587406,
+   -11.009483314425333,
+   6.832702449665002,
+   -5.6360431551738674,
+   9.173444869106197,
+   -4.576403306631167,
+   2.606944202599888
+  ]
+ }
+}

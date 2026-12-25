@@ -183,6 +183,96 @@ fn native_candidates_select_oof_refit_and_relocated_archive_replays() {
     assert!(predicted.outputs[0].predictions[0].values[0][0].is_finite());
 }
 
+/// CSV file, IO, DMD, DAG-ML, Methods, archive and replay with the names of a laboratory.
+/// The same rows with plain names must give the same numbers.
+#[test]
+fn sample_names_of_a_laboratory_go_through_the_whole_workflow() {
+    let library =
+        PathBuf::from(std::env::var_os("N4M_LIBRARY_PATH").expect("exact Methods library"))
+            .canonicalize()
+            .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let long = "é".repeat(128);
+    let plain: Vec<String> = (0..8).map(|row| format!("S{row}")).collect();
+    let texts = [
+        "Blé dur 12",
+        "Lot 1 é/1",
+        "Lot 1\\1",
+        "l'été",
+        "小麦 1",
+        "1e+30",
+        "..",
+        &long,
+    ];
+    let mut results = Vec::new();
+    for (run, names) in [plain, texts.map(str::to_owned).to_vec()]
+        .iter()
+        .enumerate()
+    {
+        let data = directory.path().join(format!("data{run}.csv"));
+        let mut csv = "sample_id,y,1100,1150,1200,1250,1300\n".to_owned();
+        for (row, name) in names.iter().enumerate() {
+            let x: Vec<f64> = (0..5)
+                .map(|col| (((row + 1) * (col + 1)) as f64 * 0.13).sin() + row as f64 * 0.11)
+                .collect();
+            let cells: Vec<String> = x.iter().map(ToString::to_string).collect();
+            csv.push_str(&format!(
+                "{name},{},{}\n",
+                2.0 * x[0] - x[2],
+                cells.join(",")
+            ));
+        }
+        fs::write(&data, csv).unwrap();
+        let loaded = load_spectrum_dataset_package(&data).unwrap();
+        let archive_path = directory.path().join(format!("model{run}.n4a"));
+        let outcome = run_dense_regression_workflow(DenseRegressionWorkflowRequest {
+            dataset: &loaded.package,
+            source_id: &loaded.source_id,
+            components: &[1, 2],
+            preprocessing: DenseRegressionPreprocessing::SnvSavitzkyGolay,
+            methods_library_path: &library,
+            archive_path: &archive_path,
+            run_id: "run:workflow:names",
+        })
+        .unwrap();
+        let oof = &outcome.training.oof_averages[0].predictions;
+        let mut by_row: Vec<(usize, Vec<f64>)> = oof
+            .unit_ids
+            .iter()
+            .zip(&oof.values)
+            .map(|(unit, value)| {
+                let name = serde_json::to_value(unit).unwrap()["id"].clone();
+                let row = names.iter().position(|n| name == n.as_str());
+                (row.expect("the name is unchanged"), value.clone())
+            })
+            .collect();
+        by_row.sort_by_key(|(row, _)| *row);
+        let predicted = predict_methods_archive_v2_matrix(
+            &load_archive_v2(&archive_path).unwrap(),
+            MethodsArchiveMatrixPredictRequest {
+                sample_ids: vec![names[0].as_str().into()],
+                x: vec![vec![1.0, 1.8, 3.2, 4.1, 5.3]],
+                expected_target_names: vec!["y".into()],
+                methods_library_path: library.clone(),
+                methods_library_sha256: format!(
+                    "{:x}",
+                    Sha256::digest(fs::read(&library).unwrap())
+                ),
+                request_id: "request:workflow:names".into(),
+                outcome_id: "outcome:workflow:names".into(),
+                run_id: RunId::new("run:workflow:names").unwrap(),
+                warnings: vec![],
+                diagnostics: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let block = &predicted.outputs[0].predictions[0];
+        assert_eq!(block.sample_ids[0].as_str(), names[0]);
+        results.push((by_row, block.values.clone()));
+    }
+    assert_eq!(results[0], results[1]);
+}
+
 #[test]
 fn archive_destination_guard_refuses_collisions_and_missing_parents() {
     let directory = tempfile::tempdir().unwrap();
