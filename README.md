@@ -58,7 +58,7 @@ change, renamed ids, changed numerical results). Dependencies on packages from
 other nirs4all repositories accept every patch of one tested minor series. R
 can express an upper bound only by repeating a package entry, so `DESCRIPTION`
 declares lower bounds only (`n4m (>= 1.11.0)`, `dagml (>= 0.13.0)`,
-`dagmldata (>= 0.3.0)`, `nirs4allformats (>= 0.6.0)`, and
+`dagmldata (>= 0.4.0)`, `nirs4allformats (>= 0.6.0)`, and
 `nirs4allio (>= 0.8.0)`). The tested R Formats and IO series are 0.6 and 0.8.
 See [NEWS](NEWS.md) for the exact qualification cohort.
 Moving to a new minor series requires explicit qualification and a consumer
