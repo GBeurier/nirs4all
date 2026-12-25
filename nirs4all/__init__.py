@@ -203,11 +203,6 @@ if TYPE_CHECKING:
 _LAZY_EXPORTS = {
     'NativeMultimodal': ('nirs4all_core', 'NativeMultimodal'),
     'run_multimodal': ('nirs4all_core', 'run_multimodal'),
-    'push_results': ('.api.server', 'push_results'),
-    'push_archive': ('.api.server', 'push_archive'),
-    'fetch_archive': ('.api.server', 'fetch_archive'),
-    'pull_scores': ('.api.server', 'pull_scores'),
-    'pull_public_scores': ('.api.server', 'pull_public_scores'),
     'load_native_tuning': ('.api.public_tuning', 'load_native_tuning'),
     'generate_variants': ('.api.public_tuning', 'generate_variants'),
     'resume_native_tuning': ('.api.public_tuning', 'resume_native_tuning'),
@@ -362,11 +357,6 @@ def __dir__() -> list[str]:
 
 # Make commonly used classes available at package level
 __all__ = [
-    "push_results",
-    "push_archive",
-    "fetch_archive",
-    "pull_scores",
-    "pull_public_scores",
     "generate_variants",
     "load_native_tuning",
     "resume_native_tuning",
