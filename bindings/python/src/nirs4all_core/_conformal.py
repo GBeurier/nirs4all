@@ -69,13 +69,12 @@ def calibrate(model: Workflow | str | Path, data: Any, *, coverages: Any = (0.9,
     return CalibratedWorkflow(target, record["calibration"])
 
 
-def _column(values: Any) -> list[Any] | None:
-    # JSON has no NaN: Core names the row of a null.
+def _column(values: Any) -> Any:
     values = values.tolist() if hasattr(values, "tolist") else values
-    if values is None:
-        return None
-    return [_column(v) if isinstance(v, (list, tuple)) or hasattr(v, "tolist")
-            else None if isinstance(v, float) and not math.isfinite(v) else v for v in values]
+    if isinstance(values, (list, tuple, set, frozenset)):
+        return [_column(value) for value in values]
+    # JSON has no NaN: Core names the row of a null.
+    return None if isinstance(values, float) and not math.isfinite(values) else values
 
 
 def _matrix(values: Any) -> list[list[Any]] | None:

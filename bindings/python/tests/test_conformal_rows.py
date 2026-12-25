@@ -37,6 +37,10 @@ def test_an_overlap_with_the_training_samples_warns():
     with pytest.warns(UserWarning, match="1 of 3 calibration samples were used to train or select this model: b"):
         calibration = core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], training_ids=["b"])
     assert calibration["guarantee"] == "invalidated"
+    # A list of NumPy strings, a set and a tuple are names too.
+    with pytest.warns(UserWarning, match="1 of 3 calibration samples"):
+        same = core.calibrate_predictions(tuple(MEASURED), list(PREDICTED), list(SCANS), coverages=(0.5,), training_ids={"b"})
+    assert same == calibration
     with pytest.warns(UserWarning, match="nobody could check"):
         core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5])
 
