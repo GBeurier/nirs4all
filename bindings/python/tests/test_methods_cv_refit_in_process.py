@@ -153,6 +153,13 @@ class MethodsCvRefitInProcessTests(unittest.TestCase):
         self.assertEqual(len(payload["selected_refit_variant_ids"]), 1)
         variants = {report.get("variant_id") for report in payload["scores"]["reports"] if report.get("fold_id") == "avg"}
         self.assertEqual(len(variants), 3)
+        # Every call has its time: two steps in three folds for each variant, then the refit of the best one.
+        calls = [(call["phase"], call["variant_id"]) for call in payload["node_timings"]]
+        self.assertTrue(all(call["elapsed_ns"] > 0 for call in payload["node_timings"]))
+        self.assertEqual(sorted(calls), sorted([
+            *(("FIT_CV", variant["variant_id"]) for variant in payload["variant_catalog"] for _ in range(6)),
+            *(("REFIT", variant) for variant in payload["selected_refit_variant_ids"] for _ in range(2)),
+        ]))
 
     def test_classifier_scores_class_ids(self) -> None:
         envelope = _envelope()

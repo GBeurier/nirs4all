@@ -2790,7 +2790,7 @@ pub fn run_cv_refit_methods_in_process<'py>(
                         }
                     }
                     let scores = context.build_score_set(plan.id.clone(), None);
-                    serde_json::json!({"node_results":results,"scores":scores,"phase":Phase::Refit})
+                    serde_json::json!({"node_results":results,"scores":scores,"phase":Phase::Refit,"node_timings":context.node_timings()})
                 }
                 Campaign::Cv(campaign) => {
                     let raw = InMemoryDataProvider::with_envelope(owner, envelope)?;
