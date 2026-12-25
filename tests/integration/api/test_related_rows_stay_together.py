@@ -172,8 +172,10 @@ class _RowRecorder(LinearRegression):
         return self
 
 
-@pytest.mark.parametrize("relation", ["repetition", "group_by"])
-@pytest.mark.parametrize("recipe", ["residual", "grouped", "individual"])
+@pytest.mark.parametrize(("relation", "recipe"), [
+    *((relation, recipe) for relation in ("repetition", "group_by") for recipe in ("residual", "grouped", "individual", "choice")),
+    ("group_by", "branch"),
+])
 def test_inner_fits_never_separate_related_rows(relation: str, recipe: str) -> None:
     """Every fit, inner ones included, holds both measurements of a sample or neither."""
     from nirs4all.operators.models.residual import ResidualModel
@@ -181,12 +183,15 @@ def test_inner_fits_never_separate_related_rows(relation: str, recipe: str) -> N
     X = np.column_stack([RNG.normal(size=(76, 7)), np.arange(76.0)])
     dataset = _dataset(60, {"sample": [f"s{i // 2}" for i in range(76)]}, repetition="sample" if relation == "repetition" else None, X=X, y=X[:, 0] + X[:, 1])
     split = KFold(3, shuffle=True, random_state=3) if relation == "repetition" else {"split": GroupKFold(3), "group_by": "sample"}
-    model = (
-        {"model": ResidualModel(base=_RowRecorder("base"), learner=_RowRecorder("learner"))} if recipe == "residual" else
-        {"model": _RowRecorder(), "finetune_params": {"n_trials": 2, "sampler": "grid", "approach": recipe, "model_params": {"alpha": [0.0, 1.0]}}}
-    )
+    approach = recipe if recipe == "individual" else "grouped"
+    search = {"model": _RowRecorder(), "finetune_params": {"n_trials": 2, "sampler": "grid", "approach": approach, "model_params": {"alpha": [0.0, 1.0]}}}
+    steps = {
+        "residual": [{"model": ResidualModel(base=_RowRecorder("base"), learner=_RowRecorder("learner"))}],
+        "choice": [{"_or_": [search, {"model": Ridge()}]}],
+        "branch": [{"branch": {"first": [search], "second": [{"model": Ridge()}]}}, {"merge": "predictions"}, {"model": Ridge()}],
+    }.get(recipe, [search])
     _RowRecorder.fits = []
-    _run([split, model], dataset)
+    _run([split, *steps], dataset)
     assert len({rows for _tag, rows in _RowRecorder.fits}) > 4, "the inner fits must be observed"
     assert all((row ^ 1) in rows for _tag, rows in _RowRecorder.fits for row in rows)
 

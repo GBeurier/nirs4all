@@ -637,6 +637,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example with three scans per sample, a nearest-neighbours model chose 1
   neighbour, with a test RMSE of 1.530. It now chooses 30, with 0.870. The
   inner folds now keep the groups together.
+- **Recheck a model with `finetune_params` inside `_or_` or a `branch` with a merge.** The
+  search did not see the splitter of the recipe. It used one draw of 20 % of the training rows
+  instead of the folds, without a message, and could separate a group. The scores of the outer
+  folds were right. The same model written as an ordinary step chose its values correctly.
+- **Recheck a model with a list or a range in `finetune_params.train_params`.** The search
+  found the best value, and the final model was trained without it: `Ridge()` with
+  `alpha=1` in one example, where the search had chosen 0.001. The winner now has this value,
+  unless `train_params` or `refit_params` of the step give another one. A fixed value, such as
+  fewer `epochs`, still acts on the trials only.
 - **Recheck `ResidualModel` on data with repetitions.** Its inner folds
   separated the replicates of one sample, so its scores were too good: 1.41 on
   a target without any signal. They now keep them together: 13.15. With

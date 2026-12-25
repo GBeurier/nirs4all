@@ -355,9 +355,18 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
         context["operator_json"] = json.dumps(serialize_component(splitter))
     else:
         context["folds_json"] = json.dumps([[[int(row) for row in rows] for rows in fold] for fold in declared_folds])
-    result = []
-    for step in pipeline:
-        config = step.get("finetune_params") if isinstance(step, dict) else None
+
+    def attach(step: Any) -> Any:
+        if isinstance(step, list):
+            steps = [attach(item) for item in step]
+            return steps if any(new is not old for new, old in zip(steps, step, strict=True)) else step
+        if not isinstance(step, dict):
+            return step
+        # The model step can be a choice of a generator, or belong to a branch.
+        nested = {key: attach(value) for key, value in step.items() if key != "finetune_params"}
+        if any(nested[key] is not step[key] for key in nested):
+            step = {**step, **nested}
+        config = step.get("finetune_params")
         if isinstance(config, dict) and is_host_finetune(config) and config.get("approach", "grouped") == "grouped":
             if distance_prefix and "distance_prefix_json" not in context:
                 # This metadata is captured before the main run strips charts
@@ -366,13 +375,13 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
 
                 prefix = _unwrap_preprocessing_steps(_strip_chart_steps(list(distance_prefix)))
                 context["distance_prefix_json"] = json.dumps(serialize_component(prefix))
-            result.append({**step, "finetune_params": {**config, "__dagml_inner_splitter": context}})
-        elif isinstance(config, dict) and is_host_finetune(config) and (split_options.get("group_by") or split_options.get("legacy_group")):
+            return {**step, "finetune_params": {**config, "__dagml_inner_splitter": context}}
+        if isinstance(config, dict) and is_host_finetune(config) and (split_options.get("group_by") or split_options.get("legacy_group")):
             # One holdout replaces the folds, but it still may not separate the declared groups.
-            result.append({**step, "finetune_params": {**config, "__dagml_inner_splitter": {**context, "single_holdout": True}}})
-        else:
-            result.append(step)
-    return result
+            return {**step, "finetune_params": {**config, "__dagml_inner_splitter": {**context, "single_holdout": True}}}
+        return step
+
+    return [attach(step) for step in pipeline]
 
 
 def _holdout_splitter(engine: str, seed: int) -> Any:
@@ -812,6 +821,11 @@ def run_scoped_finetune(
         if optimizer is not None:
             optimizer.close()
     evidence["scope"] = scope
+    # A fixed value of train_params serves the trials only. A searched one belongs to the winner.
+    winner = dict(decode_constructor_value(evidence["selected_params"]))
+    for key, spec in (params.get("train_params") or {}).items():
+        if (name := f"{TRIAL_TRAIN_PREFIX}{key}") in winner and winner[name] != spec:
+            winner[key] = winner.pop(name)
     if failed_trials:
         evidence["failed_trials"] = failed_trials
     if training_controls:
@@ -822,7 +836,7 @@ def run_scoped_finetune(
         for candidate in evidence["trials"]:
             model_params, sampled_fit = split_trial_fit_overrides(candidate["params"])
             candidate["effective_model_params"] = {**model_params, **model_overrides, **sampled_fit}
-        selected_model_params, _ = split_trial_fit_overrides(evidence["selected_params"])
+        selected_model_params, _ = split_trial_fit_overrides(encode_constructor_value(winner))
         evidence["effective_selected_model_params"] = {**selected_model_params, **model_overrides}
     evidence["evaluation"] = {"role": "inner_parameter_selection", "outer_validation_used": False, "test_used": False}
     evidence["evaluation"].update({"approach": params.get("approach", "grouped"),
@@ -846,4 +860,4 @@ def run_scoped_finetune(
         evidence["optimizer"]["study_name"] = study.study_name
     if evidence["selected_trial_index"] != best_trial_number:
         raise RuntimeError("Native selection and optimizer incumbent disagree")
-    return dict(decode_constructor_value(evidence["selected_params"])), evidence
+    return winner, evidence

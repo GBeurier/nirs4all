@@ -244,8 +244,10 @@ built-in `{"use_all_partitions": True}` PLSRegression no-op remains accepted.
 
 The deterministic DAG-ML HPO lowering still rejects
 `finetune_params.train_params`. The host Optuna/n4m profiles sample supported
-estimator fit controls inside each trial; the terminal fit still uses the
-step-level `train_params` and `refit_params`. Changes to these scopes can change the deployed predictor, so an
+estimator fit controls inside each trial. A fixed value acts on the trials only.
+The best value of a searched control also trains the model of the fold and the
+final model, unless the step-level `train_params` or `refit_params` name the same
+control. Changes to these scopes can change the deployed predictor, so an
 earlier conformal calibration must be renewed.
 
 (planned-full-dag-tuning)=

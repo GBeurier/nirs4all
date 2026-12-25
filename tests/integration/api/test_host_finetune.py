@@ -851,3 +851,21 @@ def test_a_search_behind_a_methods_step_fits_that_step_in_each_inner_fold(tmp_pa
 
     # The host route passes the output of StandardScaler on as float32.
     assert score(getattr(roles, name)()) == pytest.approx(score(HostStep()), abs=1e-6)
+
+
+@pytest.mark.parametrize("engine", ["optuna", "n4m"])
+def test_a_searched_training_parameter_reaches_the_final_model(engine, tmp_path):
+    """A fixed value of ``train_params`` serves the trials only."""
+    import nirs4all
+
+    X, y = _data()
+
+    def fitted(sampled, **step):
+        search = {"engine": engine, "n_trials": 8, "seed": 1, "sampler": "random", "model_params": {"fit_intercept": [True, False]}, "train_params": sampled}
+        with nirs4all.run([KFold(3), {"model": Ridge(alpha=7.0), "finetune_params": search, **step}], (X, y), workspace_path=tmp_path, verbose=0, save_charts=False) as result:
+            return result._dagml_refit_artifacts[0]["estimator"].get_params(), result.tuning_result.best_params  # noqa: SLF001
+
+    model, best = fitted({"alpha": [0.001, 5000.0], "tol": 0.01})
+    assert model["alpha"] == best["alpha"] == 0.001
+    assert model["tol"] == Ridge().tol
+    assert fitted({"alpha": [0.001, 5000.0]}, train_params={"alpha": 3.0})[0]["alpha"] == 3.0

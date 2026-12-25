@@ -2315,8 +2315,7 @@ def run_model_node(
             apply_model_training_controls(model, training_metadata, phase)
             if has_training_controls else None
         )
-        # Legacy sampled finetune_params.train_params affect trial fits only.
-        # Terminal CV/refit training uses the step's train/refit_params.
+        # In a trial, finetune_params.train_params replace the step's train_params.
         if not best_params:
             _, sampled_fit_params = split_trial_fit_overrides(_variant_overrides(task, node_id))
             if sampled_fit_params and hasattr(model, "set_params"):
