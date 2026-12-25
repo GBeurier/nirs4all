@@ -1605,6 +1605,10 @@ refused now get a message that says what to write instead.
   rounding, also when it keeps the old names. A model that is sensitive to rounding
   moves more: up to 2 units, for targets up to 128, with `Ridge` and a very small
   `alpha`.
+- **Use fewer components than bands after SNV.** `PLSRegression` finds only 4 components in
+  5 bands after SNV. The fifth one is a rounding error, which is now smaller. In one example
+  the RMSECV with 5 components is 42.3. It was 1.92 in SDK 1.10.0, and it is 1.91 with 4. A
+  warning gives the number of components to use.
 - **Recheck every model that uses one of these `n4m` methods with its default
   values.** They now have the default of the paper or of the reference package. An
   explicit value keeps its results, except with `RobustPLS`. The errors below are

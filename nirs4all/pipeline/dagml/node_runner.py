@@ -2000,6 +2000,23 @@ def _optional_probabilities(
             warnings.warn(text, stacklevel=3)
 
 
+def _warn_components_of_rounding(estimator: Any) -> None:
+    """Say when a PLSRegression has more components than its training spectra. The others are rounding, and its predictions too."""
+    from sklearn.cross_decomposition import PLSRegression
+
+    model = getattr(estimator, "_final_estimator", estimator)
+    if not isinstance(model, PLSRegression):
+        return
+    size = np.linalg.norm(model.x_scores_, axis=0)
+    found = int((size > 1e-12 * size.max()).sum())
+    if found < size.size:
+        warnings.warn(
+            f"PLSRegression(n_components={size.size}) finds only {found} components in its training spectra. The others are rounding errors, "
+            f"so its predictions can be very wrong. Use n_components={max(found, 1)} or less. For example, SNV leaves one component less than there are bands.",
+            stacklevel=2,
+        )
+
+
 def run_model_node(
     task: dict[str, Any],
     resolver: MaterializationResolver,
@@ -2556,6 +2573,7 @@ def run_model_node(
                 # Keep the conversion for sparse outputs on every later transform.
                 # Dense estimators keep their public fitted types and original state.
                 estimator.steps[:-1] = [(name, op if op.densified_ else op.operator) for name, op in estimator.steps[:-1]]
+            _warn_components_of_rounding(estimator)
             if weights is not None:
                 estimator._nirs4all_fit_influence = copy.deepcopy(task["fit_influence"])
         if transfer_request is not None:
