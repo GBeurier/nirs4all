@@ -195,6 +195,15 @@ class ConfigNormalizer:
                     alias_map[normalized_alias] = canonical_key
         return alias_map
 
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def _known_keys() -> frozenset[str]:
+        """Every key of a dataset configuration that has a meaning."""
+        from nirs4all.data.loaders.loader import _LOADING_PARAM_KEYS, _TABLE_OPTIONS
+
+        plain = {"target_column", "partition", "partitions", "fit_influence", "strict_weight_support", "version", "id", "title", "tags"}
+        return frozenset({*ConfigNormalizer._key_alias_map().values(), *DatasetConfigSchema.model_fields, *_LOADING_PARAM_KEYS, *_TABLE_OPTIONS, *plain})
+
     @classmethod
     def _apply_key_aliases(cls, config: dict[str, Any]) -> dict[str, Any]:
         """Normalize accepted key aliases to canonical config keys."""
@@ -304,8 +313,14 @@ class ConfigNormalizer:
             Tuple of (normalized_config, name).
         """
         config = self._apply_key_aliases(config)
+        if isinstance(config.get("aggregate"), dict):
+            raise ValueError("The dataset key 'aggregate' or 'aggregation' takes the name of one column, not a mapping. Write "
+                             "{'aggregate': 'sample_id', 'aggregate_method': 'mean', 'aggregate_exclude_outliers': True}.")
         if ignored := [key for key in ("fit_influence", "strict_weight_support") if key in config]:
             warnings.warn(f"The dataset key(s) {ignored} have no effect: they give no weight to any training row.", UserWarning, stacklevel=2)
+        if unknown := [key for key, value in config.items() if value is not None and key not in self._known_keys() and not str(key).startswith("_")]:
+            warnings.warn(f"The dataset key(s) {unknown} have no effect. Settings of a dataset are for example 'global_params', 'train_x_params', "
+                          "'repetition', 'task_type' and 'signal_type'.", UserWarning, stacklevel=2)
 
         # Relation staging consumes source observations and shared references,
         # not positional train_x blocks. Keep its full source topology intact.

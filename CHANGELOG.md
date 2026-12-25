@@ -539,6 +539,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`nir`, `snp`), in `by_source` branches and in merges of sources. `source_0` and `source_1`
   still work and give the same results. A wrong name is refused with the accepted names.
 
+- **Recheck a dataset with a mapping under `aggregation`**, such as `{"group_by": "sample_id", "method": "mean"}`.
+  It had no effect, as in SDK 1.10.0: one example gave an RMSECV of 1.226 in place of 1.243. It is now refused.
+  Write `aggregate: sample_id` and `aggregate_method: mean`.
+- An unknown key in the configuration of a dataset of files, such as `global_param` or `performance`, now
+  gives a warning, as for arrays.
+
 ### Folds, groups and tuning
 
 - **Recheck cross-validations on arrays passed with `groups`.** With

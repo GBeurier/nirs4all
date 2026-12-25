@@ -22,6 +22,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 import nirs4all
+from nirs4all.data import DatasetConfigs
 
 
 class Holder(TransformerMixin, BaseEstimator):
@@ -299,3 +300,24 @@ def test_the_known_keys_of_a_value_give_no_warning():
 def test_an_unknown_key_at_the_root_of_a_recipe_gives_a_warning(tmp_path):
     with pytest.warns(UserWarning, match="random_stat"), _run({"pipeline": [KFold(3), Ridge()], "name": "mine", "random_stat": 3}, tmp_path):
         pass
+
+
+def _files(tmp_path):
+    np.savetxt(tmp_path / "x.csv", X, delimiter=";", header=";".join(map(str, range(6))), comments="")
+    np.savetxt(tmp_path / "y.csv", Y, header="y", comments="")
+    np.savetxt(tmp_path / "m.csv", np.repeat(np.arange(20), 3), fmt="s%d", header="sample_id", comments="")
+    return {"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv"), "train_group": str(tmp_path / "m.csv")}
+
+
+def test_an_unknown_key_of_a_dataset_of_files_gives_a_warning(tmp_path):
+    known = {**_files(tmp_path), "task": "regression", "train_x_param": {"delimiter": ";"}, "delimiter": ";"}
+    with pytest.warns(UserWarning, match="'global_param'"):
+        DatasetConfigs({**known, "global_param": {"header_unit": "nm"}})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        DatasetConfigs(known)
+
+
+def test_a_mapping_is_not_the_column_of_an_aggregation(tmp_path):
+    with pytest.raises(ValueError, match="takes the name of one column.*'aggregate_method': 'mean'"):
+        DatasetConfigs({**_files(tmp_path), "aggregation": {"group_by": "sample_id", "method": "mean"}})

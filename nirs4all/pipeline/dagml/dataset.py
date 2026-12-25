@@ -125,13 +125,15 @@ def _warn_about_unused_keys(config: dict[str, Any]) -> None:
     read = {*aliases.values(), *_LOADING_PARAM_KEYS, "target_column", "partition", "partitions"} - {"targets", "metadata"}
     if isinstance(config["train_x"], (str, Path)):
         read.update(_TABLE_OPTIONS)
-    unused = [str(key) for key, value in config.items() if value is not None and aliases.get(ConfigNormalizer._normalize_key(key), key) not in read]
+    unused = [key for key, value in config.items() if value is not None and aliases.get(ConfigNormalizer._normalize_key(key), key) not in read]
     if unused:
         warnings.warn(
             f"The dataset key(s) {', '.join(map(repr, unused))} are not used. Next to 'X' and 'y', a run reads 'groups' and 'metadata' "
             "(one value per row) and the settings of a dataset configuration, for example 'repetition' and 'task_type'.",
             UserWarning, stacklevel=2,
         )
+    for key in unused:
+        del config[key]
 
 
 def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
