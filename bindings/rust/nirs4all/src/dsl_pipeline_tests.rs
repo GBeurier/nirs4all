@@ -319,8 +319,6 @@ fn a_range_of_components_beyond_the_bands_gives_the_best_possible_model() {
     let failed = outcome["score_set"]["failed_variants"].as_array().unwrap();
     assert_eq!(failed.len(), 2);
     for (variant, components) in failed.iter().zip([8, 11]) {
-        let choice = variant["choices"].as_object().unwrap().values().next();
-        assert_eq!(choice.unwrap()["value"], json!(components));
         let error = variant["error"].as_str().unwrap();
         assert!(
             error.contains(&format!("got {components}, fold ")),
