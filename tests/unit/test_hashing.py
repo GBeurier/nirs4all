@@ -8,7 +8,6 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from nirs4all.api.studio_lineage import validate_studio_provenance
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.utils.hashing import compute_data_hash
 
@@ -178,13 +177,6 @@ class TestContentIdentityIsEnvironmentIndependent:
         for source in ds._features.sources:
             hasher.update(np.ascontiguousarray(source._storage.array).tobytes())
         assert ds.content_hash() == hasher.hexdigest()
-
-    def test_studio_provenance_accepts_the_dataset_identity(self, xxhash_environment):
-        ds = SpectroDataset("studio")
-        ds.add_samples(np.random.default_rng(2).normal(size=(8, 4)), {"partition": "train"})
-        digest = ds.content_hash()
-        provenance = validate_studio_provenance({"job_id": "job", "dataset_ids_by_hash": {digest: "dataset-a"}}, "job")
-        assert provenance == {"job_id": "job", "dataset_ids_by_hash": {digest: "dataset-a"}}
 
 
 class TestDatasetMetadataHashing:

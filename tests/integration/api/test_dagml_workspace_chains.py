@@ -181,7 +181,7 @@ def test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data(t
     from nirs4all_core import native_workspace
 
     import nirs4all
-    from nirs4all.api.dataset_inspection import load_prediction_file
+    from nirs4all.data.config import DatasetConfigs
     from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
     from nirs4all.workspace.store import WorkspaceStore
 
@@ -197,7 +197,7 @@ def test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data(t
 
     csv = tmp_path / "prediction.csv"
     np.savetxt(csv, X, delimiter=",")
-    dataset, _, _ = load_prediction_file(csv, params={"has_header": False, "delimiter": ","})
+    dataset = DatasetConfigs.from_io({"test_x": str(csv), "global_params": {"has_header": False, "delimiter": ","}}).get_dataset_at(0)
 
     store_init = WorkspaceStore.__init__
 

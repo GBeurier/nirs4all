@@ -486,8 +486,6 @@ class TestMethodInventory:
         # Queries -- Runs
         "get_run",
         "list_runs",
-        "get_studio_run_detail_v1",
-        "get_studio_run_detail_runtime_v1",
         # Queries -- Pipelines
         "get_pipeline",
         "list_pipelines",

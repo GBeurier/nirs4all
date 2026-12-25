@@ -6,9 +6,8 @@ from n4m import roles
 from scipy.signal import find_peaks, peak_prominences
 from scipy.stats import linregress
 
-from nirs4all.analysis.playground_execution import execute_preview
-from nirs4all.analysis.playground_metrics import ALL_METRICS, FAST_METRICS, compute_descriptors, descriptor_statistics
-from nirs4all.analysis.playground_types import PreviewBatch
+from tests._legacy_playground_metrics import ALL_METRICS, FAST_METRICS, compute_descriptors, descriptor_statistics
+from tests._legacy_playground_types import PreviewBatch
 
 
 @pytest.fixture
@@ -105,12 +104,11 @@ def test_missing_values_preserve_quality_counts_and_explain_cleaning():
     assert summary["mean"] == 0  # Historical empty summary is labelled count=0.
 
 
-def test_inline_metrics_are_computed_by_default_owner_and_no_target_needed(batch):
-    result = execute_preview(batch, options={"compute_metrics": True})
-    assert result["metrics"]["computed_metrics"] == list(FAST_METRICS)
-    assert result["metrics"]["definitions"]["auc_axis_unit"] == "nm"
-    assert result["metrics"]["errors"] == {}
-    assert result["processed"]["y"] is None
+def test_the_default_metrics_are_the_fast_ones(batch):
+    result = compute_descriptors(batch)
+    assert result["computed_metrics"] == list(FAST_METRICS)
+    assert result["definitions"]["auc_axis_unit"] == "nm"
+    assert result["errors"] == {}
     with pytest.raises(ValueError, match="list"):
         compute_descriptors(batch, options={"metrics": "mean_intensity"})
 

@@ -71,13 +71,4 @@ def test_native_defaults_and_strict_preflight_are_silent_and_never_fallback(
             Session().run(object())
         with pytest.raises(ValueError, match="must be trained"):
             Session().predict(object())
-        with pytest.raises(ExecutionProfileError) as error:
-            run_api._run_strict_product(
-                Untouchable(),
-                Untouchable(),
-                engine="legacy",
-                allow_fallback=False,
-            )
-
-    assert error.value.code == "legacy_execution_forbidden"
     assert not caught

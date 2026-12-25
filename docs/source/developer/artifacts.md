@@ -138,7 +138,7 @@ Each removed call stops with an `AttributeError` that names what to use instead.
 | `Predictions.query` | The same call. A statement that writes is an error. Dates in the results of store readers have a time zone (UTC). |
 | `store.list_pipelines()["best_val"]` | The same value: the score of all out-of-fold predictions together. |
 | `nirs4all workspace convert`, `nirs4all workspace copy-v5` | Removed. There is no conversion. |
-| `ChainBuilder`, `workspace_store_read_contract`, `workspace_store_results_summary_contract` and `studio_run_detail_http_contract` of `nirs4all.pipeline.storage`, and the JSON files in its `contracts` folder | Removed. They described the tables of the old store. `query_chain_summaries`, `query_top_chains` and `studio_run_detail_http_inputs_v1` read a project. |
+| `ChainBuilder`, `workspace_store_read_contract`, `workspace_store_results_summary_contract`, `studio_run_detail_http_contract` and `studio_run_detail_http_inputs_v1` of `nirs4all.pipeline.storage`, and the JSON files in its `contracts` folder | Removed. They described the tables of the old store. `run_detail`, `query_chain_summaries` and `query_top_chains` read a project. |
 
 `query_top_chains` lists the chains of several datasets together, as before, and
 now warns that their raw errors are not comparable. Filter the query to one dataset

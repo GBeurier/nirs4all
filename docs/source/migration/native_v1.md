@@ -18,9 +18,6 @@ The current execution boundary is shared by direct callers and product hosts.
   failure is retried through another engine;
 - public operations refuse `legacy`, `dual` and `allow_fallback=True`.
 - Studio owns HTTP, WebSocket, store, jobs and scheduling in Rust;
-- Studio may package CPython only as a bounded JSON-stdio host for an explicit
-  library or plugin after capability preflight. CPython owns no listener,
-  scheduler, store, job lifecycle or fallback;
 - Studio, Web and strict Python product paths cannot select the legacy engine.
 
 Installing Python is therefore the normal way to use the Python library and
@@ -333,7 +330,7 @@ see {doc}`public interfaces </reference/public_interfaces>` for the exact contra
 | Portable model/run archive | Core native Package V2 container (`native-methods-package@1`) | Validate format, bounds, Methods identity and fingerprint before replay; no refit or legacy fallback on import. |
 | Workspace | Core `nirs4all.native-workspace.v1` | From version 1.11, the SDK opens Core projects only. Older workspaces need the version that wrote them. |
 | Runtime envelopes | `rt_run_request.v1`, `rt_result.v1`, `rt_error.v1` | Producers and consumers use the frozen JSON schemas; no product-specific reinterpretation. |
-| Studio product contract | Studio V1 HTTP/OpenAPI/WS snapshots | Rust is the sole control-plane owner; plugin-host responses cross bounded JSON stdio only. |
+| Studio product contract | Studio V1 HTTP/OpenAPI/WS snapshots | Rust is the sole control-plane owner. |
 
 The Methods [ABI reference](https://github.com/GBeurier/nirs4all-methods/blob/main/docs/abi/reference.md)
 and the ecosystem [runtime schemas](https://github.com/GBeurier/nirs4all-ecosystem/tree/main/docs/contracts/runtime)
@@ -354,8 +351,6 @@ are the lower-level authorities. This guide does not redefine them.
 ### Does Studio need Python?
 
 Not as a backend. Studio's HTTP, WebSocket, store, jobs and scheduler are Rust.
-A packaged CPython may exist only for an explicitly selected, preflighted
-library/plugin call over bounded stdio.
 
 ### Can Studio fall back to the old backend?
 

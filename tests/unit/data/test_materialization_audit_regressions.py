@@ -138,16 +138,6 @@ def test_global_encoding_does_not_reach_binary_parquet(tmp_path):
     np.testing.assert_array_equal(dataset.x({}), [[1, 2], [3, 4]])
 
 
-@pytest.mark.parametrize("mode", [None, "separate", "compare"])
-def test_api_document_refuses_multi_variation_modes(mode):
-    from nirs4all.api.dataset_documents import normalize_dataset_document
-    config = {"variations": [{"name": "raw", "train_x": "raw.csv"}, {"name": "snv", "train_x": "snv.csv"}]}
-    if mode:
-        config["variation_mode"] = mode
-    with pytest.raises(ValueError, match="multiple variations is not supported"):
-        normalize_dataset_document(config)
-
-
 def test_unknown_source_filename_defaults_to_training():
     config, _ = ConfigNormalizer().normalize({"sources": [{"name": "NIR", "files": ["spectra.csv"]}]})
     assert config["train_x"] == "spectra.csv"

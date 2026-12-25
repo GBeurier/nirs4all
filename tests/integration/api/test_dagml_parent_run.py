@@ -1,6 +1,5 @@
 """Library child results cannot finish a Studio-owned parent run."""
 
-import json
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -11,7 +10,6 @@ from sklearn.model_selection import KFold
 
 def test_existing_parent_run_retains_external_lifecycle(tmp_path):
     import nirs4all
-    from nirs4all.pipeline.storage.workspace_read_contract import studio_run_detail_http_inputs_v1
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     with WorkspaceStore(tmp_path) as store:
@@ -19,13 +17,14 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
         assert store.get_run(parent)["project_id"] == "project-A"
         assert store.list_runs(project_id="project-A")["run_id"].to_list() == [parent]
         assert store.list_runs(project_id="project-B").is_empty()
-    running = studio_run_detail_http_inputs_v1(tmp_path, parent)
-    assert running["run_detail"]["status"] == "running"
-    started = datetime.fromisoformat(running["run_detail"]["created_at"])
+        running = store.run_detail(parent)
+        runtime = store.run_runtime(parent)
+    assert running["status"] == "running"
+    started = running["created_at"]
     assert started.tzinfo is None and abs(datetime.now(UTC).replace(tzinfo=None) - started) < timedelta(minutes=5)
-    assert running["run_detail"]["completed_at"] is None
-    assert running["pipeline_runtime"] == []
-    assert set(running["runtime_column_provenance"].values()) == {"absent"}
+    assert running["completed_at"] is None
+    assert runtime["pipeline_runtime"] == []
+    assert set(runtime["runtime_column_provenance"].values()) == {"absent"}
     children = []
     X = np.arange(60, dtype=float).reshape(20, 3)
     for alpha in (0.5, 1.0):
@@ -53,13 +52,14 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
         with pytest.raises(KeyError, match="Run not found: absent"):
             store.export_run_archive("absent", tmp_path / "group.n4a")
         assert not (tmp_path / "group.n4a").exists()
-    completed = studio_run_detail_http_inputs_v1(tmp_path, parent)
-    assert json.loads(json.dumps(completed))["run_detail"]["created_at"] == started.isoformat()
-    assert datetime.fromisoformat(completed["run_detail"]["completed_at"]) >= child["completed_at"]
-    assert [row["pipeline_id"] for row in completed["pipeline_runtime"]] == [row["pipeline_id"] for row in completed["run_detail"]["pipelines"]]
-    assert {row["native_result_refs"][0]["run_id"] for row in completed["pipeline_runtime"]} == set(children)
-    assert completed["runtime_column_provenance"]["native_result_refs"] == "core"
     with WorkspaceStore.open_readonly(tmp_path) as store:
+        completed = store.run_detail(parent)
+        runtime = store.run_runtime(parent)
+        assert completed["created_at"] == started
+        assert completed["completed_at"] >= child["completed_at"]
+        assert [row["pipeline_id"] for row in runtime["pipeline_runtime"]] == [row["pipeline_id"] for row in completed["pipelines"]]
+        assert {row["native_result_refs"][0]["run_id"] for row in runtime["pipeline_runtime"]} == set(children)
+        assert runtime["runtime_column_provenance"]["native_result_refs"] == "core"
         assert store.list_runs(project_id="project-A")["run_id"].to_list() == [parent]
         assert store.list_runs(project_id="project-B").is_empty()
         assert all(store.get_run(key)["project_id"] == "project-A" for key in children)

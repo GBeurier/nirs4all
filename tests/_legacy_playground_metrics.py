@@ -14,7 +14,7 @@ from n4m import roles
 from scipy.signal import find_peaks, peak_prominences
 from scipy.stats import linregress
 
-from nirs4all.analysis.playground_types import PreviewBatch, positive_count
+from tests._legacy_playground_types import PreviewBatch, positive_count
 
 METRIC_CATEGORIES = {
     "amplitude": ("global_min", "global_max", "dynamic_range", "mean_intensity"),

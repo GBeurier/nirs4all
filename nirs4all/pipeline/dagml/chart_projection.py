@@ -76,12 +76,26 @@ def _folds_from_scores(result: Any) -> list[tuple[list[int], list[int]]]:
     return [(group["train"], group["val"]) for group in groups.values() if "train" in group and "val" in group]
 
 
-def _apply_refit_prefix(values: np.ndarray, fitted_steps: list[tuple[str, Any]], prefix: int, headers: list[str] | None) -> tuple[np.ndarray, list[str] | None]:
-    """Apply the requested operators, and follow the wavelengths until a step replaces them."""
+def _output_axis(operator: Any, axis: np.ndarray) -> np.ndarray | None:
+    """Return the wavelengths after a fitted operator, or None when it replaces them by something else."""
     from n4m import roles
 
-    from nirs4all.analysis.playground_steps import _output_axis
+    if isinstance(operator, roles.Resampler):  # It works in cm-1, whatever the unit of the headers.
+        return None
+    if isinstance(operator, (roles.CropTransformer, roles.ResampleTransformer)):
+        return np.asarray(operator.transform(axis[None])[0])
+    if callable(getattr(operator, "get_support", None)):
+        return np.asarray(axis[operator.get_support(indices=True)])
+    if callable(getattr(operator, "get_feature_names_out", None)):
+        try:
+            return np.asarray(operator.get_feature_names_out(axis.astype(str)), dtype=float)
+        except (TypeError, ValueError):  # Names of components, not wavelengths.
+            return None
+    return axis
 
+
+def _apply_refit_prefix(values: np.ndarray, fitted_steps: list[tuple[str, Any]], prefix: int, headers: list[str] | None) -> tuple[np.ndarray, list[str] | None]:
+    """Apply the requested operators, and follow the wavelengths until a step replaces them."""
     from .methods_lane import _Float64FeatureEdge
 
     try:
@@ -98,10 +112,8 @@ def _apply_refit_prefix(values: np.ndarray, fitted_steps: list[tuple[str, Any]],
         values = transformer.transform(values)
         operator = getattr(transformer, "operator", transformer)
         if axis is not None:
-            bands: Any = SimpleNamespace(wavelengths=axis, axis_kind="wavelength", header_unit=None)
-            axis, kind, _ = _output_axis(operator, bands, values.shape[1])
-            # A resampler works in cm-1, whatever the unit of the headers.
-            axis = axis if kind == "wavelength" and len(axis) == values.shape[1] and not isinstance(operator, roles.Resampler) else None
+            axis = _output_axis(operator, axis)
+            axis = axis if axis is not None and len(axis) == values.shape[1] else None
     if pending:
         raise RuntimeError("Chart transform prefix is missing from the scored refit artifact.")
     return values, None if axis is None else [str(band) for band in axis.tolist()]

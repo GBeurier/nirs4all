@@ -79,11 +79,9 @@ def test_from_io_matches_default_loader_dict_config(tmp_path):
 
 
 @pytest.mark.parametrize("held_out", [("val", "test"), ("val",)])
-@pytest.mark.parametrize("form", ["keys", "aliases", "json", "preview"])
+@pytest.mark.parametrize("form", ["keys", "aliases", "json"])
 def test_from_io_keeps_the_declared_validation_partition(tmp_path, held_out, form):
     """``val_x`` is not another name of ``test_x``: each file keeps its own partition."""
-    from nirs4all.api.dataset_inspection import load_dataset_for_analysis, preview_dataset
-
     rng = np.random.default_rng(0)
     cfg = {"global_params": {"delimiter": ";", "has_header": True}}
     for part, rows in (("train", 20), ("val", 6), ("test", 8)):
@@ -94,12 +92,7 @@ def test_from_io_keeps_the_declared_validation_partition(tmp_path, held_out, for
         _write(tmp_path / f"{part}_m.csv", pd.DataFrame({"batch": [f"{part}{i}" for i in range(rows)]}))
         cfg |= {f"{part}_{role}": str(tmp_path / f"{part}_{name}.csv") for role, name in (("x", "x"), ("y", "y"), ("group", "m"))}
     ref = DatasetConfigs(dict(cfg)).get_dataset_at(0)
-    if form == "preview":
-        mine, _ = load_dataset_for_analysis(cfg)
-        preview = preview_dataset(cfg)
-        assert preview["summary"]["val_samples"] == 6
-        assert preview["target_distribution_by_partition"].keys() == {"train", *held_out, "all"}
-    elif form == "json":
+    if form == "json":
         (tmp_path / "data.json").write_text(json.dumps({key: Path(value).name if isinstance(value, str) else value for key, value in cfg.items()}))
         mine = DatasetConfigs.from_io(str(tmp_path / "data.json")).get_dataset_at(0)
     else:
@@ -117,6 +110,12 @@ def test_from_io_keeps_the_declared_validation_partition(tmp_path, held_out, for
 def test_from_io_refuses_validation_features_without_targets(tmp_path):
     with pytest.raises(ValueError, match="requires both val_x and val_y"):
         DatasetConfigs.from_io({"train_x": "x.csv", "train_y": "y.csv", "val_x": "v.csv"})
+
+
+def test_from_io_refuses_a_specification_of_a_later_version():
+    spec = {"schema_version": 2, "sources": [{"id": "nir", "input": "X.csv", "role": "features", "partition": "train"}]}
+    with pytest.raises(ValueError, match="schema_version 2 is not supported"):
+        DatasetConfigs.from_io(spec)
 
 
 def test_from_io_matches_default_loader_folder(tmp_path):

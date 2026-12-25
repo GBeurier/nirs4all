@@ -2,7 +2,7 @@
 
 ``compute_data_hash`` is the single algorithm behind dataset content identities:
 SHA-256 over the raw bytes of the C-contiguous array. The identity is persisted
-(workspace runs, bundle fingerprints, Studio provenance) and compared across
+(workspace runs, bundle fingerprints) and compared across
 sessions and machines, so it never depends on optional installed packages.
 """
 

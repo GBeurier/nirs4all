@@ -84,7 +84,7 @@ def test_a_removed_run_leaves_the_model_of_a_run_with_the_same_scaler(workspace,
         assert store.get_pipeline(removed["pipeline_id"]) is None
         assert store.get_chain(removed["chain_id"]) is None
         assert store.get_run_log_summary(removed["run_id"]).is_empty()
-        assert store.get_studio_run_detail_v1(workspace, removed["run_id"]) is None
+        assert store.run_detail(removed["run_id"]) is None
 
 
 @pytest.mark.parametrize("name", ["nonexistent", "removed"])

@@ -118,15 +118,6 @@ from .run import run
 
 # Session (Phase 3 - full implementation)
 from .session import Session, SessionClosedError, load_session, session
-from .studio_scientific import (
-    MAX_STUDIO_SCIENTIFIC_REQUEST_BYTES,
-    MAX_STUDIO_SCIENTIFIC_RESPONSE_BYTES,
-    STUDIO_SCIENTIFIC_JOB_SCHEMA,
-    STUDIO_SCIENTIFIC_RESULT_SCHEMA,
-    StudioScientificJobError,
-    studio_scientific_job_v1,
-)
-from .studio_scientific_general import studio_scientific_job_v2
 from .tuning import (
     CONFORMAL_TUNING_SCORE_METRICS,
     FINETUNE_APPROACHES,
@@ -200,13 +191,6 @@ __all__ = [
     "NativeMethodsRunResult",
     "NativeMethodsRefitResult",
     "NativeMethodsSession",
-    "studio_scientific_job_v1",
-    "studio_scientific_job_v2",
-    "StudioScientificJobError",
-    "STUDIO_SCIENTIFIC_JOB_SCHEMA",
-    "STUDIO_SCIENTIFIC_RESULT_SCHEMA",
-    "MAX_STUDIO_SCIENTIFIC_REQUEST_BYTES",
-    "MAX_STUDIO_SCIENTIFIC_RESPONSE_BYTES",
     "calibrate",
     "attach_calibrated_result_to_bundle",
     "export_calibrated_result",

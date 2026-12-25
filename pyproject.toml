@@ -98,8 +98,7 @@ dependencies = [
     # These runtimes are base dependencies; neither profile retries on legacy.
     "dag-ml>=0.13,<0.14",
     "dag-ml-data>=0.4,<0.5",
-    # Dataset inspection and Studio Playground loading call the native IO
-    # bridge directly, so the published base wheel must close that runtime.
+    # The dataset configurations are read by the native IO bridge.
     "nirs4all-io>=0.8,<0.9",
     "nirs4all-formats>=0.6,<0.7",
     # The default portable execution lane must work after a base installation.

@@ -48,11 +48,10 @@ still checked at the `run()` boundary before the affected scientific operation.
 | A legacy Archive V1 is unavailable for replay through a default-native `Session`. | Use a fitted archive supported by the selected profile. | Native prediction reports `legacy_archive_conversion_required`. Open the original archive with the software that produced it. |
 | Retrain support depends on mode, engine, plugin selector, session state, and bundle contents. | `retrain_preflight(...).to_dict()` checks the mode and selector without opening the source. Execution also validates the fitted source. | For captured Python predictors, `engine="dag-ml"` supports full retraining and transfer with frozen preprocessing. Native Methods refit requires a supported native parent. Finetune and unknown plugins are refused. |
 | Explain remains a Python-host feature during this window. | `explain_preflight(...)`. | Use `engine="dag-ml"` for the supported Python library plugin. |
-| Studio accepts only its bounded JSON scientific-job contract. It does not expose arbitrary Python objects, paths, workspaces, schedulers, HTTP, or persistence to CPython. | Validate through `studio_scientific_job_v1`; it checks the strict profile and complete request before execution. | `StudioScientificJobError` returns a stable code to the Rust control plane. No Python HTTP service or product fallback is started. |
 
 ## Related contracts
 
-- {doc}`public_interfaces` — complete Python and Studio boundary surfaces.
+- {doc}`public_interfaces` — complete Python surfaces.
 - {doc}`native_conformal_finetuning_release_audit` — bounded native tuning and
   conformal capability audit.
 - {doc}`/migration/native_v1` — supported execution profiles and new project setup.

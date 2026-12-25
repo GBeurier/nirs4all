@@ -214,25 +214,13 @@ def test_exports_write_the_recorded_recipe_scores_and_predictions(workspace, tmp
     assert repeated.best_score == pytest.approx(again.best_score, rel=1e-6)
 
 
-def test_studio_reads_one_run_as_json(workspace):
+def test_a_run_has_its_log_counts(workspace):
     with WorkspaceStore.open_readonly(workspace) as store:
         run_id = store.list_runs(dataset="corn")["run_id"].item()
         logs = store.get_run_log_summary(run_id)
         pipeline_id = store.list_pipelines(run_id=run_id)["pipeline_id"].item()
         assert store.get_run_log_summary("missing").is_empty()
     assert logs["pipeline_id"].item() == pipeline_id
-    detail = WorkspaceStore.get_studio_run_detail_v1(workspace, run_id)
-    assert json.loads(json.dumps(detail, allow_nan=False)) == detail
-    assert detail["config"]["has_refit"] is True
-    assert detail["log_summary"] == logs.to_dicts()
-    assert detail["pipelines"][0]["log_count"] == logs["log_count"].item()
-    runtime = WorkspaceStore.get_studio_run_detail_runtime_v1(workspace, run_id)
-    assert runtime["pipeline_runtime"][0]["pipeline_id"] == pipeline_id
-    assert WorkspaceStore.get_studio_run_detail_v1(workspace, "missing") is None
-    with pytest.raises(ValueError, match="canonical non-empty string"):
-        WorkspaceStore.get_studio_run_detail_v1(workspace, "")
-    with pytest.raises(FileNotFoundError):
-        WorkspaceStore.get_studio_run_detail_v1(workspace / "missing", run_id)
 
 
 def test_results_are_saved_loaded_and_listed_on_one_open_store(workspace):

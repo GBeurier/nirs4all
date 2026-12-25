@@ -16,8 +16,6 @@ The public Python API runs the supported pipeline/dataset contracts. The CLI pro
 | Function/class | Purpose | Typical input | Typical output |
 | --- | --- | --- | --- |
 | `nirs4all.run(...)` | Train/evaluate one or many pipelines on one or many datasets | Pipeline spec + dataset spec | `RunResult` |
-| `nirs4all.studio_scientific_job_v1(...)` | Bounded scientific-library callable for Studio's Rust-owned CPython stdio host | Closed, already-resolved JSON value | Bounded JSON-native scientific summary |
-| `nirs4all.studio_scientific_job_v2(...)` | General scientific callable with library workspace persistence | Canonical pipeline/dataset and Rust-authorized workspace | Bounded summary, run IDs and native result paths |
 | `nirs4all.predict(...)` | Predict from a stored chain or exported bundle | `chain_id` or model bundle + data | `PredictResult` |
 | `nirs4all.run_host_hpo_search(...)` | Run native HPO with an explicitly supplied host optimizer and controller | DSL, signed envelope, manifests, HPO request and callbacks | Native trial evidence, selection and checkpoint dictionary |
 | `nirs4all.execute_training(...)` | Execute a signed native DAG request with an explicitly supplied controller | Named envelopes, relations, training influence and callbacks | Native DAG-ML `TrainingResult` DTO |
@@ -206,17 +204,6 @@ call `detach()` after export. These functions do not lower a high-level pipeline
 or implement numerical models. The runnable
 {doc}`/user_guide/data/octave_multimodal` example calls both nirs4all Python functions before
 capturing all five models and replaying the archive in a fresh Octave process.
-
-## Inspect an IO DatasetSpec
-
-`nirs4all.api.dataset_documents.normalize_dataset_document` accepts a saved IO
-DatasetSpec v1 with explicit local files. It keeps declared roles, parameters and
-order. Relative bindings in a dictionary use the supplied `base_dir`. Relative
-bindings in a JSON or YAML document use its directory unless `base_dir` is set.
-Normalization validates the declaration without opening the data files. Hosts
-authorize the resolved files before calling `preview_dataset` or
-`dataset_statistics` from `nirs4all.api.dataset_inspection`. These projections
-use native IO and its `SpectroDataset` adapter.
 
 ## Train from Config Files
 
@@ -707,89 +694,7 @@ finite prediction arrays and explicit stable identities. The opaque frozen
 receipt is process-local; Archive V2 never archives, reloads, or forges that
 terminal receipt. Unsupported shapes fail before native data execution without a retry.
 
-## Studio Scientific CPython Host Boundary
-
-The additive `studio_scientific_job_v2(request)` general contract uses schema
-`nirs4all.studio-scientific-job.v2`, operation `run`, `job_id`, a canonical
-pipeline list (as emitted by `serialize_component`), a library dataset path or
-configuration, and `options` containing an absolute `workspace_path` authorized
-by Rust. Optional `engine` and `allow_fallback` must be `dag-ml` and `false`.
-Inline JSON `X`/`y` arrays and batches are supported. Options use the public run
-semantics; unsupported execution capabilities fail without a legacy retry.
-
-V2 persists the library's exact scored predictions and captured model artifacts.
-Its bounded response uses schema `nirs4all.studio-scientific-job-result.v2` and
-contains `job_id`, actual `engine`, and a `result` object with `run_ids`,
-`workspace_path`, `native_results_dirs`, `metric`, nullable `validation_score`,
-`prediction_count`, `model_names`, `dataset_names`, and
-`native_score_sets_available`. The latter must not be treated as true for
-host-only paths lacking native evidence. Missing CV is represented by null,
-not an invented validation score. No full prediction arrays cross this seam.
-
-Requests are limited to 8 MiB and nesting depth 64; responses to 256 KiB.
-Canonical operators are trusted scientific code, not sandboxed code. Imports
-are limited to the installed scientific package allowlist; custom packages
-require separate explicit authorization and are not enabled by arbitrary
-module names. Rust remains the authority for paths, jobs, cancellation, HTTP
-and events. Library workspace writes are not a Python scheduling backend.
-The narrow V1 callable below remains unchanged; V2 is an explicit versioned
-contract, not an automatic widening of V1.
-
-`nirs4all.studio_scientific_job_v1(request)` is a library callable, not an
-HTTP backend. It never opens a socket or caller-supplied path, reads a
-workspace, owns a scheduler/job/event/cancellation transition, or writes a
-durable result. The Studio sidecar must keep all of those responsibilities and
-invoke this callable in a fresh, isolated CPython process over bounded JSON
-stdio.
-
-The callable enters the private strict boundary before session preparation,
-pipeline or dataset inspection, or result writes. The boundary rejects direct or environment-selected `legacy`,
-the `dual` legacy oracle, and `allow_fallback=True`. The profile itself is fixed
-in package code and is not selectable through the Studio request or an
-environment variable. Public request/result contract refusals are reported as
-the exported `nirs4all.StudioScientificJobError` with a stable `code`.
-
-The v1 callable accepts exactly this minimal resolved contract (unknown keys
-are refused):
-
-```json
-{
-  "schema": "nirs4all.studio-scientific-job.v1",
-  "operation": "run",
-  "job_id": "training_0001",
-  "engine": "dag-ml",
-  "allow_fallback": false,
-  "dataset": {
-    "name": "protein",
-    "task_type": "regression",
-    "X": [[1.0, 2.0], [2.0, 3.0], [3.0, 5.0], [4.0, 7.0]],
-    "y": [1.1, 2.2, 3.3, 4.4]
-  },
-  "pipeline": {
-    "kind": "pls_regression",
-    "n_components": 1,
-    "scale": true,
-    "cross_validation": {"kind": "kfold", "n_splits": 2, "shuffle": false}
-  },
-  "options": {"name": "protein_pls", "random_state": 17}
-}
-```
-
-Only plain JSON is accepted. The engine is always `dag-ml`, fallback is always
-disabled, and v1 is limited to bounded single-target regression with K-fold
-PLS. `legacy`, `dual`, `native`, Python objects, non-finite values, arbitrary
-class/import names, paths/workspaces, and ambient CLI or result-persistence
-overrides are refused before scientific execution. The result contains no job
-status; it reports only the selected metric and bounded counts for Rust to
-interpret and persist.
-
-Studio owns HTTP, jobs, WebSocket events, persistence, scheduling, and terminal
-state in Rust. CPython is a bounded, explicit stdio library/plugin host for the
-scientific call only. The Studio contract cannot request `engine="legacy"` or
-`allow_fallback=True`: native refusal is returned to Rust, with no product
-fallback. Direct Python calls enforce the same retirement of legacy execution.
-
-Environment switches:
+## Environment switches
 
 | Variable | Effect |
 | --- | --- |

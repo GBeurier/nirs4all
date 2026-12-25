@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from nirs4all.analysis.playground_statistics import distance_statistics, spectral_statistics
+from tests._legacy_playground_statistics import distance_statistics, spectral_statistics
 
 
 def test_population_statistics_and_linear_percentiles_preserve_full_axis():

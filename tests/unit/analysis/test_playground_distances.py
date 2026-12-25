@@ -6,7 +6,7 @@ from scipy.spatial.distance import cdist
 from sklearn.covariance import LedoitWolf
 from sklearn.decomposition import PCA
 
-from nirs4all.analysis.playground_distances import paired_spectral_distances, repetition_variance
+from tests._legacy_playground_distances import paired_spectral_distances, repetition_variance
 
 
 @pytest.fixture

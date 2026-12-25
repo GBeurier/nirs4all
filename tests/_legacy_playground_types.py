@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nirs4all.analysis.playground_statistics import spectral_matrix
+from tests._legacy_playground_statistics import spectral_matrix
 
 
 def positive_count(value: Any, name: str, *, allow_zero: bool = False) -> int:

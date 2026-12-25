@@ -10,7 +10,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.pipeline.storage import WorkspaceStore, studio_run_detail_http_inputs_v1
+from nirs4all.pipeline.storage import WorkspaceStore
 
 # A dataset holds spectra in single precision, so scikit-learn fits the same numbers.
 X = np.random.default_rng(4).normal(size=(30, 4)).astype(np.float32)
@@ -121,26 +121,13 @@ def test_a_score_that_appears_after_many_runs_without_it_is_read(tmp_path):
             assert scores.drop_nulls().item() == pytest.approx(expected, rel=1e-5)
 
 
-def test_the_detail_of_a_run_is_json_and_reads_only(history, store):
+def test_the_detail_of_a_run_reads_only(history, store):
     before = {item: item.read_bytes() for item in history.rglob("*") if item.is_file()}
     run_id = dict(store.list_runs().select("name", "run_id").iter_rows())["weak"]
-    detail = store.get_studio_run_detail_v1(history, run_id)
-    assert json.loads(json.dumps(detail, allow_nan=False)) == detail
+    detail = store.run_detail(run_id)
     assert (detail["run_id"], detail["name"], detail["status"]) == (run_id, "weak", "completed")
     (pipeline,) = detail["pipelines"]
     assert (pipeline["dataset_name"], pipeline["metric"]) == ("wheat", "rmse")
 
-    inputs = studio_run_detail_http_inputs_v1(history, run_id)
-    json.dumps(inputs, allow_nan=False)
-    (splitter,) = inputs["pipeline_splitters"]
-    assert splitter["pipeline_id"] == pipeline["pipeline_id"]
-    assert (splitter["splitter"]["splitter_class"], splitter["splitter"]["n_splits"]) == ("KFold", 3)
-    assert inputs["results_count"] == len(inputs["results"]) == 1
-
-    assert store.get_studio_run_detail_v1(history, "missing") is None
-    assert studio_run_detail_http_inputs_v1(history, "missing") is None
-    with pytest.raises(ValueError, match="canonical non-empty string"):
-        store.get_studio_run_detail_v1(history, " x")
-    with pytest.raises(FileNotFoundError):
-        store.get_studio_run_detail_v1(history / "absent", run_id)
+    assert store.run_detail("missing") is None
     assert {item: item.read_bytes() for item in history.rglob("*") if item.is_file()} == before

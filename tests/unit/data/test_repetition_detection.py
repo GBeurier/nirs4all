@@ -1,10 +1,10 @@
-"""Tests for nirs4all.data.repetition_detection."""
+"""Tests for tests._legacy_repetition_detection."""
 
 from __future__ import annotations
 
 import pytest
 
-from nirs4all.data.repetition_detection import (
+from tests._legacy_repetition_detection import (
     RepetitionGroups,
     auto_detect_repetition_column,
     detect_repetition_groups,

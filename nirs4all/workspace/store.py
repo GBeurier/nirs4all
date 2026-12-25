@@ -13,7 +13,7 @@ from functools import wraps
 from inspect import isfunction, isgeneratorfunction
 from pathlib import Path
 from threading import RLock
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import numpy as np
@@ -22,7 +22,6 @@ import yaml
 
 from nirs4all.core.task_type import matches_task_type
 
-from ._fields import canonical_optional_id
 from ._project import (
     PROFILE,
     ensure_project,
@@ -154,11 +153,6 @@ def _slice(rows: list[dict[str, Any]], limit: int | None, offset: int) -> list[d
 def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> list[dict[str, Any]]:
     rows.sort(key=lambda r: (r["created_at"] is not None, r["created_at"]), reverse=True)
     return _slice(rows, limit, offset)
-
-
-def _require_run_id(run_id: Any) -> None:
-    if canonical_optional_id(run_id, "run_id") is None:
-        raise ValueError("run_id must be a canonical non-empty string")
 
 
 def _json_native(value: Any) -> Any:
@@ -519,13 +513,6 @@ class WorkspaceStore:
                 for ref in record["references"]:
                     if ref["run_id"] in history:
                         history[ref["run_id"]][1].update(status="incomplete", error=error)
-        profile = "nirs4all.python.studio-lineage.v1"
-        if any(record["profile"] == profile for record in catalog.get("records", [])):
-            from nirs4all.api.studio_lineage import attach_studio_association, studio_run_associations
-
-            associations = studio_run_associations(self._project.records(profile))
-            for run_id, (entry, run) in history.items():
-                attach_studio_association(run_id, entry, run, associations)
         return history
 
     @staticmethod
@@ -650,35 +637,6 @@ class WorkspaceStore:
     def get_run_log_summary(self, run_id: str) -> pl.DataFrame:
         """Count the recorded events of each pipeline of a run."""
         return _frame(self._log_summary(run_id))
-
-    @staticmethod
-    def get_studio_run_detail_v1(workspace_path: str | Path, run_id: str) -> dict[str, Any] | None:
-        """Read one run with its pipelines and log counts as JSON-native values.
-
-        Raises:
-            FileNotFoundError: If the workspace does not exist.
-            ValueError: If the run ID is empty or has surrounding spaces.
-        """
-        _require_run_id(run_id)
-        with WorkspaceStore.open_readonly(workspace_path) as store:
-            detail = store.run_detail(run_id)
-            if detail is None:
-                return None
-            logs = store._log_summary(run_id)
-            refit = any(row["fold_id"] == "final" for _, _, chain in store._chains(run_id=run_id) for row in chain["predictions"])
-        detail["config"] = {"has_refit": refit, **{key: value for key, value in detail["config"].items() if value is not None}}
-        detail["summary"] = detail["summary"] or {}
-        counts = {row["pipeline_id"]: row for row in logs}
-        for pipeline in detail["pipelines"]:
-            pipeline.update(counts[pipeline["pipeline_id"]])
-        return cast(dict[str, Any], _json_native({**detail, "log_summary": logs}))
-
-    @staticmethod
-    def get_studio_run_detail_runtime_v1(workspace_path: str | Path, run_id: str) -> dict[str, Any] | None:
-        """Read the engine and runtime requirements of each pipeline of a run, with the origin of each field."""
-        _require_run_id(run_id)
-        with WorkspaceStore.open_readonly(workspace_path) as store:
-            return cast("dict[str, Any] | None", _json_native(store.run_runtime(run_id)))
 
     def _chains(
         self, *, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None, dataset_name: _Filter = None,

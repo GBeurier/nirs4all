@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nirs4all.analysis.playground_statistics import distance_statistics, spectral_matrix
+from tests._legacy_playground_statistics import distance_statistics, spectral_matrix
 
 DISTANCE_METRICS = frozenset({
     "euclidean", "manhattan", "cosine", "spectral_angle", "correlation", "mahalanobis", "pca_distance",
