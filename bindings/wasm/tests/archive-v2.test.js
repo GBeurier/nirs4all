@@ -97,13 +97,12 @@ test('host matrix and identity contracts refuse before archive validation', asyn
     /finite-value contract/,
   );
 
-  await assert.rejects(
-    replayMethodsArchiveV2(new Uint8Array(), {
-      ...dataset,
-      sampleIds: ['predict.0', 'predict.0'],
-    }),
-    /distinct non-empty strings/,
-  );
+  for (const name of ['predict.0', '', ' ', 'a\nb', 'x'.repeat(129), 7]) {
+    await assert.rejects(
+      replayMethodsArchiveV2(new Uint8Array(), { ...dataset, sampleIds: ['predict.0', name] }),
+      /distinct strings of 1 to 128 characters/,
+    );
+  }
 
   const neverIterate = {
     *[Symbol.iterator]() {
