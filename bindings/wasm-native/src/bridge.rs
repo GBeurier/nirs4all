@@ -67,7 +67,8 @@ pub(crate) mod methods {
         pls::*,
         replay::*,
         residual::{
-            admit_prediction_join, admit_residual_models, METHODS_RESIDUAL_FUSION_CONTROLLER,
+            admit_prediction_join, admit_residual_models, admit_stacked_models,
+            METHODS_RESIDUAL_FUSION_CONTROLLER,
         },
         role_pipeline::*,
     };
