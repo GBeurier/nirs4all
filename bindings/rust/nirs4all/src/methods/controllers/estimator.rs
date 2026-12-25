@@ -60,16 +60,18 @@ use crate::methods::{
 };
 use dag_ml_core::controller_adapter::HostControllerSpec;
 use dag_ml_core::runtime::{
-    refit_artifact_input_key, ArtifactBackend, ArtifactMaterializationRequest, ArtifactRef,
-    AugmentationMix, ClassificationProbabilityBlock, FitObservation, HandleKind, HandleRef,
-    LineageRecord, NativeEstimatorDescriptorV1, NodeResult, NodeTask, NumericMatrix, NumericView,
-    RuntimeController, RuntimeControllerRegistry, RuntimeDataProvider,
-    NATIVE_ESTIMATOR_DESCRIPTOR_SCHEMA_VERSION_V1, NATIVE_ESTIMATOR_DESCRIPTOR_TYPE_V1,
+    is_generated_sample_id, refit_artifact_input_key, ArtifactBackend,
+    ArtifactMaterializationRequest, ArtifactRef, AugmentationMix, ClassificationProbabilityBlock,
+    FitObservation, HandleKind, HandleRef, LineageRecord, NativeEstimatorDescriptorV1, NodeResult,
+    NodeTask, NumericMatrix, NumericView, RuntimeController, RuntimeControllerRegistry,
+    RuntimeDataProvider, NATIVE_ESTIMATOR_DESCRIPTOR_SCHEMA_VERSION_V1,
+    NATIVE_ESTIMATOR_DESCRIPTOR_TYPE_V1,
 };
 use dag_ml_core::{
-    ArtifactId, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId, Phase,
-    PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId, RegressionTargetBlock,
-    Result, RunId, VariantId, COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM,
+    ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId,
+    Phase, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
+    RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, VariantId,
+    COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM,
 };
 
 /// Reserved node parameter carrying explicit, lineage-recorded unsafe opt-ins.
@@ -324,10 +326,13 @@ pub fn register_host_feature_store(
             }
         }
     }
+    let steps = graph.iter().flat_map(|graph| &graph.nodes);
+    let steps = steps.map(|node| SampleAugmentation::of(&node.params));
     let shared = Arc::new(SharedState {
         children,
         prediction_names,
         operands,
+        augmentations: steps.filter_map(Result::transpose).collect::<Result<_>>()?,
         catalog: NativeCatalog::live()?,
         next_handle: AtomicU64::default(),
         features: Mutex::default(),
@@ -697,6 +702,8 @@ struct SharedState {
     /// The nodes of the branches that separate rows. None without a signed graph.
     row_branches: Option<BTreeMap<dag_ml_core::NodeId, RowBranch>>,
     row_labels: OnceLock<RowLabels>,
+    /// The `sample_augmentation` steps of the graph.
+    augmentations: Vec<SampleAugmentation>,
     /// Fits of each branch that had no row of their own, for the warnings.
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
@@ -1186,35 +1193,30 @@ fn with_features(dataset: &NumericView, x: NumericMatrix) -> NumericView {
 }
 
 pub(crate) fn keep_rows(dataset: &NumericView, keep: &[bool]) -> NumericView {
-    let select = |matrix: &NumericMatrix| NumericMatrix {
-        values: matrix
-            .values
-            .chunks(matrix.cols)
-            .zip(keep)
-            .filter(|(_, keep)| **keep)
-            .flat_map(|(row, _)| row.iter().copied())
+    let rows = keep.iter().enumerate().filter(|(_, keep)| **keep);
+    pick_rows(dataset, &rows.map(|(row, _)| row).collect::<Vec<_>>())
+}
+
+/// The rows at these places. A place can come again.
+fn pick_rows(dataset: &NumericView, rows: &[usize]) -> NumericView {
+    let pick = |matrix: &NumericMatrix| NumericMatrix {
+        values: rows
+            .iter()
+            .flat_map(|row| &matrix.values[row * matrix.cols..(row + 1) * matrix.cols])
+            .copied()
             .collect(),
-        rows: keep.iter().filter(|keep| **keep).count(),
+        rows: rows.len(),
         cols: matrix.cols,
     };
+    let masks = dataset.y_validity_masks.as_ref();
     NumericView {
-        y_validity_masks: dataset.y_validity_masks.as_ref().map(|masks| {
-            masks
-                .iter()
-                .zip(keep)
-                .filter(|(_, keep)| **keep)
-                .map(|(row, _)| row.clone())
-                .collect()
-        }),
-        sample_ids: dataset
-            .sample_ids
+        y_validity_masks: masks.map(|masks| rows.iter().map(|row| masks[*row].clone()).collect()),
+        sample_ids: rows
             .iter()
-            .zip(keep)
-            .filter(|(_, keep)| **keep)
-            .map(|(sample_id, _)| sample_id.clone())
+            .map(|row| dataset.sample_ids[*row].clone())
             .collect(),
-        x: select(&dataset.x),
-        y: dataset.y.as_ref().map(select),
+        x: pick(&dataset.x),
+        y: dataset.y.as_ref().map(pick),
         target_names: dataset.target_names.clone(),
     }
 }
@@ -1239,6 +1241,127 @@ fn target_column(rows: &NumericView, index: usize) -> Result<NumericView> {
             .as_ref()
             .map(|masks| masks.iter().map(|row| vec![row[index]]).collect()),
     })
+}
+
+/// One augmenter of a `sample_augmentation` step, with its typed parameters.
+struct StepAugmenter {
+    info: Arc<NativeMethod>,
+    declared: FitDeclarations,
+    typed: Vec<(String, ParamValue)>,
+    /// It mixes `y` too and returns the parents of its rows.
+    mixes: bool,
+    /// A copy depends on the other rows of the run.
+    together: bool,
+}
+
+impl StepAugmenter {
+    fn from_params(
+        params: &BTreeMap<String, serde_json::Value>,
+        catalog: &NativeCatalog,
+        append: bool,
+        invalid: &impl Fn(String) -> DagMlError,
+    ) -> Result<Self> {
+        let method_id = params
+            .get(ESTIMATOR_METHOD_PARAM)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "requires a string `{ESTIMATOR_METHOD_PARAM}` parameter"
+                ))
+            })?;
+        let info = catalog
+            .method(method_id)
+            .map_err(|error| invalid(format!("names an unknown method: {error}")))?
+            .under(params);
+        if info.kind.as_deref() != Some("procedure") || !info.roles.contains(&N4mRole::Augmenter) {
+            return Err(invalid(format!(
+                "method `{method_id}` is not an augmenter procedure"
+            )));
+        }
+        // A target-mixing augmenter (Mixup) mixes `y` too: only appended
+        // rows can carry those targets, with their native parent lineage.
+        let mixes = info.uses("y");
+        if mixes && !append {
+            return Err(invalid(format!(
+                "method `{method_id}` mixes targets and requires the appending policy"
+            )));
+        }
+        if let Some(name) = params.keys().find(|name| {
+            name.as_str() != ESTIMATOR_METHOD_PARAM
+                && name.as_str() != SAMPLE_AUGMENTATION_PARAM
+                && name.as_str() != METHODS_ESTIMATOR_FIT_INPUTS_PARAM
+                && (info.param(name).is_none() || (mixes && name.as_str() == "return_lineage"))
+        }) {
+            return Err(invalid(format!(
+                "sets unknown or DAG-owned parameter `{name}` of `{method_id}`"
+            )));
+        }
+        let declared = FitDeclarations::parse(&info, params)?;
+        let mut typed = Vec::new();
+        for param in &info.params {
+            if mixes && param.name == "return_lineage" {
+                typed.push((param.name.clone(), ParamValue::Bool(true)));
+                continue;
+            }
+            let Some(value) = params.get(&param.name) else {
+                if param.required {
+                    return Err(invalid(format!("requires parameter `{}`", param.name)));
+                }
+                continue;
+            };
+            let value = param
+                .native_type()
+                .and_then(|param_type| param_value(param_type, value))
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "parameter `{}` is not a {} value",
+                        param.name, param.param_type
+                    ))
+                })?;
+            typed.push((param.name.clone(), value));
+        }
+        let scope = params.get("variation_scope");
+        let together = info.capabilities.contains("batch_dependent")
+            || scope.is_some_and(|scope| scope == "batch");
+        Ok(Self {
+            info,
+            declared,
+            typed,
+            mixes,
+            together,
+        })
+    }
+
+    /// `seed` takes the place of the one that is written.
+    fn run(
+        &self,
+        context: &Context,
+        seed: Option<u64>,
+        features: &FeatureSet,
+        rows: &NumericView,
+        task: &NodeTask,
+        invalid: &impl Fn(String) -> DagMlError,
+    ) -> Result<roles::MethodResult> {
+        let Self { info, declared, .. } = self;
+        let method_id = &info.method_id;
+        let mut native = Params::new(context, method_id)
+            .map_err(|error| native_error("params_create", error))?;
+        let seed = seed.map(|seed| ("seed".to_string(), ParamValue::Int(seed as i64)));
+        for (name, value) in self.typed.iter().chain(&seed) {
+            native
+                .set(name, value)
+                .map_err(|error| native_error("params_set", error))?;
+        }
+        let mut masks = rows.y_validity_masks.iter().flatten().flatten();
+        if self.mixes && (rows.y.is_none() || masks.any(|v| !*v)) {
+            return Err(invalid("mixes targets of target-missing rows".into()));
+        }
+        let layout = &features.layout;
+        layout.invoke(info, declared, rows, task.into(), None, |inputs| {
+            operator_clock(|| roles::run_procedure(context, method_id, Some(&native), inputs))
+                .map_err(|error| native_error("augmentation", error))
+        })
+    }
 }
 
 /// Native controller for one n4m role; see the module documentation.
@@ -1817,25 +1940,6 @@ impl MethodsEstimatorController {
             ))
         };
         let params = &task.node_plan.params;
-        let method_id = params
-            .get(ESTIMATOR_METHOD_PARAM)
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                invalid(format!(
-                    "requires a string `{ESTIMATOR_METHOD_PARAM}` parameter"
-                ))
-            })?;
-        let info = self
-            .shared
-            .catalog
-            .method(method_id)
-            .map_err(|error| invalid(format!("names an unknown method: {error}")))?
-            .under(params);
-        if info.kind.as_deref() != Some("procedure") || !info.roles.contains(&N4mRole::Augmenter) {
-            return Err(invalid(format!(
-                "method `{method_id}` is not an augmenter procedure"
-            )));
-        }
         // The declared policy is the mode (B3): exactly two pairs, no default.
         use dag_ml_core::policy::AugmentationScope::{None as NoScope, TrainOnly};
         let policy = task
@@ -1864,47 +1968,15 @@ impl MethodsEstimatorController {
                 "appends rows that always keep their origin, group and target; unsafe augmentation flags are refused".into(),
             ));
         }
-        // A target-mixing augmenter (Mixup) mixes `y` too: only appended
-        // rows can carry those targets, with their native parent lineage.
-        let mixes = info.uses("y");
-        if mixes && !append {
-            return Err(invalid(format!(
-                "method `{method_id}` mixes targets and requires the appending policy"
-            )));
-        }
-        if let Some(name) = params.keys().find(|name| {
-            name.as_str() != ESTIMATOR_METHOD_PARAM
-                && name.as_str() != METHODS_ESTIMATOR_FIT_INPUTS_PARAM
-                && (info.param(name).is_none() || (mixes && name.as_str() == "return_lineage"))
-        }) {
-            return Err(invalid(format!(
-                "sets unknown or DAG-owned parameter `{name}` of `{method_id}`"
-            )));
-        }
-        let declared = FitDeclarations::parse(&info, params)?;
-        let mut typed = Vec::new();
-        for param in &info.params {
-            if mixes && param.name == "return_lineage" {
-                typed.push((param.name.clone(), ParamValue::Bool(true)));
-                continue;
-            }
-            let Some(value) = params.get(&param.name) else {
-                if param.required {
-                    return Err(invalid(format!("requires parameter `{}`", param.name)));
-                }
-                continue;
-            };
-            let value = param
-                .native_type()
-                .and_then(|param_type| param_value(param_type, value))
-                .ok_or_else(|| {
-                    invalid(format!(
-                        "parameter `{}` is not a {} value",
-                        param.name, param.param_type
-                    ))
-                })?;
-            typed.push((param.name.clone(), value));
-        }
+        let step = SampleAugmentation::of(params)?;
+        let others = step.iter().flat_map(|step| &step.augmenters);
+        let every = std::iter::once(params).chain(others.map(|other| &other.params));
+        let catalog = &self.shared.catalog;
+        let augmenters = every
+            .map(|params| StepAugmenter::from_params(params, catalog, append, &invalid))
+            .collect::<Result<Vec<_>>>()?;
+        // It is alone in its step.
+        let mixes = augmenters.iter().any(|augmenter| augmenter.mixes);
         let mut observation = None;
         let output = match task.phase {
             Phase::FitCv | Phase::Refit => {
@@ -1922,71 +1994,67 @@ impl MethodsEstimatorController {
                 }
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
-                let mut native = Params::new(&context, method_id)
-                    .map_err(|error| native_error("params_create", error))?;
-                for (name, value) in &typed {
-                    native
-                        .set(name, value)
-                        .map_err(|error| native_error("params_set", error))?;
-                }
-                if mixes
-                    && (fit.y.is_none()
-                        || fit
-                            .y_validity_masks
-                            .as_ref()
-                            .is_some_and(|m| m.iter().flatten().any(|v| !*v)))
-                {
-                    return Err(invalid("mixes targets of target-missing rows".into()));
-                }
-                let result =
-                    features
-                        .layout
-                        .invoke(&info, &declared, fit, task.into(), None, |inputs| {
-                            operator_clock(|| {
-                                roles::run_procedure(&context, method_id, Some(&native), inputs)
-                            })
-                            .map_err(|error| native_error("augmentation", error))
-                        })?;
-                let entry = |name: &str| {
-                    result
-                        .double_matrix(name)
-                        .map(owned)
-                        .map_err(|error| native_error("augmentation_result", error))
+                // The copies of an earlier step come after the originals. They are not copied.
+                let own = |id: &&SampleId| !append || !is_generated_sample_id(id);
+                let originals = fit.sample_ids.iter().take_while(own).count();
+                let runs = match &step {
+                    Some(step) => {
+                        let labels = self.shared.balance_labels(step, fit, originals)?;
+                        let together = augmenters.iter().map(|one| one.together);
+                        let together = together.collect::<Vec<_>>();
+                        step.runs(params, &fit.sample_ids[..originals], &labels, &together)?
+                    }
+                    None => vec![AugmenterRun {
+                        augmenter: 0,
+                        seed: 0,
+                        origins: (0..originals).collect(),
+                    }],
                 };
-                let x = entry("X")?;
-                if x.rows != fit.x.rows || x.cols != fit.x.cols {
-                    return Err(invalid(format!(
+                let (mut values, mut targets) = (Vec::new(), Vec::new());
+                let mut mixing = mixes.then(Vec::new);
+                for run in &runs {
+                    let augmenter = &augmenters[run.augmenter];
+                    let rows = pick_rows(fit, &run.origins);
+                    let seed = step.as_ref().map(|_| run.seed);
+                    let result = augmenter.run(&context, seed, features, &rows, task, &invalid)?;
+                    let entry = |name: &str| {
+                        result
+                            .double_matrix(name)
+                            .map(owned)
+                            .map_err(|error| native_error("augmentation_result", error))
+                    };
+                    let x = entry("X")?;
+                    if x.rows != rows.x.rows || x.cols != rows.x.cols {
+                        return Err(invalid(format!(
                         "returned a {}x{} matrix for {}x{} fit rows; augmentation generates one row per fit row",
-                        x.rows, x.cols, fit.x.rows, fit.x.cols
+                        x.rows, x.cols, rows.x.rows, rows.x.cols
                     )));
-                }
-                let raw = features.fit_scoring.clone().unwrap_or_else(|| fit.clone());
-                let mut layout = features.layout.clone();
-                let augmented = if append {
-                    let (y, mixing) = if mixes {
+                    }
+                    values.extend(x.values);
+                    if let Some(mixing) = &mut mixing {
                         let y = entry("Y")?;
                         let partners = result
                             .int64_vector("partner_indices")
                             .map_err(|error| native_error("augmentation_lineage", error))?;
                         let weights = entry("primary_weights")?;
-                        if partners.len() != fit.sample_ids.len()
-                            || weights.values.len() != fit.sample_ids.len()
-                            || fit
+                        if partners.len() != rows.sample_ids.len()
+                            || weights.values.len() != rows.sample_ids.len()
+                            || rows
                                 .y
                                 .as_ref()
-                                .is_none_or(|fit_y| y.rows != fit_y.rows || y.cols != fit_y.cols)
+                                .is_none_or(|own| y.rows != own.rows || y.cols != own.cols)
                         {
                             return Err(invalid(
                                 "returned mixed targets or parent lineage misaligned with its fit rows".into(),
                             ));
                         }
-                        let mixing = partners
+                        let parents = partners
                             .iter()
                             .zip(&weights.values)
                             .map(|(partner, weight)| {
                                 usize::try_from(*partner)
                                     .ok()
-                                    .and_then(|row| fit.sample_ids.get(row))
+                                    .and_then(|row| rows.sample_ids.get(row))
                                     .map(|partner| AugmentationMix {
                                         partner: partner.clone(),
                                         primary_weight: *weight,
@@ -1998,53 +2066,55 @@ impl MethodsEstimatorController {
                                     })
                             })
                             .collect::<Result<Vec<_>>>()?;
-                        (Some(y), Some(mixing))
-                    } else {
-                        // Single-origin rows inherit their origin's targets.
-                        (fit.y.clone(), None)
-                    };
-                    #[cfg(target_arch = "wasm32")]
-                    if crate::bridge::observing() {
-                        crate::bridge::call("augmentation",&[serde_json::json!({
-                            "methodId":method_id,"seed":params.get("seed"),"nodeId":node_id,
-                            "phase":task.phase,"foldId":task.fold_id,"calibrationIds":fit.sample_ids,
-                            "evaluationIds":features.validation.as_ref().or(features.test.as_ref()).map(|p|&p.sample_ids),
-                            "mixing":mixing
-                        }).to_string().into(),matrix(&x)?.into(), y.as_ref().map(matrix).transpose()?.map(Into::into).unwrap_or_default()]).map_err(invalid)?;
+                        targets.extend(y.values);
+                        mixing.extend(parents);
                     }
+                }
+                let raw = features.fit_scoring.clone().unwrap_or_else(|| fit.clone());
+                let mut layout = features.layout.clone();
+                let augmented = if append {
+                    // A copy has the target of its original, or the mixed one.
+                    let origins = runs.iter().flat_map(|run| run.origins.iter().copied());
+                    let rows = (0..fit.x.rows).chain(origins).collect::<Vec<_>>();
+                    let mut appended = pick_rows(fit, &rows);
+                    appended.x.values.truncate(fit.x.values.len());
+                    appended.x.values.extend(values);
+                    if let (true, Some(y)) = (mixes, &mut appended.y) {
+                        y.values.truncate(y.values.len() - targets.len());
+                        y.values.extend(targets);
+                    }
+                    let origins = appended.sample_ids.split_off(fit.x.rows);
                     let generated = dag_ml_core::runtime::generated_sample_ids(
                         node_id,
-                        &fit.sample_ids,
+                        &origins,
                         mixing.as_deref(),
                     )?;
                     if !mixes {
-                        layout.append(&generated, &fit.sample_ids);
+                        layout.append(&generated, &origins);
                     }
-                    let stack = |base: &NumericMatrix, rows: &NumericMatrix| NumericMatrix {
-                        values: [base.values.as_slice(), rows.values.as_slice()].concat(),
-                        rows: base.rows + rows.rows,
-                        cols: base.cols,
-                    };
-                    let appended = NumericView {
-                        y_validity_masks: fit
-                            .y_validity_masks
-                            .as_ref()
-                            .map(|masks| masks.iter().chain(masks).cloned().collect()),
-                        sample_ids: fit.sample_ids.iter().chain(&generated).cloned().collect(),
-                        x: stack(&fit.x, &x),
-                        y: match (&fit.y, &y) {
-                            (Some(base), Some(generated)) => Some(stack(base, generated)),
-                            _ => None,
-                        },
-                        target_names: fit.target_names.clone(),
-                    };
-                    observation = Some(FitObservation::SampleAugmentation {
-                        generated_count: generated.len(),
-                        mixing,
-                    });
+                    appended.sample_ids.extend(generated);
+                    #[cfg(target_arch = "wasm32")]
+                    if crate::bridge::observing() && !origins.is_empty() {
+                        let copies = (fit.x.rows..appended.x.rows).collect::<Vec<_>>();
+                        let copies = pick_rows(&appended, &copies);
+                        crate::bridge::call("augmentation",&[serde_json::json!({
+                            "methodId":params.get(ESTIMATOR_METHOD_PARAM),"seed":params.get("seed"),"nodeId":node_id,
+                            "phase":task.phase,"foldId":task.fold_id,"calibrationIds":origins,
+                            "evaluationIds":features.validation.as_ref().or(features.test.as_ref()).map(|p|&p.sample_ids),
+                            "mixing":mixing
+                        }).to_string().into(),matrix(&copies.x)?.into(), copies.y.as_ref().map(matrix).transpose()?.map(Into::into).unwrap_or_default()]).map_err(invalid)?;
+                    }
+                    if !origins.is_empty() {
+                        observation = Some(FitObservation::SampleAugmentation {
+                            generated_count: origins.len(),
+                            mixing,
+                            origins: step.is_some().then_some(origins),
+                        });
+                    }
                     appended
                 } else {
-                    with_features(fit, x)
+                    let (rows, cols) = (fit.x.rows, fit.x.cols);
+                    with_features(fit, NumericMatrix { values, rows, cols })
                 };
                 augmented.validate("augmentation output", false)?;
                 Arc::new(FeatureSet {
@@ -2878,6 +2948,7 @@ mod tests {
             kept: OnceLock::new(),
             fitted_classes: Mutex::default(),
             row_branches: None,
+            augmentations: Vec::new(),
             row_labels: OnceLock::new(),
             borrowed_fits: Mutex::default(),
         });
@@ -3854,7 +3925,8 @@ mod tests {
                 augmenter.lineage.fit_observation,
                 Some(FitObservation::SampleAugmentation {
                     generated_count: fold.train_sample_ids.len(),
-                    mixing: None
+                    mixing: None,
+                    origins: None
                 })
             );
             // The model fitted raw rows then one generated row per origin.
@@ -4008,6 +4080,7 @@ mod tests {
             let Some(FitObservation::SampleAugmentation {
                 generated_count,
                 mixing: Some(mixing),
+                origins: None,
             }) = observation
             else {
                 panic!("missing Mixup lineage")
@@ -4709,7 +4782,7 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_or_second_augmenter_after_appended_rows_is_refused_at_plan_time() {
+    fn a_filter_after_appended_rows_is_refused_at_plan_time_and_a_second_augmenter_is_not() {
         if !crate::methods::test_runtime::available() {
             return;
         }
@@ -4739,8 +4812,8 @@ mod tests {
         );
         let append = json!({"sample_scope": "train_only", "feature_scope": "none"});
         for (second, kind) in [
-            (filter, "sample filter"),
-            (noise("augment:second"), "second appending augmenter"),
+            (filter, Some("sample filter")),
+            (noise("augment:second"), None),
         ] {
             let second_id = second["id"].as_str().unwrap().to_string();
             let base = plan(
@@ -4760,14 +4833,16 @@ mod tests {
                         .unwrap(),
                 );
             }
-            let error = build_execution_plan(
+            let planned = build_execution_plan(
                 "plan:n4m.order",
                 base.graph_plan.graph.clone(),
                 campaign,
                 &methods_estimator_controller_registry(&runtime()).unwrap(),
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains(kind), "{error}");
+            );
+            match (planned, kind) {
+                (Err(error), Some(kind)) => assert!(error.to_string().contains(kind), "{error}"),
+                (planned, kind) => assert!(planned.is_ok() && kind.is_none()),
+            }
         }
     }
 

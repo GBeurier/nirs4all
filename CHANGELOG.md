@@ -55,6 +55,11 @@
   Example: with `n4m:preprocessing.scaling.standard_scale`, a PLS with `scale_y: false` and
   two targets of different size gives both the same weight. Needs Methods ABI 2.32. See
   [Steps on the target](docs/native_pipeline_contract.md#steps-on-the-target).
+- `sample_augmentation` in the DAG-ML DSL takes several augmenters, several copies of each
+  row, and a balance on the classes or on a metadata column, in every language. A recipe can
+  have several steps. The order of the rows does not change a copy. A step with one
+  augmenter follows the same rule, so its numbers change. See
+  [Copies of training rows](docs/native_pipeline_contract.md#copies-of-training-rows).
 - A recipe in the DAG-ML DSL accepts several filters in `exclude`, with `mode: any` or `all`.
   See [Several filters in one `exclude`](docs/native_pipeline_contract.md#several-filters-in-one-exclude).
 - A recipe in the DAG-ML DSL accepts `feature_augmentation`: the next step reads the

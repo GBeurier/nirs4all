@@ -300,9 +300,11 @@ impl FeatureStore {
                     Some(FitObservation::SampleAugmentation {
                         generated_count,
                         mixing,
+                        origins,
                     }) => {
+                        let first = || rows.sample_ids[..*generated_count].to_vec();
                         generated = Some(Box::new(GeneratedRows {
-                            parents: rows.sample_ids[..*generated_count].to_vec(),
+                            parents: origins.clone().unwrap_or_else(first),
                             mixing: mixing.clone(),
                             targets: rows.y.as_ref().map(values),
                             target_names: rows.target_names.clone(),

@@ -1,6 +1,8 @@
 use super::*;
 use crate::test_fixture::dense_training_record;
 
+#[path = "dsl_augmentation_tests.rs"]
+mod augmentation;
 #[path = "dsl_metadata_tests.rs"]
 mod metadata;
 #[path = "dsl_target_tests.rs"]

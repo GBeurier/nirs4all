@@ -183,6 +183,27 @@ fn row_labels(
 }
 
 impl SharedState {
+    /// The value of the `balance` column for the first `count` rows; none without `balance`.
+    pub(super) fn balance_labels(
+        &self,
+        step: &SampleAugmentation,
+        rows: &NumericView,
+        count: usize,
+    ) -> Result<Vec<String>> {
+        let Some(column) = &step.balance else {
+            return Ok(Vec::new());
+        };
+        if let ("y", Some(y)) = (column.as_str(), &rows.y) {
+            return Ok(y.values[..count].iter().map(f64::to_string).collect());
+        }
+        let labels = self.row_labels.get().and_then(|labels| labels.get(column));
+        let label = |id| labels.and_then(|labels| labels.get(id)).cloned();
+        let labels = rows.sample_ids[..count].iter().map(label);
+        labels.collect::<Option<_>>().ok_or_else(|| {
+            DagMlError::RuntimeValidation(format!("`balance: {column}` has a row without a text"))
+        })
+    }
+
     fn row_branch(&self, task: &NodeTask) -> Option<&RowBranch> {
         self.row_branches.as_ref()?.get(&task.node_plan.node_id)
     }
@@ -296,14 +317,25 @@ impl FeatureStore {
     /// before the first fit or prediction.
     pub(crate) fn bind_rows(&self, relations: &[&SampleRelationSet]) -> Result<()> {
         if let Some(branches) = &self.0.row_branches {
-            let labels = row_labels(branches, relations)?;
+            let mut labels = row_labels(branches, relations)?;
+            // New rows need no value: the copies are made in a fit.
+            let steps = self.0.augmentations.iter();
+            for column in steps.filter_map(|step| step.balance.as_ref()) {
+                let records = relations.iter().flat_map(|set| &set.records);
+                let rows = records.filter_map(|row| {
+                    let text = row.metadata.get(column)?.as_str()?;
+                    Some((row.sample_id.clone(), text.to_string()))
+                });
+                labels.insert(column.clone(), rows.collect());
+            }
             let bound = self.0.row_labels.set(labels);
             bound.map_err(|_| lock_poisoned("row branch"))?;
         }
         Ok(())
     }
 
-    /// One warning for each branch that had a fit without rows of its own.
+    /// One warning for each branch that had a fit without rows of its own, and those of
+    /// the augmentation steps.
     pub(crate) fn warnings(&self) -> Result<Vec<String>> {
         let fits = self.0.borrowed_fits.lock();
         let fits = fits.map_err(|_| lock_poisoned("row branch"))?;
@@ -311,7 +343,10 @@ impl FeatureStore {
             let names = fits.iter().cloned().collect::<Vec<_>>().join(", ");
             format!("The steps of {branch}. {} fit(s) have none: {names}. There they learn from all training rows, and the predictions for the rows of this branch are extrapolations.", fits.len())
         };
-        Ok(fits.iter().map(warning).collect())
+        let steps = self.0.augmentations.iter();
+        let steps = steps.filter_map(SampleAugmentation::warning);
+        let warnings = fits.iter().map(warning).chain(steps);
+        Ok(warnings.collect::<BTreeSet<_>>().into_iter().collect())
     }
 }
 

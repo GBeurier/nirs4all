@@ -5,8 +5,9 @@ use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
-    DslTrainingRecipe, DslTuningOptions, DslTuningRangeKind, DslTuningValues, NodeKind, PortKind,
-    SampleId, SplitFoldIndices, TrainingDataFacts, TrainingTargetFacts, TrainingTask,
+    DslTrainingRecipe, DslTuningOptions, DslTuningRangeKind, DslTuningValues, GraphSpec, NodeKind,
+    NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
+    TrainingDataFacts, TrainingTargetFacts, TrainingTask, GROUP_MODELS_METADATA_KEY,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -283,6 +284,60 @@ fn write_searched(
     Ok(())
 }
 
+/// Refuse, before any fit, copies that the data or the next steps do not allow.
+fn check_augmentations(
+    graph: &GraphSpec,
+    catalog: &Catalog,
+    facts: &NativeLinearPipelineFacts,
+) -> Result<(), String> {
+    for node in &graph.nodes {
+        let step = SampleAugmentation::of(&node.params).map_err(|e| e.to_string())?;
+        let Some(step) = step else { continue };
+        let refused = |detail: &str| {
+            let step = step.step + 1;
+            Err(format!("sample_augmentation, step {step}: {detail}"))
+        };
+        let others = step.augmenters.iter().map(|other| &other.params);
+        for params in std::iter::once(&node.params).chain(others) {
+            let id = params["method_id"].as_str().unwrap_or_default();
+            let y = catalog.method(id)?.inputs.get("y");
+            let alone = step.augmenters.is_empty() && step.balance.is_none();
+            if !alone && y.is_some_and(|y| y != "none") {
+                return refused(&format!("`{id}` mixes the targets of two rows; use it alone in its step and without `balance`"));
+            }
+        }
+        let regression = catalog.task == TrainingTask::Regression;
+        match step.balance.as_deref() {
+            Some("y") if regression || facts.target_names.len() != 1 => {
+                let found = ["the data has several", "this task is a regression"];
+                let found = found[usize::from(regression)];
+                return refused(&format!("`balance: y` needs one target column with classes; {found}. Balance by a metadata column, or use `count`"));
+            }
+            Some(column) if column != "y" => {
+                let rows = &facts.relations.records;
+                let text = |row: &SampleRelation| row.metadata.get(column)?.as_str().map(drop);
+                if rows.iter().any(|row| text(row).is_none()) {
+                    return refused(&format!("`balance: {column}` needs this metadata column, with one text for each row"));
+                }
+            }
+            _ => {}
+        }
+        let mut next = vec![&node.id];
+        while let Some(id) = next.pop() {
+            let edges = graph.edges.iter().filter(|edge| &edge.source.node_id == id);
+            next.extend(edges.map(|edge| &edge.target.node_id));
+            let node = graph.nodes.iter().find(|node| &node.id == id);
+            let branch = |node: &NodeSpec| node.metadata.contains_key("dsl_branch_view_plan");
+            if node.is_some_and(|node| node.kind == NodeKind::FeatureJoin || branch(node)) {
+                return refused(
+                    "copies cannot go through a branch; write the step after the merge",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn take<T: serde::de::DeserializeOwned>(
     params: &mut BTreeMap<String, Value>,
     key: &str,
@@ -431,6 +486,7 @@ pub(super) fn run_dsl_pipeline(
         )?;
     }
     check_terminal_role(&request, task)?;
+    check_augmentations(&request.graph, &catalog, &facts)?;
     // A recipe without `tag` or `y_processing` keeps its request and its fingerprint.
     for kind in [NodeKind::Tag, NodeKind::YTransform] {
         if !request.graph.nodes.iter().any(|node| node.kind == kind) {

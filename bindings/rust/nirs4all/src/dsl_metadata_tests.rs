@@ -427,7 +427,7 @@ fn a_group_without_its_own_model_is_refused() {
             &super::metadata::sites(SITES),
         )
         .unwrap_err(),
-        "cannot follow a training augmentation",
+        "copies cannot go through a branch; write the step after the merge",
     );
 
     let record = run(models, &super::metadata::sites(SITES)).unwrap();

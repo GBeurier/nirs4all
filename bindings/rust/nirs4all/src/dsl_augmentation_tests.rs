@@ -1,0 +1,443 @@
+//! `sample_augmentation`: copies of the training rows, by one augmenter or by several.
+//! The scores of shared scenarios come from an independent reference
+//! (`conformance/tools/derive_augmentation_scenarios.py`). These tests check the rows.
+use super::*;
+
+const NOISE: &str = "n4m:augmentation.noise.gaussian_noise";
+const GAIN: &str = "n4m:augmentation.noise.multiplicative_noise";
+const MIXUP: &str = "n4m:augmentation.mixup.mixup";
+
+fn ridge() -> Value {
+    json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}})
+}
+
+/// Two augmenters with `options`.
+fn copies(options: Value) -> Value {
+    let mut step = json!({"transformers": [NOISE, GAIN]});
+    for (key, value) in options.as_object().unwrap() {
+        step[key] = value.clone();
+    }
+    json!({"sample_augmentation": step})
+}
+
+/// Rows 0 to 6 and 7 to 11 have two classes; rows 0 to 7 and 8 to 11 have two sites.
+fn classes() -> Value {
+    let mut data = data();
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["target_names"] = json!(["class"]);
+    data["dataset"]["y"] = json!({"dtype": "int64", "shape": [12],
+        "values": (0..12).map(|i| i32::from(i > 6)).collect::<Vec<_>>()});
+    data["dataset"]["metadata"] = json!({"site": (0..12).map(|i| ["Sète", "Le Mans"][usize::from(i > 7)]).collect::<Vec<_>>()});
+    data
+}
+
+fn lda() -> Value {
+    json!({"model": {"class": "n4m:models.classification.pls_lda", "params": {"n_components": 2}}})
+}
+
+type Copies = BTreeMap<String, Vec<Vec<String>>>;
+
+/// The originals that each step copies, by held-out fold or `refit`, and the number of
+/// rows of each model fit.
+fn made(record: &Value) -> (Copies, BTreeMap<String, f64>) {
+    let (mut steps, mut models) = (Copies::new(), BTreeMap::new());
+    for node in record["training_outcome"]["lineage"].as_array().unwrap() {
+        let fold = node["fold_id"].as_str().unwrap_or("refit");
+        if let Some(rows) = node["metrics"]["native_fit_rows"].as_f64() {
+            models.insert(fold.to_string(), rows);
+        }
+        if let Some(origins) = node["fit_observation"].get("origins") {
+            let origins = serde_json::from_value::<Vec<String>>(origins.clone()).unwrap();
+            assert_eq!(node["fit_observation"]["generated_count"], origins.len());
+            steps.entry(fold.to_string()).or_default().push(origins);
+        }
+    }
+    (steps, models)
+}
+
+/// The training rows of each fold and of the refit, from the effective plan.
+fn training(record: &Value) -> BTreeMap<String, BTreeSet<String>> {
+    let plan = &record["training_outcome"]["effective_plan"];
+    let folds = plan["fold_set"]["folds"].as_array().unwrap().iter();
+    let mut rows = folds
+        .map(|fold| {
+            let rows = serde_json::from_value(fold["train_sample_ids"].clone()).unwrap();
+            (fold["fold_id"].as_str().unwrap().to_string(), rows)
+        })
+        .collect::<BTreeMap<_, BTreeSet<_>>>();
+    let every = rows.values().flatten().cloned().collect();
+    rows.insert("refit".into(), every);
+    rows
+}
+
+fn close(left: &Value, right: &Value) {
+    let [left, right] =
+        [left, right].map(|v| serde_json::from_value::<Vec<Vec<f64>>>(v.clone()).unwrap());
+    assert_eq!(left.len(), right.len());
+    for (a, b) in left.iter().flatten().zip(right.iter().flatten()) {
+        assert!((a - b).abs() < 1e-10 * (1.0 + b.abs()), "{a} != {b}");
+    }
+}
+
+fn close_oof(left: &Value, right: &Value) {
+    let (left, right) = (oof(left), oof(right));
+    assert_eq!(left.len(), right.len());
+    for (left, right) in left.iter().zip(&right) {
+        assert!(left.keys().eq(right.keys()));
+        for (id, values) in left {
+            close(&json!([values]), &json!([right[id]]));
+        }
+    }
+}
+
+/// With declared folds, groups, units and test rows, each fit copies its own rows only.
+#[test]
+fn no_copy_comes_from_a_row_outside_the_fit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    // Rows 0 and 3 are in one fold.
+    let pairs = |prefix: &str| -> Vec<String> {
+        let name = |i| format!("{prefix}{}", if i == 3 { 0 } else { i });
+        (0..12).map(name).collect()
+    };
+    let mut groups = data();
+    groups["dataset"]["groups"] = json!({"dtype": "<U3", "shape": [12], "values": pairs("g")});
+    let mut units = data();
+    units["dataset"]["independent_unit_ids"] = json!(pairs("u"));
+    units["dataset"]["repetition_ids"] = (0..12).map(|i| format!("r{i}")).collect();
+    let mut tested = data();
+    for row in [4, 9] {
+        tested["dataset"]["partitions"]["values"][row] = json!("test");
+        tested["fold_ids"][row] = Value::Null;
+    }
+    let dsl = json!([{"class": SNV}, copies(json!({"count": 3, "selection": "all"})), ridge()]);
+    for (data, test) in [(data(), 0), (groups, 0), (units, 0), (tested.clone(), 2)] {
+        let record = run(dsl.clone(), &data).unwrap();
+        let (steps, models) = made(&record);
+        let training = training(&record);
+        assert_eq!(training["refit"].len(), 12 - test);
+        assert_eq!(steps.len(), 4);
+        for (fold, rows) in &training {
+            let mut expected = [rows, rows, rows]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut origins = steps[fold][0].clone();
+            expected.sort();
+            origins.sort();
+            assert_eq!(origins, expected, "{fold}");
+            assert_eq!(models[fold], 4.0 * rows.len() as f64, "{fold}");
+        }
+        let mut train_scores = 0;
+        for report in record["training_outcome"]["score_set"]["reports"]
+            .as_array()
+            .unwrap()
+        {
+            let rows = report["fold_id"]
+                .as_str()
+                .and_then(|fold| training.get(fold));
+            if let ("train", Some(rows)) = (report["partition"].as_str().unwrap(), rows) {
+                assert_eq!(report["row_count"], rows.len());
+                train_scores += 1;
+            }
+        }
+        assert_eq!(train_scores, 3);
+        // The scores read real rows only, each one once.
+        for scored in oof(&record) {
+            assert!(scored.keys().eq(&training["refit"]));
+        }
+        assert!(!record["training_outcome"]["oof_averages"]
+            .to_string()
+            .contains("aug:"));
+        assert!(!record["training_outcome"]["score_set"]
+            .to_string()
+            .contains("aug:"));
+    }
+    // A test row changes no copy.
+    let first = run(dsl.clone(), &tested).unwrap();
+    tested["dataset"]["sources"][0]["array"]["values"][4] =
+        json!([1e6, -1e6, 3.0, 9.0, 1e5, 2.0, 0.0]);
+    let second = run(dsl, &tested).unwrap();
+    assert_eq!(oof(&first), oof(&second));
+    assert_eq!(predict(&first), predict(&second));
+}
+
+#[test]
+fn the_order_of_the_rows_changes_no_copy_and_no_score() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let order = [7, 2, 11, 0, 5, 9, 1, 10, 3, 8, 6, 4];
+    let moved = |mut data: Value| {
+        let moved = |values: &mut Value| {
+            let old = values.clone();
+            for (to, from) in order.iter().enumerate() {
+                values[to] = old[*from].clone();
+            }
+        };
+        moved(&mut data["origin_ids"]);
+        moved(&mut data["fold_ids"]);
+        let set = &mut data["dataset"];
+        for key in ["y", "partitions"] {
+            moved(&mut set[key]["values"]);
+        }
+        moved(&mut set["sample_ids"]);
+        moved(&mut set["sources"][0]["sample_ids"]);
+        moved(&mut set["sources"][0]["array"]["values"]);
+        if set["metadata"]["site"].is_array() {
+            moved(&mut set["metadata"]["site"]);
+        }
+        data
+    };
+    let random = json!([copies(json!({"count": 2})), {"class": SCALE}, copies(json!({})), ridge()]);
+    let site = json!({"balance": "site", "target_size": 9});
+    let balanced = json!([copies(json!({"balance": "y"})), copies(site), lda()]);
+    for (dsl, data) in [(random, data()), (balanced, classes())] {
+        let first = run(dsl.clone(), &data).unwrap();
+        let second = run(dsl, &moved(data)).unwrap();
+        let sorted = |record: &Value| {
+            let mut steps = made(record).0;
+            steps.values_mut().flatten().for_each(|rows| rows.sort());
+            // The folds keep their rows; their numbers follow the order of the data.
+            let training = training(record);
+            let steps = steps
+                .into_iter()
+                .map(|(fold, rows)| (training[&fold].clone(), rows));
+            steps.collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(sorted(&first), sorted(&second));
+        close_oof(&first, &second);
+        close(&predict(&first), &predict(&second));
+    }
+}
+
+/// Without the place of the augmenter or of the step in the seed, both comparisons hold.
+#[test]
+fn two_augmenters_or_two_steps_without_a_seed_make_different_copies() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let far = |left: Value, right: Value| {
+        let [left, right] = [left, right].map(|dsl| {
+            let values = predict(&run(dsl, &data).unwrap());
+            serde_json::from_value::<Vec<Vec<f64>>>(values).unwrap()
+        });
+        let mut pairs = left.iter().flatten().zip(right.iter().flatten());
+        assert!(pairs.any(|(a, b)| (a - b).abs() > 1e-7));
+    };
+    let one = |id: &str| json!({"sample_augmentation": {"transformers": [id]}});
+    let twice = |ids: Value| json!({"sample_augmentation": {"transformers": ids, "count": 2, "selection": "all"}});
+    far(
+        json!([twice(json!([NOISE, NOISE])), ridge()]),
+        json!([twice(json!([NOISE])), ridge()]),
+    );
+    far(
+        json!([one(NOISE), one(GAIN), ridge()]),
+        json!([one(GAIN), one(NOISE), ridge()]),
+    );
+}
+
+/// The second step reads the originals as the steps between them left them.
+#[test]
+fn a_second_step_copies_the_originals_only() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let second = json!({"balance": "site", "target_size": 20});
+    let mut sites = data.clone();
+    sites["dataset"]["metadata"] = json!({"site": vec!["A"; 12]});
+    for (last, added) in [(json!({"count": 2}), 24), (second, 8)] {
+        let dsl = json!([copies(json!({"count": 3})), {"class": SCALE}, copies(last), ridge()]);
+        let record = run(dsl, &sites).unwrap();
+        let (steps, models) = made(&record);
+        let refit = &steps["refit"];
+        assert_eq!((refit[0].len(), refit[1].len()), (36, added));
+        assert_eq!(models["refit"], (12 + 36 + added) as f64);
+        for (fold, rows) in training(&record) {
+            assert!(steps[&fold]
+                .iter()
+                .flatten()
+                .all(|origin| rows.contains(origin)));
+        }
+        predict(&record);
+    }
+    // The registry form follows the same rule, with one copy for each original.
+    let policy = json!({"sample_scope": "train_only", "feature_scope": "none"});
+    let noise = |id: &str, seed: u64| json!({"method_id": id, "role": "augmenter", "params": {"seed": seed}, "augmentation_policy": policy});
+    let steps = json!([
+        noise("augmentation.noise.gaussian_noise", 1),
+        noise("augmentation.noise.multiplicative_noise", 2),
+        {"method_id": "models.regularized.ridge", "role": "regressor"},
+    ]);
+    let record = run_steps(steps, json!([{}]), &data);
+    assert_eq!(made(&record).1["refit"], 36.0);
+}
+
+/// Classes 7 and 5, sites 8 and 4: each fit counts its own rows.
+#[test]
+fn a_balance_counts_the_rows_of_each_fit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = classes();
+    let ids = (0..12).map(row).collect::<Vec<_>>();
+    let place = |id: &String| ids.iter().position(|other| other == id).unwrap();
+    for (column, limit) in [("y", 6), ("site", 7)] {
+        let record = run(json!([copies(json!({"balance": column})), lda()]), &data).unwrap();
+        let (steps, models) = made(&record);
+        for (fold, rows) in training(&record) {
+            let large = rows.iter().filter(|id| place(id) <= limit).count();
+            let small = rows.len() - large;
+            let origins = steps.get(&fold).map_or(&[][..], |steps| &steps[0]);
+            assert_eq!(origins.len(), large.abs_diff(small), "{column} {fold}");
+            let copied = |id: &String| rows.contains(id) && (place(id) > limit) == (small < large);
+            assert!(origins.iter().all(copied));
+            assert_eq!(models[&fold], (2 * large.max(small)) as f64);
+        }
+        // New rows need no value in the column.
+        predict(&record);
+    }
+    // One size for every group, without any copy in the refit.
+    let small = json!({"balance": "site", "target_size": 2});
+    let record = run(json!([copies(small), lda()]), &data).unwrap();
+    let (steps, models) = made(&record);
+    assert!(!steps.contains_key("refit"));
+    assert_eq!(models["refit"], 12.0);
+}
+
+/// The recipe of the record trains again: same copies, same model.
+#[test]
+fn a_record_is_loaded_and_trained_again_with_the_same_copies() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let all = copies(json!({"count": 3, "selection": "all", "random_state": 42}));
+    let dsl = json!([{"class": SNV}, all, {"class": SCALE}, copies(json!({"count": 2})), ridge()]);
+    let first = run(dsl, &data).unwrap();
+    let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
+    let second = run_pipeline(&again, "spectra", &library(), "again").unwrap();
+    assert_eq!(predict(&first), predict(&second));
+    assert_eq!(made(&first), made(&second));
+    // Other targets change the model, not the copies.
+    data["dataset"]["y"]["values"][0] = json!(3.0);
+    let again = json!({"dataset": data, "pipeline": first["config"]["pipeline"]});
+    let third = run_pipeline(&again, "spectra", &library(), "again").unwrap();
+    assert_ne!(predict(&first), predict(&third));
+    assert_eq!(made(&first), made(&third));
+}
+
+/// Each pipeline of a generator or of a search has the numbers that it has alone.
+#[test]
+fn a_choice_gives_each_pipeline_its_own_copies() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let last = copies(json!({}));
+    let steps = [copies(json!({"count": 1})), copies(json!({"count": 2}))];
+    let either = json!({"_or_": [steps[0], steps[1], null]});
+    let record = run(json!([either, last, ridge()]), &data).unwrap();
+    let alone = [
+        json!([steps[0], last, ridge()]),
+        json!([steps[1], last, ridge()]),
+        json!([last, ridge()]),
+    ];
+    let alone = alone.map(|dsl| oof(&run(dsl, &data).unwrap()).remove(0));
+    assert_eq!(oof(&record), alone);
+
+    let model = json!({"class": RIDGE});
+    let space =
+        json!({"engine": "n4m", "n_trials": 3, "model_params": {"alpha": [0.1, 1.0, 10.0]}});
+    let searched = json!([last, {"model": model, "finetune_params": space}]);
+    let record = run(searched, &data).unwrap();
+    let alpha = record["training_outcome"].to_string();
+    assert!(alpha.contains("alpha"));
+    predict(&record);
+}
+
+/// Mixup draws the partner of a copy among the originals of the fit.
+#[test]
+fn mixed_copies_keep_two_parents_of_the_fit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let step =
+        |count: usize| json!({"sample_augmentation": {"transformers": [MIXUP], "count": count}});
+    let record = run(json!([step(1), step(2), ridge()]), &data()).unwrap();
+    let training = training(&record);
+    let mut seen = 0;
+    for node in record["training_outcome"]["lineage"].as_array().unwrap() {
+        let observation = &node["fit_observation"];
+        if let Some(mixing) = observation["mixing"].as_array() {
+            let rows = &training[node["fold_id"].as_str().unwrap_or("refit")];
+            let origins = observation["origins"].as_array().unwrap();
+            assert_eq!(mixing.len(), origins.len());
+            let partners = mixing.iter().map(|row| &row["partner"]);
+            for parent in partners.chain(origins) {
+                assert!(rows.contains(parent.as_str().unwrap()));
+            }
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 8);
+}
+
+#[test]
+fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let text = "sample_augmentation, step 1: ";
+    for (options, effect) in [
+        (json!({"selection": "all"}), "`selection: all` with `count: 1` uses 1 of 2 augmenters; use `count: 2` to use each one"),
+        (json!({"count": 0}), "`count: 0` adds no row"),
+        (json!({"max_factor": 2}), "`max_factor` has no effect without `balance`"),
+        (json!({"balance": "site", "count": 3}), "`count: 3` has no effect with `balance`"),
+    ] {
+        let mut data = classes();
+        data["dataset"]["task_type"] = json!("regression");
+        let record = run(json!([copies(options), ridge()]), &data).unwrap();
+        assert_eq!(warnings(&record), [format!("{text}{effect}")]);
+    }
+    let none = run(json!([copies(json!({"count": 0})), ridge()]), &data).unwrap();
+    let plain = run(json!([ridge()]), &data).unwrap();
+    assert_eq!((oof(&none), predict(&none)), (oof(&plain), predict(&plain)));
+
+    let with_mixup = json!({"sample_augmentation": {"transformers": [NOISE, MIXUP]}});
+    let balanced_mixup =
+        json!({"sample_augmentation": {"transformers": [MIXUP], "balance": "site"}});
+    let branch = |branch: Value, model: Value| json!([copies(json!({})), {"branch": branch}, {"merge": "features"}, model]);
+    let mixes = "`augmentation.mixup.mixup` mixes the targets of two rows; use it alone in its step and without `balance`";
+    let through = "copies cannot go through a branch; write the step after the merge";
+    let mut incomplete = classes();
+    incomplete["dataset"]["metadata"]["site"][5] = Value::Null;
+    let site = json!([copies(json!({"balance": "site"})), lda()]);
+    for (dsl, data, detail) in [
+        (json!([with_mixup, ridge()]), &data, mixes),
+        (json!([balanced_mixup, lda()]), &classes(), mixes),
+        (json!([copies(json!({"balance": "y"})), ridge()]), &data, "`balance: y` needs one target column with classes; this task is a regression. Balance by a metadata column, or use `count`"),
+        (json!([copies(json!({"balance": "site"})), ridge()]), &data, "`balance: site` needs this metadata column, with one text for each row"),
+        (site, &incomplete, "`balance: site` needs this metadata column, with one text for each row"),
+        (branch(json!([[{"class": SNV}], [{"class": SCALE}]]), ridge()), &data, through),
+        (branch(json!({"by_metadata": "site", "steps": [{"class": SCALE}]}), lda()), &classes(), through),
+    ] {
+        assert_eq!(run(dsl, data).unwrap_err(), format!("{text}{detail}"));
+    }
+    // Inside a branch, the plan refuses it.
+    let one = json!([{"branch": [[copies(json!({})), {"class": SNV}], [{"class": SCALE}]]}, {"merge": "features"}, ridge()]);
+    let error = run(one, &data).unwrap_err();
+    assert!(
+        error.contains("write the augmentation after the merge"),
+        "{error}"
+    );
+    // An operator that Methods does not have is named by its place.
+    let unknown = json!([{"sample_augmentation": {"transformers": [NOISE, "n4m:none"]}}, ridge()]);
+    let error = run(unknown, &data).unwrap_err();
+    assert!(error.contains("transformers[1]: "), "{error}");
+}

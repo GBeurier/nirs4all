@@ -79,6 +79,48 @@ a row to predict. With several filters, `mode` tells which rows go:
 filter flags. All the filters learn from the rows that enter the step. Two `exclude` steps
 in a row differ: the second filter learns from the rows that the first one kept.
 
+### Copies of training rows
+
+`sample_augmentation` adds changed copies of the training rows, in each fold and before the
+final model. A row to validate, to test or to predict never gets one, and no score reads one.
+This recipe adds two copies of each row, each from one of the two augmenters:
+
+```json
+{"sample_augmentation": {
+  "transformers": [
+    {"class": "n4m:augmentation.noise.gaussian_noise", "params": {"sigma": 0.01}},
+    {"class": "n4m:augmentation.noise.multiplicative_noise", "params": {"sigma_gain": 0.02}}
+  ],
+  "count": 2, "selection": "random", "random_state": 42
+}}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `count` | Copies of each row, 1 by default |
+| `selection` | `random`, the default, draws the augmenter of each copy. `all` takes them in turn: with `count: 2`, each row gets one copy of each |
+| `random_state` | Seed of the step. Without it, the seed of the recipe, or 91 |
+| `balance` | `y`, for classes, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
+| `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
+
+Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with
+`balance: y`.
+
+- The draw of a copy depends on its sample name, on its number and on the place of the
+  augmenter and of the step. The order of the rows and the fold do not change it. Two
+  equal augmenters give two different copies. An augmenter has its own `seed` if its
+  `params` give one.
+- `fit_observation.origins` in the `lineage` of the outcome names the original of each copy.
+- A second step copies the original rows, not the copies of the first one.
+- An augmenter that reads several rows together, such as Mixup or a noise with
+  `variation_scope: batch`, follows their order.
+- Refused before any fit: `balance: y` for a regression, a balance column without a text for
+  each row, a mixing augmenter such as Mixup beside another one or with `balance`, a filter
+  after the copies, and a branch, a list of views or a model for each group after the copies.
+  Write the step after the merge.
+- In `steps`, an augmenter with an `augmentation_policy` keeps its rule: one copy of each
+  row, with one draw for all of them. Several of them can follow each other.
+
 ### Search pipelines and parameters
 
 `tuning` beside `dsl` searches the generated pipelines and the numeric parameters of
