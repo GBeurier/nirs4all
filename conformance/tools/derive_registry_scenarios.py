@@ -364,7 +364,7 @@ def native(out: Path) -> None:
     far = ("high_leverage", {"method": "pca", "n_components": 3, "threshold_multiplier": 1.1})
     for mode in ("any", "all"):
         anchor(f"native.exclude.{mode}", [(mode, [drop_y, far]), ("snv", {})], pls, [{}], reg("tags_exclude", f"exclude_multi_{mode}_y_and_x"))
-    # Spectra that a float32 holds exactly: the Python SDK computes with float32 rows.
+    # Spectra that a float32 holds exactly, so a host that stores them in single precision reads the same rows.
     exact = record(x.astype(np.float32).astype(float), y, ids, folds, parts)
     exact_query = {**query, "x": np.asarray(query["x"], dtype=np.float32).astype(float).tolist()}
     write(data / "native_spectra_40x28.float32.json", exact)

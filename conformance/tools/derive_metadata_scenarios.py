@@ -167,7 +167,7 @@ def main() -> None:
     gain, offset = np.array([1.0, 1.6, 0.7])[kind], np.array([0.0, 2.0, -1.0])[kind]
     slope, curve = np.array([0.0, 0.5, -0.8])[kind], np.array([0.0, 0.6, -0.4])[kind]
     x = gain[:, None] * x + offset[:, None] + slope[:, None] * band + curve[:, None] * band**2
-    # A float32 holds these values exactly: the Python SDK computes with float32 rows.
+    # A float32 holds these values exactly, as the shared spectra `native_spectra_40x28.float32.json`.
     x = x.astype(np.float32).astype(float)
     sites = SITES[kind]
     base = record(x, y, ids, folds, parts, name="sites-40x28")

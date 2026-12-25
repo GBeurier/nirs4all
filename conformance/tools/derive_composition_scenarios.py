@@ -97,19 +97,18 @@ class Residual:
     from the half of the training rows that did not fit it. The halves alternate
     over the row names sorted as text."""
 
-    def __init__(self, gate, in_sample=False, numeric_order=False, dtype=np.float32):
-        self.gate, self.in_sample, self.numeric_order, self.dtype = gate, in_sample, numeric_order, dtype
+    def __init__(self, gate, in_sample=False, numeric_order=False):
+        self.gate, self.in_sample, self.numeric_order = gate, in_sample, numeric_order
 
-    # The Python SDK gives single-precision spectra to scikit-learn; Methods gets double precision.
     def fit(self, model, rows, target):
-        return make_pipeline(StandardScaler(), model).fit(X[rows].astype(self.dtype), target)
+        return make_pipeline(StandardScaler(), model).fit(X[rows], target)
 
     def halves(self, rows):
         rows = sorted(rows, key=None if self.numeric_order else lambda i: IDS[i])
         return np.array(rows), np.arange(len(rows)) % 2
 
     def base(self, rows, new):
-        return self.fit(PLSRegression(1), rows, Y[rows]).predict(new.astype(self.dtype)).ravel()
+        return self.fit(PLSRegression(1), rows, Y[rows]).predict(new).ravel()
 
     def residuals(self, rows):
         rows, half = self.halves(rows)
@@ -122,7 +121,7 @@ class Residual:
 
     def learner(self, rows, new):
         rows, target = self.residuals(rows)
-        return self.fit(Ridge(1.0), rows, target).predict(new.astype(self.dtype)).ravel()
+        return self.fit(Ridge(1.0), rows, target).predict(new).ravel()
 
     def gate_value(self, rows) -> float:
         if self.gate != "auto":
@@ -170,14 +169,12 @@ def residual(data: Path, anchors: Path) -> None:
     write(data / "composition.query.json", {"sample_ids": QUERY_IDS, "x": QUERY.tolist()})
     write(data / "native_composition_12x3.json", dense_record(held))
     everything = list(range(ROWS))
-    for (route, dtype), (name, gate) in itertools.product(
-        (("host", np.float32), ("native", np.float64)), (("oof", False), ("auto_gate", "auto"))
-    ):
-        model = Residual(gate, dtype=dtype)
+    for route, (name, gate) in itertools.product(("host", "native"), (("oof", False), ("auto_gate", "auto"))):
+        model = Residual(gate)
         run = cross_validated(held, model.predict)
         wrong = {
-            "residuals_of_the_fitted_rows": cross_validated(held, Residual(gate, in_sample=True, dtype=dtype).predict)["rmse"],
-            "halves_in_row_order": cross_validated(held, Residual(gate, numeric_order=True, dtype=dtype).predict)["rmse"],
+            "residuals_of_the_fitted_rows": cross_validated(held, Residual(gate, in_sample=True).predict)["rmse"],
+            "halves_in_row_order": cross_validated(held, Residual(gate, numeric_order=True).predict)["rmse"],
             "base_only": cross_validated(held, model.base)["rmse"],
         }
         assert all(abs(run["rmse"] - other) > 1e-3 for other in wrong.values()), (name, run["rmse"], wrong)
@@ -241,7 +238,6 @@ def topology_search(data: Path, anchors: Path) -> None:
     held = [rows.tolist() for _, rows in GroupKFold(2).split(x, groups=batches)]
     write(data / "composition_batches_12x3.json", {"sample_ids": IDS, "x": x.tolist(), "y": Y.tolist(), "metadata": {"batch": batches}})
     write(data / "composition_batches.folds.json", fold_set("batches", held), 1)
-    singles = x.astype(np.float32)
     choices = [
         (scaled, name, value)
         for scaled in (False, True)
@@ -253,7 +249,7 @@ def topology_search(data: Path, anchors: Path) -> None:
         scaled, name, value = choice
         model = Ridge(value) if name == "alpha" else PLSRegression(value, scale=False)
         steps = [StandardScaler(), model] if scaled else [model]
-        return lambda rows, new: make_pipeline(*steps).fit(singles[rows], Y[rows]).predict(new.astype(np.float32)).ravel()
+        return lambda rows, new: make_pipeline(*steps).fit(x[rows], Y[rows]).predict(new).ravel()
 
     runs = [cross_validated(held, predictor(choice), x) for choice in choices]
 

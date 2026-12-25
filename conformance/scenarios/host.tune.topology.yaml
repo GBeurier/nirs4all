@@ -34,12 +34,12 @@ recipe:
         model.n_components: {type: int, low: 1, high: 2}
 # Eight combinations, one winner: with the scaler, Ridge, alpha 0.125. The best one without the scaler
 # has a mean fold RMSE of 2.807 instead of 0.398. The search ranks on the mean of the fold scores, and
-# the reported score pools the rows; both name the same winner here. nirs4all 1.10.0 passes.
+# the reported score pools the rows; both name the same winner here. nirs4all 1.10.0 agrees within 1e-5: it stored single precision.
 expect:
   outcome: run
   anchor: anchors/host.tune.topology.json
-  host_run: {atol: 1.0e-6}
-  cross_host: {numeric_atol: 1.0e-6}
+  host_run: {atol: 1.0e-9}
+  cross_host: {numeric_atol: 1.0e-9}
 hosts:
   r:
     pending: {refused: "the R SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it"}

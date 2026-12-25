@@ -19,12 +19,12 @@ recipe:
         learner: {class: sklearn.linear_model.Ridge, params: {alpha: 1.0}}
         gate: auto
 # The learner has weight 0 in two folds, 0.618 in the third and 0.717 in the refit (see `gates` in the
-# anchor). nirs4all 1.10.0 passes.
+# anchor). nirs4all 1.10.0 agrees within 1e-5: it stored single precision.
 expect:
   outcome: run
   anchor: anchors/host.residual.auto_gate.json
-  host_run: {atol: 1.0e-5}
-  cross_host: {numeric_atol: 1.0e-5}
+  host_run: {atol: 1.0e-9}
+  cross_host: {numeric_atol: 1.0e-9}
 hosts:
   r:
     pending: {refused: "the R SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.auto_gate has the Methods models"}
