@@ -175,7 +175,7 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
     declared are compared with ``group_by`` by :func:`_warn_about_separated_groups`:
     it joins nothing there, nor do rows without a repetition label.
     """
-    from nirs4all.controllers.splitters.split import _compute_connected_group_components, _freeze_group_value, _is_missing_label, resolve_split_groups
+    from nirs4all.controllers.splitters.split import _compute_connected_group_components, _freeze_group_value, _is_missing_label, _repetition_column, resolve_split_groups
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     constraints: list[np.ndarray] = []
@@ -194,12 +194,12 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
             constraints.append(_groups_aligned_to_pool(spectro, pool, resolved.effective_groups))
     elif step is None and _is_repetition_dataset(spectro):
         groups = _repetition_groups_for_pool(spectro, pool)
-        if declares:
-            labels = groups.astype(object)
-            for row, label in enumerate(labels):
-                if _is_missing_label(_freeze_group_value(label)):
-                    labels[row] = ("no label", row)
-            groups = labels
+        if declares:  # Read the names again: one missing name turns all of them into numbers above.
+            names = spectro._metadata.get_column(cast(str, _repetition_column(spectro)), pool)
+            groups = groups.astype(object)
+            for row, name in enumerate(names):
+                if _is_missing_label(_freeze_group_value(name)):
+                    groups[row] = ("no label", row)
         constraints.append(groups)
     if len(constraints) > 1:
         blocks = _compute_connected_group_components(constraints)

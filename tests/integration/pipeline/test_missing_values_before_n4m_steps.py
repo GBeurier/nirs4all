@@ -57,6 +57,29 @@ def test_an_empty_cell_of_the_test_part_is_filled(tmp_path: Path) -> None:
         assert result.best_final["test_score"] == pytest.approx(np.sqrt(np.mean((expected - y_test) ** 2)), rel=1e-4)
 
 
+@pytest.mark.parametrize("step", ["SNV", "MSC", "Normalize", "OSC"])
+def test_a_step_that_spreads_an_empty_cell_is_refused(step: str, tmp_path: Path) -> None:
+    """One empty cell would replace the whole spectrum by the mean spectrum of the imputer after it."""
+    from n4m import roles
+
+    X, y = _data()
+    with pytest.raises(Exception, match="rows have missing values, and the step 'n4m:.*' spreads them over whole spectra"):
+        nirs4all.run([getattr(roles, step)(), SimpleImputer(), KFold(4), Ridge()], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
+
+
+def test_an_imputer_can_fill_what_a_filter_leaves_empty(tmp_path: Path) -> None:
+    from scipy.signal import savgol_filter
+
+    X, y = _data()
+    weights = savgol_filter(np.eye(X.shape[1]), 5, 2, axis=1, mode="mirror")
+    smoothed = np.nan_to_num(X) @ weights
+    smoothed[np.isnan(X).astype(float) @ (np.abs(weights) > 1e-12) > 0] = np.nan
+    held_out = cross_val_predict(make_pipeline(SimpleImputer(), Ridge()), smoothed, y, cv=KFold(4))
+    steps = [{"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 5, "polyorder": 2}}, SimpleImputer(), KFold(4), Ridge()]
+    with nirs4all.run(steps, (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
+
+
 def test_a_model_that_runs_in_n4m_names_the_empty_cells(tmp_path: Path) -> None:
     from n4m import roles
 

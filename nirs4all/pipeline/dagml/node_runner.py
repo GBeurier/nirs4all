@@ -177,6 +177,21 @@ class _FrozenTransform(TransformerMixin, BaseEstimator):
         return self.transformer.transform(X)
 
 
+def _refuse_spread_values(name: str, X: np.ndarray, transformed: np.ndarray | None = None) -> None:
+    """Refuse missing values that an n4m step spreads over a whole spectrum or to complete rows.
+
+    A filter with a window, such as Savitzky-Golay, keeps them near their place, and a later imputer can fill them.
+    """
+    missing = np.isnan(X).any(axis=1)
+    if missing.any():
+        after = np.ones((len(X), 1), dtype=bool) if transformed is None else np.isnan(transformed)
+        if after.all(axis=1).any() or after[~missing].any():
+            raise ValueError(
+                f"{int(missing.sum())} of {len(X)} rows have missing values, and the step {name!r} spreads them over whole spectra. "
+                "Put an imputer before this step, or use na_policy in DatasetConfigs."
+            )
+
+
 class _CoordinateTransform(TransformerMixin, BaseEstimator):
     """Adapt source-local cm⁻¹ coordinates to a host operator's fit units."""
 
@@ -216,14 +231,19 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
                 wavelengths = 1e7 / wavelengths
             elif needs_axis and unit not in (None, "cm-1"):
                 raise ValueError(f"Unsupported wavelength unit {unit!r}")
-            step = {"class": f"n4m:{self.transformer._method_id}", "params": native_params(self.transformer)}
+            self.n4m_step_ = f"n4m:{self.transformer._method_id}"
+            step = {"class": self.n4m_step_, "params": native_params(self.transformer)}
             grid = getattr(self.transformer, "target_wavelengths", None)
             self.descending_ = grid is not None and descending_grid(wavelengths, grid)
             if self.descending_:
                 X, wavelengths = X[:, ::-1], wavelengths[::-1]
-            pipeline = N4mRolePipeline.fit_recipe({"pipeline": [step]}, X, y, axis=wavelengths if needs_axis else None)
-            ((_, state, _),) = pipeline.pipeline.export_states()
-            self.transformer = roles.NativeEstimator.from_n4me(state)
+            try:
+                pipeline = N4mRolePipeline.fit_recipe({"pipeline": [step]}, X, y, axis=wavelengths if needs_axis else None)
+                ((_, state, _),) = pipeline.pipeline.export_states()
+                self.transformer = roles.NativeEstimator.from_n4me(state)
+            except Exception:
+                _refuse_spread_values(self.n4m_step_, X)
+                raise
             USED_METHODS_STEP.set(True)
         else:
             from nirs4all.operators.base import SpectraTransformerMixin
@@ -239,7 +259,15 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             X = X[:, ::-1]
         if hasattr(self, "wavelengths_"):
             return self.transformer.transform(X, wavelengths=self.wavelengths_)
-        return self.transformer.transform(X)
+        if not hasattr(self, "n4m_step_"):
+            return self.transformer.transform(X)
+        try:
+            transformed = self.transformer.transform(X)
+        except Exception:
+            _refuse_spread_values(self.n4m_step_, X)
+            raise
+        _refuse_spread_values(self.n4m_step_, X, transformed)
+        return transformed
 
 
 def _feature_axes(task: dict[str, Any]) -> list[tuple[str, ...] | None] | None:

@@ -241,7 +241,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `val_x` without `val_y` beside training data is refused. SDK 1.10.0 loaded these
   rows as test rows.
 - An n4m step such as `roles.SNV` runs after a step that fills empty cells, such as
-  `SimpleImputer`. SDK 1.10.0 refused the data with a message about JSON.
+  `SimpleImputer`. SDK 1.10.0 refused the data with a message about JSON. Before an imputer,
+  a step that spreads an empty cell over the whole spectrum, such as SNV, is still refused.
 - A test partition without targets, such as new samples given as `test_x` without `test_y`,
   no longer stops the run. The model is trained, validated and refitted. The new samples get
   predictions without a score, in the partition `"prediction"`, and a warning says so, as with
@@ -982,8 +983,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Read again the tables of `top(by_repetition=...)`.** Every score of a row is now per
   sample. Only the score of the row's own partition was: in one example a fold showed a
   validation RMSE of 0.934 per sample beside a test RMSE of 1.375 per scan, which is 0.946 per
-  sample. The final model shows no `val_score` there, because its validation score is the mean
-  of the folds, per scan. The ranking does not change.
+  sample. The `val_score` of the final model is `None` there, because its validation score is the
+  mean of the folds, per scan: a format such as `f"{row['val_score']:.3f}"` must accept it.
+  The ranking does not change.
 
 ### Preview of steps on spectra
 

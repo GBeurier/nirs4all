@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GridSearchCV, KFold, PredefinedSplit, ShuffleSplit
@@ -191,11 +192,13 @@ def test_the_fold_file_is_read_again_only_with_groups(tmp_path, monkeypatch):
     assert counts[1] == counts[0] + 1
 
 
-def test_rows_without_a_repetition_name_do_not_refuse_the_declared_folds(tmp_path):
+@pytest.mark.parametrize("missing", ["", None, np.nan])
+def test_rows_without_a_repetition_name_do_not_refuse_the_declared_folds(tmp_path, missing):
     """Nobody knows the sample of these rows: they are not one sample that the folds separate."""
     names = np.array([f"s{row}" for row in range(len(PLANT))], dtype=object)
-    names[::7] = ""
-    dataset = _dataset(names)
+    names[::7] = missing
+    dataset = _dataset()
+    dataset.add_metadata(pd.DataFrame({"specimen": names}))
     dataset.set_repetition("specimen")
     with pytest.warns(UserWarning, match="10 of 66 training rows have no label in 'specimen'.*The folds that you declare are not checked for them"):
         result = nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
