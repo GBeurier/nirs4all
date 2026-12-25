@@ -848,5 +848,7 @@ For a stack, pass the Core recipe with its ordered `bases`. For a retained-row
 artifact, set `allow_training_rows_in_artifact` on the step only when authorized.
 Use `nirs4all_run_procedure_charts` with the library digest in
 `N4M_EXPECTED_LIBRARY_SHA256` for typed procedures and chart packages.
-Use `nirs4all_run_numerical_procedure` for dedicated analysis requests.
-See `?nirs4all_run_pipeline` and `tests/catalog-native.R` for details.
+Use `nirs4all_run_numerical_procedure` for dedicated analysis requests, with
+`list(1)` where a request wants a list of one value.
+See `?nirs4all_run_pipeline`, `tests/catalog-native.R` (charts) and
+`tests/testthat/test-numerical-procedure.R` for details.

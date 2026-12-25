@@ -121,7 +121,8 @@ recipe retains training-only filters and augmentation for retraining.
 A split, mask or analytical result has no predictor. Use
 `nirs4all_run_procedure_charts()` for charts and
 `nirs4all_run_numerical_procedure()` for structured analyses.
-See [executable requests](../tests/catalog-native.R).
+See executable requests for [charts](../tests/catalog-native.R) and for
+[analyses](../tests/testthat/test-numerical-procedure.R).
 
 For a fixed-length SPA fit use
 `nirs4all_spa(profile = "auswahl_0_9", top_k = 5L, n_components = 2L)`.
