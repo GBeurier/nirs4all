@@ -2281,16 +2281,32 @@ class Predictions:
             entry_partition = row.get("partition", "")
             stored_metric = row.get("metric", "")
             if stored_metric and agg_y_true is not None and agg_y_pred is not None:
-                agg_score = evaluator.prediction_scores(
-                    agg_y_true, agg_y_pred, [stored_metric], probabilities=agg_y_proba, class_labels=evaluator.prediction_classes(row),
-                    multiclass=row.get("task_type") == "multiclass_classification", task_type=row.get("task_type"),
-                )[stored_metric]
-                enriched[f"{entry_partition}_score"] = agg_score
                 # A presentation query must not overwrite the producer's scores.
                 scores = enriched.get("scores") or {}
-                if isinstance(scores, str):
-                    scores = json.loads(scores)
-                enriched["scores"] = {**scores, entry_partition: {stored_metric: agg_score}}
+                enriched["scores"] = dict(json.loads(scores) if isinstance(scores, str) else scores)
+                read: dict[str, tuple[Any, ...]] = {entry_partition: (agg_y_true, agg_y_pred, agg_y_proba)}
+                # The scores of one row share one unit: score the other partitions per sample too, or give none.
+                for partition, other in self.get_entry_partitions(row).items():
+                    if partition == entry_partition or enriched.get(f"{partition}_score") is None:
+                        continue
+                    enriched[f"{partition}_score"] = None
+                    enriched["scores"].pop(partition, None)
+                    truth = None if other is None else other.get("y_true")
+                    if other is None or truth is None or not np.size(truth) or truth.dtype.kind == "f" and np.isnan(truth).any():
+                        continue
+                    *arrays, grouped = self._apply_aggregation(
+                        truth, other.get("y_pred"), _specimen_probabilities(other), self._grouping_metadata(other, by_repetition), by_repetition,
+                        row.get("model_name", ""), repetition_method, repetition_exclude_outliers, class_labels=evaluator.prediction_classes(other), task_type=row.get("task_type"),
+                    )
+                    if grouped:
+                        read[partition] = tuple(arrays)
+                for partition, (truth, points, probabilities) in read.items():
+                    score = evaluator.prediction_scores(
+                        truth, points, [stored_metric], probabilities=probabilities, class_labels=evaluator.prediction_classes(row),
+                        multiclass=row.get("task_type") == "multiclass_classification", task_type=row.get("task_type"),
+                    )[stored_metric]
+                    enriched[f"{partition}_score"] = score
+                    enriched["scores"][partition] = {stored_metric: score}
 
         return y_true, y_pred, was_aggregated
 

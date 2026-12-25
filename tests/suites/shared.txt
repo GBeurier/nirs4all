@@ -288,6 +288,7 @@ tests/integration/api/test_supervised_transform_targets.py
 tests/integration/api/test_test_row_order.py
 tests/integration/api/test_text_targets.py
 tests/integration/api/test_top_aggregate_names.py
+tests/integration/api/test_top_scores_share_one_unit.py
 tests/integration/api/test_training_only_stack_workspace.py::test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit
 tests/integration/api/test_validation_rows_without_test_rows.py
 tests/integration/api/test_workspace_after_update.py

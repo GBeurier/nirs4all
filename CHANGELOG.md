@@ -967,6 +967,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cross-validation score, because the search inside each fold now has the whole range to choose
   from. `(0.1, 10.0)` is the range of all numbers between them. Write a list, `[1, 6]`, to try
   two values only: it gives the same results as before. `(6, 1)` is refused.
+- **Read again the tables of `top(by_repetition=...)`.** Every score of a row is now per
+  sample. Only the score of the row's own partition was: in one example a fold showed a
+  validation RMSE of 0.934 per sample beside a test RMSE of 1.375 per scan, which is 0.946 per
+  sample. The final model shows no `val_score` there, because its validation score is the mean
+  of the folds, per scan. The ranking does not change.
 
 ### Preview of steps on spectra
 

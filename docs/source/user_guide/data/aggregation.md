@@ -105,6 +105,9 @@ selected on the score per spectrum. To rank by the score per sample, pass
 result.top(5, rank_metric="rmse", by_repetition="sample_id")
 ```
 
+All scores of these rows are per sample. The final model has no `val_score` there: its
+validation score is the mean of the folds, per spectrum.
+
 `aggregate="sample_id"`, the name that the charts use, gives the same result.
 
 `aggregate=True` adds no `_agg` rows. Pass `by_repetition="y"` to `top`, or
