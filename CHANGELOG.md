@@ -47,6 +47,9 @@
   final model learns from the held-out predictions of the folds. Refused before any fit: a
   classification target, a branch by filter, tag or metadata in the same recipe, and a step
   between the merge and the model.
+- A recipe in the DAG-ML DSL accepts `merge: mean` as its last step, after a `branch` with
+  one regressor in each branch: the prediction is the mean of the models. A mean of
+  classes, `weighted_mean` and `proba_mean` are refused before any fit.
 - A recipe in the DAG-ML DSL accepts `y_processing`, in every language: the model learns the
   transformed target, and every prediction is in the original unit before it is scored.
   Example: with `n4m:preprocessing.scaling.standard_scale`, a PLS with `scale_y: false` and

@@ -144,6 +144,64 @@ fn a_stack_gives_the_values_of_scikit_learn() {
     assert_eq!(models.len(), 2, "{models:?}");
 }
 
+/// SNV and MSC, one PLS after each, and the mean of their predictions.
+fn average(merge: Value) -> Value {
+    let mut dsl = stack(Value::Null);
+    dsl.as_array_mut().unwrap().pop();
+    dsl[1]["merge"] = merge;
+    dsl
+}
+
+/// The values of scikit-learn alone. The branch with SNV gives 0.171402247 by itself.
+#[test]
+fn an_average_gives_the_values_of_scikit_learn() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let expected = [0.925986518, 0.461097969, 0.586267878, 0.905827185];
+    let mut on_target = average(json!("mean"));
+    let step = json!({"y_processing": {"class": SCALE}});
+    on_target.as_array_mut().unwrap().insert(0, step);
+    let spelled = json!({"predictions": "all", "aggregate": "mean"});
+    for dsl in [average(json!("mean")), average(spelled), on_target] {
+        let record = run(dsl, &data).unwrap();
+        let rows = held_out(&record);
+        assert_eq!(rows.len(), 36);
+        assert_near(error(&rows, &data), 0.876060831528);
+        assert_rows(&new_rows(&record, &data), &expected);
+        let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+        let again = run_pipeline(&again, "spectra", &library(), "mean-retrain").unwrap();
+        assert_eq!(held_out(&again), rows);
+        assert_eq!(new_rows(&again, &data), new_rows(&record, &data));
+        // The file needs the fitted model of each branch.
+        let mut cut = record;
+        let states = &mut cut["package"]["execution_bundle"]["refit_artifacts"];
+        states.as_array_mut().unwrap().pop();
+        let cut = crate::native_pipeline_contract::parse_native_pipeline_record(&cut.to_string());
+        assert!(cut.is_err());
+    }
+}
+
+/// An average, a stack and one model in one competition. PLS(3) and PLS(2) after SNV
+/// give 0.171402247 and 0.172473255 alone, and their mean is better.
+#[test]
+fn an_average_competes_with_a_stack_and_a_single_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let single = json!([{"class": SNV}, pls(3)]);
+    let mut other = average(json!("mean"));
+    other[0]["branch"]["msc"] = json!([{"class": SNV}, pls(2)]);
+    let choices = json!([single, stack(pls(2)), other]);
+    let record = run(json!([{"_or_": choices}]), &data).unwrap();
+    assert_eq!(selected(&record), 2);
+    assert_near(error(&held_out(&record), &data), 0.166235788381);
+    let expected = [1.111015177, 0.263438747, 0.433847085, 1.037222684];
+    assert_rows(&new_rows(&record, &data), &expected);
+}
+
 #[test]
 fn a_stack_is_trained_again_on_the_same_and_on_other_rows() {
     if !crate::methods::test_runtime::available() {
@@ -279,14 +337,19 @@ fn the_final_model_leaves_out_the_rows_marked_in_its_own_fit() {
         return;
     }
     let data = spectra();
+    let filter = json!({"exclude": {"class": "n4m:filters.y_outlier",
+        "params": {"method": "zscore", "threshold": 1.6}}});
     let filtered = |last: Value| {
         let mut dsl = stack(pls(2));
         dsl[0]["branch"]["msc"][1]["model"]["params"]["n_components"] = last;
-        let filter = json!({"exclude": {"class": "n4m:filters.y_outlier",
-            "params": {"method": "zscore", "threshold": 1.6}}});
-        dsl.as_array_mut().unwrap().insert(0, filter);
+        dsl.as_array_mut().unwrap().insert(0, filter.clone());
         run(dsl, &data).unwrap()
     };
+    let mut mean = average(json!("mean"));
+    mean.as_array_mut().unwrap().insert(0, filter.clone());
+    let mean = run(mean, &data).unwrap();
+    assert_near(error(&held_out(&mean), &data), 1.209986543632);
+
     let three = filtered(json!(3));
     let score = error(&held_out(&three), &data);
     assert_near(score, 0.570311722908);
@@ -365,6 +428,14 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
     let mut all = plain.clone();
     all[1] = json!({"merge": "all"});
     refused(all, "`merge: all` does not run yet");
+    let mut after = average(json!("mean"));
+    after.as_array_mut().unwrap().push(pls(2));
+    refused(after, "the mean of the branches ends a recipe");
+    let weighted = average(json!("weighted_mean"));
+    refused(
+        weighted,
+        "write `mean`, or a model after `merge: predictions`",
+    );
     let mut step = plain.clone();
     step.as_array_mut()
         .unwrap()

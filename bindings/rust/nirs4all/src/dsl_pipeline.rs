@@ -4,10 +4,9 @@
 use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    compile_training_request_with, ControllerId, DagMlError, DslOperatorBinding, DslTrainingRecipe,
-    DslTuningOptions, DslTuningRangeKind, DslTuningValues, NodeKind, PortKind, SampleId,
-    SplitFoldIndices, TrainingDataFacts, TrainingTargetFacts, TrainingTask,
-    GROUP_MODELS_METADATA_KEY,
+    compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
+    DslTrainingRecipe, DslTuningOptions, DslTuningRangeKind, DslTuningValues, NodeKind, PortKind,
+    SampleId, SplitFoldIndices, TrainingDataFacts, TrainingTargetFacts, TrainingTask,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -76,11 +75,17 @@ impl Catalog {
         {
             crate::methods::admit_stacked_models(&mut controllers).map_err(|e| e.to_string())?;
         }
-        // One model for each group of a metadata column: their predictions are joined.
+        // One model for each group of a metadata column, or the average of the branches.
         let group_models = |branch: &&Value| {
             branch.get("by_metadata").is_some() && !written(branch, "model").is_empty()
         };
-        if written(&dsl, "branch").iter().any(group_models) {
+        let averages = |merge: &&Value| {
+            let merge = merge.to_string();
+            merge.contains("\"mean\"") || merge.contains("\"average\"")
+        };
+        if written(&dsl, "branch").iter().any(group_models)
+            || written(&dsl, "merge").iter().any(averages)
+        {
             crate::methods::admit_prediction_join(&mut controllers).map_err(|e| e.to_string())?;
         }
         Ok(Self {
@@ -533,10 +538,9 @@ fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<
         TrainingTask::Regression => "controller:n4m.regressor",
     })
     .map_err(|e| e.to_string())?;
-    // The models of the groups end the pipeline together, before the join of their
-    // predictions.
+    // The models that a merge joins end the pipeline together, before it.
     let nodes = request.graph.nodes.iter();
-    let joins = nodes.filter(|node| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY));
+    let joins = nodes.filter(|node| joins_models(node));
     let joins = joins.map(|node| &node.id).collect::<BTreeSet<_>>();
     let edges = request.graph.edges.iter();
     let read = edges

@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use dag_ml_core::{
-    DslTrainingRecipe, NodeId, NodeKind, PortKind, PortablePredictorPackage,
-    DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA, GROUP_MODELS_METADATA_KEY,
+    joins_models, DslTrainingRecipe, NodeId, NodeKind, PortKind, PortablePredictorPackage,
+    DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -50,8 +50,8 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
             fusions.insert(&node.id, [base, &node.metadata["residual_learner"]]);
             continue;
         }
-        // DAG-ML also joins the predictions of the models of the groups.
-        if node.metadata.contains_key(GROUP_MODELS_METADATA_KEY) {
+        // DAG-ML also joins the predictions of the models of the branches.
+        if joins_models(node) {
             joins.insert(&node.id);
             continue;
         }

@@ -1,7 +1,8 @@
 //! Residual models: DAG-ML gives their learner `residual_targets`, the observed
 //! target minus the out-of-fold predictions of the base model, and adds the
-//! weighted correction to the base. DAG-ML also joins the predictions of the models
-//! of the groups of a branch by metadata; both ends share one declared controller.
+//! weighted correction to the base. DAG-ML also joins the predictions of the models of
+//! the branches, one for each group or their mean; all these ends share one declared
+//! controller.
 use std::collections::BTreeMap;
 
 use dag_ml_core::runtime::{NodeResult, NumericMatrix, NumericView, RuntimeController};
