@@ -129,6 +129,11 @@ def _splitter_operator(splitter: Any) -> Any:
     return splitter.splitter if isinstance(splitter, DagMlSplitStep) else splitter
 
 
+def _declares_folds(splitter: Any) -> bool:
+    """Whether the user declared the fold of each row. The splitter of a fold file is its path, also in the frozen folds that successive models share."""
+    return isinstance(_splitter_operator(splitter), (str, PredefinedSplit))
+
+
 def _split_train_context() -> Any:
     """Legacy split context: train partition, raw processing, base rows only."""
     from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, StepMetadata
@@ -166,9 +171,11 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
 
     A block joins rows that share a repetition, a declared unit or group, or a
     ``group_by`` value of the splitter. ``ignore_repetition`` never separates
-    replicates. This is the only place that decides it.
+    replicates. This is the only place that decides it. Folds that the user
+    declared are compared with ``group_by`` by :func:`_warn_about_separated_groups`:
+    it joins nothing there, nor do rows without a repetition label.
     """
-    from nirs4all.controllers.splitters.split import _compute_connected_group_components, _freeze_group_value, resolve_split_groups
+    from nirs4all.controllers.splitters.split import _compute_connected_group_components, _freeze_group_value, _is_missing_label, resolve_split_groups
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     constraints: list[np.ndarray] = []
@@ -176,7 +183,8 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
         units = spectro.independent_unit_ids
         declared = (spectro.groups_for_rows(pool), None if units is None else np.asarray(units, dtype=object)[pool])
         constraints = [labels for labels in declared if labels is not None]
-    step = splitter if isinstance(splitter, DagMlSplitStep) and not isinstance(splitter, FoldFileDagMlSplitStep) else None
+    declares = _declares_folds(splitter)
+    step = splitter if isinstance(splitter, DagMlSplitStep) and not declares else None
     if step is not None and (not constraints or step.group_by is not None or step.legacy_group is not None):
         resolved = resolve_split_groups(
             spectro, step.splitter, step.group_by, legacy_group=step.legacy_group, group_required=step.group_required,
@@ -185,7 +193,14 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
         if resolved.effective_groups is not None:
             constraints.append(_groups_aligned_to_pool(spectro, pool, resolved.effective_groups))
     elif step is None and _is_repetition_dataset(spectro):
-        constraints.append(_repetition_groups_for_pool(spectro, pool))
+        groups = _repetition_groups_for_pool(spectro, pool)
+        if declares:
+            labels = groups.astype(object)
+            for row, label in enumerate(labels):
+                if _is_missing_label(_freeze_group_value(label)):
+                    labels[row] = ("no label", row)
+            groups = labels
+        constraints.append(groups)
     if len(constraints) > 1:
         blocks = _compute_connected_group_components(constraints)
         # The names of the groups decide the folds of GroupKFold: number the blocks only when they join several groups.
@@ -452,6 +467,7 @@ def lower_fold_file_holdout(pipeline: list[Any], spectro: Any) -> tuple[list[Any
     folds = _fold_file_folds(splitter, spectro, pool, set())
     if len(folds) != 1 or not folds[0][1]:
         return pipeline, None
+    _warn_about_separated_groups(splitter, spectro, folds)
     train, test = folds[0]
     if not train or len(train) != len(set(train)) or len(test) != len(set(test)) or set(train) & set(test):
         raise ValueError("single-fold holdout requires non-empty, unique, disjoint train and validation sample IDs")
@@ -524,6 +540,36 @@ def _warn_about_shared_groups(shared: set[Any], columns: Any) -> None:
         )
 
 
+def _group_columns(splitter: DagMlSplitStep, spectro: Any) -> Any:
+    """Return the ``group_by`` of the splitter, or the column of the ``groups`` given with arrays, or None."""
+    from nirs4all.controllers.splitters.split import _normalize_group_alias
+
+    return _normalize_group_alias(splitter.group_by, splitter.legacy_group) or getattr(spectro, "_groups_column", None)
+
+
+def _warn_about_separated_groups(splitter: DagMlSplitStep, spectro: Any, folds: Iterable[tuple[Iterable[int], Iterable[int]]]) -> None:
+    """Warn when declared folds put rows of one ``group_by`` group in both parts of a fold."""
+    from nirs4all.controllers.splitters.split import _freeze_group_value, _is_missing_label, compute_effective_groups
+
+    columns = _group_columns(splitter, spectro)
+    if columns is None:
+        return
+    parts = [(set(train), set(val)) for train, val in folds]
+    selector = {"sample": sorted({row for train, val in parts for row in train | val})}
+    labels = compute_effective_groups(spectro, columns, ignore_repetition=True, context=selector, include_augmented=False)
+    rows = spectro._indexer.x_indices(selector, include_augmented=False, include_excluded=False).tolist()
+    names = zip(rows, map(_freeze_group_value, cast(np.ndarray, labels)), strict=True)
+    label = {row: name for row, name in names if not _is_missing_label(name)}
+    per_fold = [{label[row] for row in train & label.keys()} & {label[row] for row in val & label.keys()} for train, val in parts]
+    if separated := {name for fold in per_fold for name in fold}:
+        warnings.warn(
+            f"{len(separated)} of {len(set(label.values()))} groups of {columns!r} are in both the training and the validation part of a fold "
+            f"({sum(map(bool, per_fold))} of {len(parts)} folds). nirs4all does not change the folds that you declare. The validation score measures "
+            "new samples of known groups, not new groups. To keep each group in one part, correct the folds or use GroupKFold.",
+            UserWarning, stacklevel=3,
+        )
+
+
 def warn_about_inner_folds(pipeline: Any, spectro: Any) -> None:
     """Warn once per run when a scikit-learn estimator of the recipe can cross-validate rows of repeated samples by itself."""
     if not _is_repetition_dataset(spectro):
@@ -559,11 +605,19 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
     from .steps import _split_pipeline
 
     _, splitter = _split_pipeline(pipeline)
-    if splitter is None or isinstance(splitter, FoldFileDagMlSplitStep):
+    if splitter is None:
         return
     train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
+    declares = _declares_folds(splitter)
+    if declares:
+        step = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
+        if _group_columns(step, spectro) is not None:  # Else do not read the fold file again.
+            read = _predefined_folds if isinstance(step.splitter, PredefinedSplit) else _fold_file_folds
+            _warn_about_separated_groups(step, spectro, step.folds if isinstance(step, FrozenDagMlSplitStep) else read(cast(Any, step), spectro, [int(row) for row in train], set()))
+        if isinstance(step.splitter, str):
+            return
     declared = _normalize_group_alias(splitter.group_by, splitter.legacy_group) if isinstance(splitter, DagMlSplitStep) else None
-    if getattr(spectro, "_groups_column", None) is not None and declared is None:
+    if getattr(spectro, "_groups_column", None) is not None and declared is None and not declares:
         warnings.warn(
             f"The 'groups' of the dataset are not used: {type(_splitter_operator(splitter)).__name__} takes no groups, so rows of one group can be in both "
             "the training and the validation part of a fold. To keep each group in one part, use GroupKFold, or "
@@ -575,9 +629,9 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
         labels = spectro._metadata.get_column(column, spectro.index_column("origin", {"sample": [int(sample) for sample in train]}))
         if missing := sum(_is_missing_label(_freeze_group_value(label)) for label in labels):
             warnings.warn(
-                f"{missing} of {len(labels)} training rows have no label in {column!r}, so their sample or group is unknown. The folds keep "
-                "them together as one group, but can separate them from labelled rows of the same sample. Scores can then be too good. "
-                "Fill in the labels.",
+                f"{missing} of {len(labels)} training rows have no label in {column!r}, so their sample or group is unknown. The folds "
+                f"{'that you declare are not checked for them, and' if declares else 'keep them together as one group, but'} can separate them from labelled rows of the same sample. "
+                "Scores can then be too good. Fill in the labels.",
                 UserWarning, stacklevel=2,
             )
     if not isinstance(splitter, DagMlSplitStep) or isinstance(splitter, FoldFileDagMlSplitStep):

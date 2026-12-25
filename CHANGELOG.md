@@ -935,7 +935,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   samples. Put all rows of one sample in the same part of each fold, or use a
   splitter such as `KFold`, which keeps them together. R, Octave, JavaScript
   and Rust refuse such folds too. This concerns datasets with a `repetition`
-  column and splitters with `group_by`.
+  column. Rows without a name in it are not checked, and a warning gives their number.
+- **Recheck a search with `finetune_params` on a fold file with `group_by`.** SDK 1.10.0
+  dropped the `group_by` of a fold file without a message. When the search makes its own
+  20 % holdout, it now keeps these groups together, so it can choose other values. The
+  folds are used as you declared them, and the other scores do not change.
+  - *New warning.* It gives the number of groups that are in both parts of a fold, for a
+    fold file, a `PredefinedSplit` and the `groups` given with arrays.
+  - *New refusal.* A `group_by` that is no metadata column is refused.
 - `finetune_params` with Optuna and `pruner="hyperband"` gives the same result
   for the same `seed`. In SDK 1.10.0 each run could choose another value. With
   `storage`, also give a `study_name`.

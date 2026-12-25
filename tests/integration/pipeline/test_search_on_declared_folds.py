@@ -16,6 +16,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from nirs4all.pipeline.dagml import folds
 
 ALPHAS = [0.1, 3.0, 30.0, 300.0, 3000.0]
 SEARCH = {"engine": "optuna", "sampler": "grid", "n_trials": len(ALPHAS), "eval_mode": "mean", "model_params": {"alpha": ALPHAS}}
@@ -126,13 +127,12 @@ def test_declared_folds_with_repeated_samples(tmp_path, group_by):
     _assert_nested(PLANT, _run([split, StandardScaler(), {"model": Ridge(), "finetune_params": SEARCH}], dataset, tmp_path))
 
 
-@pytest.mark.parametrize("form", ["predefined", "group_by", "file", "set_folds"])
+@pytest.mark.parametrize("form", ["predefined", "file", "set_folds"])
 def test_declared_folds_that_separate_repeated_samples_are_refused(tmp_path, form):
     """The message names up to five samples that are on both sides, and what to do."""
     specimen = np.arange(len(PLANT)) // 3
     dataset = _dataset(specimen)
-    if form != "group_by":
-        dataset.set_repetition("specimen")
+    dataset.set_repetition("specimen")
     steps = [Ridge()]
     if form == "file":
         path = tmp_path / "folds.json"
@@ -141,12 +141,67 @@ def test_declared_folds_that_separate_repeated_samples_are_refused(tmp_path, for
     elif form == "set_folds":
         dataset.set_folds([(item["train"], item["val"]) for item in _rows(PLANT)])
     else:
-        steps.insert(0, {"split": PredefinedSplit(PLANT), "group_by": "specimen"} if form == "group_by" else PredefinedSplit(PLANT))
+        steps.insert(0, PredefinedSplit(PLANT))
     leaked = [name for name in range(22) if len(set(PLANT[specimen == name])) > 1]
     names = ", ".join(f"`{name}`" for name in leaked[:5])
     expected = f"leak {len(leaked)} of 22 samples or groups across train/validation: {names} and {len(leaked) - 5} more. .* or use a splitter such as KFold"
     with pytest.raises(ValueError, match=expected):
         nirs4all.run(steps, dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
+
+
+@pytest.mark.parametrize("form", ["one model", "two models", "one fold", "arrays", "predefined"])
+def test_declared_folds_that_separate_groups_are_used_with_a_warning(tmp_path, form):
+    """``group_by`` names groups, not repeated scans: the declared folds are obeyed, and the numbers are said."""
+    fold = np.arange(66) % 3
+    path = tmp_path / "folds.json"
+    path.write_text(json.dumps(_rows(fold)[:1 if form == "one fold" else 3]))
+    split = {"split": str(path)} if form == "arrays" else {"split": PredefinedSplit(fold) if form == "predefined" else str(path), "group_by": "specimen"}
+    dataset = {"X": X, "y": Y, "groups": PLANT.astype(str)} if form == "arrays" else _dataset(PLANT)
+    steps = [split, Ridge(), Ridge(alpha=1e-6)] if form == "two models" else [split, Ridge()]
+    folds = "1 of 1 folds" if form == "one fold" else "3 of 3 folds"
+    with pytest.warns(UserWarning, match=rf"4 of 4 groups of '\w+' are in both the training and the validation part of a fold \({folds}\)"):
+        result = nirs4all.run(steps, dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
+    held_out = [fold == k for k in range(1 if form == "one fold" else 3)]
+    errors = np.concatenate([Ridge().fit(X[~rows], Y[~rows]).predict(X[rows]) - Y[rows] for rows in held_out])
+    with result:
+        rows = result.predictions.filter_predictions(partition="test" if form == "one fold" else "val")
+    scores = [row["test_score" if form == "one fold" else "val_score"] for row in rows]
+    assert any(score == pytest.approx(np.sqrt(np.mean(errors**2)), abs=1e-5) for score in scores)
+
+
+def test_a_fold_file_that_keeps_the_groups_together_gives_no_warning(tmp_path, recwarn):
+    path = tmp_path / "folds.json"
+    path.write_text(json.dumps(_rows(PLANT)))
+    with nirs4all.run([{"split": str(path), "group_by": "specimen"}, Ridge()], _dataset(PLANT), verbose=0, save_charts=False, workspace_path=tmp_path / "workspace"):
+        assert not [item for item in recwarn if "groups of" in str(item.message)]
+    with pytest.raises(ValueError, match="specimen"):
+        nirs4all.run([{"split": str(path), "group_by": "specimn"}, Ridge()], _dataset(PLANT), verbose=0, save_charts=False, workspace_path=tmp_path / "typo")
+
+
+def test_the_fold_file_is_read_again_only_with_groups(tmp_path, monkeypatch):
+    path = tmp_path / "folds.json"
+    path.write_text(json.dumps(_rows(PLANT)))
+    read, reads = folds._fold_file_folds, []
+    monkeypatch.setattr(folds, "_fold_file_folds", lambda *arguments: reads.append(1) or read(*arguments))
+    counts = []
+    for name, options in (("plain", {}), ("groups", {"group_by": "specimen"})):
+        reads.clear()
+        nirs4all.run([{"split": str(path), **options}, Ridge()], _dataset(PLANT), verbose=0, save_charts=False, workspace_path=tmp_path / name).close()
+        counts.append(len(reads))
+    assert counts[1] == counts[0] + 1
+
+
+def test_rows_without_a_repetition_name_do_not_refuse_the_declared_folds(tmp_path):
+    """Nobody knows the sample of these rows: they are not one sample that the folds separate."""
+    names = np.array([f"s{row}" for row in range(len(PLANT))], dtype=object)
+    names[::7] = ""
+    dataset = _dataset(names)
+    dataset.set_repetition("specimen")
+    with pytest.warns(UserWarning, match="10 of 66 training rows have no label in 'specimen'.*The folds that you declare are not checked for them"):
+        result = nirs4all.run([PredefinedSplit(PLANT), Ridge()], dataset, verbose=0, save_charts=False, workspace_path=tmp_path / "workspace")
+    with result:
+        errors = np.concatenate([Ridge().fit(X[PLANT != k], Y[PLANT != k]).predict(X[PLANT == k]) - Y[PLANT == k] for k in range(4)])
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean(errors**2)), abs=1e-5)
 
 
 def test_declared_folds_on_independent_rows_are_not_checked(tmp_path):
