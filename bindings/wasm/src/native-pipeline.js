@@ -12,7 +12,8 @@ export class NativePipeline {
   async predict(X, options = {}) {
     const merged = { ...this.#options, ...options };
     const ids = options.sampleIds ?? X.map((_, i) => `predict:${i}`);
-    const record = `{"model":${this.#nativeJson},"x":${exactJson(X)},"sample_ids":${JSON.stringify(ids)}}`;
+    const metadata = options.metadata === undefined ? '' : `,"metadata":${JSON.stringify(options.metadata)}`;
+    const record = `{"model":${this.#nativeJson},"x":${exactJson(X)},"sample_ids":${JSON.stringify(ids)}${metadata}}`;
     return JSON.parse(await invoke('pipeline-predict', record, merged, { methods_library: library(merged), run_id: `run:predict:${crypto.randomUUID()}` }));
   }
   async export(path) { await invoke('pipeline-export', this.#nativeJson, this.#options, { destination: path }); return path; }

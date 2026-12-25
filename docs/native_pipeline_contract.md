@@ -180,7 +180,14 @@ The dataset gives one text to each sample: `"metadata": {"site": ["Lot 1", "Lot 
   training rows of the fold. A warning of the outcome names the fits, as for a filter.
 - A prediction needs the column for the new rows: the key `metadata` of
   `pipeline-predict`, with the same form as in the dataset. The other columns are
-  accepted and not read. A recipe without this branch needs no metadata.
+  accepted and not read. A recipe without this branch needs no metadata. In the SDKs it
+  is the argument `metadata` of the prediction:
+  - Python: `model.predict(X, sample_ids=ids, metadata={"site": [...]})`
+  - R: `nirs4all_pipeline_predict(model, X, ids, metadata = list(site = ...))`, or a
+    data frame
+  - Octave: `model.predict(X, 'sampleIds', ids, 'metadata', struct('site', {{...}}))`
+  - JavaScript: `model.predict(X, {sampleIds, metadata: {site: [...]}})`. In a web page,
+    the prediction dataset carries its `metadata`.
 - A row without a text, or of a group that has no training row, is refused with its name,
   in training and in prediction. A missing column is refused with the name of the column.
 - Every group must give the same number of columns.

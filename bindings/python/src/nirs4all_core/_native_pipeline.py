@@ -56,19 +56,24 @@ class NativePipeline:
         x: Any,
         *,
         sample_ids: Any = None,
+        metadata: Mapping[str, Sequence[str]] | None = None,
         methods_library_path: str | Path | None = None,
         cli: str | Path | None = None,
     ) -> dict[str, Any]:
+        """Predict new rows. `metadata` gives the text columns that a branch by metadata reads."""
         rows = x.tolist() if hasattr(x, "tolist") else x
         ids = (
             list(sample_ids)
             if sample_ids is not None
             else [f"predict:{i}" for i in range(len(rows))]
         )
+        record = {"model": self.to_dict(), "x": rows, "sample_ids": ids}
+        if metadata is not None:
+            record["metadata"] = {name: list(metadata[name]) for name in metadata}
         return _invoke(
             cli or self._cli,
             "pipeline-predict",
-            {"model": self.to_dict(), "x": rows, "sample_ids": ids},
+            record,
             methods_library=_library(
                 methods_library_path or self._methods_library_path
             ),

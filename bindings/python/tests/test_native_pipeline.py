@@ -67,6 +67,30 @@ class NativePipelineTest(unittest.TestCase):
                     np.ravel(block["values"]), case["cold_predictions"], atol=1e-10, rtol=0
                 )
 
+    def test_a_branch_by_metadata_predicts_from_the_columns_of_the_new_rows(self):
+        case = json.loads(
+            (Path(__file__).resolve().parents[3] / "tests/parity/fixtures/native_stack.json").read_bytes()
+        )
+        data, query = copy.deepcopy(case["dataset"]), case["query"]
+        count = len(data["dataset"]["sample_ids"])
+        data["dataset"]["metadata"] = {"site": [["north", "south"][i % 2] for i in range(count)]}
+        model = run_pipeline(data, {"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
+            {"branch": {"by_metadata": "site", "steps": [{"class": "n4m:preprocessing.scaling.standard_scale"}]}},
+            {"merge": "features"},
+            {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1.0}}},
+        ]})
+
+        def predict(metadata):
+            replay = model.predict(query["x"], sample_ids=query["sample_ids"], metadata=metadata)
+            return replay["outputs"][0]["predictions"][0]["values"]
+
+        north = ["north"] * len(query["x"])
+        self.assertEqual(predict({"site": np.array(north), "plot": north}), predict({"site": north}))
+        self.assertNotEqual(predict({"site": ["south", *north[1:]]}), predict({"site": north}))
+        for metadata, text in ((None, "`site`"), ({"site": ["east", *north[1:]]}, "`east`")):
+            with self.assertRaisesRegex(RuntimeError, text):
+                predict(metadata)
+
     def test_a_model_of_1_10_retrains_with_its_defaults(self):
         folder = Path(__file__).resolve().parents[2] / (
             "rust/nirs4all/tests/parity/fixtures/n4a_published_1_10"

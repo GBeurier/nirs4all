@@ -12,6 +12,7 @@ X = data.sources(1).array.values; y = data.y.values; ids = data.sample_ids;
 
 portable_route(X, y, ids, recordText);
 native_ridge(X, y, recordText, directory);
+metadata_branch(X, recordText);
 tuning(X, recordText, directory);
 workflow_and_conformal(recordText, directory);
 role_operation(X, y, ids);
@@ -83,6 +84,23 @@ one = model.predict(unseen(4, :), 'sampleIds', 'b');
 assert(isequal(one.outputs(1).predictions(1).values, block.values(4)));
 refuses(@() model.predict(unseen, 'sampleIds', 1:4), 'nirs4all:SampleIds');
 refuses(@() model.predict(unseen(:, 1:6), 'sampleIds', names), 'nirs4all:NativeWorkflow');
+end
+
+function metadata_branch(X, recordText)
+% The scaler of a site learns from the rows of the site; the rows of a query say their site.
+sites = repmat({'north'; 'north'; 'south'; 'south'}, ceil(size(X, 1) / 4), 1);
+column = ['"metadata":{"site":' jsonencode(sites(1:size(X, 1))) '},"sources"'];
+recipe = ['{"schema":"dag-ml.pipeline-dsl.v1","dsl":[{"branch":{"by_metadata":"site","steps":' ...
+    '[{"class":"n4m:preprocessing.scaling.standard_scale"}]}},{"merge":"features"},' ...
+    '{"model":{"class":"n4m:models.regularized.ridge","params":{"alpha":0.75}}}]}'];
+model = nirs4all.runPipeline(strrep(recordText, '"sources"', column), recipe);
+site = @(names) struct('site', {names});
+values = @(rows, names) model.predict(rows, 'metadata', site(names)).outputs(1).predictions(1).values(:);
+both = values(X([1 1], :), {'north', 'south'});
+assert(both(1) ~= both(2));
+close(values(X(1, :), {'south'}), both(2), 1e-12);   % one row stays a list
+refuses(@() model.predict(X(1, :)), 'nirs4all:NativeWorkflow');
+refuses(@() values(X(1, :), {'east'}), 'nirs4all:NativeWorkflow');
 end
 
 function tuning(X, recordText, directory)

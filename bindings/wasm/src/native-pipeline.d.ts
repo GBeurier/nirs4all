@@ -29,7 +29,8 @@ export class NativePipeline {
   readonly config: Record<string, unknown>;
   readonly outcome: Record<string, unknown>;
   toNativeJSON(): string;
-  predict(X: ArrayLike<number>[], options?: NativePipelineOptions & {sampleIds?: string[]}): Promise<unknown>;
+  /** `metadata` gives the text columns that a branch by metadata reads. */
+  predict(X: ArrayLike<number>[], options?: NativePipelineOptions & {sampleIds?: string[]; metadata?: Record<string, string[]>}): Promise<unknown>;
   export(path: string): Promise<string>;
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;

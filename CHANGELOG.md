@@ -20,7 +20,8 @@
 - A recipe in the DAG-ML DSL accepts a branch `by_metadata` before `merge: features` or
   `concat`: the rows of each group of a metadata column take their own steps, then one
   model learns from all rows. The dataset record accepts text columns in `metadata`, and
-  `pipeline-predict` the same key for new rows. See
+  `pipeline-predict` the same key for new rows: the argument `metadata` of `predict` in
+  Python, Octave and JavaScript. See
   [Rows of a metadata group in their own branch](docs/native_pipeline_contract.md#rows-of-a-metadata-group-in-their-own-branch).
 - A recipe in the DAG-ML DSL accepts several filters in `exclude`, with `mode: any` or `all`.
   See [Several filters in one `exclude`](docs/native_pipeline_contract.md#several-filters-in-one-exclude).

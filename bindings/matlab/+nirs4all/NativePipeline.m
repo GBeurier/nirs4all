@@ -63,13 +63,19 @@ classdef NativePipeline
     end
     methods
         function [result, nativeJson] = predict(self, X, varargin)
-            p = inputParser; addParameter(p, 'sampleIds', {});
+            %PREDICT Predict new rows. The option 'metadata' gives the columns that a
+            %   branch by metadata reads: a struct with one cell array of text for each column.
+            p = inputParser; addParameter(p, 'sampleIds', {}); addParameter(p, 'metadata', []);
             addParameter(p, 'methodsLibrary', self.methodsLibrary);
             parse(p, varargin{:}); options = p.Results;
             if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIBRARY_PATH'); end
             if isempty(options.methodsLibrary), options.methodsLibrary = getenv('N4M_LIB_PATH'); end
             if isempty(options.sampleIds), options.sampleIds = arrayfun(@(i) sprintf('predict:%d', i), 0:size(X,1)-1, 'UniformOutput', false); end
-            record = ['{"model":' self.nativeJson ',"x":' nirs4all.featuresJSON(X) ',"sample_ids":' nirs4all.sampleIdsJSON(options.sampleIds) '}'];
+            record = ['{"model":' self.nativeJson ',"x":' nirs4all.featuresJSON(X) ',"sample_ids":' nirs4all.sampleIdsJSON(options.sampleIds)];
+            if ~isempty(options.metadata)
+                record = [record ',"metadata":' nirs4all.nativeObjectJSON(options.metadata)];
+            end
+            record = [record '}'];
             [~, id] = fileparts(tempname());
             [result, nativeJson] = nirs4all.workflowCli(self.coreCli, 'pipeline-predict', record, struct('methods_library', options.methodsLibrary, 'run_id', ['run:matlab:predict:' id]));
         end

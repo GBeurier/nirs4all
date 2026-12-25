@@ -111,8 +111,9 @@ export async function predictBrowserPipeline(model, value, options = {}) {
   const hash = workflowHashes(native.sha256_bytes);
   if (schema && hash(schema) !== hash(io.publicSourceSchema(ds, source_id)))
     throw new TypeError('Prediction source schema differs from training');
+  const metadata = dense.metadata ? ',"metadata":' + JSON.stringify(dense.metadata) : '';
   const request =
-    '{"model":' + text + ',"sample_ids":' + exactJson(dense.sample_ids) + ',"x":' + exactJson(dense.X) + '}';
+    '{"model":' + text + ',"sample_ids":' + exactJson(dense.sample_ids) + ',"x":' + exactJson(dense.X) + metadata + '}';
   return JSON.parse(await executeBrowserMethods('predict', request, options));
 }
 

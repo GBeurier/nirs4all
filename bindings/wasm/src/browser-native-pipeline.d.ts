@@ -17,6 +17,7 @@ export interface BrowserNativeDatasetRecord {
     target_mask?: object | null;
     independent_unit_ids?: string[];
     repetition_ids?: string[];
+    metadata?: Record<string, (string | null)[]>;
   };
   origin_ids: string[];
   fold_ids: (string | null)[];
