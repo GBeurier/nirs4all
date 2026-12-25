@@ -55,7 +55,7 @@ requirements:
     - trendfitter >=0.0.6
     # Published V1 execution and dataset stack
     - dag-ml >=0.12.1,<0.13
-    - dag-ml-data >=0.3,<0.4
+    - dag-ml-data >=0.4,<0.5
     - nirs4all-io >=0.6,<0.7
     - nirs4all-formats >=0.5,<0.6
     - nirs4all-core >=0.10,<0.11

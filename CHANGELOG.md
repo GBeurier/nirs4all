@@ -1696,7 +1696,7 @@ refused now get a message that says what to write instead.
 
 ### Minimum versions of the dependencies
 
-- Use Core 0.11, DAG-ML 0.13, IO 0.8, Formats 0.6 and Methods 1.11.
+- Use Core 0.11, DAG-ML 0.13, DAG-ML Data 0.4, IO 0.8, Formats 0.6 and Methods 1.11.
 - The declared minimum versions are now versions that work with NumPy 2.0 and
   with nirs4all: polars 1.32.0, pyarrow 16.0.0, h5py 3.11.0, PyWavelets 1.6.0,
   optuna 3.1.0, joblib 1.3.2, referencing 0.31.0, pydantic 2.0.1, ikpls 1.2.5 and

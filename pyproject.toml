@@ -97,7 +97,7 @@ dependencies = [
     # DAG-ML owns execution for both general host and portable Methods profiles.
     # These runtimes are base dependencies; neither profile retries on legacy.
     "dag-ml>=0.13,<0.14",
-    "dag-ml-data>=0.3,<0.4",
+    "dag-ml-data>=0.4,<0.5",
     # Dataset inspection and Studio Playground loading call the native IO
     # bridge directly, so the published base wheel must close that runtime.
     "nirs4all-io>=0.8,<0.9",
