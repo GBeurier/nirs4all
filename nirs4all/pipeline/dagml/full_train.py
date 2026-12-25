@@ -401,7 +401,7 @@ def _run_full_train_separation(
     if outcome["phase"] != "REFIT":
         raise ValueError("full-training separation runtime returned an unexpected phase")
     result = _project_full_train(
-        outcome, identity, model_id=_MERGE_NODE_ID, expected_partitions={"final": train, "test": test},
+        outcome, identity, model_id=_MERGE_NODE_ID if len(model_ids) > 1 else model_ids[0], expected_partitions={"final": train, "test": test},
         dataset_name=spectro.name, model_name=_model_name(body_steps),
         metric=metric, task_type=task_type, config_name=config_name,
         artifacts=artifacts,

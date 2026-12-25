@@ -4,6 +4,7 @@ import warnings
 from typing import Any, Optional, Union
 
 import numpy as np
+import pandas as pd
 from sklearn.base import TransformerMixin
 from sklearn.preprocessing import FunctionTransformer
 
@@ -374,6 +375,11 @@ class Targets:
             targets = targets.reshape(-1, 1)
         elif targets.ndim != 2:
             raise ValueError(f"Targets must be 1D or 2D array, got {targets.ndim}D")
+        if targets.dtype.kind == "O":
+            missing = pd.isna(targets)
+            if not missing.all() and all(isinstance(cell, (bool, int, float, np.bool_, np.number)) for cell in targets[~missing]):
+                # Numbers and booleans in an object array are the same targets as in an array of numbers.
+                targets = np.array([np.nan if gap else cell for cell, gap in zip(targets.flat, missing.flat, strict=True)]).reshape(targets.shape)
         if targets.dtype.kind == "b":
             targets = targets.astype(np.int64)  # False and True are the classes 0 and 1.
         if targets.dtype.kind in "OSU":

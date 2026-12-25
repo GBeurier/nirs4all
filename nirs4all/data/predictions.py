@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 import numpy as np
+import pandas as pd
 import polars as pl
 
 from nirs4all.core import metrics as evaluator
@@ -2185,7 +2186,10 @@ class Predictions:
         group_array = np.asarray(group_ids).ravel()
         if len(values) != len(group_array):
             raise ValueError(f"Length mismatch: y_pred ({len(values)}) != group_ids ({len(group_array)})")
-        unique_groups, inverse = np.unique(group_array, return_inverse=True)
+        if any(label is None for label in group_array):
+            inverse, unique_groups = pd.factorize(group_array, sort=True, use_na_sentinel=False)  # NumPy cannot sort None. Rows without a name are one group.
+        else:
+            unique_groups, inverse = np.unique(group_array, return_inverse=True)
         probabilities = None
         if y_proba is not None and np.size(y_proba):
             probabilities = np.asarray(y_proba, dtype=np.float64)

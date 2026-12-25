@@ -198,8 +198,7 @@ def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray
             names = spectro._metadata.get_column(cast(str, _repetition_column(spectro)), pool)
             groups = groups.astype(object)
             for row, name in enumerate(names):
-                if _is_missing_label(_freeze_group_value(name)):
-                    groups[row] = ("no label", row)
+                groups[row] = ("no label", row) if _is_missing_label(_freeze_group_value(name)) else name
         constraints.append(groups)
     if len(constraints) > 1:
         blocks = _compute_connected_group_components(constraints)
@@ -614,8 +613,6 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
         if _group_columns(step, spectro) is not None:  # Else do not read the fold file again.
             read = _predefined_folds if isinstance(step.splitter, PredefinedSplit) else _fold_file_folds
             _warn_about_separated_groups(step, spectro, step.folds if isinstance(step, FrozenDagMlSplitStep) else read(cast(Any, step), spectro, [int(row) for row in train], set()))
-        if isinstance(step.splitter, str):
-            return
     declared = _normalize_group_alias(splitter.group_by, splitter.legacy_group) if isinstance(splitter, DagMlSplitStep) else None
     if getattr(spectro, "_groups_column", None) is not None and declared is None and not declares:
         warnings.warn(
@@ -653,7 +650,8 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
     rows = spectro._indexer.x_indices(selector, include_augmented=False, include_excluded=False).tolist()
     groups: dict[bool, set[Any]] = {False: set(), True: set()}
     for row, label in zip(rows, cast(np.ndarray, labels), strict=True):
-        groups[row in test].add(_freeze_group_value(label))
+        if not _is_missing_label(_freeze_group_value(label)):
+            groups[row in test].add(_freeze_group_value(label))
     _warn_about_shared_groups(groups[False] & groups[True], columns)
 
 

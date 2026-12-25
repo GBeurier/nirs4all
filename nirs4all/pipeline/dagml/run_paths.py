@@ -993,10 +993,8 @@ def _aggregate_entry_payload(
     labels = Predictions._grouping_metadata(entry, aggregate).get(aggregate)
     if labels is None or len(labels) != len(y_pred):
         raise ValueError(f"Missing observation labels for aggregate column {aggregate!r}")
-    if not any(isinstance(label, str) for label in labels):
-        labels = [np.nan if label is None else label for label in labels]  # The workspace stores a NaN label as null.
-    elif any(label is None for label in labels):
-        labels = pd.factorize(np.asarray(labels, dtype=object), sort=True, use_na_sentinel=False)[0]  # NumPy cannot sort None and text.
+    if any(label is None for label in labels):
+        labels = pd.factorize(np.asarray(labels, dtype=object), sort=True, use_na_sentinel=False)[0]  # NumPy cannot sort None.
     group_ids = np.asarray(labels)
     if len(np.unique(group_ids)) == len(y_pred):
         return None
@@ -2259,7 +2257,8 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     # node. Both scores are the separation branch's, surfaced by `_scores_to_run_result`.
     if has_concat_merge:
         result = _scores_to_run_result(
-            outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type, producer=_MERGE_NODE_ID,
+            outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type,
+            producer=_MERGE_NODE_ID if len(model_ids) > 1 else model_ids[0],  # With one group, its model is the output that the workspace keeps.
             config_name=config_name, refit_artifacts=outcome["refit_artifacts"], results_by_variant=results_by_variant, identity=identity,
         )
         if refit and test_samples:

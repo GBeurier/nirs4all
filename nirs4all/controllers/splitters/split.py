@@ -134,12 +134,15 @@ def _is_missing_label(value: Any) -> bool:
     """Say whether a group label is unknown: null, NaN, blank text, or a combination with an unknown part."""
     if isinstance(value, tuple):
         return any(_is_missing_label(part) for part in value)
-    return value is None or value is _NAN_GROUP or (isinstance(value, str) and not value.strip())
+    return value is None or value is _NAN_GROUP or (isinstance(value, str) and value.strip() in ("", "nan", "NaN"))  # NumPy writes a missing value of a text array as "nan".
 
 
 def _sortable_labels(groups: np.ndarray) -> np.ndarray:
     """Return the labels unchanged, or as numbered blocks if a null or NaN label prevents their comparison."""
-    if not any(_freeze_group_value(group) in (None, _NAN_GROUP) for group in groups):
+    def empty(label: Any) -> bool:
+        return any(map(empty, label)) if isinstance(label, tuple) else label is None or label is _NAN_GROUP
+
+    if not any(empty(_freeze_group_value(group)) for group in groups):
         return groups
     return _compute_connected_group_components([groups])
 

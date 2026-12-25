@@ -91,6 +91,7 @@ tests/integration/api/test_incomplete_source_stacking_execution.py::test_whole_s
 tests/integration/api/test_incomplete_source_stacking_upstream.py
 tests/integration/api/test_integer_regression.py
 tests/integration/api/test_integer_targets.py
+tests/integration/api/test_labels_of_every_kind.py
 tests/integration/api/test_legacy_artifact_identity.py::test_existing_artifact_identity_refuses_changed_content
 tests/integration/api/test_managed_process.py
 tests/integration/api/test_mean_merge_of_classifiers.py

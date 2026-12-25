@@ -598,7 +598,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   splitters such as `KFold`, so replicates of one sample could be in training
   and in validation. They now form one group. In an example with half of the
   labels missing, the CV error was 9.53. It is now 11.92, and 13.50 with all
-  labels filled in.
+  labels filled in. The same holds for `group_by` with two columns: 0.853 became
+  1.333 in another example. If every label is missing, there is one group and the
+  run stops with a message. The text `nan`, which NumPy writes for a missing value
+  in a text array, is a missing label too.
+- A fold file, or folds given with `set_folds`, with rows that have no sample name now
+  gives the same warning as the other splitters.
+- Sample names can be dates.
 - **Recheck `ResidualModel` after `{"merge": "all"}`.** Its base and its
   learner were trained on branch predictions of rows that the branch models
   had already learned. They are now trained on out-of-fold predictions, from

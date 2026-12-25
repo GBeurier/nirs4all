@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -40,6 +40,8 @@ def _observed_labels(dataset: Any, partition: str) -> tuple[np.ndarray, np.ndarr
 
 
 def _class_names(raw: np.ndarray) -> np.ndarray:
+    if raw.dtype.kind == "M" or raw.dtype.kind == "O" and all(isinstance(value, date) for value in raw.flat):
+        return raw.astype(str).astype(object)  # The workspace keeps dates as ISO text, which has the same order.
     # File readers can deliver nominal integer codes in a floating matrix.
     if raw.dtype.kind != "f":
         return raw
@@ -256,6 +258,10 @@ def _record_group_labels(
             value = None if value != value else value  # NaN is a missing label. It differs from itself and is not JSON.
             if isinstance(value, (np.number, np.bool_)):
                 value = value.item()  # An object array keeps NumPy numbers, which are not JSON.
+            if isinstance(value, bytes):
+                value = value.decode(errors="replace")
+            elif isinstance(value, date) or isinstance(value, float) and math.isinf(value):
+                value = str(value)  # A date or an infinite name is no JSON. Its text names the same sample.
             if table.setdefault(key, value) != value:
                 raise ValueError(f"Conflicting {column!r} labels for observation {key!r}")
 

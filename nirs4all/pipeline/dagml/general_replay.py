@@ -392,7 +392,7 @@ def _probability_classes(estimator: Any) -> list[float] | None:
     if not _predicts_encoded_classes(final) or not callable(getattr(final, "predict_proba", None)):
         return None
     classes = np.asarray(getattr(final, "classes_", None), dtype=float)
-    if classes.ndim != 1 or len(classes) < 2 or not np.isfinite(classes).all() or len(np.unique(classes)) != len(classes):
+    if classes.ndim != 1 or not len(classes) or not np.isfinite(classes).all() or len(np.unique(classes)) != len(classes):
         return []  # The replay finds no column for these classes, and leaves the probabilities out.
     return [float(label) for label in classes]
 
