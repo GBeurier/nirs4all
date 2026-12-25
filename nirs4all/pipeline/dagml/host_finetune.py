@@ -138,13 +138,19 @@ def split_trial_fit_overrides(params: dict[str, Any]) -> tuple[dict[str, Any], d
 
 def finetune_results(artifacts: Iterable[dict[str, Any]]) -> list[TuningResult]:
     """Return the searches of ``finetune_params`` as ``tuning`` studies. Each trial names its model, phase and fold."""
+    from .operator_parameters import _COMPONENT
     from .result import _legacy_fold_id
 
     def grouped(values: dict[str, Any], paths: tuple[str, ...], prefix: str = "") -> dict[str, Any]:
         flat = {}
         for key, value in values.items():
             path = f"{prefix}{key.removeprefix(TRIAL_TRAIN_PREFIX)}".replace("__", ".")
-            flat.update(grouped(value, paths, f"{path}.") if path not in paths and isinstance(value, dict) else {path: value})
+            if path not in paths and isinstance(value, dict):
+                # A mapping with number keys is stored as a list of pairs.
+                nested = {str(key): item for key, item in value[_COMPONENT]["value"]} if _COMPONENT in value else value
+                flat.update(grouped(nested, paths, f"{path}."))
+            else:
+                flat[path] = value
         return flat
 
     results = []

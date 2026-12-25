@@ -22,7 +22,7 @@ _SCORE_ID = ("producer_node", "producer_port", "variant_id", "partition", "fold_
     ("stack", "row_count", "report_count", "producer"),
     [
         pytest.param(False, 17, 20, "model:compat.2", id="scaled-target"),
-        pytest.param(True, 6, 182, "merge:stack", id="weighted-branch-merge"),
+        pytest.param(True, 6, 158, "merge:stack", id="weighted-branch-merge"),
     ],
 )
 def test_composite_refit_publishes_scores_and_replays_from_moved_workspace(

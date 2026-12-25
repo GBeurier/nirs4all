@@ -337,9 +337,10 @@ With several tuned models, as in a stack, `tuning_result` is `None`: use `tuning
 A stopped trial has the state `PRUNED` and no score. The workspace keeps the searches:
 
 ```python
+from nirs4all.workspace import get_active_workspace
 from nirs4all.workspace.store import WorkspaceStore
 
-with WorkspaceStore("workspace") as store:
+with WorkspaceStore(get_active_workspace()) as store:  # or the workspace_path of the run
     rows = store.list_tuning_results()
     search = store.load_tuning_result(rows["tuning_id"][0])
 ```

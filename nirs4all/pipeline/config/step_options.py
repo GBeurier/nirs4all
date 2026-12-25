@@ -35,7 +35,7 @@ _VALUE_KEYS: dict[Any, frozenset[str]] = {
     "_log_range_": frozenset({"from", "to", "num", "base"}),
     "concat_transform": frozenset({"operations", "name", "source_processing"}),
 }
-_SEARCH_KEYS = frozenset({"type", "min", "low", "max", "high", "step", "log", "length", "element_type"})
+_SEARCH_KEYS = frozenset({"type", "min", "low", "max", "high", "step", "log", "length", "element_type", "when", "when_not"})
 
 
 def _names_splitter_class(step: dict[str, Any]) -> bool:
