@@ -779,7 +779,7 @@ def _changed_kwargs(obj):
         with contextlib.suppress(Exception):
             plain = type(obj)().get_params(deep=False)
         declared = {name: param for name, param in declared.items() if param.kind is not param.VAR_KEYWORD}
-        for name in obj_params.keys() - declared.keys():
+        for name in [name for name in obj_params if name not in declared]:
             declared[name] = inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, default=plain.get(name))
 
     for name, param in declared.items():

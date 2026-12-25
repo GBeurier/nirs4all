@@ -74,6 +74,34 @@ class NearestMean(ClassifierMixin, BaseEstimator):
         return self.classes_[np.argmin(((np.asarray(X)[:, None] - self.means_) ** 2).sum(axis=2), axis=1)]
 
 
+class Threshold(BaseEstimator):
+    """A classifier without a mixin, on a regressor."""
+
+    def __init__(self, estimator=None):
+        self.estimator = estimator
+
+    def fit(self, X, y):
+        self.fitted_ = clone(self.estimator).fit(X, y)
+        return self
+
+    def predict(self, X):
+        return (np.ravel(self.fitted_.predict(X)) >= 0.5).astype(int)
+
+
+class AboveMedian(BaseEstimator):
+    """A regressor without a mixin, on a classifier."""
+
+    def __init__(self, estimator=None):
+        self.estimator = estimator
+
+    def fit(self, X, y):
+        self.fitted_ = clone(self.estimator).fit(X, np.ravel(y) > np.median(y))
+        return self
+
+    def predict(self, X):
+        return self.fitted_.predict_proba(X)[:, 1]
+
+
 class SplitBands(TransformerMixin, BaseEstimator):
     """A transformer with a method named ``split``."""
 
@@ -142,6 +170,16 @@ def test_a_classifier_is_scored_as_a_classifier_and_returns_its_classes(tmp_path
         assert result.cv_best_score == pytest.approx(balanced_accuracy_score(TEXT, out_of_fold(model, TEXT)))
         archive = result.export(tmp_path / "model.n4a")
     assert np.ravel(nirs4all.predict(archive, X, verbose=0).y_pred).tolist() == clone(model).fit(X, TEXT).predict(X).tolist()
+
+
+def test_the_estimator_inside_an_own_class_does_not_give_the_task(tmp_path):
+    """The targets give it, as for any class that declares no task."""
+    classes = (Y > np.median(Y)).astype(int)
+    with run([CV, Threshold(Ridge())], classes, tmp_path) as result:
+        assert result.cv_best_score == pytest.approx(balanced_accuracy_score(classes, out_of_fold(Threshold(Ridge()), classes)))
+    model = AboveMedian(LogisticRegression())
+    with run([CV, model], Y, tmp_path) as result:
+        assert result.cv_best_score == pytest.approx(rmse(model, Y), rel=1e-4)
 
 
 def test_a_transformer_with_a_method_split_runs_in_a_branch(tmp_path):

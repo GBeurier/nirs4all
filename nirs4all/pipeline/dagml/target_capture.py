@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone, is_classifier, is_regressor
+from sklearn.model_selection._search import BaseSearchCV
 from sklearn.pipeline import Pipeline
 
 from .errors import DagMlUnsupported
@@ -105,6 +106,12 @@ def declares_task(estimator: Any, task: str) -> bool:
     return isinstance(estimator, mixin)
 
 
+def _held_models(candidate: Any) -> list[Any]:
+    """The models that do the task of the object. The ``estimator`` of a class of the user can have the other task."""
+    names = ("model", "_model", "_final_estimator", "estimator") if isinstance(candidate, BaseSearchCV) else ("model", "_model", "_final_estimator")
+    return [getattr(candidate, name, None) for name in names]
+
+
 def _predicts_encoded_classes(estimator: Any) -> bool:
     """Whether a fitted estimator's ``predict`` output is a class index."""
     candidates = [estimator]
@@ -118,7 +125,7 @@ def _predicts_encoded_classes(estimator: Any) -> bool:
         if declares_task(candidate, "classification") or "classification" in str(getattr(candidate, "task_type", None)):
             return True
         if not declares_task(candidate, "regression"):
-            candidates.extend(getattr(candidate, name, None) for name in ("model", "_model", "_final_estimator", "estimator"))
+            candidates.extend(_held_models(candidate))
     return False
 
 
@@ -242,7 +249,7 @@ def _model_task(model: Any) -> str | None:
         seen.add(id(candidate))
         if isinstance(candidate, ResidualModel) or declares_task(candidate, "regression"):
             return "regression"
-        candidates.extend(getattr(candidate, name, None) for name in ("model", "_model", "_final_estimator", "estimator"))
+        candidates.extend(_held_models(candidate))
     return None
 
 
