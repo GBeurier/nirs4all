@@ -170,7 +170,7 @@ fn a_search_keeps_the_rows_of_an_augmentation_a_tag_and_a_branch() {
     if !crate::methods::test_runtime::available() {
         return;
     }
-    let data = data();
+    let mut data = data();
     let tuning = json!({"n_trials": 5, "space": {"model.alpha": {"type": "float", "low": 0.01, "high": 10, "log": true}}});
     let noise = |params: Value| {
         json!({"id": "c", "steps": [
@@ -192,7 +192,17 @@ fn a_search_keeps_the_rows_of_an_augmentation_a_tag_and_a_branch() {
         steps[2]["model"]["params"] = params;
         steps
     };
-    let recipes: [&dyn Fn(Value) -> Value; 3] = [&noise, &branch, &routed];
+    // Each group of the metadata column has its own chain.
+    let sites = |params: Value| {
+        json!([
+            {"branch": {"by_metadata": "site", "steps": [{"class": SCALE}]}},
+            {"merge": "features"},
+            {"model": {"class": RIDGE, "params": params}},
+        ])
+    };
+    data["dataset"]["metadata"] =
+        json!({"site": (0..12).map(|i| ["A", "B"][i % 2]).collect::<Vec<_>>()});
+    let recipes: [&dyn Fn(Value) -> Value; 4] = [&noise, &branch, &routed, &sites];
     for recipe in recipes {
         let record = tuned(&recipe(json!({})), &tuning, &data, &json!({})).unwrap();
         check(&record, &data, false, &|trial| recipe(model_of(trial).1));

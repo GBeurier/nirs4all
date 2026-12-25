@@ -43,7 +43,7 @@ pub(super) fn search(
         let search = StructureSearch::new(request, tuning)?;
         let mut proposals = Proposals::new(&search, request, tuning, manifest)?;
         let mut controllers = RuntimeControllerRegistry::new();
-        let _store = crate::methods::register_host_feature_store(
+        let store = crate::methods::register_host_feature_store(
             &mut controllers,
             runtime,
             operand_bindings(request, provider),
@@ -51,6 +51,7 @@ pub(super) fn search(
             None,
             Some(&search.plan().graph_plan.graph),
         )?;
+        store.bind_rows(&[provider.relations()])?;
         search.run(&mut proposals, &controllers, provider)
     };
     run().map_err(|e: DagMlError| e.to_string())
