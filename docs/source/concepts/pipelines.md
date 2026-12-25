@@ -47,7 +47,7 @@ Any object that follows the sklearn `TransformerMixin` interface
 from sklearn.preprocessing import MinMaxScaler
 from n4m import roles
 
-pipeline = [MinMaxScaler(), roles.SNV()]
+pipeline = [roles.SNV(), MinMaxScaler()]
 ```
 
 During training, the transformer is fitted on the training partition and then

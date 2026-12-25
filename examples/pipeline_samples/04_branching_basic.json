@@ -3,9 +3,6 @@
   "description": "Demonstrates named branches with multiple preprocessing and model paths",
   "pipeline": [
     {
-      "class": "sklearn.preprocessing.MinMaxScaler"
-    },
-    {
       "y_processing": {
         "class": "sklearn.preprocessing.StandardScaler"
       }

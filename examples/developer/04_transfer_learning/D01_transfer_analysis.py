@@ -219,7 +219,6 @@ Use nirs4all pipeline for systematic evaluation:
 """)
 
 pipeline_transfer = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"_or_": [
         [],  # No preprocessing
@@ -229,6 +228,7 @@ pipeline_transfer = [
         [FirstDerivative()],
         [roles.SNV(), FirstDerivative()],  # Combined
     ]},
+    MinMaxScaler(),
     PLSRegression(n_components=5),
 ]
 

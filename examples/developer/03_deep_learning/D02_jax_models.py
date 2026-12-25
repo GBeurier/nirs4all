@@ -117,9 +117,9 @@ from nirs4all.operators.models.jax import JaxMLPRegressor
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {
             'model': JaxMLPRegressor(features=[64, 32]),
             'train_params': {
@@ -222,9 +222,9 @@ from nirs4all.operators.models.jax.nicon import nicon as nicon_jax
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {
             'model': nicon_jax,
             'train_params': {
@@ -257,9 +257,9 @@ Compare JAX architectures:
 """)
 
 pipeline_compare = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
     roles.SNV(),
+    MinMaxScaler(),
     {"branch": {
         "mlp": [{
             'model': JaxMLPRegressor(features=[64, 32]),

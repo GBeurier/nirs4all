@@ -411,8 +411,8 @@ search on the training partition and fits the complete stack.
 pipeline_stacking = [
     KFold(n_splits=3, shuffle=True, random_state=42),
     {"branch": [
-        [MinMaxScaler(), roles.SNV(), {"model": PLSRegression(n_components=5)}],
-        [MinMaxScaler(), roles.SNV(), {"model": RandomForestRegressor(n_estimators=50, random_state=42)}],
+        [roles.SNV(), MinMaxScaler(), {"model": PLSRegression(n_components=5)}],
+        [roles.SNV(), MinMaxScaler(), {"model": RandomForestRegressor(n_estimators=50, random_state=42)}],
     ]},
     {"merge": "predictions"},
     {"model": MetaModel(model=Ridge(), finetune_space={
@@ -450,11 +450,11 @@ result_complex = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         # Try multiple preprocessings
-        MinMaxScaler(),
         {"feature_augmentation": [
             roles.SNV(),
             roles.Detrend(),
         ], "action": "extend"},
+        MinMaxScaler(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     

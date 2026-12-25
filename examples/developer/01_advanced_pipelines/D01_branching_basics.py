@@ -41,7 +41,7 @@ from n4m.roles import FirstDerivative, SecondDerivative
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 # NIRS4All imports
 import nirs4all
@@ -77,7 +77,6 @@ print("-" * 60)
 # The simplest form of branching uses a list of lists
 # Each inner list defines the steps for one branch
 pipeline_basic = [
-    MinMaxScaler(),  # Fold-local preprocessing for every branch
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": [
         [roles.SNV(), {"model": PLSRegression(n_components=5)}],              # Branch 0: SNV preprocessing
@@ -87,10 +86,9 @@ pipeline_basic = [
 ]
 
 print("Pipeline structure:")
-print("  1. MinMaxScaler (shared)")
-print("  2. ShuffleSplit")
-print("  3. Branch: [SNV | MSC | FirstDerivative]")
-print("  4. PLSRegression (runs 3 times, once per branch)")
+print("  1. ShuffleSplit")
+print("  2. Branch: [SNV | MSC | FirstDerivative]")
+print("  3. PLSRegression (runs 3 times, once per branch)")
 
 result_basic = nirs4all.run(
     engine="dag-ml",
@@ -119,7 +117,6 @@ These names appear in predictions and visualizations.
 """)
 
 pipeline_named = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [roles.SNV(), {"model": PLSRegression(n_components=5)}],
@@ -154,7 +151,6 @@ This is useful when comparing many preprocessing options.
 """)
 
 pipeline_generator = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"_or_": [roles.SNV(), roles.MSC(), FirstDerivative(), SecondDerivative()]},
     {"model": PLSRegression(n_components=5)},
@@ -230,7 +226,6 @@ with different preprocessing strategies.
 """)
 
 pipeline_in_branch = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "snv_pls5": [roles.SNV(), PLSRegression(n_components=5)],
@@ -277,7 +272,6 @@ Example: Branch by metadata column
 
 # Simple example of separation branching by metadata
 pipeline_separation = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     # This branches by the "farm" metadata column
     # Each unique farm value creates a separate branch
@@ -288,10 +282,9 @@ pipeline_separation = [
 ]
 
 print("""Pipeline structure:
-  1. MinMaxScaler (shared)
-  2. ShuffleSplit
-  3. Branch by metadata "farm": Samples with farm=A go to branch A, etc.
-  4. PLSRegression (trains once per farm)
+  1. ShuffleSplit
+  2. Branch by metadata "farm": Samples with farm=A go to branch A, etc.
+  3. PLSRegression (trains once per farm)
 
 Note: Separation branches require "concat" merge to reassemble predictions.
 See D06_separation_branches.py for complete examples.

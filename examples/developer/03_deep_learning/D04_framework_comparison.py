@@ -118,9 +118,9 @@ t0 = time.time()
 result_pls = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         PLSRegression(n_components=10),
     ],
     dataset="sample_data/regression.yaml",
@@ -147,9 +147,9 @@ if TF_AVAILABLE:
     result_tf = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
+            MinMaxScaler(),
             {
                 'model': nicon_tf,
                 'train_params': {'epochs': 15, 'verbose': 0}
@@ -181,9 +181,9 @@ if TORCH_AVAILABLE:
     result_pt = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
+            MinMaxScaler(),
             {
                 'model': nicon_pt,
                 'train_params': {'epochs': 15, 'verbose': 0}
@@ -215,9 +215,9 @@ if JAX_AVAILABLE:
     result_jax = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
+            MinMaxScaler(),
             {
                 'model': nicon_jax,
                 'train_params': {'epochs': 15, 'verbose': 0}

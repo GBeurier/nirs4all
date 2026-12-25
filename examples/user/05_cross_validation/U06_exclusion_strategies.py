@@ -80,13 +80,13 @@ Simplest exclusion: one filter, one criterion.
 result_single = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         # Single filter exclusion
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -126,10 +126,10 @@ result_any = nirs4all.run(
             "mode": "any",  # Exclude if Y OR X is outlier
         },
 
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -170,10 +170,10 @@ result_all = nirs4all.run(
             "mode": "all",  # Exclude only if Y AND X are outliers
         },
 
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -206,10 +206,10 @@ Compare Y-based (target outliers) vs X-based (spectral outliers):
 result_y = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -222,10 +222,10 @@ result_y = nirs4all.run(
 result_x = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.XOutlierFilter(method="pca_leverage")},
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -255,7 +255,6 @@ This allows analyzing the impact of mild outliers while removing extremes.
 """)
 
 pipeline_combined = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Tag mild Y outliers (for analysis)
@@ -268,6 +267,7 @@ pipeline_combined = [
     {"exclude": roles.YOutlierFilter(method="iqr", threshold=3.0)},
 
     roles.SNV(),
+    MinMaxScaler(),
     {"model": PLSRegression(n_components=5)},
 ]
 
@@ -295,9 +295,9 @@ print("-" * 60)
 result_none = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",

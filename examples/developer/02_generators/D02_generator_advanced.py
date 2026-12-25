@@ -338,9 +338,9 @@ nirs4all.run() automatically expands generators.
 """)
 
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"_or_": [roles.SNV(), roles.MSC()]},  # 2 preprocessing options
+    MinMaxScaler(),
     {"_grid_": {"n_components": [5, 10]}, "model": PLSRegression},  # 2 n_components
 ]
 

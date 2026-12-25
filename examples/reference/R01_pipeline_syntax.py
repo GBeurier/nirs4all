@@ -430,7 +430,6 @@ pipeline_simple = [
 
 # 7.2 Pipeline with preprocessing exploration
 pipeline_preprocessing = [
-    MinMaxScaler(feature_range=(0.1, 0.8)),
     {"y_processing": MinMaxScaler()},
     {
         "feature_augmentation": {
@@ -439,13 +438,13 @@ pipeline_preprocessing = [
             "count": 5
         }
     },
+    MinMaxScaler(feature_range=(0.1, 0.8)),
     ShuffleSplit(n_splits=3, test_size=0.25),
     {"model": PLSRegression(n_components=10)}
 ]
 
 # 7.3 Pipeline with branching for model comparison
 pipeline_branching = [
-    MinMaxScaler(),
     {"y_processing": StandardScaler()},
     KFold(n_splits=3, shuffle=True, random_state=42),
     {

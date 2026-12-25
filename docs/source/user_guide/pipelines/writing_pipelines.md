@@ -1293,8 +1293,8 @@ All results are collected into a single `RunResult` for unified comparison.
 ```python
 # Each pipeline uses generators internally
 pipeline_pls = [
-    MinMaxScaler(),
     {"_or_": [roles.SNV, Detrend]},  # 2 preprocessing variants
+    MinMaxScaler(),
     ShuffleSplit(n_splits=3),
     {"model": PLSRegression(n_components=10)}
 ]  # Expands to 2 configs
@@ -1516,12 +1516,12 @@ from n4m.roles import FirstDerivative, Gaussian
 from n4m import roles
 
 pipeline = [
-    MinMaxScaler(),
     {"feature_augmentation": {
         "_or_": [Detrend, FirstDerivative, Gaussian, roles.SNV],
         "pick": (1, 2),  # 1 or 2 preprocessing steps
         "count": 5        # Random sample 5 combinations
     }},
+    MinMaxScaler(),
     ShuffleSplit(n_splits=5, test_size=0.25),
     {
         "_range_": [5, 20, 5],  # 5, 10, 15, 20

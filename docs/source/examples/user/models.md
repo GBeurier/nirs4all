@@ -359,7 +359,6 @@ When using `{"merge": "predictions"}`:
 ```python
 from n4m import roles
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=5),
 
     # Level 0: Different preprocessing + model combinations

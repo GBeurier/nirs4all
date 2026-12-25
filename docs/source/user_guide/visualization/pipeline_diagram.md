@@ -31,8 +31,8 @@ Create a diagram from a pipeline definition. `initial_shape` gives the shape of 
 from nirs4all.visualization import PipelineDiagram
 
 pipeline = [
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
     ShuffleSplit(n_splits=5),
     {"model": PLSRegression(n_components=10)}
 ]
@@ -110,7 +110,6 @@ The diagram automatically handles branched pipelines:
 ```python
 from n4m import roles
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=5),
     {"branch": [
         [roles.SNV(), PLSRegression(n_components=10)],
@@ -123,10 +122,9 @@ pipeline = [
 ```
 
 This creates a diagram showing:
-1. Shared preprocessing (MinMaxScaler)
-2. Three parallel branches (SNV, Detrend, FirstDerivative)
-3. Merge node collecting predictions
-4. Final meta-model
+1. Three parallel branches (SNV, Detrend, FirstDerivative)
+2. Merge node collecting predictions
+3. Final meta-model
 
 ## Source Branch Visualization
 
@@ -154,11 +152,6 @@ Here's what a complex pipeline diagram looks like:
 ```
                     ┌─────────────┐
                     │   Dataset   │
-                    │ (100,1,500) │
-                    └──────┬──────┘
-                           │
-                    ┌──────▼──────┐
-                    │ MinMaxScaler│
                     │ (100,1,500) │
                     └──────┬──────┘
                            │

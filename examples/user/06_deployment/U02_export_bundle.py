@@ -74,9 +74,9 @@ print("-" * 60)
 
 # Build pipeline with preprocessing and model
 pipeline = [
-    MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
     {"feature_augmentation": [roles.SNV(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")]},
+    MinMaxScaler(),
 
     RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
 
@@ -182,8 +182,8 @@ Export multiple models to create a "model zoo" for comparison.
 
 # One run per candidate retains a fitted artifact for each model.
 pipeline_steps = [
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
     RepeatedKFold(n_splits=2, n_repeats=1, random_state=42),
 ]
 candidates = [

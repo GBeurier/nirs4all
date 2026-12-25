@@ -3,9 +3,6 @@
   "description": "",
   "pipeline": [
     {
-      "class": "sklearn.preprocessing._data.StandardScaler"
-    },
-    {
       "y_processing": {
         "class": "sklearn.preprocessing._data.MinMaxScaler"
       }
@@ -48,6 +45,9 @@
           }
         ]
       ]
+    },
+    {
+      "class": "sklearn.preprocessing._data.StandardScaler"
     },
     {
       "class": "sklearn.model_selection._split.ShuffleSplit",

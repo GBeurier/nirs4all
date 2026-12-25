@@ -1021,7 +1021,6 @@ the prepared sources side by side: shape `(n, sum_of_features)`.
 ```python
 from n4m import roles
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "snv": [roles.SNV()],
@@ -1037,7 +1036,6 @@ pipeline = [
 ```python
 from n4m import roles
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "pls": [roles.SNV(), PLSRegression(5)],
@@ -1561,12 +1559,12 @@ from n4m.roles import FirstDerivative, Gaussian
 from n4m import roles
 
 pipeline = [
-    MinMaxScaler(),
     {"feature_augmentation": {
         "_or_": [Detrend, FirstDerivative, Gaussian, roles.SNV],
         "pick": (1, 2),  # 1 or 2 preprocessing steps
         "count": 5        # Random sample 5 combinations
     }},
+    MinMaxScaler(),
     ShuffleSplit(n_splits=5, test_size=0.25),
     {
         "_range_": [5, 20, 5],  # 5, 10, 15, 20

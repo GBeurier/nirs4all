@@ -64,9 +64,6 @@ pipeline = [
     # Visualize target distribution
     "y_chart",
 
-    # Feature scaling
-    StandardScaler(),
-
     # Feature augmentation with preprocessing options
     {
         "feature_augmentation": [
@@ -76,6 +73,9 @@ pipeline = [
             roles.MSC
         ]
     },
+
+    # Feature scaling
+    StandardScaler(),
 
     # Cross-validation
     ShuffleSplit(n_splits=3, test_size=0.25),

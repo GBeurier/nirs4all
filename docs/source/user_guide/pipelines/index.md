@@ -88,8 +88,8 @@ Count the variants of a search and make it faster.
 ### Sequential Pipeline
 ```python
 pipeline = [
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
     KFold(n_splits=5),
     {"model": PLSRegression(10)}
 ]

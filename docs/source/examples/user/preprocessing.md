@@ -215,8 +215,6 @@ Use feature augmentation:
 
 ```python
 pipeline = [
-    MinMaxScaler(),
-
     # Automatically generate preprocessing variants
     {
         "feature_augmentation": {
@@ -226,6 +224,7 @@ pipeline = [
         }
     },
 
+    MinMaxScaler(),
     PLSRegression(n_components=10)
 ]
 ```
@@ -272,14 +271,14 @@ pipeline = [
 
 ```python
 pipeline = [
-    # Base scaling
-    MinMaxScaler(),
-
     # Explore scatter correction options
     {"feature_augmentation": [roles.SNV, MSC, Detrend], "action": "extend"},
 
     # Add derivative on top
     {"feature_augmentation": [FirstDerivative], "action": "add"},
+
+    # Scaling
+    MinMaxScaler(),
 
     # Cross-validation and model
     ShuffleSplit(n_splits=3),

@@ -164,8 +164,8 @@ result4 = nirs4all.run(
         roles.Resampler(target_wavelengths=target_wl_model, method='linear'),
     
         # Standard preprocessing
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         # Cross-validation
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),

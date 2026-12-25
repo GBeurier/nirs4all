@@ -26,9 +26,9 @@ from sklearn.preprocessing import MinMaxScaler
 from n4m import roles
 
 pipeline = [
-    MinMaxScaler(),
     roles.SNV(),
     roles.SavitzkyGolay(window_length=15, polyorder=2, deriv=1, mode="interp"),
+    MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ]
@@ -75,11 +75,11 @@ from sklearn.preprocessing import StandardScaler
 
 raw = [roles.SPXY(test_size=0.2), StandardScaler(), Ridge()]
 scaled = [StandardScaler(), roles.SPXY(test_size=0.2), Ridge()]
-between = [StandardScaler(), roles.SPXY(test_size=0.2), roles.MSC(), Ridge()]
+between = [roles.MSC(), roles.SPXY(test_size=0.2), StandardScaler(), Ridge()]
 ```
 
 With `scaled`, a temporary scaler estimates the distance geometry on the
-calibration pool. In `between`, only the scaler contributes to that geometry.
+calibration pool. In `between`, only the MSC contributes to that geometry.
 All three pipelines fit the model's preprocessing on the training rows of each
 fold. A retained test set stays outside both steps.
 SPXY uses calibration targets as well as features. Kennard–Stone uses only

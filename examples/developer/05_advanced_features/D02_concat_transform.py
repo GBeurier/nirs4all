@@ -170,13 +170,13 @@ Combine different feature extraction methods:
 """)
 
 pipeline_multi = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"concat_transform": [
         PCA(n_components=20),
         TruncatedSVD(n_components=20),
         [roles.SNV(), PCA(n_components=10)]
     ]},
+    MinMaxScaler(),
     PLSRegression(n_components=10),
 ]
 
@@ -242,12 +242,12 @@ components in order, within each training fold.
 result_augment = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"feature_augmentation": [
             roles.SNV(),
             make_union(PCA(n_components=30), TruncatedSVD(n_components=20, random_state=42)),
         ]},
+        MinMaxScaler(),
         PLSRegression(n_components=10),
     ],
     dataset="sample_data/regression.yaml",

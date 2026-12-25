@@ -42,7 +42,6 @@ from n4m.roles import FirstDerivative
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 
@@ -103,7 +102,6 @@ Samples are routed to their matching branch based on metadata value.
 """)
 
 pipeline_basic = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "by_metadata": "variety",
@@ -144,7 +142,6 @@ Each branch applies the same preprocessing steps.
 """)
 
 pipeline_auto = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "by_metadata": "instrument",
@@ -186,7 +183,6 @@ See D07_value_mapping.py for advanced value mapping syntax.
 """)
 
 pipeline_grouped = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "by_metadata": "instrument",
@@ -228,7 +224,6 @@ This is useful when different groups have fundamentally different relationships.
 """)
 
 pipeline_per_branch_model = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "by_metadata": "farm",
@@ -261,7 +256,6 @@ Branches with insufficient samples are skipped to avoid training issues.
 """)
 
 pipeline_min_samples = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "by_metadata": "variety",
@@ -295,7 +289,6 @@ Combine metadata branching (separation) with preprocessing branching (duplicatio
 """)
 
 pipeline_combined = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # First: per-instrument preprocessing (separation branch)

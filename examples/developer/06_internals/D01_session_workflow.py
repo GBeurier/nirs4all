@@ -91,9 +91,9 @@ Create a session from a pipeline:
 
 session = nirs4all.Session(
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {"y_processing": StandardScaler()},
         PLSRegression(n_components=10),
     ],

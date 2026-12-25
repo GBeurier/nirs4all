@@ -28,7 +28,6 @@ from n4m import roles
 from n4m.model_selection.aom_search import AOMPLSRegressor
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 
@@ -71,7 +70,6 @@ AOM_SPLIT_REQUIRED = {"use_pipeline_folds_for_aom": "required"}
 user_split = KFold(n_splits=4, shuffle=True, random_state=42)
 
 pipeline = [
-    MinMaxScaler(),
     roles.SNV(),
     user_split,
     {"model": PLSRegression(n_components=5, scale=False), "name": "PLS-5"},

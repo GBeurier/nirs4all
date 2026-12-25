@@ -89,9 +89,6 @@ print("-" * 60)
 
 # Build pipeline for multi-source data
 pipeline = [
-    # Feature scaling
-    MinMaxScaler(),
-
     # Target scaling
     {"y_processing": MinMaxScaler()},
 
@@ -112,7 +109,7 @@ pipeline = [
     # Visualization
     "fold_chart",
 
-    # Additional scaling before model
+    # Feature scaling before the model
     MinMaxScaler(feature_range=(0.1, 0.8)),
 
     # Model

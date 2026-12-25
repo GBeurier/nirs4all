@@ -338,7 +338,7 @@ print(pred['model_name'])      # "PLSRegression"
 print(pred['rmse'])            # 0.1234, only with display_metrics
 print(pred['r2'])              # 0.9876, only with display_metrics
 print(pred['fold_id'])         # "0", "1", …, "avg", "w_avg" or "final"
-print(pred['preprocessings'])  # "MinMaxScaler | SNV"
+print(pred['preprocessings'])  # "SNV | MinMaxScaler"
 print(pred['y_true'])          # numpy array
 print(pred['y_pred'])          # numpy array
 ```
@@ -565,9 +565,9 @@ from n4m import roles
 # Define pipeline
 pipeline = [
     # Preprocessing
-    MinMaxScaler(),
     roles.SNV(),
     FirstDerivative(),
+    MinMaxScaler(),
 
     # Target scaling
     {"y_processing": MinMaxScaler()},

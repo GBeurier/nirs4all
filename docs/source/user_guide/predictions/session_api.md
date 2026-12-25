@@ -225,9 +225,9 @@ from n4m import roles
 # 2. Create and train session
 session = nirs4all.Session(
     pipeline=[
-        MinMaxScaler(),                              # X scaling
         ShuffleSplit(n_splits=5, test_size=0.2),    # 5-fold CV
         roles.SNV(),                                        # SNV preprocessing
+        MinMaxScaler(),                              # X scaling
         {"y_processing": StandardScaler()},          # Target scaling
         {"model": PLSRegression(n_components=15)},   # PLS model
     ],
@@ -522,9 +522,9 @@ from config import PRODUCTION_PIPELINE
 
 session = nirs4all.Session(
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=10, test_size=0.15, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=20)},
     ],
     name="Production_Wheat_v3",

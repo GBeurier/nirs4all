@@ -101,8 +101,8 @@ print("-" * 60)
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.25),
         {"model": PLSRegression(n_components=10)}
     ],

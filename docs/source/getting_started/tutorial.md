@@ -47,15 +47,15 @@ from n4m import roles
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
 result = nirs4all.run(pipeline=[
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
     PLSRegression(n_components=10),
 ], dataset=dataset, verbose=1)
 print(f"RMSE: {result.best_rmse:.4f}")
 ```
 
-Steps execute in order: `MinMaxScaler` scales features to [0, 1], `roles.SNV` removes
-scatter effects, and then `PLSRegression` trains on the cleaned spectra. You can
+Steps execute in order: `roles.SNV` removes scatter effects, `MinMaxScaler` scales
+features to [0, 1], and then `PLSRegression` trains on the cleaned spectra. You can
 chain as many preprocessing steps as needed.
 
 ---
@@ -76,8 +76,8 @@ from n4m import roles
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
 result = nirs4all.run(pipeline=[
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ], dataset=dataset, verbose=1)
@@ -248,8 +248,8 @@ from n4m import roles
 # Train
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 result = nirs4all.run(pipeline=[
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"model": PLSRegression(n_components=10)},
 ], dataset=dataset, verbose=1)

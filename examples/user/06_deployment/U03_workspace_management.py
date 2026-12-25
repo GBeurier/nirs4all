@@ -137,8 +137,8 @@ Compare preprocessing methods efficiently using a session.
 preprocessing_configs = {
     "Baseline": [],
     "MinMax": [MinMaxScaler()],
-    "SNV": [MinMaxScaler(), roles.SNV()],
-    "SavGol": [MinMaxScaler(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")],
+    "SNV": [roles.SNV(), MinMaxScaler()],
+    "SavGol": [roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), MinMaxScaler()],
 }
 
 results = {}
@@ -188,8 +188,8 @@ with nirs4all.session(verbose=0, save_artifacts=False, plots_visible=False) as s
         result = nirs4all.run(
             engine="dag-ml",
             pipeline=[
-                MinMaxScaler(),
                 roles.SNV(),
+                MinMaxScaler(),
                 ShuffleSplit(n_splits=3, test_size=0.25),
                 {"model": PLSRegression(n_components=n_comp)}
             ],

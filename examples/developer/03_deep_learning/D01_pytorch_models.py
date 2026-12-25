@@ -117,9 +117,9 @@ if TORCH_AVAILABLE:
     result = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
+            MinMaxScaler(),
             {
                 'model': nicon,
                 'train_params': {
@@ -221,9 +221,9 @@ Custom models work like any model, using 'model' + 'train_params':
     result = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             roles.SNV(),
+            MinMaxScaler(),
             {
                 'model': SimpleRegressor(hidden_dim=64),
                 'train_params': {
@@ -371,9 +371,9 @@ Compare architectures using branching:
 """)
 
     pipeline_compare = [
-        MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {"branch": {
             "custom_mlp": [{
                 'model': SimpleRegressor(hidden_dim=64),

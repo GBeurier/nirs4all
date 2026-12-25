@@ -27,7 +27,7 @@ Chains are the unit of **export** and **replay**. When you export a model or pre
 In cross-validation, every fold fits its own preprocessing and its own model on the training rows of that fold. After selection, unless you pass `refit=False`, the final refit fits the whole chain once more on all training rows. This final chain is the one that is exported and replayed.
 
 ```
-Chain: MinMaxScaler -> SNV -> PLSRegression(10)
+Chain: SNV -> MinMaxScaler -> PLSRegression(10)
 
 fold 0   scaler and PLS fitted on the training rows of fold 0
 fold 1   scaler and PLS fitted on the training rows of fold 1

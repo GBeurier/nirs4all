@@ -10,14 +10,11 @@
 # model generalization and robustness.
 
 pipeline:
-  # Step 1: Initial preprocessing
-  - class: sklearn.preprocessing.StandardScaler
-
-  # Step 2: Target normalization
+  # Step 1: Target normalization
   - y_processing:
       class: sklearn.preprocessing.RobustScaler
 
-  # Step 3: Sample augmentation with multiple transformers
+  # Step 2: Sample augmentation with multiple transformers
   - sample_augmentation:
       transformers:
         # Rotation and translation augmentation
@@ -59,15 +56,18 @@ pipeline:
       # For reproducibility
       random_state: 42
 
-  # Step 4: Cross-validation
+  # Step 3: Cross-validation
   - class: sklearn.model_selection.ShuffleSplit
     params:
       n_splits: 3
       test_size: 0.2
       random_state: 42
 
-  # Step 5: Apply spectral preprocessing after augmentation
+  # Step 4: Apply spectral preprocessing after augmentation
   - class: n4m:preprocessing.scatter.snv
+
+  # Step 5: Feature scaling
+  - class: sklearn.preprocessing.StandardScaler
 
   # Step 6: Model
   - model:

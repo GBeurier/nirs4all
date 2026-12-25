@@ -47,7 +47,6 @@ parameters:
 
 ```python
 pipeline = [
-    MinMaxScaler(),
     KFold(n_splits=5),
     {"branch": [[roles.SNV()], [FirstDerivative()]]},
     {"merge": "features"},

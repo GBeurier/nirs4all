@@ -54,8 +54,8 @@ Divides data into K non-overlapping folds:
 from sklearn.model_selection import KFold
 
 pipeline = [
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
 
     # 5-fold cross-validation
     KFold(n_splits=5, shuffle=True, random_state=42),
@@ -193,8 +193,8 @@ groups = [0]*5 + [1]*5 + [2]*5 + [3]*5 + [4]*5  # 5 groups of 5
 # Pass groups in dataset
 result = nirs4all.run(
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
         GroupKFold(n_splits=5),
         PLSRegression(n_components=10)
     ],
@@ -248,8 +248,8 @@ GroupShuffleSplit(n_splits=10, test_size=0.2, random_state=42)
 from n4m import roles
 
 pipeline = [
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
 
     # Leave the outliers out of the training rows
     {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},

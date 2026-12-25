@@ -34,7 +34,6 @@ from n4m.roles import FirstDerivative
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 
@@ -90,7 +89,6 @@ Map metadata values to user-friendly group names:
 """)
 
 pipeline_basic = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     {"branch": {
@@ -135,7 +133,6 @@ Combine value mapping with per-group preprocessing:
 """)
 
 pipeline_per_group = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     {"branch": {
@@ -181,7 +178,6 @@ Group samples by quality categories:
 """)
 
 pipeline_quality = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     {"branch": {
@@ -226,7 +222,6 @@ Group farms by region:
 """)
 
 pipeline_geographic = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     {"branch": {
@@ -270,7 +265,6 @@ Group months into seasons:
 """)
 
 pipeline_season = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     {"branch": {
@@ -323,7 +317,6 @@ Complex grouping patterns are possible:
 """)
 
 pipeline_complex = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     {"branch": {

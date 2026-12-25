@@ -56,8 +56,7 @@ print("=" * 60)
 
 # Build pipeline with diverse models for interesting visualizations
 pipeline = [
-    # Preprocessing
-    MinMaxScaler(),
+    # Target scaling
     {"y_processing": MinMaxScaler()},
 
     # Feature augmentation
@@ -67,6 +66,9 @@ pipeline = [
         roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         Haar,
     ]},
+
+    # Feature scaling
+    MinMaxScaler(),
 
     # Cross-validation
     ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),

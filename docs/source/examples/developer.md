@@ -266,8 +266,8 @@ NIRS4ALL integrates with PyTorch, JAX, and TensorFlow for deep learning workflow
 from nirs4all.operators.models.pytorch.nicon import nicon
 
 pipeline = [
-    MinMaxScaler(),
     roles.SNV(),
+    MinMaxScaler(),
     ShuffleSplit(n_splits=3),
 
     # The input size comes from the data

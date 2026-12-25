@@ -56,9 +56,6 @@ print("=" * 60)
 
 # Build pipeline with feature augmentation
 pipeline = [
-    # Preprocessing
-    MinMaxScaler(feature_range=(0.1, 0.8)),
-
     # Feature augmentation with preprocessing combinations
     {"feature_augmentation": [
         roles.MSC,
@@ -67,6 +64,9 @@ pipeline = [
         roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
         Haar,
     ]},
+
+    # Feature scaling
+    MinMaxScaler(feature_range=(0.1, 0.8)),
 
     # Cross-validation
     ShuffleSplit(n_splits=3, random_state=42),
@@ -81,7 +81,7 @@ pipeline = [
 ]
 
 print("\n📋 Pipeline defined:")
-print("   • MinMaxScaler + 5 preprocessing options")
+print("   • 5 preprocessing options, then MinMaxScaler")
 print("   • 3-fold ShuffleSplit")
 print("   • 3 models: PLS-5, PLS-10, ElasticNet")
 

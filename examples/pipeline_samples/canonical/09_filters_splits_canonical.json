@@ -33,9 +33,6 @@
       }
     },
     {
-      "class": "sklearn.preprocessing._data.MinMaxScaler"
-    },
-    {
       "y_processing": {
         "class": "sklearn.preprocessing._data.StandardScaler"
       }
@@ -50,6 +47,9 @@
     },
     {
       "class": "n4m:preprocessing.scatter.snv"
+    },
+    {
+      "class": "sklearn.preprocessing._data.MinMaxScaler"
     },
     {
       "model": {

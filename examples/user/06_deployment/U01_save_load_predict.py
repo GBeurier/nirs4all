@@ -84,9 +84,9 @@ Set save_artifacts=True to save trained models.
 
 # Define pipeline
 pipeline_steps = [
-    MinMaxScaler(),
     roles.SNV(),
     FirstDerivative(),
+    MinMaxScaler(),
 
     ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
 

@@ -34,13 +34,6 @@ component_slots = len(training_data.index_column("sample", {"partition": "train"
 
 complex_pipeline = [
     # =========================================================================
-    # KEYWORD 1: preprocessing
-    # Fit scales on each training fold. Min-max scaling gives one spectrum
-    # all zeros in this dataset, so its MSC slope would be zero.
-    # =========================================================================
-    {"preprocessing": StandardScaler()},
-
-    # =========================================================================
     # KEYWORD 2: y_processing
     # Target preprocessing - normalize y values
     # =========================================================================
@@ -87,6 +80,9 @@ complex_pipeline = [
             # Branch 0: PLS with latent features
             "pls_latent": [
                 roles.SNV(),
+                # KEYWORD 1: preprocessing
+                # Fit scales on each training fold, after the scatter correction.
+                {"preprocessing": StandardScaler()},
                 # KEYWORD 10: concat_transform
                 {
                     "concat_transform": [

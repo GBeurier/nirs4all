@@ -135,7 +135,6 @@ Each unique metadata value creates a branch with its samples.
 """)
 
 pipeline_by_metadata = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Branch by metadata column
@@ -176,7 +175,6 @@ Different preprocessing for different metadata values:
 """)
 
 pipeline_per_value = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Per-value preprocessing
@@ -262,8 +260,8 @@ pipeline_by_source = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "source_0": [MinMaxScaler(), roles.SNV()],
-            "source_1": [MinMaxScaler(), roles.MSC()],
+            "source_0": [roles.SNV(), MinMaxScaler()],
+            "source_1": [roles.MSC(), MinMaxScaler()],
         }
     }},
     {"merge": {"sources": "concat"}},  # Merge sources horizontally
@@ -272,8 +270,8 @@ pipeline_by_source = [
 ]
 
 print("""by_source:
-  source_0 → MinMaxScaler → SNV
-  source_1 → MinMaxScaler → MSC
+  source_0 → SNV → MinMaxScaler
+  source_1 → MSC → MinMaxScaler
   merge sources → concatenate features
 """)
 
@@ -297,7 +295,6 @@ Each farm gets its own model. Predictions are concatenated.
 """)
 
 pipeline_per_branch_model = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Model inside branch = separate model per group
@@ -333,7 +330,6 @@ Combine separation and duplication branches:
 """)
 
 pipeline_combined = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Separation: per-instrument preprocessing

@@ -63,11 +63,11 @@ Three action modes control HOW variants are generated:
 
   📈 ADD (multiplicative, keep originals)
      Chain on all existing + keep originals
-     MinMax → ADD [SNV] → MinMax, MinMax_SNV (2 variants)
+     SNV → ADD [FirstDerivative] → SNV, SNV_FirstDerivative (2 variants)
 
   📉 REPLACE (multiplicative, discard originals)
      Chain on all existing, discard originals
-     MinMax → REPLACE [SNV] → MinMax_SNV (1 variant)
+     SNV → REPLACE [FirstDerivative] → SNV_FirstDerivative (1 variant)
 """)
 
 # =============================================================================
@@ -86,9 +86,6 @@ Good for exploring different preprocessing approaches.
 result_extend = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        # Start with scaling
-        MinMaxScaler(),
-    
         # Add SNV, FirstDerivative as independent alternatives
         {"feature_augmentation": [roles.SNV, FirstDerivative], "action": "extend"},
     

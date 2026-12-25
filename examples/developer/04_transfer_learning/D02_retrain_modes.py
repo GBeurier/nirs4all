@@ -75,9 +75,9 @@ print("-" * 60)
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {"y_processing": StandardScaler()},
         PLSRegression(n_components=10),
     ],
@@ -141,8 +141,8 @@ Use when: New instrument, similar samples.
     Preprocessing   │ Model
     ────────────────┼──────────────
     FROZEN          │ RETRAINED
-    (MinMaxScaler,  │ (PLSRegression
-     SNV, y_proc)   │  learns new)
+    (SNV, MinMax-   │ (PLSRegression
+     Scaler, y_proc)│  learns new)
 """)
 
 result_transfer = nirs4all.retrain(

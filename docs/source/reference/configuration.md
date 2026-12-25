@@ -329,8 +329,8 @@ dataset = DatasetConfigs({
 # Run
 result = nirs4all.run(
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
         {"y_processing": MinMaxScaler()},
         ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
         {"model": PLSRegression(n_components=10)}
@@ -348,9 +348,9 @@ result = nirs4all.run(
 ```yaml
 pipeline:
   # Preprocessing
-  - class: sklearn.preprocessing.MinMaxScaler
-
   - class: n4m:preprocessing.scatter.snv
+
+  - class: sklearn.preprocessing.MinMaxScaler
 
   # Target scaling
   - y_processing:

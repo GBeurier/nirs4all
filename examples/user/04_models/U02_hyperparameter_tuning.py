@@ -389,13 +389,12 @@ to find the best preprocessing + hyperparameters together.
 result_combined = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
-    
         # Explore preprocessing
         {"feature_augmentation": [
             roles.SNV,
             roles.Detrend,
         ], "action": "extend"},
+        MinMaxScaler(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     

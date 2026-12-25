@@ -81,10 +81,10 @@ print("-" * 60)
 # Define pipeline
 pipeline = [
     {"y_processing": MinMaxScaler},
-    MinMaxScaler,
     Gaussian,
     roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"),
     roles.SNV,
+    MinMaxScaler,
     PLSRegression(n_components=16),
 ]
 

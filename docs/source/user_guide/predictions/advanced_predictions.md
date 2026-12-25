@@ -119,10 +119,10 @@ Chain Replay:
     X_input
       |
       v
-    [Step 0: MinMaxScaler] -- load shared artifact --> transform(X)
+    [Step 0: SNV]          -- stateless            --> skip
       |
       v
-    [Step 1: SNV]          -- stateless            --> skip
+    [Step 1: MinMaxScaler] -- load shared artifact --> transform(X)
       |
       v
     [Step 2: PLS model]   -- load fold artifacts   --> predict per fold --> average

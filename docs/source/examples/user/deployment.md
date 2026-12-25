@@ -48,9 +48,9 @@ from n4m import roles
 # Run training
 result = nirs4all.run(
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
         FirstDerivative(),
+        MinMaxScaler(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)}
     ],

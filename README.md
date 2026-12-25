@@ -251,9 +251,9 @@ from n4m import roles
 
 pipeline = [
     # Preprocessing
-    MinMaxScaler(),
     roles.SNV(),
     roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"),
+    MinMaxScaler(),
 
     # Target scaling
     {"y_processing": MinMaxScaler()},

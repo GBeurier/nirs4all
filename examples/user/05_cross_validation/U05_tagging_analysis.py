@@ -84,13 +84,13 @@ Tagged samples are STILL used for training.
 result_tagged = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         # Tag Y outliers without removing
         {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -122,7 +122,6 @@ Each tag creates a separate column in predictions.
 result_multi = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         # Tag Y outliers
@@ -132,6 +131,7 @@ result_multi = nirs4all.run(
         {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_pca_outlier")},
     
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -165,10 +165,10 @@ This helps determine if outliers negatively impact the model.
 result_with = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Tag but keep
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -181,10 +181,10 @@ result_with = nirs4all.run(
 result_without = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Remove
         roles.SNV(),
+        MinMaxScaler(),
         {"model": PLSRegression(n_components=5)},
     ],
     dataset="sample_data/regression.yaml",
@@ -233,13 +233,13 @@ Use descriptive tag names for better analysis:
 """)
 
 pipeline_custom = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Custom tag name
     {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="extreme_concentration")},
 
     roles.SNV(),
+    MinMaxScaler(),
     {"model": PLSRegression(n_components=5)},
 ]
 

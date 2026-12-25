@@ -10,14 +10,11 @@
 # transformations, creating a unified multi-view representation.
 
 pipeline:
-  # Step 1: Initial scaling
-  - class: sklearn.preprocessing.StandardScaler
-
-  # Step 2: Target processing
+  # Step 1: Target processing
   - y_processing:
       class: sklearn.preprocessing.MinMaxScaler
 
-  # Step 3: Multi-view feature extraction via concat_transform
+  # Step 2: Multi-view feature extraction via concat_transform
   # Each branch is a transformation; outputs are horizontally concatenated
   - concat_transform:
       # Branch 1: PCA features
@@ -45,6 +42,9 @@ pipeline:
             n_components: 10
 
   # Result: 20 + 15 + 15 + 10 = 60 concatenated features
+
+  # Step 3: Scaling of the fused features
+  - class: sklearn.preprocessing.StandardScaler
 
   # Step 4: Cross-validation
   - class: sklearn.model_selection.ShuffleSplit

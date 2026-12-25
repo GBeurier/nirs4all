@@ -113,9 +113,9 @@ from nirs4all.operators.models.tensorflow.nicon import nicon
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {
             'model': nicon,
             'train_params': {
@@ -165,9 +165,9 @@ from nirs4all.operators.models.tensorflow.nicon import decon
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {
             'model': decon,
             'train_params': {
@@ -200,9 +200,9 @@ Compare deep learning with traditional methods via branching:
 """)
 
 pipeline_compare = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
     roles.SNV(),
+    MinMaxScaler(),
     {"branch": {
         "pls": [PLSRegression(n_components=10)],
         "nicon": [{

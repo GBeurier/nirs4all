@@ -21,7 +21,6 @@ The simplest form uses a list of lists:
 from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
-    MinMaxScaler(),  # Shared - applied once
     {"branch": [
         [roles.SNV()],           # Branch 0
         [roles.MSC()],           # Branch 1

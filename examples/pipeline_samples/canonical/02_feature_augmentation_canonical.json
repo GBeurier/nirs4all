@@ -3,9 +3,6 @@
   "description": "Demonstrates feature_augmentation with generators _or_, pick, and count",
   "pipeline": [
     {
-      "class": "sklearn.preprocessing._data.MinMaxScaler"
-    },
-    {
       "y_processing": {
         "class": "sklearn.preprocessing._data.MinMaxScaler"
       }
@@ -28,6 +25,9 @@
         }
       ],
       "action": "extend"
+    },
+    {
+      "class": "sklearn.preprocessing._data.MinMaxScaler"
     },
     {
       "class": "sklearn.model_selection._split.ShuffleSplit",

@@ -36,9 +36,9 @@ import nirs4all
 result = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         roles.SNV(),
+        MinMaxScaler(),
         {
             'model': nicon,
             'train_params': {
@@ -60,9 +60,9 @@ result = nirs4all.run(
 from nirs4all.operators.models.pytorch.nicon import nicon
 
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     roles.SNV(),
+    MinMaxScaler(),
     {
         'model': nicon,
         'train_params': {
@@ -81,9 +81,9 @@ pipeline = [
 from nirs4all.operators.models.jax.nicon import nicon
 
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     roles.SNV(),
+    MinMaxScaler(),
     {
         'model': nicon,
         'train_params': {
@@ -367,9 +367,9 @@ from sklearn.cross_decomposition import PLSRegression
 from nirs4all.operators.models.tensorflow.nicon import nicon
 
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     roles.SNV(),
+    MinMaxScaler(),
 
     {"branch": {
         "pls": [PLSRegression(n_components=10)],

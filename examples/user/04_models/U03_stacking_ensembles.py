@@ -117,10 +117,10 @@ stacking_regressor = StackingRegressor(
 
 # Pipeline with stacking
 pipeline_stacking = [
-    MinMaxScaler(),
     {"y_processing": MinMaxScaler()},
     roles.SNV(),
     FirstDerivative(),
+    MinMaxScaler(),
 
     ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
 
@@ -168,8 +168,8 @@ voting_regressor = VotingRegressor(
 result_voting = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         ShuffleSplit(n_splits=2, random_state=42),
     
@@ -220,8 +220,8 @@ Stacking for classification with Logistic Regression meta-learner.
     result_stacking_clf = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            StandardScaler(),
             roles.SNV(),
+            StandardScaler(),
     
             ShuffleSplit(n_splits=2, random_state=42),
     
@@ -272,8 +272,8 @@ VotingClassifier supports:
     result_voting_clf = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            StandardScaler(),
             roles.SNV(),
+            StandardScaler(),
     
             ShuffleSplit(n_splits=2, random_state=42),
     
@@ -327,8 +327,8 @@ Customize ensemble parameters:
     result_custom = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            MinMaxScaler(),
             roles.SNV(),
+            MinMaxScaler(),
     
             ShuffleSplit(n_splits=2, random_state=42),
     

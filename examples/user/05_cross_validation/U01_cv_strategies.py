@@ -94,8 +94,8 @@ Each fold is used once as validation.
 result_kfold = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         # 5-fold cross-validation
         KFold(n_splits=5, shuffle=True, random_state=42),
@@ -125,8 +125,8 @@ Flexible: control test_size and number of splits independently.
 result_shuffle = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         # 10 random splits with 25% test
         ShuffleSplit(n_splits=10, test_size=0.25, random_state=42),
@@ -156,8 +156,8 @@ More robust estimates, especially for small datasets.
 result_repeated = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         # 5-fold repeated 3 times = 15 total folds
         RepeatedKFold(n_splits=5, n_repeats=3, random_state=42),
@@ -192,8 +192,8 @@ y_classif = np.array([0]*20 + [1]*20 + [2]*20)  # 3 classes, 20 each
 result_stratified = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         # Stratified 3-fold
         StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
@@ -225,8 +225,8 @@ Flexible test_size while preserving class balance.
 result_strat_shuffle = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         # Stratified random splits
         StratifiedShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
@@ -258,8 +258,8 @@ Prevents data leakage from future to past.
 result_timeseries = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        MinMaxScaler(),
         roles.SNV(),
+        MinMaxScaler(),
     
         # Time series 5-fold
         TimeSeriesSplit(n_splits=5),
@@ -332,8 +332,8 @@ for name, cv in cv_strategies:
     result = nirs4all.run(
         engine="dag-ml",
         pipeline=[
-            MinMaxScaler(),
             roles.SNV(),
+            MinMaxScaler(),
             cv,
             {"model": PLSRegression(n_components=10)},
         ],

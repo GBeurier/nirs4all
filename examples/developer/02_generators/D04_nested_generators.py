@@ -279,13 +279,13 @@ Nested generators work directly in pipelines:
 """)
 
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     # Nested _or_ - each option is a preprocessing sequence
     {"_or_": [
         roles.SNV(),  # Single step
         [roles.SNV(), FirstDerivative()],  # Two-step chain
     ]},
+    MinMaxScaler(),
     PLSRegression(n_components=5),
 ]
 

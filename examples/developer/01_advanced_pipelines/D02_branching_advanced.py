@@ -34,7 +34,6 @@ from n4m.roles import FirstDerivative
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
@@ -62,7 +61,6 @@ We'll run a branched pipeline and then analyze it using:
 
 # Run a branched pipeline for analysis
 pipeline = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [roles.SNV(), {"model": PLSRegression(n_components=5)}],
