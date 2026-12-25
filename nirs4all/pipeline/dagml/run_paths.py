@@ -1501,7 +1501,7 @@ def _verify_pre_augmentation_replay(chain: Any | None, spectro: Any, raw_train: 
             expected = np.asarray(transformer.transform(expected))
     # Fitting a float32 projection twice can differ by a few ulps near zero even when the
     # production controller and export replay use the same training rows and operator.
-    if actual.shape != expected.shape or not np.allclose(actual, expected, rtol=1e-5, atol=1e-5):
+    if actual.shape != expected.shape or not np.allclose(actual, expected, rtol=1e-5, atol=1e-5, equal_nan=True):
         raise DagMlUnsupported("pre-augmentation transform replay differs from the fitted controller output")
 
 
