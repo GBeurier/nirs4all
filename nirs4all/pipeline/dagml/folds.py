@@ -90,8 +90,7 @@ def _pool_features(spectro: Any, pool: list[int], split_step: DagMlSplitStep | N
     """Real X for the CV pool, in ``pool`` order — what a distance/clustering splitter needs.
 
     ``x_rows`` addresses each stored row by its own sample int and returns rows in request order
-    (identity-keyed, never positional), so the matrix aligns to ``pool`` exactly — the same float32
-    spectra the legacy :class:`CrossValidatorController` feeds ``splitter.split``.
+    (identity-keyed, never positional), so the matrix aligns to ``pool`` exactly.
     """
     # A row-wise transform must not mix columns of different sources.
     prefix = split_step.distance_prefix if split_step is not None else ()

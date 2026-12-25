@@ -53,11 +53,6 @@ def _import_class(fqn: str) -> type:
     return obj
 
 
-def _operation_class(operation: Any) -> type:
-    """Return the class of a spec, or of the operator that a saved pipeline restored from it."""
-    return _import_class(operation["class"]) if isinstance(operation, dict) else type(operation)
-
-
 class _Chain(BaseEstimator, TransformerMixin):
     """A sequential transformer chain (``[A, B, C] → C(B(A(X)))``) for use inside a ``FeatureUnion``.
 
@@ -140,15 +135,6 @@ def _operation_needs_coordinates(operation: Any) -> bool:
     return _needs_wavelength_injection(instance)
 
 
-def _has_learned_operation(operation: Any) -> bool:
-    """Detect channels whose fitted state needs stable floating-point replay."""
-    if operation is None:
-        return False
-    if isinstance(operation, list):
-        return any(_has_learned_operation(item) for item in operation)
-    return not getattr(_operation_class(operation), "_stateless", False)
-
-
 class FeatureConcat(BaseEstimator, TransformerMixin):
     """Fit several sub-transformers and horizontally concatenate their transform outputs.
 
@@ -197,11 +183,7 @@ class FeatureConcat(BaseEstimator, TransformerMixin):
         )
 
     def fit(self, X: Any, y: Any = None, wavelengths: Any = None) -> FeatureConcat:
-        # Learned float32 projections can differ after joblib reload because BLAS
-        # sees a different array alignment; downstream ill-conditioned models
-        # amplify those few ULPs. Keep the fitted and replayed path in float64.
-        self._promote_input_ = any(_has_learned_operation(op) for op in self.operations or [])
-        values = np.asarray(X, dtype=np.float64) if self._promote_input_ else np.asarray(X)
+        values = np.asarray(X)
         coordinates = tuple(str(value) for value in wavelengths) if wavelengths is not None else None
         if any(
             isinstance(item, dict) and item.get("shared_fit_id")
@@ -249,12 +231,11 @@ class FeatureConcat(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X: Any) -> np.ndarray:
-        values = np.asarray(X, dtype=np.float64) if self._promote_input_ else np.asarray(X)
-        return np.asarray(self.union_.transform(values))
+        return np.asarray(self.union_.transform(np.asarray(X)))
 
     def channel_widths(self, X: Any) -> tuple[int, ...]:
         """Report fitted output widths so a following operator can preserve processing lanes."""
-        values = np.asarray(X, dtype=np.float64) if self._promote_input_ else np.asarray(X)
+        values = np.asarray(X)
         widths = []
         for _name, transform in self.union_.transformer_list:
             output = values if transform == "passthrough" else np.asarray(transform.transform(values))

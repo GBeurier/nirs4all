@@ -222,8 +222,8 @@ def predict_captured_artifact(
             # The captured sklearn estimator already owns its fitted X-chain.
             # As in node_runner, transform nodes only transmit native handles.
             return _build_result(task, [], [], {})
-        # Evaluate in the canonical ID order, as 1.10.0 did. The float32 result of
-        # a row depends on its position in the batch, so another order changes it.
+        # Evaluate in the canonical ID order, as 1.10.0 did. The last bits of a
+        # row depend on its position in the batch, so another order changes them.
         _, ids = _train_predict_ids(task)
         source_index = _source_index(model_node)
         options: dict[str, Any] = {}

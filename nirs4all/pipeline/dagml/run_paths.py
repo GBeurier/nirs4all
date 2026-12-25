@@ -1530,14 +1530,10 @@ def _attach_pre_augmentation_replay(result: RunResult, stages: list[Any]) -> Run
     if not stages:
         return result
     from sklearn.pipeline import Pipeline
-    from sklearn.preprocessing import FunctionTransformer
 
-    # The run stores the result of each of these steps as float32. The exported model rounds in the same way.
     pre_steps = [
-        step for index, stage in enumerate(stages) for step in (
-            (f"pre_augmentation_{index}", stage if isinstance(stage, _SourcePreAugmentationReplay) else stage.steps[0][1]),
-            (f"pre_augmentation_{index}_float32", FunctionTransformer(np.asarray, kw_args={"dtype": np.float32})),
-        )
+        (f"pre_augmentation_{index}", stage if isinstance(stage, _SourcePreAugmentationReplay) else stage.steps[0][1])
+        for index, stage in enumerate(stages)
     ]
     for artifact in result._dagml_refit_artifacts:  # noqa: SLF001 - captured host artifact contract
         artifact["estimator"] = Pipeline([*pre_steps, ("model", artifact["estimator"])])
@@ -1555,7 +1551,7 @@ def _verify_pre_augmentation_replay(chain: Any | None, spectro: Any, raw_train: 
         expected = raw_train
         for _, transformer in chain.steps:
             expected = transform_step(transformer, expected)
-    # Fitting a float32 projection twice can differ by a few ulps near zero even when the
+    # Fitting a projection twice can differ by a few ulps near zero even when the
     # production controller and export replay use the same training rows and operator.
     if actual.shape != expected.shape or not np.allclose(actual, expected, rtol=1e-5, atol=1e-5, equal_nan=True):
         raise DagMlUnsupported("pre-augmentation transform replay differs from the fitted controller output")

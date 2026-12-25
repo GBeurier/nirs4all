@@ -188,7 +188,6 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
                       save_charts: bool, plots_visible: bool, verbose: int) -> list[str]:
     """Reuse library chart presenters on immutable snapshots of fitted DAG state."""
     from nirs4all.controllers.registry import CONTROLLER_REGISTRY
-    from nirs4all.data._features.array_storage import SharedBlocks
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext, StepMetadata
     from nirs4all.pipeline.steps.parser import StepParser
 
@@ -244,10 +243,6 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
             values, headers = _apply_refit_prefix(np.asarray(snapshot.x({}, layout="2d", include_excluded=True)), fitted_steps, pending_prefix, snapshot.headers(0))
             snapshot.add_merged_features(values, processing_name=f"refit_stage_{pending_prefix}")
             snapshot._features.sources[0].set_headers(headers, unit=unit)  # noqa: SLF001
-            if result.execution_lane == "mixed" and values.dtype == np.float64:
-                # The standard SpectroDataset reset stores float32. Retain the
-                # detached mixed view so the image and CSV use the scored precision.
-                snapshot._features.sources[0]._storage.restore_from_shared(SharedBlocks(values[:, None, :]))  # noqa: SLF001
         parsed = StepParser().parse(step)
         context = ExecutionContext(metadata=StepMetadata(keyword=parsed.keyword, step_id=str(index)))
         exclusion_chart = parsed.keyword in {"exclusion_chart", "chart_exclusion"}
