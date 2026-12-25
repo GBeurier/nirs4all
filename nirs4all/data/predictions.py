@@ -2308,7 +2308,7 @@ class Predictions:
                     if grouped:
                         read[partition] = tuple(arrays)
                         del without_rows[partition]
-                        repeated |= len(arrays[1]) < len(other["y_pred"])
+                        repeated |= len(np.asarray(arrays[1])) < len(other["y_pred"])
                 if not repeated:  # Each sample has one row, so the cross-validation score of a final row is per sample already.
                     for partition, (score, measured) in without_rows.items():
                         enriched[f"{partition}_score"], enriched["scores"][partition] = score, measured

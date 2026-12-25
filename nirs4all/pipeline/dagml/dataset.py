@@ -75,7 +75,7 @@ def _materialize_dataset(dataset: Any) -> Any:
                 if any(len(value) != wrapped.num_samples for value in values):
                     raise ValueError("dataset metadata columns must match X row count")
                 # pandas writes an empty cell of a text column as NaN.
-                values = [np.where(pd.isna(value), None, value) if value.dtype == object else value for value in values]
+                values = [np.where(pd.isna(value), np.asarray(None), value) if value.dtype == object else value for value in values]
                 wrapped.add_metadata(pl.DataFrame(dict(zip(names, values, strict=True))))
             return wrapped
         # The public array mapping uses X/y; the file/config loader uses

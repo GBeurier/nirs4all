@@ -163,8 +163,8 @@ def _json_safe_params(obj: Any) -> dict[str, Any]:
         try:
             # A class of the user without get_params: its arguments, when it keeps them as given under their names.
             arguments = _changed_kwargs(obj) if hasattr(obj, "fit") else {}
-            given, kept = (json.dumps(encode_constructor_value(values)) for values in (arguments, _changed_kwargs(type(obj)(**arguments)) if arguments else {}))
-            return cast(dict[str, Any], json.loads(given)) if given == kept else {}
+            text, kept = (json.dumps(encode_constructor_value(values)) for values in (arguments, _changed_kwargs(type(obj)(**arguments)) if arguments else {}))
+            return cast(dict[str, Any], json.loads(text)) if text == kept else {}
         except (TypeError, ValueError):
             return {}
     # Deep sklearn params contain aliases such as final_estimator__alpha which

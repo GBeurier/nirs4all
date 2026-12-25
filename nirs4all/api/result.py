@@ -2249,7 +2249,8 @@ class RunResult:
 
         Each row gives the ``variant_id``, the ``choices`` of the recipe and the first line of the ``error``, with the fold.
         """
-        return (self._dagml_score_set or {}).get("failed_variants", [])
+        rows: list[dict[str, Any]] = (self._dagml_score_set or {}).get("failed_variants", [])
+        return rows
 
     @property
     def tuning_id(self) -> str | None:
