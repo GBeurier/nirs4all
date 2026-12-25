@@ -262,3 +262,34 @@ test('the final model learns the rows that the folds name, and a warning counts 
     dataset: { sampleIds: ids, X, y }, createEstimator: () => ({}) });
   assert.equal(warn.mock.callCount(), 0);
 });
+
+test('an error of the estimator is an operator failure, a misuse of it is not', () => {
+  const { foldSet, artifact } = fixture();
+  const cases = [
+    [{ fit() { throw new RangeError('3 trees for 2 rows'); }, predict() {} }, 'operator_failure', /3 trees/],
+    [{ fit() {}, predict() { throw new Error('singular'); } }, 'operator_failure', /singular/],
+    [{ fit() {}, predict: (rows) => rows.map((_, row) => (row ? 1 : NaN)) }, 'operator_failure',
+      /non-finite predictions in 1 of 4 rows/],
+    [{ fit() {}, predict: () => [1] }, undefined, /one finite number per sample/],
+    [{ fit() {} }, undefined, /must expose/],
+  ];
+  for (const [estimator, code, text] of cases) {
+    const controller = createJsEstimatorController({
+      dagMl, controllerId: 'controller:js.test', foldSet, dataset: { sampleIds: ids, X, y },
+      createEstimator: () => estimator, restoreEstimator: () => estimator,
+    });
+    const { plan, manifest } = planFor(controller, artifact);
+    const errors = [];
+    const invoke = (...args) => {
+      try {
+        return controller.invoke(...args);
+      } catch (error) {
+        errors.push(error);
+        throw error;
+      }
+    };
+    assert.throws(() => execute({ invoke }, plan, manifest, 'FIT_CV'));
+    assert.equal(errors[0].code, code);
+    assert.match(errors[0].message, text);
+  }
+});

@@ -38,7 +38,8 @@
   is left out as a whole: `score_set.failed_variants` gives its choices and its error.
   A problem of the library or of the machine, a refit that fails and a comparison
   without any fitted variant still stop the run. A Python host operator reports its
-  own failure with `dag_ml.OperatorFailure`.
+  own failure with `dag_ml.OperatorFailure`. The JavaScript estimator controllers
+  report the error of `fit` or `predict` and predictions that are not finite.
 - The `warnings` of a native pipeline are shown when it is trained: by the command on
   its error stream, by Octave as a warning, by JavaScript with `console.warn`.
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as

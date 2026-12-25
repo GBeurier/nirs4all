@@ -55,16 +55,35 @@ function select(data, ids, withTargets) {
   };
 }
 
+/** The error of the estimator itself: a comparison goes on without its variant. */
+function operatorFailure(cause) {
+  const error = new Error(cause?.message ?? String(cause), { cause });
+  error.name = cause?.name ?? 'Error';
+  error.code = 'operator_failure';
+  return error;
+}
+
+function columnOf(result, rows) {
+  const values = Array.from(result ?? []);
+  if (values.length !== rows) {
+    throw new TypeError('Estimator predictions must contain one finite number per sample.');
+  }
+  const bad = values.filter((value) => !Number.isFinite(value)).length;
+  if (bad) throw operatorFailure(`non-finite predictions in ${bad} of ${rows} rows`);
+  return values.map((value) => [value]);
+}
+
 function predictions(estimator, X, rows) {
-  const result = estimator.predict(X);
+  let result;
+  try {
+    result = estimator.predict(X);
+  } catch (error) {
+    throw operatorFailure(error);
+  }
   if (result && typeof result.then === 'function') {
     throw new TypeError('DAG-ML synchronous controllers require synchronous predict().');
   }
-  const values = Array.from(result ?? []);
-  if (values.length !== rows || values.some((value) => !Number.isFinite(value))) {
-    throw new TypeError('Estimator predictions must contain one finite number per sample.');
-  }
-  return values.map((value) => [value]);
+  return columnOf(result, rows);
 }
 
 function train(estimator, X, y) {
@@ -72,7 +91,12 @@ function train(estimator, X, y) {
   if (typeof fit !== 'function' || typeof estimator.predict !== 'function') {
     throw new TypeError('An estimator must expose fit()/train() and predict().');
   }
-  const fitted = fit.call(estimator, X, y);
+  let fitted;
+  try {
+    fitted = fit.call(estimator, X, y);
+  } catch (error) {
+    throw operatorFailure(error);
+  }
   if (fitted && typeof fitted.then === 'function') {
     throw new TypeError('DAG-ML synchronous controllers require synchronous fit()/train().');
   }
@@ -84,17 +108,22 @@ async function trainAsync(estimator, X, y) {
   if (typeof fit !== 'function' || typeof estimator.predict !== 'function') {
     throw new TypeError('An estimator must expose fit()/train() and predict().');
   }
-  await fit.call(estimator, X, y);
+  try {
+    await fit.call(estimator, X, y);
+  } catch (error) {
+    throw operatorFailure(error);
+  }
   return estimator;
 }
 
 async function predictionsAsync(estimator, X, rows) {
-  const result = await estimator.predict(X);
-  const values = Array.from(result ?? []);
-  if (values.length !== rows || values.some((value) => !Number.isFinite(value))) {
-    throw new TypeError('Estimator predictions must contain one finite number per sample.');
+  let result;
+  try {
+    result = await estimator.predict(X);
+  } catch (error) {
+    throw operatorFailure(error);
   }
-  return values.map((value) => [value]);
+  return columnOf(result, rows);
 }
 
 function seedFor(exactSeed) {
