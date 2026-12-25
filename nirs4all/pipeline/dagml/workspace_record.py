@@ -140,6 +140,7 @@ def describe_run(
     result: RunResult, pipeline: Any, dataset: Any, *, name: str, project: str | None, started_at: datetime,
     report_naming: str, parent_run_id: str | None, random_state: int | None, tuning: TuningResult | None = None,
     resolved_recipes: dict[str, list[Any]] | None = None, generator_choices: dict[str, list[dict[str, Any]]] | None = None,
+    failed_variants: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Keep authored steps and the original evaluation scope without embedding samples."""
     from .operator_parameters import encode_constructor_value
@@ -183,6 +184,8 @@ def describe_run(
             "policy": unit_policy(cohort.task_type),
             "unit_by_sample": dict(zip(cohort.sample_ids, cohort.independent_unit_ids, strict=True)),
         }
+    if failed_variants:
+        extra["failed_variants"] = [{"pipeline_id": str(uuid4()), **row} for row in failed_variants]
     return {
         **extra,
         "name": name, "project": project, "parent_run_id": parent_run_id,

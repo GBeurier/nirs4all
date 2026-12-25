@@ -103,6 +103,7 @@ from .folds import (
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
 from .methods_operands import USED_METHODS_STEP, bind_reference_source
 from .native_results import native_results_enabled, write_native_results
+from .operator_failure import report_failed_variants
 from .result import _project_operator_sweep, _variant_cv_score
 from .run_paths import (
     _FUSION_MERGE_NODE_ID,
@@ -825,6 +826,7 @@ def run_via_dagml(
                 metadata["chart_reports"] = chart_paths
         if _multimodal_tuning is not None:
             _multimodal_tuning.attach(result)
+        failed_variants = report_failed_variants(result, generator_choices)
         # A caller-requested standalone result is independent of the project.
         if native_results_enabled(results_path):
             result._dagml_results_dir = write_native_results(result, result._dagml_score_set, results_path)
@@ -839,7 +841,7 @@ def run_via_dagml(
 
                     header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                           parent_run_id=parent_run_id, random_state=random_state, started_at=started_at, resolved_recipes=resolved_recipes,
-                                          generator_choices=generator_choices,
+                                          generator_choices=generator_choices, failed_variants=failed_variants,
                                           tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
                     if _recipe_part is not None:
                         header["recipe_part"] = _recipe_part

@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from .operator_failure import call_operator
 from .resolver import MaterializationResolver
 
 
@@ -87,7 +88,7 @@ class HostOperators:
             if view is None:
                 return None
             _, values, width = view
-            return matrix_bytes(transformer.transform(np.asarray(values).reshape(-1, width)))
+            return matrix_bytes(call_operator(task, self.store, transformer.transform, np.asarray(values).reshape(-1, width)))
 
         names = getattr(transformer, "get_feature_names_out", None)
         try:

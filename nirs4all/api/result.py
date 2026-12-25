@@ -1764,6 +1764,8 @@ class RunResult:
     # Milliseconds in the steps of each projected variant, and its choices when no expanded recipe names them.
     _dagml_variant_durations: dict[str, float | None] = field(default_factory=dict, init=False, repr=False, compare=False)
     _dagml_variant_choices: dict[str, list[dict[str, Any]]] = field(default_factory=dict, init=False, repr=False)
+    # The expanded recipe of each failed variant.
+    _dagml_failed_names: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _dagml_target_names: list[str] = field(default_factory=lambda: ["y"], repr=False)
     # The spectral bands that the model reads by position (see ``nirs4all.data.bands``).
     _dagml_training_bands: list[dict[str, Any]] | None = field(default=None, repr=False)
@@ -2240,6 +2242,14 @@ class RunResult:
 
         own = [*filter(None, [self._tuning_result]), *finetune_results(self._dagml_refit_artifacts)]
         return tuple(own or (search for run in getattr(self, "runs", ()) for search in run.tuning_results))
+
+    @property
+    def failed_variants(self) -> list[dict[str, Any]]:
+        """The variants that failed in cross-validation, so they are not in the comparison. The list is empty as a rule.
+
+        Each row gives the ``variant_id``, the ``choices`` of the recipe and the first line of the ``error``, with the fold.
+        """
+        return (self._dagml_score_set or {}).get("failed_variants", [])
 
     @property
     def tuning_id(self) -> str | None:

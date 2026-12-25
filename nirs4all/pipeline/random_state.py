@@ -3,7 +3,7 @@
 import os
 import random
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import numpy as np
@@ -34,6 +34,24 @@ def seeded_generator(random_state: int | None) -> np.random.Generator:
     return np.random.default_rng(np.random.randint(2**31) if random_state is None else random_state)
 
 
+def save_generators() -> Callable[[], None]:
+    """Save the global generators of NumPy, Python and PyTorch. Return the function that puts them back."""
+    numpy_state, python_state = np.random.get_state(), random.getstate()
+    torch = sys.modules.get("torch")
+    torch_state = torch.get_rng_state() if torch is not None else None
+    cuda_states = torch.cuda.get_rng_state_all() if torch is not None and torch.cuda.is_initialized() else None
+
+    def restore() -> None:
+        np.random.set_state(numpy_state)
+        random.setstate(python_state)
+        if torch is not None:
+            torch.set_rng_state(torch_state)
+        if torch is not None and cuda_states is not None:
+            torch.cuda.set_rng_state_all(cuda_states)
+
+    return restore
+
+
 @contextmanager
 def default_run_generators(active: bool) -> Iterator[None]:
     """If active, use the default seed inside the block, then give the caller its generators back."""
@@ -42,30 +60,25 @@ def default_run_generators(active: bool) -> Iterator[None]:
         yield
         return
     seed = _current_seed
-    numpy_state, python_state = np.random.get_state(), random.getstate()
+    restore = save_generators()
     environment = {key: os.environ.get(key) for key in ("PYTHONHASHSEED", "CUBLAS_WORKSPACE_CONFIG")}
     torch = sys.modules.get("torch")
     if torch is not None:
-        torch_state, cudnn = torch.get_rng_state(), torch.backends.cudnn
-        cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else None
+        cudnn = torch.backends.cudnn
         flags = cudnn.deterministic, cudnn.benchmark
     seed_run(None)
     try:
         yield
     finally:
         _current_seed = seed
-        np.random.set_state(numpy_state)
-        random.setstate(python_state)
+        restore()
         for key, value in environment.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
         if torch is not None:
-            torch.set_rng_state(torch_state)
             cudnn.deterministic, cudnn.benchmark = flags
-            if cuda_states is not None:
-                torch.cuda.set_rng_state_all(cuda_states)
 
 
 def init_global_random_state(seed: int | None = None, *, loaded_only: bool = False) -> None:

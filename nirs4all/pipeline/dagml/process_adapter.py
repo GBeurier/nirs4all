@@ -79,11 +79,12 @@ def _error(code: str, message: str) -> dict[str, Any]:
 def _classifying_handler(handle: NodeHandler, capture_path: str | None) -> NodeHandler:
     """Wrap the node handler so a node-execution exception is CLASSIFIED into a structured error frame.
 
-    A failure inside ``run_node`` is one of two kinds, which the host must NOT conflate (parity with the
+    A failure inside ``run_node`` is one of three kinds, which the host must NOT conflate (parity with the
     in-process path, where a deliberately-unsupported condition is catchable and a genuine bug propagates):
 
     * the node raised :class:`~nirs4all.pipeline.dagml.errors.DagMlUnsupported` (a shape the dag-ml path
       cannot run) → ``error_kind = "unsupported"`` (the host reports an explicit refusal); else
+    * an operator failed in cross-validation → ``error_kind = "operator_failure"`` (a comparison goes on without its variant); else
     * ANY other exception (a GENUINE bug — e.g. a model fit failure) → ``error_kind = "error"`` (the host
       propagates the real error).
 
@@ -92,15 +93,20 @@ def _classifying_handler(handle: NodeHandler, capture_path: str | None) -> NodeH
     so a genuine error whose message merely *contains* the marker words cannot spoof it. The exception is
     then re-raised so the adapter still exits non-zero (the CLI surfaces the run failure).
     """
-    from .errors import ERROR_KIND_GENERIC, ERROR_KIND_UNSUPPORTED, DagMlUnsupported
+    from dag_ml import OperatorFailure
+
+    from .errors import ERROR_KIND_GENERIC, ERROR_KIND_OPERATOR, ERROR_KIND_UNSUPPORTED, DagMlUnsupported
+    from .result import _legacy_fold_id
 
     def wrapped(task: dict[str, Any]) -> dict[str, Any]:
         try:
             return handle(task)
         except Exception as exc:
-            kind = ERROR_KIND_UNSUPPORTED if isinstance(exc, DagMlUnsupported) else ERROR_KIND_GENERIC
+            operator = isinstance(exc, OperatorFailure)
+            kind = ERROR_KIND_OPERATOR if operator else ERROR_KIND_UNSUPPORTED if isinstance(exc, DagMlUnsupported) else ERROR_KIND_GENERIC
             if capture_path:
-                frame = _error(type(exc).__name__, str(exc))
+                message = f"{(str(exc).splitlines() or [''])[0]}, fold {_legacy_fold_id(task['fold_id'])}" if operator else str(exc)
+                frame = _error(type(exc).__name__, message)
                 frame["error_kind"] = kind
                 with open(capture_path, "a", encoding="utf-8") as capture_file:
                     _emit(capture_file, frame)
@@ -113,7 +119,12 @@ def _classifying_handler(handle: NodeHandler, capture_path: str | None) -> NodeH
 
 
 def run_jsonl_loop(infile: IO[str], outfile: _Writer, handle: NodeHandler) -> None:
-    """Drive the control-frame loop: ``init``/``close`` acks, ``task`` results, bare one-shot tasks."""
+    """Drive the control-frame loop: ``init``/``close`` acks, ``task`` results, bare one-shot tasks.
+
+    A failed operator gives an error frame, and the worker stays ready for the next variant.
+    """
+    from dag_ml import OperatorFailure
+
     try:
         for raw in infile:
             line = raw.strip()
@@ -134,7 +145,10 @@ def run_jsonl_loop(infile: IO[str], outfile: _Writer, handle: NodeHandler) -> No
                 if not isinstance(task, dict):
                     _emit(outfile, _error("invalid_task_frame", "task frame is missing object field `task`"))
                 else:
-                    _emit(outfile, {"type": "result", "schema_version": _FRAME_SCHEMA_VERSION, "result": handle(task)})
+                    try:
+                        _emit(outfile, {"type": "result", "schema_version": _FRAME_SCHEMA_VERSION, "result": handle(task)})
+                    except OperatorFailure as exc:
+                        _emit(outfile, _error("operator_failure", str(exc)))
             elif frame_type == "close":
                 _emit(outfile, {"type": "ack", "schema_version": _FRAME_SCHEMA_VERSION, "status": "closed"})
                 return

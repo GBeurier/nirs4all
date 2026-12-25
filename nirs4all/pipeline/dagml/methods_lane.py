@@ -426,6 +426,8 @@ def _run_native_methods(
     raw = {"operands": operands, "sample_ids": sample_ids, "x": [], "y": None, "target_names": list(names)}
     rows = json.dumps(raw)
     inputs = "{" + ", ".join(f'{json.dumps(f"{head}.x")}: {rows}' for head in heads) + "}"
+    import dag_ml
+
     methods = importlib.import_module("nirs4all_core.methods")
     from .mixed import HostOperators, matrix_bytes
     from .node_runner import collect_cv_searches
@@ -464,6 +466,10 @@ def _run_native_methods(
             raise
         if not isinstance(failure, Exception):  # The user stopped the run.
             raise failure from None
+        if isinstance(failure, dag_ml.OperatorFailure):
+            if str(failure.__cause__) not in str(exc):  # The comparison went on after it. Something else failed.
+                raise
+            raise exc from failure.__cause__
         raise exc from failure
     payload = json.loads(payload_json)
     node_results = payload.get("node_results", [])

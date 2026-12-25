@@ -992,11 +992,13 @@ def _project_operator_sweep(
     identities_by_index: list[IdentityMap] | None = None,
     selected_index: int | None = None,
     emit_all_refits: bool = False,
+    numbers: list[int] | None = None,
 ) -> RunResult:
     """Project native results by expansion ID, preserving every candidate's own arrays and labels.
 
     A single-producer sweep carries only the selected REFIT. Checkpoint
     campaigns may explicitly preserve other fitted outputs as well.
+    ``numbers`` are the positions of the variants in the recipe, when some failed.
     """
     scores_by_variant = [scores for scores, _ in variant_scores]
     model_names = [name for _, name in variant_scores]
@@ -1018,7 +1020,7 @@ def _project_operator_sweep(
     identities_by_variant: dict[Any, IdentityMap] = {}
     for position, index in enumerate(ordered_indices):
         is_winner = position == 0
-        variant_tag = "variant:base" if is_winner else f"variant:v{index}"
+        variant_tag = "variant:base" if is_winner else f"variant:v{numbers[index] if numbers else index}"
         # Label this variant's rows with ITS expansion config_name + model_name (by the fold-level id the
         # projection keys on). The winner's `(final, None)` carries `variant:base`, so the winner's refit
         # rows resolve to the winner's config_name (+ `_refit`) and model_name too.

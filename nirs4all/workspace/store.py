@@ -981,12 +981,32 @@ class WorkspaceStore:
             "variant_id": chain["variant_id"], "generator_choices": chain.get("generator_choices") or [],
         }
 
+    def _pipelines(self, *, run_id: _Filter = None, pipeline_id: _Filter = None) -> Iterator[dict[str, Any]]:
+        """Return the measured configurations, then the variants and the recipes that failed in cross-validation."""
+        for item in self._chains(run_id=run_id, pipeline_id=pipeline_id):
+            yield self._pipeline(*item)
+        failed = [(run.get("parent_run_id") or key, run, run["dataset"], row) for key, (_, run) in self._runs().items() if run["chains"]
+                  and (_matches(key, run_id) or _matches(run.get("parent_run_id"), run_id)) for row in run.get("failed_variants", ())]
+        failed += [(key, group, group["datasets"][0], {"pipeline_id": key, "config_name": group["name"], "error": group["error"]})
+                   for key, group in self._groups().items() if group["config"].get("left_out") and _matches(key, run_id)]
+        for key, run, dataset, row in failed:
+            if _matches(row["pipeline_id"], pipeline_id):
+                recipe = run["config"]["pipeline"]
+                yield {
+                    "pipeline_id": row["pipeline_id"], "run_id": key, "name": row["config_name"] or run["name"],
+                    "dataset_name": dataset["name"], "dataset_hash": dataset.get("hash"),
+                    "status": "failed", "engine": run["config"]["engine"], "metric": None, "best_val": None, "best_test": None,
+                    "created_at": _utc(run["created_at"]), "completed_at": _utc(run["completed_at"]), "error": row["error"], "duration_ms": None,
+                    "original_template": recipe, "expanded_config": (run["config"].get("resolved_recipes") or {}).get(row["config_name"], recipe),
+                    "variant_id": row.get("variant_id"), "generator_choices": row.get("generator_choices", []),
+                }
+
     def get_pipeline(self, pipeline_id: str) -> dict[str, Any] | None:
         """Look up one recorded output configuration."""
         from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
 
-        for entry, run, chain in self._chains(pipeline_id=_only(pipeline_id)):
-            row = deepcopy(self._pipeline(entry, run, chain))
+        for found in self._pipelines(pipeline_id=_only(pipeline_id)):
+            row = deepcopy(found)
             return {**row, **{key: decode_constructor_value(row[key]) for key in ("original_template", "expanded_config")}}
         return None
 
@@ -1001,14 +1021,11 @@ class WorkspaceStore:
 
         ``duration_ms`` adds up the training and prediction of all steps in each fold, and in the final fit of a selected
         variant, without reading, scoring and storage. It is ``None`` if the variant was not timed. ``generator_choices``
-        lists the choices that made the variant, for example ``[{"_range_": 4}]``.
+        lists the choices that made the variant, for example ``[{"_range_": 4}]``. A variant that failed in cross-validation
+        has the ``status`` ``failed``, its ``error`` and no score.
         """
-        rows = []
-        for entry, run, chain in self._chains(run_id=None if run_id is None else _only(run_id)):
-            if dataset_name not in (None, run["dataset"]["name"]):
-                continue
-            row = self._pipeline(entry, run, chain)
-            rows.append({**row, **{key: _json(row[key]) for key in ("original_template", "expanded_config", "generator_choices")}})
+        rows = [{**row, **{key: _json(row[key]) for key in ("original_template", "expanded_config", "generator_choices")}}
+                for row in self._pipelines(run_id=None if run_id is None else _only(run_id)) if dataset_name in (None, row["dataset_name"])]
         return _frame(rows).sort(["created_at", "pipeline_id"], descending=[True, False]) if rows else pl.DataFrame()
 
     def _chain_rows(self, pipeline_id: _Filter = None) -> list[dict[str, Any]]:

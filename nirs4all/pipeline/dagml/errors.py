@@ -8,6 +8,7 @@ from typing import Any
 # execution raises, the adapter emits a JSONL error frame (``type == "error"``) carrying ``error_kind``:
 #   * ``"unsupported"`` — the node deliberately raised :class:`DagMlUnsupported` (a shape the dag-ml
 #     path cannot run) → the host re-raises ``DagMlUnsupported`` to the caller.
+#   * ``"operator_failure"`` — an operator failed in cross-validation → a comparison leaves its variant out.
 #   * ``"error"`` — ANY other exception (a GENUINE bug, e.g. a model fit failure) → the host PROPAGATES
 #     the real error, matching the in-process path (where an operator exception surfaces as the raw
 #     bridge error, never swallowed into a fallback).
@@ -17,6 +18,7 @@ _ERROR_FRAME_TYPE = "error"
 _ERROR_KIND_KEY = "error_kind"
 ERROR_KIND_UNSUPPORTED = "unsupported"
 ERROR_KIND_GENERIC = "error"
+ERROR_KIND_OPERATOR = "operator_failure"
 
 
 class DagMlUnsupported(NotImplementedError):
@@ -106,9 +108,22 @@ def _run_failure_kind(outcome: dict[str, Any]) -> str | None:
     return kinds[-1] if kinds else None
 
 
+class OperatorRunFailure(RuntimeError):
+    """An operator failed in a cross-validation that ran in a separate DAG-ML program."""
+
+    code = ERROR_KIND_OPERATOR
+
+    def __init__(self, message: str, error: str) -> None:
+        super().__init__(message)
+        self.context = {"error": error}
+
+
 def _raise_run_failure(outcome: dict[str, Any], context: str) -> None:
     """Raise the structured capability refusal or propagate the child execution error."""
     cause = _cli_child_error(outcome["stdout"])
     if _run_failure_kind(outcome) == ERROR_KIND_UNSUPPORTED:
         raise DagMlUnsupported(f"{context} (rc={outcome['returncode']}): {cause}")
-    raise RuntimeError(f"{context} (rc={outcome['returncode']}): {cause}")
+    message = f"{context} (rc={outcome['returncode']}): {cause}"
+    if _run_failure_kind(outcome) == ERROR_KIND_OPERATOR:
+        raise OperatorRunFailure(message, [frame for frame in outcome["results"] if frame.get(_ERROR_KIND_KEY)][-1]["error"]["message"])
+    raise RuntimeError(message)

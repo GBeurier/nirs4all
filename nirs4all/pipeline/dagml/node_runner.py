@@ -45,6 +45,7 @@ from nirs4all.utils.transform_output import SpectralTransform, dense_transform, 
 from .cv_weight_transfer import CVWeightTransferStore, TransferIdentity, TransferInputContract, WarmStartRequest, validate_transfer_input
 from .diagram_trace import active_diagram_trace
 from .generated_views import GeneratedTaskViews
+from .operator_failure import call_operator, start_variant
 from .operator_routing import route_graph_node
 from .resolver import as_block
 
@@ -1457,9 +1458,9 @@ def _run_fitted_transform_node(
         if callable(fit_with_views):
             if weights is not None:
                 raise ValueError("experimental-unit weights cannot be consumed by partition-aware fit_with_views")
-            fit_with_views(partitioned_views(x_fit))
+            call_operator(task, model_store, fit_with_views, partitioned_views(x_fit))
         else:
-            transformer.fit(x_fit, y_fit, **weighted_fit_kwargs(transformer, weights))
+            call_operator(task, model_store, transformer.fit, x_fit, y_fit, **weighted_fit_kwargs(transformer, weights))
             if weights is not None:
                 transformer._nirs4all_fit_influence = copy.deepcopy(task["fit_influence"])
 
@@ -1482,7 +1483,7 @@ def _run_fitted_transform_node(
         if preceding is not None:
             if preceding.source_widths != widths:
                 raise ValueError("fitted X chain source widths changed between data-edge nodes")
-            fit_blocks = preceding.transform_blocks(raw_blocks)
+            fit_blocks = call_operator(task, model_store, preceding.transform_blocks, raw_blocks)
             previous_steps = preceding.source_steps
             assert previous_steps is not None
         else:
@@ -1496,14 +1497,14 @@ def _run_fitted_transform_node(
                 raise ValueError("experimental-unit weights cannot be consumed by transfer selection")
             # Legacy transfer selection sees all feature sources concatenated,
             # then applies the selected preprocessing independently per source.
-            select_with_views(partitioned_views(np.hstack(fit_blocks)))
+            call_operator(task, model_store, select_with_views, partitioned_views(np.hstack(fit_blocks)))
         next_axes = list(current_axes) if current_axes else None
         for source_index, (block, steps) in enumerate(zip(fit_blocks, previous_steps, strict=True)):
             transformer = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
             transformer = _coordinate_chain([transformer], current_axes, source_index)[0]
             fit_selected = getattr(transformer, "fit_selected", None)
             if callable(select_with_views) and callable(fit_selected):
-                fit_selected(cast(Any, shared).recommendation_, partitioned_views(block)["train"][0])
+                call_operator(task, model_store, fit_selected, cast(Any, shared).recommendation_, partitioned_views(block)["train"][0])
             else:
                 fit_transformer(transformer, block)
             source_steps.append([*steps, transformer])
@@ -1530,10 +1531,10 @@ def _run_fitted_transform_node(
                 raise ValueError("auto_transfer_preproc is missing its preceding feature-augmentation channels")
             before_concat = x_fit
             for prior in steps[:-1]:
-                before_concat = np.asarray(dense_transform(prior, before_concat))
+                before_concat = np.asarray(call_operator(task, model_store, dense_transform, prior, before_concat))
             channel_widths = steps[-1].channel_widths(before_concat)
         for transformer in steps:
-            x_fit = np.asarray(dense_transform(transformer, x_fit))
+            x_fit = np.asarray(call_operator(task, model_store, dense_transform, transformer, x_fit))
         transformer = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
         transformer = _coordinate_chain([transformer], current_axes)[0]
         if channel_widths is not None:
@@ -2468,8 +2469,9 @@ def run_model_node(
             if isinstance(joined_chain, _PartitionedXChain) and sample_metadata is None:
                 raise ValueError("partition feature join requires sample metadata")
             if isinstance(joined_chain, _PredictionFeatureChain) and joined_chain.feature_steps:
-                joined_chain = joined_chain.fit_features(x_train, np.asarray(resolver.resolve_targets(resolver.target_sample_ids(fit_ids))["values"], dtype=float))
-            x_train = joined_chain.transform_ids(x_train, fit_ids, cast(dict[str, dict[str, Any]], sample_metadata))
+                joined_chain = call_operator(task, model_store, joined_chain.fit_features, x_train,
+                                             np.asarray(resolver.resolve_targets(resolver.target_sample_ids(fit_ids))["values"], dtype=float))
+            x_train = call_operator(task, model_store, joined_chain.transform_ids, x_train, fit_ids, cast(dict[str, dict[str, Any]], sample_metadata))
         target_block = resolver.resolve_targets(resolver.target_sample_ids(fit_ids))
         y_train = np.asarray(target_block["values"], dtype=float)
         fitted_names = target_block.get("target_names", ["y"] if y_train.ndim == 1 else [f"y{i}" for i in range(y_train.shape[1])])
@@ -2516,15 +2518,15 @@ def run_model_node(
                 raise ValueError("native target binning requires a single target and a classifier")
             step = {"class": f"n4m:{native_target._method_id}", "params": native_params(native_target)}
             target_column = y_train.reshape(-1, 1)
-            fitted = N4mRolePipeline.fit_recipe({"pipeline": [step]}, target_column, sample_ids=fit_ids)
+            fitted = call_operator(task, model_store, N4mRolePipeline.fit_recipe, {"pipeline": [step]}, target_column, sample_ids=fit_ids)
             USED_METHODS_STEP.set(True)
             ((_, state, _),) = fitted.pipeline.export_states()
             y_transform = NativeEstimator.from_n4me(state)
             y_fit = fitted.transform(target_column).ravel()
         elif y_train.ndim > 1 and y_train.shape[1] > 1:
-            y_fit = y_transform.fit_transform(y_train) if y_transform is not None else y_train
+            y_fit = call_operator(task, model_store, y_transform.fit_transform, y_train) if y_transform is not None else y_train
         else:
-            y_fit = y_transform.fit_transform(y_train.reshape(-1, 1)).ravel() if y_transform is not None else y_train
+            y_fit = call_operator(task, model_store, y_transform.fit_transform, y_train.reshape(-1, 1)).ravel() if y_transform is not None else y_train
         if _predicts_encoded_classes(model) and has_categorical_target_output(y_transform):
             y_transform = CategoricalTargetTransform(y_transform)
             y_transform.input_transformer_ = copy.deepcopy(resolver.target_decoder())
@@ -2580,9 +2582,9 @@ def run_model_node(
                 # Resolve sample weights against the original names and signatures.
                 estimator.steps[:-1] = [(name, SpectralTransform(op)) for name, op in estimator.steps[:-1]]
             if diagram is None:
-                estimator.fit(x_train, y_fit, **fit_options)
+                call_operator(task, model_store, estimator.fit, x_train, y_fit, **fit_options)
             else:
-                diagram.model_call(task, "fit", estimator, diagram_upstream, x_train, estimator.fit, y_fit, **fit_options)
+                call_operator(task, model_store, diagram.model_call, task, "fit", estimator, diagram_upstream, x_train, estimator.fit, y_fit, **fit_options)
             if direct_chain:
                 # Keep the conversion for sparse outputs on every later transform.
                 # Dense estimators keep their public fitted types and original state.
@@ -2662,11 +2664,16 @@ def run_model_node(
         if joined_chain is not None:
             if isinstance(joined_chain, _PartitionedXChain) and sample_metadata is None:
                 raise ValueError("partition feature join requires sample metadata")
-            x = joined_chain.transform_ids(x, ids, cast(dict[str, dict[str, Any]], sample_metadata))
+            x = call_operator(task, model_store, joined_chain.transform_ids, x, ids, cast(dict[str, dict[str, Any]], sample_metadata))
         return x, options
 
     def _predict(ids: list[str], include_augmented: bool, view_partition: str, features: Any, options: dict[str, Any],
                  *, full_probabilities: bool = False, trace_test: bool = False) -> list[list[float]]:
+        def called(predict: Callable[[], Any], rows: int = len(ids)) -> np.ndarray:
+            if full_probabilities and not dual_probability_output:  # The model goes on without them, see `_optional_probabilities`.
+                return cast(np.ndarray, predict())
+            return cast(np.ndarray, call_operator(task, model_store, lambda: np.asarray(predict(), dtype=float).reshape(rows, -1)))
+
         if missing_source and not partial_profile:
             from .source_missing import predict_present_rows
 
@@ -2685,8 +2692,8 @@ def run_model_node(
                         "predict", "x", view_partition, present_ids, block, options=options,
                     )
                 with _gpu_device_scope(task, estimator):
-                    pred = np.asarray(estimator.predict(block, **options), dtype=float).reshape(len(block), -1)
-                return np.asarray(y_transform.inverse_transform(pred), dtype=float).reshape(len(block), -1) if y_transform is not None else pred
+                    pred = called(lambda: estimator.predict(block, **options), len(block))
+                return called(lambda: y_transform.inverse_transform(pred), len(block)) if y_transform is not None else pred
 
             scaled = predict_present_rows(predict_original, features, presence, estimator.multimodal_prediction_width)
             return [[float(value) for value in row] for row in scaled]
@@ -2699,12 +2706,12 @@ def run_model_node(
                     generated_views.record_model_call(
                         "predict_proba", "x", view_partition, ids, features, options=options,
                     )
-                pred = _probability_matrix(estimator, features, len(ids), **options)
+                pred = called(lambda: _probability_matrix(estimator, features, len(ids), **options))
             else:
                 if isinstance(estimator, _PartitionJoinedEstimator):
                     if sample_metadata is None:
                         raise ValueError("partition feature join requires sample metadata")
-                    pred = np.asarray(estimator.predict_with_ids(features, ids, sample_metadata), dtype=float).reshape(len(ids), -1)
+                    pred = called(lambda: estimator.predict_with_ids(features, ids, sample_metadata))
                 else:
                     if generated_views is not None:
                         if named_input is not None:
@@ -2715,11 +2722,10 @@ def run_model_node(
                                 "predict", "x", view_partition, ids, features, options=options,
                             )
                     if diagram is not None and trace_test:
-                        values = diagram.model_call(task, "test", estimator, diagram_upstream, features, estimator.predict, **options)
+                        pred = called(lambda: diagram.model_call(task, "test", estimator, diagram_upstream, features, estimator.predict, **options))
                     else:
-                        values = estimator.predict(features, **options)
-                    pred = np.asarray(values, dtype=float).reshape(len(ids), -1)
-        scaled = (np.asarray(y_transform.inverse_transform(pred), dtype=float).reshape(len(ids), -1)
+                        pred = called(lambda: estimator.predict(features, **options))
+        scaled = (called(lambda: y_transform.inverse_transform(pred))
                   if y_transform is not None and not (proba_output or full_probabilities) else pred)
         if partial_profile:
             assert isinstance(availability, dict)
@@ -2865,7 +2871,7 @@ def run_model_node(
             target_block = resolver.resolve_targets(resolver.target_sample_ids(spec_ids))
             true_values = np.asarray(target_block["values"], dtype=float).reshape(len(spec_ids), -1)
             if isinstance(y_transform, CategoricalTargetTransform):
-                true_values = np.asarray(y_transform.transform(true_values), dtype=float).reshape(len(spec_ids), -1)
+                true_values = np.asarray(call_operator(task, model_store, y_transform.transform, true_values), dtype=float).reshape(len(spec_ids), -1)
             regression_targets.append({
                 "level": "sample",
                 "unit_ids": [{"level": "sample", "id": sample_id} for sample_id in spec_ids],
@@ -3132,14 +3138,14 @@ def run_meta_model_node(
         required = probability_output or dual_probability_output
         capture = required or (resolver._dataset.is_classification and callable(getattr(estimator, "predict_proba", None))
                                and ("no_class_probabilities", node_id, task.get("variant_id")) not in model_store)
-        distribution = _probability_matrix(estimator, features, len(sample_ids)) if required else None
+        distribution = call_operator(task, model_store, _probability_matrix, estimator, features, len(sample_ids)) if required else None
         if probability_output:
             # Scalar projection for the next stack, never a nominal decision.
             assert distribution is not None
             column = 1 if distribution.shape[1] == 2 else 0
             values = distribution[:, column:column + 1]
         else:
-            values = np.asarray(estimator.predict(features), dtype=float).reshape(len(sample_ids), -1)
+            values = call_operator(task, model_store, lambda: np.asarray(estimator.predict(features), dtype=float).reshape(len(sample_ids), -1))
         if diagram is not None and trace_specs is not None:
             diagram.fusion(task, "test", features, trace_specs, values)
         primary = _meta_prediction_block(
@@ -3241,14 +3247,14 @@ def run_meta_model_node(
 
             weights = native_fit_weights(task, resolver._dataset, resolver._identity, sample_ids,
                                         target_names=train_target["target_names"], per_target=True)
-            fit_estimator.fit(x_meta, y_meta, target_mask=target_mask.reshape(y_meta.shape), sample_weight=weights)
+            call_operator(task, model_store, fit_estimator.fit, x_meta, y_meta, target_mask=target_mask.reshape(y_meta.shape), sample_weight=weights)
         else:
             if not target_mask.all():
                 raise ValueError("complete meta target policy cannot fit missing labels")
             from .experimental_units import native_fit_weights, weighted_fit_kwargs
 
             weights = native_fit_weights(task, resolver._dataset, resolver._identity, sample_ids)
-            fit_estimator.fit(x_meta, y_meta, **weighted_fit_kwargs(fit_estimator, weights))
+            call_operator(task, model_store, fit_estimator.fit, x_meta, y_meta, **weighted_fit_kwargs(fit_estimator, weights))
         from .multimodal_contracts import bind_input_contract
 
         bind_input_contract(fit_estimator, resolver._dataset, None)
@@ -3258,7 +3264,7 @@ def run_meta_model_node(
         from .experimental_units import native_fit_weights, weighted_fit_kwargs
 
         weights = native_fit_weights(task, resolver._dataset, resolver._identity, sample_ids)
-        fit_estimator.fit(x_meta, y_meta, **weighted_fit_kwargs(fit_estimator, weights))
+        call_operator(task, model_store, fit_estimator.fit, x_meta, y_meta, **weighted_fit_kwargs(fit_estimator, weights))
     if diagram is not None:
         if partial_profile or metadata.get("stacking_column_projection"):
             raise ValueError("Measured fusion diagrams require unprojected prediction columns")
@@ -3492,6 +3498,7 @@ def run_node(
     from .named_torch import named_torch_task_scope
     from .torch_topology_replay import predict_torch_task, torch_task_scope
 
+    start_variant(task, model_store)
     # Mixed-language controllers supply one pre-bound operator directly.
     target_nodes = (y_transform_node,) if isinstance(y_transform_node, dict) else y_transform_node or ()
     if (task["node_plan"]["kind"] == "model"

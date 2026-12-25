@@ -19,6 +19,7 @@ from nirs4all.pipeline.random_state import seed_run
 from .cancellation import DagRunCancelled
 from .errors import DagMlExportRefusal, DagMlUnavailable
 from .native_workspace_projection import RUN_ATTEMPT, NativeWorkspacePublicationError
+from .operator_failure import failed_variant, is_operator_failure, warn_failed
 
 
 def _projection_group(row: dict[str, Any], dataset_name: str) -> tuple[str, str, str, str]:
@@ -150,8 +151,9 @@ class DagMLBatchResult(RunResult):
     _dagml_checkpoint_score_sets: list[dict[str, Any] | None]
     unranked: bool = False
 
-    def __init__(self, results: list[RunResult]) -> None:
+    def __init__(self, results: list[RunResult], failed_recipes: list[dict[str, Any]] | None = None) -> None:
         self._batch_results = tuple(results)
+        self._failed_recipes = failed_recipes or []
         predictions = Predictions()
         per_dataset: dict[str, Any] = {}
         for result in results:
@@ -174,6 +176,11 @@ class DagMLBatchResult(RunResult):
             self._ranked_predictions = Predictions()
             for result in results:
                 self._ranked_predictions.merge_predictions(result._ranked_predictions or result.predictions)
+
+    @property
+    def failed_variants(self) -> list[dict[str, Any]]:
+        """The recipes of the list that failed in cross-validation, then the failed variants of the others."""
+        return self._failed_recipes + [row for result in self._batch_results for row in result.failed_variants]
 
     @property
     def runs(self) -> tuple[RunResult, ...]:
@@ -274,11 +281,13 @@ class DagMLBatchResult(RunResult):
 
 def _failure_text(failure: BaseException) -> str:
     """Return the type and the last line of an error. The error of a native run starts with its traceback."""
+    if isinstance(failure, Exception) and is_operator_failure(failure):
+        return str(cast(Any, failure).context["error"])
     return f"{type(failure).__name__}: {(str(failure).strip().splitlines() or [''])[-1][:500]}"
 
 
-def _store_failed_run(attempt: dict[str, Any], pipeline: Any, options: dict[str, Any], failure: Exception) -> None:
-    """List a run that stored nothing as failed, with its recipe and its error."""
+def _store_failed_run(attempt: dict[str, Any], pipeline: Any, options: dict[str, Any], failure: Exception, *, left_out: bool = False) -> None:
+    """List a run that stored nothing as failed, with its recipe and its error. ``left_out`` marks one recipe of a list that went on."""
     from nirs4all.api.run import _is_single_pipeline, _normalize_to_list
     from nirs4all.pipeline.config.component_serialization import serialize_component
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -292,7 +301,7 @@ def _store_failed_run(attempt: dict[str, Any], pipeline: Any, options: dict[str,
             for steps in _normalize_to_list(pipeline, _is_single_pipeline)
         ]
         config = {"engine": "dag-ml", "pipeline": recipes[0] if len(recipes) == 1 else recipes, "random_state": run_seed(options.get("random_state")),
-                  **({"project_id": options["project"]} if options.get("project") is not None else {})}
+                  **({"left_out": True} if left_out else {}), **({"project_id": options["project"]} if options.get("project") is not None else {})}
         with WorkspaceStore(attempt["path"]) as store:
             run_id = store.begin_run(options.get("name", ""), config, [{"name": attempt["dataset"]}], created_at=attempt["started_at"])
             store.fail_run(run_id, _failure_text(failure))
@@ -344,8 +353,9 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
     """Apply the public cartesian-product semantics using only DAG child runs.
 
     Reuse the public distinction between a nested step and a pipeline batch.
-    No exception is caught and retried, no estimator is fitted here, and no
+    No exception is retried, no estimator is fitted here, and no
     synthetic ScoreSet combines independently identified DAG runs.
+    A recipe that fails in cross-validation is left out, if another one works for the same dataset.
     """
     from nirs4all.api.run import _is_single_dataset, _is_single_pipeline, _normalize_to_list
     from nirs4all.data.config import DatasetConfigs
@@ -481,6 +491,7 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
     if not pipelines or not datasets:
         raise ValueError("A batch requires at least one pipeline and one dataset")
     results: list[RunResult] = []
+    failures: list[tuple[int, Exception, dict[str, Any], tuple[Any, ...]]] = []
     recipe = uuid4().hex
     scratch_root = Path(options["workdir"]) / f"batch-{uuid4().hex}" if options.get("workdir") is not None else None
     try:
@@ -496,12 +507,29 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
                     child_options["_recipe_part"] = {"recipe": recipe, "last": index == len(pipeline_entries) - 1}
                 if resolved_config_name is not None:
                     child_options["resolved_config_name"] = resolved_config_name
-                if sum(dataset_index in group for *_, group in pipeline_entries) > 1:
+                candidates_of_dataset = sum(dataset_index in group for *_, group in pipeline_entries)
+                if candidates_of_dataset > 1:
                     child_options["_several_candidates"] = True
                 if scratch_root is not None:
                     child_options["workdir"] = scratch_root / f"pipeline-{index}-dataset-{dataset_index}"
-                results.append(run_child(single_pipeline, single_dataset, child_options))
-        aggregate = DagMLBatchResult(results)
+                try:
+                    results.append(run_child(single_pipeline, single_dataset, child_options))
+                except Exception as error:
+                    if _model_steps is not None:
+                        raise
+                    label = resolved_config_name or pipeline_name
+                    row = failed_variant(error, label, {"recipe": {"label": label, "value": index}})
+                    failures.append((dataset_index, error, row, ({**(RUN_ATTEMPT.get() or {})}, single_pipeline, child_options, error)))
+                    of_dataset = [failure for position, failure, *_ in failures if position == dataset_index]
+                    if len(of_dataset) == candidates_of_dataset:
+                        raise of_dataset[0] from of_dataset[0].__cause__
+        for *_, failure in failures:
+            if "path" in failure[0]:
+                _store_failed_run(*failure, left_out=True)
+        failed_recipes = [row for _, _, row, _ in failures]
+        if failed_recipes:
+            warn_failed([(row["variant_id"], row["error"]) for row in failed_recipes], len(results), "recipes")
+        aggregate = DagMLBatchResult(results, failed_recipes)
         _warn_about_unsplit(results)
         if residual_choice_campaign and len(pipelines) == len(datasets) == 1 and len(results) > 1:
             import dag_ml

@@ -28,6 +28,7 @@ from nirs4all.core.metrics import is_higher_better, prediction_classes, predicti
 from nirs4all.data._predictions.result import _specimen_probabilities
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
+from nirs4all.pipeline.random_state import save_generators
 
 from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl, declare_task, model_node_id
 from .detect import PREPARED_ROWS, _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
@@ -39,6 +40,7 @@ from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, record_execution_lane, run_cv_refit_lane
 from .node_runner import transform_step
+from .operator_failure import failed_variant, is_operator_failure
 from .resolver import ordered_fold_children
 from .result import _frames_by_variant, _native_variant_config_map, _project_operator_sweep, _scores_to_run_result
 from .steps import _apply_model_params, _apply_plain_model_params, _assert_supported_operators, _expand_operator_generators, _is_split_step, _model_name, _split_pipeline, _supported_body_steps
@@ -341,10 +343,9 @@ def _run_native_generation(
     if not refit and variant_config_names and len(catalog_map) != len(variant_config_names):
         raise DagMlUnsupported("native CV-only parameter sweep did not expose an unambiguous variant-to-parameter mapping")
     winner_config_name = _native_param_winner_config_name(outcome["refit_artifacts"], variant_config_names, variant_model_params)
-    variant_config_map = (
-        catalog_map or _native_variant_config_map(outcome["scores"], variant_config_names, winner_config_name)
-        if variant_config_names else None
-    )
+    variant_config_map = catalog_map
+    if variant_config_names and not catalog_map and not outcome["scores"].get("failed_variants"):  # A failed variant shifts the positions.
+        variant_config_map = _native_variant_config_map(outcome["scores"], variant_config_names, winner_config_name)
 
     return _project_native_campaign(
         outcome, identity, spectro.name, _model_name(steps), metric, task_type, config_name,
@@ -373,6 +374,8 @@ def _project_native_campaign(
     for call in outcome.get("node_timings", []):
         elapsed[call["variant_id"]] = elapsed.get(call["variant_id"], 0) + call["elapsed_ns"]
     result._dagml_variant_durations = {variant: spent / 1e6 for variant, spent in elapsed.items()}
+    failed = [row["variant_id"] for row in outcome["scores"].get("failed_variants", [])]
+    result._dagml_failed_names = {variant: (config_names or {}).get(variant, "") for variant in failed}
     if not config_names:  # DAG-ML drew these variants itself, so no expanded recipe names their choices.
         result._dagml_variant_choices = {
             item["variant_id"]: [{"_grid_": choice["value"]} for choice in item["choices"].values()] for item in outcome["variant_catalog"]
@@ -577,6 +580,11 @@ def _run_native_operator_generation(
     # carry real per-sample y_pred (2a-i/ii).
     scores = outcome["scores"]
     variant_config_map = _native_operator_variant_config_map(scores, config_by_label)
+    # A failed variant has no report, so no label. DAG-ML lists the failed variants in the order of the recipe.
+    failed = [row["variant_id"] for row in scores.get("failed_variants", [])]
+    left = [name for name in dict.fromkeys(config_by_label.values()) if name not in variant_config_map.values()]
+    if len(failed) == len(left):
+        variant_config_map.update(zip(failed, left, strict=True))
     if submitted is not None and len(variant_config_map) != len(submitted):
         raise ValueError("The DAG result does not identify every submitted configuration")
     return _project_native_campaign(
@@ -713,7 +721,13 @@ def _run_concrete_scores(
             candidate.elapsed_ns += sum(call["elapsed_ns"] for call in outcome.get("node_timings", []))
         return outcome
 
-    outcome = execute()
+    restore = save_generators()  # The folds are drawn: the next variant uses the same ones.
+    try:
+        outcome = execute()
+    except Exception as error:
+        if is_operator_failure(error):
+            restore()
+        raise
     if candidate is not None and refit and not combined_refit:
         searches = outcome.get("cv_searches", [])
 
@@ -744,7 +758,10 @@ def _run_operator_variants(
     *, dataset_pickle: str | None, random_state: int | None, refit: bool, grouped: bool = False,
     cv_pool: list[int] | None = None, excluded: set[int] | None = None, tags_by_sample: dict[int, list[str]] | None = None,
 ) -> RunResult:
-    """Evaluate each configuration once and defer independent fits until selection."""
+    """Evaluate each configuration once and defer independent fits until selection.
+
+    A configuration that fails in cross-validation is left out, if another one works.
+    """
     import dag_ml
 
     from .result import _select_operator_candidate
@@ -757,20 +774,25 @@ def _run_operator_variants(
     # Candidates are compared on the same rows: an unseeded splitter is drawn once.
     draws = FoldDraws()
     candidates = [_SweepCandidate(grouped, draws=draws) for _ in variants]
-    runs = []
+    runs, failed, first_error = {}, [], None
     for index, variant in enumerate(variants):
         try:
-            runs.append(_run_concrete_scores(
+            runs[index] = _run_concrete_scores(
                 variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", cv_pool, excluded,
                 tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric,
                 candidate=candidates[index], task_type=task_type,
-            ))
-        except dag_ml.DagMlError as error:
-            label = variant_config_names[index] if variant_config_names else index
-            error.args = (f"{str(error).rstrip()}\nThis error occurred in variant {label}: {variant}", *error.args[1:])
-            raise
-    decision = _select_operator_candidate([run[0] for run in runs], metric)
-    winner = int(decision["selected_candidate_id"])
+            )
+        except Exception as error:
+            if isinstance(error, dag_ml.DagMlError):
+                label = variant_config_names[index] if variant_config_names else index
+                error.args = (f"{str(error).rstrip()}\nThis error occurred in variant {label}: {variant}", *error.args[1:])
+            failed.append(failed_variant(error, f"variant:v{index}"))
+            first_error = first_error or error
+    if first_error is not None and not runs:
+        raise first_error
+    worked = list(runs)
+    decision = _select_operator_candidate([run[0] for run in runs.values()], metric)
+    winner = worked[int(decision["selected_candidate_id"])]
     fit_selected = candidates[winner].fit_selected
     if fit_selected is not None:
         fitted = fit_selected()
@@ -783,15 +805,17 @@ def _run_operator_variants(
             identity, fitted["refit_artifacts"], merge_lane_records([lane, fitted["execution_lane"]]),
         )
     result = _project_operator_sweep(
-        [(run[0], run[1]) for run in runs], spectro.name, metric, task_type, is_classification, variant_config_names,
-        results_by_index=[run[2] for run in runs], identity=runs[0][3],
-        refit_artifacts_by_index=[run[4] for run in runs], selected_index=winner,
+        [(run[0], run[1]) for run in runs.values()], spectro.name, metric, task_type, is_classification,
+        [variant_config_names[index] for index in worked] if variant_config_names else [],
+        results_by_index=[run[2] for run in runs.values()], identity=runs[winner][3],
+        refit_artifacts_by_index=[run[4] for run in runs.values()], selected_index=worked.index(winner), numbers=worked,
     )
     result._dagml_selection_decision = decision
-    result._dagml_variant_durations = {
-        "variant:base" if index == winner else f"variant:v{index}": item.duration_ms for index, item in enumerate(candidates)
-    }
-    record_execution_lane(result, merge_lane_records([run[5] for run in runs]))
+    result._dagml_variant_durations = {"variant:base" if index == winner else f"variant:v{index}": candidates[index].duration_ms for index in worked}
+    if failed:
+        cast(dict[str, Any], result._dagml_score_set)["failed_variants"] = failed
+        result._dagml_failed_names = {f"variant:v{index}": name for index, name in enumerate(variant_config_names) if index not in runs}
+    record_execution_lane(result, merge_lane_records([run[5] for run in runs.values()]))
     return result
 
 
