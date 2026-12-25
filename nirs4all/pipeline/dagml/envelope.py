@@ -77,10 +77,61 @@ def source_order(dataset: SpectroDataset) -> list[str]:
 
 def resolve_source_names(recipe: Any, dataset: SpectroDataset) -> Any:
     """Return the recipe with the source names of the engine, so that every accepted form stores the same recipe and results."""
+    resolved = _resolve_names(recipe, dataset)
+    if dataset.n_sources != 1 or not isinstance(resolved, list):
+        return resolved
+    resolved = _without_fusion(resolved)
+    return resolved if getattr(dataset, "independent_unit_ids", None) is None else _steps_inside_model(resolved)
+
+
+def _steps_inside_model(steps: list[Any]) -> list[Any]:
+    """Join the steps and the model of a recipe for repeated scans: DAG-ML gives the weight of each scan to the model only."""
+    from sklearn.pipeline import make_pipeline
+
+    from .node_runner import _is_multi_block_model
+    from .steps import _is_split_step
+
+    start = 1 if steps and _is_split_step(steps[0]) else 0
+    chain, last = steps[start:-1], steps[-1] if steps else None
+    step = last if isinstance(last, dict) else {"model": last}
+    if not chain or set(step) - {"model", "name"} or not hasattr(step.get("model"), "predict") or _is_multi_block_model(step["model"]) or any(not hasattr(item, "transform") for item in chain):
+        return steps
+    return [*steps[:start], {"name": type(step["model"]).__name__, **step, "model": make_pipeline(*chain, step["model"])}]
+
+
+def _without_fusion(steps: list[Any]) -> list[Any]:
+    """Write the ``by_source`` steps of a single source as ordinary steps, and leave out the merge that has nothing to join."""
+    from .detect import _HANDLED_BY_SOURCE_KEYS, _fusion_merge_aggregate, _is_by_source_branch_step, _is_concat_merge_step, _source_concat_indices
+
+    def joins(step: Any) -> bool:
+        step = step if isinstance(step, dict) and len(step) == 1 else {}
+        merge = step.get("merge")
+        spec = merge["sources"] if isinstance(merge, dict) and set(merge) == {"sources"} else step.get("merge_sources")
+        return spec is not None and _source_concat_indices(spec, 1) == [0]
+
+    for index, step in enumerate(steps):
+        if isinstance(step, dict) and "rep_to_sources" in step:
+            break
+        if joins(step):
+            return _without_fusion(steps[:index] + steps[index + 1:])
+        if not _is_by_source_branch_step(step) or set(step) != {"branch"} or set(step["branch"]) != _HANDLED_BY_SOURCE_KEYS:
+            continue
+        body, rest = step["branch"]["steps"], steps[index + 1:]
+        body = next(iter(body.values())) if isinstance(body, dict) else body
+        body = body if isinstance(body, list) else [body]
+        modelled = any(isinstance(item, dict) and "model" in item or hasattr(item, "predict") for item in body)
+        if rest and (joins(rest[0]) or _is_concat_merge_step(rest[0]) or modelled and _fusion_merge_aggregate(rest[0]) == "mean"):
+            rest = rest[1:]
+        if not rest or not modelled and not (isinstance(rest[0], dict) and "merge" in rest[0]):
+            return _without_fusion([*steps[:index], *body, *rest])
+    return steps
+
+
+def _resolve_names(recipe: Any, dataset: SpectroDataset) -> Any:
     if isinstance(recipe, list):
         # The steps after ``rep_to_sources`` name the sources that it creates.
         end = next((index for index, step in enumerate(recipe) if isinstance(step, dict) and "rep_to_sources" in step), len(recipe))
-        steps = [resolve_source_names(step, dataset) for step in recipe[:end]] + recipe[end:]
+        steps = [_resolve_names(step, dataset) for step in recipe[:end]] + recipe[end:]
         return recipe if all(new is old for new, old in zip(steps, recipe, strict=True)) else steps
     if not isinstance(recipe, dict) or "class" in recipe:
         return recipe
@@ -92,7 +143,7 @@ def resolve_source_names(recipe: Any, dataset: SpectroDataset) -> Any:
                     names = _engine_names(value[option], dataset, [f"source_{index}" for index in range(dataset.n_sources)])
                     resolved[key] = value if names == value[option] else {**value, option: names}
         else:
-            resolved[key] = resolve_source_names(value, dataset)
+            resolved[key] = _resolve_names(value, dataset)
     if resolved.get("by_source") in (True, "auto") and isinstance(bodies := resolved.get("steps"), dict):
         names = _engine_names(list(bodies), dataset, source_order(dataset), complete=True)
         resolved["steps"] = bodies if names == list(bodies) else dict(zip(names, bodies.values(), strict=True))
@@ -275,7 +326,7 @@ def _dataset_schema(dataset: SpectroDataset, sources: list[str], sample_id_strin
     """
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    if isinstance(dataset, MultimodalSpectroDataset):
+    if isinstance(dataset, MultimodalSpectroDataset) and not dataset.is_table:
         return dataset.data_schema(sources, sample_id_strings)
     n_samples = len(sample_id_strings)
     return {
@@ -299,7 +350,7 @@ def _data_plan(dataset: SpectroDataset, sources: list[str]) -> dict[str, Any]:
     """
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    if isinstance(dataset, MultimodalSpectroDataset):
+    if isinstance(dataset, MultimodalSpectroDataset) and not dataset.is_table:
         return dataset.data_plan(sources)
     if len(sources) == 1:
         source_id = sources[0]

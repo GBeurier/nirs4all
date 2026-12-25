@@ -1082,6 +1082,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 SDK 1.10.0 refused these recipes before the first fit.
 
+- A `MultimodalDataset` with one source and an ordinary model. Numbers and spectra
+  give the scores of the same data given as arrays. Words, images and uneven series
+  need a step that turns them into numbers, such as `ColumnTransformer`, `TensorPCA`
+  or `RaggedSeriesEncoder`. A `by_source` lane or a merge of the source changes nothing.
 - `roles.OnPLS` on a dataset with several sources. It reads each source as one block.
 - `EdgeArtifactsConfig(enable_edge_curvature=True)` works with its default
   `curvature_type="concave"`, and with `"convex"`. SDK 1.10.0 documented both

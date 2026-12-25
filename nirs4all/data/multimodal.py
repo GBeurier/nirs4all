@@ -9,11 +9,29 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
 
 from nirs4all.data.dataset import SpectroDataset
+
+
+@contextmanager
+def explain_words(dataset: Any) -> Iterator[None]:
+    """Name the columns of words of a single source when a step or a model needs numbers."""
+    try:
+        yield
+    except Exception as error:
+        if not isinstance(dataset, MultimodalSpectroDataset) or dataset.n_sources != 1 or "could not convert string to float" not in str(error):
+            raise
+        name, source = next(iter(dataset.cohort.sources.items()))
+        columns = [repr(source.feature_names[index] if source.feature_names else index) for index, column in enumerate(np.asarray(source.values).T) if any(isinstance(cell, str) for cell in column)]
+        raise ValueError(
+            f"The source {name!r} has words in the columns {', '.join(columns)}, and a step or the model needs numbers. "
+            "Add a step before it that turns them into numbers, for example a ColumnTransformer with a OneHotEncoder"
+        ) from error
 
 
 class MultimodalSpectroDataset(SpectroDataset):
@@ -59,6 +77,14 @@ class MultimodalSpectroDataset(SpectroDataset):
         import pandas as pd
 
         self.add_metadata(pd.DataFrame(columns))
+        # One complete source of numbers is an ordinary feature table. ``SpectroDataset`` then serves its values and its axis.
+        block = next(iter(cohort.sources.values()))
+        self.is_table = len(cohort.sources) == 1 and len(block.values.shape) == 2 and block.values.dtype.kind in "biuf" and bool(np.all(block.presence_mask))
+        if self.is_table:
+            axis = block.axes[1]
+            coordinates, unit = block.axis_coordinates.get(axis), block.axis_units.get(axis)
+            headers = [str(value) for value in coordinates or block.feature_names or ()]
+            self._features.add_samples(np.asarray(block.values), headers or None, (unit if coordinates and unit in ("nm", "cm-1") else "text") if headers else None)
 
     @property
     def independent_unit_ids(self) -> tuple[str, ...] | None:
@@ -93,17 +119,28 @@ class MultimodalSpectroDataset(SpectroDataset):
         return self.source_names[index]
 
     def headers(self, src: int = 0) -> list[str]:
+        if self.is_table:
+            return list(super().headers(src) or [])
         block = self.cohort.sources[self.source_names[src]]
         return list(block.feature_names or [])
 
     def header_unit_recorded(self, src: int = 0) -> bool:
-        """IO owns multimodal axes; no host header unit is declared for them."""
-        return False
+        """IO owns the axes of several sources; no host header unit is declared for them."""
+        return self.is_table and super().header_unit_recorded(src)
 
     def x_rows(self, sample_ints: list[int], layout: Any = "2d", concat_source: bool = True) -> Any:
-        if concat_source:
+        if self.is_table:
+            return super().x_rows(sample_ints, layout, concat_source)
+        blocks = self.cohort.source_values(sample_ints)
+        if not concat_source:
+            return blocks
+        if self.n_sources > 1:
             raise ValueError("raw multimodal sources require a source-aware model; fuse them inside the pipeline")
-        return self.cohort.source_values(sample_ints)
+        name = self.source_names[0]
+        absent = [self.sample_ids[row] for row in sample_ints if not self.cohort.sources[name].presence_mask[row]]
+        if absent:
+            raise ValueError(f"The source {name!r} has no values for {len(absent)} samples, for example {absent[0]!r}. Remove these samples, or use a multimodal model with an explicit missing_source_policy")
+        return blocks[0]
 
     def x(self, selector: Any, layout: Any = "2d", concat_source: bool = True, include_augmented: bool = True, include_excluded: bool = False) -> Any:
         return self.x_rows(self.index_column("sample", selector or {}), layout, concat_source)

@@ -135,6 +135,7 @@ tests/integration/api/test_native_run_removal.py
 tests/integration/api/test_native_standalone_prediction.py
 tests/integration/api/test_nested_stacking_search.py::test_meta_search_refuses_misbound_params
 tests/integration/api/test_network_classes.py
+tests/integration/api/test_one_source.py
 tests/integration/api/test_onnx_linear.py
 tests/integration/api/test_packaged_process.py
 tests/integration/api/test_parallel_typed_hpo.py::test_actual_native_hpo_fit_overlap_has_serialized_negative_control

@@ -37,6 +37,11 @@ if TYPE_CHECKING:
     from .identity import IdentityMap
 
 
+def as_block(values: Any) -> Any:
+    """Return the values as an array. Series of uneven lengths stay as they are for their encoder."""
+    return values if hasattr(values, "take_rows") else np.asarray(values)
+
+
 def _cohort_source_values(cohort: Any, sample_ints: list[int], source_names: tuple[str, ...]) -> list[Any]:
     """Select source blocks while accepting the published IO 0.2.0 API.
 
@@ -219,7 +224,7 @@ class MaterializationResolver:
         # widening. A .tolist() round-trips to Python doubles, so the estimator would see float64 while
         # legacy feeds float32; on a fixed-seed tree ensemble that ~1e-7 input shift tips split
         # thresholds and the fitted trees diverge. Keeping the array preserves byte-level parity.
-        block = np.asarray(dataset.x_rows(sample_ints, layout="2d"))
+        block = as_block(dataset.x_rows(sample_ints, layout="2d"))
         return {
             "feature_set_id": "features",
             "observation_ids": list(observation_ids),

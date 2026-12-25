@@ -632,6 +632,8 @@ def run_via_dagml(
         chart_pre_holdout_spectro = None
     if holdout_train_sample_ids is not None and resolved_config_name is None:
         resolved_config_name = _derive_config_name(pipeline, name)
+    from nirs4all.data.multimodal import explain_words
+
     from .target_missing import attach_target_missing_predictions, find_target_missing, isolate_target_missing, warn_about_missing_targets
 
     # Samples whose selected target is missing never train and are never
@@ -706,7 +708,7 @@ def run_via_dagml(
     methods_token = USED_METHODS_STEP.set(False)
     resolved_recipes: dict[str, list[Any]] = {}
     try:
-        with isolate_target_missing(spectro, target_missing):
+        with isolate_target_missing(spectro, target_missing), explain_words(spectro):
             validate_repetition_holdout(spectro, holdout_train_sample_ids, declared_validation)
             warn_about_split_options(execution_pipeline, spectro, holdout_train_sample_ids)
             warn_about_inner_folds(execution_pipeline, spectro)

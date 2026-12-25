@@ -273,7 +273,7 @@ def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any,
 
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    features = spectro.split_features(splitter, pool) if isinstance(spectro, MultimodalSpectroDataset) else _pool_features(spectro, pool, split_step)
+    features = spectro.split_features(splitter, pool) if isinstance(spectro, MultimodalSpectroDataset) and not spectro.is_table else _pool_features(spectro, pool, split_step)
     needs_y, _ = _needs(splitter)
     kwargs: dict[str, Any] = {}
     op = splitter

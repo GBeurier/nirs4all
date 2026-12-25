@@ -69,7 +69,7 @@ def dataset_bands(dataset: Any) -> list[SourceBands] | None:
     """Describe the sources of a loaded dataset, or return ``None`` for raw multimodal data."""
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    if isinstance(dataset, MultimodalSpectroDataset) or not dataset.n_sources:
+    if isinstance(dataset, MultimodalSpectroDataset) and not dataset.is_table or not dataset.n_sources:
         return None
     sources = dataset._features.sources
     recorded = dataset._removed_bands

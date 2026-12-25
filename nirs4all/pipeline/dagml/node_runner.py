@@ -46,6 +46,7 @@ from .cv_weight_transfer import CVWeightTransferStore, TransferIdentity, Transfe
 from .diagram_trace import active_diagram_trace
 from .generated_views import GeneratedTaskViews
 from .operator_routing import route_graph_node
+from .resolver import as_block
 
 if TYPE_CHECKING:
     from .resolver import MaterializationResolver
@@ -394,6 +395,8 @@ class _FittedXChain:
         return transformed
 
     def transform(self, X: Any) -> Any:
+        if self.source_steps is not None and len(self.source_steps) == 1:
+            return self.transform_blocks([X])[0]
         if self.source_steps is not None:
             raw = np.asarray(X)
             widths = self.source_widths
@@ -1467,7 +1470,7 @@ def _run_fitted_transform_node(
     dense_concat = (node_lookup(node_id).get("metadata") or {}).get("nirs4all_structural_dense_concat") is True
     # Generated single-source tasks must read their validated native view below.
     if not dense_concat and (resolver.is_multi_source() or (
-        generated_views is None and isinstance(getattr(resolver, "_dataset", None), MultimodalSpectroDataset)
+        generated_views is None and isinstance(dataset := getattr(resolver, "_dataset", None), MultimodalSpectroDataset) and not dataset.is_table
     )):
         resolved = resolver.resolve_feature_blocks(
             ids, include_augmented=bool(view.get("include_augmented")), fold_label=task.get("fold_id") or "refit",
@@ -2458,7 +2461,7 @@ def run_model_node(
                     raise ValueError("generated raw sources require a source-aware model or complete single source")
                 x_train = np.asarray(resolved["blocks"][0])
             else:
-                x_train = np.asarray(resolver.resolve_features(fit_ids, include_augmented=include_augmented_fit, fold_label=fold_label)["values"])
+                x_train = as_block(resolver.resolve_features(fit_ids, include_augmented=include_augmented_fit, fold_label=fold_label)["values"])
         if joined_chain is not None:
             if source_concat or multi_block or source_index is not None:
                 raise ValueError("joined prediction/feature data requires one feature source")
@@ -2655,7 +2658,7 @@ def run_model_node(
                     raise ValueError("generated raw sources require a source-aware model or complete single source")
                 x = np.asarray(resolved["blocks"][0])
             else:
-                x = np.asarray(resolver.resolve_features(ids, include_augmented=include_augmented, fold_label=fold_label)["values"])
+                x = as_block(resolver.resolve_features(ids, include_augmented=include_augmented, fold_label=fold_label)["values"])
         if joined_chain is not None:
             if isinstance(joined_chain, _PartitionedXChain) and sample_metadata is None:
                 raise ValueError("partition feature join requires sample metadata")

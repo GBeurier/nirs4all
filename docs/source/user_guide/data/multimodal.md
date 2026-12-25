@@ -89,6 +89,20 @@ no units, resampling, alignment by nearest time, or imputation are inferred.
 `dataset.to_dict()` and `MultimodalDataset.from_dict(payload)` preserve the raw
 arrays, dtypes, identities and axis metadata through JSON or YAML.
 
+### Use one source
+
+A dataset with one source needs no fusion, and an ordinary model reads it:
+
+```python
+pipeline = [GroupKFold(3), StandardScaler(), {"model": Ridge()}]
+```
+
+Numbers and spectra give the result of the same data given as arrays. Words,
+images and series of uneven lengths need a first step that turns them into
+numbers: a `ColumnTransformer` with column positions, `TensorPCA`, or
+`RaggedSeriesEncoder`. A `by_source` lane or a merge of the source changes
+nothing. With several sources, an ordinary model needs a merge first.
+
 ## Declare independent experimental units
 
 When several observations measure the same independent unit, declare both the
@@ -119,7 +133,8 @@ it uses the observed rows of each target separately. The Python operators pass
 these native weights to every learned encoder and prediction head; they do not
 recount, resample or average training observations. Supported estimators must
 explicitly accept `sample_weight` in `fit`, including each learned step in a
-model-owned sklearn pipeline.
+model-owned sklearn pipeline. With one source, scikit-learn steps written before
+the model join this pipeline.
 
 For `by_source` pipelines, place weighted preprocessing and the prediction head
 inside the same sklearn `Pipeline` model owner. The current `_or_` transform

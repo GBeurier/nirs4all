@@ -365,7 +365,7 @@ def _check_input_columns(estimator: Any, spectro: Any) -> None:
     """Refuse another number of columns than the model was trained on, before DAG wraps the error."""
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    if isinstance(spectro, MultimodalSpectroDataset):  # Its sources have names and a contract.
+    if isinstance(spectro, MultimodalSpectroDataset) and not spectro.is_table:  # Its sources have names and a contract.
         return
     given = [int(width) for width in np.atleast_1d(spectro.num_features)]
     trained = [int(width) for width in getattr(estimator, "_source_widths", None) or [getattr(estimator, "n_features_in_", None) or 0]]

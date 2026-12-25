@@ -140,7 +140,7 @@ def _core_joins(dsl: dict[str, Any], chains: int) -> bool:
 def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spectro: Any, *, separate_tables: bool = False) -> bool:
     """Whether the n4m steps of a recipe run as Python steps that call n4m, because Core does not take the recipe.
 
-    Core reads one feature table of finite values. It has no binding for separate tables (``separate_tables``: one for each
+    Core reads one feature table of finite values. It has no binding for a raw source such as images, for separate tables (``separate_tables``: one for each
     fold or for each model), for the table of each source or feature channel, for missing values that a Python step such as an
     imputer fills, for a search that must fit a learned n4m step or a wavelength grid again, for more than one target
     transform, for a multimodal model, which reads its sources apart, or for a target transform, a search or training options on an n4m model.
@@ -164,7 +164,7 @@ def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spec
     # A leading block transformer reads all sources together: Core gets their widths.
     joins_sources = isinstance(roles[0], NativeTransformer) and roles[0].input_requirements()["blocks"] != "none"
     return (separate_tables or fuses or targets > 1 or "nirs4all_upstream_processing_channels" in controls
-            or spectro.n_sources > 1 and not joins_sources
+            or spectro.n_sources > 1 and not joins_sources or not spectro._features.sources
             or "nirs4all_finetune_params" in controls and (learned or any(map(_needs_wavelength_injection, used)))
             or model and bool(targets or controls & {"nirs4all_train_params", "nirs4all_refit_params"})
             or not all(np.isfinite(source._storage.array).all() for source in spectro._features.sources))
@@ -375,6 +375,8 @@ def _run_native_methods(
         hosts = [m for m in hosts if m["controller_id"] != "controller:nirs4all.feature_join"]
     from .methods_operands import dataset_operands
 
+    if spectro.n_sources == 1 and not spectro._features.sources:
+        raise DagMlUnsupported("An n4m filter, or an n4m model that keeps its training rows, reads a table of numbers, and this source has images, series or words. Use another filter or model")
     resolver = MaterializationResolver(spectro, identity)
     sample_ids = list(dict.fromkeys(record["observation_id"] for record in envelope["coordinator_relations"]["records"]))
     x = np.asarray(resolver.resolve_features(sample_ids)["values"], dtype=np.float64)
