@@ -219,17 +219,8 @@ def _build_handler() -> NodeHandler:
             sample_metadata = json.load(metadata_file)
     store: dict[Any, Any] = {}
     def handle_task(task: dict[str, Any]) -> dict[str, Any]:
-        if (os.environ.get("N4A_DAGML_HPO_MODE") == "1"
-                and str(task.get("variant_id", "")).startswith("host_hpo:trial:")):
-            from .multimodal_tuning import _evaluate_host_task
-
-            result = _evaluate_host_task(
-                task, resolver=resolver, nodes=nodes, graph=graph, model_store=store,
-                view_store=None, operator_seed=int(os.environ.get("N4A_RANDOM_STATE", "0")),
-            )
-        else:
-            result = run_node(task, resolver, nodes.__getitem__, store, edges, target_inputs(task), sample_metadata,
-                              graph_metadata=graph.get("metadata"))
+        result = run_node(task, resolver, nodes.__getitem__, store, edges, target_inputs(task), sample_metadata,
+                          graph_metadata=graph.get("metadata"))
         if (error := non_finite_predictions(task, result)) is not None:  # JSON has no NaN.
             raise OperatorFailure(error)
         capture = os.environ.get("N4A_DAGML_RESULT_CAPTURE")

@@ -214,7 +214,6 @@ include = ["nirs4all*"]
 nirs4all = [
     "py.typed",
     "compatibility_ledger.json",
-    "native_capability_matrix.v1.json",
 ]
 
 [tool.setuptools.dynamic]

@@ -2,7 +2,7 @@
 
 Covers:
 - Task 2.1: refit_context column, fold_id="final", legacy schema refusal
-- Task 2.2: refit_params keyword parsing and resolve_refit_params
+- Task 2.2: refit_params keyword parsing
 - Task 2.3: Winning configuration extraction (extract_winning_config)
 """
 
@@ -499,59 +499,6 @@ class TestRefitParamsKeyword:
         # refit_params should be preserved in the step dict
         assert "refit_params" in processed[0]
         assert processed[0]["refit_params"] == {"verbose": 1}
-
-    def test_resolve_refit_params_merges_correctly(self):
-        """resolve_refit_params merges refit over train."""
-        from nirs4all.pipeline.config.refit_params import resolve_refit_params
-
-        config = {
-            "train_params": {"verbose": 0, "n_jobs": 4, "learning_rate": 0.01},
-            "refit_params": {"verbose": 1, "warm_start": True},
-        }
-
-        result = resolve_refit_params(config)
-        assert result["verbose"] == 1  # Overridden by refit_params
-        assert result["n_jobs"] == 4  # Inherited from train_params
-        assert result["learning_rate"] == 0.01  # Inherited from train_params
-        assert result["warm_start"] is True  # New from refit_params
-
-    def test_resolve_refit_params_no_train_params(self):
-        """resolve_refit_params works without train_params."""
-        from nirs4all.pipeline.config.refit_params import resolve_refit_params
-
-        config = {
-            "refit_params": {"warm_start": True, "warm_start_fold": "best"},
-        }
-
-        result = resolve_refit_params(config)
-        assert result["warm_start"] is True
-        assert result["warm_start_fold"] == "best"
-
-    def test_resolve_refit_params_no_refit_params(self):
-        """resolve_refit_params returns train_params when no refit_params."""
-        from nirs4all.pipeline.config.refit_params import resolve_refit_params
-
-        config = {
-            "train_params": {"verbose": 0, "n_jobs": 4},
-        }
-
-        result = resolve_refit_params(config)
-        assert result == {"verbose": 0, "n_jobs": 4}
-
-    def test_resolve_refit_params_empty_config(self):
-        """resolve_refit_params returns empty dict for empty config."""
-        from nirs4all.pipeline.config.refit_params import resolve_refit_params
-
-        assert resolve_refit_params({}) == {}
-
-    def test_resolve_refit_params_warm_start_fold_values(self):
-        """resolve_refit_params supports special warm_start_fold values."""
-        from nirs4all.pipeline.config.refit_params import resolve_refit_params
-
-        for fold_spec in ("best", "last", "fold_0", "fold_3"):
-            config = {"refit_params": {"warm_start_fold": fold_spec}}
-            result = resolve_refit_params(config)
-            assert result["warm_start_fold"] == fold_spec
 
 # =========================================================================
 # Task 2.3: Winning configuration extraction

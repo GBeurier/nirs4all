@@ -109,10 +109,6 @@ trusted Python installation. These adapters are internal. Public
   external test and nested OOF support. Set `NIRS4ALL_REQUIRE_MIXED_PROCESS=1`,
   `N4A_DAGML_CLI`, `RSCRIPT`, `R_LIBS_USER`, `NIRS4ALL_CORE_CLI`,
   `N4M_LIBRARY_PATH` and `N4M_LIB_PATH` for the matching CPU builds.
-- `test_multimodal_hpo_cli_parity.py` compares serial Sobol search over one
-  continuous parameter, without pruning. It extends a two-trial run to three
-  trials and checks the winner and REFIT predictions. A stale DAG checkpoint
-  cannot resume against a different optimizer state.
 
 The RAW test requires `execute-training` to preserve the signed
 `portable_required` policy and emit `native_portable` bindings. The original

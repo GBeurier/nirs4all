@@ -117,7 +117,7 @@ def test_exports_configure_all_api_cold_consumers_and_launch_the_studio_child(tm
         consumers.update(re.findall(r"\bNIRS4ALL_[A-Z0-9_]*INSTALLED_PYTHON\b", module.read_text()))
         required_flags.update(re.findall(r"\bNIRS4ALL_REQUIRE_[A-Z0-9_]+\b", module.read_text()))
     separately_provisioned = {
-        "NIRS4ALL_REQUIRE_CV_WEIGHT_CLI", "NIRS4ALL_REQUIRE_HPO_CLI_PARITY",  # Exact external DAG CLI.
+        "NIRS4ALL_REQUIRE_CV_WEIGHT_CLI",  # Exact external DAG CLI.
         "NIRS4ALL_REQUIRE_MIXED_PROCESS",  # DAG CLI, native Core, Methods and installed R product.
         "NIRS4ALL_REQUIRE_PACKAGED_PROCESS",  # Second Python minor with the example wheel and R.
         "NIRS4ALL_REQUIRE_PACKAGED_SGD",  # Approved mixed runtimes with the separate SGD wheel.

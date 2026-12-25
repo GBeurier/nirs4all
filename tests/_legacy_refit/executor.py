@@ -26,7 +26,6 @@ from nirs4all.core.logging import get_logger
 from nirs4all.pipeline.analysis.topology import _step_is_splitter
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.config.refit_params import resolve_refit_params
 from tests._legacy_refit.config_extractor import RefitConfig
 from tests._legacy_store.store_schema import REFIT_CONTEXT_STANDALONE
 
@@ -351,7 +350,7 @@ def _inject_best_params(steps: list[Any], best_params: dict[str, Any]) -> None:
 
     Modifies the step list in place.  For each model step:
     1. Apply ``best_params`` (from Optuna/finetuning).
-    2. Apply ``resolve_refit_params()`` to merge refit_params on top.
+    2. Merge refit_params on top of train_params.
 
     Args:
         steps: Mutable list of pipeline steps.
@@ -379,8 +378,8 @@ def _inject_best_params(steps: list[Any], best_params: dict[str, Any]) -> None:
         # Remove finetune_params to prevent re-triggering during refit
         step.pop("finetune_params", None)
 
-        # Resolve refit_params (merge refit_params on top of train_params)
-        resolved = resolve_refit_params(step)
+        # Merge refit_params on top of train_params
+        resolved = {**(step.get("train_params") or {}), **(step.get("refit_params") or {})}
         if resolved:
             # Apply resolved params to the model (sklearn-compatible models)
             if hasattr(model_value, "set_params"):
