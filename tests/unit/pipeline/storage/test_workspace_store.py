@@ -20,7 +20,7 @@ from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 #: The documented columns of ``list_runs``.
 RUN_COLUMNS = {
     **dict.fromkeys(("run_id", "name", "config", "datasets", "status"), pl.String),
-    **dict.fromkeys(("created_at", "completed_at"), pl.Datetime("us", "UTC")),
+    **dict.fromkeys(("created_at", "completed_at"), pl.Datetime("us")),
     **dict.fromkeys(("summary", "error", "project_id"), pl.String),
 }
 

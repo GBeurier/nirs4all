@@ -384,6 +384,10 @@ np.testing.assert_allclose(np.ravel(prediction.y_pred), Ridge().fit(x[:24], x[:2
     assert "trained in another script or session" in done.stderr
     missing = execute("without_class.py", head + data + predict)
     assert missing.returncode != 0 and "LabRidge" in missing.stderr.splitlines()[-1]
+    for text, warned in ((head + data + own + train, False), (head + data + own + predict, True)):  # Like a notebook: no script file.
+        done = subprocess.run([sys.executable, "-B"], cwd=tmp_path, input=text, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        assert ("trained in another script or session" in done.stderr) is warned
 
 
 @pytest.mark.parametrize("classes", [2, 3])

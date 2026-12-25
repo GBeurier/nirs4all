@@ -173,7 +173,7 @@ def test_saved_prediction_is_listed_with_the_runs_but_never_ranked(project, tmp_
             assert store.query_predictions(partition="val").height == len(trained.filter_predictions(partition="val"))
             found = store.get_prediction(saved, load_arrays=True)
             np.testing.assert_array_equal(found["y_pred"], result.y_pred)
-            assert found["sample_ids"] == ["b", "a"] and found["created_at"].tzinfo is not None
+            assert found["sample_ids"] == ["b", "a"] and found["created_at"].tzinfo is None
             category = store.get_prediction(unlabeled, load_arrays=True)
             assert category["y_pred"].tolist() == ["low", "high"] and category["sample_ids"] is None
             np.testing.assert_array_equal(category["y_proba"], [[0.8, 0.2], [0.4, 0.6]])  # Columns in the order of the vocabulary.

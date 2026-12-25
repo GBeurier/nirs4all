@@ -6,7 +6,7 @@ import copy
 import json
 import math
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -417,20 +417,38 @@ def _run_native_methods(
     from .node_runner import collect_cv_searches
 
     host = HostOperators(graph, resolver, (native_dsl.get("split_invocation") or {}).get("fold_set")) if hosts else None
-    payload_json, payloads = methods.run_cv_refit_methods_in_process(
-        json.dumps(native_dsl),
-        json.dumps(native_envelope),
-        inputs,
-        resolve_methods_library_path(),
-        selection_metric,
-        json.dumps(current_execution_resources().to_contract()),
-        refit,
-        refit_top_k,
-        json.dumps(hosts) if hosts else None,
-        host,
-        matrices=(matrix_bytes(x), matrix_bytes(y)) if finite else None,
-        **({"training_sample_ids": training_sample_ids} if training_sample_ids is not None else {}),
-    )
+    failure: BaseException | None = None
+
+    def call_host(*args: Any) -> Any:
+        nonlocal failure
+        try:
+            return cast(HostOperators, host)(*args)
+        except BaseException as exc:
+            failure = exc
+            raise
+
+    try:
+        payload_json, payloads = methods.run_cv_refit_methods_in_process(
+            json.dumps(native_dsl),
+            json.dumps(native_envelope),
+            inputs,
+            resolve_methods_library_path(),
+            selection_metric,
+            json.dumps(current_execution_resources().to_contract()),
+            refit,
+            refit_top_k,
+            json.dumps(hosts) if hosts else None,
+            call_host if host is not None else None,
+            matrices=(matrix_bytes(x), matrix_bytes(y)) if finite else None,
+            **({"training_sample_ids": training_sample_ids} if training_sample_ids is not None else {}),
+        )
+    except Exception as exc:
+        # The native bridge keeps only the text of an error of a Python step.
+        if failure is None:
+            raise
+        if not isinstance(failure, Exception):  # The user stopped the run.
+            raise failure from None
+        raise exc from failure
     payload = json.loads(payload_json)
     node_results = payload.get("node_results", [])
     return {

@@ -812,6 +812,10 @@ def measure_host_installation(path: Path, identity: dict[str, Any], providers: s
     identity.update(first[names], python_providers=list(names))
 
 
+_SESSION_CLASSES = ("The saved model was trained in another script or session, or before a change of this one. Your classes of the present "
+                    "one are used, and their code cannot be compared. Put them in a module to have it checked.")
+
+
 def _match_installation(path: Path, run_id: str, providers: Iterable[str], pin: dict[str, Any]) -> str:
     """Compare the installed files with those that trained the model. Return the digest of the stored run.
 
@@ -839,8 +843,7 @@ def _match_installation(path: Path, run_id: str, providers: Iterable[str], pin: 
         if is_caller_source(name) and trained is None:
             module = name.partition(":")[2]
             if module == "__main__":
-                warnings.warn("The saved model was trained in another script or session, or before a change of this one. Your classes of the present "
-                              "one are used, and their code cannot be compared. Put them in a module to have it checked.", UserWarning, stacklevel=2)
+                warnings.warn(_SESSION_CLASSES, UserWarning, stacklevel=2)
                 continue
             if change["status"] == "missing":
                 raise ValueError(f"The saved model uses your module {module!r}, which was not found. Add its folder to the Python path")
@@ -1153,6 +1156,10 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     # the caller's estimator nor the user-facing result buffers alias this model.
     output_chains = tuple((chain["chain_id"], chain["output_binding_id"]) for chain in chains if "output_binding_id" in chain)
     live = LiveRefit((os.getpid(), path.resolve(), run_id), receipt["workspace_id"], entry["sha256"], digest, retained[0], output_chains)
+    if result._dagml_export_directory is not None:
+        # The project has the model. A later export writes these files again if it needs them.
+        result._dagml_export_directory.cleanup()
+        result._dagml_export_directory = result._dagml_results_dir = None
     result._live_workspace_refit = live
     _live[live.key] = live
     for chain_id, _ in output_chains:
@@ -1250,7 +1257,7 @@ def chain_locator(source: Any) -> bool:
 @contextmanager
 def verified_host_refit(
     path: Path, run_id: str, selection: dict[str, Any] | None = None, *, retrain: bool = False, live: LiveRefit | None = None,
-    expected_workspace_id: str | None = None, expected_revision: int | None = None, output: str | None = None,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None, output: str | None = None, same_session: bool = False,
 ) -> Iterator[tuple[Path, str, RetainedExperiment]]:
     """Check the stored bytes against a live publication or the installed runtime."""
     from nirs4all_core import native_workspace, open_experiment
@@ -1290,6 +1297,8 @@ def verified_host_refit(
             if not isinstance(providers, list) or not all(isinstance(item, str) for item in providers):
                 raise ValueError("Invalid Python controller list")
         experiment_digest = _match_installation(path, run_id, providers, pin)
+        if not same_session and companion is not None and "__main__" in json.loads(companion["payload_json"])["provenance"].get("python_unmeasured_modules", []):
+            warnings.warn(_SESSION_CLASSES, UserWarning, stacklevel=6)
     if binding is not None:
         if output is not None and output != binding:
             raise ValueError("Requested output differs from the selected workspace chain")
@@ -1387,7 +1396,7 @@ def open_host_refit(
     if not trust_host_state and live is None and produced is None:
         raise ValueError(f"Loading a stored model can run Python code. If you trust the workspace {path}, add trust_host_state=True to this call")
     with verified_host_refit(path, run_id, selection, live=live, output=output, retrain=retrain, expected_workspace_id=expected_workspace_id,
-                             expected_revision=expected_revision) as (archive, fingerprint, experiment):
+                             expected_revision=expected_revision, same_session=produced is not None) as (archive, fingerprint, experiment):
         if not trust_host_state and live is None and fingerprint != produced:
             raise ValueError("The stored model is not the one that this process wrote. Pass trust_host_state=True if you trust it")
         if experiment.output_binding_id is not None and not for_prediction:

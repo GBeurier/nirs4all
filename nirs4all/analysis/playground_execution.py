@@ -90,6 +90,8 @@ def execute_preview(batch: PreviewBatch, steps: list[PreviewStep] | None = None,
     server callback). The default computes the historical descriptor set.
     Request/response byte limits remain the application's transport duty.
     ``use_cache`` is an optional optimization hint; this callable is stateless.
+    The preview stops at the first step that fails: the processed data are
+    those before it, and the trace says that the next steps did not run.
     """
     start = time.perf_counter()
     options = dict(options or {})
@@ -101,13 +103,20 @@ def execute_preview(batch: PreviewBatch, steps: list[PreviewStep] | None = None,
     assert original.origins is not None  # prepare_batch establishes row lineage.
     budget.admit(*original.x.shape)
     current, _ = _finite_rows(original, warnings)
+    if current.partitions is not None and not np.any(current.partitions == "train") and any(step.enabled and step.type == "preprocessing" for step in steps):
+        warnings.append("No training sample is shown: steps that learn from data use the samples shown, so a run gives other values.")
     folds = None
     filter_info: dict[str, Any] | None = None
     augmentation: dict[str, Any] | None = None
     split_count = 0
-    traces, errors = [], []
+    traces: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
     for step in steps:
         if not step.enabled:
+            continue
+        if errors:  # The next steps would read data that the failed step did not change.
+            traces.append({"step_id": step.id, "name": step.name, "duration_ms": 0.0, "success": False,
+                           "error": f"Not run: the step {errors[0]['name']!r} failed before it.", "output_shape": None})
             continue
         step_start = time.perf_counter()
         try:

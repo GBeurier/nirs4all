@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 from n4m import roles
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 
@@ -102,9 +102,19 @@ class SupervisedWitness(TransformerMixin, BaseEstimator):
 
 def test_supervised_transform_receives_observed_y_once(batch):
     result = transform_batch(batch, SupervisedWitness())
-    np.testing.assert_array_equal(result.x, batch.x + np.mean(batch.y))
+    np.testing.assert_array_equal(result.x, batch.x + np.mean(batch.y[:12]))  # 12 training rows, then 6 test rows
     with pytest.raises(ValueError, match="observed target required"):
         transform_batch(PreviewBatch.from_arrays(batch.x), SupervisedWitness())
+
+
+@pytest.mark.parametrize("operator", [StandardScaler(), PCA(n_components=2), roles.MSC(), roles.OSC(n_components=1)], ids=lambda item: type(item).__name__)
+def test_a_step_learns_from_the_training_rows_only(batch, operator):
+    arguments = (batch.x[:12], batch.y[:12]) if isinstance(operator, roles.OSC) else (batch.x[:12],)
+    expected = clone(operator).fit(*arguments).transform(batch.x)
+    np.testing.assert_allclose(transform_batch(batch, operator).x, expected, rtol=1e-12, atol=1e-12)
+    shown = batch.take(np.arange(12, 18))  # no training row: the rows shown
+    if isinstance(operator, StandardScaler):
+        np.testing.assert_allclose(transform_batch(shown, operator).x.mean(axis=0), 0, atol=1e-12)
 
 
 def test_expansion_budget_precedes_clone_and_fit(batch):

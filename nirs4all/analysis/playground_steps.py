@@ -40,6 +40,12 @@ def sample_batch(batch: PreviewBatch, *, method: str = "all", n_samples: int = 1
     return batch.take(indices), messages
 
 
+def _learning_rows(batch: PreviewBatch) -> PreviewBatch:
+    """The training rows, as in a run. All rows without partitions, or when none of them is a training row."""
+    rows = np.flatnonzero(batch.partitions == "train") if batch.partitions is not None else np.empty(0, dtype=int)
+    return batch.take(rows) if 0 < len(rows) < len(batch.x) else batch
+
+
 def _fit_kwargs(operator: Any, batch: PreviewBatch) -> dict[str, Any]:
     signature = inspect.signature(operator.fit_transform)
     kwargs: dict[str, Any] = {}
@@ -83,7 +89,7 @@ def _output_axis(operator: Any, batch: PreviewBatch, width: int) -> tuple[np.nda
 
 
 def transform_batch(batch: PreviewBatch, operator: Any, *, limits: PreviewLimits | None = None) -> PreviewBatch:
-    """Clone and fit-transform once, tracking the true output feature axis."""
+    """Fit a clone on the training rows and transform all rows, tracking the true output feature axis."""
     budget = limits or PreviewLimits()
     budget.admit(*batch.x.shape)
     # Known resampling expansion is admitted before clone/fit/allocation.
@@ -93,7 +99,11 @@ def transform_batch(batch: PreviewBatch, operator: Any, *, limits: PreviewLimits
     if width not in (None, -1):
         budget.admit(len(batch.x), positive_count(width, "output features"))
     fitted = clone(operator)
-    transformed = fitted.fit_transform(batch.x.copy(), **_fit_kwargs(fitted, batch))
+    pool = _learning_rows(batch)
+    if pool is batch:
+        transformed = fitted.fit_transform(batch.x.copy(), **_fit_kwargs(fitted, batch))
+    else:
+        transformed = fitted.fit(pool.x, **_fit_kwargs(fitted, pool)).transform(batch.x.copy())
     if hasattr(transformed, "toarray"):
         budget.admit(*transformed.shape)
         transformed = transformed.toarray()

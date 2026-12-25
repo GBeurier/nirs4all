@@ -286,7 +286,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     its parameter `random_state`. With `np.random.default_rng()` or
     `default_rng(None)` in its code, each run still gives another result.
 - A run without `random_state` leaves the Python, NumPy and PyTorch generators
-  of your session as they were.
+  of your session as they were. Runs in several threads at the same time do not.
 - The workspace and the `.n4a` archive record the seed. `retrain` uses it,
   unless you pass `random_state`. SDK 1.10.0 reads these archives. An archive
   written by SDK 1.10.0 holds no seed: `retrain` uses 0.
@@ -909,6 +909,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   given: the result reports the metric of the winner predictions, by default the
   metric of the tuning.
 
+### Preview of steps on spectra
+
+- **Recheck what you read in a preview (`preview_arrays`, `preview_spectro_dataset`) of a
+  dataset with training and test rows.** A step that learns, such as `StandardScaler`,
+  `MSC`, `PCA`, `OSC` or `SelectKBest`, now learns from the training rows, as in a run. SDK
+  1.10.0 used the test rows too, with their targets, and did not say so. Steps that treat
+  each spectrum alone, such as `SNV` or `SavitzkyGolay`, do not change, and `run` does not change.
+- **Recheck a preview that had an error in a step.** The preview stops there and returns
+  the data before that step. SDK 1.10.0 reported the error, then applied the next steps
+  to data without the failed step.
+
 ### Filters and the order of steps
 
 - **One `n4m` filter in `exclude` after a transform judges the transformed
@@ -1295,6 +1306,9 @@ refused now get a message that says what to write instead.
   `TARGET_WORKSPACE_FORMAT`. Code that caught `ConversionRequired` catches
   `UnsupportedWorkspace` of the same module. `WorkspaceFormatInfo` has
   `supported` in place of `conversion_required` and `conversion_command`.
+- `duration_ms` in `list_pipelines()` is now `None`: the time of one pipeline is not
+  measured. SDK 1.10.0 gave the time taken to write its rows, 0 or 1 ms. `created_at` and
+  `completed_at` of `list_runs()` give the time of the whole run.
 - A default run keeps the fitted model of any pipeline that trains,
   including your own transforms, filters, estimators and Torch modules.
   A metadata branch with one model per partition and no merge keeps its
@@ -1317,7 +1331,8 @@ refused now get a message that says what to write instead.
 - Reopening a Python model from a workspace executes stored Python state.
   `predict`, `explain` and `retrain` therefore require
   `trust_host_state=True` for a project that you or someone you trust
-  wrote. A row of a run of the same session does not need it, nor does a
+  wrote. A result that comes back from another process or from a pickle file
+  needs it too. A row of a run of the same session does not need it, nor does a
   file written with `result.export("model.n4a")`. For example,
   `nirs4all.retrain(result.best, (X, y))` also works after `result.close()`.
   A row read from the workspace, or a `chain_id`, needs it.
@@ -1368,6 +1383,9 @@ refused now get a message that says what to write instead.
   or score, so no ranking returns it. SDK 1.10.0 made a run and a chain for it.
 - `query_predictions(limit=...)` returns the rows of the newest run first. SDK 1.10.0
   sorted by partition and fold, so the same limit gave other rows.
+- `created_at` of a result row is in UTC and says so (`+00:00`). SDK 1.10.0 gave
+  the local time without a zone. The tables of a workspace give UTC without a
+  zone, as before.
 - `created_at` is empty in `list_conformal_results`, `list_robustness_results` and
   `list_tuning_results`. The newest result still comes first.
 - `predict` with a row of a run made with `save_artifacts=False` raises a

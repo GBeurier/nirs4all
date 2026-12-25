@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.preprocessing import StandardScaler
 
 from nirs4all.analysis.playground_execution import execute_preview
 from nirs4all.analysis.playground_prepare import PreviewStep
@@ -79,16 +80,24 @@ def test_split_filter_augmentation_remaps_folds_targets_and_metadata(batch):
         assert not set(fold["train_indices"]) & set(fold["test_indices"])
 
 
-def test_tag_is_non_destructive_and_unknown_step_is_visible(batch):
+def test_tag_is_non_destructive(batch):
     tagged = execute_preview(batch, [PreviewStep("tag", "filter", "SampleIndexFilter", params={"indices": [1, 4], "mode": "remove", "filter_mode": "tag"})])
     np.testing.assert_array_equal(tagged["processed"]["spectra"], batch.x)
     assert tagged["filter_info"]["tagged_samples"]["SampleIndexFilter"] == [1, 4]
-    failed = execute_preview(batch, [PreviewStep("bad", "typo", "Unknown"),
-                                     PreviewStep("snv", "preprocessing", "SNV", roles.SNV())])
-    assert failed["success"] is False
-    assert failed["step_errors"][0]["step"] == "bad"
-    assert failed["execution_trace"][1]["success"] is True
-    np.testing.assert_allclose(failed["processed"]["spectra"], roles.SNV().fit_transform(batch.x))
+
+
+def test_the_preview_stops_at_the_step_that_fails(batch):
+    snv, too_wide = roles.SNV(), roles.SavitzkyGolay(window_length=51, polyorder=3)
+    result = execute_preview(batch, [PreviewStep("snv", "preprocessing", "SNV", snv),
+                                     PreviewStep("sg", "preprocessing", "SavitzkyGolay", too_wide),
+                                     PreviewStep("unknown", "typo", "Unknown"),
+                                     PreviewStep("cv", "splitting", "KFold", KFold(n_splits=3))])
+    assert result["success"] is False
+    assert [error["step"] for error in result["step_errors"]] == ["sg"]
+    assert [step["success"] for step in result["execution_trace"]] == [True, False, False, False]
+    assert result["execution_trace"][3]["error"] == "Not run: the step 'SavitzkyGolay' failed before it."
+    np.testing.assert_allclose(result["processed"]["spectra"], snv.fit_transform(batch.x))
+    assert result["folds"] is None
 
 
 def test_resampling_has_separate_original_processed_exact_axes(batch):
@@ -107,6 +116,15 @@ def test_no_hidden_cache_when_y_or_metadata_change(batch):
     result = execute_preview(changed)
     assert result["pca"]["y"][0] == original["pca"]["y"][0] + 100
     assert result["repetitions"]["n_with_reps"] == 1
+
+
+def test_a_preview_without_training_rows_says_on_what_its_steps_learn(batch):
+    from dataclasses import replace
+
+    step = PreviewStep("scale", "preprocessing", "StandardScaler", StandardScaler())
+    test_only = replace(batch, partitions=np.full(30, "test"))
+    assert "No training sample is shown" in execute_preview(test_only, [step])["warnings"][0]
+    assert execute_preview(test_only)["warnings"] == execute_preview(batch, [step])["warnings"] == []
 
 
 def test_no_targets_and_empty_filtered_cohort_do_not_invent_observations(batch):

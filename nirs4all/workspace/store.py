@@ -105,12 +105,18 @@ def _with_aggregates(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def _utc(moment: str | datetime) -> datetime:
+    """Give a stored time in UTC without a zone, as SDK 1.10.0: Excel and a comparison with a plain ``datetime`` refuse a zone."""
+    moment = datetime.fromisoformat(moment) if isinstance(moment, str) else moment
+    return moment if moment.tzinfo is None else moment.astimezone(UTC).replace(tzinfo=None)
+
+
 def _frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
     return pl.DataFrame(rows, infer_schema_length=None)
 
 
 def _prediction_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
-    return _frame([{**row, "created_at": datetime.fromisoformat(row["created_at"]) if row["created_at"] else None} for row in rows])
+    return _frame([{**row, "created_at": _utc(row["created_at"]) if row["created_at"] else None} for row in rows])
 
 
 def _aggregate_fields(row: dict[str, Any], view: dict[str, Any]) -> dict[str, Any]:
@@ -449,9 +455,9 @@ class WorkspaceStore:
                     groups[parent].update(status="incomplete", summary=None, error="A published group member was removed")
         for group in groups.values():
             group["project_id"] = group["config"].get("project_id")
-            group["created_at"] = datetime.fromisoformat(group["created_at"])
+            group["created_at"] = _utc(group["created_at"])
             if group["completed_at"] is not None:
-                group["completed_at"] = datetime.fromisoformat(group["completed_at"])
+                group["completed_at"] = _utc(group["completed_at"])
         return groups
 
     def _runs(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
@@ -514,6 +520,7 @@ class WorkspaceStore:
     @staticmethod
     def _run(entry: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
         rows = [item for chain in run["chains"] for item in chain["predictions"]]
+        started = run_timestamp(entry["run_id"], run.get("created_at"))
         summary = {
             "execution_engine": run["config"]["engine"], "num_predictions": len(rows),
             "native_score_set_available": True, **run["provenance"],
@@ -524,9 +531,9 @@ class WorkspaceStore:
             "parent_run_id": run.get("parent_run_id"), "status": run.get("status", "completed"), "error": run.get("error"),
             "config": {**run["config"], "has_refit": any(row["fold_id"] == "final" for row in rows)},
             "datasets": [run["dataset"]], "summary": summary,
-            "created_at": run_timestamp(entry["run_id"], run.get("created_at")),
+            "created_at": _utc(started) if started is not None else None,
             # A prediction timestamp cannot establish when its run completed.
-            "completed_at": datetime.fromisoformat(run["completed_at"]) if run.get("completed_at") else None,
+            "completed_at": _utc(run["completed_at"]) if run.get("completed_at") else None,
         }
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
@@ -591,7 +598,7 @@ class WorkspaceStore:
             row = self._run(entry, run)
             if status in (None, row["status"]):
                 rows.append({**row, **{key: _json(row[key]) for key in ("config", "datasets", "summary")}})
-        time = pl.Datetime("us", "UTC")
+        time = pl.Datetime("us")
         schema = {name: time if name in _tables._TIMES else pl.String for name in _tables._COLUMNS["runs"]}
         return pl.DataFrame(_page(rows, limit, offset), schema=schema)
 
@@ -948,7 +955,7 @@ class WorkspaceStore:
         expanded = chain.get("expanded_config")
         if resolved is not None:
             expanded = resolved.get(chain["config_name"]) if resolved else run["config"]["pipeline"]
-        times = [datetime.fromisoformat(row["created_at"]) for row in chain["predictions"]]
+        times = [_utc(row["created_at"]) for row in chain["predictions"]]
         started, completed = min(times), max(times)
         # ``best_val`` counts each independent unit once, so ``best_test`` does too.
         units = self._listed[entry["run_id"]][0].get((_output(chain), "test", "final"), {}).get("unit_test")
@@ -959,7 +966,9 @@ class WorkspaceStore:
             "dataset_name": run["dataset"]["name"], "dataset_hash": run["dataset"]["hash"],
             "status": "completed", "engine": run["config"]["engine"], "metric": summary["metric"],
             "best_val": summary["selection_val_score"], "best_test": best_test,
-            "created_at": started, "completed_at": completed, "duration_ms": round((completed - started).total_seconds() * 1000), "error": None,
+            "created_at": started, "completed_at": completed, "error": None,
+            # The rows are written together after the run: their times do not measure a training.
+            "duration_ms": None,
             "original_template": run["config"]["pipeline"], "expanded_config": expanded,
             "variant_id": chain["variant_id"], "generator_choices": chain.get("generator_choices") or [],
         }
@@ -1027,7 +1036,7 @@ class WorkspaceStore:
             **summary, "steps": steps, "fold_strategy": "refit_only" if artifacts else "score_only",
             "fold_artifacts": artifacts, "shared_artifacts": {}, "best_params": params,
             "relation_replay_manifest": deepcopy(run["provenance"].get("relation_replay_manifest")),
-            "created_at": min(datetime.fromisoformat(row["created_at"]) for row in chain["predictions"]),
+            "created_at": min(_utc(row["created_at"]) for row in chain["predictions"]),
         }
 
     def replay_chain(self, chain_id: str, X: np.ndarray, wavelengths: np.ndarray | None = None, *, trust_host_state: bool = False) -> np.ndarray:
@@ -1629,7 +1638,7 @@ class WorkspaceStore:
         """Read one identified output with optional native-shaped arrays."""
         row = next(self._prediction_records(prediction_id=_only(prediction_id), load_arrays=load_arrays, include_inputs=include_inputs), None)
         if row is not None:
-            row["created_at"] = datetime.fromisoformat(row["created_at"]) if row["created_at"] else None
+            row["created_at"] = _utc(row["created_at"]) if row["created_at"] else None
         return {"X": None, "spectra": None, **row} if row is not None and load_arrays else row
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:

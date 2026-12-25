@@ -1,7 +1,7 @@
 """Library child results cannot finish a Studio-owned parent run."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -22,7 +22,7 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
     running = studio_run_detail_http_inputs_v1(tmp_path, parent)
     assert running["run_detail"]["status"] == "running"
     started = datetime.fromisoformat(running["run_detail"]["created_at"])
-    assert started.tzinfo == UTC
+    assert started.tzinfo is None and abs(datetime.now(UTC).replace(tzinfo=None) - started) < timedelta(minutes=5)
     assert running["run_detail"]["completed_at"] is None
     assert running["pipeline_runtime"] == []
     assert set(running["runtime_column_provenance"].values()) == {"absent"}
