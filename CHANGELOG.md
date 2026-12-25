@@ -1016,12 +1016,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     file held one of its base models. It now holds the stack, as with test rows.
   - *A stack with named branches and test rows, in a list of pipelines.* The stack
     was exported, even when another pipeline had a better validation score.
-  - *What stays.* All scores, `cv_best`, and a stack with test rows that is the only
-    pipeline.
+  - *What stays.* All scores, and a stack with test rows that is the only pipeline.
   - *New row.* A stack without test rows now has a `final` row with its predictions
     of the training rows, as any other model. With `N4A_DAGML_INPROCESS=0`, with an
     `aggregate` in the merge or with `use_proba=True`, this row is missing. `result.best`
     is then the validation row, and the file of `result.export` holds the stack.
+- **Recheck `cv_best_score` and `cv_best` of a stack with named branches.** They are now
+  those of the final model, as `best_score`. SDK 1.10.0 gave the best branch model when its
+  validation score was better: in one example 0.753, where the stack has 1.386. The branch
+  models stay in `result.predictions`.
 - **Recheck an error that you compute from `result.best["y_pred"]` of a stack without
   test rows.** `result.best` is now the `final` row, as for any other model. Its
   predictions are those of the training rows and no longer the out-of-fold ones: in one

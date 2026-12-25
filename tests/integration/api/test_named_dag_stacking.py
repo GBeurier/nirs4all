@@ -129,3 +129,22 @@ def test_a_stack_of_averages_is_exported_when_it_is_the_best_pipeline(tmp_path):
         assert (result.best["model_name"], result.best["partition"]) == ("M", "val")
         archive = result.export(tmp_path / "model.n4a")
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, new, verbose=0).y_pred), expected, atol=1e-6)
+
+
+def test_the_best_cv_score_is_the_score_of_the_stack_and_not_of_its_best_branch() -> None:
+    import nirs4all
+
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(38, 6))
+    y = x[:, 0] * 2 + rng.normal(size=38) * 0.8
+    branches = {"branch": {"a": [Ridge()], "b": [KNeighborsRegressor(3)]}}
+    stack = [KFold(3), branches, {"merge": "predictions"}, Ridge(alpha=80.0)]
+    result = nirs4all.run(stack, (x, y, {"train": 30}), verbose=0)
+    rows = result.predictions.filter_predictions(partition="val", fold_id="avg", load_arrays=False)
+    scores = {row["branch_name"]: row["val_score"] for row in rows}
+    assert scores["a"] < scores[None]
+    assert result.cv_best_score == result.best["val_score"] == scores[None]
+    # The branch models stay in the results, and another pipeline is compared with the stack.
+    assert result.predictions.top(1, score_scope="folds", fold_id="avg")[0]["branch_name"] == "a"
+    both = nirs4all.run([stack, [KFold(3), Ridge(alpha=3.0)]], (x, y, {"train": 30}), verbose=0)
+    assert scores["a"] < both.cv_best_score == both.best["val_score"] < scores[None]

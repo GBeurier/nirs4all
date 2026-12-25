@@ -669,6 +669,7 @@ class Predictions:
         task_type: str | None = None,
         evaluation_scope: str | None = None,
         reduction_plan: Any | None = None,
+        stack_inputs: bool = True,
         **filters: Any,
     ) -> PredictionResultsList | dict[tuple, PredictionResultsList]:
         """Get top *n* predictions ranked by a metric.
@@ -735,6 +736,9 @@ class Predictions:
                 plan drives the repetition/sample aggregation ``method`` /
                 ``exclude_outliers`` (``mean`` / ``median`` / ``vote`` / ``robust``).
                 Ignored when no aggregation is active (legacy behaviour).
+            stack_inputs: ``False`` leaves out the base models of a stack with a final
+                model, which is the model to compare with the other pipelines.
+                Refit entries never hold them.
             **filters: Additional filter criteria.
 
         Returns:
@@ -761,7 +765,7 @@ class Predictions:
 
         # Phase 4: deduplicate refit (final) entries by model identity.
         candidates = self._dedupe_final_candidates(candidates, display_partition)
-        if effective_scope == "refit":
+        if effective_scope == "refit" or not stack_inputs:
             # The base models of a stack are its inputs. They do not hide the models of the other pipelines.
             roles = [row.get("stacking_role") or ((row.get("result_metadata") or {}).get("dagml_projection") or {}).get("stacking_role") for row in candidates]
             stacks = {row.get("config_name") for row, role in zip(candidates, roles, strict=True) if role == "meta"}

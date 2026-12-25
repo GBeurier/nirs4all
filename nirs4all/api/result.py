@@ -2129,24 +2129,25 @@ class RunResult:
 
         This is the prediction entry that won the cross-validation
         selection phase.  Refit entries (``fold_id="final"``) are
-        excluded from ranking.
+        excluded from ranking, and so are the base models of a stack:
+        its final model is the one that is compared, as in :attr:`best`.
 
         Returns:
             Best CV prediction dict, or empty dict if no CV predictions.
         """
         self._validate_cv_target_contexts()
         ranked = self._ranked_predictions or self.predictions
-        results = ranked.top(n=1, score_scope="folds", fold_id="macro")
+        results = ranked.top(n=1, score_scope="folds", fold_id="macro", stack_inputs=False)
         top = cast(list[dict[str, Any]], results)
         if top:
             return top[0]
 
-        results = ranked.top(n=1, score_scope="folds", fold_id="avg")
+        results = ranked.top(n=1, score_scope="folds", fold_id="avg", stack_inputs=False)
         top = cast(list[dict[str, Any]], results)
         if top:
             return top[0]
 
-        results = ranked.top(n=1, score_scope="folds")
+        results = ranked.top(n=1, score_scope="folds", stack_inputs=False)
         top = cast(list[dict[str, Any]], results)
         return top[0] if top else {}
 
