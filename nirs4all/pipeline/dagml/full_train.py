@@ -16,6 +16,7 @@ from typing import Any, cast
 import numpy as np
 
 from nirs4all.api.result import RunResult
+from nirs4all.core.exceptions import RunRefusal
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
@@ -301,21 +302,32 @@ def run_full_train(
     bind_transfer_operators(nodes, steps)
     target_inputs = bind_target_inputs(nodes, graph)
     store: dict[int, Any] = {}
+    refused: RunRefusal | None = None
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
-        return run_node(
-            task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task),
-            generated_views=fixed_views.bind_task(task) if fixed_views is not None else None,
-            graph_metadata=graph.get("metadata"),
-        )
+        nonlocal refused
+        try:
+            return run_node(
+                task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task),
+                generated_views=fixed_views.bind_task(task) if fixed_views is not None else None,
+                graph_metadata=graph.get("metadata"),
+            )
+        except RunRefusal as exc:
+            refused = exc
+            raise
 
     warnings.warn(message, NoSplitEvaluationWarning, stacklevel=2)
-    outcome = json.loads(execute(
-        json.dumps(dsl), json.dumps(envelope), json.dumps(manifests), callback, "REFIT",
-        training_sample_ids=[identity.to_wire(sample) for sample in train],
-        resource_limits_json=json.dumps(current_execution_resources().to_contract()),
-        **({"view_callback": fixed_views} if fixed_views is not None else {}),
-    ))
+    try:
+        outcome = json.loads(execute(
+            json.dumps(dsl), json.dumps(envelope), json.dumps(manifests), callback, "REFIT",
+            training_sample_ids=[identity.to_wire(sample) for sample in train],
+            resource_limits_json=json.dumps(current_execution_resources().to_contract()),
+            **({"view_callback": fixed_views} if fixed_views is not None else {}),
+        ))
+    except dag_ml.DagMlRuntimeError:
+        if refused is not None:
+            raise refused from None
+        raise
     if outcome["phase"] != "REFIT":
         raise ValueError("full-training runtime returned an unexpected phase")
     return _project_full_train(

@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 from sklearn.pipeline import Pipeline
 
+from nirs4all.data.bands import other_columns
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
 
 from .cli_runner import data_bindings_for
@@ -369,8 +370,7 @@ def _check_input_columns(estimator: Any, spectro: Any) -> None:
     given = [int(width) for width in np.atleast_1d(spectro.num_features)]
     trained = [int(width) for width in getattr(estimator, "_source_widths", None) or [getattr(estimator, "n_features_in_", None) or 0]]
     if sum(trained) and (sum(given) != sum(trained) or (len(given) > 1 and len(trained) > 1 and given != trained)):
-        raise ValueError(f"The model was trained on {' + '.join(map(str, trained))} columns, and these data have {' + '.join(map(str, given))}. "
-                         "Give the same sources and columns, in the same order")
+        raise ValueError(other_columns(trained, given))
 
 
 def _final_estimator(estimator: Any) -> Any:

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 
@@ -69,6 +70,39 @@ def test_held_out_rows_and_prediction_accept_the_same_list(case: str, tmp_path: 
 def test_inconsistent_arrays_are_refused(data: Any, message: str, tmp_path: Path) -> None:
     with pytest.raises((TypeError, ValueError), match=message):
         nirs4all.run([Ridge()], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
+
+
+class RowMean(StandardScaler):
+    """It reads any number of columns."""
+
+    def fit(self, X: np.ndarray, y: Any = None, sample_weight: Any = None) -> Any:
+        return self
+
+    def transform(self, X: np.ndarray, copy: Any = None) -> np.ndarray:
+        return np.asarray(X).mean(axis=1, keepdims=True)
+
+
+@pytest.mark.parametrize("steps", [
+    [{"feature_augmentation": [StandardScaler(), MinMaxScaler()], "action": "extend"}, KFold(3), Ridge()],
+    [{"concat_transform": [MinMaxScaler(), StandardScaler()]}, KFold(3), Ridge()],
+    [KFold(3), {"branch": [[StandardScaler(), Ridge()], [MinMaxScaler(), Ridge()]]}, {"merge": "predictions"}, Ridge()],
+    [StandardScaler(), KFold(3), {"model": {"class": "n4m.roles.PLSRegression", "params": {"n_components": 2}}}],
+], ids=["feature_augmentation", "concat_transform", "stack", "n4m model"])
+def test_every_recipe_gives_both_numbers_of_columns(steps: list[Any], tmp_path: Path) -> None:
+    x = SOURCES["one source"][0]
+    with nirs4all.run(steps, (x, x[:, 0]), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+        for source in ({"model": archive}, {"model": result.best, "trust_host_state": True}):
+            with pytest.raises(ValueError, match=r"^The model was trained on 12 columns, and these data have 9\."):
+                nirs4all.predict(data=x[:, :9], **source)
+
+
+def test_a_recipe_that_reads_any_number_of_columns_still_predicts(tmp_path: Path) -> None:
+    x = SOURCES["one source"][0]
+    with nirs4all.run([RowMean(), KFold(3), Ridge()], (x, x[:, 0]), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    expected = Ridge().fit(RowMean().transform(x), x[:, 0]).predict(RowMean().transform(x[:, :9]))
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:, :9]).y_pred), expected, rtol=1e-4, atol=1e-5)
 
 
 def test_prediction_with_other_columns_gives_both_numbers(tmp_path: Path) -> None:

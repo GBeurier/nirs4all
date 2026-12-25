@@ -4,5 +4,9 @@ class NAError(Exception):
     pass
 
 
+class RunRefusal(ValueError):
+    """A refusal written for the user. The runner raises it alone, without the traceback that DAG-ML adds to other errors."""
+
+
 class MethodsFitInputError(ValueError):
     """A required Methods fit input cannot be resolved for the training rows."""

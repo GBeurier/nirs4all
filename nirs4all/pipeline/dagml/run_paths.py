@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 _operator_is_stateless = TransformerMixinController._is_stateless
 
 
-class DuplicationBranchMergeTransformer:
+class DuplicationBranchMergeTransformer(TransformerMixin, BaseEstimator):
     """Sklearn-compatible fold-local transformer for legacy duplication feature merges.
 
     The native concrete path fits this transformer inside each dag-ml fold. Each branch transform chain is
@@ -86,6 +86,9 @@ class DuplicationBranchMergeTransformer:
         if self.merge_mode == "all":
             blocks += [self._as_2d(fitted["model"].predict(block)) for fitted, block in zip(self._fitted_branches, blocks, strict=True)]
         return np.concatenate(blocks, axis=1)
+
+    def __sklearn_is_fitted__(self) -> bool:
+        return hasattr(self, "_fitted_branches")
 
     def _validate(self) -> None:
         if self.merge_mode not in ("features", "all"):
@@ -133,14 +136,11 @@ class DuplicationBranchMergeTransformer:
         return self._as_2d(current)
 
 
-class DuplicationFusionEstimator(RegressorMixin, DuplicationBranchMergeTransformer, BaseEstimator):
+class DuplicationFusionEstimator(RegressorMixin, DuplicationBranchMergeTransformer):
     """Fit branch-local models on one native training pool and average predictions."""
 
     def __init__(self, branches: list[dict[str, Any]], merge_mode: str = "all") -> None:
         super().__init__(branches, merge_mode)
-
-    def __sklearn_is_fitted__(self) -> bool:
-        return hasattr(self, "_fitted_branches")
 
     def predict(self, X: Any) -> np.ndarray:
         predictions = [

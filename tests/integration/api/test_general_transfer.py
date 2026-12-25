@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from sklearn.base import clone
+from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
@@ -194,3 +195,18 @@ def test_transfer_trains_on_the_training_rows_when_the_data_declare_validation_a
     scaler = StandardScaler().fit(x)
     expected = Ridge().fit(scaler.transform(new[:30]), new_y[:30]).predict(scaler.transform(x))
     np.testing.assert_allclose(np.ravel(nirs4all.predict(exported, x, verbose=0).y_pred), expected, atol=1e-6)
+
+
+def test_transfer_keeps_the_fitted_branches_of_a_feature_merge(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    rng = np.random.default_rng(8)
+    old, new = rng.normal(size=(36, 5)), rng.normal(size=(24, 5)) + 1
+    target = 2 * new[:, 3] - new[:, 0]
+    with nirs4all.run([KFold(3), {"branch": [[StandardScaler()], [PCA(2)]]}, {"merge": "features"}, {"model": Ridge()}],
+                      (old, old[:, 0]), verbose=0, save_charts=False) as first:
+        source = first.export(tmp_path / "source.n4a")
+    with nirs4all.retrain(source, (new, target), mode="transfer", verbose=0, save_charts=False) as result:
+        archive = result.export(tmp_path / "transferred.n4a")
+    scaler, pca = StandardScaler().fit(old), PCA(2).fit(old)
+    merged, rows = (np.hstack([scaler.transform(x), pca.transform(x)]) for x in (new, old))
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, old, verbose=0).y_pred), Ridge().fit(merged, target).predict(rows), rtol=1e-4, atol=1e-5)

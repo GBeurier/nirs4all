@@ -30,6 +30,7 @@ import pickle
 from pathlib import Path
 from typing import Any
 
+from nirs4all.core.exceptions import RunRefusal
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec
 
 from .cancellation import DagRunCancelled
@@ -174,10 +175,10 @@ def run_cv_refit_bundle(
     if diagram is not None:
         diagram.open(graph, dsl, envelope)
 
-    cancelled: DagRunCancelled | None = None
+    stopped: DagRunCancelled | RunRefusal | None = None
 
     def op_callback(task: dict[str, Any]) -> dict[str, Any]:
-        nonlocal cancelled
+        nonlocal stopped
         if view_store is not None and task["node_plan"]["kind"] in {"model", "tuner", "transform"} and not task.get("data_view_receipts"):
             raise ValueError("generated model or transform task is missing native data-view receipts")
         generated_views = view_store.bind_task(task) if view_store is not None and task.get("data_view_receipts") else None
@@ -187,9 +188,9 @@ def run_cv_refit_bundle(
         try:
             result = run_node(task, resolver, nodes.__getitem__, store, edges, target_inputs(task), sample_metadata, generated_views,
                               graph_metadata=graph.get("metadata"))
-        except DagRunCancelled as exc:
+        except (DagRunCancelled, RunRefusal) as exc:
             # The native bridge wraps Python callback failures in DagMlRuntimeError.
-            cancelled = exc
+            stopped = exc
             raise
         if observer is not None:
             observer.task(progress_bundle, progress_folds, task, node, completed=True)
@@ -218,8 +219,8 @@ def run_cv_refit_bundle(
             if payload["phase"] != "REFIT":
                 raise ValueError("selected operator returned an unexpected phase")
     except dag_ml_ext.DagMlRuntimeError:
-        if cancelled is not None:
-            raise cancelled from None
+        if stopped is not None:
+            raise stopped from None
         raise
     finally:
         clear_cv_weight_transfers(store)

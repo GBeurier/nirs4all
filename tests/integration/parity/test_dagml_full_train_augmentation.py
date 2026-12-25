@@ -1147,7 +1147,7 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
     with pytest.raises(ValueError, match="metadata columns must match X row count"):
         nirs4all.predict(archive, {"X": test_features, "metadata": {"group": test_groups[:-1]}})
     assert executions == ["PREDICT"]
-    with pytest.raises(_dag_ml.DagMlRuntimeError, match="features"):
+    with pytest.raises(ValueError, match=r"^The model was trained on 200 columns, and these data have 199\."):
         nirs4all.predict(archive, {"X": test_features[:, :-1], "metadata": {"group": test_groups}})
     assert executions == ["PREDICT", "PREDICT"]
 

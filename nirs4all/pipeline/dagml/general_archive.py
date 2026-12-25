@@ -10,8 +10,8 @@ import hashlib
 import math
 import tempfile
 import warnings
-from collections.abc import Mapping
-from contextlib import nullcontext
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -468,12 +468,14 @@ def predict_general_archive(
         )
     else:
         spectro = _materialize_dataset(data)
+        bands, source_index = loaded["manifest"].get("training_bands"), source_read(loaded["manifest"], output)
         if not axis_checked:
-            spectro = align_new_data(loaded["manifest"].get("training_bands"), spectro, source_read(loaded["manifest"], output))
-        values, metadata = predict_captured_artifact(
-            loaded["artifact"], spectro, pipeline=loaded["pipeline"],
-            target_names=loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,
-        )
+            spectro = align_new_data(bands, spectro, source_index)
+        with _explain_other_columns(bands, spectro, source_index):
+            values, metadata = predict_captured_artifact(
+                loaded["artifact"], spectro, pipeline=loaded["pipeline"],
+                target_names=loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,
+            )
     metadata.update({
         "archive_fingerprint": loaded["archive_fingerprint"],
         "artifact_integrity_verified": loaded["artifact_integrity_verified"],
@@ -484,6 +486,25 @@ def predict_general_archive(
     if source_sample_ids is not None:
         metadata["source_sample_ids"] = source_sample_ids
     return _captured_predict_result(values, metadata, loaded["model_name"], loaded["artifact"])
+
+
+@contextmanager
+def _explain_other_columns(training: list[dict[str, Any]] | None, spectro: Any, source: int | None = None) -> Iterator[None]:
+    """Name both numbers of columns when a step fails and they differ. A step that accepts any number still predicts.
+
+    The arguments are those of :func:`nirs4all.data.bands.align_new_data`.
+    """
+    import dag_ml
+
+    from nirs4all.data.bands import dataset_bands, other_columns
+
+    try:
+        yield
+    except dag_ml.DagMlRuntimeError as error:
+        widths, new = ([len(bands["kept"]) for bands in sources or ()] for sources in (training, dataset_bands(spectro)))
+        if widths and new and sum(new) != sum(widths) and (source is None or new != [widths[source]]):
+            raise ValueError(other_columns(widths, new)) from error
+        raise
 
 
 def predict_general_result(result: Any, data: Any) -> PredictResult:
@@ -506,9 +527,10 @@ def predict_general_result(result: Any, data: Any) -> PredictResult:
     artifact = artifacts[0]
     spectro = _materialize_dataset(data)
     spectro = align_new_data(result._dagml_training_bands, spectro)
-    values, metadata = predict_captured_artifact(
-        artifact, spectro, pipeline=[{"model": artifact["estimator"]}], target_names=result._dagml_target_names,
-    )
+    with _explain_other_columns(result._dagml_training_bands, spectro):
+        values, metadata = predict_captured_artifact(
+            artifact, spectro, pipeline=[{"model": artifact["estimator"]}], target_names=result._dagml_target_names,
+        )
     metadata["portable"] = False
     metadata["training_evaluation"] = {name: item["evaluation"] for name, item in result.per_dataset.items() if "evaluation" in item}
     return _captured_predict_result(values, metadata, result.best.get("model_name", ""), artifact)

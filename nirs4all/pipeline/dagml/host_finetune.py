@@ -514,7 +514,8 @@ def run_scoped_finetune(
             manager._enqueue_force_params(optimizer, slots, params["force_params"])  # noqa: SLF001
         study = None
     else:
-        from nirs4all.optimization.optuna import OptunaManager
+        from nirs4all.core.exceptions import RunRefusal
+        from nirs4all.optimization.optuna import OptunaManager, optuna
 
         manager = OptunaManager()
         manager._configure_logging(params.get("verbose", 0))  # noqa: SLF001
@@ -532,7 +533,10 @@ def run_scoped_finetune(
         # Enqueue a forced baseline only after distinguishing a new study
         # from a resume. A WAITING trial has no DAG checkpoint yet.
         forced = study_params.pop("force_params", None)
-        study = manager._create_study(study_params)  # noqa: SLF001 -- reuse optimizer-owned sampler grammar
+        try:
+            study = manager._create_study(study_params)  # noqa: SLF001 -- reuse optimizer-owned sampler grammar
+        except optuna.exceptions.DuplicatedStudyError:
+            raise RunRefusal(f"The storage already holds the study {params['study_name']!r}. Write \"resume\": True in finetune_params to continue it, or give another study_name.") from None
         saved_checkpoint = study.user_attrs.get(_NATIVE_CHECKPOINT_ATTR)
         if study.trials:
             if not params.get("resume") or not isinstance(saved_checkpoint, dict):

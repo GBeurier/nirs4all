@@ -342,6 +342,9 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
     first_score = result.cv_best_score
     result.close()
 
+    start = "^" if mechanism == "in_process" else ""
+    with pytest.raises((ValueError, RuntimeError), match=rf"""{start}The storage already holds the study 'dag'\. Write "resume": True in finetune_params"""):
+        nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False)
     resumed = nirs4all.run(
         [KFold(2), {"model": PLSRegression(), "finetune_params": {**base, "study_name": "dag", "resume": True}}],
         (X, y), engine="dag-ml", save_charts=False,

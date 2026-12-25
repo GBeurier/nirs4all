@@ -238,6 +238,12 @@ def _align_part(training: list[SourceBands], source: int, whole: SourceBands, ma
     return dataset.with_bands([columns], None)
 
 
+def other_columns(training: Sequence[int], new: Sequence[int]) -> str:
+    """Say that the numbers of columns of the sources differ."""
+    return (f"The model was trained on {' + '.join(map(str, training))} columns, and these data have {' + '.join(map(str, new))}. "
+            "Give the same sources and columns, in the same order")
+
+
 def align_new_data(training: list[SourceBands] | None, dataset: Any, source: int | None = None) -> Any:
     """Return new data with the bands of the training data, or refuse other bands.
 

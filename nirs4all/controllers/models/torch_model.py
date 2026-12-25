@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from nirs4all.controllers.registry import register_controller
+from nirs4all.core.exceptions import RunRefusal
 from nirs4all.core.logging import get_logger
 from nirs4all.utils.backend import is_available, is_gpu_available, require_backend
 
@@ -97,12 +98,15 @@ def _classification_loss(model: Any, outputs: Any, loss: Any, num_classes: int |
         A function of the outputs and the column of class numbers.
 
     Raises:
-        ValueError: If the network has several outputs, but fewer than classes.
+        RunRefusal: If the network has several outputs, but fewer than classes, or one output with ``CrossEntropyLoss``.
     """
     width = outputs.shape[1] if outputs.ndim == 2 else 0
     if num_classes and width != 1 and width < num_classes:
-        raise ValueError(f"The network gives outputs of shape {tuple(outputs.shape)} for {len(outputs)} rows, and the training rows have {num_classes} classes. Give it one output "
+        raise RunRefusal(f"The network gives outputs of shape {tuple(outputs.shape)} for {len(outputs)} rows, and the training rows have {num_classes} classes. Give it one output "
                          "per class, with the loss 'CrossEntropyLoss'. For two classes, one output with the loss 'BCEWithLogitsLoss' is also possible.")
+    if width == 1 and (num_classes or 2) > 1 and isinstance(loss, nn.CrossEntropyLoss):
+        raise RunRefusal(f"CrossEntropyLoss needs one output per class. The network has one output, and the training rows have {num_classes or 'several'} classes. Give it one output per class"
+                         f"{', or keep one output with the loss BCEWithLogitsLoss' if num_classes == 2 else ''}")
     model._nirs4all_classes = num_classes
     if num_classes and width > num_classes:
         warnings.warn(f"The network has {width} outputs and the training rows have {num_classes} classes: the predictions use the first {num_classes} outputs only.",
@@ -466,7 +470,7 @@ class PyTorchModelController(BaseModelController):
         elif task_type == 'binary_classification' and hasattr(model, '_nirs4all_probabilities'):  # One output for two classes.
             predictions = (predictions > (0.5 if model._nirs4all_probabilities else 0.0)).astype(np.float32)
         elif task_type == 'multiclass_classification' and classes:  # One output for all classes: the nearest class number.
-            predictions = np.clip(np.rint(predictions), 0, classes - 1)
+            predictions = np.clip(np.rint(predictions), 0, classes - 1) + 0.0  # 0, not -0
         elif predictions.ndim == 1:
             predictions = predictions.reshape(-1, 1)
 

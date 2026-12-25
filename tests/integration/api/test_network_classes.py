@@ -122,6 +122,7 @@ def test_one_output_for_three_classes_fits_the_class_number_with_a_warning(tmp_p
     own = np.clip(np.rint(X[TRAIN:] @ weight.T + bias), 0, 2).ravel()
     with pytest.warns(UserWarning, match="MSELoss fits every output"), _run(tmp_path, _network(1), X, np.array([1, 3, 5])[codes], **loss) as result:
         assert result.best_final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own))
+        assert not np.signbit(result.best_final["y_pred"]).any()  # The class is 0, not -0.
         assert np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TRAIN:], verbose=0).y_pred).tolist() == np.array([1, 3, 5])[own.astype(int)].tolist()
 
 
@@ -131,8 +132,17 @@ def test_a_loss_for_measured_values_warns_and_fewer_outputs_than_classes_are_ref
         warnings.simplefilter("always")
         _run(tmp_path, _network(3), X, codes, loss="MSELoss").close()
     assert any("MSELoss fits every output" in str(item.message) and "'CrossEntropyLoss'" in str(item.message) for item in caught)
-    with pytest.raises(dag_ml.DagMlRuntimeError, match="the training rows have 3 classes. Give it one output per class, with the loss 'CrossEntropyLoss'"):
+    with pytest.raises(ValueError, match=r"^The network gives outputs of shape \(40, 2\) .* the training rows have 3 classes. Give it one output per class, with the loss 'CrossEntropyLoss'"):
         _run(tmp_path, _network(2), X, codes)
+
+
+@pytest.mark.parametrize(("classes", "advice"), [(3, "$"), (2, ", or keep one output with the loss BCEWithLogitsLoss$")])
+@pytest.mark.parametrize("splitter", [True, False])
+def test_one_output_with_the_cross_entropy_is_refused_in_one_sentence(tmp_path, classes, advice, splitter):
+    X, codes, _ = _rows(classes)
+    steps = [StratifiedKFold(3)] * splitter + [{"model": _network(1), "train_params": {"epochs": 1, "loss": "CrossEntropyLoss"}}]
+    with pytest.raises(ValueError, match=rf"^CrossEntropyLoss needs one output per class\. .* have {classes} classes\. Give it one output per class{advice}"):
+        nirs4all.run(steps, (X, codes), verbose=0, save_charts=False, gpu_devices=[], workspace_path=tmp_path)
 
 
 def test_tensorflow_and_jax_classifiers_share_the_rule(monkeypatch):

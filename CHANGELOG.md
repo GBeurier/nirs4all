@@ -1179,6 +1179,9 @@ refused now get a message that says what to write instead.
   `nirs4all.core.logging.configure_logging`. It closed the file, which got no message of the
   run. The help of `run` no longer offers `log_file`, `log_format` and `show_spinner=True`,
   which it refuses. The refusal of a log option names `configure_logging`.
+- Three errors are one sentence that says what to write, and a `ValueError`: a PyTorch
+  classifier with one output and `CrossEntropyLoss`, a network with fewer outputs than classes,
+  and a `study_name` that the storage already holds without `resume`. They ended a traceback.
 
 ### Calibration and prediction
 
@@ -1321,6 +1324,11 @@ refused now get a message that says what to write instead.
   `predict`, `explain` and `retrain` put the sources in the order of the training. When only
   some names are the same, a warning says so, and a name at another place is refused. Arrays,
   files without an `id`, and models saved before this version are read by position, as before.
+- `predict` on another number of columns than the training data gives both numbers for every
+  recipe, also after `feature_augmentation`, `concat_transform`, a stack or an `n4m` step. A
+  model file of 1.10 gives them when its first step knows its number of columns.
+- `retrain(mode="transfer")` runs for a model trained on `{"merge": "features"}`. It keeps the
+  fitted branches and fits the model on their columns. It stopped with a traceback.
 
 ### Classifiers and networks
 
@@ -1427,6 +1435,8 @@ refused now get a message that says what to write instead.
   the last classes.
 - In a notebook on a machine without a display, such as a server, the figures of `explain`
   appear in the page. They were closed, with a warning in the log only.
+- The class numbers of a PyTorch network with one output for three classes or more no longer
+  hold `-0.0`.
 
 ### Workspaces
 
