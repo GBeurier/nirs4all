@@ -12,6 +12,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, StratifiedKFold, cross_val_predict
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.svm import LinearSVC
@@ -153,6 +154,80 @@ def test_an_unusual_predict_proba_is_left_out(spectra: Any, tmp_path: Path, kind
         np.testing.assert_array_equal(np.ravel(predicted.y_pred), LogisticRegression().fit(x, y).predict(new))
     assert set(np.ravel(predicted.y_pred)) <= set(y)
     assert predicted.y_proba is None
+
+
+class _Some(KNeighborsClassifier):
+    """The rows of ``predict_proba`` sum to 3 after a fit on ``rows`` rows, or without the row that starts with ``absent``.
+
+    With ``size``, only the predictions of ``size`` rows are not valid. ``bad`` is a number of neighbors.
+    """
+
+    def __init__(self, rows: int = 0, absent: float | None = None, bad: int = 0, size: int = 0, n_neighbors: int = 3) -> None:
+        super().__init__(n_neighbors=n_neighbors)
+        self.rows, self.absent, self.bad, self.size = rows, absent, bad, size
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "_Some":
+        self.valid_ = len(X) != self.rows and (self.absent is None or bool(np.isclose(X[:, 0], self.absent, atol=1e-5).any())) and self.n_neighbors != self.bad
+        return super().fit(X, y)
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        return super().predict_proba(X) * (1 if self.valid_ or self.size not in (0, len(X)) else 3)
+
+
+@pytest.fixture(scope="module")
+def two_classes() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(100, 6))
+    y = (x[:, 0] + 0.8 * rng.normal(size=100) > 0).astype(int)
+    return x[:60], y[:60], x[60:], y[60:]
+
+
+@pytest.mark.parametrize(("invalid", "place"), [("", ""), ("first fold", "in fold 0"), ("last fold", "in fold 2"), ("final", "in the final model")])
+def test_probabilities_that_only_some_models_give(two_classes: Any, tmp_path: Path, invalid: str, place: str) -> None:
+    """Every stored average has its probabilities beside it, or it counts votes."""
+    x, y, new, truth = two_classes
+    model = {"": _Some(), "final": _Some(rows=60), "first fold": _Some(absent=float(x[0, 0])), "last fold": _Some(absent=float(x[59, 0]))}[invalid]
+    folds = [KNeighborsClassifier(3).fit(x[train], y[train]) for train, _ in KFold(3).split(x)]
+    mean = np.mean([fold.predict_proba(new) for fold in folds], axis=0)
+    votes = np.mean([fold.predict(new) for fold in folds], axis=0) > 0.5
+    with warnings.catch_warnings(record=True) as given:
+        warnings.simplefilter("always")
+        result = nirs4all.run([KFold(3), model], {"train_x": x, "train_y": y, "test_x": new, "test_y": truth}, verbose=0, save_charts=False, workspace_path=tmp_path)
+    texts = [str(item.message) for item in given if "probabilities of _Some are left out" in str(item.message)]
+    assert len(texts) == bool(invalid) and all(place in text and "sum to one" in text for text in texts)
+    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions(load_arrays=True)}
+    average = rows["avg", "test"]
+    without = {key for key, row in rows.items() if row.get("y_proba") is None or not np.size(row["y_proba"])}
+    if invalid.endswith("fold"):
+        assert without == set(rows)
+        np.testing.assert_array_equal(np.ravel(average["y_pred"]), votes)
+        assert average["test_score"] == pytest.approx(0.6416, abs=5e-5)
+    else:
+        assert without == ({("final", "train"), ("final", "test")} if invalid else set())
+        np.testing.assert_allclose(average["y_proba"], mean, rtol=0, atol=1e-12)
+        np.testing.assert_array_equal(np.ravel(average["y_pred"]), mean.argmax(axis=1))
+        assert average["test_score"] == pytest.approx(0.6917, abs=5e-5)
+    assert result.best_score == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
+    predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), new, verbose=0)
+    assert (predicted.y_proba is None) == (invalid == "final")
+
+
+def test_a_model_without_folds_keeps_no_part_of_its_probabilities(two_classes: Any, tmp_path: Path) -> None:
+    x, y, new, truth = two_classes
+    with pytest.warns(UserWarning, match="probabilities of _Some are left out: in the final model"):
+        result = nirs4all.run([_Some(rows=60, size=40)], {"train_x": x, "train_y": y, "test_x": new, "test_y": truth}, verbose=0, save_charts=False, workspace_path=tmp_path)
+    assert result.best_score == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
+    assert not any(np.size(row["y_proba"]) for row in result.predictions.filter_predictions(load_arrays=True) if row.get("y_proba") is not None)
+
+
+def test_another_value_of_a_choice_does_not_remove_the_probabilities(two_classes: Any, tmp_path: Path) -> None:
+    x, y, _, _ = two_classes
+    steps = [KFold(3), {"model": _Some(bad=1), "_grid_": {"n_neighbors": [7, 1]}}]
+    with pytest.warns(UserWarning, match="probabilities of _Some are left out: in fold 0") as given:
+        result = nirs4all.run(steps, (x, y), verbose=0, save_charts=False, workspace_path=tmp_path)
+    assert sum("are left out" in str(item.message) for item in given) == 1
+    (final,) = result.predictions.filter_predictions(fold_id="final", partition="train", load_arrays=True)
+    np.testing.assert_allclose(final["y_proba"], KNeighborsClassifier(7).fit(x, y).predict_proba(x), rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("model", [LinearSVC(), Ridge()], ids=["no predict_proba", "regressor"])

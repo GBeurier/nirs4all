@@ -1272,8 +1272,11 @@ refused now get a message that says what to write instead.
   vote, as in every other recipe.
 - A classifier whose `predict_proba` does not give one column for each class of
   `classes_`, with rows that sum to one, still runs without a splitter, and now also
-  with one. A warning says that its probabilities are left out. A stack that learns
-  from these probabilities stays refused.
+  with one. A warning names the first fold, or the final model, and the reason.
+  When a fold has no valid probabilities, no row of this model has them, and its rows
+  `avg` and `w_avg` count votes. When only the final model has none, only its rows
+  lack them, and all scores are those of SDK 1.10.0. A stack that learns from
+  these probabilities stays refused.
 - **Recheck classifications whose targets were added with several calls of
   `add_targets`.** Two classes that first appeared in two different later calls
   became one class. With a new class between the first ones, the workspace did

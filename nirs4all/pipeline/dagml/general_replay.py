@@ -279,7 +279,7 @@ def predict_captured_artifact(
         }
         probabilities: list[dict[str, Any]] = []
         if probability_classes is not None:
-            with _optional_probabilities(model_id, _final_estimator(estimator), {}, required=late_contract is not None):
+            with _optional_probabilities(task, _final_estimator(estimator), {}, probabilities, required=late_contract is not None):
                 if isinstance(estimator, _DagmlNativeStackingModel):
                     distribution = estimator.predict_proba_numeric(x, **options)
                 else:

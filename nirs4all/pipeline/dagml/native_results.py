@@ -750,9 +750,10 @@ def _classification_axes(
             outputs.append((row, report, (report["producer_node"], report["producer_port"], row["variant_id"])))
     averaged = {key for row, _, key in outputs if row["y_proba"]}
     for row, report, key in outputs:
-        # When folds repeat samples, "avg" and "w_avg" count votes. Only these rows can lack probabilities.
+        # Two kinds of rows can lack probabilities: "avg" and "w_avg" count votes when folds repeat samples,
+        # and the final model can have an unusual `predict_proba`.
         voted = report["partition"] == "validation" and report["fold_id"] in ("avg", "w_avg")
-        if key in averaged and not row["y_proba"] and not voted:
+        if key in averaged and not row["y_proba"] and not voted and report["fold_id"] is not None:
             raise ValueError("Incomplete probability evidence for a fixed class output")
         if key not in axes:
             node, port, variant = key

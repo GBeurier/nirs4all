@@ -1943,17 +1943,33 @@ def _probability_block(
 
 
 @contextmanager
-def _optional_probabilities(node_id: str, estimator: Any, model_store: MutableMapping[Any, Any], *, required: bool) -> Any:
-    """Leave out the probabilities of an unusual ``predict_proba``, with one warning, when nothing else reads them."""
+def _optional_probabilities(
+    task: dict[str, Any], estimator: Any, model_store: MutableMapping[Any, Any], probabilities: list[dict[str, Any]], *, required: bool,
+) -> Any:
+    """Leave out the ``probabilities`` of a model with an unusual ``predict_proba``, with one warning, when nothing else reads them.
+
+    A model has probabilities for all its rows or for none, so the blocks that it already gave are removed.
+    """
     try:
         yield
     except Exception as error:  # noqa: BLE001 - predict_proba is code of the user
         if required:
             raise
-        model_store["no_class_probabilities", node_id] = True
+        from .result import _legacy_fold_id
+
+        probabilities.clear()
+        model_store["no_class_probabilities", task["node_plan"]["node_id"], task.get("variant_id")] = True
         name = type(getattr(estimator, "_final_estimator", estimator)).__name__
-        warnings.warn(f"The class probabilities of {name} are left out: {error}. `predict_proba` must give one column for each class of `classes_`. "
-                      "The predicted classes and their scores stay the same.", stacklevel=3)
+        where, effect = {
+            "FIT_CV": (f"in fold {_legacy_fold_id(task.get('fold_id') or '')}, ",
+                       "The results have no probabilities of this model, and its averages over folds count votes. Its other scores stay the same."),
+            "REFIT": ("in the final model, ", "Only the rows of the final model have no probabilities. The scores stay the same."),
+        }.get(task["phase"], ("", "The predicted classes stay the same."))
+        text = (f"The class probabilities of {name} are left out: {where}{error}. "
+                f"`predict_proba` must give one column for each class of `classes_`, and rows that sum to 1. {effect}")
+        if ("warned", text) not in model_store:
+            model_store["warned", text] = True
+            warnings.warn(text, stacklevel=3)
 
 
 def run_model_node(
@@ -2758,13 +2774,14 @@ def run_model_node(
         capture = (not proba_output and len(fitted_names) == 1 and target_domain_policy is None
                    and not (votes_over_folds and partition == "validation")
                    and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
-                   and callable(getattr(estimator, "predict_proba", None)) and ("no_class_probabilities", node_id) not in model_store)
+                   and callable(getattr(estimator, "predict_proba", None))
+                   and ("no_class_probabilities", node_id, task.get("variant_id")) not in model_store)
         if target_domain_policy is not None and phase == "REFIT" and partition == "final" and callable(getattr(estimator, "predict_proba", None)):
             from .target_domains import NO_LEARNED_BIN_PROBABILITIES
 
             warnings.warn(NO_LEARNED_BIN_PROBABILITIES, stacklevel=2)
         if dual_probability_output or capture:
-            with _optional_probabilities(node_id, estimator, model_store, required=dual_probability_output):
+            with _optional_probabilities(task, estimator, model_store, classification_probabilities, required=dual_probability_output):
                 distribution = _predict(spec_ids, spec_include_augmented, view_partition, features, options, full_probabilities=True)
                 if dual_probability_output:
                     predictions.append({
@@ -3054,7 +3071,7 @@ def run_meta_model_node(
                           *, trace_specs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         required = probability_output or dual_probability_output
         capture = required or (resolver._dataset.is_classification and callable(getattr(estimator, "predict_proba", None))
-                               and ("no_class_probabilities", node_id) not in model_store)
+                               and ("no_class_probabilities", node_id, task.get("variant_id")) not in model_store)
         distribution = _probability_matrix(estimator, features, len(sample_ids)) if required else None
         if probability_output:
             # Scalar projection for the next stack, never a nominal decision.
@@ -3073,7 +3090,7 @@ def run_meta_model_node(
         if (capture and (phase != "PREDICT" or not probability_output)
                 and not (votes_over_folds and partition == "validation")):
             fixed = phase == "FIT_CV" and resolver._dataset.is_classification and not probability_output
-            with _optional_probabilities(node_id, estimator, model_store, required=required):
+            with _optional_probabilities(task, estimator, model_store, fold_class_probabilities, required=required):
                 rows = _probability_matrix(estimator, features, len(sample_ids)) if distribution is None else distribution
                 fold_class_probabilities.append(_probability_block(
                     primary, estimator, rows.tolist(), hard=not probability_output,

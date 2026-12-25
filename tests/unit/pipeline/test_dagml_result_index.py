@@ -117,3 +117,23 @@ def test_non_sample_level_aggregated_block_is_skipped() -> None:
         ],
     }
     assert _index_sample_blocks([result]) == {}
+
+
+def test_one_fold_without_probabilities_removes_those_of_the_others() -> None:
+    """DAG-ML counts votes then, so no row may show probabilities. The final model alone does not remove them."""
+    def frame(fold: str | None, partition: str, given: bool) -> dict:
+        key = {"producer_node": "model:0", "partition": partition, "fold_id": fold, "sample_ids": ["s1"]}
+        distribution = {**key, "class_labels": [0.0, 1.0], "values": [[0.2, 0.8]], "point_is_class_label": True}
+        return {
+            "node_id": "model:0", "predictions": [{**key, "values": [[1.0]], "target_names": ["y"]}],
+            "regression_targets": [{"level": "sample", "unit_ids": _unit_ids(["s1"]), "values": [[1.0]], "target_names": ["y"]}],
+            "classification_probabilities": [distribution] if given else [],
+        }
+
+    def kept(valid: dict[str | None, bool]) -> set[str | None]:
+        # A fold of one group can have test rows and no validation rows.
+        index = _index_sample_blocks([frame(fold, "test", given) for fold, given in valid.items()])
+        return {fold for (_, _, fold), (block, _) in index.items() if "y_proba" in block}
+
+    assert kept({"fold0": True, "fold1": False}) == set()
+    assert kept({"fold0": True, "fold1": True, None: False}) == {"fold0", "fold1"}
