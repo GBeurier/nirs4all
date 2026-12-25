@@ -15,6 +15,11 @@
   forests, and the fingerprints depended on the locale of the R session. Rows and
   values were always matched by ID. Names in lower case without punctuation keep every
   result. The levels of predicted text classes follow the same order; a factor keeps yours.
+- **Changed default values.** A new training uses the defaults of n4m 1.11. They changed for
+  AOM and POP PLS, robust, locally weighted, sparse, interval and random-subspace PLS, REP and
+  the filter `filters.y_outlier`. Example: a sparse PLS-DA now gives the class with a linear
+  discriminant; `classifier = "indicator"` gives the former result. NEWS of n4m 1.11 has each
+  value. Parameters that you write yourself do not change.
 - A trained pipeline saved with n4m 1.10 predicts as before, and `nirs4all_retrain()`
   fits it with the values it was trained with, also when a later version wrote it again.
   This holds for the files of `nirs4all_save()` and for the exported envelopes.
