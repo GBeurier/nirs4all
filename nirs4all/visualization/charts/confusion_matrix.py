@@ -148,7 +148,7 @@ class ConfusionMatrixChart(BaseChart):
                 aggregate_method=aggregate_method,
                 aggregate_exclude_outliers=aggregate_exclude_outliers,
                 score_scope=score_scope,
-                group_by=['model_name'],  # Keep only the best entry per model_name
+                group_by=['model_name', 'chain_id'],  # Keep only the best entry per trained variant
                 **ds_filters
             )
 
@@ -156,8 +156,9 @@ class ConfusionMatrixChart(BaseChart):
             if top_preds:
                 top_preds = [p for p in top_preds if 'classification' in str(p.get('task_type', '')).lower()]
 
-            # Keep only the top-k unique models after deduplication.
+            # Keep only the top-k variants after deduplication.
             top_preds = top_preds[:k]
+            model_names = [pred.get('model_name', 'Unknown') for pred in top_preds]
 
             if not top_preds:
                 # Create empty figure for this dataset
@@ -186,6 +187,9 @@ class ConfusionMatrixChart(BaseChart):
             # Plot each model for this dataset
             for i, pred in enumerate(top_preds):
                 ax = axes[i]
+                model_name = model_names[i]
+                if model_names.count(model_name) > 1:
+                    model_name = f"{model_name} [{pred.get('branch_name') or pred.get('config_name')}]"
 
                 # Get predictions for display_partition
                 partition_data = pred.get('partitions', {}).get(display_partition, {})
@@ -197,7 +201,6 @@ class ConfusionMatrixChart(BaseChart):
                 y_pred_empty = y_pred is None or (hasattr(y_pred, '__len__') and len(y_pred) == 0)
                 if y_true_empty or y_pred_empty:
                     ax.text(0.5, 0.5, 'No data', ha='center', va='center')
-                    model_name = pred.get('model_name', 'Unknown')
                     ax.set_title(f'{model_name}: No data')
                     ax.axis('off')
                     continue
@@ -247,8 +250,6 @@ class ConfusionMatrixChart(BaseChart):
                 ax.set_xlabel('Predicted label', fontsize=self.config.label_fontsize)
 
                 # Title with model info and scores
-                model_name = pred.get('model_name', 'Unknown')
-
                 # Check if aggregation was requested but not applied
                 was_aggregated = partition_data.get('aggregated', False)
                 agg_indicator = ""

@@ -7,6 +7,7 @@ from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import StratifiedKFold
 
 import nirs4all
@@ -194,6 +195,25 @@ def test_confusion_matrix_ticks_show_the_classes_of_the_user(tmp_path, classes):
     fig = ConfusionMatrixChart(result.predictions).render(k=1)
     assert [tick.get_text() for tick in fig.axes[0].get_xticklabels()] == [str(name) for name in classes]
     assert [tick.get_text() for tick in fig.axes[0].get_yticklabels()] == [str(name) for name in classes]
+
+
+def test_confusion_matrix_shows_every_variant_of_a_model_name(tmp_path):
+    rng = np.random.default_rng(0)
+    codes = np.arange(45) % 3
+    x = rng.normal(scale=.8, size=(45, 3)) + np.eye(3)[codes]
+    settings = (None, {0: 20., 1: 1., 2: 1.})
+    result = nirs4all.run(
+        [StratifiedKFold(3), *({'model': LogisticRegression(class_weight=value)} for value in settings)], (x, codes, {'train': 30}),
+        workspace_path=tmp_path, save_charts=False, verbose=0,
+    )
+    expected = [confusion_matrix(codes[30:], LogisticRegression(class_weight=value).fit(x[:30], codes[:30]).predict(x[30:])) for value in settings]
+    assert not np.array_equal(*expected)
+    fig = ConfusionMatrixChart(result.predictions).render(k=5, show_scores=False)
+    charts = [ax for ax in fig.axes if ax.get_title()]
+    drawn = [np.asarray(ax.images[0].get_array()) for ax in charts]
+    assert sorted(matrix.tolist() for matrix in drawn) == sorted(matrix.tolist() for matrix in expected)
+    titles = {ax.get_title() for ax in charts}
+    assert len(titles) == 2 and all(title.startswith('LogisticRegression [') for title in titles)
 
 
 def test_boxplot_uses_matplotlib_37_compatible_signature(monkeypatch):

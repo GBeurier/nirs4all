@@ -97,6 +97,7 @@ plot_confusion_matrix(
 **Key Features**:
 - Ranks models by classification metric
 - Shows confusion matrix from display_partition
+- Shows each trained variant: when two have the same model name, the title adds the branch or the configuration
 - Returns one figure per dataset
 - `show_scores` controls score display in titles
 

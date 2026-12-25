@@ -699,6 +699,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sample averages there: 0.3246 beside a `test_score` of 0.6865 in one example.
 - `plot_heatmap` shows the final models by default, and the confusion matrix shows
   your class names. `chart_2d` keeps the wavelengths after a preprocessing step.
+- The confusion matrix chart shows every trained variant. Two variants with the same model
+  name gave one matrix, the best one. Their titles now add the name of the branch or of the
+  configuration. `k` still limits the number of matrices.
 - A grid of `finetune_params` that is larger than `n_trials` gives a warning with
   both numbers.
 - `refit={"ranking": "mean_val"}` and a list of several criteria are refused, as
