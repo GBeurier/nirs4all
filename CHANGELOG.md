@@ -1333,6 +1333,9 @@ refused now get a message that says what to write instead.
 - `duration_ms` in `list_pipelines()` is now `None`: the time of one pipeline is not
   measured. SDK 1.10.0 gave the time taken to write its rows, 0 or 1 ms. `created_at` and
   `completed_at` of `list_runs()` give the time of the whole run.
+- Large searches need more memory at the end of the run, because the test rows of each
+  fold are now stored: 3.3 GB for 1,000 variants, against 2.1 GB in SDK 1.10.0. Runs on
+  large data are faster (PLS on 10,000 rows of 2,000 bands: 14 s of CPU, against 33 s).
 - A default run keeps the fitted model of any pipeline that trains,
   including your own transforms, filters, estimators and Torch modules.
   A metadata branch with one model per partition and no merge keeps its

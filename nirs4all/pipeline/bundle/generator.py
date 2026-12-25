@@ -93,7 +93,7 @@ def bundle_manifest_member(manifest: dict[str, Any]) -> Any:
     """The SDK bundle manifest member (the former root ``manifest.json``)."""
     from nirs4all.pipeline.dagml.host_container import BUNDLE_CONTENT_TYPE, BUNDLE_MANIFEST_MEMBER, HostMember
 
-    return HostMember(BUNDLE_MANIFEST_MEMBER, json.dumps(manifest, indent=2).encode("utf-8"), "provenance", BUNDLE_CONTENT_TYPE)
+    return HostMember(BUNDLE_MANIFEST_MEMBER, json.dumps(manifest).encode("utf-8"), "provenance", BUNDLE_CONTENT_TYPE)
 
 
 def model_artifact_member(archive_path: str, source: Path, fingerprint: str | None = None) -> Any:
