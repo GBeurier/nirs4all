@@ -1354,6 +1354,9 @@ refused now get a message that says what to write instead.
   without a point and names with `.n4a` do not change. Use the path that `export` returns.
 - `export` refuses a name with `.pkl`, `.joblib` or `.py`. It wrote an `.n4a` file under
   another name.
+- `nirs4all.predict(result, X)` works, with the model of `result.best`. It was refused.
+- `nirs4all.predict` and `nirs4all.load_session` accept the `.n4a` file of a stack that
+  you ran with `engine="native"`. They refused it.
 
 ### Classifiers and networks
 

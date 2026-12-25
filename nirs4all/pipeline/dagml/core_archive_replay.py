@@ -123,6 +123,26 @@ def predict_core_methods_archive_v2(
 
     X, sample_ids = _normalize_dataset(data)
     target_names = tuple(_single_binding(validation.package)["target_names"])
+    metadata = {
+        "engine": "core-native",
+        "archive_path": str(candidate),
+        "archive_schema_version": 2,
+        "sample_ids": list(sample_ids),
+        "target_names": list(target_names),
+        "native_predictor_descriptors": [
+            dict(descriptor) for descriptor in validation.predictors
+        ],
+        "outcome_id": outcome_id,
+        "run_id": run_id,
+    }
+    if len(validation.predictors) > 1:
+        # The matrix call of Core takes one input. Each model of a stack declares its own, here with the same rows.
+        from .native_archive_replay import predict_methods_archive_v2_raw
+
+        return predict_methods_archive_v2_raw(
+            candidate, X, sample_ids=list(sample_ids), methods_library_path=validation.methods_library_path,
+            outcome_id=outcome_id, run_id=run_id, source=source,
+        ), metadata
     predict = getattr(validation.core, "predict_methods_archive_v2_matrix", None)
     if not callable(predict):
         raise CoreArchiveDependencyError(
@@ -147,18 +167,7 @@ def predict_core_methods_archive_v2(
     except Exception as error:
         raise CoreArchiveReplayError("Core/DAG-ML/Methods Archive V2 replay failed") from error
     values = _decode_prediction(outcome, sample_ids, target_names=target_names)
-    return values, {
-        "engine": "core-native",
-        "archive_path": str(candidate),
-        "archive_schema_version": 2,
-        "sample_ids": list(sample_ids),
-        "target_names": list(target_names),
-        "native_predictor_descriptors": [
-            dict(descriptor) for descriptor in validation.predictors
-        ],
-        "outcome_id": outcome_id,
-        "run_id": run_id,
-    }
+    return values, metadata
 
 
 def validate_core_methods_archive_v2(
@@ -375,7 +384,6 @@ def _validate_native_predictor_evidence(
             or final_index != len(predictors) - 1
             or any(owner != "controller:methods.pls" for owner in owners[:-1])
             or not prediction_inputs
-            or data_inputs
         ):
             raise CoreArchiveReplayError(
                 "strict Archive V2 prediction accepts Ridge only as the final stacking predictor"

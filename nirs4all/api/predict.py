@@ -50,7 +50,7 @@ from nirs4all.pipeline.engine import resolve_engine
 from .native_refit_result import NativeMethodsRefitResult
 from .native_result import NativeMethodsRunResult
 from .native_session import NativeMethodsSession
-from .result import PredictResult
+from .result import PredictResult, RunResult
 from .session import NativeArchiveSession, Session
 
 if TYPE_CHECKING:
@@ -61,7 +61,8 @@ if TYPE_CHECKING:
 
 # Type aliases for clarity
 ModelSpec: TypeAlias = (
-    dict[str, Any]  # Prediction dict from previous run
+    RunResult  # Result of a previous run: its best model
+    | dict[str, Any]  # Prediction dict from previous run
     | str  # Path to bundle (.n4a) or config
     | Path  # Path to bundle or config
 )
@@ -124,6 +125,7 @@ def predict(
 
     Args:
         model: Trained model specification. Can be:
+            - Result of ``nirs4all.run``: the same as its ``result.best``
             - Prediction dict from ``result.best`` or ``result.top()``
             - Path to exported bundle: ``"exports/model.n4a"``
             - Path to pipeline config directory
@@ -250,6 +252,10 @@ def predict(
         raise ValueError(
             "a native Methods result or session selects native prediction; an explicit non-native engine is refused"
         )
+    if isinstance(model, RunResult) and not isinstance(model, NativeMethodsRunResult):
+        model = model.best
+        if not model:
+            raise ValueError("This result has several outputs and no best one. Pass the row of one model, for example result.runs[0].best")
     # ---- Validate mutually exclusive arguments ----
     if model is not None and chain_id is not None:
         raise ValueError("Provide either 'model' or 'chain_id', not both.")

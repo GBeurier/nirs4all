@@ -32,6 +32,8 @@ You can also predict directly from a prediction dictionary (the output of `resul
 preds = nirs4all.predict(model=result.best, data=X_new)
 ```
 
+`nirs4all.predict(result, X_new)` does the same.
+
 ## From an Exported Bundle (.n4a)
 
 A `.n4a` bundle is a self-contained ZIP file that includes the chain definition and all fitted artifacts. It can be shared between machines without requiring the original workspace.
