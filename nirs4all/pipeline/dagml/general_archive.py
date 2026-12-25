@@ -536,6 +536,19 @@ def predict_general_result(result: Any, data: Any) -> PredictResult:
     return _captured_predict_result(values, metadata, result.best.get("model_name", ""), artifact)
 
 
+def archive_destination(target: str | Path) -> Path:
+    """Add ``.n4a`` to the name of an exported model and keep the rest of the name.
+
+    Raises:
+        ValueError: If the name asks for a pickle, joblib or Python file.
+    """
+    path = Path(target)
+    suffix = path.suffix.lower()
+    if suffix in {".pkl", ".joblib", ".py"}:
+        raise ValueError(f"A model is exported as an .n4a file, not as {suffix}. Give a name such as {archive_destination(path.stem).name!r}.")
+    return path.with_suffix(".n4a") if suffix == ".n4a" else path.with_name(path.name + ".n4a")
+
+
 def copy_general_archive(
     path: Path, target: str | Path, *, expected_fingerprint: str | None, source: N4aSource | None = None,
 ) -> Path:
@@ -547,7 +560,7 @@ def copy_general_archive(
         container = opened.require_host()
         if container.sha256 != expected_fingerprint:
             raise ValueError("general Session source archive changed after loading")
-        destination = Path(target).with_suffix(".n4a")
+        destination = archive_destination(target)
         destination.parent.mkdir(parents=True, exist_ok=True)
         container.copy_to(destination)
     return destination

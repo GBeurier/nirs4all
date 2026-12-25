@@ -29,7 +29,10 @@ if TYPE_CHECKING:
 
 def _augmentation_transformers(step: dict[str, Any]) -> list[Any]:
     """Resolve and validate the entire selection before any row changes."""
-    raw = step["sample_augmentation"].get("transformers", [])
+    config = step["sample_augmentation"]
+    if not isinstance(config, dict):
+        raise ValueError('sample_augmentation takes a dictionary: {"sample_augmentation": {"transformers": [...], "count": 1}}.')
+    raw = config.get("transformers", [])
     transformers = [deserialize_component(item.get("transformer", item) if isinstance(item, dict) else item) for item in raw]
     for transformer in transformers:
         if isinstance(transformer, (dict, str)):  # It would run as an empty step.
@@ -43,12 +46,13 @@ def _augmentation_transformers(step: dict[str, Any]) -> list[Any]:
 
 def _augmentation_is_leakage_free(step: dict[str, Any]) -> bool:
     """Only independent, unbalanced augmentation can precede splitting."""
-    if step["sample_augmentation"].get("prepared_rows"):
+    config = step["sample_augmentation"]
+    if isinstance(config, dict) and config.get("prepared_rows"):
         return True
     transformers = _augmentation_transformers(step)
-    if "balance" in step["sample_augmentation"] or not transformers or not all(TransformerMixinController._is_stateless(op) for op in transformers):
+    if "balance" in config or not transformers or not all(TransformerMixinController._is_stateless(op) for op in transformers):
         return False
-    scopes = _variation_scopes(step["sample_augmentation"], transformers)
+    scopes = _variation_scopes(config, transformers)
     return not any(scope == "batch" and uses_batch_statistics(op) for op, scope in zip(transformers, scopes, strict=True))
 
 

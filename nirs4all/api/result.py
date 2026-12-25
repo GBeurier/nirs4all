@@ -2548,7 +2548,8 @@ class RunResult:
         For a retained workspace REFIT, ``chain_id`` copies its original verified archive.
 
         Args:
-            output_path: Path for the exported bundle file.
+            output_path: Path for the exported bundle file. ``.n4a`` is added to a name
+                without it. Names ending in ``.pkl``, ``.joblib`` or ``.py`` are refused.
             format: Export format. Only 'n4a' is supported.
             source: Final prediction row to export from an independent dag-ml
                 ``by_source`` result. Otherwise, a legacy workspace prediction dict.

@@ -601,6 +601,9 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
         if any(key in blob for key in ("class", "function", "instance")):
             key = "class" if "class" in blob else "function" if "function" in blob else "instance"
 
+            if key == "class" and inspect.isclass(blob[key]):
+                raise ValueError(f"'class' takes text, such as 'sklearn.decomposition.PCA'. Write the path of {blob[key].__name__}, or give the object {blob[key].__name__}(...) in place of the dictionary.")
+
             # Safety check for empty or None values
             if not blob[key] or not isinstance(blob[key], str):
                 print(f"Invalid {key} value in blob: {blob[key]}")

@@ -673,6 +673,9 @@ def _extract_dataset_backed_calibration_data(
     # The intervals are residuals of a regression: read integers and text as measured, not as label numbers.
     y_true = with_measured_targets(spectro).y(selector_dict, include_augmented=include_augmented)
     y_array = np.asarray(y_true)
+    if y_array.shape[0] == 0:
+        partitions = sorted(map(str, set(spectro.index_column("partition", {}))))
+        raise ValueError(f"No calibration sample matches the selector {selector_dict}. The partitions of this dataset are: {', '.join(partitions)}.")
     if y_array.ndim == 2 and y_array.shape[1] == 1:
         y_true = y_array[:, 0]
 

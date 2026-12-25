@@ -182,12 +182,11 @@ def write_single_model_bundle(
     """
     import joblib
 
+    from nirs4all.pipeline.dagml.general_archive import archive_destination
     from nirs4all.pipeline.dagml.host_artifacts import file_fingerprint, stage_host_artifacts
     from nirs4all.pipeline.dagml.host_container import BLOB_CONTENT_TYPE, HostMember, write_host_container
 
-    output_path = Path(output_path)
-    if not output_path.suffix.lower().endswith(".n4a"):
-        output_path = output_path.with_suffix(".n4a")
+    output_path = archive_destination(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Sanitize the label to a single artifact-filename token; the ``foldfinal`` marker (not the label)
@@ -411,13 +410,10 @@ class BundleGenerator:
         Returns:
             Path to created bundle
         """
+        from nirs4all.pipeline.dagml.general_archive import archive_destination
         from nirs4all.pipeline.dagml.host_container import write_host_container
 
-        output_path = Path(output_path)
-
-        # Ensure .n4a extension
-        if not output_path.suffix.lower().endswith('.n4a'):
-            output_path = output_path.with_suffix('.n4a')
+        output_path = archive_destination(output_path)
 
         # Create parent directory if needed
         output_path.parent.mkdir(parents=True, exist_ok=True)

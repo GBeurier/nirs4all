@@ -515,6 +515,7 @@ tests/unit/api/test_explain.py::test_explain_explicit_native_refuses_before_runn
 tests/unit/api/test_explain.py::test_explain_plugin_and_fallback_selections_fail_closed
 tests/unit/api/test_explain.py::test_explain_preflight_is_side_effect_free_and_reports_legacy_contract
 tests/unit/api/test_explain_export.py
+tests/unit/api/test_export_names.py
 tests/unit/api/test_general_synthesis.py
 tests/unit/api/test_general_transfer.py::test_constructor_json_does_not_claim_to_carry_captured_state
 tests/unit/api/test_general_transfer.py::test_frozen_clone_does_not_alias_source_state

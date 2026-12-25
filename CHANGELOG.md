@@ -1193,6 +1193,9 @@ refused now get a message that says what to write instead.
   classifier with one output and `CrossEntropyLoss`, a network with fewer outputs than classes,
   and a `study_name` that the storage already holds without `resume`. They ended a traceback.
 - `nirs4all.visualization.chart_utils` can be the first import of a script.
+- Clear messages for four mistakes: `export_native_archive` to a file that exists,
+  `calibrate` with a selector that finds no sample, `sample_augmentation` with a list in place
+  of a dictionary, and a class object under `"class"`.
 
 ### Calibration and prediction
 
@@ -1341,6 +1344,12 @@ refused now get a message that says what to write instead.
   fitted branches and fits the model on their columns. It stopped with a traceback.
 - A session loaded with `load_session` can `retrain`, and then predicts and saves with the new
   model. The history of a session no longer holds the text of arrays.
+- **Check the file names in scripts that export models.** `result.export("model_v1.2")` writes
+  `model_v1.2.n4a`. SDK 1.10.0 replaced everything after the last point: `model_v1.2` and
+  `model_v1.3` both gave `model_v1.n4a`, and the second export replaced the first file. Names
+  without a point and names with `.n4a` do not change. Use the path that `export` returns.
+- `export` refuses a name with `.pkl`, `.joblib` or `.py`. It wrote an `.n4a` file under
+  another name.
 
 ### Classifiers and networks
 

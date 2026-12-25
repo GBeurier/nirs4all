@@ -113,6 +113,8 @@ def write_methods_archive_v2(
         raise NativeArchiveReplayError(
             "native Package V2 writing requires an nirs4all-core wheel with the native package writer"
         ) from error
+    if Path(archive_path).exists():
+        raise NativeArchiveReplayError(f"{str(archive_path)!r} already exists. Give another name or remove the file first.")
     try:
         reference = write_native_predictor_package(
             str(archive_path),
