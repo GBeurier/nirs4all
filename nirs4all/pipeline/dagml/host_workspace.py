@@ -524,7 +524,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             if template is not None and candidate.factory_params:
                 raise ValueError("Measured neural templates take no model_params")
             if (not all(fixed_option(option) for option in (candidate.factory_params or {}).values())
-                    or not isinstance(candidate.optimizer, str) or not candidate.optimizer.isidentifier()
+                    or candidate.optimizer is not None and (not isinstance(candidate.optimizer, str) or not candidate.optimizer.isidentifier())
                     or candidate.loss is not None and (not isinstance(candidate.loss, str) or not candidate.loss.isidentifier())
                     or candidate.metrics is not None and (
                         not isinstance(candidate.metrics, (tuple, list))

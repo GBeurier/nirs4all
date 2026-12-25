@@ -4,6 +4,7 @@ import copy
 import decimal
 import operator
 import pathlib
+import warnings
 
 import numpy as np
 import pytest
@@ -109,3 +110,82 @@ def test_a_class_weight_with_number_keys_can_be_trained_again(tmp_path, model):
         with nirs4all.retrain(path, (X, labels), verbose=0, save_charts=False) as trained:
             assert trained.cv_best_score == score
             path = trained.export(tmp_path / again)
+
+
+def _network(outputs=1, activation=None, **compiled):
+    keras = pytest.importorskip("keras")
+    keras.utils.set_random_seed(3)
+    made = keras.Sequential([keras.layers.Input((6,)), keras.layers.Dense(8, activation="relu"), keras.layers.Dense(outputs, activation=activation)])
+    if compiled:
+        made.compile(**compiled)
+    return made
+
+
+def _trained(network, y=Y, **train_params):
+    """Predictions of a network after the training of one fold."""
+    import keras
+
+    from nirs4all.pipeline.dagml.framework_estimator import DagMLFrameworkEstimator, framework_model_params
+
+    task = {"task_type": "multiclass_classification", "num_classes": 3} if y.dtype.kind == "i" else {}
+    keras.utils.set_random_seed(5)
+    return DagMLFrameworkEstimator(**framework_model_params(network), **task, **{"epochs": 5, "batch_size": 8, **train_params}).fit(X, y).model_.predict(X, verbose=0)
+
+
+@pytest.mark.tensorflow
+def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
+    keras = pytest.importorskip("keras")
+
+    def score(network, **train_params):
+        fit = {"epochs": 20, "batch_size": 8, "patience": 1000, "best_model_memory": False, **train_params}
+        with _run([KFold(3), {"model": network, "train_params": fit}], tmp_path) as result:
+            return result.cv_best_score
+
+    def compiled():
+        return _network(optimizer=keras.optimizers.SGD(0.05), loss="mae")
+
+    predicted = np.empty(len(Y))
+    for train, test in KFold(3).split(X):
+        model = compiled()
+        model.fit(X[train].astype("float32"), Y[train], validation_split=0.2, epochs=20, batch_size=8, verbose=0)
+        predicted[test] = model.predict(X[test].astype("float32"), verbose=0).ravel()
+    by_hand = float(np.sqrt(np.mean((predicted - Y) ** 2)))
+    # The run shuffles the rows of an epoch with its own seed.
+    assert score(compiled()) == pytest.approx(by_hand, rel=0.05)
+
+
+@pytest.mark.tensorflow
+def test_the_settings_of_a_run_replace_only_those_that_they_name():
+    keras = pytest.importorskip("keras")
+
+    def compiled(rate=0.05):
+        return _network(optimizer=keras.optimizers.SGD(rate, momentum=0.5), loss="mae", metrics=["mse"])
+
+    schedule = keras.optimizers.schedules.ExponentialDecay(0.05, 20, 0.5)
+    sgd = keras.optimizers.SGD
+    for network, named, same in [
+        (compiled(), {}, {"compile_params": {"optimizer": sgd(0.05, momentum=0.5), "loss": "mae"}}),
+        (compiled(schedule), {}, {"compile_params": {"optimizer": sgd(schedule, momentum=0.5), "loss": "mae"}}),
+        (compiled(schedule), {"lr": 0.02}, {"compile_params": {"optimizer": sgd(0.02, momentum=0.5), "loss": "mae"}}),
+        (compiled(), {"loss": keras.losses.Huber(0.3)}, {"compile_params": {"optimizer": sgd(0.05, momentum=0.5), "loss": keras.losses.Huber(0.3)}}),
+        (_network(optimizer="sgd", loss=keras.losses.Huber(0.3)), {}, {"compile_params": {"optimizer": "sgd", "loss": keras.losses.Huber(0.3)}}),
+        (compiled(), {"optimizer": "Adam"}, {"loss": "mae"}),
+        (compiled(), {"compile_params": {"loss": "mse"}}, {"compile_params": {"optimizer": sgd(0.05, momentum=0.5), "loss": "mse"}}),
+        (compiled(), {"optimizer": "adam", "loss": "mse"}, {}),
+    ]:
+        np.testing.assert_array_equal(_trained(network, **named), _trained(_network(), **same))
+
+
+@pytest.mark.tensorflow
+def test_a_compiled_classifier_learns_from_class_numbers():
+    keras = pytest.importorskip("keras")
+    labels = np.digitize(Y, np.quantile(Y, [1 / 3, 2 / 3])).astype(int)
+    expected = _trained(_network(3, "softmax"), labels, optimizer="sgd", lr=0.05)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        for loss, metrics in (("categorical_crossentropy", [keras.metrics.AUC()]), ("sparse_categorical_crossentropy", None)):
+            network = _network(3, "softmax", optimizer=keras.optimizers.SGD(0.05), loss=loss, metrics=metrics)
+            np.testing.assert_array_equal(_trained(network, labels), expected)
+    network = _network(3, "softmax", optimizer=keras.optimizers.SGD(0.05), loss=keras.losses.CategoricalCrossentropy(label_smoothing=0.2))
+    with pytest.warns(UserWarning, match="trained with 'sparse_categorical_crossentropy'"):
+        np.testing.assert_array_equal(_trained(network, labels), expected)

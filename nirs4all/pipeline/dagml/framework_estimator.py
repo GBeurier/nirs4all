@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import importlib
 import inspect
+import warnings
 from typing import Any
 
 import numpy as np
@@ -70,8 +71,8 @@ class DagMLFrameworkEstimator(BaseEstimator):
         epochs: int = 100,
         batch_size: int = 32,
         patience: int = 10,
-        optimizer: Any = "Adam",
-        lr: float = 0.001,
+        optimizer: Any = None,
+        lr: float | None = None,
         learning_rate: float | None = None,
         loss: Any = None,
         metrics: Any = None,
@@ -181,8 +182,8 @@ class DagMLFrameworkEstimator(BaseEstimator):
             "epochs": self.epochs,
             "batch_size": self.batch_size,
             "patience": self.patience,
-            "optimizer": self.optimizer,
-            "lr": self.learning_rate if self.learning_rate is not None else self.lr,
+            "optimizer": "Adam" if self.optimizer is None else self.optimizer,
+            "lr": next((rate for rate in (self.learning_rate, self.lr) if rate is not None), 0.001),
             "task_type": task_type,
             "verbose": 0,
         }
@@ -222,12 +223,33 @@ class DagMLFrameworkEstimator(BaseEstimator):
             raise ValueError(f"unsupported framework {self.framework!r}")
         assert y_train is not None
         model = self._new_model(tuple(x_train.shape[1:]))
+        if self.framework == "tensorflow" and getattr(model, "compiled", False):
+            self._keep_compiled_settings(model, controls, task_type.is_classification)
         self.model_ = controller._train_model(model, x_train, y_train, **controls)
         if task_type.is_classification:
             assert self.num_classes is not None
             self.classes_ = np.arange(self.num_classes)
         self.n_features_in_ = int(np.prod(np.asarray(X).shape[1:]))
         return self
+
+    def _keep_compiled_settings(self, model: Any, controls: dict[str, Any], classification: bool) -> None:
+        """Use what ``model.compile(...)`` chose, except what ``train_params`` names."""
+        given = {key: controls.pop(key, None) for key in ("optimizer", "loss", "metrics", "lr")}
+        kept = {"metrics": ["accuracy"] if classification else ["mae", "mse"], **{key: value for key, value in model._compile_config.config.items() if value is not None}}
+        named = self.compile_params
+        if named is None:
+            named = {key: given[key] for key in ("optimizer", "loss", "metrics") if getattr(self, key) is not None}
+            if (self.optimizer, self.lr, self.learning_rate) != (None, None, None):
+                named["learning_rate"] = given["lr"]
+        if (rate := named.get("learning_rate", named.get("lr"))) is not None:
+            kept["optimizer"] = type(kept["optimizer"]).from_config({**kept["optimizer"].get_config(), "learning_rate": rate})
+        loss = kept.get("loss")
+        if classification and "sparse" not in str(loss).lower() and (getattr(model, "output_shape", None) or [0])[-1] != 1:
+            if loss not in (None, "categorical_crossentropy") and "loss" not in named:
+                warnings.warn(f"The targets of a run are class numbers, so the network is trained with 'sparse_categorical_crossentropy' and not with {loss!r} of "
+                              "model.compile(). To choose the loss, write 'loss' in train_params.", stacklevel=2)
+            kept.update(loss="sparse_categorical_crossentropy", metrics=["accuracy"], weighted_metrics=None)
+        controls["compile"] = {**kept, **named}
 
     def __getstate__(self) -> dict[str, Any]:
         state = dict(self.__dict__)

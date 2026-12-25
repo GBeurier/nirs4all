@@ -219,6 +219,9 @@ and `use_bias` and use the standard Flax initializers and other defaults.
 Custom layers, subclasses, Lambda layers and custom initializers are
 outside both template profiles. Template steps do not take `model_params`.
 
+A Keras network that you compiled runs too. The run uses the optimizer, the
+loss and the metrics of `model.compile()`, except those that `train_params` names.
+
 ```python
 # Keras
 from tensorflow import keras
