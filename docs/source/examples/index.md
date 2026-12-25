@@ -242,9 +242,9 @@ Perfect first examples for understanding nirs4all basics.
 
 ---
 
-### 💾 Data Handling (6 examples)
+### 💾 Data Handling (4 examples)
 
-Loading data, multi-source datasets, synthetic data generation.
+Loading data and multi-source datasets.
 
 | Example | Difficulty | Description |
 |---------|------------|-------------|
@@ -252,10 +252,8 @@ Loading data, multi-source datasets, synthetic data generation.
 | [U02: Multi-Datasets](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U02_multi_datasets.py) | ★★☆☆☆ | Analyze multiple datasets in one run |
 | [U03: Multi-Source](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U03_multi_source.py) | ★★★☆☆ | Combine NIR, markers, and other data sources |
 | [U04: Wavelength Handling](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U04_wavelength_handling.py) | ★★☆☆☆ | Resample, downsample, focus on spectral regions |
-| [U05: Synthetic Data](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U05_synthetic_data.py) | ★★☆☆☆ | Generate synthetic datasets with `nirs4all.generate()` |
-| [U06: Advanced Synthetic Data](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U06_synthetic_advanced.py) | ★★★☆☆ | SyntheticDatasetBuilder with metadata and batch effects |
 
-**Key APIs**: `SpectroDataset`, `DatasetConfigs`, `nirs4all.generate()`, `SyntheticDatasetBuilder`
+**Key APIs**: `SpectroDataset`, `DatasetConfigs`
 
 ---
 
@@ -338,7 +336,7 @@ SHAP-based feature importance and variable selection.
 
 ---
 
-## Developer Examples (30 examples)
+## Developer Examples (24 examples)
 
 Advanced examples for extending nirs4all and building complex workflows.
 
@@ -360,9 +358,9 @@ Branching, merging, separation, stacking, value mapping.
 
 ---
 
-### 🎲 Generators & Synthetic Data (9 examples)
+### 🎲 Generators (4 examples)
 
-Generator syntax, synthetic data generation, application domains, instruments.
+Generator syntax, constraints, iteration and nesting.
 
 | Example | Difficulty | Description |
 |---------|------------|-------------|
@@ -370,13 +368,8 @@ Generator syntax, synthetic data generation, application domains, instruments.
 | [D02: Generator Advanced](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D02_generator_advanced.py) | ★★★★☆ | `_mutex_`, `_requires_`, `_grid_`, `_zip_`, `_chain_`, `_sample_` |
 | [D03: Generator Iterators](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D03_generator_iterators.py) | ★★★★☆ | Lazy iteration, batch processing, variant inspection |
 | [D04: Nested Generators](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D04_nested_generators.py) | ★★★★★ | Hierarchical parameter spaces |
-| [D05: Custom Components](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D05_synthetic_custom_components.py) | ★★★★☆ | Build custom spectral component libraries |
-| [D06: Synthetic Testing](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D06_synthetic_testing.py) | ★★★★☆ | Use synthetic data for reproducible testing |
-| [D07: Wavenumber Procedural](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D07_synthetic_wavenumber_procedural.py) | ★★★★☆ | Overtone calculation, combination bands, H-bonding |
-| [D08: Application Domains](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D08_synthetic_application_domains.py) | ★★★★☆ | Agriculture, food, pharma, environmental domains |
-| [D09: Instruments](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D09_synthetic_instruments.py) | ★★★★☆ | Simulate FOSS, Bruker, SCiO, multi-sensor instruments |
 
-**Key APIs**: `_or_`, `_range_`, `_grid_`, `_zip_`, generator constraints, `SyntheticNIRSGenerator`, application domains
+**Key APIs**: `_or_`, `_range_`, `_grid_`, `_zip_`, generator constraints
 
 ---
 
@@ -437,7 +430,7 @@ Session API, custom controllers, cache optimization.
 
 ---
 
-## Reference Examples (7 examples)
+## Reference Examples (4 examples)
 
 Comprehensive reference examples for advanced features.
 
@@ -446,9 +439,7 @@ Comprehensive reference examples for advanced features.
 | [R01: Pipeline Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/reference/R01_pipeline_syntax.py) | ★★☆☆☆ | Complete pipeline syntax reference |
 | [R02: Generator Reference](https://github.com/GBeurier/nirs4all/blob/main/examples/reference/R02_generator_reference.py) | ★★☆☆☆ | All generator keywords and patterns |
 | [R03: All Keywords](https://github.com/GBeurier/nirs4all/blob/main/examples/reference/R03_all_keywords.py) | ★★★★★ | Integration test for all pipeline keywords |
-| [R05: Environmental Effects](https://github.com/GBeurier/nirs4all/blob/main/examples/reference/R05_synthetic_environmental.py) | ★★☆☆☆ | Matrix effects simulation in synthetic data |
-| [R06: Synthetic Validation](https://github.com/GBeurier/nirs4all/blob/main/examples/reference/R06_synthetic_validation.py) | ★★☆☆☆ | Quality assessment for synthetic spectra |
-| [R07: Synthetic Fitter](https://github.com/GBeurier/nirs4all/blob/main/examples/reference/R07_synthetic_fitter.py) | ★★★★★ | Fit synthetic data to match real spectra |
+| [R04: Visualization](https://github.com/GBeurier/nirs4all/blob/main/examples/reference/R04_visualization.py) | ★★☆☆☆ | Prediction analysis and result charts |
 
 ---
 
@@ -462,7 +453,6 @@ Comprehensive reference examples for advanced features.
 - **Stacking**: [U03: Stacking Ensembles](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U03_stacking_ensembles.py), [D05: Meta Stacking](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D05_meta_stacking.py)
 - **Generators**: [D01: Generator Syntax](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D01_generator_syntax.py), [D02: Generator Advanced](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D02_generator_advanced.py)
 - **Session API**: [U03: Workspace Management](https://github.com/GBeurier/nirs4all/blob/main/examples/user/06_deployment/U03_workspace_management.py), [D01: Session Workflow](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D01_session_workflow.py)
-- **Synthetic Data**: [U05: Synthetic Data](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U05_synthetic_data.py), [U06: Advanced Synthetic](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U06_synthetic_advanced.py), [D05-D09: Synthetic Generators](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/02_generators)
 - **Multi-Source**: [U03: Multi-Source](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U03_multi_source.py), [D04: Merge Sources](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/01_advanced_pipelines/D04_merge_sources.py)
 - **Aggregation**: [U04: Repetition Aggregation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U04_aggregation.py), [D03: Repetition Transform](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/05_advanced_features/D03_repetition_transform.py)
 - **Signal Types**: [U04: Signal Conversion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U04_signal_conversion.py)

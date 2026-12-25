@@ -52,6 +52,11 @@ and compare the scores. Six points need care:
   `standardnormalvariate__with_std` becomes `snv__with_std`. `set_params(axis=...)` and `set_params(copy=...)` are refused.
   For a 3-D array, `SavitzkyGolay` needs `X.reshape(-1, X.shape[-1])`.
 
+### Synthetic spectra
+
+`nirs4all.generate` and `nirs4all.synthesis` are removed, without a replacement in 1.11. To keep a generated dataset,
+write it to files with 1.10. The code stays in the tag `1.10.0` of the repository.
+
 ### Recipes and data that are now refused
 
 Version 1.10 ran these cases and could give a wrong result. The error of 1.11 says what is wrong.
@@ -155,8 +160,7 @@ print(np.sqrt(np.mean((np.ravel(row["y_pred"]) - y[90:]) ** 2)))                
 
 A run without `random_state` now uses seed 0. With a random forest on the data above, two runs gave 3.796 and 3.893, and
 now always 4.012. `np.random.seed()` before the run has no effect. Choose the seed with
-`nirs4all.run(..., random_state=7)`. Outside a run nothing changes: `nirs4all.generate` without `random_state` still
-gives new data at each call.
+`nirs4all.run(..., random_state=7)`.
 
 ### Parameters chosen by `finetune_params`
 

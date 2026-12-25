@@ -36,7 +36,6 @@ Prefer the module-level API functions:
 | `nirs4all.explain(model, data, ...)`   | SHAP explanations       |
 | `nirs4all.retrain(source, data, ...)`  | Retrain on new data     |
 | `nirs4all.session(...)`                | Create reusable session |
-| `nirs4all.generate(...)`               | Generate synthetic data |
 
 **Result objects**: `RunResult`, `PredictResult`, `ExplainResult` expose `best_score`, `best_rmse`, `best_r2`, `top(n)`, `export()`.
 
@@ -68,7 +67,7 @@ nirs4all --test-integration
 
 ```
 nirs4all/
-├── api/           # Primary interface: run(), predict(), explain(), retrain(), session(), generate()
+├── api/           # Primary interface: run(), predict(), explain(), retrain(), session()
 ├── pipeline/      # Execution engine (PipelineRunner/Orchestrator), bundle export (.n4a), prediction, retraining
 ├── controllers/   # Registry pattern for step handlers (@register_controller)
 ├── data/          # SpectroDataset (core container with X, y, metadata, folds)
@@ -137,17 +136,6 @@ class MyController(OperatorController):
 ```
 
 ### Common Tasks
-
-#### Generate Synthetic Data
-
-```python
-import nirs4all
-
-dataset = nirs4all.generate(n_samples=500, complexity="realistic")
-# Or specialized generators:
-dataset = nirs4all.generate.regression(n_samples=500)
-dataset = nirs4all.generate.classification(n_samples=300, n_classes=3)
-```
 
 #### Export / Load Models
 

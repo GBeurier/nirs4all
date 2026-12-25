@@ -135,25 +135,16 @@ print(f"Best RMSE: {result.best_rmse:.4f}")
 result.export("exports/best_model.n4a")
 ```
 
-### Try Without Data
+### Try Without Your Own Data
 
-No dataset? Generate synthetic NIRS spectra to get started:
+The `examples` folder of the repository has sample files. Run this code from that folder:
 
 ```python
 import nirs4all
 
-# Generate realistic synthetic NIRS data
-dataset = nirs4all.generate(
-    n_samples=500,
-    components=["water", "protein", "lipid"],
-    complexity="realistic",
-    random_state=42
-)
-
-# Run a pipeline on synthetic data
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), {"model": PLSRegression(10)}],
-    dataset=dataset
+    dataset="sample_data/regression.yaml"
 )
 print(f"RMSE: {result.best_rmse:.4f}")
 ```
@@ -225,13 +216,6 @@ NIRS4ALL offers a wide range of functionalities:
    - Feature importance analysis
    - Classification metrics
    - Residual analysis
-
-6. **Synthetic Data Generation**:
-   - Physically-motivated NIRS spectra (Beer-Lambert law)
-   - Predefined spectral components (water, protein, lipid, etc.)
-   - Configurable complexity levels for testing
-   - Classification and regression targets
-   - Export to CSV for loader testing
 
 ## Installation
 

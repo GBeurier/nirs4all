@@ -133,5 +133,4 @@ DAG-ML 0.10.0 CLI emitted host-sidecar bindings for that request.
 When qualifying a new build, exercise independent numerical oracles,
 unequal repetitions and leakage refusals, exact input-contract refusals, and
 fresh-process replay with FIT/HPO disabled. Small deterministic multimodal
-datasets used for these checks are test fixtures. The existing NIRS synthetic
-generator remains a separate product feature.
+datasets used for these checks are test fixtures.

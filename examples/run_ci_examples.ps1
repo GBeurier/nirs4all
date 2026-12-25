@@ -190,8 +190,6 @@ $UserExamples = @(
     "user/02_data_handling/U02_multi_datasets.py"
     "user/02_data_handling/U03_multi_source.py"
     "user/02_data_handling/U04_wavelength_handling.py"
-    "user/02_data_handling/U05_synthetic_data.py"
-    "user/02_data_handling/U06_synthetic_advanced.py"
     "user/03_preprocessing/U01_preprocessing_basics.py"
     "user/03_preprocessing/U02_feature_augmentation.py"
     "user/03_preprocessing/U03_sample_augmentation.py"
@@ -230,11 +228,6 @@ $DeveloperExamples = @(
     "developer/02_generators/D02_generator_advanced.py"
     "developer/02_generators/D03_generator_iterators.py"
     "developer/02_generators/D04_nested_generators.py"
-    "developer/02_generators/D05_synthetic_custom_components.py"
-    "developer/02_generators/D06_synthetic_testing.py"
-    "developer/02_generators/D07_synthetic_wavenumber_procedural.py"
-    "developer/02_generators/D08_synthetic_application_domains.py"
-    "developer/02_generators/D09_synthetic_instruments.py"
     "developer/03_deep_learning/D01_pytorch_models.py"
     "developer/03_deep_learning/D02_jax_models.py"
     "developer/03_deep_learning/D03_tensorflow_models.py"
@@ -256,9 +249,6 @@ $ReferenceExamples = @(
     "reference/R01_pipeline_syntax.py"
     "reference/R02_generator_reference.py"
     "reference/R03_all_keywords.py"
-    "reference/R05_synthetic_environmental.py"
-    "reference/R06_synthetic_validation.py"
-    "reference/R07_synthetic_fitter.py"
 )
 
 $SelectedExamples = switch ($Category) {

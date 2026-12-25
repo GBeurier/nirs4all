@@ -2,7 +2,7 @@
 
 ## Supported role and ownership
 
-- The SDK supplies supported public APIs/orchestration, Python ML/DL controllers, SHAP/explain, synthesis, workspace/host integrations and expressly identified scientific references over Core.
+- The SDK supplies supported public APIs/orchestration, Python ML/DL controllers, SHAP/explain, workspace/host integrations and expressly identified scientific references over Core.
 - Existing duplicated portable algorithms migrate to their owners, not another Python shim.
 - [Core](../nirs4all-core/AGENTS.md) aggregates [Methods](../nirs4all-methods/AGENTS.md), [DAG](../dag-ml/AGENTS.md), [DMD](../dag-ml-data/AGENTS.md), [Formats](../nirs4all-formats/AGENTS.md), IO and Datasets.
 - Methods owns numerics/splitter algorithms; DAG execution/variant/fold/selection/scoring context, with its named generic identity-aligned conformal exception.
@@ -16,7 +16,7 @@
 - Route by declared schema/owner/profile/operation, not suffix; a readable artifact is not executable support.
 - [Development](docs/development.md) and [agent workflow](docs/AGENT_WORKFLOW.md) retain local commands/mechanics. [Pipeline keywords](docs/source/reference/pipeline_keywords.md) links its generator reference; neither is a complete inventory of all registered tokens.
 
-- Supported public entrypoints include `run`, `predict`, `explain`, `retrain`, `session` and `generate`; preserve their advertised API/artifact semantics while routing work through owners. Explicit execution selectors remain strict; no silent legacy fallback.
+- Supported public entrypoints include `run`, `predict`, `explain`, `retrain` and `session`; preserve their advertised API/artifact semantics while routing work through owners. Explicit execution selectors remain strict; no silent legacy fallback.
 
 - Preserve the distribution-specific licensing boundaries in LICENSE/notices: AGPL-3.0-or-later, the documented GPL-3.0/CeCILL-2.1 variants and commercial terms are not interchangeable redistribution grants.
 

@@ -22,6 +22,7 @@ Difficulty: ★★★☆☆
 import argparse
 
 import matplotlib.pyplot as plt
+import numpy as np
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
@@ -35,9 +36,8 @@ args = parser.parse_args()
 
 # One observation per physical sample. Subsample a fixed grid independently
 # of the targets to keep this demonstration short.
-X, y = nirs4all.generate(engine="dag-ml", n_samples=120, random_state=42, as_dataset=False)
-# The generated concentrations are multi-target. Select one analyte.
-dataset = (X[:, ::10], y[:, 0])
+spectra = np.loadtxt("sample_data/regression/Xcal.csv.gz", delimiter=";")
+dataset = (spectra[:, ::20], np.loadtxt("sample_data/regression/Ycal.csv.gz"))
 rank = 5
 
 # CARS removes variables geometrically, then uses inner validation to

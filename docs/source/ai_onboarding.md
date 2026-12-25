@@ -13,7 +13,7 @@ This guide is intentionally narrow. It covers:
 - how to inspect/export results,
 - how to chart them with `PredictionAnalyzer`.
 
-It does **not** cover SHAP, synthetic data generation, retraining, session internals, or architecture.
+It does **not** cover SHAP, retraining, session internals, or architecture.
 
 **Version**: 1.11.0 | **Python**: 3.11+ | **License**: AGPL-3.0-or-later (dual; see LICENSE)
 

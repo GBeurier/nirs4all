@@ -15,7 +15,6 @@ Developer examples are organized into six sections, progressing from advanced pi
 |---------|--------|------------|
 | [Advanced Pipelines](#advanced-pipelines) | Branching, merging, stacking | ★★★☆☆ |
 | [Generators](#generators) | Dynamic pipeline generation | ★★★☆☆ |
-| [Synthetic Data](#synthetic-data) | Custom data generation | ★★★☆☆ |
 | [Deep Learning](#deep-learning) | PyTorch, JAX, TensorFlow | ★★★★☆ |
 | [Transfer Learning](#transfer-learning) | Instrument adaptation | ★★★★☆ |
 | [Advanced Features](#advanced-features) | Metadata, transforms | ★★★★☆ |
@@ -196,59 +195,6 @@ Generators enable dynamic pipeline generation for automated hyperparameter searc
 **Complex nested generation patterns.**
 
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D04_nested_generators.py)
-
----
-
-## Synthetic Data
-
-The synthetic data generator allows creating realistic NIRS spectra for testing, validation, and development. These examples show advanced customization options.
-
-### D05: Custom Components
-
-**Create custom spectral components for synthetic data.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D05_synthetic_custom_components.py)
-
-Learn how to define your own chemical components with specific absorption profiles.
-
-### D06: Testing Integration
-
-**Generate data for testing and benchmarking.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D06_synthetic_testing.py)
-
-Create reproducible datasets for unit tests, benchmark different configurations, and compare real vs synthetic data.
-
-### D07: Wavenumber & Procedural
-
-**Wavenumber utilities and procedural component generation (Phase 1).**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D07_synthetic_wavenumber_procedural.py)
-
-Advanced wavenumber-to-wavelength conversions, overtone calculations, and procedural spectral band generation.
-
-### D08: Application Domains
-
-**Domain-specific synthetic data (Phase 1).**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D08_synthetic_application_domains.py)
-
-Generate spectra tailored to specific applications: agriculture, food, pharmaceutical, petrochemical, and more.
-
-### D09: Instrument Simulation
-
-**Simulate instrument-specific characteristics (Phase 2).**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/02_generators/D09_synthetic_instruments.py)
-
-Model detector types, multi-sensor stitching, multi-scan averaging, and measurement mode effects.
-
-```{note}
-For advanced synthetic data features (environmental effects, validation, real data fitting), see the Reference Examples:
-- R05: Environmental and Matrix Effects (Phase 3)
-- R06: Validation and Quality Assessment (Phase 4)
-- R07: Fitting to Real Data (Phase 4)
-```
 
 ---
 
@@ -493,11 +439,8 @@ cd examples
 # Run specific section
 ./run.sh -n "D01*.py" -c developer
 
-# Run only generator examples (D01-D04)
+# Run only the first four examples of each section (D01-D04)
 ./run.sh -n "D0[1-4]*.py" -c developer
-
-# Run synthetic data examples (D05-D09)
-./run.sh -n "D0[5-9]*.py" -c developer
 
 # Skip deep learning (faster)
 ./run.sh -c developer -q

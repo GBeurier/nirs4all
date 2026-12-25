@@ -69,7 +69,6 @@ The public Python API runs the supported pipeline/dataset contracts. The CLI pro
 | `nirs4all.retrain(...)` | Retrain from an existing result or bundle | Source + new data | `RunResult` |
 | `nirs4all.session(...)` | Reuse a selected execution session and workspace across calls | Optional pipeline and execution kwargs | `Session` |
 | `nirs4all.load_session(...)` | Load an exported `.n4a` bundle for prediction | Bundle path | `Session` |
-| `nirs4all.generate(...)` | Generate synthetic NIRS data | Synthetic parameters | `SpectroDataset` or arrays |
 | `result.export(...)` | Export a trained pipeline bundle | Output path | `.n4a` path |
 | `nirs4all.export_onnx_linear(...)` | Export a fitted scikit-learn regressor to the Core ONNX profile | Estimator, ordered axes and training scales | `.n4a` bytes |
 

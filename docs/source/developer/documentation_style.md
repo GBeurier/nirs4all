@@ -12,7 +12,7 @@ Write a pipeline **inline, in one shot, inside `run()`** — no external variabl
 ```python
 result = nirs4all.run(
     pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=3), {"model": PLSRegression(n_components=10)}],
-    dataset=nirs4all.generate.regression(n_samples=500),
+    dataset="sample_data/regression.yaml",
 )
 ```
 

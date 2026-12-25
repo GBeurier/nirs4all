@@ -2,7 +2,8 @@
 
 This tutorial builds progressively from a minimal pipeline to advanced model stacking.
 Each section introduces one new concept on top of the previous one. All examples use
-synthetic data generated on the fly, so you can run them without any external files.
+`sample_data/regression.yaml`, from the `examples` folder of the repository: 130 training
+spectra and 59 test spectra. Run them from that folder, or give the path of your own data.
 
 Estimated time: 20 minutes.
 
@@ -17,7 +18,7 @@ The simplest possible nirs4all pipeline needs three things: data, a model, and
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 
-dataset = nirs4all.generate(n_samples=200, random_state=42)
+dataset = "sample_data/regression.yaml"
 result = nirs4all.run(
     pipeline=[PLSRegression(n_components=5)],
     dataset=dataset,
@@ -26,8 +27,8 @@ result = nirs4all.run(
 print(f"RMSE: {result.best_rmse:.4f}")
 ```
 
-`nirs4all.generate()` creates a synthetic NIRS dataset with realistic spectral
-characteristics. The pipeline is a plain Python list containing a single model --
+`sample_data/regression.yaml` names the folder of the spectra and targets and says how to
+read the files. The pipeline is a plain Python list containing a single model --
 nirs4all auto-detects the step type. After training, the `result` object gives you
 `best_rmse`, `best_r2`, and other score accessors.
 
@@ -44,7 +45,7 @@ from sklearn.preprocessing import MinMaxScaler
 from sklearn.cross_decomposition import PLSRegression
 from n4m import roles
 
-dataset = nirs4all.generate(n_samples=200, random_state=42)
+dataset = "sample_data/regression.yaml"
 
 result = nirs4all.run(pipeline=[
     roles.SNV(),
@@ -73,7 +74,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from n4m import roles
 
-dataset = nirs4all.generate(n_samples=200, random_state=42)
+dataset = "sample_data/regression.yaml"
 
 result = nirs4all.run(pipeline=[
     roles.SNV(),
@@ -111,7 +112,7 @@ from sklearn.model_selection import ShuffleSplit
 from n4m.roles import MSC, Detrend
 from n4m import roles
 
-dataset = nirs4all.generate(n_samples=200, random_state=42)
+dataset = "sample_data/regression.yaml"
 
 pipeline = [
     {"_or_": [roles.SNV, MSC, Detrend]},
@@ -147,7 +148,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from n4m import roles
 
-dataset = nirs4all.generate(n_samples=200, random_state=42)
+dataset = "sample_data/regression.yaml"
 
 result = nirs4all.run(pipeline=[
     roles.SNV(),
@@ -202,7 +203,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 
-dataset = nirs4all.generate(n_samples=200, random_state=42)
+dataset = "sample_data/regression.yaml"
 
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
@@ -246,7 +247,7 @@ from sklearn.preprocessing import MinMaxScaler
 from n4m import roles
 
 # Train
-dataset = nirs4all.generate(n_samples=200, random_state=42)
+dataset = "sample_data/regression.yaml"
 result = nirs4all.run(pipeline=[
     roles.SNV(),
     MinMaxScaler(),
@@ -257,9 +258,8 @@ result = nirs4all.run(pipeline=[
 # Export the best model
 result.export("my_model.n4a")
 
-# Later: load and predict on new samples
-new_data = nirs4all.generate(n_samples=50, random_state=99)
-predictions = nirs4all.predict(model="my_model.n4a", data=new_data)
+# Later: load and predict. Give the path of your new spectra here.
+predictions = nirs4all.predict(model="my_model.n4a", data="sample_data/regression.yaml")
 print(f"Predicted {len(predictions)} samples")
 print(f"First 5 predictions: {predictions.y_pred[:5]}")
 ```
@@ -272,7 +272,7 @@ receives the exact same transformations that were applied during training.
 
 ## 8. Next Steps
 
-You now know the core workflow: generate or load data, build a pipeline, run it,
+You now know the core workflow: load data, build a pipeline, run it,
 inspect results, and export. Here are some directions to explore next.
 
 - {doc}`/concepts/index` -- understand SpectroDataset, pipeline execution flow, and how

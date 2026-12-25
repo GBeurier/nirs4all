@@ -11,7 +11,6 @@ The config-first workflow is portable. Python also exposes direct objects, contr
 | Explain | `nirs4all.explain(model=..., data=...)` |
 | Retrain | `nirs4all.retrain(source=..., data=..., mode="full")` |
 | Share run settings and workspace | `with nirs4all.session(...) as s:` |
-| Generate test data | `nirs4all.generate.regression(...)`, `nirs4all.generate.classification(...)` |
 | Build config explicitly | `PipelineConfigs`, `DatasetConfigs` |
 | Fit and predict with one pipeline | `with nirs4all.session(pipeline=steps) as s:`, then `s.run(dataset)` and `s.predict(X_new)` |
 | Custom node dispatch | `register_controller`, `OperatorController` |

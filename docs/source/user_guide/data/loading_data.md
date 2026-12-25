@@ -526,7 +526,6 @@ result = nirs4all.run(pipeline, datasets)
 ```
 
 This is particularly useful when:
-- Working with synthetic data generators that return `SpectroDataset`
 - Programmatically creating datasets from different sources
 - Chaining multiple pipeline runs with transformed data
 

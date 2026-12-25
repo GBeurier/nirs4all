@@ -235,7 +235,6 @@ shap.summary_plot(shap_values)
 | `nirs4all.explain("model.n4a", X_new)` | Compute SHAP values |
 | `nirs4all.retrain("model.n4a", dataset, mode="transfer")` | Fit a saved pipeline on new samples and targets |
 | `nirs4all.session(...)`, `nirs4all.load_session(path)` | Share options between runs, or reopen a saved session |
-| `nirs4all.generate(n_samples=500, complexity="realistic")` | Create synthetic spectra |
 
 **Result objects**: `RunResult`, `PredictResult`, `ExplainResult` — expose `best_score`, `best_rmse`, `best_r2`, `best_accuracy`, `top(n)`, `export()`, `filter(**kwargs)`, `get_datasets()`, `get_models()`.
 

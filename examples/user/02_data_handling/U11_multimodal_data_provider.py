@@ -1,7 +1,7 @@
 """Execute synthetic data providers before native CV, then resume finite batches.
 
 Run: python examples/user/02_data_handling/U11_multimodal_data_provider.py --output /tmp/mm-provider
-The existing NIRS generator is reused; no real corpus is required.
+The spectra are one simulated band; no real corpus is required.
 """
 
 from __future__ import annotations
@@ -26,16 +26,10 @@ from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
 def generate_cohort(*, seed: int, params: dict[str, Any], context: dict[str, Any]) -> MultimodalDataset:
     """Produce one complete aligned cohort, independently of later batch sizes."""
     count = int(params.get("n_samples", 32))
-    # The scientific generator accepts a sklearn-compatible uint32 seed.
-    synthesis_seed = int(np.random.SeedSequence(seed).generate_state(1)[0])
-    spectra, targets = nirs4all.generate(
-        count, random_state=synthesis_seed, complexity="simple",
-        wavelength_range=(1000, 1150), as_dataset=False,
-    )
-    # generate(as_dataset=False) returns all component concentrations; predict
-    # the first concentration in this single-target regression example.
-    targets = np.asarray(targets)[:, 0]
     rng = np.random.default_rng(seed)
+    targets = rng.uniform(0, 1, count)
+    band = np.exp(-0.5 * ((np.arange(1000, 1151, 2) - 1070) / 25) ** 2)
+    spectra = targets[:, None] * band + rng.normal(scale=0.01, size=(count, len(band)))
     latent = (targets - targets.mean()) / max(float(targets.std()), 1e-12)
     ids = [f"{context.get('prefix', 'sample')}-{index:03d}" for index in range(count)]
     sources = {

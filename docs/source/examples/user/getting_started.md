@@ -41,12 +41,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
 
-# Generate synthetic data (or use your own dataset path)
-dataset = nirs4all.generate.regression(
-    n_samples=200,
-    target_component=0,
-    random_state=42
-)
+# Sample files of the examples folder (or use your own dataset path)
+dataset = "sample_data/regression.yaml"
 
 # Define the pipeline as a list of steps
 

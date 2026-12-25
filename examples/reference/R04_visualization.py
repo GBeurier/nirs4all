@@ -12,8 +12,7 @@ This reference covers:
   ``plot_top_k``, ``plot_heatmap``, ``plot_candlestick``, ``plot_histogram``
 * Ranking options (``rank_metric``, ``rank_partition``)
 
-This example is self-contained: it generates synthetic data with
-``nirs4all.generate.regression`` so it needs no on-disk dataset, and it runs
+This example uses the sample files of ``sample_data/regression`` and runs
 plot-free by default (pass ``--plots`` to render figures).
 
 Prerequisites
@@ -59,7 +58,7 @@ result = nirs4all.run(
             {"model": ElasticNet(alpha=0.1), "name": "ElasticNet"},
         ]},
     ],
-    dataset=nirs4all.generate.regression(engine="dag-ml", n_samples=300, random_state=42),
+    dataset="sample_data/regression.yaml",
     name="R04_visualization",
     verbose=0,
     plots_visible=False,

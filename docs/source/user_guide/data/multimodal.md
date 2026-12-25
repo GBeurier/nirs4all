@@ -829,8 +829,7 @@ model/optimizer checkpoint. PyTorch is imported only when explicitly requested.
 The source recipe, effective seed, native lineage and content fingerprint are
 retained in run metadata and exported host models. Prediction uses the fitted
 model and explicitly supplied new inputs; it never executes the training
-provider. U11 demonstrates full and partial production, reuses the existing NIRS
-synthesis API, restores a batch cursor and exports/replays a model:
+provider. U11 demonstrates full and partial production, restores a batch cursor and exports/replays a model:
 
 ```bash
 python examples/user/02_data_handling/U11_multimodal_data_provider.py --output /tmp/mm-provider
@@ -935,8 +934,7 @@ worker. The nested parallel worker path has been qualified from installed
 candidate wheels on Linux, Windows x64 and macOS ARM. This does not qualify
 Studio installers on those platforms. Separate transform nodes on multiple
 raw sources remain outside this profile.
-Multimodal synthetic data in this example are test fixtures, not a new product
-generator.
+Multimodal synthetic data in this example are test fixtures.
 
 For a complete runnable example of fold views, HPO and prediction-only replay:
 

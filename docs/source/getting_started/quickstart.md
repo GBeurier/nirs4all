@@ -119,12 +119,8 @@ from sklearn.preprocessing import MinMaxScaler
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
-# Generate synthetic NIRS data (or use your own dataset path)
-dataset = nirs4all.generate.regression(
-    n_samples=200,
-    target_component=0,
-    random_state=42
-)
+# Sample files of the examples folder (or use your own dataset path)
+dataset = "sample_data/regression.yaml"
 
 # Run pipeline
 result = nirs4all.run(

@@ -30,8 +30,6 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from nirs4all.synthesis import DatasetExporter, ExportConfig, SyntheticDatasetBuilder
-
 _SCANS_PER_SPECIMEN = 3
 
 

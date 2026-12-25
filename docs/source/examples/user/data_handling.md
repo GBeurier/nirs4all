@@ -15,8 +15,6 @@ This section covers all the ways to load, configure, and work with data in NIRS4
 | [U02](#u02-multi-datasets) | Multi-Datasets | ★★☆☆☆ | ~3 min |
 | [U03](#u03-multi-source-data) | Multi-Source Data | ★★★☆☆ | ~3 min |
 | [U04](#u04-wavelength-handling) | Wavelength Handling | ★★☆☆☆ | ~3 min |
-| [U05](#u05-synthetic-data) | Synthetic Data | ★★☆☆☆ | ~2 min |
-| [U06](#u06-synthetic-advanced) | Advanced Synthetic Data | ★★★☆☆ | ~5 min |
 
 ---
 
@@ -355,158 +353,6 @@ roles.Resampler(target_wavelengths=region_wl)
 
 ---
 
-## U05: Synthetic Data
-
-**Generate synthetic NIRS spectra for testing and prototyping.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U05_synthetic_data.py)
-
-### What You'll Learn
-
-- Using `nirs4all.generate()` for quick dataset creation
-- Convenience functions for regression and classification
-- Configuring spectral complexity and components
-
-### Basic Generation
-
-```python
-import nirs4all
-
-# Generate a SpectroDataset
-dataset = nirs4all.generate(n_samples=500, random_state=42)
-
-# Or get raw numpy arrays
-X, y = nirs4all.generate(n_samples=300, as_dataset=False)
-```
-
-### Regression Datasets
-
-```python
-dataset = nirs4all.generate.regression(
-    n_samples=500,
-    target_range=(0, 100),      # Scale targets
-    target_component=0,          # Which component as target
-    complexity="realistic",      # Noise level
-    random_state=42
-)
-```
-
-### Classification Datasets
-
-```python
-# Binary classification
-dataset = nirs4all.generate.classification(
-    n_samples=400,
-    n_classes=2,
-    class_separation=2.0,  # Well-separated classes
-    random_state=42
-)
-
-# Imbalanced multiclass
-dataset = nirs4all.generate.classification(
-    n_samples=600,
-    n_classes=3,
-    class_weights=[0.5, 0.3, 0.2],
-    random_state=42
-)
-```
-
-### Complexity Levels
-
-| Level | Description | Use Case |
-|-------|-------------|----------|
-| `"simple"` | Minimal noise | Unit tests, fast prototyping |
-| `"realistic"` | Typical NIR noise/scatter | Development, validation |
-| `"complex"` | High noise, artifacts | Robustness testing |
-
-### Specifying Chemical Components
-
-```python
-dataset = nirs4all.generate(
-    n_samples=400,
-    components=["water", "protein", "lipid", "starch"],
-    complexity="realistic"
-)
-```
-
-Available components: `water`, `protein`, `lipid`, `starch`, `cellulose`, `chlorophyll`, `oil`, `nitrogen_compound`
-
-### Direct Pipeline Integration
-
-```python
-# Generate and train in one call
-result = nirs4all.run(
-    pipeline=[StandardScaler(), PLSRegression(n_components=10)],
-    dataset=nirs4all.generate.regression(n_samples=600, complexity="realistic"),
-    name="SyntheticTest"
-)
-```
-
----
-
-## U06: Synthetic Advanced
-
-**Master the full synthetic data generation API for complex scenarios.**
-
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/user/02_data_handling/U06_synthetic_advanced.py)
-
-### What You'll Learn
-
-- Using `SyntheticDatasetBuilder` for full control
-- Metadata generation (groups, repetitions)
-- Multi-source datasets
-- Batch effects simulation
-- Non-linear target complexity for realistic benchmarks
-- Exporting to files
-- Matching real data characteristics
-
-### SyntheticDatasetBuilder
-
-For maximum control over synthetic data generation:
-
-```python
-from nirs4all.synthesis import SyntheticDatasetBuilder
-
-# Full control over generation
-builder = SyntheticDatasetBuilder(n_samples=500, random_state=42)
-builder.with_features(
-    wavelength_range=(1000, 2500),
-    components=["water", "protein", "lipid"],
-)
-
-# Add batch effects
-builder.with_batch_effects(n_batches=3)
-
-# Add metadata
-builder.with_metadata(n_groups=5)
-
-# Generate dataset
-dataset = builder.build()
-```
-
-### Multi-Source Synthetic Data
-
-```python
-# Create multi-source datasets
-builder = SyntheticDatasetBuilder(n_samples=300, random_state=42)
-builder.with_sources([
-    {"name": "NIR", "type": "nir", "wavelength_range": (1000, 2500)},
-    {"name": "markers", "type": "aux", "n_features": 10},
-])
-
-dataset = builder.build()
-```
-
-### Exporting to Files
-
-```python
-# Export for loader testing
-SyntheticDatasetBuilder(n_samples=300, random_state=42).export("synthetic_data/")
-# Creates: Xcal.csv, Ycal.csv, Xval.csv, Yval.csv
-```
-
----
-
 ## Running These Examples
 
 ```bash
@@ -516,7 +362,7 @@ cd examples
 ./run.sh -n "U0*.py" -c user
 
 # Run with plots
-python user/02_data_handling/U05_synthetic_data.py --plots --show
+python user/02_data_handling/U04_wavelength_handling.py --plots --show
 ```
 
 ## Next Steps

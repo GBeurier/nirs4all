@@ -19,15 +19,15 @@ examples/
 │
 ├── developer/               # 🔧 Developer Path
 │   ├── 01_advanced_pipelines/  # D01-D05: Branching and merging
-│   ├── 02_generators/          # D01-D04: Pipeline generation, D05-D09: Synthetic data
+│   ├── 02_generators/          # D01-D04: Pipeline generation
 │   ├── 03_deep_learning/       # D01-D04: TensorFlow, PyTorch, JAX
 │   ├── 04_transfer_learning/   # D01-D03: Domain adaptation
 │   ├── 05_advanced_features/   # D01-D03: Metadata, outliers, etc.
 │   └── 06_internals/           # D01-D02: Custom controllers, sessions
 │
-├── reference/               # 📚 Reference Examples (R01-R07)
+├── reference/               # 📚 Reference Examples (R01-R04)
 │   ├── R01-R03                  # Pipeline syntax documentation
-│   └── R05-R07                  # Advanced synthetic data (Phase 3-4)
+│   └── R04                      # Prediction analysis and charts
 │
 └── sample_data/             # 📂 Sample datasets
 ```
@@ -68,8 +68,6 @@ The User Path provides a complete introduction to nirs4all, from your first pipe
 | U02_multi_datasets.py | Analyze multiple datasets | ★★☆☆☆ |
 | U03_multi_source.py | Multi-source data (NIR + other sensors) | ★★★☆☆ |
 | U04_wavelength_handling.py | Wavelength interpolation and units | ★★☆☆☆ |
-| U05_synthetic_data.py | Generate synthetic NIRS data | ★★☆☆☆ |
-| U06_synthetic_advanced.py | Builder API for synthetic data | ★★★☆☆ |
 | U07_multimodal.py | Four raw modalities, grouped tuning, durable resume and complete archive replay | ★★★☆☆ |
 | U07_multimodal_qualification.py | Synthetic per-source baselines and fusion qualification, with JSON/CSV/text reports | ★★★☆☆ |
 | U08_multimodal_targets.py | Synthetic string classification, named regression outputs, partial target masks and archive replay without fit | ★★★☆☆ |
@@ -147,7 +145,7 @@ The Developer Path covers advanced features for power users and contributors.
 | D04_merge_sources.py | Per-source preprocessing | ★★★★☆ |
 | D05_meta_stacking.py | Multi-level stacking | ★★★★★ |
 
-### 02_generators/ - Generators & Synthetic Data
+### 02_generators/ - Generators
 
 | Example | Description | Complexity |
 |---------|-------------|------------|
@@ -155,13 +153,7 @@ The Developer Path covers advanced features for power users and contributors.
 | D02_generator_advanced.py | _grid_, _zip_, _chain_, _sample_ | ★★★★☆ |
 | D03_generator_iterators.py | Generator iterators | ★★★★★ |
 | D04_nested_generators.py | Nested generators, _cartesian_ | ★★★★★ |
-| D05_synthetic_custom_components.py | Custom NIR bands & components | ★★★★☆ |
-| D06_synthetic_testing.py | Testing with synthetic data | ★★★★☆ |
-| D07_synthetic_wavenumber_procedural.py | Wavenumber utilities & procedural generation | ★★★★☆ |
-| D08_synthetic_application_domains.py | Application domains & domain-aware generation | ★★★★☆ |
-| D09_synthetic_instruments.py | Simulate instrument-specific characteristics | ★★★★☆ |
 
-> **Note**: Advanced synthetic data features (environmental effects, validation, fitting) are in Reference examples R05-R07.
 
 ### 03_deep_learning/ - Deep Learning
 
@@ -206,9 +198,6 @@ The Developer Path covers advanced features for power users and contributors.
 | R02_generator_reference.py | Generator syntax documentation |
 | R03_all_keywords.py | Test all pipeline keywords |
 | R04_visualization.py | Prediction analysis & visualization API reference |
-| R05_synthetic_environmental.py | Environmental & matrix effects (Phase 3) |
-| R06_synthetic_validation.py | Validation & quality assessment (Phase 4) |
-| R07_synthetic_fitter.py | Fitting generators to real data (Phase 4) |
 
 ---
 

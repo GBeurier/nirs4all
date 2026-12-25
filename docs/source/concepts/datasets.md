@@ -171,24 +171,6 @@ handling.
 
 ---
 
-## Synthetic Data
-
-For testing and prototyping, nirs4all can generate realistic synthetic NIRS
-spectra:
-
-```python
-import nirs4all
-
-dataset = nirs4all.generate.regression(n_samples=500)
-dataset = nirs4all.generate.classification(n_samples=300, n_classes=3)
-```
-
-Synthetic data is useful for verifying that a pipeline runs correctly before
-applying it to real data, or for benchmarking new preprocessing methods. See
-{doc}`/user_guide/data/synthetic_data` for the full generation API.
-
----
-
 ## Key Properties
 
 Once a SpectroDataset is loaded, it exposes several useful properties:

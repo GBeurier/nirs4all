@@ -49,7 +49,7 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 """
 # The pages use realistic sizes. These edits only make the same calls shorter.
-SHORTER = [(r'("n_trials": )\d+', r"\g<1>3"), (r"(generate\(n_samples=)200", r"\g<1>60")]
+SHORTER = [(r'("n_trials": )\d+', r"\g<1>3")]
 N_TRAIN, N_TEST, N_FEATURES = 48, 12, 40
 
 

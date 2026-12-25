@@ -7,7 +7,6 @@ This section covers data augmentation techniques for NIRS data.
 
 augmentations
 sample_augmentation_guide
-synthetic_nirs_generator
 ```
 
 ## Overview
@@ -35,16 +34,6 @@ Complete guide to augmenting training data with synthetic samples, including bal
 
 +++
 {bdg-success}`Comprehensive`
-:::
-
-:::{grid-item-card} 🧪 Synthetic Data
-:link: synthetic_nirs_generator
-:link-type: doc
-
-Generate synthetic NIRS spectra for testing and validation.
-
-+++
-{bdg-info}`Testing`
 :::
 
 ::::

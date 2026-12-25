@@ -262,14 +262,7 @@ still materialize within the host allocator's capacity. An optional host-authori
 allocations only; it is neither a new `predict`/Session option nor a total process-RAM
 guarantee. Structural, schema and integrity checks remain enforced.
 
-General `generate()` and its convenience methods select the installed
-`nirs4all.python.synthesis.v1` library adapter when no engine/plugin selector
-is supplied or `engine="dag-ml"` is requested. This reuses the scientific synthesis builder, without a legacy
-ML runner, HTTP backend or retry. `generate.preflight()` exposes that host
-contract; explicit `engine="native"` remains strict and unsupported for
-synthesis. An explicitly requested unknown plugin is not substituted.
-
-General `explain()` similarly selects `nirs4all.python.shap.v1` for the
+General `explain()` selects `nirs4all.python.shap.v1` for the
 default or explicit `engine="dag-ml"` route. It accepts a
 captured general `.n4a`, a trained DAG result, or a persisted `result.best`
 selection and explains the full REFIT predictor without training it again.

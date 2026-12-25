@@ -309,7 +309,6 @@ Memory ≈ base_samples_size + (augmentation_count × features_size)
 ## See Also
 
 - {doc}`augmentations` - Overview of augmentation methods
-- {doc}`synthetic_nirs_generator` - Generate synthetic NIRS data
 - {doc}`/reference/operator_catalog` - Complete operator reference
 
 ```{seealso}
