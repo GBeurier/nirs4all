@@ -770,7 +770,7 @@ def _changed_kwargs(obj):
     obj_params = {}
     if hasattr(obj, 'get_params'):
         with contextlib.suppress(Exception):
-            obj_params = obj.get_params(deep=False)
+            obj_params = dict(obj.get_params(deep=False))  # Another library can give another meaning to this name.
 
     declared = dict(sig.parameters)
     if obj_params and any(param.kind is param.VAR_KEYWORD for param in declared.values()):
