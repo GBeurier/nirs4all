@@ -1,0 +1,39 @@
+schema: nirs4all.test-scenario.v0
+id: host.sklearn.stack
+title: "A scikit-learn ridge on the predictions of two scikit-learn models"
+families: [T02, T06]
+origin:
+  kind: catalogue
+  ref: "Core runs the recipe and calls the host language for the operators of its libraries"
+route: native
+data: data/native_composition_12x3.json
+query: data/composition.query.json
+operations: [fit, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        pls: [{class: sklearn.preprocessing.StandardScaler}, {model: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 1}}}]
+        ridge: [{class: sklearn.preprocessing.MinMaxScaler}, {model: {class: sklearn.linear_model.Ridge, params: {alpha: 0.5}}}]
+    - {merge: predictions}
+    - {model: {class: sklearn.linear_model.Ridge, params: {alpha: 0.1}}}
+# The final model learns from rows that its branch models did not see. Fitted rows would give
+# the RMSE under `other_scores` of the anchor.
+expect:
+  outcome: run
+  anchor: anchors/host.sklearn.stack.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-9}
+  oof: {atol: 1.0e-9}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-9}
+hosts:
+  r:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
+  octave:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
+  node:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
+  rust:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}

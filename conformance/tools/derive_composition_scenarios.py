@@ -1,4 +1,4 @@
-"""Data and anchors of the composition scenarios: residual, transfer, search over
+"""Data and anchors of the composition scenarios: residual, models of scikit-learn, transfer, search over
 topologies, generators of the DAG-ML DSL, a search inside each fold and a source that
 is absent.
 
@@ -21,11 +21,14 @@ from pathlib import Path
 
 import numpy as np
 import sklearn
+from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import GroupKFold
+from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 PACK = Path(__file__).resolve().parents[1]
 
@@ -186,6 +189,81 @@ def residual(data: Path, anchors: Path) -> None:
             "replay": by_id(QUERY_IDS, model.predict(everything, QUERY)),
         }, 1)
         print("residual", route, name, run["rmse"], wrong, model.gate_value(everything))
+
+
+# ---------------------------------------------------------------- models of scikit-learn in Core
+
+
+def host_models(data: Path, anchors: Path) -> None:
+    """Recipes whose operators are of scikit-learn, or of scikit-learn after one of Methods."""
+    held, everything = [[0, 3, 6, 9], [1, 4, 7, 10], [2, 5, 8, 11]], list(range(ROWS))
+
+    def fitted(*steps):
+        return lambda rows, new: make_pipeline(*map(clone, steps)).fit(X[rows], Y[rows]).predict(new).ravel()
+
+    def branches(rows, new):
+        def features(x):
+            steps = StandardScaler().fit(X[rows]), MinMaxScaler().fit(X[rows])
+            return np.hstack([step.transform(x) for step in steps])
+
+        return Ridge(1.0).fit(features(X[rows]), Y[rows]).predict(features(new))
+
+    bases = fitted(StandardScaler(), PLSRegression(1)), fitted(MinMaxScaler(), Ridge(0.5))
+
+    def stack(rows, new, seen=False):
+        """In a fold, the final model learns from two halves that alternate over the row names sorted as
+        text. The refit has the predictions of the outer folds, which hold out every row once."""
+        rows = sorted(rows, key=lambda i: IDS[i])
+        parts = [rows[::2], rows[1::2]] if len(rows) < ROWS else held
+        columns = np.empty((ROWS, len(bases)))
+        for part in parts:
+            fit = rows if seen else [i for i in rows if i not in part]
+            columns[part] = np.column_stack([base(fit, X[part]) for base in bases])
+        final = Ridge(0.1).fit(columns[rows], Y[rows])
+        return final.predict(np.column_stack([base(rows, new) for base in bases]))
+
+    models = {
+        "scaler_pls": (fitted(StandardScaler(), PLSRegression(1)), {}),
+        "after_methods": (fitted(StandardScaler(), Ridge(1.0)), {}),
+        "branches": (branches, {"first_branch_only": fitted(StandardScaler(), Ridge(1.0))}),
+        "stack": (stack, {"final_model_on_fitted_rows": lambda rows, new: stack(rows, new, seen=True)}),
+    }
+    for name, (predict, wrong) in models.items():
+        run = cross_validated(held, predict)
+        others = {key: cross_validated(held, other)["rmse"] for key, other in wrong.items()}
+        assert all(abs(run["rmse"] - other) > 1e-3 for other in others.values()), (name, run["rmse"], others)
+        write(anchors / f"host.sklearn.{name}.json", {
+            "provenance": provenance("scikit-learn models, folds applied by the tool"),
+            **run,
+            "other_scores": others,
+            "replay": by_id(QUERY_IDS, predict(everything, QUERY)),
+        }, 1)
+        print("scikit-learn", name, run["rmse"], others)
+
+    # Three classes whose numbers are not 0, 1, 2. A Gaussian model has no iteration.
+    labels = np.array([2, 5, 9])[np.digitize(X[:, 0], [-1.0, 1.0])]
+    record = dense_record(held)
+    record["dataset"] |= {"task_type": "classification", "y": {"dtype": "int64", "shape": [ROWS + 2], "values": [*labels.tolist(), 9, 2]}}
+    write(data / "native_composition_12x3.classes.json", record)
+
+    def classify(rows, new):
+        model = make_pipeline(StandardScaler(), GaussianNB()).fit(X[rows], labels[rows])
+        assert model.classes_.tolist() == [2, 5, 9]
+        return model.predict(new), model.predict_proba(new)
+
+    oof, probabilities = np.empty(ROWS), np.empty((ROWS, 3))
+    for rows in held:
+        oof[rows], probabilities[rows] = classify([i for i in everything if i not in rows], X[rows])
+    predicted, chances = classify(everything, QUERY)
+    score = float(balanced_accuracy_score(labels, oof))
+    write(anchors / "host.sklearn.classifier.json", {
+        "provenance": provenance("scikit-learn GaussianNB and balanced_accuracy_score, folds applied by the tool"),
+        "selection": {"ranked_scores": [score]},
+        "oof": by_id(IDS, oof),
+        "probabilities": dict(zip(IDS, probabilities.tolist(), strict=True)),
+        "replay": {"sample_ids": QUERY_IDS, "values": predicted.tolist(), "probabilities": dict(zip(QUERY_IDS, chances.tolist(), strict=True))},
+    }, 1)
+    print("scikit-learn classifier", score, np.bincount(labels)[[2, 5, 9]])
 
 
 # ---------------------------------------------------------------- transfer
@@ -772,6 +850,7 @@ def main() -> None:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else PACK / "scenarios"
     data, anchors = root / "data", root / "anchors"
     residual(data, anchors)
+    host_models(data, anchors)
     transfer(data, anchors)
     topology_search(data, anchors)
     native_topology_search(data, anchors)

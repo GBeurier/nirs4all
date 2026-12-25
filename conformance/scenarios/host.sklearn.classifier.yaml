@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: host.sklearn.classifier
+title: "A scikit-learn classifier: classes, probabilities and scores"
+families: [T05]
+origin:
+  kind: catalogue
+  ref: "Core runs the recipe and calls the host language for the operators of its libraries"
+route: native
+data: data/native_composition_12x3.classes.json
+query: data/composition.query.json
+operations: [fit, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - {class: sklearn.preprocessing.StandardScaler}
+    - {model: {class: sklearn.naive_bayes.GaussianNB}}
+# The class numbers are 2, 5 and 9.
+expect:
+  outcome: run
+  anchor: anchors/host.sklearn.classifier.json
+  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 0.0}
+  scores: {kind: classification, atol: 1.0e-12}
+  probabilities: {atol: 1.0e-9}
+  fit_scope: {folds: declared}
+  replay: {atol: 0.0, probabilities: 1.0e-9}
+hosts:
+  r:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
+  octave:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
+  node:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}
+  rust:
+    pending: {refused: "has no host for the operators of another library", gap: "Only the Python SDK gives scikit-learn to Core"}

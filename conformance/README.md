@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 218 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 223 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -245,6 +245,8 @@ When another SDK gets the form, add its call to its launcher and remove its decl
 Every SDK runs a transfer (`host.transfer.*`). Only Python runs a search over topologies
 (`host.tune.*`) and residual models with scikit-learn models (`host.residual.*`):
 `native.residual.*` has the same rows and folds with Methods models, for every SDK.
+In `host.sklearn.*`, Core runs the recipe and calls Python for the scikit-learn operators:
+the launcher gives a `SklearnHost()` to `run_pipeline`. The other SDKs have no such host.
 
 ## Repeated cross-validation
 
