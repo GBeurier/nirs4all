@@ -29,6 +29,9 @@ class _EdgeResolver(MaterializationResolver):
     def resolve_features(self, observation_ids: list[str], **kwargs: Any) -> dict[str, Any]:
         return {"feature_set_id": "x", "observation_ids": observation_ids, "values": [self.rows[key] for key in observation_ids]}
 
+    def resolve_feature_blocks(self, observation_ids: list[str], **kwargs: Any) -> dict[str, Any]:
+        return {"feature_set_id": "x", "observation_ids": observation_ids, "blocks": [np.asarray([self.rows[key] for key in observation_ids])]}
+
 
 class HostOperators:
     """Invoke only the scheduled host node. Upstream features are already fitted."""

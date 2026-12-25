@@ -1157,6 +1157,10 @@ SDK 1.10.0 refused these recipes before the first fit.
   `SNV` and `SavitzkyGolay` of `nirs4all` 1.10.0 did, and as they do outside.
   With another n4m step, such as `MSC()`, each source stays apart, as before. In
   one example the RMSECV goes from 1.090 to 1.027.
+- **Recheck a `MultimodalRegressor` or `MultimodalClassifier` after an `n4m` step
+  on one table of numbers.** SDK 1.10.0 trained and scored the model on the values
+  before the step. In one example with `SNV` the RMSECV was 0.137 and is now
+  0.223, the value of scikit-learn.
 - **Train again a recipe with `sample_augmentation`, then a learned step such as
   `PCA(4)`, then `_or_`.** SDK 1.10.0 left the learned step out of the model, and
   its file could not predict.

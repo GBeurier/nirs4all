@@ -143,10 +143,11 @@ def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spec
     Core reads one feature table of finite values. It has no binding for separate tables (``separate_tables``: one for each
     fold or for each model), for the table of each source or feature channel, for missing values that a Python step such as an
     imputer fills, for a search that must fit a learned n4m step or a wavelength grid again, for more than one target
-    transform, or for a target transform, a search or training options on an n4m model.
+    transform, for a multimodal model, which reads its sources apart, or for a target transform, a search or training options on an n4m model.
     """
     from n4m.roles import NativeTransformer
 
+    from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
     from nirs4all.pipeline.config.component_serialization import _methods_descriptor
 
     from .methods_operands import runs_as_python_step
@@ -159,9 +160,10 @@ def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spec
     learned = any((_methods_descriptor(role) or {}).get("state_format") != "width" for role in used)
     targets = sum("y_processing" in step for step in steps if isinstance(step, dict))
     model = any(role is not None and isinstance(step, dict) and "model" in step for step, role in zip(steps, roles, strict=True))
+    fuses = any(isinstance(step, dict) and isinstance(step.get("model"), (MultimodalClassifier, MultimodalRegressor)) for step in steps)
     # A leading block transformer reads all sources together: Core gets their widths.
     joins_sources = isinstance(roles[0], NativeTransformer) and roles[0].input_requirements()["blocks"] != "none"
-    return (separate_tables or targets > 1 or "nirs4all_upstream_processing_channels" in controls
+    return (separate_tables or fuses or targets > 1 or "nirs4all_upstream_processing_channels" in controls
             or spectro.n_sources > 1 and not joins_sources
             or "nirs4all_finetune_params" in controls and (learned or any(map(_needs_wavelength_injection, used)))
             or model and bool(targets or controls & {"nirs4all_train_params", "nirs4all_refit_params"})
