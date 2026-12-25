@@ -33,10 +33,10 @@ except (ImportError, OSError, RuntimeError) as error:
         ("n4m.PLSRegression", "PLSRegression"),
         ("n4m.SparsePLSDA", "SparsePLSDAClassifier"),
         ("n4m.Ridge", "Ridge"),
-        ("n4m.RidgePLS", "NativeRidgePLSRegressor"),
+        ("n4m.RidgePLS", "RidgePLS"),
         ("n4m.RobustPLS", "NativeRobustPLSRegressor"),
         ("n4m.CPPLS", "CPPLSRegression"),
-        ("n4m.SparseSIMPLS", "SparseSimplsRegression"),
+        ("n4m.SparseSIMPLS", "SparseSIMPLS"),
         ("n4m.ECR", "ECRegression"),
         ("n4m.ContinuumRegression", "NativeContinuumRegressionRegressor"),
         ("n4m.MIRPLS", "MIRPLSRegression"),
@@ -81,11 +81,11 @@ def test_portable_pls_preserves_native_r_scaling_defaults() -> None:
     assert override.scale_y is False
 
 
-def test_affine_recipe_defaults_match_r_dispatch() -> None:
+def test_affine_recipe_defaults() -> None:
     ridge_pls = StepParser().parse({"model": {"class": "n4m.RidgePLS"}}).operator
     robust = StepParser().parse({"model": {"class": "n4m.RobustPLS"}}).operator
-    assert ridge_pls.ridge_lambda == 1.0
-    assert ridge_pls.scale_x is False
+    assert ridge_pls.ridge_lambda == 0.1
+    assert ridge_pls.scale_x is True
     assert robust.max_irls_iter == 30
     assert robust.scale_x is False
     multiblock = StepParser().parse({"model": {"class": "n4m.MBPLS", "params": {
@@ -201,12 +201,14 @@ def test_group_sparse_recipe_rejects_unknown_parameter() -> None:
     ("alias", "expected"),
     [
         ("n4m.Ridge", [1.119585507454503, 2.2247502591042467, 0.8880639379404299]),
-        ("n4m.RidgePLS", [1.0198316595260772, 2.1663592175515474, 0.9217940505573639]),
+        # NumPy on bands divided by their SD: PLS with 2 components on [X; sqrt(0.1) I] and [y - mean(y); 0].
+        ("n4m.RidgePLS", [1.2145020937342106, 2.3674551871836544, 0.5515941605754373]),
         # chemometrics::prm(opt="l1m", fairct=4) of R chemometrics 1.4.4, limited to 5 iterations, with an L1 median
         # exact to rounding and each score less its own median (prm_l1m.R of nirs4all-methods, recycled=FALSE).
         ("n4m.RobustPLS", [1.289905544103506, 2.228203596765503, 0.5768445811401308]),
         ("n4m.CPPLS", [0.9908421322688001, 2.2185030364862115, 0.9364520576202219]),
-        ("n4m.SparseSIMPLS", [0.9908421322687999, 2.2185030364862115, 0.9364520576202217]),
+        # The same bands. The sparsity 0.05 keeps all 8, so this is PLS on them: SIMPLS in NumPy.
+        ("n4m.SparseSIMPLS", [1.2143693341803283, 2.373428054254558, 0.54873537654919]),
         ("n4m.ECR", [1.1953068770625324, 2.0055006340124004, 0.4704252881332379]),
         ("n4m.ContinuumRegression", [0.9908421322688001, 2.21850303648621, 0.9364520576202217]),
         # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (a'a).

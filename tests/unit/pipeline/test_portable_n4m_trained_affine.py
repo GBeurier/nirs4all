@@ -25,6 +25,7 @@ def _inputs() -> tuple[np.ndarray, np.ndarray]:
 _AFFINE_CASES = [
     ("n4m.Ridge", {"alpha": 0.7}),
     ("n4m.RidgePLS", {"n_components": 2, "ridge_lambda": 0.7}),
+    ("n4m.RidgePLS", {"n_components": 2, "ridge_lambda": 1.0, "scale_x": False}),
     ("n4m.RobustPLS", {"n_components": 2, "huber_k": 1.345, "max_irls_iter": 20}),
     ("n4m.CPPLS", {"n_components": 2, "gamma": 0.5}),
     ("n4m.SparseSIMPLS", {"n_components": 2, "sparsity_lambda": 0.05}),

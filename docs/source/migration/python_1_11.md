@@ -204,6 +204,8 @@ yourself keeps its result, except with `RobustPLS`. The errors come from simulat
 | `roles.LWPLS` | Near samples weigh more | 0.375 → 0.317 | `lambda_in_similarity=0` |
 | `roles.SparsePLSDA` | Linear discriminant | 27 % → 14 % wrong classes | `classifier="indicator"` |
 | `roles.RobustPLS` | Settings of the paper | 0.100 → 0.075 | None: the old result depended on the order of the rows |
+| The recipe name `n4m.RidgePLS` | Bands scaled, `ridge_lambda` 0.1 | – | `scale_x: false`, `ridge_lambda: 1` |
+| The recipe name `n4m.SparseSIMPLS` | Bands scaled | – | The class `pls4all.sklearn.SparseSimplsRegression` |
 | `roles.REP` | `vip_threshold=0.5` | 0.40 → 0.18 | `vip_threshold=1` |
 | `roles.BiPLS`, `roles.SwpaPLS` | Up to 10 components | – | `n_components=2` |
 | `roles.YOutlierFilter`, with `"zscore"` or `"mad"` | Threshold 3 or 3.5 | 12 % → 0.1 % of ordinary rows removed | `threshold=1.5` |

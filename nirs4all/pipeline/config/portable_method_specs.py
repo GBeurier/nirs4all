@@ -51,6 +51,8 @@ PORTABLE_ROLE_ALIASES = {
     "n4m.ComponentwiseBoosting": "models.ensembles.componentwise_boosting",
     "n4m.MBPLSStandardizedSIMPLS": "models.multiblock.mb_pls_standardized_simpls",
     "n4m.KernelRosipalTrejo": "models.pls.kernel_rosipal_trejo",
+    "n4m.RidgePLS": "models.regularized.ridge_pls",
+    "n4m.SparseSIMPLS": "models.sparse.sparse_simpls",
     "n4m.AxisUnitConversion": "preprocessing.resampling.axis_unit_conversion",
     "n4m.CorrelationWeightedSNV": "preprocessing.scatter.correlation_weighted_snv",
     "n4m.FromKubelkaMunk": "preprocessing.signal_conversion.from_kubelka_munk",

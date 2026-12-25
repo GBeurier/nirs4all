@@ -119,10 +119,8 @@ build_aliases: dict[str, str] = {
     "n4m.PLSRegression": "pls4all.sklearn.PLSRegression",
     "n4m.SparsePLSDA": "pls4all.sklearn.SparsePLSDAClassifier",
     "n4m.Ridge": "pls4all.sklearn.Ridge",
-    "n4m.RidgePLS": "n4m.estimators.regression.regularized.RidgePLS",
     "n4m.RobustPLS": "n4m.estimators.regression.robust.RobustPLS",
     "n4m.CPPLS": "pls4all.sklearn.CPPLSRegression",
-    "n4m.SparseSIMPLS": "pls4all.sklearn.SparseSimplsRegression",
     "n4m.ECR": "pls4all.sklearn.ECRegression",
     "n4m.ContinuumRegression": "n4m.estimators.regression.latent.ContinuumRegression",
     "n4m.MIRPLS": "pls4all.sklearn.MIRPLSRegression",
@@ -217,7 +215,6 @@ def _portable_role(name: str, params: dict[str, Any]) -> str | None:
 portable_model_defaults: dict[str, dict[str, Any]] = {
     "n4m.PLS": {"scale_y": True},
     "n4m.PLSRegression": {"scale_y": True},
-    "n4m.RidgePLS": {"ridge_lambda": 1.0, "scale_x": False},
     "n4m.RobustPLS": {"scale_x": False},
     "n4m.MBPLS": {"scale_x": False, "scale_y": False},
 }

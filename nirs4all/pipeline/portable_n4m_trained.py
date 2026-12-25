@@ -30,7 +30,7 @@ _N4MP_SCHEMA = "nirs4all.n4m.trained_pipeline.v6"
 _AUGMENTED_N4MP_SCHEMA = "nirs4all.n4m.trained_pipeline.v7"
 _AFFINE_MODEL_PARAMS: dict[str, frozenset[str]] = {
     "n4m.Ridge": frozenset({"alpha"}),
-    "n4m.RidgePLS": frozenset({"ridge_lambda"}),
+    "n4m.RidgePLS": frozenset({"ridge_lambda", "scale_x"}),
     "n4m.RobustPLS": frozenset({"huber_k", "max_irls_iter"}),
     "n4m.CPPLS": frozenset({"gamma"}),
     "n4m.SparseSIMPLS": frozenset({"sparsity_lambda"}),
@@ -45,6 +45,16 @@ _AFFINE_MODEL_PARAMS: dict[str, frozenset[str]] = {
     "n4m.MBPLS": frozenset({"block_sizes"}),
     "n4m.GroupSparsePLS": frozenset({"group_assignment", "keep_groups", "mode", "scale", "max_iter", "tol"}),
 }
+
+
+def _affine_map(estimator: Any) -> tuple[Any, Any]:
+    if hasattr(estimator, "coef_"):
+        return estimator.coef_, estimator.intercept_
+    from n4m.roles import RolePipeline  # A role gives its map as a pipeline.
+
+    pipeline = RolePipeline.from_states([{"class": f"n4m:{estimator._method_id}", "params": estimator.get_params()}], [estimator.to_n4me()])
+    coefficients, intercept = pipeline.input_affine_coefficients()
+    return coefficients, intercept
 
 
 class PortableN4MTrainedPipeline:
@@ -385,8 +395,10 @@ class PortableN4MTrainedPipeline:
                     raise ValueError("Trained ContinuumRegression alpha must be in [0, 1)")
                 if params.get("root_stop", "roundoff") != "roundoff":
                     raise ValueError("Trained ContinuumRegression requires root_stop='roundoff'")
+            if type(params.get("scale_x", True)) is not bool:
+                raise ValueError("scale_x must be a bool")
             for key, value in params.items():
-                if key in {"n_components", "block_sizes", "group_assignment", "keep_groups", "mode", "scale", "root_stop"}:
+                if key in {"n_components", "block_sizes", "group_assignment", "keep_groups", "mode", "scale", "scale_x", "root_stop"}:
                     continue
                 if type(value) not in (int, float) or not np.isfinite(value):
                     raise ValueError("affine recipe parameters must be finite numbers")
@@ -706,8 +718,9 @@ class PortableN4MTrainedPipeline:
             from nirs4all.pipeline.steps.parser import StepParser
 
             fitted = StepParser().parse(nodes[-1]).operator.fit(transformed, targets)
-            coefficients = np.asarray(fitted.coef_, dtype=np.float64).reshape(-1, 1)
-            intercept = np.asarray(fitted.intercept_, dtype=np.float64).reshape(-1)
+            affine_map = _affine_map(fitted)
+            coefficients = np.asarray(affine_map[0], dtype=np.float64).reshape(-1, 1)
+            intercept = np.asarray(affine_map[1], dtype=np.float64).reshape(-1)
             if (coefficients.shape != (transformed.shape[1], 1)
                     or intercept.shape != (1,)
                     or not np.isfinite(coefficients).all()
@@ -774,7 +787,6 @@ class PortableN4MTrainedPipeline:
         """Fit the bounded v6 chain and model entirely through native Methods."""
 
         from n4m.compose.preprocessing import NativePreprocessingPipeline
-        from n4m.roles import RolePipeline
         from pls4all import Config, Context, Model, Solver
         from pls4all.migration import export_linear_predictor_n4mm
 
@@ -817,10 +829,7 @@ class PortableN4MTrainedPipeline:
                 if hasattr(estimator, "export_n4mm"):
                     model_bytes = estimator.export_n4mm()
                 else:
-                    if hasattr(estimator, "coef_"):
-                        affine_map = estimator.coef_, estimator.intercept_
-                    else:  # The defaults of 1.10.0 can name a role, which gives its map as a pipeline.
-                        affine_map = RolePipeline.from_states([final["model"]], [estimator.to_n4me()]).input_affine_coefficients()
+                    affine_map = _affine_map(estimator)
                     coefficients = np.asarray(affine_map[0], dtype=np.float64).reshape(-1, 1)
                     intercept = np.asarray(affine_map[1], dtype=np.float64).reshape(-1)
                     if (coefficients.shape != (transformed.shape[1], 1)

@@ -24,6 +24,7 @@ DEFAULTS_1_10: dict[str, dict[str, Any]] = {
     **dict.fromkeys(("n4m.roles.BiPLS", "n4m.roles.SwpaPLS", "n4m._impl.selection.BiPLS", "pls4all.sklearn._selection.BiPLSSelector"), {"n_components": 2}),
     **dict.fromkeys(("n4m.roles.YOutlierFilter", "n4m._impl.filters.YOutlierFilter"), {"threshold": 1.5}),
     **dict.fromkeys(("n4m.roles.RandomSubspacePLS", "pls4all.sklearn._in_sample.RandomSubspacePLSRegression"), {"features_per_subspace": 10}),
+    "n4m.RidgePLS": {"ridge_lambda": 1.0, "scale_x": False}, "n4m.SparseSIMPLS": {"class": "pls4all.sklearn.SparseSimplsRegression"},
     "n4m.roles.LWPLS": {"lambda_in_similarity": 0.0}, "n4m.roles.SparsePLSDA": {"classifier": "indicator"},
     "pls4all.sklearn._classifiers_extras.SparsePLSDAClassifier": {"class": "n4m:models.sparse.sparse_pls_da", "classifier": "indicator"},
     **dict.fromkeys(("n4m.roles.REP", "n4m._impl.selection.REP", "pls4all.sklearn._selection.REPSelector"), {"vip_threshold": 1.0}),

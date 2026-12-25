@@ -1713,6 +1713,13 @@ refused now get a message that says what to write instead.
     setting gives them back. `preset="chemometrics_1_4_4"` gives the values of the
     R package `chemometrics`.
     The recipe name `n4m.RobustPLS` also does up to 30 iterations; it did 20.
+  - The recipe names `n4m.RidgePLS` and `n4m.SparseSIMPLS` divide each band by its
+    standard deviation, as `roles.RidgePLS`, `roles.SparseSIMPLS` and the portable runs do.
+    Without a `ridge_lambda`, `n4m.RidgePLS` takes 0.1; it took 1. Predictions change: in
+    an example of the tests, from 1.020 to 1.215 and from 0.991 to 1.214.
+    `scale_x: false` and `ridge_lambda: 1` give the old `n4m.RidgePLS`; the class
+    `pls4all.sklearn.SparseSimplsRegression` gives the old `n4m.SparseSIMPLS`. Archives of
+    1.10 predict and train again as before.
   - `AOMPLSRegressor`, `POPPLSRegressor`, `roles.AOMPLS` and `roles.POPPLS`: up to 15
     components, 5 folds and the compact bank of the AOM paper, instead of 3
     components, 3 folds and other operators. The error of `AOMPLS` goes from 0.149 to

@@ -76,6 +76,9 @@ def test_an_archive_before_1_11_gets_the_defaults_of_1_10() -> None:
     assert old[1]["class"] == "n4m:models.regularized.robust_pls"
     assert {"huber_k": 1.345, "max_irls_iter": 20, "preset": "chemometrics_1_4_4"}.items() <= old[1]["params"].items()
     assert read_recipe([step], "1.11.0") == [step]
+    ridge, sparse = read_recipe(["n4m.RidgePLS", {"class": "n4m.SparseSIMPLS", "params": {"n_components": 3}}], "1.10.0")
+    assert {"ridge_lambda": 1.0, "scale_x": False}.items() <= ridge["params"].items()
+    assert sparse == {"class": "pls4all.sklearn.SparseSimplsRegression", "params": {"n_components": 3, "sparsity_lambda": 0.05}}
 
 
 def test_a_search_of_1_10_keeps_its_rule() -> None:
