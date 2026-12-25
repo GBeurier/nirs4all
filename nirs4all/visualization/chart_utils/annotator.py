@@ -1,11 +1,14 @@
 """
 ChartAnnotator - Helper for adding annotations to charts.
 """
-from typing import Any, Optional, Union
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 import numpy as np
 
-from nirs4all.visualization.charts.config import ChartConfig
+if TYPE_CHECKING:
+    from nirs4all.visualization.charts.config import ChartConfig
 
 
 class ChartAnnotator:
@@ -25,6 +28,8 @@ class ChartAnnotator:
             config: Optional ChartConfig or dict for customization.
                    If a dict is provided, it will be used to create a ChartConfig.
         """
+        from nirs4all.visualization.charts.config import ChartConfig  # The charts import this module.
+
         if isinstance(config, dict):
             self.config = ChartConfig(**config)
         else:

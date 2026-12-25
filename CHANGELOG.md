@@ -1192,6 +1192,7 @@ refused now get a message that says what to write instead.
 - Three errors are one sentence that says what to write, and a `ValueError`: a PyTorch
   classifier with one output and `CrossEntropyLoss`, a network with fewer outputs than classes,
   and a `study_name` that the storage already holds without `resume`. They ended a traceback.
+- `nirs4all.visualization.chart_utils` can be the first import of a script.
 
 ### Calibration and prediction
 

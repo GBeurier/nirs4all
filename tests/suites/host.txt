@@ -1278,6 +1278,7 @@ tests/unit/utils/test_balancing_value_aware.py
 tests/unit/utils/test_header_units.py
 tests/unit/utils/test_memory.py
 tests/unit/visualization/analysis/test_audit_branch_statistics.py
+tests/unit/visualization/chart_utils/test_import_alone.py
 tests/unit/visualization/charts/test_audit_chart_population.py
 tests/unit/visualization/charts/test_audit_chart_scores.py
 tests/unit/visualization/charts/test_chart_task_type.py
