@@ -362,6 +362,7 @@ pub fn register_host_feature_store(
             shared: Arc::clone(&shared),
         }))?;
     }
+    registry.register(Box::new(super::residual::ResidualFusion::new()?))?;
     registry.register(Box::new(MethodsFeatureJoinController {
         id: ControllerId::new(METHODS_FEATURE_JOIN_CONTROLLER)?,
         host_ports: graph
@@ -484,15 +485,17 @@ impl SharedState {
         provider: &dyn RuntimeDataProvider,
         feature_only: bool,
     ) -> Result<Arc<FeatureSet>> {
+        let port = super::residual::feature_port(task);
+        let view_name = |partition: &str| format!("data:{port}:{partition}");
         if task
             .node_plan
             .data_bindings
             .iter()
-            .any(|binding| binding.input_name == "x")
+            .any(|binding| binding.input_name == port)
         {
-            let mut request = MethodsPlsController::request(task, provider, "x", feature_only)?;
+            let mut request = MethodsPlsController::request(task, provider, port, feature_only)?;
             if task.phase == Phase::Refit && request.binding.view_policy.include_refit_test_view {
-                request.prediction_view = task.data_views.get("data:x:test").cloned();
+                request.prediction_view = task.data_views.get(&view_name("test")).cloned();
             }
             let mut parents = Vec::new();
             if !self.children.is_empty()
@@ -527,7 +530,7 @@ impl SharedState {
             }
             data.validate_for(&request)?;
             let (validation, test) = if task.phase == Phase::FitCv {
-                let test = if let Some(view) = task.data_views.get("data:x:test") {
+                let test = if let Some(view) = task.data_views.get(&view_name("test")) {
                     request.prediction_view = Some(view.clone());
                     let rows = provider.numeric_prediction_view(&request)?;
                     request.validate_prediction(&data.fit, &rows)?;
@@ -562,11 +565,11 @@ impl SharedState {
         let node_id = &task.node_plan.node_id;
         let handle = task
             .input_handles
-            .get("data:x")
+            .get(&format!("data:{port}"))
             .filter(|handle| handle.kind == HandleKind::Data)
             .ok_or_else(|| {
                 DagMlError::RuntimeValidation(format!(
-                    "native Methods estimator node `{node_id}` requires a data binding or an upstream n4m data output on `x`"
+                    "native Methods estimator node `{node_id}` requires a data binding or an upstream n4m data output on `{port}`"
                 ))
             })?;
         let features = self
@@ -586,7 +589,7 @@ impl SharedState {
         let population = features.rows.whole().unwrap_or(&features);
         let fit_view_ids = task
             .data_views
-            .get("data:x")
+            .get(&format!("data:{port}"))
             .and_then(|view| view.sample_ids.as_ref())
             .map(|ids| ids.iter().collect::<BTreeSet<_>>());
         if fit_view_ids.is_some_and(|ids| {
@@ -606,7 +609,7 @@ impl SharedState {
             ("validation", &population.validation),
             ("test", &population.test),
         ] {
-            let view = task.data_views.get(&format!("data:x:{partition}"));
+            let view = task.data_views.get(&view_name(partition));
             if (task.phase == Phase::FitCv || rows.is_some())
                 && rows.as_ref().map(|rows| &rows.sample_ids)
                     != view.and_then(|view| view.sample_ids.as_ref())
@@ -2011,9 +2014,13 @@ impl MethodsEstimatorController {
         // The model fits on `fit` (augmented after a train augmenter) and
         // scores the fit population on its raw rows.
         let scoring = features.fit_scoring.as_ref().unwrap_or(&features.fit);
+        // The learner of a residual model fits the residuals. Its scores stay on
+        // the observed target, as those of its base.
+        let residuals = super::residual::residual_rows(task, &features.fit)?;
+        let fit = residuals.as_ref().unwrap_or(&features.fit);
         let (estimator, artifact, surfaces) = match task.phase {
             Phase::FitCv => {
-                let estimator = method.fit(&context, &features.fit, &features.layout, task)?;
+                let estimator = method.fit(&context, fit, &features.layout, task)?;
                 if self.role == N4mRole::Classifier {
                     let classes = estimator
                         .classes()
@@ -2052,7 +2059,7 @@ impl MethodsEstimatorController {
                 (estimator, None, surfaces)
             }
             Phase::Refit => {
-                let estimator = method.fit(&context, &features.fit, &features.layout, task)?;
+                let estimator = method.fit(&context, fit, &features.layout, task)?;
                 if self.role == N4mRole::Classifier {
                     let classes = estimator
                         .classes()
@@ -2449,7 +2456,9 @@ impl RuntimeController for MethodsEstimatorController {
                 task.node_plan.node_id, prediction_ports
             )));
         }
-        super::residual::refuse_residual_targets(task)?;
+        if self.role != N4mRole::Regressor {
+            super::residual::refuse_residual_targets(task)?;
+        }
         OPERATOR_NS.with(|clock| clock.set(0));
         if self.role == N4mRole::Augmenter {
             let features = self.input_features(task, provider)?;

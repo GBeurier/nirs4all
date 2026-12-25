@@ -1,6 +1,9 @@
 use super::*;
 use crate::test_fixture::dense_training_record;
 
+#[path = "dsl_residual_tests.rs"]
+mod residual;
+
 const RIDGE: &str = "n4m:models.regularized.ridge";
 const PLS: &str = "n4m:models.pls.pls_regression";
 const SNV: &str = "n4m:preprocessing.scatter.snv";

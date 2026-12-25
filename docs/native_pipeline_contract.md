@@ -80,6 +80,30 @@ rows that it flags to another. The merge puts every row back in its place:
   the outcome gives the number of flagged rows (`native_flagged_rows`).
 - A stack after such a branch is refused.
 
+### Residual models
+
+A second model can learn what the first one misses. The step is the last of the recipe:
+
+```json
+{"residual": {
+  "base": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 3}},
+  "learner": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1.0}},
+  "gate": "auto"
+}}
+```
+
+The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
+
+- The learner fits the target minus the prediction of the base. Two inner folds give
+  these predictions, so no row is predicted by a base that was fitted on it.
+- `gate: auto`, the default, computes the weight of the learner between 0 and 1 from
+  out-of-fold corrections. With `gate: false` the weight is 1, and a number is taken
+  as it is. `execution_bundle.metadata.residual_gates` lists the automatic weights.
+- Both models are regressors of Methods. The steps before them prepare the spectra or
+  the target. A classification dataset is refused.
+- `oof_averages` holds one block for the base, one for the learner and one for the
+  model. The output of the outcome names the node of the model.
+
 The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
 retrain are the same functions as below. A `.n4a` archive cannot be written from
 this recipe yet.

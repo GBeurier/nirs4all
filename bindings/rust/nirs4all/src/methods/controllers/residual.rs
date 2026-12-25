@@ -1,6 +1,107 @@
-//! Learners of a residual model: DAG-ML gives them `residual_targets`, the
-//! observed target minus the out-of-fold predictions of the base model.
-use dag_ml_core::{DagMlError, NodeTask, Result};
+//! Residual models: DAG-ML gives their learner `residual_targets`, the observed
+//! target minus the out-of-fold predictions of the base model, and adds the
+//! weighted correction to the base.
+use std::collections::BTreeMap;
+
+use dag_ml_core::runtime::{NodeResult, NumericMatrix, NumericView, RuntimeController};
+use dag_ml_core::{
+    ControllerCapability, ControllerFitScope, ControllerId, ControllerManifest, DagMlError,
+    HostControllerSpec, NodeKind, NodeTask, Result, RngPolicy,
+};
+
+use crate::methods::contracts::{n4m_controller_id, N4mRole};
+
+/// DAG-ML computes the fusion itself: it holds no state and calls no operator.
+pub(crate) const METHODS_RESIDUAL_FUSION_CONTROLLER: &str = "controller:n4m.residual_fusion";
+
+/// Let the native regressor learn residuals, and declare the fusion. Only a
+/// recipe with a residual model needs them, so the others keep their request.
+pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
+    let regressor = n4m_controller_id(N4mRole::Regressor);
+    for manifest in controllers.iter_mut() {
+        if Some(manifest.controller_id.as_str()) == regressor {
+            let learns = ControllerCapability::ConsumesOofPredictions;
+            manifest.capabilities.insert(learns);
+        }
+    }
+    let mut fusion = HostControllerSpec::new(
+        METHODS_RESIDUAL_FUSION_CONTROLLER,
+        "1.0.0",
+        NodeKind::PredictionJoin,
+    );
+    fusion.rng_policy = RngPolicy::ExternallyDeterministic;
+    let mut fusion = fusion.derive()?;
+    fusion.fit_scope = ControllerFitScope::Stateless;
+    controllers.push(fusion);
+    Ok(())
+}
+
+pub(super) struct ResidualFusion(ControllerId);
+
+impl ResidualFusion {
+    pub(super) fn new() -> Result<Self> {
+        ControllerId::new(METHODS_RESIDUAL_FUSION_CONTROLLER).map(Self)
+    }
+}
+
+impl RuntimeController for ResidualFusion {
+    fn controller_id(&self) -> &ControllerId {
+        &self.0
+    }
+
+    fn invoke(&self, task: &NodeTask) -> Result<NodeResult> {
+        let node = &task.node_plan.node_id;
+        Err(DagMlError::RuntimeValidation(format!(
+            "`{node}` is not the fusion of a residual model"
+        )))
+    }
+}
+
+/// The input of a node: the learner of a residual model also reads its base, so
+/// DAG-ML names its features `x_original`.
+pub(super) fn feature_port(task: &NodeTask) -> &'static str {
+    const ORIGINAL: &str = "x_original";
+    let bindings = &task.node_plan.data_bindings;
+    if bindings
+        .iter()
+        .any(|binding| binding.input_name == ORIGINAL)
+        || task.input_handles.contains_key("data:x_original")
+    {
+        ORIGINAL
+    } else {
+        "x"
+    }
+}
+
+/// The fit rows of a learner, with the residuals in place of the observed target.
+/// `rows` are all the fit rows of the scope, in any order.
+pub(super) fn residual_rows(task: &NodeTask, rows: &NumericView) -> Result<Option<NumericView>> {
+    let Some(residual) = &task.residual_targets else {
+        return Ok(None);
+    };
+    let samples = residual.sample_ids.iter().zip(&residual.values);
+    let samples = samples.collect::<BTreeMap<_, _>>();
+    let values = rows.sample_ids.iter().map(|id| samples.get(id).copied());
+    let values = values
+        .collect::<Option<Vec<_>>>()
+        .filter(|values| {
+            values.len() == samples.len() && residual.target_names == rows.target_names
+        })
+        .ok_or_else(|| {
+            DagMlError::RuntimeValidation(format!(
+                "the residual targets of `{}` differ from its fit rows or targets",
+                task.node_plan.node_id
+            ))
+        })?;
+    let mut learned = rows.clone();
+    learned.y = Some(NumericMatrix {
+        rows: values.len(),
+        cols: rows.target_names.len(),
+        values: values.into_iter().flatten().copied().collect(),
+    });
+    learned.validate("residual targets", true)?;
+    Ok(Some(learned))
+}
 
 /// A controller that ignored them would learn the observed target without an error.
 pub(crate) fn refuse_residual_targets(task: &NodeTask) -> Result<()> {
@@ -16,9 +117,7 @@ pub(crate) fn refuse_residual_targets(task: &NodeTask) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dag_ml_core::{
-        data::InMemoryDataProvider, runtime::RuntimeControllerRegistry, ControllerId,
-    };
+    use dag_ml_core::{data::InMemoryDataProvider, runtime::RuntimeControllerRegistry};
     use serde_json::json;
 
     fn task(controller: &str, kind: &str) -> NodeTask {
@@ -55,7 +154,6 @@ mod tests {
             crate::methods::METHODS_PLS_CONTROLLER_ID,
             crate::methods::METHODS_RIDGE_CONTROLLER_ID,
             crate::methods::METHODS_NATIVE_REGRESSION_CONTROLLER,
-            "controller:n4m.regressor",
             "controller:n4m.classifier",
         ];
         for id in models {

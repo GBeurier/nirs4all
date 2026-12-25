@@ -128,6 +128,12 @@
   [native pipeline contract](docs/native_pipeline_contract.md).
 - A Methods model that receives the residual targets of another model, and that cannot
   learn them, is refused with its name. It learned the observed target without a message.
+- A native pipeline trains a residual model:
+  `{"residual": {"base": ..., "learner": ..., "gate": "auto"}}` as its last step. The
+  learner fits what the base misses on rows that the base did not fit, and `gate`
+  sets the weight of its correction. The archive holds both models and the gate.
+  The models are regressors of Methods; the steps before them prepare the spectra
+  or the target.
 - Native pipelines accept `folds`, a list of one or more folds by sample ID, for
   repeated K-folds and shuffle splits. See the
   [native pipeline contract](docs/native_pipeline_contract.md#folds-as-a-list).

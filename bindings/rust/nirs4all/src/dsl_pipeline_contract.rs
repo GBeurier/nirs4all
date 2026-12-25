@@ -39,8 +39,14 @@ pub(super) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
     }
     let plans = &package.effective_plan.node_plans;
     let mut methods = std::collections::BTreeMap::new();
+    let mut fusions = std::collections::BTreeMap::new();
     for node in &package.template.graph.nodes {
         if node.kind == NodeKind::FeatureJoin {
+            continue;
+        }
+        // DAG-ML adds the predictions of the two models of a residual model.
+        if let Some(base) = node.metadata.get("residual_base") {
+            fusions.insert(&node.id, [base, &node.metadata["residual_learner"]]);
             continue;
         }
         let method = node
@@ -78,11 +84,13 @@ pub(super) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
             ));
         }
     }
-    if package
-        .output_bindings
-        .iter()
-        .any(|output| !fitted.contains(&output.node_id))
-    {
+    let is_fitted = |id: &str| fitted.iter().any(|node| node.as_str() == id);
+    if package.output_bindings.iter().any(|output| {
+        fusions.get(&output.node_id).map_or_else(
+            || !is_fitted(output.node_id.as_str()),
+            |models| !models.iter().all(|id| id.as_str().is_some_and(is_fitted)),
+        )
+    }) {
         return Err("the pipeline output has no fitted model".into());
     }
     Ok(())

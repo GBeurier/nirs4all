@@ -38,7 +38,7 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn live(library: &Path) -> Result<Self, String> {
+    fn live(library: &Path, recipe: &DslTrainingRecipe) -> Result<Self, String> {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
         let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
@@ -47,11 +47,15 @@ impl Catalog {
             .host_controller_specs()
             .map_err(|e| e.to_string())?;
         specs.extend(manifest.tag_controller_specs());
-        let controllers = specs
+        let mut controllers = specs
             .iter()
             .map(|spec| spec.derive())
             .collect::<dag_ml_core::Result<_>>()
             .map_err(|e| e.to_string())?;
+        let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
+        if !written(&dsl, "residual").is_empty() {
+            crate::methods::admit_residual_models(&mut controllers).map_err(|e| e.to_string())?;
+        }
         Ok(Self {
             manifest,
             controllers,
@@ -271,7 +275,7 @@ pub(super) fn run_dsl_pipeline(
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
-    let catalog = Catalog::live(library)?;
+    let catalog = Catalog::live(library, &input.pipeline)?;
     let compile = |operators: &mut Operators<'_>, facts: &_, targets: &[String]| {
         compile_training_request_with(
             &input.pipeline,
@@ -366,26 +370,28 @@ pub(super) fn run_dsl_pipeline(
     }))
 }
 
+/// The values of `key` in a recipe, wherever a generator put them.
+fn written<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .flat_map(|(name, value)| {
+                if name == key {
+                    vec![value]
+                } else {
+                    written(value, key)
+                }
+            })
+            .collect(),
+        Value::Array(items) => items.iter().flat_map(|item| written(item, key)).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Whether the recipe writes `refit_scope: full_train`. The parsed request holds
 /// the same value when the key is absent. DAG-ML reads the key only inside
 /// `split_invocation`; a generator may hold either of them.
 fn declares_full_train(recipe: &DslTrainingRecipe) -> Result<bool, String> {
-    fn written<'a>(value: &'a Value, key: &str) -> Vec<&'a Value> {
-        match value {
-            Value::Object(fields) => fields
-                .iter()
-                .flat_map(|(name, value)| {
-                    if name == key {
-                        vec![value]
-                    } else {
-                        written(value, key)
-                    }
-                })
-                .collect(),
-            Value::Array(items) => items.iter().flat_map(|item| written(item, key)).collect(),
-            _ => Vec::new(),
-        }
-    }
     let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
     let declared = written(&dsl, "split_invocation")
         .into_iter()
@@ -419,7 +425,9 @@ fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<
                 .iter()
                 .any(|selector| selector.refs.contains(reference))
         };
+        // A residual model ends in the fusion of two regressors.
         if !read.contains(&node.id)
+            && !node.metadata.contains_key("residual_fusion_for")
             && !node
                 .operator
                 .as_ref()
