@@ -70,8 +70,13 @@
   features are no longer scaled by default. To keep the old numbers, write
   `scale_x: true`. Recipes that write this value, and the ID `models.regularized.ridge`,
   do not change. Saved models predict, and are trained again, as before. `n4m.RidgePLS`
-  and `n4m.SparseSIMPLS` keep their numbers, which differ from those of `nirs4all.run`
-  and of the local fit of R: see `docs/SDK_API_PARITY.md`.
+  and `n4m.SparseSIMPLS` keep their numbers. `nirs4all.run` and the local fit of R now
+  give these numbers too.
+- **Breaking:** the name of a sample, observation, group or repetition is any text of 1 to
+  128 characters, not blank, without control characters: `Blé dur 12`, `Lot 1 é/1`. It
+  comes back unchanged in results, archives and predictions, in every language. Names
+  with other characters than ASCII letters, digits, `_`, `-` and `.` were refused. Core
+  0.10 refuses an archive with a new name.
 - **Changed results.** In a classification, a selector, a sample filter or a
   splitter that reads the target gets the numbers 0 to K-1, in the order of the
   labels, as with `nirs4all.run`. It got the labels, so naming the same classes
@@ -248,7 +253,7 @@
   default. Refusals of the WASM module are `Error` objects.
 - Typed-array rows and integers beyond 2^53 keep their exact values in the
   JavaScript calls that use the native command.
-- Adopt DAG-ML 0.13, IO 0.8, Formats 0.6 and Methods 1.11. Formats 0.6 opens a file
+- Adopt DAG-ML 0.13, DAG-ML Data 0.4, IO 0.8, Formats 0.6 and Methods 1.11. Formats 0.6 opens a file
   with several signals on a spectrum of the sample.
 - **Changed results.** Methods 1.11 corrects 15 methods or gives them other defaults, so
   a recipe that names one gets other scores: `aom_pls`, `pop_pls`, `aom_chain_ridge_pls`,

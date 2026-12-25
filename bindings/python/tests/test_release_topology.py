@@ -594,7 +594,7 @@ class ReleaseTopologyManifestTests(unittest.TestCase):
         pinned_peers = {
             "@nirs4all/methods": "~1.11.0",
             "dag-ml-wasm": "^0.13.0",
-            "dag-ml-data-wasm": "^0.3.0",
+            "dag-ml-data-wasm": "^0.4.0",
             "@nirs4all/formats-wasm": "^0.6.0",
             "@nirs4all/io-wasm": "^0.8.0",
             "@nirs4all/datasets-wasm": "^0.5.0",
@@ -671,7 +671,7 @@ class ReleaseTopologyManifestTests(unittest.TestCase):
         self.assertIn("nirs4all-formats>=0.6,<0.7", all_extra)
         self.assertIn("nirs4all-io>=0.8,<0.9", all_extra)
         self.assertIn("dag-ml>=0.13,<0.14", all_extra)
-        self.assertIn("dag-ml-data>=0.3,<0.4", all_extra)
+        self.assertIn("dag-ml-data>=0.4,<0.5", all_extra)
         self.assertIn("nirs4all-methods>=1.11,<1.12", all_extra)
         self.assertIn("pls4all>=1.11,<1.12", all_extra)
         self.assertNotIn("nirs4all-methods>=1.0.5", extras["methods"])
@@ -771,11 +771,7 @@ class CrossRepositoryRangeTests(unittest.TestCase):
                     continue
                 version = spec["version"] if isinstance(spec, dict) else spec
                 with self.subTest(manifest=manifest, crate=name):
-                    if (manifest, name) == ("bindings/rust/nirs4all/Cargo.toml", "dag-ml-data"):
-                        # Sealed signals use NdTensorView, first exported in 0.3.2.
-                        self.assertEqual(version, "0.3.2")
-                    else:
-                        self.assertRegex(version, r"^\d+\.\d+$")
+                    self.assertRegex(version, r"^\d+\.\d+$")
 
         extras = _load_pyproject()["project"]["optional-dependencies"]
         for requirement in (item for values in extras.values() for item in values):

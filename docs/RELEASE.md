@@ -121,9 +121,9 @@ floor is allowed when a fix or feature from that patch is required; moving to a
 new minor is an explicit, tested consumer decision. Core's owner requirements are
 declared in
 `bindings/rust/nirs4all/Cargo.toml` and `bindings/wasm-native/Cargo.toml`
-(`dag-ml*` `"0.13"`, `dag-ml-data*` `"0.3"`, `n4m` `"0.8"`,
+(`dag-ml*` `"0.13"`, `dag-ml-data*` `"0.4"`, `n4m` `"0.8"`,
 `nirs4all-formats` `"0.6"`, `nirs4all-io*` `"0.8"`), the Python extras
-(`dag-ml>=0.13,<0.14`, `dag-ml-data>=0.3,<0.4`,
+(`dag-ml>=0.13,<0.14`, `dag-ml-data>=0.4,<0.5`,
 `nirs4all-formats>=0.6,<0.7`, `nirs4all-io>=0.8,<0.9`,
 `nirs4all-datasets>=0.5,<0.6`, `nirs4all-methods`/`pls4all>=1.11,<1.12`) and
 the npm peers (DAG `^0.13.0`, DMD `^0.3.0`, Methods `~1.11.0`,

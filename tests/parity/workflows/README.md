@@ -88,7 +88,7 @@ from the Core revision that contains the tests to qualify. Supply exact
 release versions without tag prefixes for Core 0.11.x, Python SDK 1.11.x,
 R SDK 0.12.x, DAG-ML 0.13.x, IO 0.8.x and Methods 1.11.x.
 Supply the SHA-256 digests of the matching Methods R source and MATLAB/Octave
-archives. The workflow pins DAG-ML Data 0.3.3 and Formats 0.6.0.
+archives. The workflow pins DAG-ML Data 0.4.0 and Formats 0.6.0.
 Use the Core recipe ID `nirs4all.operators.splitters.KennardStoneSplitter`
 for the ordered truth checks. For the earlier
 274 observations with SDK 1.9, use [the previous runner](https://github.com/GBeurier/nirs4all-core/tree/e9bb4c34a13dac13afeab82c6d783b3b576f2d52/tests/parity/workflows).

@@ -218,7 +218,7 @@ See [`LICENSING.md`](LICENSING.md), [`LICENSES/`](LICENSES/), and [`THIRD_PARTY_
 
 ## Dependency cohort
 
-Core 0.11 targets DAG-ML 0.13, IO 0.8, DAG-ML Data 0.3.3, Formats 0.6.0 and
+Core 0.11 targets DAG-ML 0.13, IO 0.8, DAG-ML Data 0.4.0, Formats 0.6.0 and
 Methods 1.11.0 (ABI 2.32.0, Rust `n4m` 0.8) for the installed Linux cohort.
 The same workflow uses Python SDK 1.11 and R SDK 0.12. The installed gate,
 its requirements and the resulting evidence are described in the

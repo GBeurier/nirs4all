@@ -6,8 +6,8 @@ publish = false
 
 [dependencies]
 dag-ml-core = { path = "../../../dag-ml/crates/dag-ml-core", version = ">=0.13,<0.14" }
-dag-ml-data = "0.3"
-dag-ml-data-provider = "0.3"
+dag-ml-data = "0.4"
+dag-ml-data-provider = "0.4"
 nirs4all-io = ">=0.8,<0.9"
 nirs4all-io-dagml = { version = ">=0.8,<0.9", default-features = false, features = ["native-materialize"] }
 serde_json = "1"

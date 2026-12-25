@@ -87,7 +87,7 @@
     "@nirs4all/io-wasm": "^0.8.0",
     "@nirs4all/methods": "~1.11.0",
     "@tensorflow/tfjs": "^3.21.0",
-    "dag-ml-data-wasm": "^0.3.0",
+    "dag-ml-data-wasm": "^0.4.0",
     "dag-ml-wasm": "^0.13.0",
     "ml": "^8.0.0",
     "ml-random-forest": "^2.1.0",
