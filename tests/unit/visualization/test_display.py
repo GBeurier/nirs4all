@@ -1,8 +1,10 @@
 """Unit tests for shared Matplotlib display helpers."""
 
+import matplotlib
 import matplotlib.pyplot as plt
+import pytest
 
-from nirs4all.visualization.display import finalize_figures, show_figures
+from nirs4all.visualization.display import finalize_figures, has_interactive_display, show_figures
 
 
 class TestFinalizeFigures:
@@ -29,6 +31,14 @@ class TestFinalizeFigures:
 
 class TestShowFigures:
     """Test centralized interactive display handling."""
+
+    @pytest.mark.parametrize(("backend", "shown"), [("module://matplotlib_inline.backend_inline", True), ("nbAgg", True), ("agg", False)])
+    def test_a_notebook_shows_figures_without_a_display(self, monkeypatch, backend, shown):
+        """A notebook draws in the page: it needs no screen on the machine."""
+        monkeypatch.setattr(matplotlib, "get_backend", lambda: backend)
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "MIR_SOCKET"):
+            monkeypatch.delenv(name, raising=False)
+        assert has_interactive_display() is shown
 
     def test_skips_show_and_closes_when_backend_is_headless(self, monkeypatch):
         """Headless environments should not call plt.show()."""

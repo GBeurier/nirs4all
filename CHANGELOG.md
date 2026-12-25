@@ -1425,6 +1425,8 @@ refused now get a message that says what to write instead.
   0.86. A written loss is obeyed, and `MSELoss` gives a warning. A network with
   several outputs, but fewer than classes, is refused: it could never predict
   the last classes.
+- In a notebook on a machine without a display, such as a server, the figures of `explain`
+  appear in the page. They were closed, with a warning in the log only.
 
 ### Workspaces
 

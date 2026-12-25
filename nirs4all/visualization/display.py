@@ -40,6 +40,8 @@ def has_interactive_display() -> bool:
     import matplotlib
 
     backend = str(matplotlib.get_backend()).lower()
+    if any(token in backend for token in ("inline", "nbagg", "ipympl")):  # A notebook draws in the page, without a display.
+        return True
     if any(token in backend for token in _NON_INTERACTIVE_BACKENDS):
         return False
 
