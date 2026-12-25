@@ -87,4 +87,4 @@ def test_float32_classifiers_of_a_partial_source_feed_a_stack(model, tmp_path):
                                            "steps": {"nir": [model()], "lab": [model()]}}},
                 {"merge": "predictions"}, LogisticRegression(max_iter=1000)]
     with nirs4all.run(pipeline, cohort, verbose=0, save_charts=False, random_state=0, workspace_path=tmp_path / "run") as result:
-        assert 0.4 < result.cv_best_score <= 1
+        assert 0.4 < result.best_score <= 1
