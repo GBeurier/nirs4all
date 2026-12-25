@@ -148,6 +148,7 @@ tests/integration/api/test_portable_predictor_archive.py::test_reader_gets_exact
 tests/integration/api/test_portable_predictor_archive.py::test_reader_rejects_invalid_native_transport
 tests/integration/api/test_portable_predictor_archive.py::test_reader_reuses_the_callers_retained_core_proof_instead_of_reopening
 tests/integration/api/test_public_runner_science.py
+tests/integration/api/test_recipe_forms.py
 tests/integration/api/test_root_table_options.py
 tests/integration/api/test_source_list_inputs.py
 tests/integration/api/test_step_options.py

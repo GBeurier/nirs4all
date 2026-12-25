@@ -30,6 +30,15 @@ _SEQUENCES = frozenset({"pick", "arrange", "then_pick", "then_arrange", "_or_", 
 _CONSTRAINTS = frozenset({"_mutex_", "_requires_", "_exclude_"})
 
 
+def _python_numbers(spec: Any) -> Any:
+    """Write the bounds of a range as Python numbers."""
+    if isinstance(spec, dict):
+        return {key: _python_numbers(value) for key, value in spec.items()}
+    if isinstance(spec, list):
+        return [_python_numbers(value) for value in spec]
+    return spec.item() if isinstance(spec, np.generic) else spec
+
+
 class _Projection:
     """Marshal only JSON-native fields and preserve Python leaf identity."""
 
@@ -85,6 +94,8 @@ class _Projection:
                 elif key in ("_range_", "_log_range_") and isinstance(item, tuple):
                     kind = "Range" if key == "_range_" else "Log range"
                     raise ValueError(f"{kind} specification must be array or dict")
+                if key in ("_range_", "_log_range_"):
+                    item = _python_numbers(item)
                 child_compare = compare
                 if has_constraints and (key in _CONSTRAINTS or key in ("_or_", "_cartesian_")):
                     # A nested OR can produce list variants, but a scalar

@@ -64,6 +64,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scikit-learn takes it for a regressor, because of its first base. SDK 1.10.0 gave
   an RMSE on the class numbers, and its file predicted 0, 1, 1. A class with
   `ClassifierMixin` is now scored with balanced accuracy, and its file predicts your labels.
+- **Recheck every result of an XGBoost model beside a choice, in a scikit-learn `Pipeline`, in
+  `GridSearchCV`, `MultiOutputRegressor` or `TransformedTargetRegressor`, or after `retrain`.**
+  The run used the default parameters, 100 trees of depth 6, in place of yours, without a
+  message. In one example with 30 trees of depth 2, the RMSECV was 3.02 in place of 2.81.
+  LightGBM lost only the parameters that are not in its signature, such as
+  `feature_fraction`, `bagging_fraction` and `reg_sqrt`. Your own classes that take their
+  parameters through `**kwargs` had the same defect. All parameters are now used. An
+  XGBoost model alone in a recipe without a choice was right.
 - **Recheck a `sample_augmentation` with an entry such as `{"StandardScaler": {}}`**, the
   form of a former page of the guide. SDK 1.10.0 ran it without any augmentation and
   without a message. It is now refused. Write `{"class": "sklearn.preprocessing.StandardScaler"}`.
@@ -1248,8 +1256,9 @@ refused now get a message that says what to write instead.
 - The rows of a classifier store the class probabilities in `y_proba`, for each
   fold and for the final model. In SDK 1.10.0 this array was empty for a
   classifier without other steps. The scores are the same, except in the rows
-  `avg` and `w_avg` after a join of sources. These rows now use the mean
-  probability instead of a vote, as in every other recipe.
+  `avg` and `w_avg` of a PyTorch, Keras or JAX classifier, and of every classifier
+  after a join of sources. These rows now use the mean probability instead of a
+  vote, as in every other recipe.
 - A classifier whose `predict_proba` does not give one column for each class of
   `classes_`, with rows that sum to one, still runs without a splitter, and now also
   with one. A warning says that its probabilities are left out. A stack that learns

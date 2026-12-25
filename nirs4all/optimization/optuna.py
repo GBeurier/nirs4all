@@ -1394,8 +1394,8 @@ class OptunaManager:
             low, high, step = spec[1], spec[2], 1
         elif len(spec) == 2 and spec[0] in ("bool", "categorical") and isinstance(spec[1], list):
             return list(spec[1])
-        elif isinstance(spec, list):
-            return spec
+        elif isinstance(spec, list) or len(spec) > 2:
+            return list(spec)
         elif len(spec) == 2 and all(isinstance(v, int) for v in spec):
             low, high, step = spec[0], spec[1], 1
         else:

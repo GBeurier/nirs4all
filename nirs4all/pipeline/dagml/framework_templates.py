@@ -19,8 +19,9 @@ from typing import Any
 import numpy as np
 
 SCHEMA = "nirs4all.framework-template.v1"
-_KERAS = "keras.Sequential"
-_FLAX = "flax.DynamicModel"
+# No dots: the reader of a recipe takes a text with a dot for the path of a class.
+_KERAS = "keras-sequential"
+_FLAX = "flax-dynamic-model"
 _NICON = "nirs4all.operators.models.jax.nicon"
 _FLOATS = frozenset({"float16", "float32", "float64"})
 _ACTIVATIONS = frozenset({"linear", "relu", "sigmoid", "softmax", "tanh", "elu", "selu", "softplus", "gelu", "silu"})

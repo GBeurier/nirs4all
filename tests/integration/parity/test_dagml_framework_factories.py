@@ -138,6 +138,26 @@ def test_jax_customizable_decon_multiclass_replay(tmp_path, monkeypatch) -> None
 
 @pytest.mark.tensorflow
 @pytest.mark.parity
+def test_raw_tensorflow_model_retrains_from_its_file(tmp_path, monkeypatch) -> None:
+    """The description of a network that is not compiled goes through the reader of a recipe."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
+    tf = pytest.importorskip("tensorflow")
+    import nirs4all
+
+    rng = np.random.default_rng(13)
+    x, y = rng.normal(size=(18, 6)).astype(np.float32), rng.normal(size=18).astype(np.float32)
+    tf.keras.utils.set_random_seed(1)
+    model = tf.keras.Sequential([tf.keras.layers.Input((6,)), tf.keras.layers.Dense(4, activation="tanh"), tf.keras.layers.Dense(1)])
+    pipeline = [KFold(3), {"model": model, "train_params": {"epochs": 2, "batch_size": 6, "verbose": 0}}]
+    data, options = (x, y, {"train": 12}), {"verbose": 0, "random_state": 0}
+    with nirs4all.run(pipeline, data, save_charts=False, **options) as result:
+        archive, score = result.export(tmp_path / "network.n4a"), result.best_score
+    with nirs4all.retrain(archive, data, mode="full", **options) as again:
+        assert again.best_score == pytest.approx(score, rel=1e-5)
+
+
+@pytest.mark.tensorflow
+@pytest.mark.parity
 def test_raw_tensorflow_model_export_replay(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
     tf = pytest.importorskip("tensorflow")

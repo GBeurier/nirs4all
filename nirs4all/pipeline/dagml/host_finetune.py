@@ -223,6 +223,7 @@ def validate_host_finetune(config: dict[str, Any], *, internal: bool = False) ->
             raise ValueError("finetune_params.phases require positive u32 trial budgets")
     if not isinstance(params.get("model_params"), dict) or not params["model_params"]:
         raise ValueError("finetune_params.model_params must be a nonempty mapping")
+    params["model_params"] = {key: value.tolist() if isinstance(value, np.ndarray) else value for key, value in params["model_params"].items()}
     if "train_params" in params and not isinstance(params["train_params"], dict):
         raise TypeError("finetune_params.train_params must be a parameter mapping")
     if engine == "optuna" and params.get("sampler") == "grid" and not params.get("phases") and not internal:

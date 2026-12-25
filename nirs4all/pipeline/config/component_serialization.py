@@ -772,7 +772,17 @@ def _changed_kwargs(obj):
         with contextlib.suppress(Exception):
             obj_params = obj.get_params(deep=False)
 
-    for name, param in sig.parameters.items():
+    declared = dict(sig.parameters)
+    if obj_params and any(param.kind is param.VAR_KEYWORD for param in declared.values()):
+        # XGBoost and LightGBM take most of their parameters through **kwargs. Only get_params names them.
+        plain: dict[str, Any] = {}
+        with contextlib.suppress(Exception):
+            plain = type(obj)().get_params(deep=False)
+        declared = {name: param for name, param in declared.items() if param.kind is not param.VAR_KEYWORD}
+        for name in obj_params.keys() - declared.keys():
+            declared[name] = inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY, default=plain.get(name))
+
+    for name, param in declared.items():
         if name == "self":
             continue
 

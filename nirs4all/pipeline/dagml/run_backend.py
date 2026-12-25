@@ -1074,12 +1074,15 @@ def _unwrap_preprocessing_steps(pipeline: list[Any]) -> list[Any]:
     Concrete pipelines keep their supplied name. Sweep labels and executed variants
     come from one expansion of the normalized pipeline.
     """
+    from nirs4all.pipeline.config.component_serialization import deserialize_component
+
     normalized = []
     for step in pipeline:
         if _can_unwrap_preprocessing_step(step):
             operator = step["preprocessing"]
             # Keep an explicit X role when the bare form can also predict.
-            dual = callable(getattr(operator, "predict", None)) or callable(getattr(type(operator), "predict", None))
+            live = deserialize_component(operator) if isinstance(operator, (str, dict)) else operator
+            dual = callable(getattr(live, "predict", None)) or callable(getattr(type(live), "predict", None))
             normalized.append({"preprocessing": operator} if dual else operator)
         else:
             normalized.append(step)
@@ -1324,14 +1327,15 @@ def _dispatch_run(
     pipeline = normalize_model_steps(pipeline)
     configuration_source = pipeline
     pipeline = _lower_step_na_replacement(list(pipeline))
-    pipeline = _unwrap_preprocessing_steps(list(pipeline))
 
     variant_config_names: list[str] = []
     if configurations is not None:
-        configurations = _rebase_configurations(configurations, configuration_source, pipeline)
+        configurations = copy.copy(_rebase_configurations(configurations, configuration_source, pipeline))
+        configurations.steps = [_unwrap_preprocessing_steps(steps) for steps in configurations.steps]
         variant_config_names = _derive_variant_config_names(configurations, name)
         if configurations.expansion_count == 1 and resolved_config_name is None:
             config_name = configurations.names[0]
+    pipeline = _unwrap_preprocessing_steps(list(pipeline))
     if native_workspace is not None:
         from .host_workspace import host_providers, measure_host_installation
 

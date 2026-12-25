@@ -966,8 +966,11 @@ class WorkspaceStore:
 
     def get_pipeline(self, pipeline_id: str) -> dict[str, Any] | None:
         """Look up one recorded output configuration."""
+        from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
+
         for entry, run, chain in self._chains(pipeline_id=_only(pipeline_id)):
-            return deepcopy(self._pipeline(entry, run, chain))
+            row = deepcopy(self._pipeline(entry, run, chain))
+            return {**row, **{key: decode_constructor_value(row[key]) for key in ("original_template", "expanded_config")}}
         return None
 
     def get_pipeline_log(self, pipeline_id: str) -> pl.DataFrame:

@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
+import numpy as np
+
 from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.random_state import seed_run
@@ -349,6 +351,9 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
     from nirs4all.data.config import DatasetConfigs
 
     from .run_backend import run_via_dagml
+
+    if isinstance(pipeline, (tuple, np.ndarray)):
+        pipeline = list(pipeline)
 
     def run_child(single_pipeline: Any, single_dataset: Any, child_options: dict[str, Any]) -> RunResult:
         from nirs4all.pipeline.config.component_serialization import deserialize_component

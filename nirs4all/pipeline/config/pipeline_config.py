@@ -56,6 +56,14 @@ def _sweep_over_fixed_params(node: Any, expand_native_grids: bool) -> Any:
     return {**node, place: {**operator, "params": params}} if place else {**node, "params": params}
 
 
+def _keep_chain_order(node: Any) -> Any:
+    """Let `_chain_` with `count` keep its first choices: only its own `_seed_` makes it a random draw, not the seed of the run."""
+    if isinstance(node, dict):
+        ordered = {key: _keep_chain_order(value) for key, value in node.items()}
+        return {"_seed_": None, **ordered} if "_chain_" in node and "count" in node else ordered
+    return [_keep_chain_order(item) for item in node] if isinstance(node, list) else node
+
+
 class PipelineConfigs:
     """
     Class to hold the configuration for a pipeline.
@@ -131,7 +139,7 @@ class PipelineConfigs:
                 self.has_configurations = count > 1
                 # Use expand_spec_with_choices to track generator choices
                 expanded_with_choices = expand_spec_with_choices(
-                    self.steps,
+                    _keep_chain_order(self.steps),
                     seed=run_seed(self.random_state),
                 )
                 self.steps = [config for config, choices in expanded_with_choices]

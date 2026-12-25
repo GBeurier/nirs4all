@@ -140,6 +140,8 @@ def describe_run(
     resolved_recipes: dict[str, list[Any]] | None = None,
 ) -> dict[str, Any]:
     """Keep authored steps and the original evaluation scope without embedding samples."""
+    from .operator_parameters import encode_constructor_value
+
     data = result.predictions
     metadata, = result.per_dataset.values()
     provenance = {key: metadata[key] for key in (
@@ -183,8 +185,8 @@ def describe_run(
         **extra,
         "name": name, "project": project, "parent_run_id": parent_run_id,
         "created_at": started_at.isoformat(), "completed_at": datetime.now(UTC).isoformat(),
-        "config": {"engine": result.execution_engine, "pipeline": write_defaults(serialize_component(pipeline)),
-                   "resolved_recipes": write_defaults(resolved_recipes),
+        "config": {"engine": result.execution_engine, "pipeline": encode_constructor_value(write_defaults(serialize_component(pipeline))),
+                   "resolved_recipes": encode_constructor_value(write_defaults(resolved_recipes)),
                    "report_naming": report_naming, "random_state": run_seed(random_state)},
         "dataset": {"name": dataset.name, "hash": dataset.content_hash(),
                     "repetition": data.repetition_column, "aggregate": data.aggregate_column,
