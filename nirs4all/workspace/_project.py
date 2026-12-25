@@ -96,6 +96,8 @@ def ensure_project(path: str | Path) -> dict[str, Any]:
             if (root / "catalog.sqlite").exists():
                 return require_project(root)
             time.sleep(0.02)
+        if (root / "objects").exists():
+            raise RuntimeError(f"{root / 'objects'} exists but is not part of a nirs4all workspace. Rename it, or give a new folder.") from None
         raise
 
 
@@ -130,7 +132,10 @@ def publish_at_current_revision(
         revision = native_workspace(path, "identity", read_only=True, expected_workspace_id=expected_workspace_id)["revision"]
         if check is not None:
             check(revision)
-        return native_workspace(path, operation, expected_workspace_id=expected_workspace_id, expected_revision=revision, **fields)
+        # Core copies the files of a run before it takes its place in the catalog. With a revision, each commit of
+        # another process would refuse the run and copy a large model again. Only a check needs the revision.
+        pinned = {} if check is None and operation.startswith("import_") else {"expected_revision": revision}
+        return native_workspace(path, operation, expected_workspace_id=expected_workspace_id, **pinned, **fields)
 
     return retry_on_conflict(attempt)
 

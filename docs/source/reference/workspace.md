@@ -15,7 +15,8 @@ consistent directory snapshot.
 
 Several processes can train in one workspace at the same time. Each run is
 stored after the last commit of the others. Create the workspace first, or
-let the first run create it.
+let the first run create it. A workspace and an `.n4a` file can be on a disk
+without hard links, such as an exFAT USB key.
 
 Previous SDK SQLite, DuckDB and filesystem workspace formats require the
 software that wrote them. The current SDK provides no conversion. Keep old
@@ -66,10 +67,10 @@ the original project identity on the same catalog connection used for
 publication. A different project gives `workspace_identity_mismatch` even
 at the same revision. Keep the directory stable during the operation. A
 commit by another process during the training does not stop the
-publication. If other writers commit at each of 50 attempts, the run
-fails with `revision_conflict` and stores nothing. A run in a group
-also fails when the group was closed during the training. In all these
-cases the exception keeps the completed result, which you can export.
+publication, whatever the size of the model. A run in a group
+fails when the group was closed during the training, or with
+`revision_conflict` when other writers commit at each of 50 attempts.
+The exception then keeps the completed result, which you can export.
 
 To check the recorded files on a trusted host, supply the same component
 IDs and their local paths. The inventory includes Python, the Core and SDK
