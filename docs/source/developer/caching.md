@@ -19,7 +19,7 @@ A single 3D numpy array of shape `(samples, processings, features)` is costly to
 
 ### Solution
 
-`ArrayStorage` keeps a list of 2D blocks, one per processing:
+`ArrayStorage` keeps a list of 2D float64 blocks, one per processing:
 
 ```
 Before (monolithic):
@@ -38,7 +38,7 @@ After (block-based):
 | `add_processing(data)` | O(1) | Appends a 2D block, no copy of existing data |
 | `add_processings_batch(blocks)` | O(k) | Appends k blocks, invalidates cache once |
 | `remove_processing(idx)` | O(1) | Drops a block from the list |
-| `.array` (property) | O(N*P*F) lazy | Builds 3D via `np.stack`, cached until next mutation |
+| `.array` (property) | O(N*P*F) lazy | Builds 3D via `np.stack`, cached until next mutation; a view for one processing |
 | `.nbytes` (property) | O(P) | Sum of block `.nbytes` values |
 | `get_data(indices)` | O(N*P*F) | Indexes into the 3D view |
 

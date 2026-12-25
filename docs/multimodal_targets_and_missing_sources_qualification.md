@@ -9,8 +9,8 @@ extends the [first demonstration](multimodal_qualification.md) and its
 
 - `MultimodalClassifier` preserves string and numeric labels, including int64
   labels near their maximum value. Encoding and task inference use training
-  targets only; held-out unknown classes are rejected before fitting. Task
-  inference precedes the historical float32 numeric-storage conversion.
+  targets only; held-out unknown classes are rejected before fitting. Numeric
+  targets are stored in float64.
 - Regression accepts named output columns. `target_policy="per_target"` fits
   independent encoder/model chains using observed target cells only. Native
   DAG scoring respects target validity masks and emits metrics per output.

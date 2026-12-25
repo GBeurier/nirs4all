@@ -287,9 +287,10 @@ after `assert_same_winner`. They are `generator_or_with_pick`,
 In the generated cases listed in `test_dual_engine_conformance`, a winning
 `SNV>1stDer` or `SNV>1stDer>Detr` chain also requires the same winner and
 the same score tolerance. Before applying the derivative band, the test
-compares every prediction against a direct fit at each engine's storage
-precision. The absolute bound is `1e-8`, except for the float32 chain ending
-in batch-sensitive SciPy detrending, where it is `1e-4`.
+compares every prediction against a direct fit at the storage precision of
+each side: float32 for SDK 1.10.0, float64 for the present version. The
+absolute bound is `1e-8`, except for the float32 chain ending in
+batch-sensitive SciPy detrending, where it is `1e-4`.
 
 In `baseline_detrend_firstderiv_gbr` the two precisions change tree splits.
 The test checks both refits by sample against separate gradient boosting

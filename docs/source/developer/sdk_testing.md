@@ -53,7 +53,7 @@ import nirs4all
 
 def test_random_forest_equals_scikit_learn(tmp_path):
     rng = np.random.default_rng(0)
-    x = rng.normal(size=(60, 8)).astype(np.float32)
+    x = rng.normal(size=(60, 8))
     y = 2 * x[:, 0] + x[:, 3] + rng.normal(0, 0.1, 60)
     x[45:] += 5  # The test rows are far away: using them in a fit changes the result.
     data = {"train_x": x[:45], "train_y": y[:45], "test_x": x[45:], "test_y": y[45:]}
@@ -95,8 +95,8 @@ What makes this test useful:
 - The test rows are on another scale. A leak changes the result.
 - The random state is fixed in the model and in the reference.
 - It compares predictions, not only the score. Different predictions can share a score.
-- The features are stored in float32. The example starts with float32 data, so both
-  routes see the same numbers.
+- Spectra and targets are float64 from the data to the model, so both routes see the
+  same numbers.
 
 Before you keep the test, break it once: fit the reference on one more row and check
 that the test fails.

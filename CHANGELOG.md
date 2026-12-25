@@ -140,13 +140,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Data partitions
 
-- **Scores of every regression change slightly.** Regression targets keep
-  their 64-bit values in the fit, in the scores and in
-  `PredictResult.scoring_targets`. SDK 1.10.0 rounded them to 32 bits. Linear
-  models change by about one part in ten million. Tree models can change by
-  several percent on a small dataset.
+- **Scores of every run change slightly.** Spectra and numeric targets keep
+  their 64-bit values from the data to the model, in training, `predict`,
+  `explain`, `retrain` and the previews. SDK 1.10.0 rounded them to 32 bits. The
+  same recipe on the same data now gives the same score in Python as in Core, R,
+  Octave, JavaScript and Rust, and as scikit-learn alone. A `float32` array is
+  converted without a change of value.
+  - *What changes.* Linear models change by about one part in a million. A tree
+    model or a selection of wavelengths can take another split or another
+    wavelength: the RMSECV of a genetic selection went from 0.1129 to 0.1147 in
+    one example, and tree models can change by several percent on a small dataset.
+    `Ridge` with a small penalty on wide spectra was solved in 32 bits: its
+    RMSEP changes by up to 0.05 %, and one prediction can change by a few percent.
+  - *What stays.* Neural networks compute in 32 bits. Images and series keep
+    their own type. An `.n4a` file made before still predicts: the largest
+    difference in 14 recipes was 6.3e-6.
   - *What to do.* Nothing in most cases. Train again if the targets need more
-    than seven digits, such as whole numbers above 16,777,216.
+    than seven digits, such as whole numbers above 16,777,216. The spectra take
+    twice the memory in the dataset.
 - A warning gives the number of rows without a target. They take no part in the
   fits and scores, as in SDK 1.10.0, which said nothing. In a CSV file, a class
   named `None`, `NA` or `null` is read as an empty cell. To keep it, set
