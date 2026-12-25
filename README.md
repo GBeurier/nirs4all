@@ -197,7 +197,9 @@ Scope and requirements:
 - Retrain calls the Core owner `retrain_n4a_native`: the source ID and the
   validated stored recipe come from the container, so R accepts neither and runs
   no training. The source is left untouched and owner errors are signalled
-  unchanged.
+  unchanged. With `mode = "transfer"` the fitted transformers and selectors are
+  kept and only the model is fitted on the new rows, without folds or a score.
+  `new_model = list(method_id = ..., role = ..., params = ...)` fits another model.
 - `tests/n4a-canonical.R` exercises the `standard_scale` + `ridge` recipe with
   two ordered targets. It is one profile witness, not universal support, and it
   prints an explicit `SKIP` unless `NIRS4ALL_CORE_CLI`, `N4M_LIBRARY_PATH`,

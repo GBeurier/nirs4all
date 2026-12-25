@@ -34,7 +34,8 @@ nirs4all_n4a_retrain(object, record_path, archive,
   methods_library_sha256 = Sys.getenv("N4M_EXPECTED_LIBRARY_SHA256"),
   run_id = paste0("run:r:n4a:retrain:", basename(tempfile())),
   container_id = paste0("r-n4a-", basename(tempfile())),
-  embed_training_record = FALSE, core_cli = NULL, memory_budget_bytes = NULL)
+  embed_training_record = FALSE, core_cli = NULL, memory_budget_bytes = NULL,
+  mode = "full", new_model = NULL)
 
 nirs4all_n4a_write(manifest_path, members_path, destination, base = NULL,
   base_sha256 = NULL,
@@ -71,6 +72,8 @@ nirs4all_n4a_read(path, directory, expected_sha256 = NULL, member = NULL,
   \item{methods_library_sha256}{Independently attested lowercase SHA-256 of that library. Required; there is no default hash.}
   \item{run_id, container_id, request_id}{Explicit native identifiers.}
   \item{embed_training_record}{If \code{TRUE}, the training record is sealed into the container so that it can be predicted in-sample.}
+  \item{mode}{\code{"full"} fits every step again. \code{"transfer"} keeps the fitted transformers and selectors, and fits the model once on every training row.}
+  \item{new_model}{Optional model that replaces the one of a transfer: a list with \code{method_id}, \code{role} (\code{"regressor"} or \code{"classifier"}) and \code{params}, or its JSON text.}
 }
 \value{
 \code{nirs4all_n4a_write} and \code{nirs4all_n4a_read} return a
@@ -141,7 +144,9 @@ and whether it can be executed is decided by its owner.
 source ID and the validated stored recipe both come from the container, so
 neither is an argument, and R runs no training. The source container is left
 untouched and owner errors are signalled unchanged as
-\code{nirs4all_n4a_refusal}.
+\code{nirs4all_n4a_refusal}. A transfer has no folds and no score, so its
+\code{training_outcome} is \code{NULL}. Its record needs the bands of the first
+training; other bands are refused.
 
 Requirements: a \code{nirs4all-core-archive} that provides the \code{n4a-*}
 commands (otherwise a \code{nirs4all_n4a_unavailable} condition is signalled),
@@ -162,5 +167,11 @@ pred <- nirs4all_n4a_predict(model, "future.json", partition = "predict",
   methods_library = "/path/to/libn4m.so",
   methods_library_sha256 = "<attested sha256>")
 pred$values
+# Keep the fitted scaler and fit another Ridge on the samples of a second instrument.
+moved <- nirs4all_n4a_retrain(model, "instrument-b.json", "model-b.n4a",
+  methods_library = "/path/to/libn4m.so",
+  methods_library_sha256 = "<attested sha256>", mode = "transfer",
+  new_model = list(method_id = "models.regularized.ridge", role = "regressor",
+                   params = list(alpha = 9, scale_x = FALSE)))
 }
 }

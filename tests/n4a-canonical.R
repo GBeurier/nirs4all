@@ -69,6 +69,10 @@ if (.Platform$OS.type == "unix") {
             sent(do.call(nirs4all_n4a_retrain, c(list(object, stub_input, file.path(stub_dir, "r.n4a"),
               memory_budget_bytes = big), fake_runtime)), big),
             none(nirs4all_n4a_inspect(stub_input, core_cli = stub)),
+            grepl("--mode full", do.call(nirs4all_n4a_retrain, c(list(object, stub_input,
+              file.path(stub_dir, "f.n4a")), fake_runtime))$native_json, fixed = TRUE),
+            grepl("--mode transfer --new-model ", do.call(nirs4all_n4a_retrain, c(list(object, stub_input,
+              file.path(stub_dir, "t.n4a"), mode = "transfer", new_model = "{}"), fake_runtime))$native_json, fixed = TRUE),
             none(nirs4all_n4a_inspect(stub_input, core_cli = stub, memory_budget_bytes = "")))
 }
 unlink(stub_dir, recursive = TRUE)
@@ -185,6 +189,20 @@ if (length(missing)) {
   after <- predict_with(fresh, fixture("future.json"), partition = "predict")
   stopifnot(identical(after$sample_ids, p1$sample_ids),
             max(abs(after$values - p1$values)) > 1e-6)
+
+  # A transfer keeps the scaler: the same Ridge fitted on the first rows predicts as the first model.
+  transfer <- function(name, record, ...) do.call(nirs4all_n4a_retrain, c(list(model, fixture(record),
+    file.path(directory, name), mode = "transfer", ...), runtime))
+  ridge <- function(alpha) list(method_id = "models.regularized.ridge", role = "regressor",
+                                params = list(alpha = alpha, scale_x = FALSE))
+  predicted <- function(object) predict_with(object, fixture("future.json"), partition = "predict")$values
+  kept <- transfer("transfer.n4a", "train.json")
+  stopifnot(is.null(kept$training_outcome), max(abs(predicted(kept) - p1$values)) < tolerance,
+            max(abs(predicted(transfer("moved.n4a", "train-v2.json")) - p1$values)) > 1e-6,
+            max(abs(predicted(transfer("model-2.n4a", "train.json", new_model = ridge(50))) - p1$values)) > 1e-6)
+  full <- refusal(do.call(nirs4all_n4a_retrain, c(list(model, fixture("train.json"),
+    file.path(directory, "refused.n4a"), new_model = ridge(50)), runtime)))
+  stopifnot(grepl("new_model needs mode transfer", full$detail, fixed = TRUE))
   cat("R_N4A_CANONICAL_PASS produce=1 inspect=1 predict_external_permuted=1",
-      "predict_stored=1 refusals=1 retrain=1\n")
+      "predict_stored=1 refusals=1 retrain=1 transfer=1\n")
 })

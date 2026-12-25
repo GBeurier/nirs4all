@@ -8,19 +8,23 @@
   as.character(jsonlite::toJSON(value, auto_unbox = TRUE, digits = I(17L), null = "null", na = "null"))
 }
 
+.nirs4all_pipeline_object <- function(x) {
+  if (!length(x)) return(.nirs4all_role_empty())
+  .nirs4all_role_map(x, "Pipeline parameters")
+}
+
+.nirs4all_pipeline_step <- function(x) {
+  x$params <- .nirs4all_pipeline_object(x$params)
+  x
+}
+
 .nirs4all_pipeline_recipe_json <- function(pipeline) {
   # DAG-ML reads a DSL recipe, which names its schema.
   if (is.character(pipeline)) return(pipeline)
   .nirs4all_refuse_rounded(pipeline, "; give the recipe as JSON text to keep it")
   if (!is.null(pipeline$schema)) return(.nirs4all_json(pipeline))
-  object <- function(x) {
-    if (!length(x)) return(.nirs4all_role_empty())
-    .nirs4all_role_map(x, "Pipeline parameters")
-  }
-  step <- function(x) {
-    x$params <- object(x$params)
-    x
-  }
+  object <- .nirs4all_pipeline_object
+  step <- .nirs4all_pipeline_step
   if (!is.null(pipeline$bases)) {
     pipeline$bases <- lapply(pipeline$bases, step)
   } else {

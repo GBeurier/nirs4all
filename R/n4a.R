@@ -218,7 +218,8 @@ nirs4all_n4a_retrain <- function(object, record_path, archive,
     methods_library_sha256 = Sys.getenv("N4M_EXPECTED_LIBRARY_SHA256"),
     run_id = paste0("run:r:n4a:retrain:", basename(tempfile())),
     container_id = paste0("r-n4a-", basename(tempfile())),
-    embed_training_record = FALSE, core_cli = NULL, memory_budget_bytes = NULL) {
+    embed_training_record = FALSE, core_cli = NULL, memory_budget_bytes = NULL,
+    mode = "full", new_model = NULL) {
   budget <- .nirs4all_n4a_budget(memory_budget_bytes)
   .nirs4all_n4a_object(object)
   runtime <- .nirs4all_n4a_runtime(methods_library, methods_library_sha256)
@@ -226,13 +227,25 @@ nirs4all_n4a_retrain <- function(object, record_path, archive,
   archive <- .nirs4all_n4a_new_path(archive, "archive")
   embed <- .nirs4all_n4a_flag(embed_training_record, "embed_training_record")
   if (is.null(core_cli)) core_cli <- object$core_cli
+  step <- NULL
+  if (!is.null(new_model)) {
+    if (!is.character(new_model)) {
+      .nirs4all_refuse_rounded(new_model, "; give the step as JSON text to keep it")
+      new_model <- .nirs4all_json(.nirs4all_pipeline_step(new_model))
+    }
+    step <- tempfile("nirs4all-n4a-step-", fileext = ".json")
+    on.exit(unlink(step), add = TRUE)
+    writeLines(new_model, step, useBytes = TRUE)
+  }
   # The owner takes the source ID and the stored recipe from the validated package.
   report <- .nirs4all_n4a_call(core_cli, "n4a-retrain", list(
     archive = object$path, expected_archive_sha256 = object$archive_sha256,
     input = record_path, run_id = run_id,
     container_id = container_id, destination = archive,
     embed_training_record = embed, methods_library = runtime$library,
-    methods_library_sha256 = runtime$sha256, memory_budget_bytes = budget))
+    methods_library_sha256 = runtime$sha256, memory_budget_bytes = budget,
+    mode = mode, new_model = step))
+  for (message in report$warnings) warning(message, call. = FALSE)
   structure(list(path = archive, archive_sha256 = report$archive_sha256,
                  core_cli = .nirs4all_native_cli(core_cli),
                  source_id = report$training_source_id,

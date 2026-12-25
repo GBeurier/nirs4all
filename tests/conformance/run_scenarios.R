@@ -85,6 +85,67 @@ saved_operation <- function(name, plan, work) {
   paste0("{\"run\":", owner(run), ",\"interrupted\":", owner(group), "}")
 }
 
+# The dataset record of a document {sample_ids, x, y} in a file; `folds` validates each row once.
+record_file <- function(source, path, partition, folds = list()) {
+  data <- jsonlite::fromJSON(read_text(source), simplifyVector = FALSE)
+  ids <- data$sample_ids
+  rows <- length(ids)
+  fold_ids <- vector("list", rows)
+  for (fold in folds) fold_ids[ids %in% fold$validation_sample_ids] <- fold$fold_id
+  empty <- structure(list(), names = character())
+  source <- list(name = "spectra", sample_ids = ids, representation_id = "tabular_numeric",
+                 axes = list("sample", "feature"), feature_names = NULL, axis_units = empty, axis_coordinates = empty,
+                 array = list(dtype = "float64", shape = list(rows, length(data$x[[1L]])), values = data$x))
+  dataset <- list(schema = "nirs4all.multimodal-dataset", schema_version = 1L, name = "scenario", sample_ids = ids,
+                  sources = list(source), groups = NULL,
+                  target_names = if (is.null(data$y)) list() else list("y"),
+                  y = if (!is.null(data$y)) list(dtype = "float64", shape = list(rows), values = data$y),
+                  partitions = list(dtype = "<U5", shape = list(rows), values = as.list(rep(partition, rows))))
+  record <- list(schema = "nirs4all.dataset.v1", schema_version = 1L, origin_ids = ids, fold_ids = fold_ids,
+                 dataset = dataset)
+  writeLines(to_json(record), path, useBytes = TRUE)
+  path
+}
+
+# A saved model that is retrained: {"pipeline": [...], "retrain": options}, with a list
+# of options for several retrains in a row.
+retrained <- function(plan, work) {
+  refusal <- "the R SDK has no public function for this recipe"
+  step <- function(role, token) {
+    if (!is.character(token$class) || !startsWith(token$class, "n4m:")) stop(refusal)
+    list(method_id = substring(token$class, 5L), role = role, params = token$params)
+  }
+  options <- plan$recipe$retrain
+  if (is.null(options)) stop(refusal)
+  if (!is.null(names(options))) options <- list(options)
+  file <- function(suffix) file.path(work, paste0(host, ".", suffix))
+  steps <- lapply(plan$recipe$pipeline, function(token)
+    if (is.null(token$model)) step("transformer", token) else step("regressor", token$model))
+  folds <- jsonlite::fromJSON(read_text(plan$folds), simplifyVector = FALSE)$folds
+  model <- nirs4all_n4a_produce(record_file(plan$data, file("data.json"), "train", folds),
+                                list(steps = steps, candidates = list(list())), file("n4a"))
+  outcome <- model$training_outcome
+  average <- outcome$oof_averages[[1L]]$predictions
+  ids <- vapply(average$unit_ids, function(unit) unit$id, "")
+  values <- vapply(average$values, function(row) as.numeric(row[[1L]]), 0)
+  # Each row is validated once, so its average is the value of its fold.
+  block <- function(rows, ...) list(..., sample_ids = as.list(ids[rows]), values = as.list(values[rows]))
+  fit <- list(folds = lapply(folds, function(fold)
+                block(ids %in% unlist(fold$validation_sample_ids), fold_id = fold$fold_id)),
+              average = block(seq_along(ids)),
+              rmse = outcome$execution_bundle$selections[["selection:rmse"]]$selected_score)
+  data <- record_file(plan$retrain_data, file("retrain.json"), "train")
+  for (i in seq_along(options)) {
+    new_model <- options[[i]]$new_model
+    if (!is.null(new_model)) new_model <- step("regressor", new_model)
+    model <- nirs4all_n4a_retrain(model, data, file(paste0("retrained.", i, ".n4a")), mode = options[[i]]$mode,
+                                  new_model = new_model)
+  }
+  predicted <- nirs4all_n4a_predict(model, record_file(plan$query, file("query.json"), "test"), "test")
+  replay <- list(sample_ids = as.list(predicted$sample_ids), values = as.list(unname(predicted$values[, 1L])))
+  list(fit = to_json(fit), replay = to_json(replay))
+}
+
 observe <- function(plan, work) {
   if (identical(plan$route, "archive")) return(saved_file(plan, work))
   data_text <- read_text(plan$data)
@@ -103,7 +164,7 @@ observe <- function(plan, work) {
                                   cli = Sys.getenv("NIRS4ALL_DAGML_CLI"))
     stop("the R launcher does not read the result of a fold list")
   }
-  if (identical(plan$route, "host")) stop("the R SDK has no public function for this recipe")
+  if (identical(plan$route, "host")) return(retrained(plan, work))
   if (identical(plan$route, "portable")) {
     recipe <- plan$recipe_file
     if (is.null(recipe)) {

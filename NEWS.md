@@ -110,6 +110,11 @@
   is refused and must be given as a string. Names of `X`, or of the targets
   given to `nirs4all_conformal_metrics()`, `nirs4all_robustness()` and
   `nirs4all_fit_role_recipe()`, that name other rows are refused.
+- `nirs4all_n4a_retrain()` has `mode = "transfer"`: the fitted transformers and selectors
+  are kept and only the model is fitted on the new rows, with the numbers of
+  `nirs4all.retrain(mode="transfer")` in Python. `new_model` fits another model. Example:
+  keep the scaler of instrument A and fit the Ridge on 8 samples of instrument B. A
+  transfer has no folds and no score.
 - New `nirs4all_native_json()` returns the exact JSON that Core or DAG-ML wrote
   for a result. Integers above 2^53 in archive inventories, datasets and result
   views are kept as text instead of being rounded. This includes unsigned
