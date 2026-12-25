@@ -38,11 +38,12 @@
       args <- c(args, paste0("--", gsub("_", "-", name, fixed = TRUE)),
                 as.character(flags[[name]]))
   }
-  status <- system2(cli, shQuote(args), stdout = file.path(directory, "log"),
+  status <- system2(cli, shQuote(args), stdout = FALSE,
                     stderr = file.path(directory, "log"))
+  log <- readLines(file.path(directory, "log"), warn = FALSE, encoding = "UTF-8")
   if (!identical(status, 0L) || !file.exists(output))
-    stop(paste(readLines(file.path(directory, "log"), warn = FALSE),
-               collapse = "\n"), call. = FALSE)
+    stop(paste(log, collapse = "\n"), call. = FALSE)
+  if (length(log)) warning(paste(log, collapse = "\n"), call. = FALSE)
   native_json <- paste(readLines(output, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   result <- .nirs4all_decode_json(native_json)
   attr(result, "native_json") <- native_json

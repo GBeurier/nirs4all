@@ -60,6 +60,13 @@
 - A recipe given as a list is refused when it holds an integer of 2^53 or more.
   R rounded it without a message, so a seed changed the drawn candidates. Give
   such a recipe as JSON text: `nirs4all_run_pipeline()` keeps it exact.
+- A comparison goes on when the method of one variant fails in cross-validation, for
+  example a PLS with more components than bands. It stopped the run. The variant is
+  left out as a whole and a warning names it with its error. This holds for
+  `nirs4all_run_pipeline()` and `nirs4all_dag_cv_refit_predict()`
+  (`outcome$bundle$scores$failed_variants`). A comparison without any variant that
+  works, a missing package and every other error still stop the run.
+- The warnings of a training in nirs4all Core are shown as R warnings.
 - `nirs4all_run_pipeline()` accepts `folds`, a list of folds by sample ID. A row
   may be validated several times or never, as in a repeated K-fold or a shuffle
   split.

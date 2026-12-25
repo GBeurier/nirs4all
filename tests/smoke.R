@@ -130,7 +130,10 @@ for (method in c("ridge", "ridge_pls", "robust_pls", "cppls",
     continuum_regression = list(alpha = 0.5), list())
   learner <- nirs4all_n4m_method(method, n_components = 2L, params = params)
   method_fit <- nirs4all_fit(nirs4all_pipeline(learner = learner), X, y)
-  reference <- n4m::n4m_method(method, X, y, 2L, params = params)
+  # The low-level dispatcher has the same flags for every method: no scaling.
+  if (identical(method, "ridge_pls")) params$ridge_lambda <- 0.1
+  reference <- n4m::n4m_method(method, X, y, 2L, params = params,
+                               scale_x = method %in% c("ridge_pls", "sparse_simpls"))
   stopifnot(max(abs(predict(method_fit, X) -
                     as.numeric(reference$predictions))) < 1e-10)
   method_path <- tempfile(fileext = ".rds")

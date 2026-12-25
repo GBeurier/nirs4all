@@ -58,8 +58,14 @@ run <- function() {
       # Abort retained state on failure. Native replay can subsequently report
       # release attempts; no fitted native pointer survives the failed worker.
       controller$close()
+      # A method that refuses the rows or the parameters is an operator failure:
+      # DAG-ML goes on with the other variants.
+      message <- conditionMessage(error)
+      refused <- grepl(paste0("libn4m (InvalidArgument|ShapeMismatch|NumericalFailure|",
+        "ConvergenceFailed|Unsupported|NotImplemented) "), message)
       emit(encode(list(type = "error", schema_version = 1L, error = list(
-        code = "nirs4all_r_role_adapter_error", message = conditionMessage(error), retryable = FALSE))))
+        code = if (refused) "operator_failure" else "nirs4all_r_role_adapter_error",
+        message = message, retryable = FALSE))))
     })
   }
 }

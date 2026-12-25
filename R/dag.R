@@ -456,6 +456,7 @@ nirs4all_dag_cv_refit_predict <- function(
     run_id = paste0("run:nirs4all-r:", run_key),
     root_seed = as.integer(root_seed),
     selection_metric = if (classification) "accuracy" else "rmse")
+  for (message in outcome$bundle$metadata$warnings) warning(message, call. = FALSE)
   outcome$workdir <- workdir
   outcome$feature_names <- colnames(X)
   outcome

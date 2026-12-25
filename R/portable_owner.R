@@ -178,7 +178,7 @@
   args <- c(operation, "--input", input, "--output", output,
             if (run) c("--methods-library", methods_library))
   status <- system2(core_cli, vapply(args, shQuote, character(1)),
-                    stdout = log, stderr = log)
+                    stdout = FALSE, stderr = log)
   detail <- if (file.exists(log)) paste(readLines(log, warn = FALSE), collapse = "\n") else ""
   if (!identical(status, 0L) || !file.exists(output)) {
     if (grepl(paste0("unknown archive command: ", operation), detail, fixed = TRUE))
@@ -189,6 +189,7 @@
     stop(.nirs4all_portable_owner_condition(paste0(operation, " refused (", status,
       "): ", detail), operation, detail, "nirs4all_portable_owner_refusal"))
   }
+  if (nzchar(detail)) warning(detail, call. = FALSE)
   .nirs4all_read_owner_json(output)
 }
 

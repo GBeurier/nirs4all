@@ -99,6 +99,13 @@ sample_rows <- function(ids) {
   if (anyNA(rows)) stop("DAG-ML requested unknown sample IDs")
   rows
 }
+# The error of a step or a learner itself: DAG-ML goes on with the other variants.
+# A missing package is not such an error.
+operator_call <- function(value) tryCatch(value, error = function(error) {
+  if (!inherits(error, "packageNotFoundError"))
+    class(error) <- c("nirs4all_operator_failure", class(error))
+  stop(error)
+})
 safe_handle <- function(value) {
   acc <- 17
   for (byte in as.integer(charToRaw(value))) acc <- (acc * 31 + byte) %% 2147483647
@@ -458,10 +465,10 @@ record_result <- function(task, raw_line) {
       if (!identical(phase, "PREDICT")) {
         train_y <- if (is.null(data$class_levels))
           data$y[sample_rows(train_ids)] else NULL
-        transformed <- nirs4all:::nirs4all_fit_transform(
-          matrices$train, steps, train_y)
-        prediction_matrix <- nirs4all:::nirs4all_transform(
-          matrices$prediction, steps, transformed$states)
+        transformed <- operator_call(nirs4all:::nirs4all_fit_transform(
+          matrices$train, steps, train_y))
+        prediction_matrix <- operator_call(nirs4all:::nirs4all_transform(
+          matrices$prediction, steps, transformed$states))
         if (identical(phase, "REFIT"))
           saveRDS(list(steps = steps, states = transformed$states,
                        n_features = ncol(matrices$train)), artifact_path)
@@ -541,14 +548,13 @@ record_result <- function(task, raw_line) {
     if (!identical(identical(learner$task, "classification"),
                    !is.null(data$class_levels)))
       stop("DAG learner task differs from attested target kind")
-    fitted <- nirs4all_fit(nirs4all_pipeline(steps = steps_from_task(task),
-                                            learner = learner,
-                                            augmentations = augmentations_from_task(task)),
-                          matrices$train,
+    pipeline <- nirs4all_pipeline(steps = steps_from_task(task), learner = learner,
+                                  augmentations = augmentations_from_task(task))
+    fitted <- operator_call(nirs4all_fit(pipeline, matrices$train,
                           if (identical(learner$task, "classification"))
                             factor(data$class_levels[data$y[train_rows] + 1L],
                                    levels = data$class_levels)
-                          else data$y[train_rows])
+                          else data$y[train_rows]))
     if (identical(phase, "REFIT")) {
       has_external_transform <- any(vapply(dsl$steps, function(step)
         step$kind %in% c("transform", "concat_transform"), logical(1)))
@@ -627,13 +633,13 @@ record_result <- function(task, raw_line) {
       fitted <- nirs4all_load(artifact_path)
     }
   }
-  predictions <- nirs4all_predict(fitted, matrices$prediction)
+  predictions <- operator_call(nirs4all_predict(fitted, matrices$prediction))
   classification <- identical(fitted$task, "classification")
   if (classification) {
     if (!identical(fitted$classes, data$class_levels))
       stop("fitted class levels differ from attested DAG data")
     probabilities <- if (identical(phase, "FIT_CV"))
-      nirs4all_predict_proba(fitted, matrices$prediction) else NULL
+      operator_call(nirs4all_predict_proba(fitted, matrices$prediction)) else NULL
     predictions <- as.numeric(predictions) - 1L
   }
   result <- list(
@@ -674,10 +680,11 @@ emit <- function(value) {
 }
 emit_ack <- function(status) emit(jsonlite::toJSON(
   list(type = "ack", schema_version = 1L, status = status), auto_unbox = TRUE))
-emit_error <- function(message) emit(jsonlite::toJSON(
+emit_error <- function(error) emit(jsonlite::toJSON(
   list(type = "error", schema_version = 1L,
-       error = list(code = "nirs4all_r_adapter_error", message = message,
-                    retryable = FALSE)), auto_unbox = TRUE))
+       error = list(code = if (inherits(error, "nirs4all_operator_failure")) "operator_failure"
+                      else "nirs4all_r_adapter_error",
+                    message = conditionMessage(error), retryable = FALSE)), auto_unbox = TRUE))
 handle_line <- function(line) {
   payload <- jsonlite::fromJSON(line, simplifyVector = FALSE)
   if (is.list(payload) && is.character(payload$type) && length(payload$type) == 1L) {
@@ -749,7 +756,7 @@ repeat {
   line <- readLines(input, n = 1L, warn = FALSE)
   if (!length(line)) break
   continued <- tryCatch(handle_line(line), error = function(error) {
-    emit_error(conditionMessage(error))
+    emit_error(error)
     TRUE
   })
   if (!continued || !identical(args, "--jsonl")) break
