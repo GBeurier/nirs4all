@@ -69,6 +69,11 @@ pub(super) fn select_for_prediction(db: &Connection, run_id: &str) -> Result<Val
     Ok(entry)
 }
 
+/// Give a file a second name. exFAT, FAT and some network folders have no hard links: copy there.
+fn link_or_copy(source: &Path, target: &Path) -> std::io::Result<()> {
+    fs::hard_link(source, target).or_else(|_| fs::copy(source, target).map(drop))
+}
+
 fn members(with_model: bool) -> impl Iterator<Item = String> {
     [INDEX]
         .into_iter()
@@ -267,7 +272,7 @@ pub(super) fn import(
             regular_file(&input)?;
             std::io::copy(&mut fs::File::open(input)?, &mut file)?;
         }
-        fs::hard_link(file.path(), stage.path().join(&name))?;
+        link_or_copy(file.path(), &stage.path().join(&name))?;
         files.push((name, file));
     }
     let verified = open_experiment_results(stage.path())?;
@@ -404,7 +409,7 @@ pub(super) fn admit_snapshot(
     let host = entry.get("host_refit").is_some();
     for name in members(!host && entry["model_retained"] == true) {
         let hash = reference(&entry["members"][&name])?;
-        fs::hard_link(objects.join(hash), stage.path().join(&name))?;
+        link_or_copy(&objects.join(hash), &stage.path().join(&name))?;
         inventory[name] = json!({"sha256":hash});
     }
     let verified = open_experiment_results(stage.path())?;

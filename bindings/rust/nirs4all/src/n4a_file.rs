@@ -513,7 +513,7 @@ pub(crate) fn write_n4a_stage(
     Ok(receipt)
 }
 
-/// Stage beside `destination`, then publish with an exclusive hard link: complete
+/// Stage beside `destination`, then publish under its exclusive name: complete
 /// bytes appear atomically and an existing path is never replaced. A failed write
 /// discards the stage.
 pub fn write_n4a_file(
@@ -528,7 +528,7 @@ pub fn write_n4a_file(
     let directory = tempfile::tempdir_in(parent).map_err(write_refusal)?;
     let stage = directory.path().join("container.n4a");
     let receipt = write_n4a_stage(&stage, request, budget)?;
-    std::fs::hard_link(&stage, destination).map_err(write_refusal)?;
+    crate::publication::publish_file_noreplace(&stage, destination).map_err(write_refusal)?;
     sync_directory(parent).map_err(|error| {
         N4aError::Physical(format!(
             "container was published at {} but its directory could not be synced: {error}",

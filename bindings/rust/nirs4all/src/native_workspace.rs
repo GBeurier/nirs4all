@@ -351,7 +351,13 @@ fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<
     if existing {
         let objects = root.join("objects");
         fs::create_dir(&objects)?;
-        if let Err(error) = fs::hard_link(stage.path().join(CATALOG), root.join(CATALOG)) {
+        let (catalog, target) = (stage.path().join(CATALOG), root.join(CATALOG));
+        let published = match fs::hard_link(&catalog, &target) {
+            // No hard links on this disk. `objects` reserves the project, so no other writer is here.
+            Err(_) if !target.try_exists()? => fs::rename(&catalog, &target),
+            linked => linked,
+        };
+        if let Err(error) = published {
             let _ = fs::remove_dir(&objects);
             return Err(error.into());
         }
@@ -445,10 +451,17 @@ fn publish_file(
 ) -> Result<()> {
     stage.as_file().sync_all()?;
     if let Err(error) = stage.persist_noclobber(target) {
-        if !deduplicate || error.error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(error.into());
+        let exists = error.error.kind() == std::io::ErrorKind::AlreadyExists;
+        match (exists, deduplicate) {
+            (true, true) => drop(verified_size(target, expected)?),
+            (true, false) => return Err(error.into()),
+            // This disk has no exclusive rename. The name of an object is the
+            // hash of its bytes, so a second copy may replace the first.
+            (false, true) => drop(error.file.persist(target)?),
+            (false, false) => {
+                crate::publication::publish_file_noreplace(error.file.path(), target)?;
+            }
         }
-        verified_size(target, expected)?;
     }
     Ok(())
 }
@@ -1166,9 +1179,6 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         } => {
             if workspace_id != id {
                 return Err("workspace_identity_mismatch".into());
-            }
-            if expected.is_none() {
-                return Err("revision_required".into());
             }
             let (committed, receipt) = experiment::import(
                 &mut db,

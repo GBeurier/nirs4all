@@ -151,7 +151,7 @@ another process can write while you read. In JavaScript, pass `atRevision` to
 | save_recipe | `recipe_id`, `pipeline`, `source_policies`. Save an immutable typed draft. A new revision needs a new ID. Scientific admission happens in the native run. |
 | append | `run_id`, `recipe_id`, local `artifact` path and optional `dataset_id`. Core checks the package, DAG outcomes, ordered per-target run IDs and recipe. The original bytes are copied by SHA-256. |
 | import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. |
-| import_host_experiment | `artifact`, `workspace_id` and the current `expected_revision`. Publish a closed experiment and its opaque host REFIT in one revision. Optional `inventories` keep the measured installations. |
+| import_host_experiment | `artifact` and `workspace_id`. Publish a closed experiment and its opaque host REFIT in one revision. Optional `inventories` keep the measured installations. |
 | import_training | `outcome`, `package` and `requirements`, optional `workspace_id`, `inventories`, `binding` and `training_request`. Retain a linked DAG training outcome and predictor package under the run ID supplied by DAG. |
 | runtime_inventory | `installation`. Measure host-supplied local components without launching them. |
 | plan_installations | `run_id`. Group retained predictor requirements without inspecting or running local software. |

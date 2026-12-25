@@ -544,9 +544,9 @@ impl PublishedTrainingOutputs {
             (Some(stage), Some(target)) => staged_training_inventory(stage, target)?,
             _ => Vec::new(),
         };
-        // The stage is in the destination parent: an exclusive hard link
+        // The stage is in the destination parent: an exclusive name
         // publishes complete bytes and never replaces another invocation.
-        std::fs::hard_link(archive_stage, &destinations.archive)?;
+        crate::publication::publish_file_noreplace(archive_stage, &destinations.archive)?;
         published.owned.push(archive);
         if let (Some(stage), Some(target)) = (results_stage, destinations.results.as_ref()) {
             crate::publish_directory_noreplace(stage, target)?;

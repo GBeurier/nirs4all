@@ -131,13 +131,6 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
 
     with pytest.raises(RuntimeError, match="host_refit_profile_mismatch"):
         native_workspace(root, "import_experiment", artifact=str(source))
-    with pytest.raises(RuntimeError, match="revision_required"):
-        native_workspace(
-            root,
-            "import_host_experiment",
-            artifact=str(source),
-            workspace_id=project["workspace_id"],
-        )
     with pytest.raises(RuntimeError, match="workspace_identity_mismatch"):
         publish(workspace_id="other")
     with pytest.raises(RuntimeError, match="host_refit_producer_mismatch"):
@@ -148,7 +141,14 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
     empty = native_workspace(root, "list")
     assert empty["revision"] == 0 and not empty["result"]["runs"]
     (source / "host_state").write_bytes(state)
-    assert publish()["revision"] == 1
+    # A new run needs no revision: another writer cannot make it wrong.
+    receipt = native_workspace(
+        root,
+        "import_host_experiment",
+        artifact=str(source),
+        workspace_id=project["workspace_id"],
+    )
+    assert receipt["revision"] == 1
     with pytest.raises(RuntimeError, match="require manifest.score_links"):
         native_workspace(root, "query_score_summaries", read_only=True, run_id=run_id)
     with pytest.raises(RuntimeError, match="revision_conflict"):

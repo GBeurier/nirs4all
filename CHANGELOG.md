@@ -128,6 +128,12 @@
   later writes, and fail with `revision_conflict` once a run was removed since.
   In Python, `open_workspace(path, snapshot=True)` uses it for every read.
   Without it, a handle still refuses to read after another process wrote.
+- `import_host_experiment` no longer needs `expected_revision`: a new run does not depend
+  on the other runs. Without it, a commit of another process during the copy of a
+  large model does not refuse the run.
+- Workspaces and `.n4a` files can be written on disks without hard links (exFAT, FAT and
+  some network folders). Core 0.10 refused an `.n4a` file there with
+  `Operation not permitted`.
 - `verify_installations` accepts `report_changes` and lists what differs from
   the installation that trained a run. A host can then open a model after an
   update. `import_host_experiment` accepts `inventories` for this. See

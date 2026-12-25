@@ -23,6 +23,23 @@ pub fn publish_directory_noreplace(source: &Path, target: &Path) -> Result<(), S
     publish_reserved_directory(source, target, publish)
 }
 
+/// Give a complete staged file its final name, and never replace an existing file.
+pub(crate) fn publish_file_noreplace(stage: &Path, target: &Path) -> std::io::Result<()> {
+    match fs::hard_link(stage, target) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            // exFAT, FAT and some network folders have no hard links:
+            // reserve the name there, then replace our own empty file.
+            fs::File::create_new(target)?;
+            let published = fs::rename(stage, target);
+            if published.is_err() {
+                let _ = fs::remove_file(target);
+            }
+            published
+        }
+        linked => linked,
+    }
+}
+
 fn publish_reserved_directory(
     source: &Path,
     target: &Path,
@@ -72,8 +89,20 @@ fn publish_members(source: &Path, target: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{publish_directory_noreplace, publish_reserved_directory};
+    use super::{publish_directory_noreplace, publish_file_noreplace, publish_reserved_directory};
     use std::fs;
+
+    #[test]
+    fn a_file_is_published_once_and_never_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let (stage, target) = (root.path().join("stage"), root.path().join("model.n4a"));
+        fs::write(&stage, b"first").unwrap();
+        publish_file_noreplace(&stage, &target).unwrap();
+        fs::write(root.path().join("other"), b"second").unwrap();
+        let refused = publish_file_noreplace(&root.path().join("other"), &target).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+    }
 
     #[test]
     fn exclusive_reservation_preserves_existing_empty_destination() {
