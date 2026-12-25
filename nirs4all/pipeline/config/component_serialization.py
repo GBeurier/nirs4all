@@ -821,6 +821,35 @@ def refuse_catboost_settings(obj: Any, params: dict[str, Any]) -> None:
                         "it can copy: CatBoostRegressor(**settings) or CatBoostClassifier(**settings).")
 
 
+def constructor_params(obj: Any) -> dict[str, Any]:
+    """Return the arguments of an estimator, also those that its constructor passes to a parent class through ``**kwargs``.
+
+    Raises:
+        NotImplementedError: If the class keeps an argument under another name, which nothing can read again.
+    """
+    own = inspect.signature(type(obj).__init__).parameters
+    try:
+        params = dict(obj.get_params(deep=False))
+    except AttributeError as error:
+        if error.name not in own or f"_{error.name}" in vars(obj):
+            raise
+        raise NotImplementedError(f"{type(obj).__name__} does not keep its argument {error.name!r}, so a run cannot make this object again, and scikit-learn "
+                                  f"cannot clone it. Write self.{error.name} = {error.name} in its __init__.") from None
+    names: list[str] = []
+    for cls in type(obj).__mro__:
+        declared = inspect.signature(cls.__init__).parameters.values()
+        names += [param.name for param in declared if param.kind not in (param.VAR_KEYWORD, param.VAR_POSITIONAL) and param.name not in {"self", *params}]
+        rest = next((param.name for param in declared if param.kind is param.VAR_KEYWORD), None)
+        if rest is None:
+            break
+        if rest in own and isinstance(kept := vars(obj).get(rest), dict):  # self.kwargs = kwargs
+            params = {**kept, **params}
+    if names := [name for name in names if name not in params and hasattr(obj, name)]:
+        plain = type(obj)(**params)
+        params |= {name: getattr(obj, name) for name in names if repr(getattr(obj, name)) != repr(getattr(plain, name, None))}
+    return params
+
+
 def _changed_kwargs(obj):
     """Return {param: value} for every __init__ param whose current
     value differs from its default."""
@@ -839,8 +868,12 @@ def _changed_kwargs(obj):
     # Get params dict if available (standard sklearn API)
     obj_params = {}
     if hasattr(obj, 'get_params'):
-        with contextlib.suppress(Exception):
-            obj_params = dict(obj.get_params(deep=False))  # Another library can give another meaning to this name.
+        try:
+            obj_params = constructor_params(obj)
+        except NotImplementedError:
+            raise
+        except Exception:  # noqa: BLE001, S110 -- Another library can give another meaning to get_params.
+            pass
 
     declared = dict(sig.parameters)
     refuse_catboost_settings(obj, obj_params)

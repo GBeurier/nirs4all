@@ -321,3 +321,65 @@ def test_an_unknown_key_of_a_dataset_of_files_gives_a_warning(tmp_path):
 def test_a_mapping_is_not_the_column_of_an_aggregation(tmp_path):
     with pytest.raises(ValueError, match="takes the name of one column.*'aggregate_method': 'mean'"):
         DatasetConfigs({**_files(tmp_path), "aggregation": {"group_by": "sample_id", "method": "mean"}})
+
+
+class Power(TransformerMixin, BaseEstimator):
+    def __init__(self, power=1.0):
+        self.power = power
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return X**self.power
+
+
+class PassedOn(Power):
+    def __init__(self, label="a", **kwargs):
+        super().__init__(**kwargs)
+        self.label = label
+
+
+class SetByTheClass(Power):
+    def __init__(self, label="a", **kwargs):
+        super().__init__(power=3.0, **kwargs)
+        self.label = label
+
+
+class KeptTogether(Power):
+    def __init__(self, label="a", **kwargs):
+        self.label = label
+        self.kwargs = kwargs
+
+    def transform(self, X):
+        return X ** self.kwargs["power"]
+
+
+class Renamed(Power):
+    def __init__(self, power=1.0):
+        self.p = power
+
+
+@pytest.mark.parametrize("step", [PassedOn(power=3.0), SetByTheClass("b"), KeptTogether(power=3.0)], ids=lambda step: type(step).__name__)
+@pytest.mark.parametrize("place", ["alone", "pipeline", "choice"])
+def test_an_argument_passed_to_the_parent_class_is_used(tmp_path, step, place):
+    recipe = {"alone": [step, Ridge()], "pipeline": [make_pipeline(step, Ridge())], "choice": [{"_or_": [step]}, Ridge()]}[place]
+    with _run([KFold(3), *recipe], tmp_path) as result:
+        assert result.cv_best_score == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
+        path = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(nirs4all.predict(path, X[:4], verbose=0).y_pred.ravel(), Ridge().fit(X**3, Y).predict(X[:4] ** 3), rtol=1e-4)
+
+
+@pytest.mark.parametrize("recipe", [[Renamed(3.0), Ridge()], [make_pipeline(Renamed(3.0), Ridge())]], ids=["alone", "pipeline"])
+def test_an_argument_kept_under_another_name_is_refused(tmp_path, recipe):
+    with pytest.raises(Exception, match="Renamed does not keep its argument 'power'.*Write self.power = power"):
+        _run([KFold(3), *recipe], tmp_path)
+
+
+def test_the_training_settings_of_a_search_keep_number_keys(tmp_path):
+    labels = (Y > np.median(Y)).astype(int)
+    search = {"n_trials": 1, "sampler": "grid", "model_params": {"C": [0.3]}, "train_params": {"class_weight": {0: 1, 1: 40}}}
+    with _run([KFold(3), {"model": LogisticRegression(), "finetune_params": search}], tmp_path, (X, labels)) as result:
+        score = result.cv_best_score
+    with _run([KFold(3), LogisticRegression(C=0.3)], tmp_path, (X, labels)) as result:  # These settings serve the search only.
+        assert score == result.cv_best_score

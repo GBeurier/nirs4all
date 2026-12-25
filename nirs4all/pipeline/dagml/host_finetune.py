@@ -129,8 +129,10 @@ def _replay_optuna_sampler(study: Any, sampler_at: Callable[[int], Any], sample:
 
 def split_trial_fit_overrides(params: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """Separate sampled fit controls from model-constructor candidates."""
+    from .operator_parameters import decode_constructor_value
+
     model_params = {key: value for key, value in params.items() if not key.startswith(TRIAL_TRAIN_PREFIX)}
-    fit_params = {key[len(TRIAL_TRAIN_PREFIX):]: value for key, value in params.items() if key.startswith(TRIAL_TRAIN_PREFIX)}
+    fit_params = {key[len(TRIAL_TRAIN_PREFIX):]: decode_constructor_value(value) for key, value in params.items() if key.startswith(TRIAL_TRAIN_PREFIX)}
     return model_params, fit_params
 
 

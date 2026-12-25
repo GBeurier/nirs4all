@@ -80,6 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck a random forest, extra trees or bagging regressor with `max_features=1`** in a scikit-learn
   `Pipeline` or after `retrain`. The run used all columns (the default `1.0`) in place of one. In one
   example the RMSECV was 1.24 in place of 1.44.
+- **Recheck a class of yours that passes arguments to its parent class through `**kwargs`**, such as
+  `super().__init__(**kwargs)`. The run used the defaults of the parent, as SDK 1.10.0 did: one example gave an RMSECV
+  of 2.027 in place of 1.645. These arguments are now used. A class that keeps an argument under another name,
+  such as `self.p = power`, had the same defect inside a `Pipeline` and is refused.
+- The `train_params` of a search accept number keys, as in `class_weight={0: 1, 1: 40}`.
 - **Recheck a model of yours that takes a member of an `Enum`.** The run gave it a text, as SDK 1.10.0 did, and the
   RMSECV was 1.006 in place of 0.871 in one example. The member is now used.
 - A splitter, a function that Python can import and a NumPy function run as arguments: `RidgeCV(cv=KFold(5))`,

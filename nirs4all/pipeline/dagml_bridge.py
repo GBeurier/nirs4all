@@ -154,7 +154,7 @@ def _json_of(owner: str, values: Any) -> Any:
 
 def _json_safe_params(obj: Any) -> dict[str, Any]:
     """Constructor parameters as JSON, preserving nested sklearn components."""
-    from nirs4all.pipeline.config.component_serialization import _changed_kwargs, refuse_catboost_settings
+    from nirs4all.pipeline.config.component_serialization import _changed_kwargs, constructor_params, refuse_catboost_settings
     from nirs4all.pipeline.dagml.operator_parameters import encode_constructor_value
 
     if isinstance(obj, type):
@@ -170,7 +170,7 @@ def _json_safe_params(obj: Any) -> dict[str, Any]:
     # Deep sklearn params contain aliases such as final_estimator__alpha which
     # are set_params inputs, not constructor keywords. The component itself
     # carries its constructor state, including non-default nested parameters.
-    given = obj.get_params(deep=False)
+    given = constructor_params(obj)
     refuse_catboost_settings(obj, given)
     return cast(dict[str, Any], _json_of(type(obj).__name__, given))
 
