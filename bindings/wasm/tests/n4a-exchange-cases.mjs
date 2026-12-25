@@ -31,7 +31,7 @@ export async function exchange(job, { methods, adapter, actions, loadArchiveV2Na
         inspectedRequestFingerprint: inspected.training.outcome.training_request_fingerprint };
     },
     async retrain(job) {
-      const result = await retrainN4aNative(read(job.archive), read(job.record), { ...runtime, runId: job.runId, containerId: job.containerId });
+      const result = await retrainN4aNative(read(job.archive), read(job.record), { ...runtime, runId: job.runId, containerId: job.containerId, mode: job.mode });
       writeArchive(result.archiveBytes);
       return { outcome: result.view.training.outcome, sourceId: result.view.training.source_id, containerSha256: result.view.receipt.container_sha256 };
     },

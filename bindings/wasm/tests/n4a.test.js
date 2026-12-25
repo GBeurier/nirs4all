@@ -51,6 +51,24 @@ test('train and retrain plans type whole doubles by their Methods declarations',
   const retrained = await retrainN4aNative(produced[0].archiveBytes, record, options);
   assert.equal(identity(retrained), identity(produced[1]));
   assert.deepEqual(retrained.warnings, []);
+  // A transfer fits the same model on the same rows: no folds, the same predictions.
+  const query = JSON.parse(new TextDecoder().decode(record));
+  query.dataset.partitions.values = ids.map(() => 'test');
+  const predicted = async ({ archiveBytes }) => {
+    const { replay } = await predictN4aNative(archiveBytes, { dagMl, methods, entrypoint: 'predict-external',
+      sourceId: 'spectra', partition: 'test', record: new TextEncoder().encode(JSON.stringify(query)) });
+    const { sample_ids: rows, values } = replay.outputs[0].prediction ?? replay.outputs[0].predictions[0];
+    return ids.map(id => values[rows.indexOf(id)][0]);
+  };
+  const first = await predicted(produced[0]);
+  const distance = values => Math.max(...values.map((value, row) => Math.abs(value - first[row])));
+  const transfer = { ...options, mode: 'transfer' };
+  const kept = await retrainN4aNative(produced[0].archiveBytes, record, transfer);
+  assert.equal(kept.view.training.outcome, null);
+  assert.ok(distance(await predicted(kept)) < 1e-9);
+  const newModel = { method_id: 'models.regularized.ridge', role: 'regressor', params: { alpha: 50 } };
+  assert.ok(distance(await predicted(await retrainN4aNative(produced[0].archiveBytes, record, { ...transfer, newModel }))) > 1e-6);
+  await assert.rejects(retrainN4aNative(produced[0].archiveBytes, record, { ...options, newModel }), /new_model needs mode transfer/);
   // Rows of another partition are not fitted: the result says how many.
   const partial = JSON.parse(new TextDecoder().decode(record));
   partial.dataset.partitions = { dtype: '<U7', shape: [12], values: ids.map((_, i) => (i > 9 ? 'test' : i > 8 ? 'predict' : 'train')) };

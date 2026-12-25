@@ -261,18 +261,18 @@ struct Rows {
 }
 
 fn rows_of(replay: &Value, sample_ids: Vec<String>) -> Rows {
-    let phases: BTreeSet<_> = replay["lineage"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|record| record["phase"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(
-        phases,
-        BTreeSet::from(["PREDICT".to_owned()]),
-        "replay must contain only PREDICT lineage"
-    );
-    let block = &replay["outputs"][0]["predictions"][0];
+    let output = &replay["outputs"][0];
+    let block = if replay["lineage"].is_null() {
+        // A model without a score, such as a transfer, replays one block and no lineage.
+        &output["prediction"]
+    } else {
+        assert_eq!(
+            phases(replay),
+            BTreeSet::from(["PREDICT".to_owned()]),
+            "replay must contain only PREDICT lineage"
+        );
+        &output["predictions"][0]
+    };
     let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
     let names: Vec<String> = serde_json::from_value(block["target_names"].clone()).unwrap();
     assert_eq!(names, expected_names(false));
@@ -320,8 +320,8 @@ fn native_predict(
         request.entrypoint = "predict";
         request.input = NativeInput::Stored;
     }
-    let prediction = predict_n4a_native(container, request).unwrap();
-    let replay = serde_json::to_value(&prediction.replay).unwrap();
+    let prediction = predict_n4a_model(container, request).unwrap();
+    let replay = prediction.replay_json().unwrap();
     let receipt = serde_json::to_value(&prediction.receipt).unwrap();
     (rows_of(&replay, prediction.sample_ids), receipt)
 }
@@ -848,6 +848,58 @@ fn stored_recipe_retrain_works_in_both_directions() {
             &format!("native-retrained-{label}"),
             &produced.container,
             &out,
+        );
+    }
+}
+
+#[test]
+#[ignore = "dedicated cross-language qualification; run this target with --ignored"]
+fn a_transfer_works_in_both_directions() {
+    let q = qualification();
+    let fixture = fixture(&q);
+    let transferred = node(
+        &q,
+        &fixture.dir,
+        "transfer-wasm",
+        json!({"command":"retrain","mode":"transfer","archive":path(fixture,"native.n4a"),
+            "record":path(fixture,"train.json"),"runId":RUN_ID,"containerId":CONTAINER_ID,
+            "archiveOut":path(fixture,"wasm-transfer.n4a")}),
+    );
+    assert!(transferred["outcome"].is_null());
+    let native = retrain_n4a_native(
+        &wasm_produced(&q, fixture).1,
+        NativeRetrainRequest {
+            mode: RetrainMode::Transfer { new_model: None },
+            record: &fixture.train,
+            runtime: runtime(&q),
+            run_id: RUN_ID,
+            container_id: CONTAINER_ID,
+            embed_training_record: true,
+            memory_budget: N4aMemoryBudget::default(),
+        },
+    )
+    .unwrap();
+    let bytes = copy_n4a_bytes(&native.container);
+    std::fs::write(fixture.dir.join("native-transfer.n4a"), bytes).unwrap();
+    // The rows are the first ones, so the model fitted again is the first model.
+    let (original, _) = native_predict(&q, &fixture.native, Some(&fixture.natural), "predict");
+    for name in ["wasm-transfer", "native-transfer"] {
+        let file = format!("{name}.n4a");
+        let container = open(std::fs::read(fixture.dir.join(&file)).unwrap());
+        let (rows, _) = native_predict(&q, &container, Some(&fixture.natural), "predict");
+        assert_close(name, &rows, &original, RETRAIN_TOLERANCE);
+        let read = node(
+            &q,
+            &fixture.dir,
+            &format!("{name}-predict"),
+            json!({"command":"predict","archive":path(fixture,&file),"sourceId":SOURCE,
+                "cases":prediction_cases(fixture,false)}),
+        );
+        assert_close(
+            name,
+            &wasm_rows(&read, "natural").0,
+            &rows,
+            PREDICT_TOLERANCE,
         );
     }
 }

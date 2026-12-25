@@ -46,6 +46,16 @@ export interface ProduceN4aOptions extends N4aTrainOptions {
   predictionNames?: string[];
 }
 
+export interface RetrainN4aOptions extends N4aTrainOptions {
+  /**
+   * `full` (default) fits every step again. `transfer` keeps the fitted transformers and selectors
+   * and fits the model once on every training row: `view.training.outcome` is `null`.
+   */
+  mode?: 'full' | 'transfer';
+  /** Regressor or classifier step, or its JSON text, that replaces the model of a transfer. */
+  newModel?: NativePipelineRecipe['steps'][number] | string;
+}
+
 /**
  * Core's closed native-produced model view: `manifest`, `receipt`,
  * `training` (`outcome`, `source_id`) and `limits`. Parsed with `JSON.parse`,
@@ -63,7 +73,7 @@ export interface N4aProduction {
   archiveBytes: Uint8Array;
   /** View of the same fit; the archive is not reopened to build it. */
   view: N4aView;
-  /** Declared `test` or `predict` rows that the training results leave out. */
+  /** Declared `test` or `predict` rows that the training did not use. */
   warnings: string[];
 }
 
@@ -91,7 +101,7 @@ export interface N4aPrediction {
 /** Train once in WASM through Core/IO/DAG-ML/Methods and seal a canonical V1 `.n4a`. */
 export function produceN4aNative(record: N4aBytes, options: ProduceN4aOptions): Promise<N4aProduction>;
 /** Retrain from the recipe stored in the archive; the caller supplies a training record and no recipe. */
-export function retrainN4aNative(archiveBytes: N4aBytes, record: N4aBytes, options?: N4aTrainOptions): Promise<N4aProduction>;
+export function retrainN4aNative(archiveBytes: N4aBytes, record: N4aBytes, options?: RetrainN4aOptions): Promise<N4aProduction>;
 /** Core-validated view of a closed native-produced model. Inspection is not executability. */
 export function inspectN4aBytes(archiveBytes: N4aBytes, options?: N4aMemoryOptions): Promise<N4aView>;
 /** Replay an `.n4a` entrypoint in WASM; unsupported profiles are refused explicitly. */

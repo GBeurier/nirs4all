@@ -95,6 +95,9 @@ const n4aRecipe = {
 };
 const n4aProduced: Promise<N4aProduction> = produceN4aNative(new Uint8Array(), { sourceId: 'spectra', recipe: n4aRecipe });
 const n4aRetrained: Promise<N4aProduction> = retrainN4aNative(new Uint8Array(), new Uint8Array(), { embedTrainingRecord: false });
+const n4aTransferred: Promise<N4aProduction> = retrainN4aNative(new Uint8Array(), new Uint8Array(), {
+  mode: 'transfer', newModel: { method_id: 'models.regularized.ridge', role: 'regressor' },
+});
 const n4aInspected: Promise<N4aView> = inspectN4aBytes(new Uint8Array());
 const n4aPredicted: Promise<N4aPrediction> = predictN4aNative(new Uint8Array(), {
   entrypoint: 'predict-external', sourceId: 'spectra', record: new Uint8Array(),
@@ -113,6 +116,7 @@ void maybeLoadedMethods;
 void inspectedPredictors;
 void n4aProduced;
 void n4aRetrained;
+void n4aTransferred;
 void n4aInspected;
 void n4aPredicted;
 

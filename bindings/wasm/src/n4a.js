@@ -73,7 +73,7 @@ const identity = (options) => [options.runId ?? `run:wasm-n4a:${globalThis.crypt
 function production(sealed) {
   try {
     const view = JSON.parse(sealed.view_json());
-    return { archiveBytes: sealed.take_bytes(), view, warnings: view.training.outcome?.warnings ?? [] };
+    return { archiveBytes: sealed.take_bytes(), view, warnings: sealed.warnings() };
   } finally { sealed.free(); }
 }
 
@@ -98,6 +98,8 @@ export async function produceN4aNative(record, options) {
 /**
  * Retrain from the recipe stored in the archive: the caller supplies a training
  * record and no recipe. Core reads and validates the stored recipe and source.
+ * `mode: 'transfer'` keeps the fitted steps and fits the model alone, or `newModel`,
+ * a recipe step (object or JSON text).
  */
 export async function retrainN4aNative(archiveBytes, record, options = {}) {
   const archive = bytesOf(archiveBytes, 'archiveBytes'), bytes = bytesOf(record, 'record'), settings = objectOf(options);
@@ -109,7 +111,9 @@ export async function retrainN4aNative(archiveBytes, record, options = {}) {
   try {
     const host = await methodsHost(settings, native);
     admit(native, budget, bytes.byteLength);
-    return production(owner(() => facts.retrain(bytes, ...identity(settings), budget, host)));
+    const step = settings.newModel ?? undefined;
+    return production(owner(() => facts.retrain(bytes, ...identity(settings), budget, host, settings.mode ?? 'full',
+      typeof step === 'string' ? step : JSON.stringify(step))));
   } finally { facts.free(); }
 }
 

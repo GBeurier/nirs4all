@@ -35,7 +35,7 @@ if ~ispc
     stub = fullfile(stubDir, 'stub-cli.sh'); f = fopen(stub, 'w');
     fprintf(f, '%s', ['#!/bin/sh' newline 'out=""; prev=""' newline ...
         'for a in "$@"; do if [ "$prev" = "--output" ]; then out="$a"; fi; prev="$a"; done' newline ...
-        'printf ''{"argv":"%s","sample_ids":["a"],"target_names":["t"],"target_units":[null],"values":[[1.5]],"source_id":"s","partition":"p","input_mode":"m","archive_sha256":"x","replay":{},"receipt":{},"training_outcome":{},"training_source_id":"s","source_archive_sha256":"y","readability":{"container_sha256":"z"},"executability":"not_evaluated"}'' "$*" > "$out"' newline]);
+        'printf ''{"argv":"%s","sample_ids":["a"],"target_names":["t"],"target_units":[null],"values":[[1.5]],"source_id":"s","partition":"p","input_mode":"m","archive_sha256":"x","replay":{},"receipt":{},"warnings":[],"training_outcome":{},"training_source_id":"s","source_archive_sha256":"y","readability":{"container_sha256":"z"},"executability":"not_evaluated"}'' "$*" > "$out"' newline]);
     fclose(f); assert(system(['chmod +x ''' stub '''']) == 0);
     flag = '--memory-budget-bytes 18446744073709551615'; big = intmax('uint64');
     stubModel = struct('archive', stubFile, 'archiveSha256', 'z', 'cli', stub);
@@ -48,6 +48,10 @@ if ~ispc
     assert(~isempty(strfind(got.nativeJson, flag)));
     got = nirs4all.n4aRetrain(stubModel, stubFile, fullfile(stubDir, 'r.n4a'), stubRuntime{:}, 'memoryBudgetBytes', big);
     assert(~isempty(strfind(got.nativeJson, flag)));
+    assert(~isempty(strfind(got.nativeJson, '--mode full')));
+    got = nirs4all.n4aRetrain(stubModel, stubFile, fullfile(stubDir, 't.n4a'), stubRuntime{:}, ...
+        'mode', 'transfer', 'newModel', '{}');
+    assert(~isempty(strfind(got.nativeJson, '--mode transfer --new-model ')));
     got = nirs4all.n4aInspect(stubFile, 'cli', stub);
     assert(isempty(strfind(got.nativeJson, '--memory-budget')), 'a missing budget sends no flag');
 end
@@ -168,4 +172,20 @@ assert(strcmp(fresh.sourceArchiveSha256, model.archiveSha256));
 after = nirs4all.n4aPredict(fresh, 'record', future, 'partition', 'predict', runtime{:});
 assert(isequal(after.sampleIds(:), p1.sampleIds(:)));
 assert(max(max(abs(after.values - p1.values))) > 1e-6, 'new targets must change the predictions');
-fprintf('OCTAVE_N4A_CANONICAL_PASS produce=1 inspect=1 predict_external_permuted=1 predict_stored=1 refusals=1 retrain=1\n');
+
+% --- Transfer: the scaler is kept, so the same Ridge on the first rows predicts as the first model
+ridge = struct('method_id', 'models.regularized.ridge', 'role', 'regressor', ...
+    'params', struct('alpha', 50, 'scale_x', false));
+kept = nirs4all.n4aRetrain(model, train, fullfile(directory, 'transfer.n4a'), runtime{:}, 'mode', 'transfer');
+assert(isempty(kept.trainingOutcome), 'a transfer has no folds and no score');
+other = nirs4all.n4aRetrain(model, train, fullfile(directory, 'model-2.n4a'), runtime{:}, ...
+    'mode', 'transfer', 'newModel', ridge);
+same = nirs4all.n4aPredict(kept, 'record', future, 'partition', 'predict', runtime{:});
+moved = nirs4all.n4aPredict(other, 'record', future, 'partition', 'predict', runtime{:});
+assert(max(max(abs(same.values - p1.values))) < 1e-9);
+assert(max(max(abs(moved.values - p1.values))) > 1e-6, 'the new model must be used');
+refused = false;
+try, nirs4all.n4aRetrain(model, train, fullfile(directory, 'refused.n4a'), runtime{:}, 'newModel', ridge);
+catch err, refused = strcmp(err.identifier, 'nirs4all:N4aRefusal') && ~isempty(strfind(err.message, 'new_model needs mode transfer')); end
+assert(refused, 'a full retrain fits the stored recipe');
+fprintf('OCTAVE_N4A_CANONICAL_PASS produce=1 inspect=1 predict_external_permuted=1 predict_stored=1 refusals=1 retrain=1 transfer=1\n');
