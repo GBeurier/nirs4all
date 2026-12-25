@@ -103,6 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An argument that the text of a recipe cannot hold is refused**, for example
   `RandomForestRegressor(random_state=np.random.RandomState(4))`, a lambda, a set or a `Path`. The message names the class, the argument and what to write: `random_state=4`. The same
   holds for a splitter beside a choice or a range. SDK 1.10.0 stopped too, with an unclear message.
+- `retrain(mode="full")` accepts a model that `tuning` found with its preprocessing. It stopped with "StandardScaler
+  instance is not fitted yet". All steps of the chosen structure are fitted again.
 - `retrain` accepts a model with number keys in a parameter, such as `class_weight={0: 1, 1: 5}`. The exported
   file held the keys as text, and scikit-learn stopped, as with SDK 1.10.0. Export such a model again: a file
   that already exists keeps its text keys.

@@ -318,6 +318,30 @@ def test_all_six_native_recipes_have_ordered_identity_and_real_train_only_fits(m
     observer.assert_closed()
 
 
+def test_full_retrain_of_a_searched_model_fits_every_step_again(tmp_path: Path) -> None:
+    rng = np.random.default_rng(3)
+    x, batch = rng.normal(size=(24, 4)) * [0.01, 1, 1, 1], np.repeat(np.arange(4), 6)
+    y = x @ [100.0, 1, 1, 1] + rng.normal(scale=0.1, size=24)  # Without a scaler, a ridge loses the first column.
+    data = nirs4all.data.SpectroDataset("batches")
+    data.add_samples(x, {"partition": "train"})
+    data.add_targets(y)
+    data.add_metadata(batch.reshape(-1, 1), headers=["batch"])
+    pipeline = [{"_or_": [None, StandardScaler()]}, {"split": GroupKFold(2), "group_by": "batch"}, {"model": {"_or_": [Ridge(), PLSRegression(1, scale=False)]}}]
+    tuning = {"engine": "n4m", "n_trials": 12, "seed": 17, "sampler": "random", "metric": "rmse", "direction": "minimize",
+              "space": {"model.alpha": {"type": "categorical", "choices": [0.125, 8.0]}, "model.n_components": {"type": "int", "low": 1, "high": 2}}}
+    with _run(data, tmp_path, tuning=tuning, pipeline=pipeline) as result:
+        assert result.tuning_best_params == {"model.alpha": 0.125}
+        chosen = result._dagml_refit_artifacts[0]["estimator"].steps[0][1].transformer.steps
+        assert [type(step) for step in chosen] == [StandardScaler]
+        path = result.export(tmp_path / "searched.n4a")
+    rows = np.arange(0, 24, 2)  # Other rows: a kept scaler would give other numbers.
+    with nirs4all.retrain(path, (x[rows], y[rows]), mode="full", verbose=0) as result:
+        path = result.export(tmp_path / "retrained.n4a")
+    scaler = StandardScaler().fit(x[rows].astype(np.float32))
+    expected = Ridge(alpha=0.125).fit(scaler.transform(x[rows].astype(np.float32)), y[rows]).predict(scaler.transform(x.astype(np.float32)))
+    np.testing.assert_allclose(nirs4all.predict(path, x, verbose=0).y_pred.ravel(), expected, rtol=1e-6)
+
+
 def test_four_operator_branch_and_repeated_savgol_match_independent_oracle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     dataset = example.make_dataset()
     pipeline = example.make_pipeline()

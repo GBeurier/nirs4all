@@ -14,7 +14,7 @@ from copy import deepcopy
 from typing import Any
 
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 
 
 class FrozenTransferTransform(TransformerMixin, BaseEstimator):
@@ -54,6 +54,7 @@ def fresh_training_estimator(estimator: Any) -> Any:
     """Remove our deliberate transfer freezes before a subsequent full retrain."""
     from sklearn.base import clone
 
+    from nirs4all.pipeline.dagml.node_runner import _FrozenTransform
     from nirs4all.pipeline.dagml.target_capture import CapturedTargetTransform
 
     if estimator is None or isinstance(estimator, str) and estimator == "passthrough":
@@ -62,6 +63,11 @@ def fresh_training_estimator(estimator: Any) -> Any:
         return fresh_training_estimator(estimator.transformer)
     if isinstance(estimator, FrozenTransferTransform):
         return fresh_training_estimator(estimator.fitted)
+    if isinstance(estimator, _FrozenTransform):  # The steps before a model that a search of structures chose.
+        if estimator.transformer.source_steps is not None:
+            raise ValueError("its preprocessing was fitted for each source on its own")
+        steps = [fresh_training_estimator(step) for step in estimator.transformer.steps]
+        return make_pipeline(*steps) if steps else "passthrough"
     if isinstance(estimator, Pipeline):
         fresh = clone(estimator)
         if fresh is estimator:
