@@ -99,9 +99,9 @@ Use case: Combine multiple preprocessing views into one feature space.
 pipeline_feature_merge = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [MinMaxScaler(), roles.SNV()],
-        "msc": [MinMaxScaler(), roles.MSC()],
-        "derivative": [MinMaxScaler(), FirstDerivative()],
+        "snv": [roles.SNV(), MinMaxScaler()],
+        "msc": [roles.MSC(), MinMaxScaler()],
+        "derivative": [FirstDerivative(), MinMaxScaler()],
     }},
     {"merge": "features"},
     {"model": PLSRegression(n_components=5)},
@@ -145,7 +145,6 @@ The predictions become features for a meta-model (Level 2).
 """)
 
 pipeline_prediction_merge = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "pls": [roles.SNV(), PLSRegression(n_components=5)],
@@ -187,8 +186,8 @@ pipeline_mixed_merge = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"model": StackingRegressor(
         estimators=[
-            ("snv", make_pipeline(MinMaxScaler(), roles.SNV(), Ridge())),
-            ("msc", make_pipeline(MinMaxScaler(), roles.MSC(), Ridge())),
+            ("snv", make_pipeline(roles.SNV(), MinMaxScaler(), Ridge())),
+            ("msc", make_pipeline(roles.MSC(), MinMaxScaler(), Ridge())),
         ],
         final_estimator=Ridge(alpha=0.1),
         passthrough=True,
@@ -223,7 +222,7 @@ The two selected branches retain their declared order.
 choices = [roles.SNV(), roles.MSC(), roles.SavitzkyGolay(window_length=11, polyorder=2, mode="interp"), FirstDerivative()]
 pipeline_selection = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": [[MinMaxScaler(), choices[i]] for i in (0, 3)]},
+    {"branch": [[choices[i], MinMaxScaler()] for i in (0, 3)]},
     {"merge": "features"},
     {"model": PLSRegression(n_components=5)},
 ]
@@ -255,7 +254,7 @@ and averages the predictions for matching sample identities.
 pipeline_aggregation = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": [
-        [MinMaxScaler(), transform, {"model": PLSRegression(n_components=5)}]
+        [transform, MinMaxScaler(), {"model": PLSRegression(n_components=5)}]
         for transform in (roles.SNV(), roles.MSC(), FirstDerivative())
     ]},
     {"merge": "mean"},
@@ -286,7 +285,6 @@ model. DAG-ML assembles their out-of-fold predictions for the meta-model.
 """)
 
 pipeline_nested = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "pls": [make_union(roles.SNV(), roles.MSC()), {"model": PLSRegression(n_components=5)}],
@@ -324,8 +322,8 @@ pipeline_with_original = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "original": [MinMaxScaler(), FunctionTransformer()],
-        "snv": [MinMaxScaler(), roles.SNV()],
-        "derivative": [MinMaxScaler(), FirstDerivative()],
+        "snv": [roles.SNV(), MinMaxScaler()],
+        "derivative": [FirstDerivative(), MinMaxScaler()],
     }},
     {"merge": "features"},
     {"model": PLSRegression(n_components=5)},

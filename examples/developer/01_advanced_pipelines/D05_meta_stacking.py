@@ -37,7 +37,6 @@ from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor, S
 from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
@@ -88,7 +87,6 @@ MetaModel wraps a base estimator with stacking configuration:
 
 # Basic stacking pipeline with MetaModel
 pipeline_basic = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Level 1: Base models
@@ -184,7 +182,6 @@ the model automatically trains on the merged OOF predictions.
 
 # Cross-branch stacking using simple model after merge
 pipeline_cross = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Preprocessing branches
@@ -232,7 +229,6 @@ OOF prediction collection automatically.
 """)
 
 pipeline_coverage = [
-    MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
 
     {"branch": {
@@ -273,7 +269,6 @@ For simpler stacking, use merge predictions + simple model.
 """)
 
 pipeline_3level = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Level 1: Base models (diverse algorithms)
@@ -318,7 +313,7 @@ pipeline_augmented_stacking = [
     KFold(n_splits=3, shuffle=True, random_state=42),
     {"model": StackingRegressor(
         estimators=[
-            ("pls", make_pipeline(MinMaxScaler(), roles.SNV(), PLSRegression(n_components=5))),
+            ("pls", make_pipeline(roles.SNV(), PLSRegression(n_components=5))),
             ("rf", RandomForestRegressor(n_estimators=50, random_state=42)),
         ],
         final_estimator=Ridge(alpha=0.1),
@@ -379,7 +374,6 @@ nirs4all uses stacking by default for proper generalization.
 
 # Stacking (OOF) - default
 pipeline_stacking = [
-    MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"branch": {
         "pls": [roles.SNV(), PLSRegression(n_components=5)],
@@ -411,7 +405,6 @@ Diversity in base models improves meta-model performance.
 """)
 
 pipeline_heterogeneous = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     {"branch": {
