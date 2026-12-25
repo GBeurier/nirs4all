@@ -28,7 +28,6 @@ NATIVE_CAPABILITY_OPERATIONS = (
     "export",
     "retrain",
     "explain",
-    "generate",
 )
 NATIVE_CAPABILITY_DISPOSITIONS: tuple[CapabilityDisposition, ...] = ("native", "plugin", "refused")
 

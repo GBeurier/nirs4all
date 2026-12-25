@@ -1,8 +1,7 @@
 """Fail-closed capability decisions for the advanced public API verbs.
 
-Explicit native profiles remain strict. General synthesis selects the built-in
-scientific library host before execution: it does not use PipelineRunner or a
-legacy ML coordinator. Unknown plugins and execution-error retries are refused.
+Explicit native profiles remain strict. Unknown plugins and execution-error
+retries are refused.
 Explanations use the captured complete predictor without training it again.
 """
 
@@ -15,16 +14,14 @@ from typing import Any, Literal
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ENGINE_ENV_VAR, resolve_engine
 
-AdvancedApiVerb = Literal["explain", "generate"]
+AdvancedApiVerb = Literal["explain"]
 AdvancedApiLane = Literal["native", "plugin", "refused"]
 
 _PLUGIN_ENV_VARS: dict[AdvancedApiVerb, str] = {
     "explain": "N4A_EXPLAIN_PLUGIN",
-    "generate": "N4A_GENERATE_PLUGIN",
 }
 
 _BUILTIN_LIBRARY_PLUGINS: dict[AdvancedApiVerb, str] = {
-    "generate": "nirs4all.python.synthesis.v1",
     "explain": "nirs4all.python.shap.v1",
 }
 
@@ -43,18 +40,6 @@ ADVANCED_API_CAPABILITIES_V1: dict[str, dict[str, dict[str, Any]]] = {
             "executable": True,
             "contract": "nirs4all.python.shap.v1",
             "capability": "explain_plugin",
-        },
-    },
-    "generate": {
-        "native": {
-            "executable": False,
-            "contract": None,
-            "capability": "native_generate",
-        },
-        "plugin": {
-            "executable": True,
-            "contract": "nirs4all.python.synthesis.v1",
-            "capability": "generate_plugin",
         },
     },
 }
@@ -91,11 +76,6 @@ class AdvancedApiCapabilityDecision:
         )
 
 
-def advanced_api_capability_ledger() -> dict[str, dict[str, dict[str, Any]]]:
-    """Return a detached copy of the API-005 capability ledger."""
-    return {verb: {lane: dict(record) for lane, record in lanes.items()} for verb, lanes in ADVANCED_API_CAPABILITIES_V1.items()}
-
-
 def preflight_advanced_api(
     verb: AdvancedApiVerb,
     *,
@@ -105,11 +85,11 @@ def preflight_advanced_api(
 ) -> AdvancedApiCapabilityDecision:
     """Decide one advanced verb without importing its Python implementation.
 
-    Only a named built-in adapter is executable. With no selector, general
-    synthesis and explanation choose their installed adapters before touching inputs.
+    Only a named built-in adapter is executable. With no selector, explanation
+    chooses its installed adapter before touching inputs.
     Explicit engine selectors remain unchanged; errors never retry.
     """
-    if verb not in ("explain", "generate"):
+    if verb != "explain":
         raise ValueError(f"unknown advanced API verb {verb!r}")
     if engine is not None and not isinstance(engine, str):
         raise TypeError("engine must be a string or None")
@@ -207,6 +187,5 @@ def preflight_advanced_api(
 __all__ = [
     "ADVANCED_API_CAPABILITIES_V1",
     "AdvancedApiCapabilityDecision",
-    "advanced_api_capability_ledger",
     "preflight_advanced_api",
 ]

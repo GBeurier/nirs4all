@@ -110,15 +110,6 @@ EXPECTED_SIGNATURES: dict[str, str] = {
     ),
     "session": ("(pipeline: list[typing.Any] | None = None, name: str = '', **kwargs: Any) -> collections.abc.Generator[nirs4all.api.session.Session, None, None]"),
     "load_session": ("(path: str | pathlib.Path, *, engine: str | None = None, methods_library_path: str | pathlib.Path | None = None) -> nirs4all.api.session.Session | nirs4all.api.session.NativeArchiveSession"),
-    "generate": (
-        "(n_samples: 'int' = 1000, *, random_state: 'int | None' = None, "
-        "complexity: \"Literal['simple', 'realistic', 'complex']\" = 'simple', "
-        "wavelength_range: 'tuple[float, float] | None' = None, "
-        "components: 'list[str] | None' = None, "
-        "target_range: 'tuple[float, float] | None' = None, train_ratio: 'float' = 0.8, "
-        "as_dataset: 'bool' = True, name: 'str' = 'synthetic_nirs', **kwargs: 'Any') -> "
-        "'SpectroDataset | tuple[np.ndarray, np.ndarray]'"
-    ),
     "tune_single_estimator": (
         "(pipeline: 'Any', X: 'Any', y: 'Any', tuning: 'DagMLTuningSpec | NativeTuning | "
         "Mapping[str, Any]', *, score_extractor: 'Callable[[Any], float] | None' = None, "
@@ -403,7 +394,6 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "fetch_archive",
     "fit_native_pipeline",
     "framework",
-    "generate",
     "generate_run_id",
     "generate_variants",
     "get_keyword_registry",
@@ -549,7 +539,6 @@ EXPECTED_API_ALL: list[str] = [
     "export_calibrated_result",
     "export_onnx_linear",
     "fit_native_pipeline",
-    "generate",
     "generate_variants",
     "get_keyword_registry",
     "get_keyword_registry_schema",
@@ -1054,10 +1043,6 @@ def test_session_signature_frozen() -> None:
 
 def test_load_session_signature_frozen() -> None:
     assert _sig(nirs4all.load_session) == EXPECTED_SIGNATURES["load_session"]
-
-
-def test_generate_signature_frozen() -> None:
-    assert _sig(nirs4all.generate) == EXPECTED_SIGNATURES["generate"]
 
 
 def test_tune_single_estimator_signature_frozen() -> None:

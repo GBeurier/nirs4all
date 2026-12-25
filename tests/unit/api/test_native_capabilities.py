@@ -39,11 +39,9 @@ EXPECTED_FORMS: dict[str, dict[str, str]] = {
         "archive_source": "refused",
     },
     "explain": {"native_request": "refused"},
-    "generate": {"native_request": "refused"},
 }
 EXPECTED_RUNTIME_TESTS = {
     "tests/unit/api/test_engine_transition.py",
-    "tests/unit/api/test_generate.py",
     "tests/unit/api/test_native_archive_session.py",
     "tests/unit/api/test_native_session.py",
     "tests/unit/api/test_native_witness.py",
@@ -132,7 +130,7 @@ def test_native_capability_matrix_requires_forms_callable_plugins_and_scoped_evi
         validate_native_capability_matrix(missing_callable_plugin)
 
     fallback_route = copy.deepcopy(get_native_capability_matrix())
-    fallback_route["operations"]["generate"]["forms"]["native_request"]["fallback"] = "legacy"
+    fallback_route["operations"]["explain"]["forms"]["native_request"]["fallback"] = "legacy"
     with pytest.raises(ValueError, match="forbidden"):
         validate_native_capability_matrix(fallback_route)
 

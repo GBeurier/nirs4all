@@ -790,7 +790,6 @@ tests/unit/data/indexer/test_sample_filtering.py::TestMarkIncluded
 tests/unit/data/indexer/test_sample_filtering.py::TestXIndicesWithExclusion
 tests/unit/data/indexer/test_sample_filtering.py::TestYIndicesWithExclusion
 tests/unit/data/indexer/test_tag_filtering.py
-tests/unit/data/synthetic/test_edge_curvature_shape.py
 tests/unit/data/targets/test_converters.py
 tests/unit/data/targets/test_encoders.py
 tests/unit/data/targets/test_forced_regression.py

@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 sys.modules["nirs4all.pipeline.runner"] = None
 import nirs4all
-for name in ("run", "predict", "session", "retrain", "explain", "generate"):
+for name in ("run", "predict", "session", "retrain", "explain"):
     assert callable(getattr(nirs4all, name)), name
 """
     subprocess.run([sys.executable, "-IB", "-c", script, str(source)], check=True)

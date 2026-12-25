@@ -27,7 +27,6 @@ Public API (recommended)::
     nirs4all.retrain(source, data, ...)          - Retrain a pipeline
     nirs4all.session(...)                        - Create execution session
     nirs4all.load_session(path)                  - Load saved session
-    nirs4all.generate(n_samples, ...)            - Generate synthetic NIRS data
 
 Classes (for advanced usage):
     nirs4all.PipelineConfigs   - Pipeline configuration
@@ -45,14 +44,6 @@ Example:
     ... )
     >>> print(f"Best RMSE: {result.best_rmse:.4f}")
     >>> result.export("exports/best_model.n4a")
-
-Synthetic Data Generation:
-    >>> # Generate synthetic data for testing
-    >>> dataset = nirs4all.generate(n_samples=1000, random_state=42)
-    >>>
-    >>> # Use convenience functions
-    >>> dataset = nirs4all.generate.regression(n_samples=500)
-    >>> dataset = nirs4all.generate.classification(n_samples=300, n_classes=3)
 
 See examples/ for more usage examples.
 """
@@ -192,7 +183,6 @@ if TYPE_CHECKING:
     )
     from .api.calibrate import calibrate as calibrate
     from .api.explain import explain as explain
-    from .api.generate import generate_namespace as generate
     from .api.predict import predict as predict
     from .api.retrain import retrain as retrain
     from .api.robustness import robustness as robustness
@@ -353,7 +343,6 @@ _LAZY_EXPORTS = {
     'write_portable_predictor_archive_v2': ('.api', 'write_portable_predictor_archive_v2'),
     'calibrate': ('.api', 'calibrate'),
     'explain': ('.api', 'explain'),
-    'generate': ('.api', 'generate'),
     'predict': ('.api', 'predict'),
     'retrain': ('.api', 'retrain'),
     'robustness': ('.api', 'robustness'),
@@ -528,8 +517,6 @@ __all__ = [
     "RobustnessScenarioResult",
     "RobustnessScenarioSpec",
     "RobustnessSliceResult",
-    # Synthetic data generation
-    "generate",
     # Pipeline components (advanced usage)
     "PipelineConfigs",
     "Run",

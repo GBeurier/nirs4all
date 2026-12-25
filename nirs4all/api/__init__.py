@@ -20,9 +20,6 @@ Public API:
     session(**kwargs) -> Session
         Create an execution session for resource reuse.
 
-    generate(n_samples, **kwargs) -> SpectroDataset | (X, y)
-        Generate synthetic NIRS data for testing and research.
-
 Example:
     >>> import nirs4all
     >>> from sklearn.preprocessing import MinMaxScaler
@@ -69,9 +66,6 @@ from .calibrate import (
 )
 from .dagml_training import execute_training, run_host_hpo_search
 from .explain import explain
-
-# Synthetic data generation
-from .generate import generate_namespace as generate
 from .native_n4a import inspect_n4a
 from .native_refit_result import NativeMethodsRefitResult
 from .native_result import NativeMethodsRunResult
@@ -274,8 +268,6 @@ __all__ = [
     "SessionClosedError",
     "session",
     "load_session",
-    # Synthetic data generation
-    "generate",
     # Result classes
     "RunResult",
     "PredictResult",
