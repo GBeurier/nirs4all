@@ -631,6 +631,12 @@ selected target, and the refit model predicts it: the run result carries a
 `"prediction"` row for these samples and records them in
 `result.per_dataset[name]["target_missing"]`.
 
+New samples without reference values can be the test partition: give `test_x` and no
+`test_y`. The run trains and refits on the training samples, warns that the test
+partition has no targets, and predicts these samples without a test score. Read the
+predictions with `result.predictions.filter_predictions(partition="prediction")`. When
+only some values are known, write one row for each test sample and leave the unknown ones empty.
+
 An empty text (`""` or blanks) or the text `"nan"` in an array of targets is a missing
 target, like an empty cell of a file. It is not a class. A warning gives the number of these rows.
 

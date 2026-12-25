@@ -635,7 +635,7 @@ def run_via_dagml(
         # identities and their replay inputs would no longer match.
         raise NotImplementedError(
             "rep_to_sources/rep_to_pp do not yet support samples with a missing target; "
-            "load the dataset with na_policy='remove_sample' for the target"
+            "load the dataset with na_policy='remove_sample' for the target, or without a test partition that has no targets"
         )
     prediction_spectro = copy.deepcopy(spectro) if target_missing is not None else None
     if target_missing is not None and holdout_train_sample_ids is not None:

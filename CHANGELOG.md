@@ -235,6 +235,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     keep other rows for testing.
 - `val_x` without `val_y` beside training data is refused. SDK 1.10.0 loaded these
   rows as test rows.
+- A test partition without targets, such as new samples given as `test_x` without `test_y`,
+  no longer stops the run. The model is trained, validated and refitted. The new samples get
+  predictions without a score, in the partition `"prediction"`, and a warning says so, as with
+  a column of empty cells.
 - **Recheck runs on `(X, y, {"train": 18})`, and on masks or slices in this form,
   when `y` is a pandas Series.** SDK 1.10.0 chose the rows of `y` by their index, so
   after `train_test_split` the targets belonged to other spectra: an RMSECV of 1.989

@@ -24,6 +24,7 @@ loads that target alone, so only the samples missing it are excluded.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -88,9 +89,13 @@ def find_target_missing(spectro: Any) -> TargetMissingSamples | None:
         selector = {"partition": partition}
         samples = spectro._indexer.x_indices(selector, include_augmented=False, include_excluded=True)
         values = np.asarray(spectro.y(selector, include_augmented=False, include_excluded=True))
-        # A partition loaded without targets (e.g. an unlabelled test file)
-        # stores no target rows; it is a prediction cohort, not a gap.
-        mask = missing_target_rows(values) if values.size else np.zeros(len(samples), dtype=bool)
+        if len(samples) and not len(values) and partition == "train":
+            raise ValueError(
+                f"The train partition has {len(samples)} samples and no target rows. Row i of the targets belongs to sample i: "
+                "add the training samples first. Only the test partition can have no targets at all."
+            )
+        # A test partition without any target row, such as a file of new samples, is predicted and not scored.
+        mask = missing_target_rows(values) if len(values) else np.ones(len(samples), dtype=bool)
         found[partition] = tuple(int(sample) for sample in np.asarray(samples)[mask])
     if not found["train"] and not found["test"]:
         return None
@@ -205,6 +210,12 @@ def attach_target_missing_predictions(result: Any, spectro: Any, missing: Target
         )
         return
     record["predicted"] = True
+    if missing.test and len(missing.test) == len(spectro._indexer.x_indices({"partition": "test"}, include_augmented=False, include_excluded=True)):
+        warnings.warn(
+            f"The test partition has no targets: predictions without a score. Read them for its {len(missing.test)} samples with "
+            f"`result.predictions.filter_predictions(partition={PREDICTION_PARTITION!r})`.",
+            UserWarning, stacklevel=2,
+        )
     identity = mint_identity(spectro)
     row_of = {sample.sample_int: row for row, sample in enumerate(identity.identities)}
     samples = list(missing.samples)

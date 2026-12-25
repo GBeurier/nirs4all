@@ -17,11 +17,12 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, cross_val_predict
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.data import Predictions, SpectroDataset
+from nirs4all.data import DatasetConfigs, Predictions, SpectroDataset
 from nirs4all.pipeline.dagml import in_process_runner
 from nirs4all.pipeline.dagml.envelope import build_fold_set
 from nirs4all.pipeline.dagml.identity import mint_identity
@@ -287,14 +288,14 @@ def test_independent_source_outputs_each_predict_missing_targets() -> None:
         np.testing.assert_allclose(rows[name]["y_pred"], reference, rtol=1e-6, atol=1e-6)
 
 
-def test_unlabelled_test_partition_is_not_a_target_gap() -> None:
+def test_every_sample_of_an_unlabelled_test_partition_is_target_missing() -> None:
     dataset = SpectroDataset("unlabelled-test")
     dataset.add_samples(_features(), indexes={"partition": "train"})
     dataset.add_targets(_regression_targets())
     dataset.add_samples(_features()[:5], indexes={"partition": "test"})
 
     missing = find_target_missing(dataset)
-    assert missing is not None and missing.train == tuple(MISSING) and missing.test == ()
+    assert missing is not None and missing.train == tuple(MISSING) and missing.test == (60, 61, 62, 63, 64)
 
 
 def test_fold_files_ignore_held_out_samples(tmp_path) -> None:
@@ -334,6 +335,53 @@ def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> 
     result = _run([{"split": str(fold_file)}, {"model": PLSRegression(3)}, {"model": Ridge()}], _dataset(_features(), _regression_targets()))
 
     assert [list(row["sample_indices"]) for row in _prediction_rows(result)] == [MISSING, MISSING]
+
+
+def _new_samples(form: str, tmp_path: Path) -> Any:
+    """Sixty labelled training samples and ten new samples without reference values."""
+    train, new = _features(), np.random.default_rng(8).normal(size=(10, 24))
+    targets = train[:, :3].sum(axis=1)
+    if form == "arrays":
+        return {"X_train": train, "y_train": targets, "X_test": new}
+    if form == "files":
+        paths = {}
+        for name, block in {"train_x": train, "train_y": targets[:, None], "test_x": new}.items():
+            paths[name] = str(tmp_path / f"{name}.csv")
+            np.savetxt(paths[name], block, delimiter=";", comments="", header=";".join(f"{1000 + 10 * band}" for band in range(block.shape[1])))
+        return DatasetConfigs(paths)
+    dataset = _dataset(train, targets)
+    for batch in np.split(new, [4] if form == "two batches" else []):
+        dataset.add_samples(batch, indexes={"partition": "test"})
+    if form == "empty cells":
+        dataset.add_targets(np.full(10, np.nan))
+    return dataset
+
+
+@pytest.mark.parametrize("form", ["one batch", "two batches", "empty cells", "arrays", "files"])
+def test_a_test_partition_without_targets_is_predicted_and_not_scored(tmp_path: Path, form: str) -> None:
+    with pytest.warns(UserWarning) as caught:
+        result = _run([KFold(3), StandardScaler(), Ridge()], _new_samples(form, tmp_path), workspace_path=tmp_path / "workspace")
+    assert sum("The test partition has no targets: predictions without a score" in str(item.message) for item in caught) == 1
+    train = _features().astype(np.float32)
+    new = np.random.default_rng(8).normal(size=(10, 24)).astype(np.float32)
+    model = make_pipeline(StandardScaler(), Ridge())
+    targets = _features()[:, :3].sum(axis=1)
+    (row,) = _prediction_rows(result)
+    np.testing.assert_allclose(np.ravel(row["y_pred"]), model.fit(train, targets).predict(new), rtol=0, atol=1e-6)
+    assert result.predictions.filter_predictions(partition="test") == []
+    held_out = cross_val_predict(model, train, targets, cv=KFold(3))
+    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - targets) ** 2)), abs=1e-6)
+
+
+def test_targets_that_go_to_earlier_test_samples_are_refused() -> None:
+    """The dataset pairs targets and samples by position, so the targets of the training samples go to the test samples."""
+    features = np.random.default_rng(7).normal(size=(20, 24))
+    dataset = SpectroDataset("test-first")
+    dataset.add_samples(features[:10], indexes={"partition": "test"})
+    dataset.add_samples(features[10:], indexes={"partition": "train"})
+    dataset.add_targets(features[10:, 0])
+    with pytest.raises(ValueError, match="The train partition has 10 samples and no target rows.*add the training samples first"):
+        _run([KFold(3), Ridge()], dataset)
 
 
 @pytest.mark.parametrize("retain", [True, False])
