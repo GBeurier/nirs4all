@@ -385,14 +385,6 @@ def compute_effective_groups(
         include_augmented,
     ))
 
-def _is_native_group_splitter(splitter: Any) -> bool:
-    """Check if splitter has native group support.
-
-    Returns True if the splitter is a known group-aware splitter that
-    properly handles the 'groups' parameter directly.
-    """
-    return get_split_grouping_capability(splitter).group_handling == "native"
-
 
 def _normalize_group_columns(
     group_by: Any,
