@@ -1459,7 +1459,7 @@ def _capture_pre_augmentation_replay(pre_aug_steps: list[Any], spectro: Any) -> 
 
     from nirs4all.controllers.transforms.transformer import TransformerMixinController
     from nirs4all.operators.transforms.concat import FeatureConcat
-    from nirs4all.pipeline.dagml.node_runner import _CoordinateTransform
+    from nirs4all.pipeline.dagml.node_runner import _CoordinateTransform, warn_fit_on_all_has_no_effect
     from nirs4all.pipeline.dagml.steps import _needs_wavelength_injection
     from nirs4all.pipeline.dagml_bridge import _lower_feature_augmentation
 
@@ -1479,8 +1479,11 @@ def _capture_pre_augmentation_replay(pre_aug_steps: list[Any], spectro: Any) -> 
         # A wrapped preprocessing step carries fit-scope metadata, not estimator
         # parameters. Mirror the legacy controller's fit cohort while keeping the
         # full feature chain available for prediction replay.
-        fit_on_all = any(isinstance(step, dict) and step.get("fit_on_all") is True and not TransformerMixinController._uses_y(step["preprocessing"])
-                         for step in pre_aug_steps)
+        requested = [step["preprocessing"] for step in pre_aug_steps if isinstance(step, dict) and step.get("fit_on_all") is True]
+        supervised = [operator for operator in requested if TransformerMixinController._uses_y(operator)]
+        for operator in supervised:
+            warn_fit_on_all_has_no_effect(operator)
+        fit_on_all = len(requested) > len(supervised)
         fit_selector = {} if fit_on_all else {"partition": "train"}
         y = None if fit_on_all else np.asarray(spectro.y(fit_selector, include_augmented=True))
         if y is not None and y.ndim > 1 and y.shape[1] == 1:

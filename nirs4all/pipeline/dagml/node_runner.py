@@ -1335,6 +1335,18 @@ def _mixed_training_ids(ids: list[str], resolver: MaterializationResolver, metad
     return [sample for sample in ids if sample not in store[key]]
 
 
+def warn_fit_on_all_has_no_effect(operator: Any) -> None:
+    """Say once in a run why a step with ``fit_on_all`` learns from the training rows only. Beside an augmentation, each fold comes here."""
+    from .native_workspace_projection import RUN_ATTEMPT
+
+    named = (RUN_ATTEMPT.get() or {}).setdefault("fit_on_all_without_effect", set())
+    if type(operator) in named:
+        return
+    named.add(type(operator))
+    warnings.warn(f"The `fit` of {type(operator).__name__} reads the targets, so `fit_on_all` has no effect: it learns from the training rows only. "
+                  "If it does not learn from `y`, do not read `y` in `fit`.", stacklevel=3)
+
+
 def _run_fitted_transform_node(
     task: dict[str, Any], resolver: MaterializationResolver,
     node_lookup: Callable[[str], dict[str, Any]], model_store: MutableMapping[Any, Any],
@@ -1387,8 +1399,7 @@ def _run_fitted_transform_node(
         bases = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin and sample not in excluded]
         if learns_from_y:
             training = {int(sample) for sample in dataset.index_column("sample", {"partition": "train"})}
-            warnings.warn(f"The `fit` of {type(operator).__name__} reads the targets, so `fit_on_all` has no effect: it learns from the training rows only. "
-                          "If it does not learn from `y`, do not read `y` in `fit`.", stacklevel=2)
+            warn_fit_on_all_has_no_effect(operator)
             bases = [sample for sample in bases if sample in training]
         ids = [resolver._identity.to_wire(sample) for sample in bases]  # noqa: SLF001 - host wire identity
         if view.get("include_augmented"):

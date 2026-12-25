@@ -162,6 +162,23 @@ def test_fit_on_all_uses_all_spectra_unless_the_transform_reads_the_targets(tran
     assert any("`fit_on_all` has no effect" in str(item.message) for item in given) == reads_y
 
 
+@pytest.mark.parametrize("transform", [_OptionalTarget(), _Arguments(), _Centre(), _UnusedArguments()], ids=["reads-y", "args", "ignores-y", "ignores-args"])
+@pytest.mark.parametrize("first", [True, False], ids=["before-augmentation", "after-augmentation"])
+def test_the_warning_about_fit_on_all_comes_once_beside_an_augmentation(transform: Any, first: bool) -> None:
+    X, y = _data(1)
+    X[60:] += 5.0
+    reads_y = not isinstance(transform, _Centre)
+    step = {"preprocessing": transform, "fit_on_all": True}
+    with warnings.catch_warnings(record=True) as given:
+        warnings.simplefilter("always")
+        predictions = _final_test_predictions([step, KFold(3), AUGMENT, LinearRegression()] if first else [KFold(3), AUGMENT, step, LinearRegression()], X, y)
+    assert sum("`fit_on_all` has no effect" in str(item.message) for item in given) == reads_y
+    if reads_y:
+        fitted = clone(transform).fit(X[:60], y[:60, 0])
+        expected = LinearRegression().fit(fitted.transform(X[:60]), y[:60]).predict(fitted.transform(X[60:]))
+        np.testing.assert_allclose(predictions, expected, rtol=1e-3)
+
+
 def test_a_supervised_transform_learns_from_targets_before_a_multi_block_model() -> None:
     """Each source gets its own transform, fitted with the training targets."""
     X, y = _data(1)
