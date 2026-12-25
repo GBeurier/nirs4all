@@ -203,11 +203,13 @@ nirs4all_n4a_predict <- function(object, record_path = NULL, partition = NULL,
   values <- matrix(as.double(unlist(report$values, use.names = FALSE)),
                    nrow = length(sample_ids), byrow = TRUE,
                    dimnames = list(sample_ids, target_names))
-  structure(list(sample_ids = sample_ids, target_names = target_names,
-                 target_units = units, values = values, source_id = report$source_id,
-                 partition = report$partition, input_mode = report$input_mode,
-                 archive_sha256 = report$archive_sha256, replay = report$replay,
-                 receipt = report$receipt, native_json = attr(report, "native_json")),
+  names <- lapply(report[intersect(c("labels", "class_labels"), names(report))],
+                  function(column) vapply(column, as.character, character(1)))
+  structure(c(list(sample_ids = sample_ids, target_names = target_names,
+                   target_units = units, values = values, source_id = report$source_id,
+                   partition = report$partition, input_mode = report$input_mode,
+                   archive_sha256 = report$archive_sha256, replay = report$replay,
+                   receipt = report$receipt, native_json = attr(report, "native_json")), names),
             class = "nirs4all_n4a_prediction")
 }
 

@@ -1,5 +1,9 @@
 # nirs4all 0.12.0
 
+- The classes of a dataset can be names: a character vector or a factor in `y`, with
+  `dtype` `"<U8"` for names of at most 8 characters. The order of the levels is not used.
+  `nirs4all_pipeline_predict()` and `nirs4all_n4a_predict()` return the predicted names in
+  `labels` and the name of each class number in `class_labels`.
 - `nirs4all_run_pipeline()` accepts a branch `by_metadata`: the rows of each group of a text
   column of the dataset take their own steps, then one model learns from all rows.
   `nirs4all_pipeline_predict()` takes the column of the new rows in `metadata`, a data frame

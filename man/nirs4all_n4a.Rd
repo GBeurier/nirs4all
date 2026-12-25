@@ -88,7 +88,9 @@ path, the raw \code{archive_sha256} and the native report.
 \code{sample_ids}, \code{target_names}, \code{target_units}, a numeric
 \code{values} matrix (\code{rownames} = sample IDs, \code{colnames} = target
 names), \code{source_id}, \code{partition}, \code{input_mode}, and the unchanged
-owner \code{replay} and \code{receipt}.
+owner \code{replay} and \code{receipt}. A classifier trained on class names adds
+\code{labels}, the predicted name of each row, and \code{class_labels}, the name
+of each class number, from 0.
 }
 \description{
 \code{nirs4all_n4a_write} and \code{nirs4all_n4a_read} exchange arbitrary
