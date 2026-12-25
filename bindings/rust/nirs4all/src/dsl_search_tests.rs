@@ -202,9 +202,11 @@ fn a_search_keeps_the_rows_of_an_augmentation_a_tag_and_a_branch() {
     };
     data["dataset"]["metadata"] =
         json!({"site": (0..12).map(|i| ["A", "B"][i % 2]).collect::<Vec<_>>()});
-    // Without an intercept, the scale of the target changes the model.
+    // Without centring, the scale of the target changes the model.
     let on_target = |mut params: Value| {
-        params["fit_intercept"] = json!(false);
+        for name in ["center_x", "scale_x", "center_y"] {
+            params[name] = json!(false);
+        }
         json!([
             {"y_processing": {"class": SCALE}},
             {"model": {"class": RIDGE, "params": params}},

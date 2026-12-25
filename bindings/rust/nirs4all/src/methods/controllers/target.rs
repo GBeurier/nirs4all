@@ -108,8 +108,7 @@ impl MethodsEstimatorController {
         let handle = handles.find(|h| h.owner_controller.as_str() == N4M_TARGET_CONTROLLER);
         // The learner of a residual model learns a difference of predictions, which are
         // in the original unit.
-        let Some(handle) =
-            handle.filter(|_| crate::methods::controllers::residual::feature_port(task) == "x")
+        let Some(handle) = handle.filter(|_| super::super::residual::feature_port(task) == "x")
         else {
             return Ok(Vec::new());
         };
