@@ -623,7 +623,7 @@ def run_via_dagml(
         chart_pre_holdout_spectro = None
     if holdout_train_sample_ids is not None and resolved_config_name is None:
         resolved_config_name = _derive_config_name(pipeline, name)
-    from .target_missing import attach_target_missing_predictions, find_target_missing, isolate_target_missing
+    from .target_missing import attach_target_missing_predictions, find_target_missing, isolate_target_missing, warn_about_missing_targets
 
     # Samples whose selected target is missing never train and are never
     # scored: no DAG-ML training or scoring path accepts a missing target.
@@ -637,6 +637,8 @@ def run_via_dagml(
             "rep_to_sources/rep_to_pp do not yet support samples with a missing target; "
             "load the dataset with na_policy='remove_sample' for the target, or without a test partition that has no targets"
         )
+    if target_missing is not None:
+        warn_about_missing_targets(spectro, target_missing)
     prediction_spectro = copy.deepcopy(spectro) if target_missing is not None else None
     if target_missing is not None and holdout_train_sample_ids is not None:
         held_out = set(target_missing.samples)

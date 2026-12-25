@@ -104,6 +104,23 @@ def find_target_missing(spectro: Any) -> TargetMissingSamples | None:
     return TargetMissingSamples(train=found["train"], test=found["test"])
 
 
+def warn_about_missing_targets(spectro: Any, missing: TargetMissingSamples) -> None:
+    """Warn with the number of rows without a target. For a test partition without any target, the end of the run says it."""
+    counts = [f"{len(missing.train)} training"] if missing.train else []
+    if missing.test and len(missing.test) < _test_size(spectro):
+        counts.append(f"{len(missing.test)} test")
+    if counts:
+        warnings.warn(
+            f"Rows without a target: {' and '.join(counts)}. They take no part in the fits and scores. "
+            "In a file, an empty cell and words such as NA, None or null are read as no target.",
+            UserWarning, stacklevel=2,
+        )
+
+
+def _test_size(spectro: Any) -> int:
+    return len(spectro._indexer.x_indices({"partition": "test"}, include_augmented=False, include_excluded=True))
+
+
 @contextmanager
 def isolate_target_missing(spectro: Any, missing: TargetMissingSamples | None) -> Iterator[None]:
     """Hold target-missing samples outside train/test while a run executes.
@@ -210,7 +227,7 @@ def attach_target_missing_predictions(result: Any, spectro: Any, missing: Target
         )
         return
     record["predicted"] = True
-    if missing.test and len(missing.test) == len(spectro._indexer.x_indices({"partition": "test"}, include_augmented=False, include_excluded=True)):
+    if missing.test and len(missing.test) == _test_size(spectro):
         warnings.warn(
             f"The test partition has no targets: predictions without a score. Read them for its {len(missing.test)} samples with "
             f"`result.predictions.filter_predictions(partition={PREDICTION_PARTITION!r})`.",

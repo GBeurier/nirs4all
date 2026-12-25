@@ -121,6 +121,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   several percent on a small dataset.
   - *What to do.* Nothing in most cases. Train again if the targets need more
     than seven digits, such as whole numbers above 16,777,216.
+- A warning gives the number of rows without a target. They take no part in the
+  fits and scores, as in SDK 1.10.0, which said nothing. In a CSV file, a class
+  named `None`, `NA` or `null` is read as an empty cell. To keep it, set
+  `train_y_params` and `test_y_params` to
+  `{"keep_default_na": False, "na_values": [""]}`.
 - A warning gives the number of training rows that no fold names, for example
   12 of 48 with `ShuffleSplit(1, train_size=0.5, test_size=0.25)`. The final
   model does not learn from them, as in SDK 1.10.0, which said nothing.

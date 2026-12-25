@@ -645,6 +645,11 @@ The run finds it after loading, when the model is known: `"abort"` refuses it, a
 every other policy, `"remove_sample"` included, leaves its row out of the fits and
 scores.
 
+A run warns with the number of rows without a target.
+In a CSV file, the words `None`, `NA`, `N/A` and `null` are read as empty cells.
+When one of them is the name of a class, set `train_y_params` and `test_y_params` to
+`{"keep_default_na": False, "na_values": [""]}`.
+
 ## Troubleshooting
 
 ### File Not Found

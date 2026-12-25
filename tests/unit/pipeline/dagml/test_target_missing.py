@@ -7,6 +7,7 @@ dataset keeps every sample, and the refit model predicts the excluded ones in a 
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -122,6 +123,36 @@ def test_regression_run_matches_the_observed_cohort_and_predicts_missing_targets
     }
     assert dataset.index_column("partition", {}) == ["train"] * 60
     assert np.isnan(dataset.y({"partition": "train"})).sum() == len(MISSING)
+
+
+def test_a_class_named_none_in_a_csv_file_is_reported(tmp_path: Path) -> None:
+    features = _features()
+    labels = np.array(["None", "low", "high"])[np.arange(60) % 3]
+    header = ",".join(f"f{index}" for index in range(features.shape[1]))
+    np.savetxt(tmp_path / "Xcal.csv", features, delimiter=",", header=header, comments="")
+    (tmp_path / "Ycal.csv").write_text("\n".join(["group", *labels]) + "\n")
+    params = {"delimiter": ","}
+    with pytest.warns(UserWarning, match="Rows without a target: 20 training. .*NA, None or null"):
+        _run([KFold(3), RandomForestClassifier(n_estimators=5, random_state=0)], {"train_x": str(tmp_path / "Xcal.csv"), "train_y": str(tmp_path / "Ycal.csv"), "global_params": params})
+
+
+@pytest.mark.parametrize("train, test, expected", [(4, 3, "4 training and 3 test"), (0, 3, "3 test"), (4, 12, "4 training"), (0, 12, None), (4, None, "4 training"), (0, None, None)])
+def test_the_number_of_rows_without_a_target_is_said_once(train: int, test: int | None, expected: str | None) -> None:
+    """A test partition without any target (12 empty cells, or no target row: None) has its own warning."""
+    targets = np.arange(60.0)[:, None]
+    targets[:train] = np.nan
+    dataset = _dataset(_features(), targets)
+    dataset.add_samples(np.random.default_rng(8).normal(size=(12, 24)), indexes={"partition": "test"})
+    if test is not None:
+        held = np.arange(12.0)[:, None]
+        held[:test] = np.nan
+        dataset.add_targets(held)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _run([KFold(3), Ridge()], dataset)
+    said = [str(item.message) for item in caught if "without a target" in str(item.message)]
+    assert [text.split(". ")[0] for text in said] == ([f"Rows without a target: {expected}"] if expected else [])
+    assert sum("The test partition has no targets" in str(item.message) for item in caught) == (test in (12, None))
 
 
 def test_missing_test_targets_are_predicted_not_scored() -> None:
