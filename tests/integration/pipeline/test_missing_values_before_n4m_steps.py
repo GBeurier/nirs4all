@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, cross_val_predict
@@ -65,6 +66,17 @@ def test_a_step_that_spreads_an_empty_cell_is_refused(step: str, tmp_path: Path)
     X, y = _data()
     with pytest.raises(Exception, match="rows have missing values, and the step 'n4m:.*' spreads them over whole spectra"):
         nirs4all.run([getattr(roles, step)(), SimpleImputer(), KFold(4), Ridge()], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
+
+
+def test_an_infinite_cell_before_an_area_normalization_is_refused(tmp_path: Path) -> None:
+    """Its area is infinite: the step gives zeros and one empty cell, and a forest would learn them."""
+    from n4m import roles
+
+    X, y = _data()
+    X = np.nan_to_num(X)
+    X[4, 7] = np.inf
+    with pytest.raises(Exception, match="rows have infinite values, and the step 'n4m:.*' spreads them over whole spectra"):
+        nirs4all.run([KFold(4), roles.AreaNormalization(), RandomForestRegressor(5)], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
 
 
 def test_an_imputer_can_fill_what_a_filter_leaves_empty(tmp_path: Path) -> None:

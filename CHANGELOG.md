@@ -244,6 +244,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SimpleImputer`. SDK 1.10.0 refused the data with a message about JSON. Before an imputer,
   a step that spreads an empty or infinite cell over the whole spectrum, such as SNV, is still
   refused, also in a branch.
+- A flat spectrum stays flat after `SavitzkyGolay`, so SNV after it gives zeros. In SDK 1.10.0
+  the filter left a rounding error, which SNV scaled to values up to 28 or not, depending on the
+  level of the spectrum: an RMSECV of 1.596 or 1.685 in one example, where 1.609 is right.
 - A test partition without targets, such as new samples given as `test_x` without `test_y`,
   no longer stops the run. The model is trained, validated and refitted. The new samples get
   predictions without a score, in the partition `"prediction"`, and a warning says so, as with
