@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: native.branch.by_metadata.group_names_refused
+title: "Named steps that are not those of the sites are refused"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_metadata_scenarios.py"
+route: native
+data: data/native_sites_40x28.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        by_metadata: site
+        steps: {Albi: [{class: "n4m:preprocessing.scaling.standard_scale"}], Le Mans: [{class: "n4m:preprocessing.scaling.standard_scale"}], Sete: [{class: "n4m:preprocessing.scaling.standard_scale"}]}
+    - {merge: features}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: {refused: 'the names of the branch must be the groups of the training rows; without steps: ["Sète"]; without training rows: ["Sete"]'}

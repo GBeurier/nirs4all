@@ -326,7 +326,9 @@ if any(strcmp(plan.operations, 'retrain'))
 end
 if any(strcmp(plan.operations, 'predict'))
     query = nirs4all.fromNativeJSON(fileread(plan.query));
-    [~, replay] = model.predict(query.x, 'sampleIds', query.sample_ids);
+    metadata = {};
+    if isfield(query, 'metadata'), metadata = {'metadata', query.metadata}; end
+    [~, replay] = model.predict(query.x, 'sampleIds', query.sample_ids, metadata{:});
 end
 end
 

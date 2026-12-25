@@ -158,8 +158,11 @@ impl Scenario<'_> {
             request["folds"] = self.input("folds")?["folds"].take();
         }
         let fit = run_pipeline(&request, SOURCE, self.library, RUN)?;
-        let query = self.input("query")?;
-        let query = json!({"x": query["x"], "sample_ids": query["sample_ids"]});
+        let rows = self.input("query")?;
+        let mut query = json!({"x": rows["x"], "sample_ids": rows["sample_ids"]});
+        if !rows["metadata"].is_null() {
+            query["metadata"] = rows["metadata"].clone();
+        }
         self.replay(fit, "pipeline", query, predict_pipeline)
     }
 
