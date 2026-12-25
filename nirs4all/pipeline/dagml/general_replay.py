@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
+from sklearn.pipeline import Pipeline
 
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
 
@@ -30,6 +31,7 @@ from .node_runner import (
     _SourceConcatEstimator,
     _train_predict_ids,
     resolve_named_model_features,
+    transform_step,
     validate_named_refit_origin,
 )
 from .public_normalization import normalize_model_steps
@@ -262,6 +264,10 @@ def predict_captured_artifact(
         elif callable(metadata_predict) and metadata_by_id is not None:
             prediction = metadata_predict(x, {metadata_key: [metadata_by_id[sample_id] for sample_id in ids]})
         else:
+            if isinstance(estimator, Pipeline) and isinstance(x, np.ndarray) and not np.isfinite(x).all():
+                checked = x
+                for _, step in estimator.steps[:-1]:
+                    checked = transform_step(step, checked)
             prediction = estimator.predict_numeric(x, **options) if isinstance(estimator, _DagmlNativeStackingModel) else estimator.predict(x, **options)
         values = np.asarray(prediction, dtype=float).reshape(len(ids), -1)
         if named_origin is not None:
