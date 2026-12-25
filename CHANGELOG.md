@@ -1636,6 +1636,10 @@ refused now get a message that says what to write instead.
   SDK 1.10.0, `list-runs`, `stats` and `query-best` printed nothing.
 - A `.n4a` file saved by nirs4all Web is refused with a sentence that says it opens
   only there. The message of SDK 1.10.0 asked for data that cannot help.
+- A recipe with several models whose process is killed before the last one is shown as
+  `incomplete` in its workspace, with the reason in `error`. It was shown as `completed`,
+  because only a Python exception was recorded. While such a recipe still runs, its first
+  models show `incomplete` too. Runs stored before this version keep their status.
 
 ### Methods come from `n4m`
 

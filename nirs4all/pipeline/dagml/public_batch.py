@@ -481,6 +481,7 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
     if not pipelines or not datasets:
         raise ValueError("A batch requires at least one pipeline and one dataset")
     results: list[RunResult] = []
+    recipe = uuid4().hex
     scratch_root = Path(options["workdir"]) / f"batch-{uuid4().hex}" if options.get("workdir") is not None else None
     try:
         for index, (single_pipeline, pipeline_name, resolved_config_name, model_step, indices) in enumerate(pipeline_entries):
@@ -491,6 +492,8 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
                     child_options["_folds_choose"] = True
                 if model_step is not None:
                     child_options["_model_step"] = model_step
+                if _model_steps is not None:
+                    child_options["_recipe_part"] = {"recipe": recipe, "last": index == len(pipeline_entries) - 1}
                 if resolved_config_name is not None:
                     child_options["resolved_config_name"] = resolved_config_name
                 if sum(dataset_index in group for *_, group in pipeline_entries) > 1:

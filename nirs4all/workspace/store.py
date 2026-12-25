@@ -492,18 +492,27 @@ class WorkspaceStore:
         unread = {item["id"] for item in catalog.get("unsupported", [])}
         active = {(item["run_id"], item["sha256"]): item
                   for item in [*catalog["runs"], *catalog.get("experiment_variants", [])] if item["run_id"] not in unread}
-        history = {}
+        history, removed = {}, []
         for record in self._project.records(PROFILE):
             run_id = record["record_id"]
             ref, = (r for r in record["references"] if r["kind"] == "run" and r["run_id"] == run_id)
             entry = active.get((run_id, ref["sha256"]))
             if entry is None:
                 # Core retains the link as a historical receipt on removal.
+                removed.append(record)
                 continue
             run = json.loads(record["payload_json"])
             for chain in run["chains"]:
                 chain["predictions"] = _with_aggregates(chain["predictions"])
             history[run_id] = (entry, run)
+        # The models of one recipe are stored one after the other. A killed process leaves no other sign than a missing last model.
+        parts = [(run, run["recipe_part"]) for _, run in history.values() if "recipe_part" in run]
+        finished = {part["recipe"] for _, part in parts if part["last"]}
+        if any(part["recipe"] not in finished for _, part in parts):
+            finished |= {part["recipe"] for record in removed if (part := json.loads(record["payload_json"]).get("recipe_part")) and part["last"]}
+        for run, part in parts:
+            if part["recipe"] not in finished:
+                run.update(status="incomplete", error="The last model of the same pipeline is not stored: the run was stopped, or it still runs")
         if any(record["profile"] == _INCOMPLETE for record in catalog.get("records", [])):
             for record in self._project.records(_INCOMPLETE):
                 error = json.loads(record["payload_json"])["error"]

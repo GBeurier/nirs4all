@@ -394,6 +394,7 @@ def run_via_dagml(
     resolved_config_name: str | None = None,
     output: Output | None = None,
     _model_step: int | None = None,
+    _recipe_part: dict[str, Any] | None = None,
     _several_candidates: bool = False,
     _folds_choose: bool = False,
     _multimodal_tuning: CompletedMultimodalTuning | None = None,
@@ -835,6 +836,8 @@ def run_via_dagml(
                     header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                           parent_run_id=parent_run_id, random_state=random_state, started_at=started_at, resolved_recipes=resolved_recipes,
                                           tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
+                    if _recipe_part is not None:
+                        header["recipe_part"] = _recipe_part
                     if inputs is not None:
                         from nirs4all.data.multimodal import MultimodalSpectroDataset
 

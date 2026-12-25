@@ -64,6 +64,8 @@ def _copy_run(source: WorkspaceStore, target: WorkspaceStore, run_id: str) -> No
     record = source._project.record(PROFILE, run_id)
     assert record is not None
     payload = json.loads(record["payload_json"])
+    # An incomplete run is marked below. Its other models may not be copied.
+    payload.pop("recipe_part", None)
     fields: dict[str, Any] = {}
     for chain in payload["chains"]:
         for row in chain["predictions"]:
