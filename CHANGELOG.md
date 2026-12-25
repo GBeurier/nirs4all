@@ -23,6 +23,11 @@
   `pipeline-predict` the same key for new rows: the argument `metadata` of `predict` in
   Python, Octave and JavaScript. See
   [Rows of a metadata group in their own branch](docs/native_pipeline_contract.md#rows-of-a-metadata-group-in-their-own-branch).
+- A recipe in the DAG-ML DSL accepts `y_processing`, in every language: the model learns the
+  transformed target, and every prediction is in the original unit before it is scored.
+  Example: with `n4m:preprocessing.scaling.standard_scale`, a PLS with `scale_y: false` and
+  two targets of different size gives both the same weight. Needs Methods ABI 2.32. See
+  [Steps on the target](docs/native_pipeline_contract.md#steps-on-the-target).
 - A recipe in the DAG-ML DSL accepts several filters in `exclude`, with `mode: any` or `all`.
   See [Several filters in one `exclude`](docs/native_pipeline_contract.md#several-filters-in-one-exclude).
 - A recipe in the DAG-ML DSL accepts `feature_augmentation`: the next step reads the

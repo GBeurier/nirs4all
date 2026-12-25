@@ -4,7 +4,7 @@ use serde_json::Value;
 pub use crate::methods_contracts::{NativePipelineRecipe, NativePipelineStep};
 
 #[path = "dsl_pipeline_contract.rs"]
-mod dsl;
+pub(crate) mod dsl;
 
 /// Envelope of a pipeline trained from a DAG-ML DSL recipe.
 pub const DSL_PIPELINE_SCHEMA: &str = "nirs4all.native-pipeline.v2";

@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use dag_ml_core::{
-    DslTrainingRecipe, NodeKind, PortablePredictorPackage, DSL_TRAINING_RECIPE_METADATA_KEY,
-    DSL_TRAINING_RECIPE_SCHEMA,
+    DslTrainingRecipe, NodeId, NodeKind, PortKind, PortablePredictorPackage,
+    DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,7 +16,7 @@ struct Config {
     pipeline: DslTrainingRecipe,
 }
 
-pub(super) fn validate(config: &Value, package: &PortablePredictorPackage) -> Result<(), String> {
+pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Result<(), String> {
     let config: Config = Deserialize::deserialize(config)
         .map_err(|e: serde_json::Error| format!("invalid DSL pipeline configuration: {e}"))?;
     if config.pipeline.schema != DSL_TRAINING_RECIPE_SCHEMA {
@@ -65,18 +65,49 @@ pub(super) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
     {
         return Err("pipeline runs a controller outside Methods".into());
     }
+    // A model holds the states of the steps on its target. The learner of a residual
+    // model has none: it learns a difference of predictions.
+    let edges = &package.template.graph.edges;
+    let target_steps = |model: &NodeId| {
+        let learner = |[_, learner]: &[&Value; 2]| learner.as_str() == Some(model.as_str());
+        let (mut steps, mut node) = (Vec::new(), model);
+        while let Some(edge) = edges
+            .iter()
+            .find(|edge| &edge.target.node_id == node && edge.contract.kind == PortKind::Target)
+        {
+            node = &edge.source.node_id;
+            steps.insert(0, methods.get(node).copied());
+        }
+        steps.retain(|_| !fusions.values().any(learner));
+        steps
+    };
+    let method_id = |artifact: &dag_ml_core::ArtifactRef| {
+        let descriptor = artifact.native_estimator_descriptor.as_ref();
+        descriptor.map(|descriptor| descriptor.method_id.clone())
+    };
     let predictors = package.predictor_node_ids.iter().collect::<BTreeSet<_>>();
     let mut fitted = BTreeSet::new();
     for refit in &package.execution_bundle.refit_artifacts {
         let artifact = &refit.artifact;
+        if crate::methods::target_state_index(artifact).is_some() {
+            continue;
+        }
+        let states = &package.execution_bundle.refit_artifacts;
+        let mut on_target = states
+            .iter()
+            .filter(|state| state.node_id == refit.node_id)
+            .filter_map(|state| {
+                let index = crate::methods::target_state_index(&state.artifact)?;
+                Some((index, method_id(&state.artifact)))
+            })
+            .collect::<Vec<_>>();
+        on_target.sort();
+        let on_target = on_target.iter().map(|(_, method)| method.as_deref());
         if artifact.kind != "n4m_estimator"
             || !predictors.contains(&refit.node_id)
             || !fitted.insert(&refit.node_id)
-            || artifact
-                .native_estimator_descriptor
-                .as_ref()
-                .map(|descriptor| descriptor.method_id.as_str())
-                != methods.get(&refit.node_id).copied()
+            || method_id(artifact).as_deref() != methods.get(&refit.node_id).copied()
+            || !on_target.eq(target_steps(&refit.node_id))
         {
             return Err(format!(
                 "the fitted state of `{}` differs from its signed operator",

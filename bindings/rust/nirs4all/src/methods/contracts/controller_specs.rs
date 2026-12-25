@@ -53,6 +53,10 @@ pub const N4M_TAG_CONTROLLERS: [&str; 3] = [
     "controller:n4m.row_tag_unstored",
 ];
 
+/// Controller of a step on the target: a transformer with an exact inverse. The
+/// model after it fits and stores the transformer.
+pub const N4M_TARGET_CONTROLLER: &str = "controller:n4m.target_transformer";
+
 pub fn n4m_role_from_controller_id(controller_id: &str) -> Option<N4mRole> {
     N4M_GRAPH_ROLES
         .into_iter()
@@ -188,6 +192,12 @@ impl N4mManifestMethod {
         self.inputs
             .get(input)
             .is_some_and(|requirement| requirement != "none")
+    }
+
+    /// Whether predictions of its output can come back to the unit of its input.
+    pub fn transforms_targets(&self) -> bool {
+        self.roles.contains(&N4mRole::Transformer)
+            && self.capabilities.contains("inverse_transform")
     }
 
     /// The `tag` controller of this filter. Only the first one can mark new rows:
@@ -456,6 +466,27 @@ impl N4mManifest {
         join.output_ports = Some(manifest_kind_template(&NodeKind::Transform).output_ports);
         specs.push(join);
         Ok(specs)
+    }
+
+    /// Spec of the controller of the steps on the target. A request lists it only when
+    /// its recipe has such a step.
+    pub fn target_controller_spec(&self) -> Option<HostControllerSpec> {
+        let methods = self.methods.iter();
+        let refs = methods
+            .filter(|method| method.transforms_targets())
+            .map(|method| format!("{N4M_OPERATOR_REF_PREFIX}{}", method.method_id))
+            .collect::<BTreeSet<_>>();
+        let version = format!("n4m-abi-{}", self.abi);
+        let mut spec =
+            HostControllerSpec::new(N4M_TARGET_CONTROLLER, version, NodeKind::YTransform);
+        spec.rng_policy = RngPolicy::ExternallyDeterministic;
+        (!refs.is_empty()).then(|| {
+            spec.operator_selectors = vec![OperatorSelector {
+                refs,
+                ..OperatorSelector::default()
+            }];
+            spec
+        })
     }
 
     /// Specs of the `tag` controllers. They are separate from the role

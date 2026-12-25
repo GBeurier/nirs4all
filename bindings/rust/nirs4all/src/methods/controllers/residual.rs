@@ -59,7 +59,7 @@ impl RuntimeController for ResidualFusion {
 
 /// The input of a node: the learner of a residual model also reads its base, so
 /// DAG-ML names its features `x_original`.
-pub(super) fn feature_port(task: &NodeTask) -> &'static str {
+pub(crate) fn feature_port(task: &NodeTask) -> &'static str {
     const ORIGINAL: &str = "x_original";
     let bindings = &task.node_plan.data_bindings;
     if bindings

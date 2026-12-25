@@ -195,6 +195,38 @@ The dataset gives one text to each sample: `"metadata": {"site": ["Lot 1", "Lot 
   recipes, run. A residual model can follow the merge.
 - One model for each group is refused: the merge must follow the branch.
 
+### Steps on the target
+
+`y_processing` transforms the target that the model learns. Write it before the model:
+
+```json
+[
+  {"y_processing": {"class": "n4m:preprocessing.scaling.standard_scale"}},
+  {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 2, "scale_y": false}}}
+]
+```
+
+- In each fold and for the final model, the step learns from the targets that the model is
+  fitted on: the training rows of this fit, without the rows that `exclude` removed.
+- Every prediction is in the original unit before it is scored or read by another step.
+  This holds for the folds, the test rows, the final model and new rows.
+- A list holds several operations. They are applied in sequence and inverted in reverse order.
+- The operations are the ones of Methods with an exact inverse: `standard_scale`,
+  `simple_scale`, `normalize` and `baseline` of `preprocessing.scaling`. Several targets are
+  scaled one by one.
+- A filter on the target (`exclude`, `tag`) judges the original values, before the step or
+  after it.
+- In a residual model, the base learns the transformed target. The learner fits differences
+  in the original unit, without the step.
+
+Refused before any fit: a step without inverse, a classification target, and a step that no
+model follows.
+
+The model node stores the fitted steps beside its own state, as artifacts named
+`<node>:<variant>:target:<number>:refit`. A model never predicts without one of them, and a
+version of Core that does not know them refuses the file. A retrain runs the recipe again on
+the new rows, so the steps are fitted again.
+
 ### Residual models
 
 A second model can learn what the first one misses. The step is the last of the recipe:

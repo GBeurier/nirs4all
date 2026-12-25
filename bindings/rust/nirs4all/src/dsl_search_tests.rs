@@ -202,7 +202,15 @@ fn a_search_keeps_the_rows_of_an_augmentation_a_tag_and_a_branch() {
     };
     data["dataset"]["metadata"] =
         json!({"site": (0..12).map(|i| ["A", "B"][i % 2]).collect::<Vec<_>>()});
-    let recipes: [&dyn Fn(Value) -> Value; 4] = [&noise, &branch, &routed, &sites];
+    // Without an intercept, the scale of the target changes the model.
+    let on_target = |mut params: Value| {
+        params["fit_intercept"] = json!(false);
+        json!([
+            {"y_processing": {"class": SCALE}},
+            {"model": {"class": RIDGE, "params": params}},
+        ])
+    };
+    let recipes: [&dyn Fn(Value) -> Value; 5] = [&noise, &branch, &routed, &sites, &on_target];
     for recipe in recipes {
         let record = tuned(&recipe(json!({})), &tuning, &data, &json!({})).unwrap();
         check(&record, &data, false, &|trial| recipe(model_of(trial).1));

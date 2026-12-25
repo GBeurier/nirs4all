@@ -5,8 +5,8 @@ use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
     compile_training_request_with, ControllerId, DagMlError, DslOperatorBinding, DslTrainingRecipe,
-    DslTuningOptions, DslTuningRangeKind, DslTuningValues, NodeKind, SampleId, SplitFoldIndices,
-    TrainingDataFacts, TrainingTargetFacts, TrainingTask,
+    DslTuningOptions, DslTuningRangeKind, DslTuningValues, NodeKind, PortKind, SampleId,
+    SplitFoldIndices, TrainingDataFacts, TrainingTargetFacts, TrainingTask,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -42,10 +42,15 @@ struct Input {
 struct Catalog {
     manifest: N4mManifest,
     controllers: Vec<ControllerManifest>,
+    task: TrainingTask,
 }
 
 impl Catalog {
-    fn live(library: &Path, recipe: &DslTrainingRecipe) -> Result<Self, String> {
+    fn live(
+        library: &Path,
+        recipe: &DslTrainingRecipe,
+        task: TrainingTask,
+    ) -> Result<Self, String> {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
         let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
@@ -54,11 +59,13 @@ impl Catalog {
             .host_controller_specs()
             .map_err(|e| e.to_string())?;
         specs.extend(manifest.tag_controller_specs());
+        specs.extend(manifest.target_controller_spec());
         let mut controllers = specs
             .iter()
             .map(|spec| spec.derive())
             .collect::<dag_ml_core::Result<_>>()
             .map_err(|e| e.to_string())?;
+        crate::methods::admit_target_steps(&mut controllers);
         let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
         if !written(&dsl, "residual").is_empty() {
             crate::methods::admit_residual_models(&mut controllers).map_err(|e| e.to_string())?;
@@ -66,6 +73,7 @@ impl Catalog {
         Ok(Self {
             manifest,
             controllers,
+            task,
         })
     }
 
@@ -78,17 +86,25 @@ impl Catalog {
     }
 
     /// The role of a method where the DSL places it. A method has at most one
-    /// role for each kind of node. A `tag` step holds a sample filter.
+    /// role for each kind of node. A `tag` step holds a sample filter, and a step on the
+    /// target a transformer.
     fn role(&self, method_id: &str, kind: &NodeKind) -> Result<&'static str, String> {
-        self.method(method_id)?
+        let method = self.method(method_id)?;
+        method
             .roles
             .iter()
             .find(|role| match kind {
                 NodeKind::Tag => role.as_str() == "sample_filter",
+                NodeKind::YTransform => method.transforms_targets(),
                 kind => role.node_kind().as_ref() == Some(kind),
             })
             .map(|role| role.as_str())
-            .ok_or_else(|| format!("{method_id} cannot be used as a {kind:?} step"))
+            .ok_or_else(|| match kind {
+                NodeKind::YTransform => format!(
+                    "{method_id} cannot be used in `y_processing`: it has no inverse, so predictions could not come back to the original unit of the target"
+                ),
+                kind => format!("{method_id} cannot be used as a {kind:?} step"),
+            })
     }
 }
 
@@ -150,6 +166,14 @@ impl<'a> Operators<'a> {
             }
         }
         let role = self.catalog.role(method_id, &operator.kind)?;
+        if operator.kind == NodeKind::YTransform {
+            if self.catalog.task == TrainingTask::Classification {
+                return Err("`y_processing` needs a regression target: the classes of a classification target have no unit to transform".into());
+            }
+            if params.contains_key(FIT_INPUTS) {
+                return Err(format!("`{FIT_INPUTS}` has no use in `y_processing`: the step learns from the target alone"));
+            }
+        }
         if let (Some(tuning), NodeKind::Model) = (self.tuning, &operator.kind) {
             write_searched(tuning, self.catalog.method(method_id)?, params)?;
         }
@@ -343,7 +367,7 @@ pub(super) fn run_dsl_pipeline(
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
-    let catalog = Catalog::live(library, &input.pipeline)?;
+    let catalog = Catalog::live(library, &input.pipeline, task)?;
     let compile = |operators: &mut Operators<'_>, facts: &_, targets: &[String]| {
         compile_training_request_with(
             &input.pipeline,
@@ -391,16 +415,20 @@ pub(super) fn run_dsl_pipeline(
         )?;
     }
     check_terminal_role(&request, task)?;
-    // A recipe without `tag` keeps its request and its fingerprint.
-    if !request
-        .graph
-        .nodes
-        .iter()
-        .any(|node| node.kind == NodeKind::Tag)
-    {
-        request
-            .controller_manifests
-            .retain(|manifest| manifest.operator_kind != NodeKind::Tag);
+    // A recipe without `tag` or `y_processing` keeps its request and its fingerprint.
+    for kind in [NodeKind::Tag, NodeKind::YTransform] {
+        if !request.graph.nodes.iter().any(|node| node.kind == kind) {
+            request
+                .controller_manifests
+                .retain(|manifest| manifest.operator_kind != kind);
+            if kind == NodeKind::YTransform {
+                for manifest in &mut request.controller_manifests {
+                    manifest
+                        .input_ports
+                        .retain(|port| port.kind != PortKind::Target);
+                }
+            }
+        }
     }
     request
         .campaign

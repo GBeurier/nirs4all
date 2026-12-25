@@ -28,10 +28,14 @@
 mod projection;
 #[path = "row_branch.rs"]
 mod row_branch;
+#[path = "target.rs"]
+mod target;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
+pub(crate) use target::{admit_target_steps, target_state_index};
+use target::{FittedTarget, TargetSteps};
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -46,7 +50,7 @@ use sha2::{Digest, Sha256};
 
 use crate::methods::contracts::controller_specs::{
     n4m_controller_id, n4m_host_controller_specs, n4m_role_from_controller_id, N4mRole,
-    METHODS_ESTIMATOR_FIT_INPUTS_PARAM, N4M_TAG_CONTROLLERS,
+    METHODS_ESTIMATOR_FIT_INPUTS_PARAM, N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
 };
 use crate::methods::{
     MethodsPlsController, MethodsRuntime, METHODS_ABI_MAJOR, METHODS_N4ME_MIN_ABI_MINOR,
@@ -354,6 +358,13 @@ pub fn register_host_feature_store(
             shared: Arc::clone(&shared),
         }))?;
     }
+    registry.register(Box::new(MethodsEstimatorController {
+        id: ControllerId::new(N4M_TARGET_CONTROLLER)?,
+        role: N4mRole::Transformer,
+        kind: Some(dag_ml_core::NodeKind::YTransform),
+        runtime: runtime.clone(),
+        shared: Arc::clone(&shared),
+    }))?;
     // A filter in a `tag` step marks the rows and passes all of them.
     for id in N4M_TAG_CONTROLLERS {
         registry.register(Box::new(MethodsEstimatorController {
@@ -647,6 +658,8 @@ impl FeatureScope {
 #[derive(Default)]
 struct ScopedFeatures {
     handles: BTreeMap<u64, (ControllerId, Arc<FeatureSet>)>,
+    /// The steps on the target that a model reads, by handle.
+    targets: BTreeMap<u64, TargetSteps>,
     lease: Option<Weak<MethodsRunLease>>,
 }
 
@@ -1226,7 +1239,7 @@ fn target_column(rows: &NumericView, index: usize) -> Result<NumericView> {
 pub struct MethodsEstimatorController {
     id: ControllerId,
     role: N4mRole,
-    /// Node kind that this controller serves: the one of the role, or `tag`.
+    /// Node kind that this controller serves: the one of the role, `tag` or `y_transform`.
     kind: Option<dag_ml_core::NodeKind>,
     runtime: MethodsRuntime,
     shared: Arc<SharedState>,
@@ -1357,6 +1370,18 @@ impl MethodsEstimatorController {
         estimator: &Estimator,
         method: &NodeMethod,
     ) -> Result<(ArtifactRef, HandleRef)> {
+        self.refit_state(task, context, estimator, method, "")
+    }
+
+    /// `part` names a state of the node beside its own one.
+    fn refit_state(
+        &self,
+        task: &NodeTask,
+        context: &Context,
+        estimator: &Estimator,
+        method: &NodeMethod,
+        part: &str,
+    ) -> Result<(ArtifactRef, HandleRef)> {
         let bytes = estimator
             .to_n4me(context, method.allow_training_rows)
             .map_err(|error| native_error("export_n4me", error))?;
@@ -1364,7 +1389,7 @@ impl MethodsEstimatorController {
         // One REFIT state per node and variant: a multi-variant REFIT (top-k)
         // must never overwrite another variant's exported payload.
         let scope = format!(
-            "{}:{}",
+            "{}:{}{part}",
             task.node_plan.node_id,
             task.variant_id
                 .as_ref()
@@ -1403,6 +1428,17 @@ impl MethodsEstimatorController {
         context: &Context,
         method: &NodeMethod,
     ) -> Result<Estimator> {
+        self.hydrated_state(task, context, method, None)
+    }
+
+    /// The hydrated state of one step on the target, or without `step` of the node itself.
+    fn hydrated_state(
+        &self,
+        task: &NodeTask,
+        context: &Context,
+        method: &NodeMethod,
+        step: Option<usize>,
+    ) -> Result<Estimator> {
         let node_id = &task.node_plan.node_id;
         let missing = |what: &str| {
             DagMlError::RuntimeValidation(format!(
@@ -1415,6 +1451,7 @@ impl MethodsEstimatorController {
             .find(|input| {
                 input.controller_id == self.id
                     && input.artifact.kind == NATIVE_ESTIMATOR_ARTIFACT_KIND
+                    && target_state_index(&input.artifact) == step
             })
             .ok_or_else(|| missing("its retained N4ME artifact reference"))?;
         let handle = task
@@ -1437,14 +1474,14 @@ impl MethodsEstimatorController {
         method: &NodeMethod,
         outputs: BTreeMap<String, HandleRef>,
         scores: Scores,
-        artifact: Option<(ArtifactRef, HandleRef)>,
+        artifacts: impl IntoIterator<Item = (ArtifactRef, HandleRef)>,
     ) -> Result<NodeResult> {
         Self::result_with_flags(
             &self.id,
             task,
             outputs,
             scores,
-            artifact,
+            artifacts,
             method.allow_training_rows,
         )
     }
@@ -1454,17 +1491,13 @@ impl MethodsEstimatorController {
         task: &NodeTask,
         outputs: BTreeMap<String, HandleRef>,
         scores: Scores,
-        artifact: Option<(ArtifactRef, HandleRef)>,
+        artifacts: impl IntoIterator<Item = (ArtifactRef, HandleRef)>,
         allow_training_rows: bool,
     ) -> Result<NodeResult> {
-        let (artifacts, artifact_handles) = artifact
-            .map(|(artifact, handle)| {
-                (
-                    vec![artifact.clone()],
-                    BTreeMap::from([(artifact.id, handle)]),
-                )
-            })
-            .unwrap_or_default();
+        let (artifacts, artifact_handles): (Vec<_>, BTreeMap<_, _>) = artifacts
+            .into_iter()
+            .map(|(artifact, handle)| (artifact.clone(), (artifact.id, handle)))
+            .unzip();
         let unsafe_flags = if allow_training_rows {
             BTreeSet::from([METHODS_ESTIMATOR_ALLOW_TRAINING_ROWS.to_string()])
         } else {
@@ -2063,7 +2096,13 @@ impl MethodsEstimatorController {
         // the observed target, as those of its base.
         let residuals = super::residual::residual_rows(task, &features.fit)?;
         let fit = residuals.as_ref().unwrap_or(&features.fit);
-        let (estimator, artifact, surfaces) = match task.phase {
+        let steps = self.target_steps(task)?;
+        let (learned, target) = match task.phase {
+            Phase::FitCv | Phase::Refit => FittedTarget::fit(&context, &steps, fit)?,
+            _ => (None, self.hydrated_target(task, &context, &steps)?),
+        };
+        let fit = learned.as_ref().unwrap_or(fit);
+        let (estimator, artifacts, surfaces) = match task.phase {
             Phase::FitCv => {
                 let estimator = method.fit(&context, fit, &features.layout, task)?;
                 if self.role == N4mRole::Classifier {
@@ -2101,7 +2140,7 @@ impl MethodsEstimatorController {
                         }),
                     PredictionPartition::TrainPool,
                 ));
-                (estimator, None, surfaces)
+                (estimator, Vec::new(), surfaces)
             }
             Phase::Refit => {
                 let estimator = method.fit(&context, fit, &features.layout, task)?;
@@ -2122,17 +2161,18 @@ impl MethodsEstimatorController {
                             classes,
                         );
                 }
-                let artifact = self.refit_artifact(task, &context, &estimator, method)?;
+                let mut artifacts = vec![self.refit_artifact(task, &context, &estimator, method)?];
+                artifacts.extend(self.target_artifacts(task, &context, &steps, &target)?);
                 let mut surfaces = vec![(Cow::Borrowed(scoring), PredictionPartition::Final)];
                 // A REFIT prediction view is an explicitly held-out cohort.
                 if let Some(held_out) = &features.test {
                     surfaces.push((Cow::Borrowed(held_out), PredictionPartition::Test));
                 }
-                (estimator, Some(artifact), surfaces)
+                (estimator, artifacts, surfaces)
             }
             Phase::Predict => (
                 self.hydrated_estimator(task, &context, method)?,
-                None,
+                Vec::new(),
                 vec![(Cow::Borrowed(&features.fit), PredictionPartition::Final)],
             ),
             phase => return Err(unsupported_phase(task, phase)),
@@ -2156,6 +2196,7 @@ impl MethodsEstimatorController {
                 method,
                 &context,
                 &estimator,
+                &target,
                 &rows,
                 partition,
                 prediction_port,
@@ -2166,11 +2207,11 @@ impl MethodsEstimatorController {
             prediction_port.to_string(),
             self.handle(HandleKind::Prediction),
         )]);
-        self.result(task, method, outputs, scores, artifact)
+        self.result(task, method, outputs, scores, artifacts)
     }
 
-    /// Predict one surface, with its targets and, for a classifier on a
-    /// report-only CV surface, its class probabilities.
+    /// Predict one surface in the original unit of the target, with its targets and, for
+    /// a classifier on a report-only CV surface, its class probabilities.
     #[allow(clippy::too_many_arguments)]
     fn score(
         &self,
@@ -2178,6 +2219,7 @@ impl MethodsEstimatorController {
         method: &NodeMethod,
         context: &Context,
         estimator: &Estimator,
+        target: &FittedTarget,
         rows: &NumericView,
         partition: PredictionPartition,
         prediction_port: &str,
@@ -2212,8 +2254,9 @@ impl MethodsEstimatorController {
                     names.len()
                 )));
             }
+            let predicted = target.original_unit(context, owned(predicted))?;
             predicted
-                .data
+                .values
                 .chunks(predicted.cols)
                 .map(<[f64]>::to_vec)
                 .collect()
@@ -2513,6 +2556,9 @@ impl RuntimeController for MethodsEstimatorController {
             return Ok(result);
         }
         let method = NodeMethod::from_task(task, self.role, &self.shared.catalog)?;
+        if self.kind == Some(dag_ml_core::NodeKind::YTransform) {
+            return self.target_step(task, method);
+        }
         let features = self.input_features(task, provider)?;
         if features.mixed_targets
             && method.filters().any(|method| {

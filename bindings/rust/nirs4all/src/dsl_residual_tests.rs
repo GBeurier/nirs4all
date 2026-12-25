@@ -1,14 +1,14 @@
 //! A residual model against the same models fitted alone, one call for each fit.
 use super::*;
 
-const ROWS: usize = 24;
+pub(super) const ROWS: usize = 24;
 
 /// The text order of the names is not the order of the rows.
 fn name(row: usize) -> String {
     format!("s{:02}", (row * 5 + 3) % ROWS)
 }
 
-fn spectrum(row: usize) -> Vec<f64> {
+pub(super) fn spectrum(row: usize) -> Vec<f64> {
     (0..5)
         .map(|j| ((row * row * (j + 1) + 3 * j) as f64 * 0.31).sin() + j as f64 * 0.3)
         .collect()
@@ -16,13 +16,13 @@ fn spectrum(row: usize) -> Vec<f64> {
 
 /// PLS with one component leaves a linear rest, and the last term one that no model
 /// learns: the gates of the folds and of the refit are between 0 and 1.
-fn target(row: usize) -> f64 {
+pub(super) fn target(row: usize) -> f64 {
     let x = spectrum(row);
     3.0 * x[0] - 2.0 * x[1] + x[3] + x[4] * x[2]
 }
 
 /// The rows with the target `y`. The fold labels, when they are given, follow `rows`.
-fn table(rows: &[usize], y: &[f64], folds: Option<Vec<String>>) -> Value {
+pub(super) fn table(rows: &[usize], y: &[f64], folds: Option<Vec<String>>) -> Value {
     let ids = rows.iter().copied().map(name).collect::<Vec<_>>();
     let x = rows.iter().copied().map(spectrum).collect::<Vec<_>>();
     let mut data = dense_training_record();
@@ -38,17 +38,17 @@ fn table(rows: &[usize], y: &[f64], folds: Option<Vec<String>>) -> Value {
     data
 }
 
-fn everything() -> Vec<usize> {
+pub(super) fn everything() -> Vec<usize> {
     (0..ROWS).collect()
 }
 
-fn full_table() -> Value {
+pub(super) fn full_table() -> Value {
     let y = everything().into_iter().map(target).collect::<Vec<_>>();
     let folds = (0..ROWS).map(|row| format!("f{}", row % 3)).collect();
     table(&everything(), &y, Some(folds))
 }
 
-fn predict_rows(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
+pub(super) fn predict_rows(record: &Value, rows: &[usize]) -> BTreeMap<usize, f64> {
     let ids = rows.iter().copied().map(name).collect::<Vec<_>>();
     let x = rows.iter().copied().map(spectrum).collect::<Vec<_>>();
     let stored =
@@ -150,14 +150,14 @@ fn residual_dsl(options: Value) -> Value {
 }
 
 /// The out-of-fold rows of one variant, from its last node: the others are its parts.
-fn oof_rows(record: &Value, variant: usize) -> BTreeMap<usize, f64> {
+pub(super) fn oof_rows(record: &Value, variant: usize) -> BTreeMap<usize, f64> {
     oof_cells(record, variant)
         .into_iter()
         .map(|(row, values)| (row, values[0]))
         .collect()
 }
 
-fn oof_cells(record: &Value, variant: usize) -> BTreeMap<usize, Vec<f64>> {
+pub(super) fn oof_cells(record: &Value, variant: usize) -> BTreeMap<usize, Vec<f64>> {
     let outcome = &record["training_outcome"];
     let id = &outcome["effective_plan"]["variants"][variant]["variant_id"];
     let mut others = outcome["variant_oof_averages"]

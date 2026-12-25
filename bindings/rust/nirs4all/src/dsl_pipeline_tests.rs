@@ -3,6 +3,8 @@ use crate::test_fixture::dense_training_record;
 
 #[path = "dsl_metadata_tests.rs"]
 mod metadata;
+#[path = "dsl_target_tests.rs"]
+mod on_target;
 #[path = "dsl_residual_tests.rs"]
 mod residual;
 #[path = "dsl_search_tests.rs"]

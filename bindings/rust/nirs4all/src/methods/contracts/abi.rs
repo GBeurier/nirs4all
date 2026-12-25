@@ -117,7 +117,15 @@ pub(crate) fn validate_methods_estimator_descriptor(
     }
     let owner_role =
         super::controller_specs::n4m_role_from_controller_id(descriptor.owner_controller.as_str());
-    if !owner_role.is_some_and(|role| descriptor.roles.contains(&role)) {
+    // A regressor also holds the states of the steps on its target.
+    let holds = |role| {
+        descriptor.roles.contains(&role)
+            || (role == super::controller_specs::N4mRole::Regressor
+                && descriptor
+                    .roles
+                    .contains(&super::controller_specs::N4mRole::Transformer))
+    };
+    if !owner_role.is_some_and(holds) {
         return Err(DagMlError::RuntimeValidation(format!(
             "native estimator `{}` with roles {:?} cannot be owned by `{}` in this version",
             descriptor.method_id, descriptor.roles, descriptor.owner_controller
