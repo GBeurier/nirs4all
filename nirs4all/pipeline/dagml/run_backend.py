@@ -1454,7 +1454,8 @@ def _dispatch_run(
         # DAG-ML scores several binary targets together for one model per graph.
         if channel_sweep or methods or binary_indicator_targets(spectro):
             if refit_top_k > 1:
-                raise DagMlUnsupported("Feature augmentation campaigns and submitted choices with an n4m step support one retained variant")
+                raise DagMlUnsupported(f"refit={{'top_k': {refit_top_k}}} does not work here: feature augmentation choices, several binary targets, and a choice "
+                                       "with an n4m step in PipelineConfigs keep one final model. For such a choice, give the list of steps to run() in place of PipelineConfigs.")
             from nirs4all.pipeline.config.component_serialization import serialize_component
 
             from .sequential_models import freeze_splitter

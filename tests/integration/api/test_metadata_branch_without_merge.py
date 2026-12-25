@@ -243,3 +243,19 @@ def test_a_branch_by_a_missing_column_names_the_available_columns(tmp_path: Path
     recipe = [KFold(4), {"branch": {"by_metadata": "farm", "steps": [{"model": Ridge()}]}}, *merge]
     with pytest.raises(ValueError, match=r"'farm' not found\. Available: \['site'\]"):
         nirs4all.run(recipe, _three_sites()[0], workspace_path=tmp_path, save_charts=False, verbose=0)
+
+
+def test_a_nan_beside_text_is_an_empty_cell(tmp_path: Path) -> None:
+    """pandas writes an empty cell of a text column as NaN."""
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=(60, 4))
+    site = np.array(["north", "south"], dtype=object)[np.arange(60) % 2]
+    site[::7] = np.nan
+    group = site.astype(str)
+    y = x[:, 0] + 10 * (group == "south")
+    recipe = [KFold(3), {"branch": {"by_metadata": "site", "steps": [Ridge()]}}, {"merge": "concat"}]
+    with nirs4all.run(recipe, {"X": x, "y": y, "metadata": {"site": site}}, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    predicted = np.ravel(nirs4all.predict(archive, {"X": x[:9], "metadata": {"site": site[:9]}}, verbose=0).y_pred)
+    expected = [Ridge().fit(x[group == name], y[group == name]).predict(x[[row]])[0] for row, name in enumerate(group[:9])]
+    np.testing.assert_allclose(predicted, expected, rtol=1e-4, atol=1e-4)

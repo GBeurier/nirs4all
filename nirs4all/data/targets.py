@@ -1,6 +1,7 @@
 """Target data management with processing chains."""
 
 import warnings
+from datetime import datetime
 from typing import Any, Optional, Union
 
 import numpy as np
@@ -433,6 +434,9 @@ class Targets:
             )
             if detected_task is None and numeric_fit.size > 0:
                 detected_task = detect_task_type(numeric_fit)
+            if (detected_task is not None and detected_task.is_classification and targets.dtype.kind in "MO"
+                    and any(isinstance(cell, (datetime, np.datetime64)) for cell in targets.flat)):
+                raise ValueError("A date with a time cannot be the name of a class. Write the classes as text, such as y.astype(str).")
             if selected is not None:
                 if fit_indices is not None and detected_task is not None and detected_task.is_classification:
                     for column in range(targets.shape[1]):

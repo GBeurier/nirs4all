@@ -97,6 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck a recipe with `RFECV()`, `RFE()`, `KMeans()` or a `Pipeline` that ends with one of them before a model.**
   It runs as a second model, as in SDK 1.10.0, and the next model gets the data without it. A warning now says so and
   names `{"preprocessing": RFECV(...)}`, which makes it a step.
+- **Classes given as `datetime` or `datetime64` are refused.** SDK 1.10.0 trained the model, and its file predicted
+  numbers such as 1577836800.0. Write them as text, `y.astype(str)`. Objects of `datetime.date` still work.
 - An outlier detector of scikit-learn in `exclude` is refused with the name of the filter to use, `XOutlierFilter`.
 - **An argument that the text of a recipe cannot hold is refused**, for example
   `RandomForestRegressor(random_state=np.random.RandomState(4))`, a lambda, a set or a `Path`. The message names the class, the argument and what to write: `random_state=4`. The same
@@ -322,6 +324,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `_or_` in a `by_metadata` branch before `{"merge": "concat"}` gives the scores
   and predictions of all groups together, as without the merge. SDK 1.10.0
   finished with a score of `nan`.
+
+- An empty cell of a text column in `metadata` can be `None`, `NaN` or `pd.NA`, as pandas writes it. `NaN` in a
+  mapping of arrays stopped with `'float' object is not an instance of 'str'`, in training and in prediction.
 
 ### Runs without a seed
 

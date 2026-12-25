@@ -23,6 +23,7 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardSca
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.pipeline import PipelineConfigs
 
 
 class Holder(TransformerMixin, BaseEstimator):
@@ -383,3 +384,22 @@ def test_the_training_settings_of_a_search_keep_number_keys(tmp_path):
         score = result.cv_best_score
     with _run([KFold(3), LogisticRegression(C=0.3)], tmp_path, (X, labels)) as result:  # These settings serve the search only.
         assert score == result.cv_best_score
+
+
+@pytest.mark.parametrize("kind", ["datetime64[ns]", "datetime64[D]", object])
+def test_a_date_with_a_time_is_refused_as_a_class_and_its_text_is_used(tmp_path, kind):
+    days = np.array(["2020-01-01T08", "2021-01-01T08"], dtype="datetime64[us]")[(Y > np.median(Y)).astype(int)].astype(kind)
+    with pytest.raises(Exception, match=r"y\.astype\(str\)"):
+        _run([KFold(3), LogisticRegression()], tmp_path, (X, days))
+    with _run([KFold(3), LogisticRegression()], tmp_path, (X, days.astype(str))) as result:
+        path = result.export(tmp_path / "model.n4a")
+    assert nirs4all.predict(path, X, verbose=0).y_pred.ravel().tolist() == LogisticRegression().fit(X, days.astype(str)).predict(X).tolist()
+
+
+def test_several_final_models_of_pipeline_configs_name_the_list_form(tmp_path):
+    from n4m import roles
+
+    recipe = [KFold(3), {"_or_": [roles.SNV(), StandardScaler()]}, Ridge()]
+    with pytest.raises(Exception, match="give the list of steps to run"):
+        nirs4all.run(PipelineConfigs(recipe), (X, Y), refit={"top_k": 2}, verbose=0, save_charts=False, workspace_path=tmp_path / "a")
+    nirs4all.run(recipe, (X, Y), refit={"top_k": 2}, verbose=0, save_charts=False, workspace_path=tmp_path / "b").close()
