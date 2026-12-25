@@ -50,7 +50,7 @@ def verify_target(outcome, name, ids, x, y, observed):
     index = {key: i for i, key in enumerate(ids)}
     rows = np.arange(len(ids))
     folds = outcome["effective_plan"]["fold_set"]
-    assert folds["sample_ids"] == sorted(ids) and len(folds["folds"]) == 2
+    assert folds["sample_ids"] == list(ids) and len(folds["folds"]) == 2
     assert outcome["score_set"]["selection_metric"] == "balanced_accuracy"
     policy_id = "selection:balanced_accuracy"
     selections = outcome["execution_bundle"]["selections"]
@@ -75,9 +75,9 @@ def verify_target(outcome, name, ids, x, y, observed):
         key = fold["fold_id"]
         assert key == f"core.fold.{i}"
         valid, train = rows[i::2], rows[1 - i :: 2]
-        assert fold["validation_sample_ids"] == sorted(ids[i::2])
-        assert fold["train_sample_ids"] == sorted(ids[1 - i :: 2])
-        scopes[key] = fold["train_sample_ids"]
+        assert fold["validation_sample_ids"] == list(ids[i::2])
+        assert fold["train_sample_ids"] == list(ids[1 - i :: 2])
+        scopes[key] = sorted(fold["train_sample_ids"])
         labels = reference(x, y, observed, train, x)
         oof[valid] = labels[valid]
         pool.append(labels)
@@ -316,7 +316,7 @@ def sdk_fit_and_replay(root, train, encode, check_replay):
     assert hashlib.sha256(path.read_bytes()).hexdigest() == sha
 
     heldout = deepcopy(train)
-    heldout_index = 10
+    heldout_index = 0  # Each training fold keeps more observed rows than classes.
     heldout_id = dataset["sample_ids"][heldout_index]
     heldout["dataset"]["partitions"]["values"][heldout_index] = "test"
     heldout["fold_ids"][heldout_index] = None
@@ -324,15 +324,15 @@ def sdk_fit_and_replay(root, train, encode, check_replay):
     run_id = "run:sdk:heldout-classification"
     base = nirs4all.run_multimodal(heldout, pipeline, policies, run_id=run_id)
     assert observed[heldout_index].all()
-    assert heldout["dataset"]["y"]["values"][heldout_index] == [1, 7]
-    heldout["dataset"]["y"]["values"][heldout_index] = [0, 3]
+    assert heldout["dataset"]["y"]["values"][heldout_index] == [0, 3]
+    heldout["dataset"]["y"]["values"][heldout_index] = [1, 7]
     intervention = nirs4all.run_multimodal(heldout, pipeline, policies, run_id=run_id)
     ids = dataset["sample_ids"]
     for i, (before, after) in enumerate(
         zip(base.outcomes, intervention.outcomes, strict=True)
     ):
         compare(before, after)
-        assert before["effective_plan"]["fold_set"]["sample_ids"] == sorted(
+        assert before["effective_plan"]["fold_set"]["sample_ids"] == list(
             ids[j] for j in fit
         )
         assert all(
@@ -346,7 +346,7 @@ def sdk_fit_and_replay(root, train, encode, check_replay):
             block for output in before["outputs"] for block in output["predictions"]
         ]
         assert final["partition"] == "final"
-        assert final["sample_ids"] == sorted(ids[j] for j in fit)
+        assert sorted(final["sample_ids"]) == sorted(ids[j] for j in fit)
         order = [ids.index(key) for key in final["sample_ids"]]
         expected = reference(x, values[:, i], observed[:, i], fit, x[order])
         np.testing.assert_array_equal(final["values"], expected[:, None])

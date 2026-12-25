@@ -281,9 +281,8 @@ def verify(root, hosts, features, check_refit):
                 zip(baseline, outcomes(host, case), strict=True)
             ):
                 assert after["run_id"] == f"run:scope:{host}:{case}:target:{i}"
-                assert before["effective_plan"]["fold_set"]["sample_ids"] == sorted(
-                    pool
-                )
+                # The folds keep the order of the table.
+                assert before["effective_plan"]["fold_set"]["sample_ids"] == list(pool)
                 compare(before, after)
                 if regression:
                     assert all(

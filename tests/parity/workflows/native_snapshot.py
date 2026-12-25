@@ -51,7 +51,7 @@ stopifnot(isTRUE(session$closed),
 OCTAVE_CLIENT = """
 addpath(getenv('NIRS4ALL_MATLAB'));
 request = jsondecode(fileread('request.json'));
-expected = jsondecode(fileread('rows.json'));
+expected = nirs4all.fromNativeJSON(fileread('rows.json'));  % jsondecode rounds some last digits wrongly.
 workspace = nirs4all.openWorkspace('restored');
 runs = workspace.runs();
 assert(strcmp(runs(1).run_id, request.run_id));

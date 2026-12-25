@@ -163,7 +163,7 @@ def compare(result, run_id):
         assert block["target_names"] == truth["target_names"] == [target["target_name"]]
         assert block["unit_ids"] == truth["unit_ids"]
         ordered = [unit["id"] for unit in block["unit_ids"]]
-        assert ordered == sorted(ids[::2]) + sorted(ids[1::2])
+        assert ordered == ids[::2] + ids[1::2]
         indices = [ids.index(key) for key in ordered]
         observed = mask[indices, t]
         np.testing.assert_array_equal(np.array(truth["validity_masks"])[:, 0], observed)
@@ -176,8 +176,9 @@ def compare(result, run_id):
         for f, fold in enumerate(folds):
             train = np.arange(1 - f, 12, 2)
             valid = np.arange(f, 12, 2)
-            assert fold["train_sample_ids"] == sorted(ids[1 - f :: 2])
-            assert fold["validation_sample_ids"] == sorted(ids[f::2])
+            assert fold["train_sample_ids"] == ids[1 - f :: 2]
+            assert fold["validation_sample_ids"] == ids[f::2]
+            fitted = sorted(fold["train_sample_ids"])
             influence = target["training_influence"]["entries"]
             records = [
                 r for r in influence if r["scope_id"] == "fit_cv:" + fold["fold_id"]
@@ -185,9 +186,9 @@ def compare(result, run_id):
             assert {r["kind"] for r in records} >= {"model_fit", "transform_fit"}
             for record in records:
                 if record["kind"] in ("model_fit", "transform_fit"):
-                    assert record["physical_sample_ids"] == fold["train_sample_ids"]
+                    assert record["physical_sample_ids"] == fitted
                     assert record["group_ids"] == [
-                        "origin-" + key for key in fold["train_sample_ids"]
+                        "origin-" + key for key in fitted
                     ]
             z = StandardScaler().fit(x[train]).transform(x)
             fit = train[mask[train, t]]

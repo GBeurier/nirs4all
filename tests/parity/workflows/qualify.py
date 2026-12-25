@@ -88,7 +88,7 @@ def required_cells():
         yield "score_links", host, "query", "ridge-full-train-no-validation", "passed"
     for host in ("cli", "python", "r", "octave"):
         yield "score_links", host, "open_experiment", "wrong-score-target", "invalid_score_target"
-    yield "score_links", "js", "open_experiment", "wrong-score-target", "inconsistent_projection_target"
+    yield "score_links", "js", "open_experiment", "wrong-score-target", "invalid_score_target"
     for host in ("cli", "sdk", "python", "node", "r", "octave"):
         for operation in ("fit", "predict"):
             yield "stacking", host, operation, "nested-oof-ridge", "passed"

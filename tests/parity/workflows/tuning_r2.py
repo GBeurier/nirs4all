@@ -38,8 +38,8 @@ def oracle(data, probe):
     ids = data["sample_ids"]
     x = features(np.asarray(data["sources"][0]["array"]["values"]))
     y = np.asarray(data["y"]["values"])
-    assert ids != sorted(ids), "the case must distinguish positional and identity-based folds"
-    order = np.argsort(ids)
+    assert ids != sorted(ids), "the case must distinguish the order of the table and the order of the names"
+    order = np.arange(len(ids))  # The folds follow the table, not the names.
     predictions = []
     scores = []
     for components, scale in PROPOSALS:
@@ -57,7 +57,7 @@ def oracle(data, probe):
     assert winner == 2 and winner != np.argmin(scores)
     components, scale = PROPOSALS[winner]
     model = PLSRegression(n_components=components, scale=scale).fit(x, y)
-    return sorted(ids), predictions, scores, model.predict(features(probe)).reshape(-1)
+    return ids, predictions, scores, model.predict(features(probe)).reshape(-1)
 
 
 def verify(result, expected):
@@ -103,9 +103,9 @@ def verify(result, expected):
         row["scope_id"]: row["physical_sample_ids"]
         for row in outcome["training_influence"]["entries"]
     }
-    assert influence["fit_cv:core.fold.0"] == ids[1::2]
-    assert influence["fit_cv:core.fold.1"] == ids[::2]
-    assert influence["refit:full"] == ids
+    assert influence["fit_cv:core.fold.0"] == sorted(ids[1::2])
+    assert influence["fit_cv:core.fold.1"] == sorted(ids[::2])
+    assert influence["refit:full"] == sorted(ids)
     (selection,) = outcome["execution_bundle"]["selections"].values()
     assert (
         selection["objective"] == "maximize" and selection["evaluation_scope"] == "oof"
