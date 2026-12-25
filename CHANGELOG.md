@@ -1338,6 +1338,8 @@ refused now get a message that says what to write instead.
   model file of 1.10 gives them when its first step knows its number of columns.
 - `retrain(mode="transfer")` runs for a model trained on `{"merge": "features"}`. It keeps the
   fitted branches and fits the model on their columns. It stopped with a traceback.
+- A session loaded with `load_session` can `retrain`, and then predicts and saves with the new
+  model. The history of a session no longer holds the text of arrays.
 
 ### Classifiers and networks
 

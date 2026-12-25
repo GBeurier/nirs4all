@@ -195,8 +195,8 @@ class Session:
     Attributes:
         name: Session/pipeline name for identification.
         pipeline: Pipeline definition (if in stateful mode).
-        status: Current session status ('initialized', 'trained', 'error',
-            or 'closed').
+        status: Current session status ('initialized', 'trained' or 'closed').
+            A failed run changes nothing: the session keeps its previous model.
         is_trained: Whether the pipeline has been trained.
         workspace_path: Path to the workspace directory.
 
@@ -291,7 +291,7 @@ class Session:
         """Get current session status.
 
         Returns:
-            One of: 'initialized', 'trained', 'error', 'closed'
+            One of: 'initialized', 'trained', 'closed'. A failed run keeps the status.
         """
         return self._status
 
@@ -696,6 +696,8 @@ class Session:
             # Use bundle file for loaded sessions
             assert self._bundle_loader is not None
             source = self._bundle_loader
+        elif self._general_archive_path is not None:
+            source = str(self._general_archive_path)
         elif self._last_result is not None:
             best = self._last_result.best
             if not best:
@@ -714,11 +716,16 @@ class Session:
                 **kwargs,
             ),
         )
+        if self._general_archive_path is not None:
+            # The session now holds the new model, not the loaded file.
+            if self._n4a_source is not None:
+                self._n4a_source.close()
+            self._n4a_source = self._general_archive_path = self._general_archive_fingerprint = self._general_archive = None
         self._last_result = result
 
         # Record in history
         self._run_history.append({
-            'dataset': str(dataset),
+            'dataset': str(dataset) if isinstance(dataset, (str, Path)) else "in-memory",
             'mode': mode,
             'best_score': self._last_result.best_score,
             'num_predictions': self._last_result.num_predictions
