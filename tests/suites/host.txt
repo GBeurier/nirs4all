@@ -346,6 +346,7 @@ tests/integration/parity/test_studio_qa_sweeps.py
 tests/integration/pipeline/test_aggregation_integration.py::TestAggregationIntegration
 tests/integration/pipeline/test_aggregation_integration.py::TestAggregationReporting
 tests/integration/pipeline/test_aggregation_integration.py::TestAnalyzerCustomAggregationCharts
+tests/integration/pipeline/test_catboost_settings.py
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_chart_operations_compatibility
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_complex_feature_augmentation
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_comprehensive_sklearn_models

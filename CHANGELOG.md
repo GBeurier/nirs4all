@@ -878,6 +878,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now trains one model for each range, and the RMSE of an example with an SVR
   changes from 40.284 to 35.898. `_range_` beside a `{"class": ...}` step had
   the same defect. In a branch before a merge, such a sweep is refused.
+- **Train again a recipe with `catboost.CatBoost({...})`.** scikit-learn cannot copy
+  the settings of this class. In a scikit-learn `Pipeline` or a `PipelineConfigs`, the
+  model trained with the default settings of CatBoost, without a message. Elsewhere the
+  run stopped. The recipe is now refused, and the message names
+  `CatBoostRegressor(**settings)` and `CatBoostClassifier(**settings)`, which keep them.
 - **Recheck stacks of classifiers that keep the best models of a branch without
   a `metric`.** This concerns `{"branch": 0, "select": "best"}` and
   `{"top_k": 2}` in `{"merge": {"predictions": [...]}}`. SDK 1.10.0 ranked the

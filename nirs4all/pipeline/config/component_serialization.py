@@ -793,6 +793,14 @@ def refuse_lost_values(owner: Any, params: dict[str, Any]) -> None:
                                       f"and this value has no text form. Write {write}.")
 
 
+def refuse_catboost_settings(obj: Any, params: dict[str, Any]) -> None:
+    """Refuse ``catboost.CatBoost({...})``: each copy, by scikit-learn or from a recipe, would have the default settings."""
+    catboost = sys.modules.get("catboost")
+    if params and catboost is not None and type(obj).__init__ is catboost.CatBoost.__init__:
+        raise TypeError(f"{type(obj).__name__} takes its settings as one dictionary, so scikit-learn cannot copy it. Give them as arguments to a class that "
+                        "it can copy: CatBoostRegressor(**settings) or CatBoostClassifier(**settings).")
+
+
 def _changed_kwargs(obj):
     """Return {param: value} for every __init__ param whose current
     value differs from its default."""
@@ -815,6 +823,7 @@ def _changed_kwargs(obj):
             obj_params = dict(obj.get_params(deep=False))  # Another library can give another meaning to this name.
 
     declared = dict(sig.parameters)
+    refuse_catboost_settings(obj, obj_params)
     if obj_params and any(param.kind is param.VAR_KEYWORD for param in declared.values()):
         # XGBoost and LightGBM take most of their parameters through **kwargs. Only get_params names them.
         plain: dict[str, Any] = {}
