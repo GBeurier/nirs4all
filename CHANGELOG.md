@@ -1196,6 +1196,10 @@ refused now get a message that says what to write instead.
 - Clear messages for four mistakes: `export_native_archive` to a file that exists,
   `calibrate` with a selector that finds no sample, `sample_augmentation` with a list in place
   of a dictionary, and a class object under `"class"`.
+- `nirs4all config validate` refuses two kinds of files that it accepted and that `run`
+  refuses: a step that holds a note only, such as `{"_comment": "text"}`, and a class without
+  its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
+  `class` stays valid.
 
 ### Calibration and prediction
 

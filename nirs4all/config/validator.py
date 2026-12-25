@@ -453,27 +453,34 @@ def _check_file_paths(config: dict[str, Any], base_path: Path | None = None) -> 
 def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
     """Build every component of a step as a run does before its first fit, and describe those that fail.
 
-    A text with a dot is a class path where a step or its operator is expected (``is_step``), and a plain value elsewhere.
+    A text names a class where a step or its operator is expected (``is_step``), and is a plain value elsewhere.
     """
+    from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
     from nirs4all.pipeline.config import component_serialization as components
-    from nirs4all.pipeline.config._generator.keywords import ALL_KEYWORDS
+    from nirs4all.pipeline.config._generator.keywords import ALL_KEYWORDS, GENERATION_KEYWORDS
     from nirs4all.pipeline.config.generator import expand_spec_iter
+    from nirs4all.pipeline.dagml.run_backend import _is_chart_step
     from nirs4all.pipeline.dagml.steps import _RESERVED_STEP_KEYS, _apply_model_params
+    from nirs4all.pipeline.dagml_bridge import _require_imported
 
     children: list[tuple[Any, bool]] = []
     if isinstance(node, list):
         children = [(item, is_step) for item in node]
     elif isinstance(node, dict):
+        # The choices beside a model are values of its parameters.
+        steps_of_choices = GENERATION_KEYWORDS if node.keys().isdisjoint({"model", "class"}) else frozenset()
         for key, value in node.items():
             if key in ("branch", "steps") and isinstance(value, dict) and components._SEPARATION_KEYS.isdisjoint(value):
                 value = list(value.values())  # The keys are the names of the branches.
             if key not in components._DESCRIPTIVE_KEYS:
-                holds_steps = key in ("model", "preprocessing", "y_processing", "branch", "steps") or str(key).startswith("_")
+                holds_steps = key in ("model", "preprocessing", "y_processing", "branch", "steps") or key in steps_of_choices
+                if key == "split":
+                    holds_steps = not (isinstance(value, str) and Path(value).suffix.lower() in FoldFileParser.SUPPORTED_EXTENSIONS)
                 children.append((value, is_step and holds_steps))
     errors = [error for child, holds_steps in children for error in _component_errors(child, holds_steps)]
     yield from errors
     is_model = is_step and isinstance(node, dict) and "model" in node
-    is_component = components._declares_component(node) if isinstance(node, dict) else is_step and isinstance(node, str) and "." in node
+    is_component = components._declares_component(node) if isinstance(node, dict) else is_step and isinstance(node, str) and not _is_chart_step(node)
     if errors or not (is_model or is_component):
         return
     if is_model:
@@ -490,6 +497,7 @@ def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
         built = components.deserialize_component(next(iter(expand_spec_iter(node))), strict_imports=True)
         if is_model:
             _apply_model_params([built])
+        _require_imported(built["model"] if is_model else built)
     except Exception as exc:  # A constructor can raise anything.
         yield str(exc)
 

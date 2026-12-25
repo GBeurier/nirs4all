@@ -176,6 +176,49 @@ pipeline:
         assert error.startswith("Step 1: ") and "no attribute 'PLSRegressionX'" in error
 
     @pytest.mark.parametrize("step", [
+        {"_comment": "text"},
+        {"_metadata_": {"by": "me"}},
+        {"name": "scaling"},
+        {"branch": {"a": [{"_comment": "text"}, {"class": SCALER}]}},
+    ])
+    def test_step_without_operator(self, step):
+        """A step that holds a note only is refused, as a run refuses it."""
+        is_valid, errors, _ = validate_pipeline_config([step, {"class": SCALER}])
+        assert is_valid is False
+        (error,) = errors
+        assert error.startswith("Step 1: Unknown step keyword(s) [")
+
+    @pytest.mark.parametrize("step", [
+        "SNV",
+        {"class": "SNV"},
+        {"model": "SNV"},
+        {"split": "SNV"},
+        {"preprocessing": "SNV"},
+        {"y_processing": "SNV"},
+        {"_or_": [SCALER, "SNV"]},
+        {"model": {"_or_": [PLS, "SNV"]}},
+        {"branch": {"a": ["SNV", PLS], "b": [PLS]}},
+    ])
+    def test_short_name(self, step):
+        """A class needs its module. A run does not guess it."""
+        is_valid, errors, _ = validate_pipeline_config([step], check_class_paths=True)
+        assert is_valid is False
+        assert errors == ["Step 1: 'SNV' cannot be imported. Check the names of the module and of the class"]
+
+    @pytest.mark.parametrize("step", [{"_comment": "text"}, "SNV"])
+    def test_run_refuses_the_same_step(self, step):
+        """The answer of the command is the one of a run."""
+        import numpy as np
+
+        import nirs4all
+
+        X = np.random.default_rng(0).normal(size=(12, 3))
+        recipe = [step, {"split": "sklearn.model_selection.KFold"}, {"model": PLS}]
+        assert validate_pipeline_config(recipe, check_class_paths=True)[0] is False
+        with pytest.raises(Exception, match=r"Unknown step keyword|'SNV' cannot be imported"):
+            nirs4all.run(recipe, (X, X.sum(axis=1)), save_artifacts=False, save_charts=False, verbose=0)
+
+    @pytest.mark.parametrize("step", [
         {"class": PLS, "params": {"n_componentz": 3}},
         {"model": {"class": PLS, "params": {"n_componentz": 3}}},
         {"model": {"class": PLS, "params": {"n_componentz": {"_range_": [1, 3]}}}},
@@ -207,6 +250,11 @@ pipeline:
             {"name": "my.model", "model": {"class": PLS, "params": {"scale": False}}, "_grid_": {"max_iter": [100, 500], "n_components": [1, 3]}},
             {"model": {"class": PLS}, "_grid_": {"n_components": {"_range_": [1, 3]}}, "count": 2},
             {"model": {"class": PLS}, "_range_": [1, 3], "param": "n_components"},
+            {"model": "sklearn.svm.SVR", "_or_": ["linear", "rbf"], "param": "kernel"},
+            {"model": "sklearn.svm.SVR", "_grid_": {"kernel": ["linear", "rbf"]}},
+            {"_or_": [SCALER, None], "_tags_": ["scaling"], "_metadata_": {"by": "me"}, "_mutex_": [[SCALER, None]]},
+            {"class": SCALER, "_comment": "text"},
+            "fold_chart",
         ]
         assert validate_pipeline_config(config, check_class_paths=True) == (True, [], [])
 
