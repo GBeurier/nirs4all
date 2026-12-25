@@ -751,6 +751,15 @@ def _invalid_parameters_message(component: Any, params: dict[str, Any], error: T
     return f"{name} rejected parameters {sorted(params)}: {error}; valid parameters: {valid}"
 
 
+def _counts_or_fraction(obj: Any, name: str) -> bool:
+    """Whether scikit-learn reads a whole number and a decimal of this parameter differently."""
+    from sklearn.utils._param_validation import RealNotInt
+
+    declared = getattr(obj, "_parameter_constraints", None)
+    options = declared.get(name, ()) if isinstance(declared, dict) else ()
+    return any(getattr(option, "type", None) is RealNotInt for option in (options if isinstance(options, list) else ()))
+
+
 def _changed_kwargs(obj):
     """Return {param: value} for every __init__ param whose current
     value differs from its default."""
@@ -820,6 +829,10 @@ def _changed_kwargs(obj):
                 is_different = any(is_different) if hasattr(is_different, '__len__') else True
         except (ValueError, TypeError):
             # If comparison fails (e.g., array vs None), consider them different
+            is_different = True
+
+        # For a random forest `max_features=1` is one column, and the equal default 1.0 is all of them. An empty array is not None.
+        if not is_different and type(current) is not type(default) and (default is None or _counts_or_fraction(obj, name)):
             is_different = True
 
         if is_different:
