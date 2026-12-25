@@ -32,6 +32,11 @@ def _augmentation_transformers(step: dict[str, Any]) -> list[Any]:
     raw = step["sample_augmentation"].get("transformers", [])
     transformers = [deserialize_component(item.get("transformer", item) if isinstance(item, dict) else item) for item in raw]
     for transformer in transformers:
+        if isinstance(transformer, (dict, str)):  # It would run as an empty step.
+            raise ValueError(
+                f"sample_augmentation does not know the transformer {transformer!r}. Give an object such as StandardScaler(), "
+                "or {'class': 'sklearn.preprocessing.StandardScaler', 'params': {...}}."
+            )
         TransformerMixinController.validate_target_preserving_operator(transformer)
     return transformers
 

@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scikit-learn takes it for a regressor, because of its first base. SDK 1.10.0 gave
   an RMSE on the class numbers, and its file predicted 0, 1, 1. A class with
   `ClassifierMixin` is now scored with balanced accuracy, and its file predicts your labels.
+- **Recheck a `sample_augmentation` with an entry such as `{"StandardScaler": {}}`**, the
+  form of a former page of the guide. SDK 1.10.0 ran it without any augmentation and
+  without a message. It is now refused. Write `{"class": "sklearn.preprocessing.StandardScaler"}`.
 - **Recheck a `{"merge": "features"}` after your own transformer with a method named
   `split`.** SDK 1.10.0 left this transformer out without a message, and the branch gave the
   raw spectra: 1.391 in one example, where the right error is 1.431.
@@ -1411,7 +1414,7 @@ refused now get a message that says what to write instead.
   the tables of the old store. `studio_run_detail_http_inputs_v1` stays.
 - See [Artifacts and storage](docs/source/developer/artifacts.md) for every retired
   call and its replacement.
-- `project=` of `nirs4all.run` is a text label. A path is refused before the run: use
+- `project=` of `nirs4all.run` is a text label. A `Path` object is refused before the run: use
   `workspace_path`.
 - A stored run with several final models, for example one per source, needs
   `output="output:source_0"` or the chain ID of one model to predict.

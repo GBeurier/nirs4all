@@ -21,8 +21,8 @@ Sample augmentation is useful for:
 ```yaml
 sample_augmentation:
   transformers:
-    - StandardScaler: {}
-    - MinMaxScaler: {}
+    - class: sklearn.preprocessing.StandardScaler
+    - class: sklearn.preprocessing.MinMaxScaler
   count: 2  # Augmentations per sample
   selection: "random"  # or "all"
   random_state: 42
@@ -33,7 +33,7 @@ sample_augmentation:
 ```yaml
 sample_augmentation:
   transformers:
-    - StandardScaler: {}
+    - class: sklearn.preprocessing.StandardScaler
   balance: "y"  # Balance on targets
   target_size: 100  # Samples per class
   random_state: 42
@@ -61,8 +61,8 @@ Creates a fixed number of augmented samples per base sample:
 ```yaml
 sample_augmentation:
   transformers:
-    - StandardScaler: {}
-    - MinMaxScaler: {}
+    - class: sklearn.preprocessing.StandardScaler
+    - class: sklearn.preprocessing.MinMaxScaler
   count: 3  # 3 augmentations per sample
   selection: "random"  # or "all"
   random_state: 42
@@ -85,7 +85,7 @@ Three balancing strategies are available. Choose ONE:
 ```yaml
 sample_augmentation:
   transformers:
-    - StandardScaler: {}
+    - class: sklearn.preprocessing.StandardScaler
   balance: "y"
   target_size: 100  # Each class to exactly 100 samples
 ```
@@ -101,7 +101,7 @@ Result:  Class 0: 150 (unchanged), Class 1: 100 (+70), Class 2: 100 (+50)
 ```yaml
 sample_augmentation:
   transformers:
-    - StandardScaler: {}
+    - class: sklearn.preprocessing.StandardScaler
   balance: "y"
   max_factor: 3.0  # Multiply each class by 3, capped at majority
 ```
@@ -117,7 +117,7 @@ Result:  Class 0: 100, Class 1: 60 (20×3), Class 2: 100 (50×3 capped)
 ```yaml
 sample_augmentation:
   transformers:
-    - StandardScaler: {}
+    - class: sklearn.preprocessing.StandardScaler
   balance: "y"
   ref_percentage: 0.8  # Target 80% of majority class
 ```
@@ -135,7 +135,7 @@ When balancing continuous targets, nirs4all automatically bins values:
 ```yaml
 sample_augmentation:
   transformers:
-    - StandardScaler: {}
+    - class: sklearn.preprocessing.StandardScaler
   balance: "y"
   bins: 10  # Create 10 virtual classes
   binning_strategy: "equal_width"  # or "quantile"
@@ -153,28 +153,30 @@ sample_augmentation:
 ```yaml
 pipeline:
   # 1. Preprocessing
-  - preprocessing:
-      - SNV: {}
-      - SavitzkyGolay: {window_length: 11}
+  - class: n4m:preprocessing.scatter.snv
+  - class: n4m:preprocessing.derivatives.savitzky_golay
+    params: {window_length: 11}
 
   # 2. Sample Augmentation (before splitting)
   - sample_augmentation:
       transformers:
-        - StandardScaler: {}
+        - class: sklearn.preprocessing.StandardScaler
       count: 2
       random_state: 42
 
   # 3. Cross-Validation (leak-free)
   - split:
-      - StratifiedKFold:
-          n_splits: 5
-          shuffle: true
-          random_state: 42
+      class: sklearn.model_selection.StratifiedKFold
+      params:
+        n_splits: 5
+        shuffle: true
+        random_state: 42
 
   # 4. Model Training
   - model:
-      - PLSRegression:
-          n_components: 10
+      class: sklearn.cross_decomposition.PLSRegression
+      params:
+        n_components: 10
 ```
 
 ### Sequential Augmentation
@@ -185,12 +187,12 @@ Multiple augmentation rounds target only base samples:
 pipeline:
   - sample_augmentation:
       transformers:
-        - StandardScaler: {}
+        - class: sklearn.preprocessing.StandardScaler
       count: 1
 
   - sample_augmentation:
       transformers:
-        - MinMaxScaler: {}
+        - class: sklearn.preprocessing.MinMaxScaler
       count: 1
 # Result: 100 base → 300 total (100 + 100 + 100)
 ```

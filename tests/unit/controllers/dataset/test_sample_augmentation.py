@@ -449,3 +449,12 @@ class TestIntegration:
             sample_id = all_indices[-(3 - i)]
             origin = simple_dataset._indexer.get_origin_for_sample(sample_id)  # noqa: SLF001
             assert origin in [0, 1, 2]
+
+
+@pytest.mark.parametrize("entry", [{"StandardScaler": {}}, {"NoSuchThing": {}}, "NoSuchThing"])
+def test_an_unknown_augmenter_is_refused(entry):
+    """It ran as an empty step: the run had the scores of a recipe without augmentation."""
+    from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
+
+    with pytest.raises(ValueError, match="sample_augmentation does not know the transformer"):
+        _augmentation_transformers({"sample_augmentation": {"transformers": [entry], "count": 1}})
