@@ -1,9 +1,10 @@
-//! Charts of a public dataset record: spectra and folds.
+//! Charts of a public dataset record: spectra, folds and targets.
 use std::collections::BTreeMap;
 
 use nirs4all_io_crate::core::public_dataset::normalize_dataset;
 use serde_json::Value;
 
+use super::numbers::bins;
 use super::*;
 
 /// A validated record with the first target of its samples. A class is its index in `classes`.
@@ -84,6 +85,10 @@ impl Samples {
         )
     }
 
+    fn of(&self, rows: &[usize]) -> Vec<f64> {
+        rows.iter().map(|row| self.values[*row]).collect()
+    }
+
     fn color_scale(&self) -> Option<ColorScale> {
         let (low, high) = range(self.values.iter().copied())?;
         self.classes.is_empty().then(|| ColorScale {
@@ -97,7 +102,7 @@ impl Samples {
     /// Sets of rows in one colour: the classes, or all rows coloured by their number.
     fn colored(&self, rows: &[usize]) -> Vec<(Vec<usize>, Color)> {
         if self.classes.is_empty() {
-            let values = rows.iter().map(|row| Some(self.values[*row])).collect();
+            let values = self.of(rows).into_iter().map(Some).collect();
             return vec![(rows.to_vec(), Color::Values(values))];
         }
         let same = |a: &usize, b: &usize| self.values[*a] == self.values[*b];
@@ -261,4 +266,87 @@ pub(super) fn folds(record: &Value, result: &Value) -> Result<Chart> {
         series,
     };
     Ok(figure(title, 1, vec![panel]))
+}
+
+pub(super) fn targets(record: &Value, result: &Value) -> Result<Chart> {
+    let samples = read(record)?;
+    let test = samples.of(&samples.rows(Some("test")));
+    let mut parts: Vec<(String, &str)> = Vec::new();
+    let mut sets: Vec<Vec<f64>> = Vec::new();
+    let folds = samples.folds(result);
+    for (fold, sides) in folds.iter().enumerate().filter(|_| folds.len() > 1) {
+        parts.push((
+            format!("Fold {} - Val (n={})", fold + 1, sides[1].len()),
+            "validation",
+        ));
+        sets.extend(sides.iter().map(|rows| samples.of(rows)));
+    }
+    if parts.is_empty() || !test.is_empty() {
+        parts.push((format!("Test Partition (n={})", test.len()), "test"));
+        sets.extend([samples.of(&samples.rows(Some("train"))), test]);
+    }
+    let mut levels = sets.concat();
+    levels.sort_by(f64::total_cmp);
+    levels.dedup();
+    // Up to 20 different values, each has its own bars.
+    let categorical = levels.len() <= 20 || !samples.classes.is_empty();
+    let (x, width, heights) = if categorical {
+        let count =
+            |set: &Vec<f64>, level| set.iter().filter(|value| **value == level).count() as f64;
+        let counts = sets
+            .iter()
+            .map(|set| levels.iter().map(|level| count(set, *level)).collect());
+        (
+            (0..levels.len()).map(|at| at as f64).collect(),
+            0.4,
+            counts.collect(),
+        )
+    } else {
+        bins(&sets, (levels.len() / 2).clamp(10, 30))?
+    };
+    let name = |level: &f64| samples.classes.get(*level as usize).cloned();
+    let names = levels
+        .iter()
+        .map(|level| name(level).unwrap_or(level.to_string()))
+        .collect();
+    let axis_x = axis(&samples.label, categorical.then_some(names));
+    let mut panels = Vec::new();
+    for ((title, second), heights) in parts.into_iter().zip(heights.chunks(2)) {
+        let bars = |side: usize, color: &str| {
+            let shift = if categorical {
+                0.4 * side as f64 - 0.2
+            } else {
+                0.0
+            };
+            let x: Vec<f64> = x.iter().map(|x| x + shift).collect();
+            let (base, height) = (vec![0.0; x.len()], heights[side].clone());
+            series(
+                Marks::Bars {
+                    x,
+                    width,
+                    base,
+                    height,
+                },
+                color,
+                vec![],
+            )
+        };
+        panels.push(Panel {
+            title,
+            x: axis_x.clone(),
+            y: axis("Count", None),
+            color_scale: None,
+            series: vec![bars(0, "train"), bars(1, second)],
+        });
+    }
+    let columns = if panels.len() == 4 {
+        2
+    } else {
+        panels.len().min(3)
+    };
+    Ok(figure(
+        "Distribution of the targets".into(),
+        columns,
+        panels,
+    ))
 }

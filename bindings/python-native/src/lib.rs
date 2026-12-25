@@ -1186,7 +1186,13 @@ fn publish_directory_noreplace(source: &str, target: &str) -> PyResult<()> {
 
 /// A chart request or description as `description` or `svg`.
 #[pyfunction]
-fn chart_json(input: &str, format: &str) -> PyResult<String> {
+#[pyo3(signature = (input, format, methods_library_path=None))]
+fn chart_json(input: &str, format: &str, methods_library_path: Option<&str>) -> PyResult<String> {
+    let library = methods_library_path.map(Path::new);
+    let _runtime = library
+        .map(nirs4all::methods::configure_methods_runtime_for_source)
+        .transpose()
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
     nirs4all::charts::chart_json(input, format).map_err(PyValueError::new_err)
 }
 

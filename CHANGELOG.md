@@ -2,7 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
-- Core describes and draws charts of a dataset: `spectra` and `folds`.
+- Core describes and draws charts: `observed_predicted`, `residuals`, `top_models`,
+  `confusion_matrix`, `score_heatmap`, `score_distribution`, `spectra`, `folds` and `targets`.
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can
   draw it with its own library. By default Core draws it as SVG with kuva. Use the command
   `chart`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in Python.

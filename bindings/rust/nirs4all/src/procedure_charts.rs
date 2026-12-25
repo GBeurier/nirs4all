@@ -487,17 +487,17 @@ pub fn run_n4m_procedure(
 /// row-major) and the exact int64 row-paired operands, each of the procedure
 /// rows in order.
 #[derive(Default)]
-struct MethodRoles<'a> {
+pub(crate) struct MethodRoles<'a> {
     draws: Option<Vec<Vec<f64>>>,
     axis: Option<&'a [f64]>,
     y: Option<(Vec<f64>, usize)>,
     target_domain: Option<(Vec<f64>, usize)>,
     labels: Option<Vec<i64>>,
-    groups: Option<Vec<i64>>,
+    pub(crate) groups: Option<Vec<i64>>,
     fold_ids: Option<Vec<i64>>,
 }
 
-fn run_typed_procedure(
+pub(crate) fn run_typed_procedure(
     operator: &str,
     params: &BTreeMap<String, Value>,
     x: &[f64],

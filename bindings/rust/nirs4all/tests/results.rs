@@ -302,3 +302,21 @@ fn sample_names_change_neither_the_default_folds_nor_the_scores() {
         .iter()
         .any(|rmse| (rmse - 0.4881710927281768).abs() < 1e-12));
 }
+
+#[test]
+fn charts_of_an_opened_experiment_show_its_stored_scores() {
+    let (_root, _native, _archive, fixture) = result_fixture();
+    let native = open_experiment_results(&fixture).unwrap().native;
+    let request = serde_json::json!({"chart": "observed_predicted", "result": native});
+    let chart = nirs4all::charts::describe(&serde_json::from_value(request).unwrap()).unwrap();
+    let mut series = chart.panels[0].series.iter();
+    let validation = nirs4all::charts::Color::Category("validation".into());
+    let points = &series.find(|part| part.color == validation).unwrap().marks;
+    let nirs4all::charts::Marks::Points { x, y } = points else {
+        panic!("the validation points");
+    };
+    let squares: f64 = x.iter().zip(y).map(|(x, y)| (x - y).powi(2)).sum();
+    let rmse = (squares / x.len() as f64).sqrt();
+    let title = &chart.panels[0].title;
+    assert!(title.ends_with(&format!("rmse {rmse:.4} [val]")), "{title}");
+}

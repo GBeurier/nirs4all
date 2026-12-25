@@ -1,6 +1,6 @@
 //! Charts of results and datasets, in one form that every host can draw.
 //!
-//! [`describe`] turns a dataset or a stored result into a [`Chart`]: the numbers, axes, units and
+//! [`describe`] turns stored results or a dataset into a [`Chart`]: the numbers, axes, units and
 //! colours of the picture. [`draw_svg`] draws it. A host with its own renderer reads the same
 //! description and computes nothing. Only `charts/draw.rs` knows the drawing library.
 
@@ -11,6 +11,12 @@ use serde_json::Value;
 mod data;
 #[path = "charts/draw.rs"]
 mod draw;
+#[path = "charts/numbers.rs"]
+mod numbers;
+#[path = "charts/predictions.rs"]
+mod predictions;
+#[path = "charts/scores.rs"]
+mod scores;
 
 #[cfg(feature = "chart-png")]
 pub use draw::draw_png;
@@ -120,8 +126,26 @@ pub enum Marks {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChartOptions {
+    /// Metric shown, and used to rank. By default the selection metric of the run.
+    pub metric: Option<String>,
+    /// Partition that ranks the models: `val` by default.
+    pub rank_partition: Option<String>,
     /// Partition shown: `train`, `val` or `test`.
     pub partition: Option<String>,
+    /// `refit`, `cv` (each fold), `average` (of the folds) or `all`.
+    pub scope: Option<String>,
+    /// Number of models: 5 by default.
+    pub k: Option<usize>,
+    /// Keeps the results of one dataset or one model.
+    pub dataset: Option<String>,
+    pub model: Option<String>,
+    /// Axes of the heatmap: `dataset`, `model`, `config`, `variant`, `fold` or `partition`.
+    pub x: Option<String>,
+    pub y: Option<String>,
+    /// How a cell joins its scores: `mean` (default), `median`, `best` or `worst`.
+    pub aggregate: Option<String>,
+    /// Bars of the histogram: 20 by default.
+    pub bins: Option<usize>,
 }
 
 /// A chart name with its options and its source: `result` is the answer of a pipeline run or of
@@ -138,11 +162,19 @@ pub struct ChartRequest {
     pub dataset: Value,
 }
 
-/// Describe one chart.
+/// Describe one chart. Bins, means and quantiles need a configured Methods runtime.
 pub fn describe(request: &ChartRequest) -> Result<Chart> {
+    let (options, result) = (&request.options, || predictions::read(&request.result));
     let mut chart = match request.chart.as_str() {
-        "spectra" => data::spectra(&request.dataset, &request.options),
+        "observed_predicted" => result()?.models(options, true, false),
+        "residuals" => result()?.models(options, false, true),
+        "top_models" => result()?.models(options, true, true),
+        "confusion_matrix" => result()?.confusion_matrix(options),
+        "score_heatmap" => scores::heatmap(&result()?, options),
+        "score_distribution" => scores::distribution(&result()?, options),
+        "spectra" => data::spectra(&request.dataset, options),
         "folds" => data::folds(&request.dataset, &request.result),
+        "targets" => data::targets(&request.dataset, &request.result),
         name => Err(format!("unknown chart `{name}`")),
     }?;
     chart.chart.clone_from(&request.chart);
@@ -182,6 +214,7 @@ fn figure(title: String, columns: usize, panels: Vec<Panel>) -> Chart {
                 "train" => "#0d9488",
                 "validation" => "#4f46e5",
                 "test" => "#d97706",
+                "ideal" => "#6b7280",
                 _ => OTHERS[legend.len() % OTHERS.len()],
             };
             legend.push((name.clone(), color.into()));
@@ -202,6 +235,15 @@ fn axis(label: &str, categories: Option<Vec<String>>) -> Axis {
         label: label.into(),
         categories,
         ..Axis::default()
+    }
+}
+
+fn series(marks: Marks, color: &str, names: Vec<String>) -> Series {
+    let color = Color::Category(color.into());
+    Series {
+        marks,
+        color,
+        names,
     }
 }
 

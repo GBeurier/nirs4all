@@ -1,0 +1,71 @@
+//! The numbers that a chart needs from Methods.
+use dag_ml_core::ProcedureOutput;
+use serde_json::{json, Value};
+
+use super::{range, Result};
+use crate::procedure_charts::{run_typed_procedure, MethodRoles};
+
+fn column(operator: &str, params: Value, x: &[f64], groups: Option<Vec<i64>>) -> Result<Vec<f64>> {
+    let params = serde_json::from_value(params).map_err(|error| error.to_string())?;
+    let mut roles = MethodRoles::default();
+    roles.groups = groups;
+    let entries = run_typed_procedure(operator, &params, x, x.len(), 1, &roles)
+        .map_err(|error| format!("this chart needs the Methods library: {error}"))?;
+    let matrix = entries.into_iter().find_map(|entry| match entry {
+        ProcedureOutput::DoubleMatrix { values, .. } => Some(values.concat()),
+        _ => None,
+    });
+    let matrix = matrix.ok_or(format!("{operator} gave no matrix"))?;
+    Ok(matrix.into_iter().map(|value| value.0).collect())
+}
+
+pub(super) fn quantiles(values: &[f64], probabilities: &[f64]) -> Result<Vec<f64>> {
+    let (name, params) = (
+        "n4m:utilities.finite_column_quantiles",
+        json!({"probabilities": probabilities}),
+    );
+    column(name, params, values, None)
+}
+
+pub(super) fn mean(values: &[f64]) -> Result<f64> {
+    let groups = Some(vec![0; values.len()]);
+    Ok(column("n4m:diagnostics.group_means", json!({}), values, groups)?[0])
+}
+
+/// Equal intervals over the range of all `sets`: the centres, the width, and the number of
+/// values of each set in each interval.
+pub(super) fn bins(sets: &[Vec<f64>], count: usize) -> Result<(Vec<f64>, f64, Vec<Vec<f64>>)> {
+    let all = sets.concat();
+    let (mut low, mut high) = range(all.iter().copied()).ok_or("no value to count")?;
+    if low == high {
+        (low, high) = (low - 0.5, high + 0.5);
+    }
+    // Methods joins edges closer than 1e-8. A power of two is exact and keeps every bin.
+    let scale = (high - low).log2().floor().exp2().recip();
+    let scaled: Vec<f64> = all.iter().map(|value| value * scale).collect();
+    let codes = bin_codes(&[low * scale, high * scale], &scaled, count);
+    let mut codes = codes.map_err(|error| error.to_string())?.into_iter();
+    let counts = sets.iter().map(|set| {
+        let mut counts = vec![0.0; count];
+        let own = codes.by_ref().take(set.len());
+        own.for_each(|code| counts[code as usize] += 1.0);
+        counts
+    });
+    let (counts, width) = (counts.collect(), (high - low) / count as f64);
+    let centres = (0..count).map(|bin| low + (bin as f64 + 0.5) * width);
+    Ok((centres.collect(), width, counts))
+}
+
+fn bin_codes(limits: &[f64], x: &[f64], count: usize) -> std::result::Result<Vec<f64>, n4m::Error> {
+    use n4m::{roles, Context, MatrixRef};
+    let ctx = Context::new()?;
+    let name = "preprocessing.resampling.kbins_discretizer";
+    let mut params = roles::Params::new(&ctx, name)?;
+    params.set_int("n_bins", count as i64)?;
+    let mut bins = roles::Estimator::new(&ctx, name, Some(&params))?;
+    let limits = MatrixRef::row_major(limits, limits.len(), 1)?;
+    bins.fit(&ctx, &roles::FitInputs::new(limits))?;
+    Ok(bins
+        .transform(&ctx, MatrixRef::row_major(x, x.len(), 1)?)?
+        .data)
+}

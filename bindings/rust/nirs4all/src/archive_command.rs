@@ -141,7 +141,7 @@ fn options(
         "runtime-bind-training" => &["input", "output", "training-request"],
         "runtime-inventory" => &["input", "output"],
         "workspace" => &["workspace", "input", "output", "methods-library"],
-        "chart" => &["input", "output", "format"],
+        "chart" => &["input", "output", "format", "methods-library"],
         "experiment-open" => &["input", "output"],
         "experiment-save" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
@@ -1016,6 +1016,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         return emit_json(values, &serde_json::to_value(experiment.native)?);
     }
     if command == "chart" {
+        let library = values.get("methods-library").map(Path::new);
+        let _runtime = library
+            .map(crate::methods::configure_methods_runtime_for_source)
+            .transpose()?;
         let format = values.get("format").map(|_| text_option(values, "format"));
         let chart = crate::charts::chart_json(
             &read_json_transport(Path::new(required(values, "input")?))?,
