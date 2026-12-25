@@ -2786,8 +2786,9 @@ def run_model_node(
         # The legacy CV ensemble asks every fold estimator to predict the
         # complete training pool. Keep this report-only surface distinct from
         # the fold's own in-sample `train` measurement and validation OOF.
+        # The folds inside a stack give no such row: DAG-ML would average them with the folds of the run.
         train_pool_ids = list(dict.fromkeys([*train_ids, *predict_ids]))
-        if generated_views is None and named_input is None:
+        if generated_views is None and named_input is None and ".inner." not in fold_label:
             specs.append((train_pool_ids, "train_pool", task.get("fold_id"), True))
     if phase == "REFIT" or (phase == "FIT_CV" and not (graph_metadata or {}).get("nirs4all_refit_test_only")):
         if phase == "FIT_CV":

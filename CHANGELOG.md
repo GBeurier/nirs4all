@@ -551,6 +551,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A run names the keys of `{"X": X, "y": y, ...}` that it does not use, such as
   `sample_weight` or `sample_ids`, in a warning. SDK 1.10.0 dropped them
   without a message.
+- **Recheck the training rows `avg` and `w_avg` of the base models of a stack.** They also held
+  the models of the folds inside the stack. They are now the mean of the fold models of the run:
+  a training RMSE of 1.1135 becomes 1.0978 in one example. The other rows stay the same.
 - **Recheck stacks, merges of predictions and `by_source` or `by_metadata`
   branches in which a step declares `fit_inputs`.** SDK 1.10.0 dropped the
   declaration of scikit-learn models and of transformers such as `EPO` without a

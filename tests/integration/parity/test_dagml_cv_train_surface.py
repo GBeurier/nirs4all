@@ -2,11 +2,15 @@
 
 import numpy as np
 import pytest
+from sklearn.base import clone
+from sklearn.cross_decomposition import PLSRegression
 from sklearn.datasets import make_classification, make_regression
 from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.model_selection import KFold, RepeatedKFold, StratifiedKFold
+from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
+from nirs4all.data import SpectroDataset
 
 
 @pytest.mark.parametrize("mechanism", ["in_process"])
@@ -89,3 +93,33 @@ def test_cv_classification_train_ensemble_uses_class_votes(monkeypatch, mechanis
             assert set(actual_labels.values()) <= {0.0, 1.0}
     finally:
         native.close()
+
+
+@pytest.mark.parametrize("folds", [KFold(3), RepeatedKFold(n_splits=3, n_repeats=2, random_state=0)], ids=["folds", "repeated"])
+@pytest.mark.parametrize(("base", "other"), [(PLSRegression(1), Ridge()), (KNeighborsClassifier(5), LogisticRegression())], ids=["regression", "classification"])
+def test_the_training_average_of_a_base_model_holds_only_the_folds_of_the_run(base, other, folds):
+    """A stack also fits its base models on folds inside each training part."""
+    rng = np.random.default_rng(0)
+    blocks = [rng.normal(size=(60, 12)) + 3, rng.normal(size=(60, 7))]
+    y = blocks[0][:, 0] * 2 + rng.normal(size=60)
+    if classes := hasattr(base, "predict_proba"):
+        y = (y > 6).astype(int)
+    dataset = SpectroDataset("blocks")
+    dataset.add_samples(blocks, {"partition": "train"})
+    dataset.add_targets(y)
+    stack = [{"branch": {"by_source": True, "steps": {"source_0": [base], "source_1": [other]}}}, {"merge": "predictions"}, other]
+    with nirs4all.run([folds, *stack], dataset, verbose=0, save_artifacts=False, save_charts=False) as result:
+        rows = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="train", load_arrays=True) if type(base).__name__ in row["model_name"]}
+
+    x = blocks[0]
+    models = [(clone(base).fit(x[train], y[train]), validation) for train, validation in folds.split(x)]
+    predictions = np.array([model.predict_proba(x)[:, 1] if classes else np.ravel(model.predict(x)) for model, _ in models])
+    weights = {"avg": np.ones(len(models))}
+    if not classes:
+        weights["w_avg"] = [1 / np.sqrt(np.mean((np.ravel(model.predict(x[validation])) - y[validation]) ** 2)) for model, validation in models]
+    for fold, weight in weights.items():
+        expected = np.average(predictions, axis=0, weights=weight)[np.ravel(rows[fold]["sample_indices"]).astype(int)]
+        if classes:
+            np.testing.assert_allclose(np.asarray(rows[fold]["y_proba"])[:, 1], expected, atol=1e-6)
+            expected = expected > 0.5
+        np.testing.assert_allclose(np.ravel(rows[fold]["y_pred"]), expected, atol=1e-4)

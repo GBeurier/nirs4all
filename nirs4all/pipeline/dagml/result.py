@@ -166,7 +166,9 @@ def _index_sample_blocks(
             index[key] = ({**block, "class_labels": labels, "y_proba": values}, target)
     # The folds of a scikit-learn classifier that repeat samples vote, so DAG-ML gets no probabilities of
     # their validation rows. The same fitted model also predicted all training rows: take them from there.
-    votes = [key for key, (block, _) in index.items() if key[1] == "validation" and key[2] not in ("avg", "w_avg") and "y_proba" not in block]
+    # The folds inside a stack have no such prediction, and no row in the results.
+    votes = [key for key, (block, _) in index.items()
+             if key[1] == "validation" and key[2] not in ("avg", "w_avg") and ".inner." not in str(key[2]) and "y_proba" not in block]
     # A fold model without probabilities makes the averages of its output count votes.
     voted = {key[0] for key, (block, _) in index.items() if key[1] in ("train", "test") and key[2] not in (None, "avg", "w_avg") and "y_proba" not in block}
     for key in votes:
