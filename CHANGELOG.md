@@ -1148,6 +1148,9 @@ SDK 1.10.0 refused these recipes before the first fit.
   give the scores of the same data given as arrays. Words, images and uneven series
   need a step that turns them into numbers, such as `ColumnTransformer`, `TensorPCA`
   or `RaggedSeriesEncoder`. A `by_source` lane or a merge of the source changes nothing.
+- Names of columns in a `ColumnTransformer` that is the first step of a source, such as
+  `("soil", OneHotEncoder(), ["soil"])`. Only positions ran. An `n4m` step after it reads
+  the numbers that pass beside encoded words.
 - `roles.OnPLS` on a dataset with several sources. It reads each source as one block.
 - `EdgeArtifactsConfig(enable_edge_curvature=True)` works with its default
   `curvature_type="concave"`, and with `"convex"`. SDK 1.10.0 documented both

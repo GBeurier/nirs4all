@@ -78,10 +78,50 @@ def source_order(dataset: SpectroDataset) -> list[str]:
 def resolve_source_names(recipe: Any, dataset: SpectroDataset) -> Any:
     """Return the recipe with the source names of the engine, so that every accepted form stores the same recipe and results."""
     resolved = _resolve_names(recipe, dataset)
-    if dataset.n_sources != 1 or not isinstance(resolved, list):
+    if not isinstance(resolved, list):
         return resolved
-    resolved = _without_fusion(resolved)
+    if dataset.n_sources != 1:
+        steps = [_lane_columns_by_position(step, dataset) for step in resolved]
+        return resolved if all(new is old for new, old in zip(steps, resolved, strict=True)) else steps
+    resolved = _columns_by_position(_without_fusion(resolved), dataset.headers(0))
     return resolved if getattr(dataset, "independent_unit_ids", None) is None else _steps_inside_model(resolved)
+
+
+def _lane_columns_by_position(step: Any, dataset: SpectroDataset) -> Any:
+    """Apply ``_columns_by_position`` to every lane of a ``by_source`` branch."""
+    branch = step.get("branch") if isinstance(step, dict) else None
+    if not isinstance(branch, dict) or branch.get("by_source") not in (True, "auto") or not isinstance(lanes := branch.get("steps"), dict):
+        return step
+    headers = {name: dataset.headers(index) for index, name in enumerate(source_order(dataset))}
+    bodies = {name: _columns_by_position(steps, headers.get(name)) if isinstance(steps, list) else steps for name, steps in lanes.items()}
+    return step if all(bodies[name] is lanes[name] for name in lanes) else {**step, "branch": {**branch, "steps": bodies}}
+
+
+def _columns_by_position(steps: list[Any], headers: Any) -> list[Any]:
+    """Write the column names of a first ``ColumnTransformer`` as positions: steps receive arrays, which have no names."""
+    from sklearn.base import clone
+    from sklearn.compose import ColumnTransformer
+
+    from .steps import _is_split_step
+
+    first = 1 if steps and _is_split_step(steps[0]) else 0
+    selector = steps[first] if len(steps) > first else None
+    if type(selector) is not ColumnTransformer or not headers:
+        return steps
+    names = [str(header) for header in headers]
+
+    def positions(columns: Any) -> Any:
+        listed = [columns] if isinstance(columns, str) else list(columns) if isinstance(columns, (list, tuple)) else []
+        if not listed or not all(isinstance(name, str) for name in listed):
+            return columns
+        if unknown := [name for name in listed if names.count(name) != 1]:
+            raise ValueError(f"The ColumnTransformer names the columns {unknown}, which are not in the data once. Its columns are: {', '.join(names)}")
+        return names.index(columns) if isinstance(columns, str) else [names.index(name) for name in listed]
+
+    transformers = [(name, step, positions(columns)) for name, step, columns in selector.transformers]
+    if transformers == list(selector.transformers):
+        return steps
+    return [*steps[:first], clone(selector).set_params(transformers=transformers), *steps[first + 1:]]
 
 
 def _steps_inside_model(steps: list[Any]) -> list[Any]:

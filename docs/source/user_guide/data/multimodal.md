@@ -99,8 +99,8 @@ pipeline = [GroupKFold(3), StandardScaler(), {"model": Ridge()}]
 
 Numbers and spectra give the result of the same data given as arrays. Words,
 images and series of uneven lengths need a first step that turns them into
-numbers: a `ColumnTransformer` with column positions, `TensorPCA`, or
-`RaggedSeriesEncoder`. A `by_source` lane or a merge of the source changes
+numbers: a `ColumnTransformer` with the names or the positions of the columns, `TensorPCA`,
+or `RaggedSeriesEncoder`. A `by_source` lane or a merge of the source changes
 nothing. With several sources, an ordinary model needs a merge first.
 
 ## Declare independent experimental units

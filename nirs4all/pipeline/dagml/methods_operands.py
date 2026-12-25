@@ -224,12 +224,21 @@ def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
         raise ValueError(f"libn4m {status}: {error}") from error
 
 
+READS_A_TABLE = (
+    "An n4m filter, or an n4m model that keeps its training rows, reads a table of numbers, and this source has images, series or words. "
+    "Use another filter or model"
+)
+
+
 def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int]) -> np.ndarray:
     """Compute a training mask for metadata tags or combined filter policies."""
     from nirs4all_core import N4mRolePipeline
 
+    from .errors import DagMlUnsupported
     from .methods_lane import native_params
 
+    if x.ndim != 2 or x.dtype == object:
+        raise DagMlUnsupported(READS_A_TABLE)
     # A retention recipe returns one flag per input row, in input order.
     # Keep raw evidence (including NaN and infinity) for the owner's checks.
     ids = [str(key) for key in pool]

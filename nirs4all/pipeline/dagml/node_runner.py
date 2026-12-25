@@ -187,6 +187,8 @@ def _refuse_spread_values(name: str, X: np.ndarray, transformed: np.ndarray | No
     as in SDK 1.10.0: it can empty a spectrum with many gaps. A spectrum that was empty before the step loses nothing.
     An infinite value can also turn the others into zeros, as in an area normalization, so it is always refused.
     """
+    if X.dtype == object:  # Numbers beside encoded words.
+        X = X.astype(float)
     missing = ~np.isfinite(X).all(axis=1)
     if missing.any() and name != "n4m:preprocessing.derivatives.savitzky_golay":
         after = np.ones((len(X), 1), dtype=bool) if transformed is None else ~np.isfinite(transformed)

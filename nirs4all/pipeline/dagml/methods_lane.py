@@ -373,10 +373,10 @@ def _run_native_methods(
     hosts = controller_manifests(dsl) if any(role is None for role in steps) else []
     if "steps" in dsl:
         hosts = [m for m in hosts if m["controller_id"] != "controller:nirs4all.feature_join"]
-    from .methods_operands import dataset_operands
+    from .methods_operands import READS_A_TABLE, dataset_operands
 
     if spectro.n_sources == 1 and not spectro._features.sources:
-        raise DagMlUnsupported("An n4m filter, or an n4m model that keeps its training rows, reads a table of numbers, and this source has images, series or words. Use another filter or model")
+        raise DagMlUnsupported(READS_A_TABLE)
     resolver = MaterializationResolver(spectro, identity)
     sample_ids = list(dict.fromkeys(record["observation_id"] for record in envelope["coordinator_relations"]["records"]))
     x = np.asarray(resolver.resolve_features(sample_ids)["values"], dtype=np.float64)

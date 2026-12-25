@@ -200,3 +200,34 @@ def test_a_model_refuses_other_wavelengths(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(3), {"model": Ridge()}], _spectra(), verbose=0, workspace_path=tmp_path)
     with pytest.raises(ValueError, match="other bands than the training data"):
         nirs4all.predict(result, _spectra(shift=400))
+
+
+def test_a_column_transformer_names_its_columns(tmp_path: Path) -> None:
+    def named(dose: Any, breed: Any) -> ColumnTransformer:
+        return ColumnTransformer([("dose", StandardScaler(), dose), ("breed", OneHotEncoder(handle_unknown="ignore"), breed)])
+
+    expected = _run([KFold(3), _encoder(), Ridge()], _words(), tmp_path / "positions")
+    for index, steps in enumerate([[named(["dose"], ["breed"])], [_lane(named(["dose"], ["breed"]))]]):
+        score, predicted = _run([KFold(3), *steps, Ridge()], _words(), tmp_path / str(index))
+        assert score == expected[0]
+        np.testing.assert_array_equal(predicted, expected[1])
+    with pytest.raises(ValueError, match=r"names the columns \['colour'\].*Its columns are: dose, breed"):
+        nirs4all.run([KFold(3), named(["dose"], ["colour"]), Ridge()], _words(), verbose=0, workspace_path=tmp_path)
+
+
+def test_a_methods_step_reads_the_numbers_beside_encoded_words(tmp_path: Path) -> None:
+    """The columns that pass through the encoder keep the type of the table, which holds words."""
+    encoder = ColumnTransformer([("breed", OneHotEncoder(handle_unknown="ignore", sparse_output=False), [1])], remainder="passthrough")
+    x = np.column_stack([WORDS[:, 1] == "black", WORDS[:, 1] == "red", WORDS[:, 0]]).astype(float)
+    expected = cross_val_predict(make_pipeline(StandardScaler(), Ridge()), x, Y, cv=KFold(3))
+    score, _ = _run([KFold(3), encoder, roles.StandardScale(), Ridge()], _words(), tmp_path)
+    assert score == pytest.approx(_rmse(expected), abs=1e-6)
+
+
+@pytest.mark.parametrize(("kind", "values", "encoder"), [("tabular_mixed", WORDS, _encoder), ("rgb_image", IMAGES, lambda: TensorPCA(3))])
+@pytest.mark.parametrize("step", [
+    {"exclude": roles.XOutlierFilter()}, {"exclude": [roles.XOutlierFilter(), roles.XOutlierFilter()]}, {"tag": {"far": roles.XOutlierFilter()}},
+], ids=["exclude", "exclude-list", "tag"])
+def test_a_methods_filter_names_the_table_that_it_needs(tmp_path: Path, kind: str, values: Any, encoder: Any, step: dict[str, Any]) -> None:
+    with pytest.raises(Exception, match="n4m filter.*reads a table of numbers, and this source has images, series or words"):
+        nirs4all.run([KFold(3), step, encoder(), Ridge()], _cohort(kind, values), verbose=0, workspace_path=tmp_path)
