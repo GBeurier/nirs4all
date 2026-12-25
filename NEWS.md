@@ -9,6 +9,12 @@
   `s0, s1, s10, s11, s2, ...`. In one test dataset of 24 rows, shuffling the
   names moved the default-fold RMSE from 0.593 to 0.703; it now stays at 0.593.
   Sorted IDs keep every result, and saved models predict as before.
+- **Changed results in most locales.** Sample IDs, groups and text classes take the
+  order of their bytes, as in Python: `B, D, a, c`, and not `a, B, c, D`. Until 0.11.1,
+  the folds of `nirs4all_dag_cv_refit_predict()` with groups of equal sizes, its random
+  forests, and the fingerprints depended on the locale of the R session. Rows and
+  values were always matched by ID. Names in lower case without punctuation keep every
+  result. The levels of predicted text classes follow the same order; a factor keeps yours.
 - A trained pipeline saved with n4m 1.10 predicts as before, and `nirs4all_retrain()`
   fits it with the values it was trained with, also when a later version wrote it again.
   This holds for the files of `nirs4all_save()` and for the exported envelopes.
@@ -127,7 +133,7 @@
   including an explicit missing factor level, are refused.
 - The default CV planner requires DAG-ML 0.13 (R package and CLI). Its
   interleaved assignments preserve the input order. For grouped CV, R sends
-  the group order in the session locale to resolve ties between equal sizes.
+  the names in byte order to resolve ties between equal sizes.
   The materialized fold IDs and memberships remain available in the recipe.
 - The package requires `n4m` 1.11 (ABI 2.32) and uses Core 0.11, DAG-ML 0.13 and
   IO 0.8. The optional Python snapshot bridge targets SDK 1.11 with Python Core

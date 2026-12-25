@@ -27,8 +27,8 @@ nirs4all_dag_step_spec <- function(step) {
 #' @param X Finite numeric samples-by-features matrix.
 #' @param y Finite numeric regression target, or factor/character class labels.
 #' @param folds Number of deterministic, non-shuffled CV folds. DAG-ML plans
-#'   the default assignments. When groups have equal sizes, the group's order
-#'   follows the R session's collation locale.
+#'   the default assignments. Groups of equal sizes take the order of their
+#'   names, capital letters first (`B`, `D`, `a`, `c`), in every locale.
 #' @param sample_ids Optional unique sample IDs. Defaults to matrix row names
 #'   when present, otherwise zero-padded IDs in matrix row order.
 #' @param root_seed Non-negative integer DAG-ML root seed.
@@ -133,7 +133,7 @@ nirs4all_dag_cv_refit_predict <- function(
   y_names <- names(y)
   class_levels <- NULL
   if (classification) {
-    if (is.character(y)) y <- factor(y)
+    if (is.character(y)) y <- factor(y, levels = sort(unique(enc2utf8(y)), method = "radix"))
     if (!is.factor(y) || is.ordered(y) || is.matrix(y) ||
         length(y) != nrow(X) || anyNA(y) || nlevels(y) < 2L ||
         any(tabulate(as.integer(y), nbins = nlevels(y)) == 0L))
@@ -208,7 +208,8 @@ nirs4all_dag_cv_refit_predict <- function(
                   forbid_origin_cross_fold = TRUE,
                   allow_observation_split_with_shared_target = FALSE,
                   require_group_ids = !is.null(group_ids), unsafe_flags = list())
-  ordered_sample_ids <- sort(sample_ids)
+  # The order of the bytes, as in Python and Rust, and not that of the locale.
+  ordered_sample_ids <- sort(sample_ids, method = "radix")
   sample_groups <- if (is.null(group_ids)) empty else
     as.list(stats::setNames(group_ids, sample_ids))
   if (is.null(splitter)) {
@@ -221,15 +222,15 @@ nirs4all_dag_cv_refit_predict <- function(
       request$sample_ids <- as.list(sample_ids)
     } else {
       request$sample_groups <- sample_groups
-      request$group_order <- as.list(sort(unique(group_ids)))
+      request$group_order <- as.list(sort(unique(group_ids), method = "radix"))
     }
     fold_set <- dagml::dagml_plan_folds(request, cli = cli)
     validation_ids <- unlist(lapply(fold_set$folds, `[[`, "validation_sample_ids"),
                              use.names = FALSE)
     if (length(fold_set$folds) != folds ||
-        !identical(sort(unlist(fold_set$sample_ids, use.names = FALSE)),
+        !identical(sort(unlist(fold_set$sample_ids, use.names = FALSE), method = "radix"),
                    ordered_sample_ids) ||
-        !identical(sort(validation_ids), ordered_sample_ids))
+        !identical(sort(validation_ids, method = "radix"), ordered_sample_ids))
       stop("native DAG validation folds must cover every sample exactly once",
            call. = FALSE)
     fold_set$sample_ids <- as.list(ordered_sample_ids)
@@ -245,8 +246,8 @@ nirs4all_dag_cv_refit_predict <- function(
         stop("native DAG fold must partition the training and validation samples",
              call. = FALSE)
       fold$fold_id <- paste0("fold:", index - 1L)
-      fold$train_sample_ids <- as.list(sort(train_ids))
-      fold$validation_sample_ids <- as.list(sort(validation_ids))
+      fold$train_sample_ids <- as.list(sort(train_ids, method = "radix"))
+      fold$validation_sample_ids <- as.list(sort(validation_ids, method = "radix"))
       fold
     })
   } else {
@@ -258,8 +259,8 @@ nirs4all_dag_cv_refit_predict <- function(
       folds = lapply(seq_len(as.integer(folds)), function(index) {
         split <- .nirs4all_native_split(splitter, X, y, sample_ids, group_ids, index)
         list(fold_id = paste0("fold:", index - 1L),
-             train_sample_ids = as.list(sort(split$train_sample_ids)),
-             validation_sample_ids = as.list(sort(split$test_sample_ids)),
+             train_sample_ids = as.list(sort(split$train_sample_ids, method = "radix")),
+             validation_sample_ids = as.list(sort(split$test_sample_ids, method = "radix")),
              metadata = empty)
       })
     )

@@ -994,7 +994,7 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
       class_values <- sort(unique(y))
       y <- factor(y, levels = class_values)
     }
-    if (is.character(y)) y <- factor(y)
+    if (is.character(y)) y <- factor(y, levels = sort(unique(enc2utf8(y)), method = "radix"))
     if (!is.factor(y) || is.ordered(y) || length(y) != nrow(X) ||
         anyNA(y) || nlevels(y) < 2L ||
         any(tabulate(as.integer(y), nbins = nlevels(y)) == 0L))

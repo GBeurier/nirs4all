@@ -447,7 +447,7 @@ nirs4all_fit <- function(pipeline, X, y = NULL,
   if (is.null(task)) task <- "regression"
   response_matrix <- is.matrix(y) && isTRUE(pipeline$learner$multi_output)
   if (identical(task, "classification")) {
-    if (is.character(y)) y <- factor(y)
+    if (is.character(y)) y <- factor(y, levels = sort(unique(enc2utf8(y)), method = "radix"))
     if (!is.factor(y) || is.ordered(y) || is.matrix(y) ||
         length(y) != nrow(X) || anyNA(y) || nlevels(y) < 2L ||
         any(tabulate(as.integer(y), nbins = nlevels(y)) == 0L))
