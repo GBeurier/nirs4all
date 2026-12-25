@@ -306,14 +306,14 @@ def _fold_file_folds(splitter: FoldFileDagMlSplitStep, spectro: Any, pool: list[
     ``pool``. Converting them a second time would silently train on wrong rows
     after filtering or reordering; native fold validation owns that identity.
     """
-    from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
+    from nirs4all_io import parse_fold_file
 
     from .steps import AttachedFoldsDagMlSplitStep
 
     if isinstance(splitter, AttachedFoldsDagMlSplitStep):
         folds = [(list(train), list(val)) for train, val in splitter.folds]
     else:
-        folds = FoldFileParser().parse(splitter.fold_file)
+        folds = parse_fold_file(splitter.fold_file)
     if not folds:
         raise ValueError(f"No folds found in file: {splitter.fold_file}")
     # Samples held out for a missing target are known dataset IDs outside the

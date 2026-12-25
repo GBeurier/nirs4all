@@ -17,7 +17,7 @@ from tests._legacy_controllers.branch import BranchController as SeparationBranc
 from tests._legacy_controllers.merge import MergeController
 from tests._legacy_model import LegacyBaseModelController, MetaModelController, SklearnModelController
 from tests._legacy_residual import ResidualModelController
-from tests._legacy_splitters import legacy_splitter
+from tests._legacy_splitters import FoldFileLoaderController, legacy_splitter
 
 
 class BranchController(SeparationBranchController):
@@ -84,4 +84,4 @@ class LegacyControllerRouter(ControllerRouter):
 
     def __init__(self, verbose: bool = False):
         super().__init__(verbose)
-        self.registry = [_witness(controller) for controller in self.registry]
+        self.registry = [*map(_witness, self.registry), FoldFileLoaderController]

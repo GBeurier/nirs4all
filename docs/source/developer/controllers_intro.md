@@ -81,9 +81,9 @@ the pipeline declaration.
 
 ### Splitter Controllers
 
-`CrossValidatorController` and `FoldFileLoaderController` retain their
-registry matches. Run a splitter or a fold file through `nirs4all.run`.
-Direct local execution refuses both forms.
+`CrossValidatorController` matches the splitters and the `split` keyword. Run a
+splitter or a fold file through `nirs4all.run`: IO reads the file. Direct local
+execution is refused.
 
 ### Chart Controllers
 

@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from nirs4all.controllers.controller import OperatorController
-from nirs4all.controllers.splitters.fold_file_loader import FoldFileLoaderController as RegisteredFoldFileLoaderController
-from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
+from nirs4all.controllers.splitters.fold_file_loader import is_fold_file
 from nirs4all.controllers.splitters.split import CrossValidatorController as RegisteredCrossValidatorController
 from nirs4all.controllers.splitters.split import ResolvedSplitGroups, _needs, _repetition_column, resolve_split_groups
 from nirs4all.core.logging import get_logger
@@ -22,7 +21,7 @@ if TYPE_CHECKING:
     from nirs4all.pipeline.steps.parser import ParsedStep
 
 split_logger = get_logger(RegisteredCrossValidatorController.__module__)
-fold_file_logger = get_logger(RegisteredFoldFileLoaderController.__module__)
+fold_file_logger = get_logger(__name__)
 
 
 def _group_info_parts(
@@ -362,8 +361,22 @@ class CrossValidatorController(RegisteredCrossValidatorController):
             )
 
 
-class FoldFileLoaderController(RegisteredFoldFileLoaderController):
-    """Historical execution for a registered fold-file step."""
+class FoldFileLoaderController(OperatorController):
+    """Historical execution of a fold-file step."""
+
+    priority = 9  # Before CrossValidatorController (10), which takes every other split step.
+
+    @classmethod
+    def matches(cls, step: Any, operator: Any, keyword: str) -> bool:
+        return keyword == "split" and is_fold_file(operator)
+
+    @classmethod
+    def use_multi_source(cls) -> bool:
+        return False
+
+    @classmethod
+    def supports_prediction_mode(cls) -> bool:
+        return True
 
     def execute(
         self,
@@ -407,9 +420,10 @@ class FoldFileLoaderController(RegisteredFoldFileLoaderController):
         fold_file_logger.info(f"Loading folds from file: {file_path}")
 
         # Parse the fold file
-        parser = FoldFileParser()
+        from nirs4all_io import parse_fold_file
+
         try:
-            folds = parser.parse(file_path)
+            folds = parse_fold_file(file_path)
         except Exception as e:
             raise ValueError(f"Failed to parse fold file '{file_path}': {e}") from e
 
@@ -496,6 +510,4 @@ def legacy_splitter(controller_type: type[OperatorController]) -> type[OperatorC
     """Substitute only the exact registered split classes in a test router."""
     if controller_type is RegisteredCrossValidatorController:
         return CrossValidatorController
-    if controller_type is RegisteredFoldFileLoaderController:
-        return FoldFileLoaderController
     return controller_type

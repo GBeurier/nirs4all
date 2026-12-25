@@ -306,11 +306,9 @@ def _dict_split_step(step: Any) -> DagMlSplitStep | None:
         return None
     splitter = step.get("split")
     if isinstance(splitter, str):
-        from pathlib import Path
+        from nirs4all.controllers.splitters.fold_file_loader import is_fold_file
 
-        from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
-
-        if Path(splitter).suffix.lower() in FoldFileParser.SUPPORTED_EXTENSIONS:
+        if is_fold_file(splitter):
             return FoldFileDagMlSplitStep(splitter=splitter, fold_file=splitter, group_by=step.get("group_by"), legacy_group=step.get("group"))
     if not _has_split_method(splitter):
         return None

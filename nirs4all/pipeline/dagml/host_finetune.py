@@ -329,7 +329,8 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
     only its original splitter policy is cloned for an inner training scope.
     Folds declared row by row keep their rows, see ``declared_inner_folds``.
     """
-    from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
+    from nirs4all_io import parse_fold_file
+
     from nirs4all.pipeline.config.component_serialization import serialize_component
 
     from .steps import DagMlSplitStep, _split_pipeline
@@ -342,7 +343,7 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
     declared_folds = None
     if isinstance(splitter, DagMlSplitStep):
         if isinstance(splitter.splitter, str):  # A fold file or set_folds: the folds name their rows.
-            declared_folds = splitter.folds if hasattr(splitter, "folds") else FoldFileParser().parse(splitter.splitter)
+            declared_folds = splitter.folds if hasattr(splitter, "folds") else parse_fold_file(splitter.splitter)
         distance_prefix = splitter.distance_prefix
         split_options = {key: getattr(splitter, key) for key in (
             "group_by", "legacy_group", "ignore_repetition", "group_required", "aggregation", "y_aggregation",

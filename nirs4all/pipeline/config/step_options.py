@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import warnings
-from pathlib import Path
 from typing import Any
 
 # Options that each step keyword reads beside its own value. No other key has an effect.
@@ -40,10 +39,10 @@ _SEARCH_KEYS = frozenset({"type", "min", "low", "max", "high", "step", "log", "l
 
 def _names_splitter_class(step: dict[str, Any]) -> bool:
     """Whether ``split`` holds a class, which takes ``params``, and not an instance or a file of folds."""
-    from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
+    from nirs4all.controllers.splitters.fold_file_loader import is_fold_file
 
     splitter = step.get("split")
-    return isinstance(splitter, type) or isinstance(splitter, str) and Path(splitter).suffix.lower() not in FoldFileParser.SUPPORTED_EXTENSIONS
+    return isinstance(splitter, type) or isinstance(splitter, str) and not is_fold_file(splitter)
 
 
 def join_splitter_params(step: dict[Any, Any]) -> dict[Any, Any]:

@@ -83,8 +83,7 @@ features or the sources of a dataset, and both refuse the other forms with a
 
 | Controller | Priority | Keywords/Matches |
 |------------|----------|------------------|
-| `CrossValidatorController` | 10 | Splitter objects such as KFold |
-| `FoldFileLoaderController` | 9 | Supported fold files |
+| `CrossValidatorController` | 10 | Splitter objects such as KFold, and the `split` keyword |
 
 ## Writing Custom Controllers
 
