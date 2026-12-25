@@ -182,6 +182,7 @@ def save_objective_tuning_result(
     run_id: str | None = None,
     pipeline_id: str | None = None,
     chain_id: str | None = None,
+    check_labels: bool = True,
 ) -> str:
     """Persist a finished objective study independently of terminal refit."""
     from nirs4all.workspace._results import append_result
@@ -191,7 +192,7 @@ def save_objective_tuning_result(
     return append_result(
         workspace_path, "tuning", tuning_id, tuning_result.to_dict(), name=name, metadata=metadata,
         labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id},
-        provenance={"tuning_fingerprint": tuning_result.tuning.fingerprint, "score_scope": "original_objective"},
+        provenance={"tuning_fingerprint": tuning_result.tuning.fingerprint, "score_scope": "original_objective"}, check_labels=check_labels,
     )
 
 

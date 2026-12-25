@@ -319,6 +319,31 @@ finetune_params={
 `run(tuning=...)` differs: its `resume=True` only reuses a finished search with the same
 settings, `n_trials` included.
 
+### Read the trials
+
+A search runs in each fold, and one more chooses the parameters of the final model.
+
+```python
+search = result.tuning_result          # the search of the final model
+print(search.best_params, search.best_value, search.tuning.space)
+for trial in search.trials:
+    print(trial.number, trial.params, trial.value, trial.state)
+
+for search in result.tuning_results:   # all searches
+    print(search.trials[0].diagnostics)  # model step, phase and fold
+```
+
+With several tuned models, as in a stack, `tuning_result` is `None`: use `tuning_results`.
+A stopped trial has the state `PRUNED` and no score. The workspace keeps the searches:
+
+```python
+from nirs4all.workspace.store import WorkspaceStore
+
+with WorkspaceStore("workspace") as store:
+    rows = store.list_tuning_results()
+    search = store.load_tuning_result(rows["tuning_id"][0])
+```
+
 ### Stack Helper (Stacking Model Optimization)
 
 For sklearn `StackingRegressor` and `StackingClassifier`, use the `stack_params()` helper to easily finetune the final estimator (metamodel):

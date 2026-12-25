@@ -2219,9 +2219,24 @@ class RunResult:
 
     @property
     def tuning_result(self) -> TuningResult | None:
-        """Native full-DAG tuning result attached to this run, if available."""
+        """The search that chose the parameters of the final model, if there is exactly one. See ``tuning_results``."""
 
-        return self._tuning_result
+        if self._tuning_result is not None:
+            return self._tuning_result
+        final = [search for search in (getattr(self, "_dagml_selected_run", None) or self).tuning_results if search.trials[0].diagnostics.get("phase") == "REFIT"]
+        return final[0] if len(final) == 1 else None
+
+    @property
+    def tuning_results(self) -> tuple[TuningResult, ...]:
+        """All searches of this run: the one of ``tuning``, and those of ``finetune_params`` for each model and fold.
+
+        The ``diagnostics`` of a trial name the model step (``node_id``), the ``phase`` (``FIT_CV`` in a
+        fold, ``REFIT`` for the final model) and the ``fold_id``.
+        """
+        from nirs4all.pipeline.dagml.host_finetune import finetune_results
+
+        own = [*filter(None, [self._tuning_result]), *finetune_results(self._dagml_refit_artifacts)]
+        return tuple(own or (search for run in getattr(self, "runs", ()) for search in run.tuning_results))
 
     @property
     def tuning_id(self) -> str | None:
@@ -2242,17 +2257,15 @@ class RunResult:
     def tuning_best_params(self) -> dict[str, Any]:
         """Best parameter patch selected by the attached tuning result."""
 
-        if self._tuning_result is None:
-            return {}
-        return dict(self._tuning_result.best_params)
+        search = self.tuning_result
+        return {} if search is None else dict(search.best_params)
 
     @property
     def tuning_best_value(self) -> float | None:
         """Best objective value selected by the attached tuning result."""
 
-        if self._tuning_result is None:
-            return None
-        return float(self._tuning_result.best_value)
+        search = self.tuning_result
+        return None if search is None else float(search.best_value)
 
     # --- Query methods ---
 

@@ -44,6 +44,7 @@ tests/integration/api/test_data_provider.py::test_unsupported_engine_refuses_bef
 tests/integration/api/test_data_provider.py::test_view_provider_refuses_before_eager_materialization_or_fit
 tests/integration/api/test_dense_host_prediction_ids.py
 tests/integration/api/test_failed_run_record.py
+tests/integration/api/test_finetune_trials.py
 tests/integration/api/test_general_dag_run.py
 tests/integration/api/test_general_explain.py
 tests/integration/api/test_general_generation.py

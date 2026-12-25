@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from hashlib import sha256
 from itertools import accumulate
 from math import prod
@@ -12,6 +12,8 @@ from numbers import Real
 from typing import Any, cast
 
 import numpy as np
+
+from .tuning_contracts import DagMLTuningSpec, TrialResult, TuningResult
 
 _HOST_KEYS = {"n_trials", "sampler", "sample", "verbose", "seed", "storage", "phases", "pruner", "n_jobs"}
 _N4M_ENGINE_NAMES = {"n4m", "native", "methods", "libn4m"}
@@ -130,6 +132,35 @@ def split_trial_fit_overrides(params: dict[str, Any]) -> tuple[dict[str, Any], d
     model_params = {key: value for key, value in params.items() if not key.startswith(TRIAL_TRAIN_PREFIX)}
     fit_params = {key[len(TRIAL_TRAIN_PREFIX):]: value for key, value in params.items() if key.startswith(TRIAL_TRAIN_PREFIX)}
     return model_params, fit_params
+
+
+def finetune_results(artifacts: Iterable[dict[str, Any]]) -> list[TuningResult]:
+    """Return the searches of ``finetune_params`` as ``tuning`` studies. Each trial names its model, phase and fold."""
+    from .result import _legacy_fold_id
+
+    def grouped(values: dict[str, Any], paths: tuple[str, ...], prefix: str = "") -> dict[str, Any]:
+        flat = {}
+        for key, value in values.items():
+            path = f"{prefix}{key.removeprefix(TRIAL_TRAIN_PREFIX)}".replace("__", ".")
+            flat.update(grouped(value, paths, f"{path}.") if path not in paths and isinstance(value, dict) else {path: value})
+        return flat
+
+    results = []
+    for artifact in artifacts:
+        for evidence in getattr(artifact.get("estimator"), "_nirs4all_host_hpo_history", []):
+            spec = DagMLTuningSpec(**evidence["search"])
+            paths = spec.ordered_search_space.paths
+            scope = {key: evidence["scope"][key] for key in ("node_id", "variant_id", "phase", "fold_id")}
+            if scope["fold_id"] is not None:
+                scope["fold_id"] = _legacy_fold_id(scope["fold_id"])  # As in the rows of the predictions.
+            trials = {trial["trial_index"]: TrialResult(
+                number=trial["trial_index"], params=grouped(trial["params"], paths), value=trial.get("score"),
+                state="COMPLETE" if "score" in trial else "PRUNED", diagnostics=scope,
+            ) for trial in (*evidence["trials"], *evidence.get("pruned_trials", []))}
+            best = trials[evidence["selected_trial_index"]]
+            results.append(TuningResult(tuning=spec, best_params=best.params, best_value=cast(float, best.value),
+                                        trials=tuple(trials.values()), optimizer=evidence["optimizer"]["name"]))
+    return results
 
 
 def _estimator_proposal(model: Any, values: dict[str, Any]) -> dict[str, Any]:
@@ -770,6 +801,15 @@ def run_scoped_finetune(
     if inner_cv is not None:
         evidence["inner_cv"] = inner_cv
     evidence["optimizer"] = {"name": engine, "sampler_class": sampler_class, "best_trial_number": best_trial_number}
+    flatten = manager._flatten if engine == "n4m" else manager._flatten_nested_params  # noqa: SLF001 -- optimizer owns nested parameter grammar
+    space = {**flatten(params.get("train_params") or {}), **flatten(params["model_params"])}
+    forced_values = {key: value for key, value in flatten(params.get("force_params") or {}).items() if key in space}
+    # No storage address here: it can hold a password.
+    evidence["search"] = encode_constructor_value({
+        "engine": engine, "space": space, "force_params": forced_values or None, "metric": metric, "direction": direction,
+        "n_trials": request["trial_budget"], "n_jobs": optimizer_descriptor.get("n_jobs", 1), "sampler": params.get("sampler"),
+        "pruner": params.get("pruner"), "seed": seed, "study_name": params.get("study_name"),
+    })
     if phases:
         evidence["optimizer"]["phase_trial_budgets"] = request["phase_trial_budgets"]
     if study is not None and params.get("storage"):

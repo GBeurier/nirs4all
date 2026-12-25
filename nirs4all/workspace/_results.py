@@ -40,6 +40,7 @@ def append_result(
     labels: Mapping[str, str | None],
     provenance: Mapping[str, Any] | None = None,
     pin: dict[str, Any] | None = None,
+    check_labels: bool = True,
 ) -> str:
     """Save a host result and its declared context as a single Core object."""
     from nirs4all_core import native_workspace
@@ -64,7 +65,7 @@ def append_result(
         require_project(path, pin=pin)
     else:
         pin = {"expected_workspace_id": ensure_project(path)["workspace_id"]}
-    if named:
+    if named and check_labels:  # Reads all runs. Not needed for the run that the caller has just stored.
         from .store import WorkspaceStore
 
         with WorkspaceStore.open_readonly(path) as store:

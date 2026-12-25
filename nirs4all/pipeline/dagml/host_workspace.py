@@ -1179,7 +1179,9 @@ class HostPublication:
         if parent is not None:
             self.measured["parent_reference"] = parent
             self.header["parent_run_id"] = parent["record_id"]
+        from .host_finetune import finetune_results
         from .native_workspace_projection import RUN_ATTEMPT
+        from .tuning_adapters import save_objective_tuning_result
 
         self.context.run(self.publish, self.path, self.measured, self.result, self.header, inputs=self.inputs)
         if (attempt := RUN_ATTEMPT.get()) is not None:
@@ -1187,6 +1189,13 @@ class HostPublication:
         if self.header["parent_run_id"] is not None:
             for metadata in self.result.per_dataset.values():
                 metadata.update(native_run_id=metadata["run_id"], run_id=self.header["parent_run_id"])
+        if searches := finetune_results(self.result._dagml_refit_artifacts):
+            run_id = next(iter(self.result.per_dataset.values()))["run_id"]
+            chains = {row["chain_id"] for row in self.result.predictions._buffer if row.get("chain_id")}
+            chain_id = chains.pop() if len(chains) == 1 else None
+            for search in searches:
+                save_objective_tuning_result(self.path, search, name="finetune_params", metadata=search.trials[0].diagnostics,
+                                             run_id=run_id, chain_id=chain_id, check_labels=False)
 
 
 def _attach_receipt(

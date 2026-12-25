@@ -807,6 +807,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused before the run, with the class to use instead. SDK 1.10.0 refused both.
 - After `finetune_params`, `best_params` gives the selected values on the
   rows of the final model. It was empty. The other rows stay empty.
+- The searches of `finetune_params` can be read. `result.tuning_results` has one search
+  for each model and fold and one for the final model, with the space, the best
+  parameters and every trial (number, parameters, score, state). `result.tuning_result`
+  and `tuning_best_params` give the search of the final model; they were empty. The
+  workspace keeps the searches: `WorkspaceStore.list_tuning_results()` and
+  `load_tuning_result(id)`.
 - An `n4m.roles` model is refused before the run when a stack reads its
   predictions. The message names the model. SDK 1.10.0 failed during the first
   fit. Models in branches without a merge, or after `{"merge": "features"}`,
