@@ -35,7 +35,7 @@ pub(crate) fn execute_dataset_package_methods_training(
             )
         })
         .collect();
-    crate::methods::register_host_feature_store(
+    let store = crate::methods::register_host_feature_store(
         &mut controllers,
         runtime.clone(),
         operands,
@@ -76,7 +76,7 @@ pub(crate) fn execute_dataset_package_methods_training(
             )))
             .map_err(|error| error.to_string())?;
     }
-    execute_training(TrainingExecutionInput {
+    let mut outcome = execute_training(TrainingExecutionInput {
         request: training_request,
         outcome_id: outcome_id.to_string(),
         run_id,
@@ -89,5 +89,16 @@ pub(crate) fn execute_dataset_package_methods_training(
         warnings: provider.unused_input_warnings(),
         diagnostics: BTreeMap::new(),
     })
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    // The controllers know only after the run which fits had no row of their own.
+    let warnings = store.warnings().map_err(|error| error.to_string())?;
+    if !warnings.is_empty() {
+        outcome.warnings.extend(warnings);
+        outcome.warnings.sort();
+        outcome.outcome_fingerprint = outcome
+            .compute_fingerprint()
+            .map_err(|error| error.to_string())?;
+        outcome.validate().map_err(|error| error.to_string())?;
+    }
+    Ok(outcome)
 }

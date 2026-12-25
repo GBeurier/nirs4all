@@ -239,6 +239,25 @@ impl Layout {
         })
     }
 
+    /// Layout of the rows of two chains put back together. A column keeps its
+    /// identity only when both chains give it the same one.
+    pub fn rows_joined(kept: &Self, flagged: &Self) -> Result<Self> {
+        if !kept.paired.is_empty() {
+            return Err(invalid(
+                "a branch by filter or by tag cannot transport a paired transfer domain",
+            ));
+        }
+        let mut layout = kept.clone();
+        if kept.columns != flagged.columns || kept.derived_axis != flagged.derived_axis {
+            layout.columns = None;
+            layout.derived_axis = None;
+        }
+        if kept.blocks != flagged.blocks {
+            layout.blocks = None;
+        }
+        Ok(layout)
+    }
+
     pub fn append(&mut self, generated: &[SampleId], parents: &[SampleId]) {
         self.parents.extend(
             generated

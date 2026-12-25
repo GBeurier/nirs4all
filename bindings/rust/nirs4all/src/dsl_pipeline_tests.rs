@@ -900,3 +900,296 @@ fn listed_folds_that_break_a_rule_are_refused() {
         assert!(error.contains(expected), "{error} lacks {expected}");
     }
 }
+
+const MSC: &str = "n4m:preprocessing.scatter.msc";
+
+/// It learns from the training rows, and flags five of the twelve rows of `data`.
+fn leverage() -> Value {
+    json!({"class": "n4m:filters.high_leverage", "params": {"n_components": 2, "threshold_multiplier": 1.0}})
+}
+
+/// It flags the rows whose highest value is above `max_value`.
+fn below(max_value: f64) -> Value {
+    json!({"class": "n4m:filters.spectral_quality", "params": {"max_value": max_value}})
+}
+
+/// Rows that `filter` keeps go to `kept`, the others to `flagged`.
+fn by_filter(filter: Value, kept: Value, flagged: Value) -> Value {
+    json!([
+        {"branch": {"by_filter": filter, "names": ["low", "high"], "steps": {"low": kept, "high": flagged}}},
+        {"merge": "features"},
+        {"model": {"class": RIDGE, "params": {"alpha": 0.5}}},
+    ])
+}
+
+fn warnings(record: &Value) -> Vec<String> {
+    serde_json::from_value(record["training_outcome"]["warnings"].clone()).unwrap()
+}
+
+/// Rows that a filter flagged in each fold and in the refit.
+fn flagged(record: &Value) -> BTreeMap<String, f64> {
+    let lineage = record["training_outcome"]["lineage"].as_array().unwrap();
+    lineage
+        .iter()
+        .filter_map(|node| {
+            let count = node["metrics"]["native_flagged_rows"].as_f64()?;
+            Some((node["fold_id"].as_str().unwrap_or("refit").into(), count))
+        })
+        .collect()
+}
+
+/// The values of row `i` of `data()`.
+fn values(data: &Value, i: usize) -> Vec<f64> {
+    serde_json::from_value(data["dataset"]["sources"][0]["array"]["values"][i].clone()).unwrap()
+}
+
+/// Both chains hold the same step, which learns nothing: the join must give each
+/// row once, in its place, in every fold, in the refit and for new rows.
+#[test]
+fn a_row_branch_puts_every_row_back_in_its_place() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let snv = json!([{"class": SNV}]);
+    let branched = run(by_filter(leverage(), snv.clone(), snv.clone()), &data).unwrap();
+    let plain = run(
+        json!([{"class": SNV}, {"model": {"class": RIDGE, "params": {"alpha": 0.5}}}]),
+        &data,
+    )
+    .unwrap();
+    assert!(flagged(&branched)
+        .values()
+        .all(|count| (1.0..8.0).contains(count)));
+    assert_eq!(flagged(&branched).len(), 4);
+    assert_eq!(oof(&branched), oof(&plain));
+    assert_eq!(predict(&branched), predict(&plain));
+    assert_eq!(warnings(&branched), Vec::<String>::new());
+
+    // The rows of each mark take their own chain: MSC for one mark moves the result.
+    let routed = run(by_filter(leverage(), snv, json!([{"class": MSC}])), &data).unwrap();
+    assert_ne!(oof(&routed), oof(&plain));
+    let retrained = run_pipeline(
+        &json!({"dataset": data, "pipeline": routed["config"]["pipeline"]}),
+        "spectra",
+        &library(),
+        "dsl-retrain",
+    )
+    .unwrap();
+    assert_eq!(oof(&retrained), oof(&routed));
+    assert_eq!(predict(&retrained), predict(&routed));
+}
+
+/// `tag` then `by_tag` is the same analysis, and one list of steps marks the rows
+/// without separating them.
+#[test]
+fn a_tag_routes_rows_or_only_counts_them() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let model = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
+    let (kept, high) = (
+        json!([{"class": SNV}]),
+        json!([{"class": MSC}, {"class": SCALE}]),
+    );
+    let filtered = run(by_filter(leverage(), kept.clone(), high.clone()), &data).unwrap();
+    let tagged = run(
+        json!([{"tag": {"outlier": leverage()}},
+            {"branch": {"by_tag": "outlier", "values": {"far": true, "near": false}, "steps": {"far": high, "near": kept}}},
+            {"merge": "concat"}, model]),
+        &data,
+    )
+    .unwrap();
+    assert_eq!(oof(&tagged), oof(&filtered));
+    assert_eq!(predict(&tagged), predict(&filtered));
+    assert_eq!(flagged(&tagged), flagged(&filtered));
+
+    // A filter that reads y, and one that stores no state, can only count.
+    let plain = run(json!([{"class": SCALE}, model]), &data).unwrap();
+    for filter in ["filters.y_outlier", "filters.x_outlier"] {
+        let filter = json!({"class": format!("n4m:{filter}")});
+        let counted = run(json!([{"tag": filter}, {"class": SCALE}, model]), &data).unwrap();
+        assert_eq!(oof(&counted), oof(&plain));
+        assert_eq!(predict(&counted), predict(&plain));
+        assert_eq!(flagged(&counted).len(), 4);
+        let scale = json!([{"class": SCALE}]);
+        run(by_filter(filter, scale.clone(), scale), &data).unwrap_err();
+    }
+}
+
+/// The filter and the chains learn from the training rows of the fold only: one
+/// validation row that changes its branch moves no other row of its fold.
+#[test]
+fn a_validation_row_changes_no_mark_and_no_state_of_its_fold() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = data();
+    let recipe = || {
+        by_filter(
+            leverage(),
+            json!([{"class": SCALE}]),
+            json!([{"class": MSC}]),
+        )
+    };
+    let before = run(recipe(), &data).unwrap();
+    // Row 4 is in fold f1, with the rows 1, 7 and 10.
+    let moved = (0..7).map(|j| f64::from(j) * 9.0 - 20.0 * f64::from(j % 2));
+    data["dataset"]["sources"][0]["array"]["values"][4] = json!(moved.collect::<Vec<_>>());
+    let after = run(recipe(), &data).unwrap();
+    let (first, second) = (&oof(&before)[0], &oof(&after)[0]);
+    for i in [1, 7, 10] {
+        assert_eq!(first[&row(i)], second[&row(i)]);
+    }
+    assert_ne!(first[&row(4)], second[&row(4)]);
+    assert_ne!(
+        first[&row(0)],
+        second[&row(0)],
+        "the row trains the other folds"
+    );
+}
+
+/// Marks belong to one variant: each choice of the filter gives the numbers that
+/// it gives alone.
+#[test]
+fn each_variant_uses_its_own_marks() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let recipe = |max: Value| {
+        let mut filter = below(0.0);
+        filter["params"]["max_value"] = max;
+        by_filter(filter, json!([{"class": SNV}]), json!([{"class": SCALE}]))
+    };
+    let both = run(recipe(json!({"_or_": [1.96, 2.83]})), &data).unwrap();
+    let alone = [1.96, 2.83].map(|max| run(recipe(json!(max)), &data).unwrap());
+    let blocks = oof(&both);
+    assert_eq!(blocks, [oof(&alone[0]).remove(0), oof(&alone[1]).remove(0)]);
+    assert_ne!(blocks[0], blocks[1]);
+    assert_eq!(predict(&both), predict(&alone[selected(&both)]));
+}
+
+/// Row 8 has the highest value of the data. In its own fold, no training row is
+/// flagged: the branch learns from all training rows, as if there was no branch.
+#[test]
+fn a_branch_without_training_rows_learns_from_all_of_them_and_says_so() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let scale = json!([{"class": SCALE}]);
+    let ridge = json!({"model": {"class": RIDGE, "params": {"alpha": 0.5}}});
+    let plain = run(json!([{"class": SCALE}, ridge]), &data).unwrap();
+    let record = run(by_filter(below(3.02), scale.clone(), scale.clone()), &data).unwrap();
+    let counts = [
+        ("fold:declared:0", 1.0),
+        ("fold:declared:1", 1.0),
+        ("fold:declared:2", 0.0),
+        ("refit", 1.0),
+    ];
+    let counts = counts.map(|(fold, count)| (fold.to_string(), count));
+    assert_eq!(flagged(&record), BTreeMap::from(counts));
+    for i in [2, 5, 8, 11] {
+        assert_eq!(oof(&record)[0][&row(i)], oof(&plain)[0][&row(i)]);
+    }
+    let [warning] = warnings(&record).try_into().unwrap();
+    assert!(
+        warning.contains("`high`")
+            && warning.contains("1 fit(s) have none: fold:declared:2 (8 rows)"),
+        "{warning}"
+    );
+
+    // No row at all, in any fit: the rows of the other branch come back once.
+    let record = run(by_filter(below(99.0), scale.clone(), scale.clone()), &data).unwrap();
+    assert_eq!(oof(&record), oof(&plain));
+    assert_eq!(predict(&record), predict(&plain));
+    let [warning] = warnings(&record).try_into().unwrap();
+    assert!(
+        warning.contains("4 fit(s) have none") && warning.contains("refit (12 rows)"),
+        "{warning}"
+    );
+    // SNV learns nothing from the rows: nothing to say.
+    let record = run(
+        by_filter(below(99.0), scale, json!([{"class": SNV}])),
+        &data,
+    )
+    .unwrap();
+    assert_eq!(oof(&record), oof(&plain));
+    assert_eq!(warnings(&record), Vec::<String>::new());
+}
+
+/// New rows take the branch of their own mark, also when one branch gets none.
+#[test]
+fn new_rows_do_not_depend_on_the_rows_beside_them() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let record = run(
+        by_filter(
+            leverage(),
+            json!([{"class": SCALE}, {"class": SNV}]),
+            json!([{"class": MSC}]),
+        ),
+        &data,
+    )
+    .unwrap();
+    let ask = |rows: &[usize]| {
+        let names = rows.iter().map(|i| format!("q{i}")).collect::<Vec<_>>();
+        let x = rows.iter().map(|i| values(&data, *i)).collect::<Vec<_>>();
+        let replay = predict_pipeline(
+            &json!({"model": record, "sample_ids": names, "x": x}),
+            &library(),
+            "dsl-replay",
+        )
+        .unwrap();
+        let rows = &replay["outputs"][0]["predictions"][0]["values"];
+        serde_json::from_value::<Vec<Vec<f64>>>(rows.clone()).unwrap()
+    };
+    let together = ask(&(0..12).collect::<Vec<_>>());
+    for (i, row) in together.iter().enumerate() {
+        assert_eq!(&ask(&[i])[0], row, "row {i}");
+    }
+    let reversed = ask(&(0..12).rev().collect::<Vec<_>>());
+    assert_eq!(reversed.into_iter().rev().collect::<Vec<_>>(), together);
+}
+
+#[test]
+fn a_row_branch_refuses_what_it_cannot_do() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let refused = |dsl: Value, text: &str| {
+        let error = run(dsl, &data).unwrap_err();
+        assert!(error.contains(text), "expected `{text}` in: {error}");
+    };
+    let snv = json!([{"class": SNV}]);
+    let pca = json!([{"class": "n4m:preprocessing.feature_selection.flexible_pca", "params": {"n_components": 2}}]);
+    refused(
+        by_filter(leverage(), snv.clone(), pca),
+        "the branch of the kept rows gives 7 columns, the branch of the flagged rows 2",
+    );
+    // The rows of new samples have no y, and no filter to load.
+    let y = json!({"class": "n4m:filters.y_outlier"});
+    refused(
+        by_filter(y, snv.clone(), snv.clone()),
+        "cannot choose the branch of new rows: it needs y",
+    );
+    let x = json!({"class": "n4m:filters.x_outlier"});
+    refused(by_filter(x, snv.clone(), snv.clone()), "x_outlier");
+
+    // The marks of inner folds are not used: no native controller reads the
+    // out-of-fold predictions of branch models, after a row branch or not.
+    let mut stack = by_filter(leverage(), snv.clone(), snv);
+    let model = json!({"model": {"class": RIDGE}});
+    stack[2] = json!({"branch": {"a": [model], "b": [{"class": SCALE}, model]}});
+    let steps = stack.as_array_mut().unwrap();
+    steps.extend([json!({"merge": "predictions"}), model.clone()]);
+    refused(
+        stack,
+        "`a_oof` is not supported by controller `controller:n4m.regressor`",
+    );
+}

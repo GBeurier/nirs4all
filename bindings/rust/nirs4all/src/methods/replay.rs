@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::{
     methods_native_controller_ids, register_methods, register_methods_for_graph,
     validate_methods_bundle_controls, MethodsNativeRegressionController, MethodsRuntime,
-    METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER,
+    METHODS_BROWSER_CONTROLLER, METHODS_FEATURE_JOIN_CONTROLLER, N4M_TAG_CONTROLLERS,
 };
 use dag_ml_core::data::{
     data_binding_requirement_key, ExternalDataPlanEnvelope, InMemoryDataProvider,
@@ -86,6 +86,9 @@ pub fn execute_loaded_methods_predictor_replay(
     let mut native_controllers = methods_native_controller_ids();
     // The join copies the columns of its branches; it has no fitted state.
     native_controllers.push(ControllerId::new(METHODS_FEATURE_JOIN_CONTROLLER)?);
+    for id in N4M_TAG_CONTROLLERS {
+        native_controllers.push(ControllerId::new(id)?);
+    }
     native_controllers.push(ControllerId::new(METHODS_BROWSER_CONTROLLER)?);
     if input
         .package

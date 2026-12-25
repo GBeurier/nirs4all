@@ -44,6 +44,42 @@ Core adds these rules:
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
   first one.
 
+### Rows of a filter in their own branch
+
+A branch by filter sends the rows that a filter keeps to one chain of steps, and the
+rows that it flags to another. The merge puts every row back in its place:
+
+```json
+[
+  {"branch": {
+    "by_filter": {"class": "n4m:filters.spectral_quality", "params": {"max_value": 2.5}},
+    "names": ["usual", "saturated"],
+    "steps": {
+      "usual": [{"class": "n4m:preprocessing.scatter.snv"}],
+      "saturated": [{"class": "n4m:preprocessing.scatter.msc"}]
+    }
+  }},
+  {"merge": "features"},
+  {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 4}}}
+]
+```
+
+`{"tag": {"high": F}}` followed by `{"branch": {"by_tag": "high", "values": {"usual": false,
+"saturated": true}, "steps": ...}}` gives the same result.
+
+- In each fold and in the refit, the filter and the steps of a branch learn from the
+  training rows only. The filter then marks the validation, test and new rows from
+  their spectra.
+- When a branch gets no training row, its steps learn from all training rows. A
+  warning of the outcome names the fits and gives their number of rows. There is no
+  warning for steps that learn nothing from the rows, such as SNV.
+- Both branches must give the same number of columns.
+- A filter that needs `y`, or that has no stored state, cannot choose the branch of new
+  rows and is refused: `filters.y_outlier`, `filters.x_outlier`, `filters.composite`. A
+  `tag` without a branch accepts them. It changes no result, and the lineage of
+  the outcome gives the number of flagged rows (`native_flagged_rows`).
+- A stack after such a branch is refused.
+
 The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
 retrain are the same functions as below. A `.n4a` archive cannot be written from
 this recipe yet.

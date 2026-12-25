@@ -6,6 +6,12 @@
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for
   revision checks and the requirements for prediction.
+- A recipe in the DAG-ML DSL accepts `tag`, and branches `by_filter` and `by_tag` before
+  `merge: features` or `concat`: the rows that a Methods filter keeps and the rows that it
+  flags take their own steps, in every language. The filter learns again in each fold, and
+  marks new rows from their spectra. See
+  [Rows of a filter in their own branch](docs/native_pipeline_contract.md#rows-of-a-filter-in-their-own-branch)
+  for the refusals and for a branch without training rows.
 - **The stored form of a run has changed.** An experiment held its scores and
   predictions twice, in the files of DAG-ML and in `result_view.json`. It now
   holds only the files of DAG-ML, and every reader takes the rows from them. The

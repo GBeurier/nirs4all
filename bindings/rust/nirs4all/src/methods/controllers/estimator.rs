@@ -26,9 +26,12 @@
 
 #[path = "projection.rs"]
 mod projection;
+#[path = "row_branch.rs"]
+mod row_branch;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
+use row_branch::{RowBranch, RowUse};
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -43,7 +46,7 @@ use sha2::{Digest, Sha256};
 
 use crate::methods::contracts::controller_specs::{
     n4m_controller_id, n4m_host_controller_specs, n4m_role_from_controller_id, N4mRole,
-    METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
+    METHODS_ESTIMATOR_FIT_INPUTS_PARAM, N4M_TAG_CONTROLLERS,
 };
 use crate::methods::{
     MethodsPlsController, MethodsRuntime, METHODS_ABI_MAJOR, METHODS_N4ME_MIN_ABI_MINOR,
@@ -325,11 +328,14 @@ pub fn register_host_feature_store(
         exported: Mutex::default(),
         hydrated: Mutex::default(),
         fitted_classes: Mutex::default(),
+        row_branches: graph.map(row_branch::row_branches).transpose()?,
+        borrowed_fits: Mutex::default(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
             id: ControllerId::new(n4m_controller_id(role).expect("executable roles have ids"))?,
             role,
+            kind: role.node_kind(),
             runtime: runtime.clone(),
             shared: Arc::clone(&shared),
         }))?;
@@ -341,6 +347,17 @@ pub fn register_host_feature_store(
         registry.register(Box::new(MethodsEstimatorController {
             id: ControllerId::new(n4m_controller_id(role).expect("procedure roles have ids"))?,
             role,
+            kind: role.node_kind(),
+            runtime: runtime.clone(),
+            shared: Arc::clone(&shared),
+        }))?;
+    }
+    // A filter in a `tag` step marks the rows and passes all of them.
+    for id in N4M_TAG_CONTROLLERS {
+        registry.register(Box::new(MethodsEstimatorController {
+            id: ControllerId::new(id)?,
+            role: N4mRole::SampleFilter,
+            kind: Some(dag_ml_core::NodeKind::Tag),
             runtime: runtime.clone(),
             shared: Arc::clone(&shared),
         }))?;
@@ -450,6 +467,8 @@ struct FeatureSet {
     /// The fit rows hold targets mixed by an appending augmenter; a
     /// classifier refuses them (no probability-target contract).
     mixed_targets: bool,
+    /// Marks of a `tag` step, or the rows that one chain of a branch takes.
+    rows: RowUse,
 }
 
 impl SharedState {
@@ -537,6 +556,7 @@ impl SharedState {
                 test,
                 fit_scoring,
                 mixed_targets: false,
+                rows: RowUse::Every,
             }));
         }
         let node_id = &task.node_plan.node_id;
@@ -561,16 +581,19 @@ impl SharedState {
                     handle.handle
                 ))
             })?;
+        // A chain of a branch holds some of the rows of its view: the view is
+        // the one of the tag node, which holds them all.
+        let population = features.rows.whole().unwrap_or(&features);
         let fit_view_ids = task
             .data_views
             .get("data:x")
             .and_then(|view| view.sample_ids.as_ref())
             .map(|ids| ids.iter().collect::<BTreeSet<_>>());
         if fit_view_ids.is_some_and(|ids| {
-            !features
+            !population
                 .fit_scoring
                 .as_ref()
-                .unwrap_or(&features.fit)
+                .unwrap_or(&population.fit)
                 .sample_ids
                 .iter()
                 .all(|id| ids.contains(id))
@@ -580,8 +603,8 @@ impl SharedState {
             )));
         }
         for (partition, rows) in [
-            ("validation", &features.validation),
-            ("test", &features.test),
+            ("validation", &population.validation),
+            ("test", &population.test),
         ] {
             let view = task.data_views.get(&format!("data:x:{partition}"));
             if (task.phase == Phase::FitCv || rows.is_some())
@@ -593,7 +616,7 @@ impl SharedState {
                 )));
             }
         }
-        Ok(features)
+        self.take_rows(task, features)
     }
 }
 
@@ -644,6 +667,10 @@ struct SharedState {
     // Same node/phase/fold take-once key as the linear classifier hook.
     // Keep it past the scheduler context so the training bank can take it.
     fitted_classes: FittedClasses,
+    /// The nodes of the branches by filter and by tag. None without a signed graph.
+    row_branches: Option<BTreeMap<dag_ml_core::NodeId, RowBranch>>,
+    /// Fits of each branch that had no row of their own, for the warnings.
+    borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
 
 struct MethodsRunLease {
@@ -1162,6 +1189,8 @@ fn target_column(rows: &NumericView, index: usize) -> Result<NumericView> {
 pub struct MethodsEstimatorController {
     id: ControllerId,
     role: N4mRole,
+    /// Node kind that this controller serves: the one of the role, or `tag`.
+    kind: Option<dag_ml_core::NodeKind>,
     runtime: MethodsRuntime,
     shared: Arc<SharedState>,
 }
@@ -1504,7 +1533,13 @@ impl MethodsEstimatorController {
             } else {
                 None
             };
+        self.shared
+            .note_borrowed_fit(task, &method.info, features)?;
         let apply = |dataset: &NumericView| -> Result<NumericView> {
+            // A partition can have no row for this chain of a branch.
+            if dataset.sample_ids.is_empty() && features.rows.whole().is_some() {
+                return Ok(dataset.clone());
+            }
             let x = matrix(&dataset.x)?;
             let transformed = if let (Some(pipeline), Some(spec)) =
                 (&row_aware, &method.declared.external_parameter)
@@ -1529,22 +1564,77 @@ impl MethodsEstimatorController {
         // transforms the raw scoring view and the prediction rows.
         let fit = apply(&features.fit)?;
         let output = Arc::new(FeatureSet {
-            layout: features.layout.transformed(
-                &method.info,
-                method.declared.axis.as_ref(),
-                &estimator,
-                &context,
-                &features.fit,
-                fit.x.cols,
-            )?,
+            layout: if fit.sample_ids.is_empty() {
+                features.layout.clone()
+            } else {
+                features.layout.transformed(
+                    &method.info,
+                    method.declared.axis.as_ref(),
+                    &estimator,
+                    &context,
+                    &features.fit,
+                    fit.x.cols,
+                )?
+            },
             fit,
             validation: features.validation.as_ref().map(apply).transpose()?,
             test: features.test.as_ref().map(apply).transpose()?,
             fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
             mixed_targets: features.mixed_targets,
+            rows: features.rows.after_transform(),
         });
         let outputs = BTreeMap::from([("x_out".to_string(), self.emit_features(task, output)?)]);
         self.result(task, method, outputs, Scores::default(), artifact)
+    }
+
+    /// Which training rows a fitted filter keeps.
+    fn kept_training_rows(
+        &self,
+        task: &NodeTask,
+        method: &NodeMethod,
+        features: &FeatureSet,
+        context: &Context,
+        estimator: &Estimator,
+    ) -> Result<Vec<bool>> {
+        // Masked placeholder targets are never observations. As in
+        // `fit`, a required target restricts judgement to observed
+        // rows (masked rows pass unchanged; the downstream fit omits
+        // them) and an optional target is omitted when partial.
+        let judged_rows = method.target_rows(&features.fit)?;
+        let partial = judged_rows
+            .y_validity_masks
+            .as_ref()
+            .filter(|masks| masks.iter().any(|row| row.contains(&false)));
+        let y_required = method.supervised();
+        let apply = |rows: &NumericView, with_y: bool| -> Result<Vec<bool>> {
+            let y = with_y
+                .then(|| features.layout.targets(&method.info, rows))
+                .flatten();
+            let y = y.as_deref().map(matrix).transpose()?;
+            let x = matrix(&rows.x)?;
+            operator_clock(|| estimator.apply_mask(context, x, y))
+                .map_err(|error| operator_error("apply_mask", error))
+        };
+        match partial {
+            Some(masks) if y_required => {
+                let observed = masks.iter().map(|row| row[0]).collect::<Vec<_>>();
+                let rows = keep_rows(&judged_rows, &observed);
+                let judged = apply(&rows, true)?;
+                if judged.len() != rows.sample_ids.len() {
+                    return Err(DagMlError::RuntimeValidation(format!(
+                        "native Methods sample filter `{}` returned a mask of the wrong length",
+                        task.node_plan.node_id
+                    )));
+                }
+                let mut judged = judged.into_iter();
+                Ok(observed
+                    .iter()
+                    .map(|&is_observed| !is_observed || judged.next().unwrap_or(false))
+                    .collect())
+            }
+            Some(_) => apply(&features.fit, false),
+            None => apply(&judged_rows, method.info.uses("y")),
+        }
     }
 
     fn sample_filter(
@@ -1558,45 +1648,7 @@ impl MethodsEstimatorController {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
                 let estimator = method.fit(&context, &features.fit, &features.layout, task)?;
-                // Masked placeholder targets are never observations. As in
-                // `fit`, a required target restricts judgement to observed
-                // rows (masked rows pass unchanged; the downstream fit omits
-                // them) and an optional target is omitted when partial.
-                let judged_rows = method.target_rows(&features.fit)?;
-                let partial = judged_rows
-                    .y_validity_masks
-                    .as_ref()
-                    .filter(|masks| masks.iter().any(|row| row.contains(&false)));
-                let y_required = method.supervised();
-                let apply = |rows: &NumericView, with_y: bool| -> Result<Vec<bool>> {
-                    let y = with_y
-                        .then(|| features.layout.targets(&method.info, rows))
-                        .flatten();
-                    let y = y.as_deref().map(matrix).transpose()?;
-                    let x = matrix(&rows.x)?;
-                    operator_clock(|| estimator.apply_mask(&context, x, y))
-                        .map_err(|error| operator_error("apply_mask", error))
-                };
-                let keep = match partial {
-                    Some(masks) if y_required => {
-                        let observed = masks.iter().map(|row| row[0]).collect::<Vec<_>>();
-                        let rows = keep_rows(&judged_rows, &observed);
-                        let judged = apply(&rows, true)?;
-                        if judged.len() != rows.sample_ids.len() {
-                            return Err(DagMlError::RuntimeValidation(format!(
-                                "native Methods sample filter `{}` returned a mask of the wrong length",
-                                task.node_plan.node_id
-                            )));
-                        }
-                        let mut judged = judged.into_iter();
-                        observed
-                            .iter()
-                            .map(|&is_observed| !is_observed || judged.next().unwrap_or(false))
-                            .collect()
-                    }
-                    Some(_) => apply(&features.fit, false)?,
-                    None => apply(&judged_rows, method.info.uses("y"))?,
-                };
+                let keep = self.kept_training_rows(task, method, features, &context, &estimator)?;
                 if !keep.contains(&true) {
                     return Err(DagMlError::RuntimeValidation(format!(
                         "native Methods sample filter `{}` removed every training row",
@@ -1634,6 +1686,7 @@ impl MethodsEstimatorController {
                     test: features.test.clone(),
                     fit_scoring,
                     mixed_targets: features.mixed_targets,
+                    rows: RowUse::Every,
                 });
                 (
                     output,
@@ -1899,6 +1952,7 @@ impl MethodsEstimatorController {
                     test: features.test.clone(),
                     fit_scoring: Some(raw),
                     mixed_targets: features.mixed_targets || mixes,
+                    rows: RowUse::Every,
                 })
             }
             Phase::Predict => Arc::clone(features),
@@ -1947,6 +2001,7 @@ impl MethodsEstimatorController {
                 test: features.test.as_ref().map(project).transpose()?,
                 fit_scoring: features.fit_scoring.as_ref().map(project).transpose()?,
                 mixed_targets: features.mixed_targets,
+                rows: RowUse::Every,
             };
             &selected
         } else {
@@ -2378,7 +2433,7 @@ impl RuntimeController for MethodsEstimatorController {
                     task.fold_id.clone(),
                 ));
         }
-        if Some(&task.node_plan.kind) != self.role.node_kind().as_ref() {
+        if Some(&task.node_plan.kind) != self.kind.as_ref() {
             return Err(DagMlError::RuntimeValidation(format!(
                 "native Methods {} controller cannot serve {:?} node `{}`",
                 self.role.as_str(),
@@ -2419,6 +2474,9 @@ impl RuntimeController for MethodsEstimatorController {
             N4mRole::Transformer | N4mRole::Selector => self.transform(task, &method, &features),
             N4mRole::Regressor | N4mRole::Classifier => {
                 self.model(task, &method, &features, &prediction_ports[0])
+            }
+            N4mRole::SampleFilter if self.kind == Some(dag_ml_core::NodeKind::Tag) => {
+                self.tag(task, &method, &features)
             }
             N4mRole::SampleFilter => self.sample_filter(task, &method, &features),
             role => Err(DagMlError::RuntimeValidation(format!(
@@ -2671,6 +2729,8 @@ mod tests {
             exported: Mutex::default(),
             hydrated: Mutex::default(),
             fitted_classes: Mutex::default(),
+            row_branches: None,
+            borrowed_fits: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
         let second_run = RunId::new("run:second").unwrap();
@@ -2692,6 +2752,7 @@ mod tests {
                 test: None,
                 fit_scoring: None,
                 mixed_targets: false,
+                rows: RowUse::Every,
             })
         };
         let retained = VariantId::new("variant:retained").unwrap();
@@ -7197,6 +7258,45 @@ fn join_feature_datasets(branches: &[&NumericView]) -> Result<NumericView> {
     ))
 }
 
+/// Join the columns of branches that hold the same rows.
+fn join_columns(branches: &[Arc<FeatureSet>]) -> Result<FeatureSet> {
+    let fit = join_feature_datasets(&branches.iter().map(|b| &b.fit).collect::<Vec<_>>())?;
+    let join_companion =
+        |select: fn(&FeatureSet) -> Option<&NumericView>| -> Result<Option<NumericView>> {
+            if branches.iter().all(|branch| select(branch).is_none()) {
+                return Ok(None);
+            }
+            let rows = branches
+                .iter()
+                .map(|branch| {
+                    let rows = select(branch).ok_or_else(|| {
+                        DagMlError::RuntimeValidation(
+                            "feature join prediction populations disagree".into(),
+                        )
+                    })?;
+                    if rows.x.cols != branch.fit.x.cols {
+                        return Err(DagMlError::RuntimeValidation(
+                            "feature join fit/prediction widths disagree".into(),
+                        ));
+                    }
+                    Ok(rows)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Some(join_feature_datasets(&rows)?))
+        };
+    let validation = join_companion(|branch| branch.validation.as_ref())?;
+    let test = join_companion(|branch| branch.test.as_ref())?;
+    Ok(FeatureSet {
+        layout: Layout::joined(branches)?,
+        fit,
+        validation,
+        test,
+        fit_scoring: None,
+        mixed_targets: false,
+        rows: RowUse::Every,
+    })
+}
+
 impl RuntimeController for MethodsFeatureJoinController {
     fn controller_id(&self) -> &ControllerId {
         &self.id
@@ -7301,33 +7401,16 @@ impl RuntimeController for MethodsFeatureJoinController {
                 "feature join cannot combine train augmentation with branches".into(),
             ));
         }
-        let fit = join_feature_datasets(&branches.iter().map(|b| &b.fit).collect::<Vec<_>>())?;
-        let join_companion =
-            |select: fn(&FeatureSet) -> Option<&NumericView>| -> Result<Option<NumericView>> {
-                if branches.iter().all(|branch| select(branch).is_none()) {
-                    return Ok(None);
-                }
-                let rows = branches
-                    .iter()
-                    .map(|branch| {
-                        let rows = select(branch).ok_or_else(|| {
-                            DagMlError::RuntimeValidation(
-                                "feature join prediction populations disagree".into(),
-                            )
-                        })?;
-                        if rows.x.cols != branch.fit.x.cols {
-                            return Err(DagMlError::RuntimeValidation(
-                                "feature join fit/prediction widths disagree".into(),
-                            ));
-                        }
-                        Ok(rows)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(Some(join_feature_datasets(&rows)?))
-            };
-        let validation = join_companion(|branch| branch.validation.as_ref())?;
-        let test = join_companion(|branch| branch.test.as_ref())?;
-        let blocks = serde_json::json!(inputs.iter().zip(&branches).map(|(input, data)| serde_json::json!({"branch_id":input.branch_id,"column_count":data.fit.x.cols})).collect::<Vec<_>>());
+        let rows = row_branch::join_rows(&branches)?;
+        let column_counts = match &rows {
+            Some(joined) => vec![joined.fit.x.cols; branches.len()],
+            None => branches.iter().map(|b| b.fit.x.cols).collect(),
+        };
+        let joined = match rows {
+            Some(joined) => joined,
+            None => join_columns(&branches)?,
+        };
+        let blocks = serde_json::json!(inputs.iter().zip(&column_counts).map(|(input, count)| serde_json::json!({"branch_id":input.branch_id,"column_count":count})).collect::<Vec<_>>());
         let before = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(
@@ -7337,7 +7420,7 @@ impl RuntimeController for MethodsFeatureJoinController {
         let after = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(
-                &serde_json::json!({"joined_columns":fit.x.cols})
+                &serde_json::json!({"joined_columns":joined.fit.x.cols})
             )?)
         );
         let handle = HandleRef {
@@ -7352,20 +7435,7 @@ impl RuntimeController for MethodsFeatureJoinController {
             .entry(FeatureScope::from_task(task))
             .or_default()
             .handles
-            .insert(
-                handle.handle,
-                (
-                    self.id.clone(),
-                    Arc::new(FeatureSet {
-                        layout: Layout::joined(&branches)?,
-                        fit,
-                        validation,
-                        test,
-                        fit_scoring: None,
-                        mixed_targets: false,
-                    }),
-                ),
-            );
+            .insert(handle.handle, (self.id.clone(), Arc::new(joined)));
         // Reuse the native result/lineage constructor; no method or fit is invoked.
         let mut result = MethodsEstimatorController::result_with_flags(
             &self.id,

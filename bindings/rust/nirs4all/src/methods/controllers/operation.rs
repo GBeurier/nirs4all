@@ -389,6 +389,7 @@ impl FeatureStore {
                 test: companion(input.test.as_ref(), output.test, "test")?,
                 fit_scoring,
                 mixed_targets: false,
+                rows: input.rows.after_transform(),
             };
             let handle = self.0.next_handle.fetch_add(1, Ordering::SeqCst) + 1;
             for value in result

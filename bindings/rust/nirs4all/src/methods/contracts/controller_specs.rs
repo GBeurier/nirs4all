@@ -45,10 +45,23 @@ pub fn n4m_controller_id(role: N4mRole) -> Option<&'static str> {
     }
 }
 
+/// Controllers of a sample filter in a `tag` step, which marks rows and removes
+/// none. [`N4mManifestMethod::tag_controller_id`] gives the one of a filter.
+pub const N4M_TAG_CONTROLLERS: [&str; 3] = [
+    "controller:n4m.row_tag",
+    "controller:n4m.row_tag_with_y",
+    "controller:n4m.row_tag_unstored",
+];
+
 pub fn n4m_role_from_controller_id(controller_id: &str) -> Option<N4mRole> {
     N4M_GRAPH_ROLES
         .into_iter()
         .find(|role| n4m_controller_id(*role) == Some(controller_id))
+        .or_else(|| {
+            N4M_TAG_CONTROLLERS
+                .contains(&controller_id)
+                .then_some(N4mRole::SampleFilter)
+        })
 }
 
 /// Roles that lower to a graph node, in controller derivation order.
@@ -87,6 +100,9 @@ pub struct N4mManifestMethod {
     pub node_kinds: Vec<NodeKind>,
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
+    /// What a fit leaves in the state. Empty or `width`: nothing of the rows.
+    #[serde(default)]
+    pub state_format: String,
     #[serde(default)]
     pub required_when: Vec<InputCondition>,
     #[serde(default)]
@@ -172,6 +188,21 @@ impl N4mManifestMethod {
         self.inputs
             .get(input)
             .is_some_and(|requirement| requirement != "none")
+    }
+
+    /// The `tag` controller of this filter. Only the first one can mark new rows:
+    /// from X alone, with a stored state.
+    pub fn tag_controller_id(&self) -> &'static str {
+        let needs_y = self
+            .inputs
+            .get("y")
+            .is_some_and(|usage| usage == "required");
+        let [marks_new_rows, with_y, unstored] = N4M_TAG_CONTROLLERS;
+        match needs_y {
+            true => with_y,
+            false if self.capabilities.contains("serializable") => marks_new_rows,
+            false => unstored,
+        }
     }
 
     pub fn param(&self, name: &str) -> Option<&NativeParam> {
@@ -425,6 +456,48 @@ impl N4mManifest {
         join.output_ports = Some(manifest_kind_template(&NodeKind::Transform).output_ports);
         specs.push(join);
         Ok(specs)
+    }
+
+    /// Specs of the `tag` controllers. They are separate from the role
+    /// controllers: a request lists them only when its recipe has a `tag` step.
+    pub fn tag_controller_specs(&self) -> Vec<HostControllerSpec> {
+        let exclude = manifest_kind_template(&NodeKind::Exclude);
+        let version = format!("n4m-abi-{}", self.abi);
+        let filters = self.methods.iter();
+        let filters = filters.filter(|method| method.roles.contains(&N4mRole::SampleFilter));
+        N4M_TAG_CONTROLLERS
+            .into_iter()
+            .filter_map(|id| {
+                let refs = filters
+                    .clone()
+                    .filter(|method| method.tag_controller_id() == id)
+                    .map(|method| format!("{N4M_OPERATOR_REF_PREFIX}{}", method.method_id))
+                    .collect::<BTreeSet<_>>();
+                let mut inputs = exclude.input_ports.clone();
+                match id == N4M_TAG_CONTROLLERS[1] {
+                    true => inputs[1].cardinality = PortCardinality::One,
+                    false => inputs.truncate(1),
+                }
+                let mut spec = HostControllerSpec::new(id, version.clone(), NodeKind::Tag);
+                spec.rng_policy = RngPolicy::ExternallyDeterministic;
+                spec.input_ports = Some(inputs);
+                spec.output_ports = Some(exclude.output_ports.clone());
+                if id == N4M_TAG_CONTROLLERS[0] {
+                    spec.added_capabilities = BTreeSet::from([
+                        ControllerCapability::Stateful,
+                        ControllerCapability::EmitsArtifacts,
+                        ControllerCapability::SupportsPortableFullRefit,
+                    ]);
+                }
+                (!refs.is_empty()).then(|| {
+                    spec.operator_selectors = vec![OperatorSelector {
+                        refs,
+                        ..OperatorSelector::default()
+                    }];
+                    spec
+                })
+            })
+            .collect()
     }
 }
 

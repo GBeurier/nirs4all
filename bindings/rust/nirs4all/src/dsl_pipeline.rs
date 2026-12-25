@@ -43,9 +43,14 @@ impl Catalog {
             .map_err(|e| e.to_string())?;
         let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
         let manifest = N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
-        let controllers = manifest
+        let mut specs = manifest
             .host_controller_specs()
-            .and_then(|specs| specs.iter().map(|spec| spec.derive()).collect())
+            .map_err(|e| e.to_string())?;
+        specs.extend(manifest.tag_controller_specs());
+        let controllers = specs
+            .iter()
+            .map(|spec| spec.derive())
+            .collect::<dag_ml_core::Result<_>>()
             .map_err(|e| e.to_string())?;
         Ok(Self {
             manifest,
@@ -54,7 +59,7 @@ impl Catalog {
     }
 
     /// The role of a method where the DSL places it. A method has at most one
-    /// role for each kind of node.
+    /// role for each kind of node. A `tag` step holds a sample filter.
     fn role(&self, method_id: &str, kind: &NodeKind) -> Result<&'static str, String> {
         self.manifest
             .methods
@@ -63,7 +68,10 @@ impl Catalog {
             .ok_or_else(|| format!("unknown native method {method_id}"))?
             .roles
             .iter()
-            .find(|role| role.node_kind().as_ref() == Some(kind))
+            .find(|role| match kind {
+                NodeKind::Tag => role.as_str() == "sample_filter",
+                kind => role.node_kind().as_ref() == Some(kind),
+            })
             .map(|role| role.as_str())
             .ok_or_else(|| format!("{method_id} cannot be used as a {kind:?} step"))
     }
@@ -311,6 +319,17 @@ pub(super) fn run_dsl_pipeline(
         )?;
     }
     check_terminal_role(&request, task)?;
+    // A recipe without `tag` keeps its request and its fingerprint.
+    if !request
+        .graph
+        .nodes
+        .iter()
+        .any(|node| node.kind == NodeKind::Tag)
+    {
+        request
+            .controller_manifests
+            .retain(|manifest| manifest.operator_kind != NodeKind::Tag);
+    }
     request
         .campaign
         .metadata
