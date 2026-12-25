@@ -36,8 +36,8 @@ pytestmark = [
 
 #: The envelopes hold models of n4m 1.10.1, and a retrain uses the defaults of 1.10.0. This method itself changed since.
 _RETRAINED = {
-    # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (1.000001 a'a).
-    "mir_pls": [1.8468929327378063, 2.7639608425040114, -0.14170412935041],
+    # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (a'a).
+    "mir_pls": [1.846893474224046, 2.763962301058161, -0.14170557646123205],
 }
 
 
