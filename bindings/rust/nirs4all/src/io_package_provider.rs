@@ -1390,7 +1390,8 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
     fn numeric_view(&self, request: &NumericViewRequest) -> dag_ml_core::Result<NumericViewData> {
         self.preflight_numeric_view(request)?;
         // PLAN runs before the node scheduler has allocated view handles.
-        // Materialize the exact ordered universe selected by DAG's split task.
+        // Materialize the exact ordered universe selected by DAG's split task: all the
+        // training rows, or those of one fold for the inner folds of a search.
         let fit = if request.phase == Phase::Plan {
             let ids = request
                 .fit_view
@@ -1400,12 +1401,11 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>();
-            if !ids.iter().map(String::as_str).eq(self
-                .relations
-                .records
-                .iter()
-                .map(|r| r.sample_id.as_str()))
-            {
+            let records = self.relations.records.iter();
+            let mut left = records
+                .map(|record| record.sample_id.as_str())
+                .collect::<BTreeSet<_>>();
+            if ids.is_empty() || !ids.iter().all(|id| left.remove(id.as_str())) {
                 return Err(dag_ml_core::DagMlError::RuntimeValidation(
                     "split scope differs from training relations".into(),
                 ));

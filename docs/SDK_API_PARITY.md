@@ -65,7 +65,7 @@ Limits of the shared functions:
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
 | Search the pipelines and the parameters of their models | `nirs4all.run` with `tuning`, `core.run_pipeline` with `tuning` in the recipe | `nirs4all_run_pipeline` with `tuning` in the recipe | `runPipeline` with `tuning` in the recipe | `runPipeline` in Node.js with `tuning` in the recipe |
-| Search the parameters inside each training fold | `nirs4all.run` with `finetune_params` | — | — | — |
+| Search the parameters inside each training fold | `nirs4all.run` with `finetune_params`, `core.run_pipeline` with `finetune_params` in the model step | `nirs4all_run_pipeline` with `finetune_params` in the model step | `runPipeline` with `finetune_params` in the model step | `runPipeline` in Node.js with `finetune_params` in the model step |
 | Native search | `core.tune` | `nirs4all_tune` | `tune` | `tune` in Node.js, `tuneBrowser` in a browser |
 | Resume a study | `core.resume_tuning` | `nirs4all_resume_tuning` | `resumeTuning` | `resume()` of the result |
 | Make a list of parameter combinations | `core.generate` | `nirs4all_generate` | `generate` | `generate` in Node.js |

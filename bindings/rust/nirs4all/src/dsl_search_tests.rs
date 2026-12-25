@@ -54,20 +54,28 @@ type Score = fn(&[(f64, f64)]) -> f64;
 /// The mean over the folds of `score`, from the out-of-fold rows of one run.
 fn fold_mean(record: &Value, data: &Value, score: Score) -> f64 {
     let rows = oof(record).swap_remove(0);
-    let mut folds = BTreeMap::<String, Vec<(f64, f64)>>::new();
-    for (i, id) in data["dataset"]["sample_ids"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
-        if let Some(value) = rows.get(id.as_str().unwrap()) {
-            let truth = data["dataset"]["y"]["values"][i].as_f64().unwrap();
-            let fold = data["fold_ids"][i].as_str().unwrap().to_string();
-            folds.entry(fold).or_default().push((truth, value[0]));
-        }
-    }
-    folds.values().map(|rows| score(rows)).sum::<f64>() / folds.len() as f64
+    let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+    let truth = &data["dataset"]["y"]["values"];
+    let folds = folds(record).into_values().map(|held| {
+        let of = |id: &String| ids.iter().position(|one| one == id).unwrap();
+        let held = held.iter();
+        let held = held.map(|id| (truth[of(id)].as_f64().unwrap(), rows[id][0]));
+        score(&held.collect::<Vec<_>>())
+    });
+    let folds = folds.collect::<Vec<_>>();
+    folds.iter().sum::<f64>() / folds.len() as f64
+}
+
+/// The held-out rows of each fold of a run.
+fn folds(record: &Value) -> BTreeMap<String, Vec<String>> {
+    let set = &record["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+    let folds = set.as_array().unwrap().iter().map(|fold| {
+        (
+            fold["fold_id"].as_str().unwrap().to_string(),
+            serde_json::from_value(fold["validation_sample_ids"].clone()).unwrap(),
+        )
+    });
+    folds.collect()
 }
 
 fn rmse(rows: &[(f64, f64)]) -> f64 {
@@ -408,4 +416,220 @@ fn a_space_that_the_models_cannot_take_is_refused() {
         let error = tuned(&models(), &tuning, &data, &json!({})).unwrap_err();
         assert!(error.contains(words), "expected `{words}` in: {error}");
     }
+}
+
+/// The recipe with this search in its last step, the model.
+fn finetuned(mut dsl: Value, search: Value, data: &Value) -> Result<Value, String> {
+    let model = dsl.as_array_mut().unwrap().last_mut().unwrap();
+    model["finetune_params"] = search;
+    run(dsl, data)
+}
+
+fn searches(record: &Value) -> &Vec<Value> {
+    record["training_outcome"]["fold_searches"]
+        .as_array()
+        .unwrap()
+}
+
+/// `data` where the rows `held` left the training rows.
+fn without(data: &Value, held: &[String]) -> Value {
+    let mut data = data.clone();
+    for i in 0..12 {
+        let id = data["dataset"]["sample_ids"][i].as_str().unwrap();
+        if held.iter().any(|one| one == id) {
+            data["dataset"]["partitions"]["values"][i] = json!("test");
+            data["fold_ids"][i] = Value::Null;
+        }
+    }
+    data
+}
+
+/// Each search against the Methods optimiser called here, whose trials are plain
+/// runs on data where the rows outside the scope are not training rows. The first
+/// fold and the final model are compared.
+#[test]
+fn each_fold_searches_as_the_methods_optimiser_on_its_own_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let splitter =
+        json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 3}}});
+    // More trials than the start of TPE, so that a score changes the next draw.
+    for (split, n_trials) in [(None, 13), (Some(splitter), 4)] {
+        let mut data = data();
+        // Without this part, the smallest alpha wins everywhere.
+        for i in 0..12 {
+            let y = &mut data["dataset"]["y"]["values"][i];
+            *y = json!(y.as_f64().unwrap() + [-0.5, 0.5, 0.0, 0.5][i % 4]);
+        }
+        if split.is_some() {
+            data["fold_ids"] = json!(vec![Value::Null; 12]);
+        }
+        let fixed = |alpha: Option<f64>| {
+            let mut params = json!({"scale_x": false});
+            if let Some(alpha) = alpha {
+                params["alpha"] = json!(alpha);
+            }
+            let steps = [
+                json!({"class": SCALE}),
+                json!({"model": {"class": RIDGE, "params": params}}),
+            ];
+            Value::from_iter(split.iter().cloned().chain(steps))
+        };
+        let search = json!({"engine": "n4m", "seed": 7, "n_trials": n_trials,
+            "model_params": {"alpha": {"type": "float", "low": 0.001, "high": 10, "log": true}}});
+        let record = finetuned(fixed(None), search.clone(), &data).unwrap();
+        let outer = folds(&record);
+        let scopes = outer.iter().map(|(fold, held)| (json!(fold), held.clone()));
+        let scopes = scopes
+            .chain([(Value::Null, Vec::new())])
+            .collect::<Vec<_>>();
+        assert_eq!(searches(&record).len(), scopes.len());
+
+        let mut space = n4m::SearchSpace::new().unwrap();
+        space
+            .add_float("model.alpha", 0.001, 10.0, 0.0, true)
+            .unwrap();
+        let winners = searches(&record)
+            .iter()
+            .map(|one| one["params"].to_string());
+        assert!(winners.collect::<BTreeSet<_>>().len() > 1);
+        for (found, (fold, held)) in searches(&record).iter().zip(scopes).step_by(3) {
+            let rows = without(&data, &held);
+            let options = n4m::OptimizerOptions {
+                sampler: n4m::Sampler::Tpe,
+                seed: 7,
+                ..Default::default()
+            };
+            let context = n4m::Context::new().unwrap();
+            let optimizer = n4m::Optimizer::new(&context, &space, &options).unwrap();
+            let mut best = (f64::INFINITY, 0.0);
+            for trial in found["trials"].as_array().unwrap() {
+                let asked = optimizer.ask().unwrap();
+                let (id, alpha) = (asked.id().unwrap(), asked.float("model.alpha").unwrap());
+                assert_eq!(model_of(trial).1, json!({"alpha": alpha}));
+                let score = fold_mean(&run(fixed(Some(alpha)), &rows).unwrap(), &rows, rmse);
+                assert!((trial["score"].as_f64().unwrap() - score).abs() < 1e-12);
+                optimizer.tell(id, score).unwrap();
+                if score < best.0 {
+                    best = (score, alpha);
+                }
+            }
+            assert_eq!(found["trials"].as_array().unwrap().len(), n_trials);
+            assert_eq!(found["fold_id"], fold);
+            assert_eq!(found["params"], json!({"alpha": best.1}));
+
+            // The fold and the final model are those of a plain run with the winner.
+            let alone = run(fixed(Some(best.1)), &data).unwrap();
+            if fold.is_null() {
+                assert_eq!(predict(&record), predict(&alone));
+            }
+            for id in held {
+                assert_eq!(oof(&record)[0][&id], oof(&alone)[0][&id]);
+            }
+        }
+
+        let again = finetuned(fixed(None), search, &data).unwrap();
+        let outcome = |record: &Value| record["training_outcome"]["outcome_fingerprint"].clone();
+        assert_eq!(outcome(&again), outcome(&record));
+    }
+}
+
+/// Neither the held-out rows of a fold nor the test rows are in its search.
+#[test]
+fn rows_outside_a_fold_change_none_of_its_trials() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut rows = data();
+    rows["dataset"]["partitions"]["values"][4] = json!("test");
+    rows["fold_ids"][4] = Value::Null;
+    let recipe = json!([{"class": SCALE}, {"model": {"class": PLS}}]);
+    let search = json!({"engine": "n4m", "sampler": "random", "n_trials": 6,
+        "model_params": {"n_components": [1, 2, 3]}});
+    let first = finetuned(recipe.clone(), search.clone(), &rows).unwrap();
+    for i in [0, 3, 4, 6, 9] {
+        rows["dataset"]["sources"][0]["array"]["values"][i] =
+            json!([1e6 * i as f64, -1e6, 3.0, 9.0, 1e5, 2.0, 0.0]);
+        rows["dataset"]["y"]["values"][i] = json!(-1e7 * i as f64);
+    }
+    let second = finetuned(recipe, search, &rows).unwrap();
+    let told = |record: &Value, index: usize| {
+        let mut search = searches(record)[index].clone();
+        for trial in search["trials"].as_array_mut().unwrap() {
+            trial.as_object_mut().unwrap().remove("elapsed_ns");
+        }
+        search
+    };
+    // The rows of the first fold are 0, 3, 6 and 9.
+    let first_fold = folds(&first).into_iter().next().unwrap();
+    assert_eq!(told(&first, 0)["fold_id"], first_fold.0);
+    assert!(first_fold.1.contains(&"s03".to_string()));
+    assert_eq!(told(&first, 0), told(&second, 0));
+    for other in 1..4 {
+        assert_ne!(told(&first, other), told(&second, other));
+    }
+}
+
+#[test]
+fn a_search_in_each_fold_that_the_model_cannot_take_is_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    for (search, words) in [
+        (
+            json!({"model_params": {"n_components": [1]}}),
+            "write `engine: n4m`",
+        ),
+        (
+            json!({"engine": "n4m", "model_params": {"n_components": [1.5]}}),
+            "has the type `int`, and the search has other values",
+        ),
+        (
+            json!({"engine": "n4m", "model_params": {"solver": [1]}}),
+            "has the type `enum`, and the search has other values",
+        ),
+        (
+            json!({"engine": "n4m", "model_params": {"native_target_index": [0]}}),
+            "written by Core",
+        ),
+    ] {
+        let error = finetuned(json!([{"model": {"class": PLS}}]), search, &data).unwrap_err();
+        assert!(error.contains(words), "expected `{words}` in: {error}");
+    }
+}
+
+/// The values of scikit-learn alone, for every number of components in every scope.
+/// One choice on the outer folds would give 0.171402247403.
+#[test]
+fn a_complete_search_in_each_fold_gives_the_values_of_scikit_learn() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let path = "../../../conformance/scenarios/data/native_spectra_40x28.json";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let data: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let recipe = json!([{"class": SNV}, {"model": {"class": PLS,
+        "params": {"solver": "nipals", "scale_x": true, "scale_y": true}}}]);
+    let search = json!({"engine": "n4m", "sampler": "sobol", "n_trials": 14,
+        "model_params": {"n_components": {"type": "int", "low": 1, "high": 7}}});
+    let record = finetuned(recipe, search, &data).unwrap();
+    let winners = searches(&record).iter().map(|one| {
+        let tried = one["trials"].as_array().unwrap().iter();
+        let tried = tried.map(|trial| model_of(trial).1["n_components"].as_i64());
+        assert_eq!(tried.collect::<BTreeSet<_>>().len(), 7);
+        one["params"]["n_components"].as_i64().unwrap()
+    });
+    assert_eq!(winners.collect::<Vec<_>>(), [2, 3, 4, 3]);
+
+    let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+    let rows = oof(&record).swap_remove(0);
+    let rows = rows.iter().map(|(id, value)| {
+        let row = ids.iter().position(|one| one == id).unwrap();
+        let truth = data["dataset"]["y"]["values"][row].as_f64();
+        (truth.unwrap(), value[0])
+    });
+    let outer = rmse(&rows.collect::<Vec<_>>());
+    assert!((outer - 0.192315887879).abs() < 1e-11, "{outer}");
 }

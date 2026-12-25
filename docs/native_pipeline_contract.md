@@ -120,6 +120,48 @@ their models together, with the optimisers of Methods:
 - A retrain searches again on the new rows, with the same seed.
 - The browser engine refuses `tuning`. Each pipeline has one model: a stack is refused.
 
+### Search the parameters inside each fold
+
+`finetune_params` in the model step searches the numeric parameters of this model once
+for each fold, then once for the final model:
+
+```json
+{
+  "schema": "dag-ml.pipeline-dsl.v1",
+  "dsl": [
+    {"class": "n4m:preprocessing.scatter.snv"},
+    {
+      "model": {"class": "n4m:models.pls.pls_regression"},
+      "finetune_params": {
+        "engine": "n4m", "sampler": "sobol", "n_trials": 14,
+        "model_params": {"n_components": {"type": "int", "low": 1, "high": 7}}
+      }
+    }
+  ]
+}
+```
+
+- The search of a fold uses only the training rows of this fold, which it splits again
+  into inner folds. The fold is then fitted with its winner. Its held-out rows took no
+  part in the choice, so the score of the run is not optimistic.
+- A splitter makes the inner folds again, on the rows of the fold. With declared folds,
+  the inner folds are the other declared folds: declare at least three. Without either,
+  two inner folds alternate. Groups, repetitions and origins stay together.
+- The final model has a search of its own, on all the training rows with the folds of the
+  run. When a splitter gives one fold, the final model takes the winner of this fold.
+- `model_params` has the names of the parameters without `model.`. The values and
+  `sampler`, `pruner`, `seed` and `n_trials` are those of `tuning`. `metric` is RMSE or
+  balanced accuracy when it is absent. `eval_mode` joins the scores of the inner folds:
+  `mean` (default) or `best`.
+- `fold_searches` of the outcome gives each search: its fold, its winner in `params`, the
+  score of the winner and every trial. The final model has no `fold_id`.
+- With `_or_`, each pipeline has its own searches.
+- Three folds and 50 trials make 450 fits for the searches: 2 inner folds for each of
+  the 3 folds, and 3 for the final model.
+- A retrain searches again on the new rows, with the same seed.
+- Refused: a recipe without `engine: n4m`, a search on a step that is not a model, a
+  model in a branch or a stack, `tuning` in the same recipe, and the browser engine.
+
 ### Rows of a filter in their own branch
 
 A branch by filter sends the rows that a filter keeps to one chain of steps, and the

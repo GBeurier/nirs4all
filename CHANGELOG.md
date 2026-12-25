@@ -11,6 +11,11 @@
   with the trials and the winner that the Python SDK gives. The outcome holds each
   trial with its score. See
   [Search pipelines and parameters](docs/native_pipeline_contract.md#search-pipelines-and-parameters).
+- A model step of a recipe in the DAG-ML DSL accepts `finetune_params` with
+  `engine: n4m`: a search of its parameters inside each fold, on the training rows of this
+  fold only, and one for the final model. The outcome holds each search in
+  `fold_searches`. See
+  [Search the parameters inside each fold](docs/native_pipeline_contract.md#search-the-parameters-inside-each-fold).
 - A recipe in the DAG-ML DSL accepts `tag`, and branches `by_filter` and `by_tag` before
   `merge: features` or `concat`: the rows that a Methods filter keeps and the rows that it
   flags take their own steps, in every language. The filter learns again in each fold, and

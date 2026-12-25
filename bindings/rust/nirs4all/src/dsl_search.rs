@@ -1,5 +1,5 @@
-//! The `tuning` search of a DSL recipe. DAG-ML runs the trials. This module gives
-//! it the Methods optimiser and controllers.
+//! The searches of a DSL recipe, `tuning` and `finetune_params`. DAG-ML runs the
+//! trials. This module gives it the Methods optimiser and controllers.
 use super::*;
 use crate::methods::controllers::hpo::{create_options, create_space};
 use crate::methods_contracts::{N4mManifest, N4mManifestMethod};
@@ -8,7 +8,7 @@ use dag_ml_core::hpo::{
     HpoSearchSpace,
 };
 use dag_ml_core::{
-    DagMlError, DslTuningOptions, HostHpoProposalSource, HostHpoStructuralRecipe, MetricObjective,
+    DagMlError, DslTuningOptions, ExecutionPlan, HostHpoProposalSource, MetricObjective, NodeId,
     RuntimeControllerRegistry, StructureSearch, StructureSearchOutcome, STRUCTURE_PARAMETER,
 };
 use serde_json::json;
@@ -16,11 +16,19 @@ use serde_json::json;
 /// Startup trials of the samplers and the pruners, as in the Python SDK.
 const STARTUP_TRIALS: i32 = 10;
 
-struct Proposals<'a> {
+/// A model that the proposals change.
+struct Candidate {
+    /// The name of the structure. None when the search has no choice of structure.
+    structure: Option<String>,
+    method: N4mManifestMethod,
+    /// The searched parameters that the model has: path and name.
+    parameters: BTreeMap<String, String>,
+}
+
+struct Proposals {
     optimizer: n4m::Optimizer,
     space: HpoSearchSpace,
-    /// Each structure with its Methods model.
-    structures: Vec<(HostHpoStructuralRecipe, &'a N4mManifestMethod)>,
+    candidates: Vec<Candidate>,
     /// The number that the optimiser gave to the trial.
     trial: i64,
 }
@@ -41,7 +49,21 @@ pub(super) fn search(
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let run = || {
         let search = StructureSearch::new(request, tuning)?;
-        let mut proposals = Proposals::new(&search, request, tuning, manifest)?;
+        let objective = request.options.selection.metric.objective;
+        let candidates = search.structures().iter().map(|one| {
+            let mut nodes = one.graph.nodes.iter();
+            let model = nodes.find(|node| node.id == one.target_node);
+            let bindings = one.parameter_bindings.iter();
+            Ok(Candidate {
+                structure: Some(one.recipe_id.to_string()),
+                method: method(manifest, model.map(|node| &node.params))?,
+                parameters: bindings
+                    .map(|(path, binding)| (path.clone(), binding.param_path.clone()))
+                    .collect(),
+            })
+        });
+        let candidates = candidates.collect::<dag_ml_core::Result<_>>()?;
+        let mut proposals = Proposals::new(candidates, tuning, objective, search.plan())?;
         let mut controllers = RuntimeControllerRegistry::new();
         let store = crate::methods::register_host_feature_store(
             &mut controllers,
@@ -57,39 +79,75 @@ pub(super) fn search(
     run().map_err(|e: DagMlError| e.to_string())
 }
 
-impl<'a> Proposals<'a> {
-    fn new(
-        search: &StructureSearch<'_>,
-        request: &TrainingRequest,
-        tuning: &DslTuningOptions,
-        manifest: &'a N4mManifest,
-    ) -> dag_ml_core::Result<Self> {
-        let mut structures = Vec::new();
-        for structure in search.structures() {
-            let mut nodes = structure.graph.nodes.iter();
-            let model = nodes.find(|node| node.id == structure.target_node);
-            let id = model.and_then(|node| node.params["method_id"].as_str());
-            let mut methods = manifest.methods.iter();
-            let method = methods.find(|method| Some(method.method_id.as_str()) == id);
-            let method = method.ok_or_else(|| owner("a structure has no Methods model"))?;
-            structures.push((structure.clone(), method));
+/// One new optimiser for each search of `finetune_params`, on the folds of its plan.
+pub(crate) fn scope_optimizer() -> impl FnMut(
+    &DslTuningOptions,
+    &ExecutionPlan,
+    &NodeId,
+) -> dag_ml_core::Result<Box<dyn HostHpoProposalSource>> {
+    let mut manifest = None;
+    move |search, plan, node| {
+        if manifest.is_none() {
+            let json = n4m::roles::manifest_json().map_err(owner)?;
+            manifest = Some(N4mManifest::from_json(&json)?);
         }
+        let manifest = manifest.as_ref().expect("read above");
+        let model = plan.node_plans.get(node).map(|node| &node.params);
+        let paths = search.space.keys();
+        let parameters = paths.filter_map(|path| Some((path, path.strip_prefix("model.")?)));
+        let candidate = Candidate {
+            structure: None,
+            method: method(manifest, model)?,
+            parameters: parameters
+                .map(|(path, name)| (path.clone(), name.to_string()))
+                .collect(),
+        };
+        let objective = search.direction.ok_or_else(|| owner("no direction"))?;
+        Ok(Box::new(Proposals::new(
+            vec![candidate],
+            search,
+            objective,
+            plan,
+        )?))
+    }
+}
 
-        // The structure is the last parameter: the order is part of the draw.
+/// The Methods model with these parameters.
+fn method(
+    manifest: &N4mManifest,
+    params: Option<&BTreeMap<String, Value>>,
+) -> dag_ml_core::Result<N4mManifestMethod> {
+    let id = params.and_then(|params| params.get("method_id")?.as_str());
+    let mut methods = manifest.methods.iter();
+    let method = methods.find(|method| Some(method.method_id.as_str()) == id);
+    method
+        .cloned()
+        .ok_or_else(|| owner("a structure has no Methods model"))
+}
+
+impl Proposals {
+    fn new(
+        candidates: Vec<Candidate>,
+        tuning: &DslTuningOptions,
+        objective: MetricObjective,
+        plan: &ExecutionPlan,
+    ) -> dag_ml_core::Result<Self> {
         let mut space = tuning.search_space()?;
-        let ids = structures
-            .iter()
-            .map(|(one, _)| HpoCategory::String(one.recipe_id.to_string()));
-        space.parameters.push(HpoParameter::Categorical {
-            name: STRUCTURE_PARAMETER.into(),
-            values: ids.collect(),
-        });
+        let ids = candidates.iter().filter_map(|one| one.structure.clone());
+        let ids = ids.map(HpoCategory::String).collect::<Vec<_>>();
+        if !ids.is_empty() {
+            // The structure is the last parameter: the order is part of the draw.
+            space.parameters.push(HpoParameter::Categorical {
+                name: STRUCTURE_PARAMETER.into(),
+                values: ids,
+            });
+        }
         let mut native = create_space(&space).map_err(owner)?;
         for path in tuning.space.keys() {
-            for (one, _) in &structures {
-                if one.parameter_bindings.contains_key(path) {
+            for one in &candidates {
+                if let (Some(id), true) = (&one.structure, one.parameters.contains_key(path)) {
                     let names = [path.as_str(), STRUCTURE_PARAMETER];
-                    let values = [None, Some(one.recipe_id.as_str())];
+                    let values = [None, Some(id.as_str())];
                     native
                         .add_constraint(n4m::ConstraintKind::ConditionIn, &names, &values)
                         .map_err(owner)?;
@@ -97,15 +155,11 @@ impl<'a> Proposals<'a> {
             }
         }
         let (sampler, pruner) = tuning.optimizer()?;
-        let folds = search
-            .plan()
-            .fold_set
-            .as_ref()
-            .map_or(0, |set| set.folds.len());
+        let folds = plan.fold_set.as_ref().map_or(0, |set| set.folds.len());
         let options = create_options(&HpoOptimizerConfig {
             sampler,
             pruner,
-            direction: match request.options.selection.metric.objective {
+            direction: match objective {
                 MetricObjective::Minimize => HpoDirection::Minimize,
                 MetricObjective::Maximize => HpoDirection::Maximize,
             },
@@ -124,21 +178,27 @@ impl<'a> Proposals<'a> {
         Ok(Self {
             optimizer: n4m::Optimizer::new(&context, &native, &options).map_err(owner)?,
             space,
-            structures,
+            candidates,
             trial: 0,
         })
     }
 }
 
-impl HostHpoProposalSource for Proposals<'_> {
+impl HostHpoProposalSource for Proposals {
     fn ask(&mut self, _: u32) -> dag_ml_core::Result<Option<BTreeMap<String, Value>>> {
         let trial = self.optimizer.ask().map_err(owner)?;
         self.trial = trial.id().map_err(owner)?;
         let choice = |name: &str| trial.category(name).map(|(index, _)| index as usize);
-        let (structure, model) = &self.structures[choice(STRUCTURE_PARAMETER).map_err(owner)?];
-        let mut proposal =
-            BTreeMap::from([(STRUCTURE_PARAMETER.to_string(), json!(structure.recipe_id))]);
-        for (path, binding) in &structure.parameter_bindings {
+        let index = match self.candidates[0].structure {
+            Some(_) => choice(STRUCTURE_PARAMETER).map_err(owner)?,
+            None => 0,
+        };
+        let one = &self.candidates[index];
+        let structure = one.structure.iter();
+        let mut proposal = structure
+            .map(|id| (STRUCTURE_PARAMETER.to_string(), json!(id)))
+            .collect::<BTreeMap<_, _>>();
+        for (path, name) in &one.parameters {
             let parameter = self.space.parameters.iter().find(|one| one.name() == path);
             let value = match parameter {
                 Some(HpoParameter::Int { .. }) => json!(trial.int(path).map_err(owner)?),
@@ -148,7 +208,9 @@ impl HostHpoProposalSource for Proposals<'_> {
                 _ => json!(trial.float(path).map_err(owner)?),
             };
             // `8` and `8.0` are two signed values: write the type of Methods.
-            let typed = model.typed_params(&BTreeMap::from([(binding.param_path.clone(), value)]));
+            let typed = one
+                .method
+                .typed_params(&BTreeMap::from([(name.clone(), value)]));
             proposal.extend(typed.into_values().map(|value| (path.clone(), value)));
         }
         Ok(Some(proposal))

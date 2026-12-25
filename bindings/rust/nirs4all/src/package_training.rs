@@ -79,7 +79,7 @@ pub(crate) fn execute_dataset_package_methods_training(
             )))
             .map_err(|error| error.to_string())?;
     }
-    let mut outcome = execute_training(TrainingExecutionInput {
+    let input = TrainingExecutionInput {
         request: training_request,
         outcome_id: outcome_id.to_string(),
         run_id,
@@ -91,8 +91,15 @@ pub(crate) fn execute_dataset_package_methods_training(
         artifact_store: artifacts,
         warnings: provider.unused_input_warnings(),
         diagnostics: BTreeMap::new(),
-    })
-    .map_err(|error| error.to_string())?;
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let outcome = dag_ml_core::execute_training_with_search(
+        input,
+        &mut crate::pipeline_workflow::dsl_search::scope_optimizer(),
+    );
+    #[cfg(target_arch = "wasm32")]
+    let outcome = dag_ml_core::execute_training(input);
+    let mut outcome = outcome.map_err(|error| error.to_string())?;
     // The controllers know only after the run which fits had no row of their own.
     let warnings = store.warnings().map_err(|error| error.to_string())?;
     if !warnings.is_empty() {

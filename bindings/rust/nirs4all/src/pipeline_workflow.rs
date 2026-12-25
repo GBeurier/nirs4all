@@ -5,7 +5,7 @@
 mod dsl_pipeline;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
-mod dsl_search;
+pub(crate) mod dsl_search;
 #[path = "pipeline_result.rs"]
 mod pipeline_result;
 #[path = "stack_recipe.rs"]

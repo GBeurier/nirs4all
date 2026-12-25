@@ -114,24 +114,17 @@ struct Operators<'a> {
     target_names: &'a [String],
     /// The one target that the models predict, when the recipe names it.
     predicted: Option<String>,
-    tuning: Option<&'a DslTuningOptions>,
     /// Every operator of every generated pipeline. The recipe type checks
     /// parameters, retained rows, fit inputs and operands.
     seen: NativePipelineRecipe,
 }
 
 impl<'a> Operators<'a> {
-    fn new(
-        catalog: &'a Catalog,
-        target_names: &'a [String],
-        predicted: Option<String>,
-        tuning: Option<&'a DslTuningOptions>,
-    ) -> Self {
+    fn new(catalog: &'a Catalog, target_names: &'a [String], predicted: Option<String>) -> Self {
         Self {
             catalog,
             target_names,
             predicted,
-            tuning,
             seen: NativePipelineRecipe {
                 steps: Vec::new(),
                 candidates: Vec::new(),
@@ -174,8 +167,8 @@ impl<'a> Operators<'a> {
                 return Err(format!("`{FIT_INPUTS}` has no use in `y_processing`: the step learns from the target alone"));
             }
         }
-        if let (Some(tuning), NodeKind::Model) = (self.tuning, &operator.kind) {
-            write_searched(tuning, self.catalog.method(method_id)?, params)?;
+        if let Some(search) = operator.search {
+            write_searched(search, self.catalog.method(method_id)?, params)?;
         }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
@@ -257,7 +250,7 @@ fn write_searched(
             "int" if whole => {}
             kind => {
                 return Err(format!(
-                    "`{name}` has the type `{kind}`, and `{path}` does not search such values; \
+                    "`{name}` has the type `{kind}`, and the search has other values; \
                      write each value as a model of `_or_`"
                 ))
             }
@@ -342,9 +335,11 @@ pub(super) fn run_dsl_pipeline(
         return Err("a native pipeline exports its refitted model; `refit` must be true".into());
     }
     let tuning = input.pipeline.tuning.as_ref();
-    if cfg!(target_arch = "wasm32") && tuning.is_some() {
+    let dsl = serde_json::to_value(&input.pipeline.dsl).map_err(|e| e.to_string())?;
+    let finetune = written(&dsl, "finetune_params");
+    if cfg!(target_arch = "wasm32") && (tuning.is_some() || finetune.iter().any(|v| !v.is_null())) {
         return Err(
-            "the browser engine does not search structures yet; use Node.js, or `tuneBrowser` \
+            "the browser engine does not search yet; use Node.js, or `tuneBrowser` \
              for one PLS"
                 .into(),
         );
@@ -384,7 +379,7 @@ pub(super) fn run_dsl_pipeline(
     let (mut provider, mut facts) = open(None)?;
     let names = facts.target_names.clone();
     let first = &names[..1.min(names.len())];
-    let mut operators = Operators::new(&catalog, &names, None, tuning);
+    let mut operators = Operators::new(&catalog, &names, None);
     let mut request = compile(&mut operators, &facts, first)?;
     if let Some(supplied) = &input.operands {
         let unused = operators.seen.unused_operands(supplied)?;
@@ -409,7 +404,7 @@ pub(super) fn run_dsl_pipeline(
             .map_or_else(|| names.clone(), |name| vec![name]);
         (provider, facts) = open(operands)?;
         request = compile(
-            &mut Operators::new(&catalog, &names, predicted, tuning),
+            &mut Operators::new(&catalog, &names, predicted),
             &facts,
             &targets,
         )?;
