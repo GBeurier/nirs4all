@@ -128,7 +128,7 @@ class PredictionAnalyzer:
                 - 'mean': Average predictions within each group
                 - 'median': Median prediction within each group
                 - 'vote': Majority voting (for classification)
-            default_aggregate_exclude_outliers: If True, exclude outliers using T² statistic
+            default_aggregate_exclude_outliers: If True, exclude outliers by the modified z-score (median and MAD, limit 3.5)
                 before aggregation (default: False).
 
         Example:
@@ -277,7 +277,7 @@ class PredictionAnalyzer:
                 or None).
             aggregate_method: Aggregation method ('mean', 'median', 'vote').
                 If None, uses default_aggregate_method from constructor.
-            aggregate_exclude_outliers: If True, exclude outliers using T² before aggregation.
+            aggregate_exclude_outliers: If True, exclude outliers by the modified z-score (median and MAD, limit 3.5) before aggregation.
                 If None, uses default_aggregate_exclude_outliers from constructor.
             group_by: Grouping column(s) for deduplication.
             aggregate_partitions: If True, include all partition data.

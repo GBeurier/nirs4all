@@ -814,6 +814,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one example with three scans per sample, the RMSE changes from 1.796 to
   1.770. The ranking uses the same score, so the order of the models can
   change.
+- **Read again the table of `result.top(1)[0].summary()`.** Three of its values
+  change. The stored scores and the choice of the model stay.
+  - *Consistency* is now `1 - RMSE / SD`, as on the page of the metrics and in
+    `top(display_metrics=["consistency"])`. SDK 1.10.0 showed the percentage of
+    rows with an error below one SD: 93.8 in one example, where the consistency
+    is 0.502. With several targets this passed 100. It is now the mean over the
+    targets, and empty when a target is constant. In the CSV text of
+    `TabReportManager`, the column is named `Consistency`, no longer
+    `Consistency (%)`.
+  - *AUC* of a classifier of two classes now comes from the probabilities. SDK
+    1.10.0 computed it from the predicted classes: 0.808 in one example, where it
+    is 0.909. It is empty for a model without probabilities.
+  - *Nsample* counts the rows. With two targets, SDK 1.10.0 showed 32 for 16 rows.
 - **Train again a stack with a step after a model in a branch.** In
   `{"branch": [[A, PCA(3), B], [PCA(3), C]]}` followed by
   `{"merge": "predictions"}` and a model, SDK 1.10.0 left A out without a

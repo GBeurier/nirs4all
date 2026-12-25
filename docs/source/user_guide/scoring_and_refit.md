@@ -158,7 +158,7 @@ Supported classification metrics: `balanced_accuracy`, `accuracy`, `f1_score`,
 
 ## Naming Conventions
 
-Scores appear in reports using two naming modes:
+The scores have two sets of names:
 
 ### NIRS Mode (default)
 
@@ -256,7 +256,8 @@ result = nirs4all.run(
 
 `{"top_k": n}` ranks the variants by RMSECV. You can write the criterion:
 `{"top_k": 3, "ranking": "rmsecv"}`. Every selected variant gets its own rows
-with `fold_id="final"`.
+with `fold_id="final"`. The `train` and `test` rows of the folds hold predictions for
+the best variant only. For the other selected variants, they hold only scores.
 
 A `top_k` above 1 works for a `_grid_` of model parameters and for an `_or_` of
 preprocessing steps. A `_range_` or `_or_` sweep of one model parameter, an
@@ -285,35 +286,19 @@ Other models refuse it.
 
 ---
 
-## Understanding the Report Tables
+## What a Run Prints
 
-A typical run produces two summary tables:
+With `verbose=1`, a run with folds ends with one score, `result.cv_best_score`:
 
-### Final Scores Table
+```
+DAG-ML completed: RMSECV=2.145049432532748
+```
 
-Shows refit results for each selected model (`fold_id="final"`):
+For a table with the metrics of one row, print the summary of this row:
 
-| Column | Source |
-|--------|--------|
-| RMSEP | Refit model's test score |
-| RMSECV | Pooled OOF RMSE from CV phase |
-| MF_Val | Mean of per-fold validation RMSEs |
-| Ens_Test | Average of K fold models on test |
-| W_Ens_Test | Weighted average of K fold models on test |
-
-Sorted by RMSEP (ascending for regression, descending for classification).
-
-### Top CV Chains Table
-
-Shows the best cross-validation pipeline variants (`fold_id="avg"`):
-
-| Column | Source |
-|--------|--------|
-| RMSECV | Pooled OOF RMSE |
-| MF_Val | Mean of per-fold validation scores |
-| Ens_Test | Ensemble test score |
-| W_Ens_Test | Weighted ensemble test score |
-| f0, f1, ... | Individual fold validation scores |
+```python
+print(result.top(1)[0].summary())
+```
 
 ---
 

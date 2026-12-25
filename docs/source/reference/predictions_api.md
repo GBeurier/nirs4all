@@ -156,7 +156,7 @@ Returned by `nirs4all.run()` and `nirs4all.retrain()`.
 - `group_by`: Group results by column(s) -- returns top N per group
 - `return_grouped`: If True with group_by, return dict of group to results
 - `by_repetition` (or `aggregate`): Aggregate the predictions of each sample. `True` uses the `repetition` column of the dataset; a string is a metadata column or `"y"`
-- `repetition_method` (or `aggregate_method`): `"mean"`, `"median"`, or `"vote"`
+- `repetition_method` (or `aggregate_method`): `"mean"`, `"median"`, or `"vote"`. No effect for a classifier: the method of the dataset decides
 
 ### PredictResult
 

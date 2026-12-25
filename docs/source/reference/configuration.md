@@ -106,7 +106,7 @@ dataset = DatasetConfigs(
 | `repetition` | str, list | `None` | Metadata column of the physical sample. Its scans stay in one fold |
 | `aggregate` | str, bool, list | `None` | Aggregation setting |
 | `aggregate_method` | str, list | `None` | Method: "mean", "median", "vote" |
-| `aggregate_exclude_outliers` | bool, list | `None` | Exclude outliers via T² |
+| `aggregate_exclude_outliers` | bool, list | `None` | Leave out outliers by the modified z-score (limit 3.5) |
 
 ### Configuration Dictionary Keys
 

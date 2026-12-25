@@ -325,16 +325,7 @@ class PredictionResult(dict):
         else:
             # Single partition result - treat as test partition
             partition = self.get('partition', 'test')
-            best_by_partition = {
-                partition: {
-                    'y_true': self.get('y_true', []),
-                    'y_pred': self.get('y_pred', []),
-                    'n_features': self.get('n_features', 0),
-                    'task_type': self.get('task_type', 'regression')
-                }
-            }
-            if _has_hidden_truth(self):
-                best_by_partition[partition].update(self)
+            best_by_partition = {partition: {'y_true': [], 'y_pred': [], 'task_type': 'regression', **self}}
 
         # Generate tab report using TabReportManager
         formatted_string, _ = TabReportManager.generate_best_score_tab_report(best_by_partition)

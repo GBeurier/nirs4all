@@ -136,10 +136,10 @@ class DatasetConfigs:
                 - list: Per-dataset methods (must match number of datasets)
 
             aggregate_exclude_outliers: Whether to exclude outliers before aggregation.
-                Uses Hotelling's T² statistic to identify and exclude outlier
-                measurements within each sample group before averaging.
+                In each sample with more than two scans, leaves out the predictions
+                with a modified z-score (median and MAD) above 3.5. Not for classes.
                 - None/False (default): No outlier exclusion
-                - True: Exclude outliers using T² with 0.95 confidence
+                - True: Exclude outliers
                 - list: Per-dataset settings (must match number of datasets)
 
         Example:
@@ -392,7 +392,7 @@ class DatasetConfigs:
             aggregate: Prediction-aggregation column (or ``True`` for y-based).
             aggregate_method: Aggregation method (``"mean"`` / ``"median"`` /
                 ``"vote"``).
-            aggregate_exclude_outliers: Exclude outliers (Hotelling's T²) before
+            aggregate_exclude_outliers: Exclude outliers (modified z-score) before
                 aggregation. ``None`` (default) inherits any config-level value;
                 an explicit ``True``/``False`` overrides it (so ``False`` can
                 cancel a config-level ``True``), matching the constructor.
@@ -629,7 +629,7 @@ class DatasetConfigs:
             signal_type_override: Signal type override from constructor (None for no override)
             aggregate: Aggregation setting (None, True, or column name)
             aggregate_method: Aggregation method ('mean', 'median', 'vote')
-            aggregate_exclude_outliers: Whether to exclude outliers using T² before aggregation
+            aggregate_exclude_outliers: Whether to exclude outliers by the modified z-score before aggregation
             repetition: Column name identifying sample repetitions
         """
         dataset = self._load_dataset(config, name)

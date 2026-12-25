@@ -9,7 +9,9 @@ Tests Phase 2 of the aggregation by sample ID feature:
 
 import numpy as np
 import pytest
+from sklearn.metrics import roc_auc_score
 
+from nirs4all.data import PredictionResult
 from nirs4all.visualization.reports import TabReportManager
 
 
@@ -353,6 +355,56 @@ class TestTabReportAggregationHelper:
         )
 
         assert result is None
+
+def _summary_row(**row) -> dict[str, str]:
+    """Read the single line of values in ``PredictionResult.summary()``."""
+    lines = [line for line in PredictionResult({"partition": "test", **row}).summary().splitlines() if not line.startswith("|-")]
+    header, values = ([cell.strip() for cell in line.strip("|").split("|")] for line in lines)
+    return dict(zip(header, values, strict=True))
+
+
+class TestSummaryValues:
+    """The values of ``summary()`` against NumPy and scikit-learn."""
+
+    @pytest.mark.parametrize("targets", [1, 3])
+    def test_consistency_is_one_minus_rmse_over_sd(self, targets):
+        rng = np.random.default_rng(0)
+        y_true = rng.normal(size=(20, targets)) * [1.0, 100.0, 0.01][:targets]
+        y_pred = y_true + rng.normal(size=(20, targets)) * [0.3, 50.0, 0.001][:targets]
+        by_hand = np.mean(1 - np.sqrt(np.mean((y_pred - y_true) ** 2, axis=0)) / np.std(y_true, axis=0))
+
+        row = _summary_row(task_type="regression", y_true=y_true.squeeze(), y_pred=y_pred.squeeze())
+
+        assert row["Consistency"] == f"{by_hand:.3f}"
+
+    def test_consistency_of_a_constant_truth_is_empty(self):
+        row = _summary_row(task_type="regression", y_true=np.full(4, 7.0), y_pred=np.array([6.0, 7.0, 8.0, 9.0]))
+
+        assert row["Consistency"] == "" and row["RMSE"] == f"{np.sqrt(1.5):.3f}"
+
+    def test_nsample_counts_rows(self):
+        y_true = np.arange(32.0).reshape(16, 2)
+
+        assert _summary_row(task_type="regression", y_true=y_true, y_pred=y_true + 1)["Nsample"] == "16"
+
+    def test_auc_of_a_binary_classifier_uses_its_probabilities(self):
+        y_true = np.array([0.0, 1.0, 0.0, 1.0, 1.0, 0.0])
+        positive = np.array([0.2, 0.45, 0.6, 0.9, 0.55, 0.1])
+        classifier = {
+            "task_type": "classification", "y_true": y_true, "y_pred": (positive > 0.5).astype(float),
+            "y_proba": np.column_stack([1 - positive, positive]), "result_metadata": {"class_labels": [0, 1]},
+        }
+
+        assert _summary_row(**classifier)["AUC"] == f"{roc_auc_score(y_true, positive):.3f}" == "0.778"
+
+    def test_three_fitted_classes_have_no_auc_when_the_rows_hold_two(self):
+        row = _summary_row(
+            task_type="classification", y_true=np.array([0.0, 1.0, 1.0]), y_pred=np.array([0.0, 1.0, 2.0]),
+            y_proba=np.array([[0.7, 0.2, 0.1], [0.2, 0.6, 0.2], [0.1, 0.3, 0.6]]), result_metadata={"class_labels": [0, 1, 2]},
+        )
+
+        assert "AUC" not in row and row["Accuracy"] == "0.667"
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

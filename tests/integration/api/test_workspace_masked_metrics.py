@@ -49,7 +49,7 @@ def test_masked_workspace_reports_use_linked_metrics_without_dense_recomputation
         _, report = TabReportManager.generate_best_score_tab_report({"test": final}, aggregate=True)
         (score_row,) = csv.DictReader(io.StringIO(report))
         assert score_row["RMSE"] == f"{stored['rmse']:.3f}"
-        assert score_row["SEP"] == "" and score_row["Consistency (%)"] == ""
+        assert score_row["SEP"] == "" and score_row["Consistency"] == ""
 
         TabReportManager.enrich_refit_entries([final], index, "rmse")
         assert final["rmsecv"] is None

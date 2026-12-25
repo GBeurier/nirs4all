@@ -388,8 +388,7 @@ def run(
             - ``"nirs"`` (default): Chemometrics terminology (RMSECV, RMSEP, etc.)
             - ``"ml"``: Machine learning terminology (CV_Score, Test_Score, etc.)
             - ``"auto"``: Auto-detect based on context (defaults to "nirs")
-            Affects column headers in final summary tables. Internal variable names
-            use ML conventions regardless of this setting.
+            Affects the name of the score in the last line that a run prints.
 
         engine: Execution backend selector. Without an explicit argument or ``N4A_ENGINE``,
             capabilities are checked before execution: portable Methods Archive V2 requests use

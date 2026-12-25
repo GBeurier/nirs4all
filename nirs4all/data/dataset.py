@@ -1032,7 +1032,7 @@ class SpectroDataset:
     @property
     def aggregate_exclude_outliers(self) -> bool:
         """
-        Get whether T² outlier exclusion is enabled for aggregation.
+        Get whether outliers are left out before the aggregation.
 
         Returns:
             bool: True if outliers should be excluded before aggregation
@@ -1041,14 +1041,14 @@ class SpectroDataset:
 
     def set_aggregate_exclude_outliers(self, value: bool, threshold: float = 0.95) -> None:
         """
-        Enable/disable T² based outlier exclusion before aggregation.
+        Enable or disable the exclusion of outliers before the aggregation.
 
-        When enabled, uses Hotelling's T² statistic to identify and exclude
-        outlier measurements within each sample group before averaging.
+        In each sample with more than two scans, leaves out the predictions with a
+        modified z-score (median and MAD) above 3.5. Not for classes.
 
         Args:
             value: True to enable outlier exclusion, False to disable
-            threshold: Confidence level for outlier detection (0-1, default 0.95)
+            threshold: Level from 0 to 1. The scores per sample always use 0.95, the limit 3.5.
 
         Example:
             >>> dataset.set_aggregate_exclude_outliers(True, threshold=0.95)
@@ -1059,10 +1059,10 @@ class SpectroDataset:
     @property
     def aggregate_outlier_threshold(self) -> float:
         """
-        Get the outlier detection threshold for T² exclusion.
+        Get the stored threshold of the outlier exclusion.
 
         Returns:
-            float: Confidence level (0-1) for chi-square critical value
+            float: Level from 0 to 1. The scores per sample always use 0.95, the limit 3.5.
         """
         return self._aggregate_outlier_threshold
 

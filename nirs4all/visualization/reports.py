@@ -49,7 +49,7 @@ class TabReportManager:
                 - 'mean': Average predictions within each group
                 - 'median': Median prediction within each group
                 - 'vote': Majority voting (for classification)
-            aggregate_exclude_outliers: If True, exclude outliers using T² statistic
+            aggregate_exclude_outliers: If True, exclude outliers by the modified z-score (median and MAD, limit 3.5)
                 before aggregation (default: False).
 
         Returns:
@@ -682,7 +682,7 @@ class TabReportManager:
             metadata: Metadata dictionary containing group column
             partition_name: Partition name for error messages
             method: Aggregation method ('mean', 'median', 'vote'). Default is 'mean'.
-            exclude_outliers: If True, exclude outliers using T² statistic before aggregation.
+            exclude_outliers: If True, exclude outliers by the modified z-score (median and MAD, limit 3.5) before aggregation.
 
         Returns:
             Tuple of (aggregated_y_true, aggregated_y_pred) or None if aggregation fails
@@ -719,6 +719,11 @@ class TabReportManager:
                     return task_type_str
             except (ValueError, KeyError):
                 pass  # Fall through to detection
+
+        # A row can miss some of the fitted classes, so its truth alone does not tell their number.
+        labels = evaluator.prediction_classes(entry)
+        if labels is not None and len(labels) > 2:
+            return TaskType.MULTICLASS_CLASSIFICATION
 
         # Fallback: detect from y_true (for backward compatibility)
         logger.warning("task_type not found in prediction metadata, detecting from data")
@@ -865,7 +870,7 @@ class TabReportManager:
                 f"{data.get('mae', ''):.3f}" if data.get('mae') is not None else '',
                 f"{data.get('rpd', ''):.2f}" if data.get('rpd') and data.get('rpd') != float('inf') else '',
                 f"{data.get('bias', ''):.3f}" if data.get('bias') is not None else '',
-                f"{data.get('consistency', ''):.1f}" if data.get('consistency') is not None else ''
+                f"{data.get('consistency', ''):.3f}" if data.get('consistency') is not None else ''
             ]
         else:  # Classification
             row = [
@@ -909,7 +914,7 @@ class TabReportManager:
         # Prepare headers based on task type
         if task_type == TaskType.REGRESSION:
             headers = ['', 'Nsample', 'Nfeature', 'Mean', 'Median', 'Min', 'Max', 'SD', 'CV',
-                       'R2', 'RMSE', 'MSE', 'SEP', 'MAE', 'RPD', 'Bias', 'Consistency (%)', 'Aggregated']
+                       'R2', 'RMSE', 'MSE', 'SEP', 'MAE', 'RPD', 'Bias', 'Consistency', 'Aggregated']
         else:  # Classification
             is_binary = 'roc_auc' in partitions_data.get('val', {}) or 'roc_auc' in partitions_data.get('test', {})
             if is_binary:
@@ -1005,7 +1010,7 @@ class TabReportManager:
                 f"{data.get('mae', ''):.3f}" if data.get('mae') is not None else '',
                 f"{data.get('rpd', ''):.2f}" if data.get('rpd') and data.get('rpd') != float('inf') else '',
                 f"{data.get('bias', ''):.3f}" if data.get('bias') is not None else '',
-                f"{data.get('consistency', ''):.1f}" if data.get('consistency') is not None else '',
+                f"{data.get('consistency', ''):.3f}" if data.get('consistency') is not None else '',
                 aggregated_label if is_aggregated else ''
             ]
         else:  # Classification
@@ -1047,26 +1052,20 @@ class TabReportManager:
 
         # Get metrics based on task type
         if task_type.lower() == 'regression':
-            metric_names = ['mse', 'rmse', 'mae', 'r2', 'bias', 'sep', 'rpd']
+            metric_names = ['mse', 'rmse', 'mae', 'r2', 'bias', 'sep', 'rpd', 'consistency']
         elif task_type.lower() == 'binary_classification':
             metric_names = ['accuracy', 'balanced_accuracy', 'precision', 'balanced_precision', 'recall', 'balanced_recall', 'f1', 'specificity', 'roc_auc']
         else:  # multiclass_classification
             metric_names = ['accuracy', 'balanced_accuracy', 'precision', 'balanced_precision', 'recall', 'balanced_recall', 'f1', 'specificity']
 
-        partition_data: dict[str, Any] = dict(stats)
+        partition_data: dict[str, Any] = {**stats, "nsample": len(y_true)}
         partition_data.update(evaluator.prediction_scores(
             y_true, y_pred, metric_names, probabilities=probabilities, class_labels=class_labels,
             multiclass=task_type.lower() == "multiclass_classification",
         ))
         if "roc_auc" in metric_names and partition_data["roc_auc"] is None and stored_scores:
             partition_data["roc_auc"] = stored_scores.get("roc_auc", stored_scores.get("auc"))
-
-        # Add additional regression-specific calculations
-        if task_type.lower() == 'regression':
-            # Calculate consistency (percentage within 1 SD)
-            residuals = y_pred - y_true
-            acceptable_range = stats.get('sd', 1.0) if stats else 1.0
-            within_range = np.abs(residuals) <= acceptable_range
-            partition_data['consistency'] = float(np.sum(within_range) / len(residuals) * 100) if len(residuals) > 0 else 0.0
+        if "consistency" in metric_names and evaluator._has_constant_target(y_true):
+            partition_data["consistency"] = None  # 1 - RMSE / 0 is not defined.
 
         return partition_data

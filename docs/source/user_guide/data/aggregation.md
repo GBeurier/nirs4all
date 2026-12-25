@@ -301,12 +301,15 @@ groups = spectra.repetition_groups  # sample identifier -> row numbers
 
 | `aggregate_method` | Prediction of a sample |
 |--------|----------|
-| `"mean"` (default) | Average of the predictions of its spectra. For a classifier with probabilities, the class with the highest average probability |
+| `"mean"` (default) | Average of the predictions of its spectra. For a classifier, the most frequent class |
 | `"median"` | Median of the predictions, less sensitive to one bad scan. Class labels have no median: a warning is given and the most frequent label is used |
-| `"vote"` | Most frequent prediction. For classification |
+| `"vote"` | For classification. The class with the highest average probability if the run averages the probabilities, see [Aggregation Algorithm](#aggregation-algorithm). Otherwise the most frequent class |
 
 `aggregate_exclude_outliers=True` leaves out the predictions that lie far from
-the others of the same sample (Hotelling's T² test, 95% threshold):
+the others of the same sample. The rule is the modified z-score,
+`0.6745 * (prediction - median) / MAD`, where MAD is the median absolute deviation
+from the median. A prediction is left out if the absolute value is above 3.5. The
+rule needs more than two spectra per sample. It does not apply to classes:
 
 ```python
 dataset = DatasetConfigs(
@@ -318,8 +321,9 @@ dataset = DatasetConfigs(
 ```
 
 These options change the `_agg` rows, and `top(by_repetition="sample_id")`
-unless you pass `repetition_method`. The folds, the models and the scores
-per spectrum stay the same.
+unless you pass `repetition_method`. For a classifier, `repetition_method` has no
+effect: the `aggregate_method` of the dataset decides. The folds, the models and the
+scores per spectrum stay the same.
 
 ## Properties and Methods Reference
 
@@ -350,11 +354,11 @@ the same settings as constructor options.
 
 - `dataset.aggregate_exclude_outliers` → bool
 
-  Get whether T² outlier exclusion is enabled.
+  Get whether outliers are left out before the aggregation.
 
 - `dataset.aggregate_outlier_threshold` → float
 
-  Get the outlier detection threshold (0-1).
+  Get the stored threshold (0-1). The scores per sample always use 0.95, which is the limit 3.5 of the modified z-score.
 
 ### Methods
 
@@ -372,7 +376,7 @@ the same settings as constructor options.
 
 - `dataset.set_aggregate_exclude_outliers(value: bool, threshold: float = 0.95)` → None
 
-  Enable/disable T² based outlier exclusion before aggregation.
+  Leave out outliers before the aggregation, by the modified z-score. See [Aggregation Method](#aggregation-method).
 
 ## See Also
 

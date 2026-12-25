@@ -9,7 +9,7 @@ The model decides this task, see [Task Type](../user_guide/data/loading_data.md#
 
 | Task Type | Default Metric | Direction |
 |-----------|----------------|-----------|
-| Regression | MSE | Lower is better ↓ |
+| Regression | RMSE | Lower is better ↓ |
 | Binary Classification | Balanced Accuracy | Higher is better ↑ |
 | Multiclass Classification | Balanced Accuracy | Higher is better ↑ |
 
@@ -23,7 +23,10 @@ The model decides this task, see [Task Type](../user_guide/data/loading_data.md#
 | **RMSE** | RMSE | $\sqrt{MSE}$ | [0, ∞) | ↓ |
 | **MAE** | MAE | $\frac{1}{n}\sum\|y_{true} - y_{pred}\|$ | [0, ∞) | ↓ |
 | **R²** | R² | $1 - \frac{SS_{res}}{SS_{tot}}$ | (-∞, 1] | ↑ |
-| **MAPE** | MAPE | $\frac{100}{n}\sum\|\frac{y_{true} - y_{pred}}{y_{true}}\|$ | [0, ∞) | ↓ |
+| **MAPE** | MAPE | $\frac{1}{n}\sum\|\frac{y_{true} - y_{pred}}{y_{true}}\|$ | [0, ∞) | ↓ |
+
+MAPE is a fraction, as in scikit-learn: 0.10 means 10%. A true value of zero makes it
+very large.
 
 ### NIRS-Specific Metrics
 
@@ -84,7 +87,8 @@ Common in NIRS literature. Indicates model quality:
 | > 3.0 | Excellent quantification |
 
 #### SEP (Standard Error of Prediction)
-Standard deviation of prediction errors. Indicates spread of errors around bias.
+Standard deviation of the prediction errors, with the divisor $n$. It shows the spread of
+the errors around the bias. Software that divides by $n - 1$ gives a slightly larger value.
 
 #### Bias
 Mean error. Positive bias means model over-predicts on average.
@@ -102,7 +106,7 @@ Mean error. Positive bias means model over-predicts on average.
 | **Precision** | Prec | TP / (TP + FP), weighted | [0, 1] | ↑ |
 | **Recall** | Rec | TP / (TP + FN), weighted | [0, 1] | ↑ |
 | **F1 Score** | F1 | Harmonic mean of precision & recall | [0, 1] | ↑ |
-| **Specificity** | Spec | TN / (TN + FP) | [0, 1] | ↑ |
+| **Specificity** | Spec | TN / (TN + FP), unweighted mean over the classes | [0, 1] | ↑ |
 
 ### Advanced Metrics
 
@@ -125,6 +129,9 @@ For multiclass problems, metrics use different averaging:
 | `_micro` | Micro | Global TP, FP, FN counts |
 | `_macro` | Macro | Unweighted mean per class |
 | `balanced_*` | Macro | Same as macro average |
+
+`specificity` has no suffix, but it is the unweighted mean over the classes. With two
+classes, it is the specificity of the second class, the positive one.
 
 ```python
 # Available multiclass metrics
