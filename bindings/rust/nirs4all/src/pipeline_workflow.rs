@@ -565,20 +565,29 @@ fn execute_native(
     })
 }
 
-/// Cold, target-free replay is executed entirely by native DAG controllers.
+/// Cold, target-free replay is executed entirely by native DAG controllers. A
+/// recipe with a branch by metadata needs its column in `metadata`; the other
+/// columns are not read.
 pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
     let keys = ["model", "sample_ids", "x"];
+    let metadata = record.get("metadata");
+    let count = keys.len() + usize::from(metadata.is_some());
     if record
         .as_object()
-        .is_none_or(|o| o.len() != keys.len() || keys.iter().any(|k| !o.contains_key(*k)))
+        .is_none_or(|o| o.len() != count || keys.iter().any(|k| !o.contains_key(*k)))
     {
-        return Err("pipeline-predict requires model, sample_ids and x".into());
+        return Err(
+            "pipeline-predict requires model, sample_ids and x, and accepts metadata".into(),
+        );
     }
     let package = validate_pipeline(&record["model"])?;
     let sample_ids: Vec<String> =
         serde_json::from_value(record["sample_ids"].clone()).map_err(|e| e.to_string())?;
     let x: Vec<Vec<f64>> =
         serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?;
+    if let Some(metadata) = metadata {
+        nirs4all_io_core::public_dataset::validate_metadata(metadata, sample_ids.len())?;
+    }
     let binding = package
         .output_bindings
         .first()
@@ -598,6 +607,7 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             diagnostics: BTreeMap::new(),
         },
         true,
+        metadata,
     )
     .map_err(|e| e.to_string())?;
     if let Some(names) = package

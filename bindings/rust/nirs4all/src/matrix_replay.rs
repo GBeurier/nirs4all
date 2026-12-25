@@ -88,13 +88,14 @@ pub(crate) fn compose_methods_archive_matrix_predict(
     package: &PortablePredictorPackage,
     input: MethodsArchiveMatrixPredictRequest,
 ) -> Result<MethodsArchiveMatrixPredictComposition, NativeMethodsReplayError> {
-    compose_methods_matrix_predict(package, input, false)
+    compose_methods_matrix_predict(package, input, false, None)
 }
 
 pub(crate) fn compose_methods_matrix_predict(
     package: &PortablePredictorPackage,
     input: MethodsArchiveMatrixPredictRequest,
     product_pipeline: bool,
+    metadata: Option<&serde_json::Value>,
 ) -> Result<MethodsArchiveMatrixPredictComposition, NativeMethodsReplayError> {
     package.validate().map_err(|error| {
         replay_error(format!("DAG-ML rejected Core Archive V2 package: {error}"))
@@ -141,16 +142,21 @@ pub(crate) fn compose_methods_matrix_predict(
     x.validate("Archive V2 matrix prediction X")
         .map_err(|error| replay_error(format!("DAG-ML rejected prediction X: {error}")))?;
 
+    let columns = serde_json::json!({ "metadata": metadata });
     let relations = SampleRelationSet {
         records: sample_ids
             .iter()
-            .map(|sample_id| {
+            .enumerate()
+            .map(|(row, sample_id)| {
                 let observation_id = ObservationId::new(sample_id.as_str()).map_err(|error| {
                     replay_error(format!(
                         "DAG-ML rejected prediction observation id: {error}"
                     ))
                 })?;
-                Ok(SampleRelation::new(observation_id, sample_id.clone()))
+                let mut relation = SampleRelation::new(observation_id, sample_id.clone());
+                relation.metadata =
+                    nirs4all_io_core::public_dataset::metadata_row(&columns, row).collect();
+                Ok(relation)
             })
             .collect::<Result<Vec<_>, NativeMethodsReplayError>>()?,
     };

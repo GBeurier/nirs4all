@@ -44,6 +44,9 @@ pub(crate) fn execute_dataset_package_methods_training(
         Some(&projection.plan.graph_plan.graph),
     )
     .map_err(|error| error.to_string())?;
+    store
+        .bind_rows(&[provider.relations()])
+        .map_err(|error| error.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
     controllers
         .register(Box::new(MethodsPlsController::new(runtime.clone())))

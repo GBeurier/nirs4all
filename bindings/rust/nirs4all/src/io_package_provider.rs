@@ -1267,7 +1267,22 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 request.data_handle.handle
             )));
         }
-        if request.view.branch_view.is_some() {
+        // The controllers route the rows of a branch by metadata. They read all of
+        // them here.
+        let by_metadata = |view: &dag_ml_core::BranchViewPlan| {
+            let selector = &view.selector;
+            view.mode == dag_ml_core::BranchViewMode::ByMetadata
+                && !selector.metadata.is_empty()
+                && selector.source_ids.is_empty()
+                && selector.tags.is_empty()
+                && selector.filter.is_none()
+        };
+        if request
+            .view
+            .branch_view
+            .as_ref()
+            .is_some_and(|view| !by_metadata(view))
+        {
             return Err(dag_ml_core::DagMlError::RuntimeValidation(
                 "Core DATA-002 Methods training does not support branch/fusion views".to_string(),
             ));

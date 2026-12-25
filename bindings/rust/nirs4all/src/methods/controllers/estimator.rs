@@ -31,7 +31,7 @@ mod row_branch;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
-use row_branch::{RowBranch, RowUse};
+use row_branch::{RowBranch, RowLabels, RowUse};
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -330,6 +330,7 @@ pub fn register_host_feature_store(
         kept: OnceLock::new(),
         fitted_classes: Mutex::default(),
         row_branches: graph.map(row_branch::row_branches).transpose()?,
+        row_labels: OnceLock::new(),
         borrowed_fits: Mutex::default(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
@@ -553,7 +554,7 @@ impl SharedState {
                 keep.resize(data.fit.sample_ids.len(), false);
                 Some(keep_rows(&data.fit, &keep))
             };
-            return Ok(Arc::new(FeatureSet {
+            let features = Arc::new(FeatureSet {
                 layout,
                 fit: data.fit,
                 validation,
@@ -561,7 +562,8 @@ impl SharedState {
                 fit_scoring,
                 mixed_targets: false,
                 rows: RowUse::Every,
-            }));
+            });
+            return self.take_rows(task, features);
         }
         let node_id = &task.node_plan.node_id;
         let handle = task
@@ -673,8 +675,9 @@ struct SharedState {
     // Same node/phase/fold take-once key as the linear classifier hook.
     // Keep it past the scheduler context so the training bank can take it.
     fitted_classes: FittedClasses,
-    /// The nodes of the branches by filter and by tag. None without a signed graph.
+    /// The nodes of the branches that separate rows. None without a signed graph.
     row_branches: Option<BTreeMap<dag_ml_core::NodeId, RowBranch>>,
+    row_labels: OnceLock<RowLabels>,
     /// Fits of each branch that had no row of their own, for the warnings.
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
@@ -2786,6 +2789,7 @@ mod tests {
             kept: OnceLock::new(),
             fitted_classes: Mutex::default(),
             row_branches: None,
+            row_labels: OnceLock::new(),
             borrowed_fits: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
@@ -7488,6 +7492,12 @@ impl RuntimeController for MethodsFeatureJoinController {
             ));
         }
         let rows = row_branch::join_rows(&branches)?;
+        // One chain is a whole branch only when it holds the rows of one group.
+        if rows.is_none() && branches.len() < 2 {
+            return Err(DagMlError::RuntimeValidation(
+                "feature join requires at least two branches".into(),
+            ));
+        }
         let column_counts = match &rows {
             Some(joined) => vec![joined.fit.x.cols; branches.len()],
             None => branches.iter().map(|b| b.fit.x.cols).collect(),

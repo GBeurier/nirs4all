@@ -156,6 +156,38 @@ rows that it flags to another. The merge puts every row back in its place:
   the outcome gives the number of flagged rows (`native_flagged_rows`).
 - A stack after such a branch is refused.
 
+### Rows of a metadata group in their own branch
+
+A branch by metadata sends each row to the steps of its group: its text in one column
+of the `metadata` of the dataset. The merge puts every row back in its place, and one
+model learns from all of them:
+
+```json
+[
+  {"branch": {"by_metadata": "site", "steps": [{"class": "n4m:preprocessing.scatter.msc"}]}},
+  {"merge": "features"},
+  {"model": {"class": "n4m:models.pls.pls_regression", "params": {"n_components": 4}}}
+]
+```
+
+The dataset gives one text to each sample: `"metadata": {"site": ["Lot 1", "Lot 2", ...]}`.
+`steps` can also be an object with one list for each group, `{"Lot 1": [...], "Lot 2":
+[...]}`. Its names must be exactly the groups of the training rows.
+
+- The groups are those of the training rows. In each fold and in the refit, the steps of
+  a group learn from the training rows of this group.
+- When a fold has no training row of a group, the steps of this group learn from all
+  training rows of the fold. A warning of the outcome names the fits, as for a filter.
+- A prediction needs the column for the new rows: the key `metadata` of
+  `pipeline-predict`, with the same form as in the dataset. The other columns are
+  accepted and not read. A recipe without this branch needs no metadata.
+- A row without a text, or of a group that has no training row, is refused with its name,
+  in training and in prediction. A missing column is refused with the name of the column.
+- Every group must give the same number of columns.
+- A choice inside the branch is refused. Choices after the merge, or between complete
+  recipes, run. A residual model can follow the merge.
+- One model for each group is refused: the merge must follow the branch.
+
 ### Residual models
 
 A second model can learn what the first one misses. The step is the last of the recipe:

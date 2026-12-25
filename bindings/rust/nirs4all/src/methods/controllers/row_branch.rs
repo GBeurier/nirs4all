@@ -1,15 +1,24 @@
-//! Branches by filter and by tag. DAG-ML lowers them to one `tag` node, one
-//! chain of transforms for each mark and one feature join.
+//! Branches by filter, by tag and by metadata. DAG-ML lowers the first two to one
+//! `tag` node, one chain of transforms for each mark and one feature join.
 //!
 //! The filter fits on the training rows of the fit and marks every row from X
 //! alone. The marks stay with the output handle of the tag node, so they belong
 //! to one variant, one fold and one phase. The first node of a chain takes the
 //! rows of its mark, and the join puts the rows back in the order of the tag node.
+//!
+//! A branch by metadata has no tag node: the label of a row is its value in one
+//! column of the relations. DAG-ML gives one chain to each value of the training
+//! rows, and [`FeatureStore::bind_rows`] refuses a row without a chain.
 
 use super::*;
-use dag_ml_core::{BranchViewPlan, GraphSpec, NodeId, SampleId, ROW_MARK_FLAGGED, ROW_MARK_KEPT};
+use dag_ml_core::{
+    BranchViewPlan, GraphSpec, NodeId, SampleId, SampleRelationSet, ROW_MARK_FLAGGED, ROW_MARK_KEPT,
+};
 
-/// What a feature set is in a branch by filter or by tag.
+/// The text of each row, by metadata column.
+pub(super) type RowLabels = BTreeMap<String, BTreeMap<SampleId, String>>;
+
+/// What a feature set is in a branch that separates the rows.
 pub(super) enum RowUse {
     /// All the rows of the task, without marks.
     Every,
@@ -21,16 +30,16 @@ pub(super) enum RowUse {
 
 #[derive(Clone)]
 pub(super) struct Part {
-    /// Output of the tag node: every row, with its mark.
+    /// Input of the branch: every row, with its mark after a tag node.
     whole: Arc<FeatureSet>,
-    kept: bool,
-    /// The filter sends no training row here: `fit` holds all of them, and none
+    key: RowKey,
+    /// No training row comes here: `fit` holds all of them, and none
     /// goes to the join.
     borrowed: bool,
 }
 
 impl RowUse {
-    /// The rows of the tag node, when this set holds some of them.
+    /// The input of the branch, when this set holds some of its rows.
     pub(super) fn whole(&self) -> Option<&Arc<FeatureSet>> {
         match self {
             Self::Part(part) => Some(&part.whole),
@@ -58,10 +67,17 @@ impl FeatureSet {
     }
 }
 
-/// One node of a chain: the name of its branch and the mark that it takes.
+/// The rows that one chain takes.
+#[derive(Clone, PartialEq)]
+enum RowKey {
+    Kept(bool),
+    Value { column: String, value: String },
+}
+
+/// One node of a chain: the name of its branch and the rows that it takes.
 pub(super) struct RowBranch {
     name: String,
-    kept: bool,
+    key: RowKey,
 }
 
 pub(super) fn row_branches(graph: &GraphSpec) -> Result<BTreeMap<NodeId, RowBranch>> {
@@ -71,18 +87,37 @@ pub(super) fn row_branches(graph: &GraphSpec) -> Result<BTreeMap<NodeId, RowBran
             continue;
         };
         let view: BranchViewPlan = serde_json::from_value(view.clone())?;
-        let kept = match view.selector.tags.as_slice() {
-            [] => continue,
-            [mark] if mark == ROW_MARK_KEPT => true,
-            [mark] if mark == ROW_MARK_FLAGGED => false,
-            tags => {
+        let selector = &view.selector;
+        let (tags, metadata) = (&selector.tags, &selector.metadata);
+        let plain = selector.source_ids.is_empty() && selector.filter.is_none();
+        let key = match (tags.as_slice(), metadata.iter().next()) {
+            // The scheduler reads a selector of sources itself.
+            ([], None) if selector.filter.is_none() => continue,
+            ([mark], None) if plain && mark == ROW_MARK_KEPT => RowKey::Kept(true),
+            ([mark], None) if plain && mark == ROW_MARK_FLAGGED => RowKey::Kept(false),
+            ([_, ..], None) if plain => {
                 return Err(invalid(format!(
                     "has no filter that gives the marks {tags:?}"
                 )))
             }
+            ([], Some((column, serde_json::Value::String(value))))
+                if plain && metadata.len() == 1 =>
+            {
+                RowKey::Value {
+                    column: column.clone(),
+                    value: value.clone(),
+                }
+            }
+            _ => {
+                return Err(DagMlError::RuntimeValidation(format!(
+                    "no native controller reads the row selector of branch `{}`: {}",
+                    view.branch_id,
+                    serde_json::to_string(selector)?
+                )))
+            }
         };
         let name = view.branch_id;
-        branches.insert(node.id.clone(), RowBranch { name, kept });
+        branches.insert(node.id.clone(), RowBranch { name, key });
     }
     Ok(branches)
 }
@@ -91,35 +126,116 @@ fn invalid(reason: String) -> DagMlError {
     DagMlError::RuntimeValidation(format!("a branch by filter or by tag {reason}"))
 }
 
+impl RowKey {
+    fn invalid(&self, reason: String) -> DagMlError {
+        match self {
+            Self::Kept(_) => invalid(reason),
+            Self::Value { column, .. } => invalid_by(column, reason),
+        }
+    }
+}
+
+fn invalid_by(column: &str, reason: String) -> DagMlError {
+    DagMlError::RuntimeValidation(format!("a branch by metadata `{column}` {reason}"))
+}
+
+/// The labels of all rows of a run, for the columns that its branches read. Each
+/// row must have the text of one chain.
+fn row_labels(
+    branches: &BTreeMap<NodeId, RowBranch>,
+    relations: &[&SampleRelationSet],
+) -> Result<RowLabels> {
+    let mut labels = RowLabels::new();
+    let mut groups = BTreeMap::<&String, BTreeSet<&String>>::new();
+    for branch in branches.values() {
+        if let RowKey::Value { column, value } = &branch.key {
+            groups.entry(column).or_default().insert(value);
+        }
+    }
+    for (column, groups) in groups {
+        let records = relations.iter().flat_map(|set| &set.records);
+        if !records.clone().any(|row| row.metadata.contains_key(column)) {
+            let reason = "needs this metadata column, with one text for each row";
+            return Err(invalid_by(column, reason.into()));
+        }
+        let (mut rows, mut lost) = (BTreeMap::new(), BTreeSet::new());
+        for record in records {
+            let id = &record.sample_id;
+            let value = record.metadata.get(column).and_then(|cell| cell.as_str());
+            let group = groups.iter().find(|group| Some(group.as_str()) == value);
+            let same = |other: &String| Some(other.as_str()) == value;
+            match (group, value) {
+                (Some(group), _) if rows.get(id).is_none_or(same) => {
+                    rows.insert(id.clone(), group.to_string());
+                }
+                (_, Some(value)) => drop(lost.insert(format!("`{id}` of `{value}`"))),
+                (_, None) => drop(lost.insert(format!("`{id}` without a value"))),
+            }
+        }
+        if !lost.is_empty() {
+            let count = lost.len();
+            let shown = lost.into_iter().take(10).collect::<Vec<_>>().join(", ");
+            return Err(invalid_by(column, format!("has no group for {count} row(s): {shown}. The groups of the training rows are {groups:?}")));
+        }
+        labels.insert(column.clone(), rows);
+    }
+    Ok(labels)
+}
+
 impl SharedState {
     fn row_branch(&self, task: &NodeTask) -> Option<&RowBranch> {
         self.row_branches.as_ref()?.get(&task.node_plan.node_id)
     }
 
-    /// The input of a node: for the first node of a chain, the rows of its mark.
+    /// The input of a node: for the first node of a chain, the rows of that chain.
     pub(super) fn take_rows(
         &self,
         task: &NodeTask,
         features: Arc<FeatureSet>,
     ) -> Result<Arc<FeatureSet>> {
-        let (Some(branch), None) = (self.row_branch(task), features.rows.whole()) else {
+        let Some(branch) = self.row_branch(task) else {
             return Ok(features);
         };
-        let RowUse::Marked(marks) = &features.rows else {
-            return Err(invalid("needs the marks of its filter".into()));
-        };
-        if features.fit_scoring.is_some() {
-            return Err(invalid("cannot follow a training augmentation".into()));
+        if let RowUse::Part(part) = &features.rows {
+            if part.key != branch.key {
+                let reason = format!("`{}` cannot read the rows of another branch", branch.name);
+                return Err(DagMlError::RuntimeValidation(reason));
+            }
+            return Ok(features);
         }
-        let [fit, validation, test] = features.views().map(|rows| {
-            let rows = rows?;
-            let take = rows.sample_ids.iter().map(|id| marks[id] == branch.kept);
-            Some(keep_rows(rows, &take.collect::<Vec<_>>()))
-        });
+        if features.fit_scoring.is_some() {
+            let reason = "cannot follow a training augmentation";
+            return Err(branch.key.invalid(reason.into()));
+        }
+        let takes = |id: &SampleId| match (&branch.key, &features.rows) {
+            (RowKey::Kept(kept), RowUse::Marked(marks)) => Ok(marks[id] == *kept),
+            (RowKey::Kept(_), _) => Err(invalid("needs the marks of its filter".into())),
+            (RowKey::Value { column, value }, _) => {
+                let labels = self.row_labels.get().and_then(|labels| labels.get(column));
+                let label = labels.and_then(|labels| labels.get(id));
+                let lost = || invalid_by(column, format!("has no relation for the row `{id}`"));
+                Ok(label.ok_or_else(lost)? == value)
+            }
+        };
+        let mut views = Vec::with_capacity(3);
+        for rows in features.views() {
+            let take = rows.map(|rows| {
+                rows.sample_ids
+                    .iter()
+                    .map(takes)
+                    .collect::<Result<Vec<_>>>()
+            });
+            views.push(
+                rows.zip(take.transpose()?)
+                    .map(|(rows, take)| keep_rows(rows, &take)),
+            );
+        }
+        let (test, validation) = (views.pop().flatten(), views.pop().flatten());
+        let fit = views.pop().flatten();
         let own = fit.filter(|rows| task.phase == Phase::Predict || !rows.sample_ids.is_empty());
         let rows = RowUse::Part(Part {
             whole: Arc::clone(&features),
-            kept: branch.kept,
+            key: branch.key.clone(),
             borrowed: own.is_none(),
         });
         Ok(Arc::new(FeatureSet {
@@ -145,9 +261,16 @@ impl SharedState {
         let learns = !["", "width"].contains(&method.state_format.as_str());
         if let Some(branch) = self.row_branch(task).filter(|_| borrowed && learns) {
             let fit = task.fold_id.as_ref().map_or("refit", |id| id.as_str());
+            let source = match &branch.key {
+                RowKey::Kept(_) => "that the filter sends to it".to_string(),
+                RowKey::Value { column, value } => format!("with the `{column}` `{value}`"),
+            };
             let fits = self.borrowed_fits.lock();
             fits.map_err(|_| lock_poisoned("row branch"))?
-                .entry(branch.name.clone())
+                .entry(format!(
+                    "branch `{}` learn from the training rows {source}",
+                    branch.name
+                ))
                 .or_default()
                 .insert(format!("{fit} ({} rows)", features.fit.sample_ids.len()));
         }
@@ -156,13 +279,24 @@ impl SharedState {
 }
 
 impl FeatureStore {
+    /// Give the branches by metadata the relations of every row of the run,
+    /// before the first fit or prediction.
+    pub(crate) fn bind_rows(&self, relations: &[&SampleRelationSet]) -> Result<()> {
+        if let Some(branches) = &self.0.row_branches {
+            let labels = row_labels(branches, relations)?;
+            let bound = self.0.row_labels.set(labels);
+            bound.map_err(|_| lock_poisoned("row branch"))?;
+        }
+        Ok(())
+    }
+
     /// One warning for each branch that had a fit without rows of its own.
     pub(crate) fn warnings(&self) -> Result<Vec<String>> {
         let fits = self.0.borrowed_fits.lock();
         let fits = fits.map_err(|_| lock_poisoned("row branch"))?;
         let warning = |(branch, fits): (&String, &BTreeSet<String>)| {
             let names = fits.iter().cloned().collect::<Vec<_>>().join(", ");
-            format!("The steps of branch `{branch}` learn from the training rows that the filter sends to it. {} fit(s) have none: {names}. There they learn from all training rows, and the predictions for the rows of this branch are extrapolations.", fits.len())
+            format!("The steps of {branch}. {} fit(s) have none: {names}. There they learn from all training rows, and the predictions for the rows of this branch are extrapolations.", fits.len())
         };
         Ok(fits.iter().map(warning).collect())
     }
@@ -240,44 +374,100 @@ impl MethodsEstimatorController {
     }
 }
 
-/// Put the rows of the two chains back in the order of the tag node. `None` when
-/// the inputs are not the chains of a branch by filter or by tag.
+/// Put the rows of the chains back in the order of the input of the branch. `None`
+/// when the inputs are not the chains of a branch that separates the rows.
 pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>> {
-    let Some(whole) = inputs.iter().find_map(|input| input.rows.whole()) else {
-        return Ok(None);
-    };
-    let chain = |mark: bool| {
-        inputs.iter().find(|input| {
-            matches!(&input.rows, RowUse::Part(part) if part.kept == mark && Arc::ptr_eq(&part.whole, whole))
-        })
-    };
-    let (Some(kept), Some(flagged), 2, RowUse::Marked(marks)) =
-        (chain(true), chain(false), inputs.len(), &whole.rows)
-    else {
-        return Err(invalid("joins its own two chains and nothing else".into()));
-    };
-    // To predict, a chain can have no row: its number of columns is then unknown.
-    let known = [kept, flagged].map(|chain| (chain.fit.x.rows > 0).then_some(chain.fit.x.cols));
-    if let [Some(a), Some(b)] = known {
-        if a != b {
-            return Err(invalid(format!("cannot put the rows together: the branch of the kept rows gives {a} columns, the branch of the flagged rows {b}")));
+    let mut chains = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        if let RowUse::Part(part) = &input.rows {
+            chains.push((part, input));
         }
     }
-    let cols = known[0].or(known[1]).unwrap_or(whole.fit.x.cols);
+    let Some((first, _)) = chains.first().copied() else {
+        return Ok(None);
+    };
+    let whole = &first.whole;
+    let ids = |rows: &FeatureSet| rows.views().map(|rows| rows.map(|r| r.sample_ids.clone()));
+    let own = |(i, (part, _)): (usize, &(&Part, _))| {
+        chains[..i].iter().all(|(other, _)| other.key != part.key)
+            && match (&first.key, &part.key) {
+                (RowKey::Kept(_), RowKey::Kept(_)) => Arc::ptr_eq(&part.whole, whole),
+                // Each chain can read the dataset itself.
+                (RowKey::Value { column: a, .. }, RowKey::Value { column: b, .. }) => {
+                    a == b && ids(&part.whole) == ids(whole)
+                }
+                _ => false,
+            }
+    };
+    let marked = matches!(first.key, RowKey::Kept(_));
+    if chains.len() != inputs.len()
+        || (marked && chains.len() != 2)
+        || !chains.iter().enumerate().all(own)
+    {
+        let count = if marked { "two " } else { "" };
+        let reason = format!("joins its own {count}chains and nothing else");
+        return Err(first.key.invalid(reason));
+    }
+    let error = |reason| first.key.invalid(reason);
+    let named = |key: &RowKey| match key {
+        RowKey::Kept(true) => "the branch of the kept rows".to_string(),
+        RowKey::Kept(false) => "the branch of the flagged rows".to_string(),
+        RowKey::Value { value, .. } => format!("the group `{value}`"),
+    };
+    chains.sort_by_key(|(part, _)| part.key == RowKey::Kept(false));
+    // To predict, a chain can have no row: its number of columns is then unknown.
+    let mut known: Option<(&RowKey, usize, Layout)> = None;
+    for (part, chain) in &chains {
+        let cols = chain.fit.x.cols;
+        known = match known {
+            known if chain.fit.x.rows == 0 => known,
+            None => Some((&part.key, cols, chain.layout.clone())),
+            Some((key, a, _)) if a != cols => {
+                return Err(error(format!(
+                    "cannot put the rows together: {} gives {a} columns, {} {cols}",
+                    named(key),
+                    named(&part.key)
+                )));
+            }
+            Some((key, cols, layout)) => {
+                Some((key, cols, Layout::rows_joined(&layout, &chain.layout)?))
+            }
+        };
+    }
+    let (cols, layout) = match known {
+        Some((_, cols, layout)) => (cols, layout),
+        None => (whole.fit.x.cols, chains[chains.len() - 1].1.layout.clone()),
+    };
     let place = |partition: usize| {
         let Some(all) = whole.views()[partition] else {
             return Ok(None);
         };
-        let mut chains = [flagged, kept].map(|chain| {
-            let rows = chain.views()[partition].into_iter();
-            rows.flat_map(|rows| rows.sample_ids.iter().zip(rows.x.values.chunks(cols)))
-        });
+        // The training rows of a chain that has none are the rows of the others.
+        let own = chains
+            .iter()
+            .filter(|(part, _)| partition > 0 || !part.borrowed);
+        let mut rows = own
+            .filter_map(|(_, chain)| chain.views()[partition])
+            .map(|rows| {
+                rows.sample_ids
+                    .iter()
+                    .zip(rows.x.values.chunks(cols))
+                    .peekable()
+            })
+            .collect::<Vec<_>>();
         let mut values = Vec::with_capacity(all.sample_ids.len() * cols);
         for id in &all.sample_ids {
-            match chains[usize::from(marks[id])].next() {
-                Some((found, row)) if found == id => values.extend_from_slice(row),
-                _ => return Err(invalid(format!("lost the row `{id}`"))),
+            let mut found = rows
+                .iter_mut()
+                .filter_map(|rows| rows.next_if(|(row, _)| *row == id));
+            match (found.next(), found.next()) {
+                (Some((_, row)), None) => values.extend_from_slice(row),
+                (None, _) => return Err(error(format!("lost the row `{id}`"))),
+                _ => return Err(error(format!("has the row `{id}` twice"))),
             }
+        }
+        if rows.iter_mut().any(|rows| rows.next().is_some()) {
+            return Err(error("has rows that its input does not hold".into()));
         }
         let rows = all.sample_ids.len();
         let rows = with_features(all, NumericMatrix { values, rows, cols });
@@ -285,16 +475,47 @@ pub(super) fn join_rows(inputs: &[Arc<FeatureSet>]) -> Result<Option<FeatureSet>
         Ok(Some(rows))
     };
     Ok(Some(FeatureSet {
-        layout: match known {
-            [Some(_), Some(_)] => Layout::rows_joined(&kept.layout, &flagged.layout)?,
-            [Some(_), None] => kept.layout.clone(),
-            _ => flagged.layout.clone(),
-        },
         fit: place(0)?.expect("a feature set has training rows"),
         validation: place(1)?,
         test: place(2)?,
+        layout,
         fit_scoring: None,
         mixed_targets: whole.mixed_targets,
         rows: RowUse::Every,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every selector is read whole or refused.
+    #[test]
+    fn a_selector_that_no_controller_reads_is_refused() {
+        let node = |selector: serde_json::Value| {
+            let graph = serde_json::json!({
+                "id": "graph", "edges": [], "interface": {"inputs": [], "outputs": []},
+                "nodes": [{"id": "transform:a", "kind": "transform", "operator": "n4m:a",
+                    "ports": {"inputs": [], "outputs": []},
+                    "metadata": {"dsl_branch_view_plan": {
+                        "view_id": "view:a", "branch_id": "a", "mode": "separation", "selector": selector,
+                    }}}],
+            });
+            row_branches(&serde_json::from_value(graph).unwrap())
+        };
+        let names = |selector| node(selector).unwrap().len();
+        assert_eq!(names(serde_json::json!({"source_ids": ["nir"]})), 0);
+        assert_eq!(names(serde_json::json!({"metadata": {"site": "A"}})), 1);
+        for selector in [
+            serde_json::json!({"filter": {"column": "site"}}),
+            serde_json::json!({"metadata": {"site": "A", "batch": "B"}}),
+            serde_json::json!({"metadata": {"site": 1}}),
+            serde_json::json!({"metadata": {"site": "A"}, "tags": ["kept"]}),
+            serde_json::json!({"metadata": {"site": "A"}, "source_ids": ["nir"]}),
+            serde_json::json!({"tags": ["kept"], "filter": {"column": "site"}}),
+        ] {
+            let error = node(selector).err().expect("refused").to_string();
+            assert!(error.contains("no native controller reads"), "{error}");
+        }
+    }
 }

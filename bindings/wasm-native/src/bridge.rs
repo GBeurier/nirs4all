@@ -113,7 +113,7 @@ pub(crate) mod methods {
         registry: &mut dag_ml_core::RuntimeControllerRegistry,
         runtime: MethodsRuntime,
     ) -> dag_ml_core::Result<()> {
-        register_methods_for_graph(registry, runtime, Default::default(), None)
+        register_methods_for_graph(registry, runtime, Default::default(), None).map(drop)
     }
     /// Register the same controller set for the joins of one signed graph.
     pub(crate) fn register_methods_for_graph(
@@ -121,9 +121,11 @@ pub(crate) mod methods {
         runtime: MethodsRuntime,
         operands: MethodsOperandBindings,
         graph: Option<&dag_ml_core::GraphSpec>,
-    ) -> dag_ml_core::Result<()> {
-        register_host_feature_store(registry, runtime.clone(), operands, None, None, graph)?;
-        registry.register(Box::new(MethodsRidgeController::new(runtime)))
+    ) -> dag_ml_core::Result<FeatureStore> {
+        let store =
+            register_host_feature_store(registry, runtime.clone(), operands, None, None, graph)?;
+        registry.register(Box::new(MethodsRidgeController::new(runtime)))?;
+        Ok(store)
     }
 }
 pub(crate) type Error = String;

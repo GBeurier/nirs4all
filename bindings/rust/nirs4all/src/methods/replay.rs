@@ -113,12 +113,20 @@ pub fn execute_loaded_methods_predictor_replay(
     controllers.register(Box::new(MethodsNativeRegressionController::browser_replay(
         input.runtime.clone(),
     )))?;
-    register_methods_for_graph(
+    let store = register_methods_for_graph(
         &mut controllers,
         input.runtime,
         BTreeMap::new(),
         Some(&input.package.effective_plan.graph_plan.graph),
     )?;
+    // The bindings of one recipe share one source, thus the same relations.
+    let mut rows = Vec::new();
+    for envelope in input.data_envelopes.values() {
+        let test = envelope.predict_cohort.as_ref();
+        let relations = test.map(|test| &test.relations);
+        rows.extend(relations.or(envelope.coordinator_relations.as_ref()));
+    }
+    store.bind_rows(&rows)?;
     let predictor = LoadedPredictor::new(input.package.clone(), BTreeMap::new())?;
     execute_loaded_predictor_replay(LoadedPredictorReplayInput {
         predictor: &predictor,
