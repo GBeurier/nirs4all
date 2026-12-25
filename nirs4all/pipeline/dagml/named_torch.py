@@ -9,6 +9,8 @@ from typing import Any, cast
 import numpy as np
 from sklearn.base import clone
 
+from nirs4all.data.types import as_block
+
 from .named_torch_estimator import DagMLNamedTorchEstimator
 from .torch_estimator import DagMLTorchEstimator, torch_model_params
 
@@ -180,7 +182,7 @@ def prepare_named_torch_pipeline(pipeline: Any, dataset: Any) -> Any:
         if (source.representation_id not in {"tabular_numeric", "signal_1d", "gray_image", "rgb_image", "mc_image", "multispectral_image", "series_mv"}
                 or not np.asarray(source.presence_mask).all()):
             raise ValueError(f"Named Torch source {name!r} requires a complete fixed numeric table, signal, image or series tensor.")
-        buffers[name] = source.values
+        buffers[name] = as_block(source.values)
     estimator._named_features(buffers, fitting=True)
     targets = np.asarray(cohort.y)
     if targets.dtype.kind not in "fiu":

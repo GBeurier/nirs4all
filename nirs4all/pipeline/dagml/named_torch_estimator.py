@@ -48,7 +48,8 @@ class DagMLNamedTorchEstimator(DagMLTorchEstimator):
                 values = raw.astype(np.float32)
             if not np.isfinite(values).all():
                 raise ValueError(f"Named Torch source {name!r} is not finite after float32 conversion.")
-            if not fitting and (raw.shape[1:] != self.input_shapes_[name] or raw.dtype.str != self.input_dtypes_[name]):
+            # A table is float64 in the dataset, also for a network trained when it was float32.
+            if not fitting and (raw.shape[1:] != self.input_shapes_[name] or raw.ndim > 2 and raw.dtype.str != self.input_dtypes_[name]):
                 raise ValueError(f"Named Torch source {name!r} changed fitted shape or dtype.")
             blocks[name] = values
         return blocks

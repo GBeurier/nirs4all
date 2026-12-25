@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union, cast
 import numpy as np
 
 from nirs4all.data.fitted_folds import fitted_transform, restore_targets
+from nirs4all.data.types import as_block
 from nirs4all.utils.transform_output import normalize_transform_output
 
 if TYPE_CHECKING:
@@ -805,9 +806,9 @@ class BundleLoader:
                 )
                 materialized = replay_materialization(X, materialization_manifest, validate_fingerprint=False)
                 model_matrix, _model_headers = materialized.to_feature_matrix()
-                return cast(np.ndarray, np.asarray(model_matrix).copy())
+                X = model_matrix
 
-        return cast(np.ndarray, np.asarray(X).copy())
+        return cast(np.ndarray, as_block(np.array(X)))
 
     def _cv_preprocessing_start(self, model_step: int | None, branch_path: list[int] | None = None) -> int | None:
         from nirs4all.pipeline.execution.preprocessing import FoldPreprocessedModel

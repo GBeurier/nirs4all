@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from nirs4all.core.logging import get_logger
+from nirs4all.data.types import as_block
 from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mapping
 
 if TYPE_CHECKING:
@@ -512,6 +513,13 @@ def _request_is_joblib(output_path: str | Path, format: str | None) -> bool:
     return Path(output_path).suffix.lower() not in _NON_JOBLIB_EXTENSIONS
 
 
+def _float64_tables(features: Any) -> Any:
+    """Give the spectra to an exported model in float64, as the run and its archive do."""
+    if isinstance(features, list):
+        return [_float64_tables(block) for block in features]
+    return as_block(features) if isinstance(features, np.ndarray) else features
+
+
 class _DagmlExportedModel:
     """A predict-capable wrapper over a captured dag-ml REFIT model (P3 Slice 2c-ii, Codex D6).
 
@@ -587,7 +595,7 @@ class _DagmlExportedModel:
                 raise ValueError("named Torch exported model lacks its original native REFIT anchor")
             validate_named_refit_origin({**anchor, "estimator": self.estimator, "y_transform": self.y_transform}, anchor)
         self._validate_late_partial()
-        pred = np.asarray(self.estimator.predict(X), dtype=float)
+        pred = np.asarray(self.estimator.predict(_float64_tables(X)), dtype=float)
         self._validate_late_partial()
         if self.y_transform is None:
             return pred
@@ -605,7 +613,7 @@ class _DagmlExportedModel:
         categorical = isinstance(self.y_transform, CategoricalTargetTransform)
         if (self.y_transform is not None and not decoder_only and not categorical) or not callable(predict_proba):
             raise ValueError("native stacking probability source lacks a fitted classifier")
-        probabilities = np.asarray(predict_proba(X), dtype=float).reshape(len(X), -1)
+        probabilities = np.asarray(predict_proba(_float64_tables(X)), dtype=float).reshape(len(X), -1)
         self._validate_late_partial()
         if probabilities.shape[1] < 2 or not np.all(np.isfinite(probabilities)):
             raise ValueError("native stacking probability source has invalid class columns")

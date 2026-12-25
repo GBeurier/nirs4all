@@ -28,7 +28,7 @@ class _EdgeResolver(MaterializationResolver):
         return [key for key in ids if key in self.rows]
 
     def resolve_features(self, observation_ids: list[str], **kwargs: Any) -> dict[str, Any]:
-        return {"feature_set_id": "x", "observation_ids": observation_ids, "values": [self.rows[key] for key in observation_ids]}
+        return {"feature_set_id": "x", "observation_ids": observation_ids, "values": np.asarray([self.rows[key] for key in observation_ids])}
 
     def resolve_feature_blocks(self, observation_ids: list[str], **kwargs: Any) -> dict[str, Any]:
         return {"feature_set_id": "x", "observation_ids": observation_ids, "blocks": [np.asarray([self.rows[key] for key in observation_ids])]}

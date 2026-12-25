@@ -16,6 +16,8 @@ from typing import Any, SupportsIndex
 
 import numpy as np
 
+from nirs4all.data.types import as_block
+
 _SELECTOR_FIELDS = (
     "sample_ids", "partition", "fold_id", "source_ids", "columns",
     "branch_view", "include_augmented", "include_excluded", "extra",
@@ -524,7 +526,7 @@ class GeneratedTaskViews:
         names = tuple(cohort.sources) if source_names is None else source_names
         if not names or len(names) != len(set(names)) or any(name not in cohort.sources for name in names):
             raise ValueError("Generated feature read requires unique declared source names")
-        blocks = cohort.source_values(source_names=names)
+        blocks = [as_block(values) for values in cohort.source_values(source_names=names)]
         presence = cohort.source_presence()
         result: dict[str, Any] = {
             "feature_set_id": "features",

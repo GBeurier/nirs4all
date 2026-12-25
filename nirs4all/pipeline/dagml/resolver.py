@@ -27,19 +27,16 @@ its origin's y, so ``resolve_targets`` is keyed by the origin's ``sample_id`` (a
 from __future__ import annotations
 
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+from nirs4all.data.types import as_block
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
 
     from .identity import IdentityMap
-
-
-def as_block(values: Any) -> Any:
-    """Return the values as an array. Series of uneven lengths stay as they are for their encoder."""
-    return values if hasattr(values, "take_rows") else np.asarray(values)
 
 
 def _cohort_source_values(cohort: Any, sample_ints: list[int], source_names: tuple[str, ...]) -> list[Any]:
@@ -49,13 +46,13 @@ def _cohort_source_values(cohort: Any, sample_ints: list[int], source_names: tup
     returns all sources in canonical order, so project them after reading.
     """
     try:
-        return cast(list[Any], cohort.source_values(sample_ints, source_names=list(source_names)))
+        return [as_block(values) for values in cohort.source_values(sample_ints, source_names=list(source_names))]
     except TypeError as exc:
         if "unexpected keyword argument 'source_names'" not in str(exc):
             raise
     all_blocks = cohort.source_values(sample_ints)
     by_name = dict(zip(cohort.sources, all_blocks, strict=True))
-    return [by_name[name] for name in source_names]
+    return [as_block(by_name[name]) for name in source_names]
 
 
 def ordered_fold_children(by_origin: dict[int, list[int]]) -> list[int]:
@@ -219,16 +216,10 @@ class MaterializationResolver:
         """
         self._guard_origin_boundary(observation_ids, include_augmented)
         dataset, sample_ints = self._feature_rows(observation_ids, fold_label)
-        # Return the ndarray as-is (no .tolist()): the host must fit on the dataset's NATIVE storage
-        # dtype (x_rows preserves it — float32 for the legacy SpectroDataset contract), not a float64
-        # widening. A .tolist() round-trips to Python doubles, so the estimator would see float64 while
-        # legacy feeds float32; on a fixed-seed tree ensemble that ~1e-7 input shift tips split
-        # thresholds and the fitted trees diverge. Keeping the array preserves byte-level parity.
-        block = as_block(dataset.x_rows(sample_ints, layout="2d"))
         return {
             "feature_set_id": "features",
             "observation_ids": list(observation_ids),
-            "values": block,
+            "values": as_block(dataset.x_rows(sample_ints, layout="2d")),
         }
 
     def resolve_feature_blocks(
@@ -275,8 +266,6 @@ class MaterializationResolver:
                 raise ValueError(f"multimodal source names mismatch: required {source_names}, received {dense_available_names}")
             by_name = dict(zip(dense_available_names, blocks, strict=True))
             blocks = [by_name[name] for name in source_names]
-        # Preserve each source block's NATIVE storage dtype (no .tolist() widening to float64) — same
-        # parity reason as resolve_features: the host fits on what legacy dataset.x() returns (float32).
         result: dict[str, Any] = {
             "feature_set_id": "features",
             "observation_ids": list(observation_ids),

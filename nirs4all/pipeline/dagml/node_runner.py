@@ -48,7 +48,6 @@ from .diagram_trace import active_diagram_trace
 from .generated_views import GeneratedTaskViews
 from .operator_failure import call_operator, fail_operator, is_operator_failure, non_finite_predictions, restore_generators, start_variant
 from .operator_routing import route_graph_node
-from .resolver import as_block
 
 if TYPE_CHECKING:
     from .resolver import MaterializationResolver
@@ -2444,11 +2443,6 @@ def run_model_node(
         # wrapper applies the X-chain per block and fits ``model.fit([X1,X2,…], y)``. BY_SOURCE (S4):
         # materialize ONLY the bound source's block (one 2D matrix — late fusion by source). Otherwise the
         # single concat matrix (single-source OR early-fusion multi-source) is fit as before.
-        # X is materialized at the dataset's NATIVE storage dtype (no float64 widening): np.asarray on the
-        # resolver's ndarray is a dtype-preserving no-op (float32 for the legacy SpectroDataset contract).
-        # Legacy feeds the estimator float32; a float64 widening shifts inputs ~1e-7, which tips split
-        # thresholds on a fixed-seed tree ensemble (RF/GBR) and diverges the fitted trees. y stays float
-        # (legacy feeds y as float64).
         x_train: Any
         fit_options: dict[str, Any] = {}
         if named_input is not None:
@@ -2485,7 +2479,7 @@ def run_model_node(
                     raise ValueError("generated raw sources require a source-aware model or complete single source")
                 x_train = np.asarray(resolved["blocks"][0])
             else:
-                x_train = as_block(resolver.resolve_features(fit_ids, include_augmented=include_augmented_fit, fold_label=fold_label)["values"])
+                x_train = resolver.resolve_features(fit_ids, include_augmented=include_augmented_fit, fold_label=fold_label)["values"]
         if joined_chain is not None:
             if source_concat or multi_block or source_index is not None:
                 raise ValueError("joined prediction/feature data requires one feature source")
@@ -2650,8 +2644,6 @@ def run_model_node(
         _attach_search_evidence(estimator, model_store, node_id, variant_label, task)
 
     def _features(ids: list[str], include_augmented: bool, view_partition: str) -> tuple[Any, dict[str, Any]]:
-        # Predict X at the dataset's NATIVE storage dtype too (same parity reason as the fit X above):
-        # np.asarray on the resolver's ndarray preserves float32; legacy predicts on float32.
         x: Any
         options: dict[str, Any] = {}
         if named_input is not None:
@@ -2685,7 +2677,7 @@ def run_model_node(
                     raise ValueError("generated raw sources require a source-aware model or complete single source")
                 x = np.asarray(resolved["blocks"][0])
             else:
-                x = as_block(resolver.resolve_features(ids, include_augmented=include_augmented, fold_label=fold_label)["values"])
+                x = resolver.resolve_features(ids, include_augmented=include_augmented, fold_label=fold_label)["values"]
         if joined_chain is not None:
             if isinstance(joined_chain, _PartitionedXChain) and sample_metadata is None:
                 raise ValueError("partition feature join requires sample metadata")

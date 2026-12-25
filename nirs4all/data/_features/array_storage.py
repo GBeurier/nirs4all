@@ -3,11 +3,16 @@
 Storage uses per-processing 2D blocks instead of a monolithic 3D array.
 ``add_processing()`` appends a block in O(1) without copying existing data.
 A 3D view is computed lazily and cached for consumers that need it.
+The storage holds its own float64 copy of every block, whatever the caller gave.
 """
 
 from typing import Optional
 
 import numpy as np
+
+
+def _own_copy(data: np.ndarray) -> np.ndarray:
+    return np.array(data, dtype=np.float64, order="C")
 
 
 class SharedBlocks:
@@ -137,7 +142,7 @@ class ArrayStorage:
     def _build_3d(self) -> np.ndarray:
         """Stack blocks into a 3D array (samples x processings x features)."""
         if not self._blocks:
-            return np.empty((0, 0, 0), dtype=np.float32)
+            return np.empty((0, 0, 0), dtype=np.float64)
         return np.stack(self._blocks, axis=1)
 
     # ------------------------------------------------------------------
@@ -158,6 +163,8 @@ class ArrayStorage:
         """
         if self._shared is not None:
             return self._shared._array
+        if len(self._blocks) == 1:
+            return self._blocks[0][:, None, :]
         if self._cached_3d is None:
             self._cached_3d = self._build_3d()
         return self._cached_3d
@@ -182,11 +189,7 @@ class ArrayStorage:
         Returns:
             Numpy dtype of the array.
         """
-        if self._blocks:
-            return np.dtype(self._blocks[0].dtype)
-        if self._shared is not None:
-            return np.dtype(self._shared._array.dtype)
-        return np.dtype(np.float32)
+        return np.dtype(np.float64)
 
     @property
     def num_samples(self) -> int:
@@ -286,7 +289,7 @@ class ArrayStorage:
         """
         if data.ndim != 2:
             raise ValueError(f"data must be a 2D array, got {data.ndim} dimensions")
-        self._blocks = [data.astype(np.float32)]
+        self._blocks = [_own_copy(data)]
         self._shared = None
         self._cached_3d = None
 
@@ -310,10 +313,7 @@ class ArrayStorage:
             if data.shape[1] != self.num_features:
                 raise ValueError(f"Feature dimension mismatch: expected {self.num_features}, got {data.shape[1]}")
             self._prepare_for_mutation()
-            prepared_data = self._prepare_data_for_storage(data)
-            self._blocks[0] = np.concatenate(
-                (self._blocks[0], prepared_data.astype(np.float32)), axis=0
-            )
+            self._blocks[0] = np.concatenate((self._blocks[0], np.asarray(data, dtype=np.float64)), axis=0)
 
     def add_samples_batch(self, data: np.ndarray) -> None:
         """Add multiple new samples in a single operation — O(N) instead of O(N^2).
@@ -336,9 +336,7 @@ class ArrayStorage:
             return
 
         if self.num_samples == 0:
-            self._blocks = [
-                data[:, i, :].astype(np.float32).copy() for i in range(data.shape[1])
-            ]
+            self._blocks = [_own_copy(data[:, i, :]) for i in range(data.shape[1])]
             self._shared = None
             self._cached_3d = None
         else:
@@ -353,7 +351,7 @@ class ArrayStorage:
             if self.padding and data.shape[2] < self.num_features:
                 padded_data = np.full(
                     (n_new_samples, self.num_processings, self.num_features),
-                    self.pad_value, dtype=np.float32,
+                    self.pad_value, dtype=np.float64,
                 )
                 padded_data[:, :, :data.shape[2]] = data
                 data = padded_data
@@ -362,13 +360,9 @@ class ArrayStorage:
                     f"Feature dimension mismatch: expected {self.num_features}, "
                     f"got {data.shape[2]}"
                 )
-            else:
-                data = data.astype(np.float32)
 
             for i in range(len(self._blocks)):
-                self._blocks[i] = np.concatenate(
-                    (self._blocks[i], data[:, i, :]), axis=0
-                )
+                self._blocks[i] = np.concatenate((self._blocks[i], np.asarray(data[:, i, :], dtype=np.float64)), axis=0)
 
     def _prepare_data_for_storage(self, data: np.ndarray) -> np.ndarray:
         """Prepare data for storage by handling padding and dimension matching.
@@ -377,13 +371,13 @@ class ArrayStorage:
             data: 2D array to prepare.
 
         Returns:
-            Prepared array with matching feature dimension.
+            A new float64 array with matching feature dimension.
 
         Raises:
             ValueError: If padding is disabled and dimensions don't match.
         """
         if self.num_samples == 0:
-            return data
+            return _own_copy(data)
 
         if self.padding and data.shape[1] < self.num_features:
             padded_data = np.full(
@@ -399,7 +393,7 @@ class ArrayStorage:
                 f"got {data.shape[1]}"
             )
 
-        return data.astype(self.dtype)
+        return _own_copy(data)
 
     def update_processing(self, proc_idx: int, data: np.ndarray) -> None:
         """Update data for a specific processing.
@@ -409,8 +403,7 @@ class ArrayStorage:
             data: 2D array of shape (n_samples, n_features).
         """
         self._prepare_for_mutation()
-        prepared_data = self._prepare_data_for_storage(data)
-        self._blocks[proc_idx] = prepared_data.astype(self.dtype)
+        self._blocks[proc_idx] = self._prepare_data_for_storage(data)
 
     def add_processing(self, data: np.ndarray) -> int:
         """Add a new processing block.
@@ -424,8 +417,7 @@ class ArrayStorage:
             Index of the newly added processing.
         """
         self._prepare_for_mutation()
-        prepared_data = self._prepare_data_for_storage(data)
-        self._blocks.append(prepared_data.astype(np.float32))
+        self._blocks.append(self._prepare_data_for_storage(data))
         return len(self._blocks) - 1
 
     def add_processings_batch(self, blocks: list[np.ndarray]) -> list[int]:
@@ -445,8 +437,7 @@ class ArrayStorage:
         self._prepare_for_mutation()
         start_idx = len(self._blocks)
         for block in blocks:
-            prepared = self._prepare_data_for_storage(block)
-            self._blocks.append(prepared.astype(np.float32))
+            self._blocks.append(self._prepare_data_for_storage(block))
         return list(range(start_idx, len(self._blocks)))
 
     def remove_processing(self, proc_idx: int) -> None:
@@ -503,9 +494,7 @@ class ArrayStorage:
                 f"got {data.shape[0]}"
             )
 
-        self._blocks = [
-            data[:, i, :].astype(np.float32).copy() for i in range(data.shape[1])
-        ]
+        self._blocks = [_own_copy(data[:, i, :]) for i in range(data.shape[1])]
         self._shared = None
         self._cached_3d = None
 

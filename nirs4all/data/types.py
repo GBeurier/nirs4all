@@ -24,6 +24,18 @@ PartitionType = Literal["train", "test", "val", "validation"]
 ProcessingList = list[str]
 SampleConfig = dict[str, Any]
 
+
+def as_block(values: Any) -> Any:
+    """Return the values of a source as an array, with a table of real numbers in float64.
+
+    Images, series and words keep their type. Series of uneven lengths stay as they are for their encoder.
+    """
+    if hasattr(values, "take_rows"):
+        return values
+    array = np.asarray(values)
+    return array.astype(np.float64, copy=False) if array.ndim == 2 and array.dtype.kind == "f" else array
+
+
 def get_num_samples(data: InputData | OutputData) -> int:
     if isinstance(data, np.ndarray):
         return int(data.shape[0])

@@ -195,12 +195,12 @@ class Metadata:
         if method == "label":
             # Check if already numeric
             if np.issubdtype(col_data.dtype, np.number):
-                numeric = col_data.astype(np.float32)
+                numeric = col_data.astype(np.float64)
                 encoding_info = {"method": "numeric", "dtype": str(col_data.dtype)}
             else:
                 # Use LabelEncoder
                 encoder = LabelEncoder()
-                numeric = encoder.fit_transform(col_data).astype(np.float32)
+                numeric = encoder.fit_transform(col_data).astype(np.float64)
                 encoding_info = {
                     "method": "label",
                     "classes": encoder.classes_.tolist()
@@ -213,7 +213,7 @@ class Metadata:
             n_samples = len(col_data)
 
             # Create one-hot matrix
-            numeric = np.zeros((n_samples, n_classes), dtype=np.float32)
+            numeric = np.zeros((n_samples, n_classes), dtype=np.float64)
             val_to_idx = {val: i for i, val in enumerate(unique_vals)}
             for i, val in enumerate(col_data):
                 numeric[i, val_to_idx[val]] = 1.0

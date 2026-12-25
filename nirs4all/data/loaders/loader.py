@@ -508,7 +508,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
 
     # Convert to numpy arrays
     try:
-        x = x_df.astype(np.float32).values if not x_df.empty else np.empty((0, x_df.shape[1]), dtype=np.float32)
+        x = x_df.astype(np.float64).values if not x_df.empty else np.empty((0, x_df.shape[1]))
         y = y_df.values
         # Keep metadata as DataFrame (don't convert to numeric)
         m = m_df if not m_df.empty else None
