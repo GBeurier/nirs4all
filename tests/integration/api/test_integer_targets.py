@@ -362,3 +362,13 @@ def test_a_classifier_keeps_whole_numbers_beside_a_text_target_as_classes(tmp_pa
     data = DatasetConfigs({"train_x": X, "train_y": pd.DataFrame({"moisture": MOISTURE, "grade": grade})})
     with pytest.raises(ValueError, match="need only the classes 0 and 1"):
         nirs4all.run([KFold(3), RandomForestClassifier(5)], data, workspace_path=tmp_path, save_charts=False, verbose=0)
+
+
+@pytest.mark.parametrize("bounds", [[30], [27, 33]], ids=["two classes", "three classes"])
+def test_a_row_of_a_classifier_gives_all_its_scores(bounds: list[int], tmp_path: Path) -> None:
+    y = np.array(["low", "mid", "high"])[np.digitize(MOISTURE, bounds)]
+    with nirs4all.run([KFold(3), LogisticRegression()], _dataset(y=y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        row = result.top(1)[0]
+        scores = row.eval_score()
+    assert scores["balanced_accuracy"] == pytest.approx(balanced_accuracy_score(np.ravel(row["y_true"]), np.ravel(row["y_pred"])))
+    assert ("f1_macro" in scores) == (len(bounds) == 2)

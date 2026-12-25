@@ -276,6 +276,9 @@ class PredictionResult(dict):
             labels = evaluator.prediction_classes(row)
             if labels is None and row is not self:
                 labels = evaluator.prediction_classes(self)
+            if task == "classification":  # the rows of a run do not say how many classes
+                classes = np.unique(truth) if labels is None else labels
+                task = "binary_classification" if len(classes) <= 2 else "multiclass_classification"
             names = evaluator.get_available_metrics(task) if metrics is None else metrics
             scores = evaluator.prediction_scores(
                 truth, predicted, names, probabilities=row.get("y_proba"),

@@ -1449,6 +1449,8 @@ refused now get a message that says what to write instead.
   appear in the page. They were closed, with a warning in the log only.
 - The class numbers of a PyTorch network with one output for three classes or more no longer
   hold `-0.0`.
+- `result.top(1)[0].eval_score()` gives all scores of a classifier. Without arguments, it
+  stopped with an error, as in SDK 1.10.0.
 
 ### Workspaces
 
