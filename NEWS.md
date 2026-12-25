@@ -49,6 +49,9 @@
   prediction goes from 1.020 to 1.215 and from 0.991 to 1.214. `scale_x = FALSE`, and
   `ridge_lambda = 1` for `ridge_pls`, give the old numbers. Files saved before predict
   and train again as before.
+- **Breaking:** a sample or group ID is any text of 1 to 128 characters without control
+  characters, such as `Lot 1 é/1`. It comes back unchanged. DAG-ML refused spaces and
+  accents. Version 0.11 cannot read an archive with such a name.
 - `nirs4all_run_portable_pipeline()` accepts every recipe that Core accepts, as
   Python and JavaScript do. R had its own shorter list of models, selectors and
   parameters: it refused `n4m:models.pls.pcr`, `n4m:selection.uve` or

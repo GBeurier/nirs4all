@@ -518,8 +518,8 @@ mlr3_learner <- nirs4all_mlr3_classifier(
 ```
 
 For repeated samples, batches or sites, pass aligned `group_ids`, as text or
-as a factor. Sample and group IDs use only ASCII letters, digits, `_`, `-`,
-`.` and `:`, without spaces. The R
+as a factor. A sample or group ID is any text of 1 to 128 characters, not blank,
+without control characters. The R
 frontend assigns whole groups to folds deterministically; DAG-ML validates
 group boundaries before fitting. Named group IDs must match `sample_ids`
 exactly, and there must be at least one distinct group per fold:
