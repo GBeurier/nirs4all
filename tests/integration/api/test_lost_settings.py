@@ -13,12 +13,13 @@ import pytest
 from scipy.special import expit
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LassoCV, LogisticRegression, Ridge, RidgeCV
 from sklearn.model_selection import GridSearchCV, KFold, ShuffleSplit
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 import nirs4all
 
@@ -260,3 +261,41 @@ def test_a_compiled_classifier_learns_from_class_numbers():
     network = _network(3, "softmax", optimizer=keras.optimizers.SGD(0.05), loss=keras.losses.CategoricalCrossentropy(label_smoothing=0.2))
     with pytest.warns(UserWarning, match="trained with 'sparse_categorical_crossentropy'"):
         np.testing.assert_array_equal(_trained(network, labels), expected)
+
+
+def _said(steps):
+    """The warnings about the keys of a recipe."""
+    from nirs4all.pipeline.config.step_options import warn_unused_step_keys
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warn_unused_step_keys(steps)
+    return " ".join(str(warning.message) for warning in caught)
+
+
+@pytest.mark.parametrize(("key", "step"), [
+    ("steps", {"model": PLSRegression(), "n_components": {"_range_": {"from": 1, "to": 5, "steps": 2}}}),
+    ("logg", {"model": Ridge(), "finetune_params": {"n_trials": 3, "model_params": {"alpha": {"type": "float", "min": 0.1, "max": 9.0, "logg": True}}}}),
+    ("operation", {"concat_transform": {"operations": [StandardScaler()], "operation": 1}}),
+    ("target_size", {"sample_augmentation": {"transformers": [StandardScaler()], "target_size": 40}}),
+    ("probability", {"sample_augmentation": {"transformers": [{"transformer": StandardScaler(), "probability": 0.1}]}}),
+    ("param", {"class": "sklearn.pipeline.Pipeline", "params": {"steps": [["a", {"class": "sklearn.decomposition.PCA", "param": {"n_components": 2}}]]}}),
+    ("param", {"instance": "sklearn.linear_model.Ridge", "param": {"alpha": 2}}),
+])
+def test_an_unknown_key_of_a_value_gives_a_warning(key, step):
+    assert repr(key) in _said([step])
+
+
+def test_the_known_keys_of_a_value_give_no_warning():
+    space = {"alpha": {"type": "float", "min": 0.1, "max": 9.0, "log": True}, "tol": ("float", 1e-5, 1e-3), "solver": {"type": "categorical", "choices": ["svd"]}}
+    assert _said([
+        {"sample_augmentation": {"transformers": [{"transformer": StandardScaler(), "variation_scope": "batch"}], "balance": "y", "target_size": 40}},
+        {"concat_transform": {"operations": [StandardScaler(), MinMaxScaler()]}},
+        {"model": Ridge(), "alpha": {"_log_range_": {"from": 1, "to": 9, "num": 2}}},
+        {"model": Ridge(), "finetune_params": {"n_trials": 3, "model_params": space}},
+    ]) == ""
+
+
+def test_an_unknown_key_at_the_root_of_a_recipe_gives_a_warning(tmp_path):
+    with pytest.warns(UserWarning, match="random_stat"), _run({"pipeline": [KFold(3), Ridge()], "name": "mine", "random_stat": 3}, tmp_path):
+        pass

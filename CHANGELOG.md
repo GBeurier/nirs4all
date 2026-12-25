@@ -85,6 +85,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A splitter, a function that Python can import and a NumPy function run as arguments: `RidgeCV(cv=KFold(5))`,
   `GridSearchCV(..., cv=KFold(3))`, `KNeighborsRegressor(weights=my_function)`, `FunctionTransformer(np.log1p)`.
   A search with `finetune_params` accepts them too. SDK 1.10.0 stopped with an error of scikit-learn.
+- A key that no run reads now gives a warning in more places: in `_range_` and `_log_range_`, in the search
+  space of a parameter (`"logg": True`), in `concat_transform`, beside `transformer` in `sample_augmentation`,
+  in a nested component (`"param"` in place of `"params"`) and at the root of a recipe (`random_stat`).
+  `target_size` and the other options of a balance give one without `balance`.
 - **An argument that the text of a recipe cannot hold is refused**, for example
   `RandomForestRegressor(random_state=np.random.RandomState(4))`, a lambda, a set or a `Path`. The message names the class, the argument and what to write: `random_state=4`. The same
   holds for a splitter beside a choice or a range. SDK 1.10.0 stopped too, with an unclear message.

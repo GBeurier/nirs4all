@@ -341,13 +341,15 @@ def preflight_dagml_backend(cli: str, *, generated_views: bool = False) -> None:
 def _normalize_public_pipeline_input(pipeline: Any) -> Any:
     """Load the documented file and mapping forms into their step list."""
     from nirs4all.pipeline import PipelineConfigs
-    from nirs4all.pipeline.config.step_options import warn_unused_step_keys
+    from nirs4all.pipeline.config.step_options import warn_unused_root_keys, warn_unused_step_keys
 
     from .steps import settle_steps
 
     def reject_ambiguous_wrapper(definition: Any) -> None:
         if isinstance(definition, dict) and "steps" in definition and "pipeline" in definition:
             raise ValueError("pipeline mappings must use either 'steps' or 'pipeline', not both")
+        if isinstance(definition, dict) and ("steps" in definition or "pipeline" in definition):
+            warn_unused_root_keys(definition)
 
     if isinstance(pipeline, PipelineConfigs):
         warn_unused_step_keys(pipeline.original_template)

@@ -28,6 +28,14 @@ _AUGMENTATION_OPTIONS = frozenset({
     "transformers", "count", "selection", "random_state", "variation_scope", "balance", "target_size", "max_factor",
     "ref_percentage", "bins", "binning_strategy", "bin_balancing", "prepared_rows",
 })
+_BALANCE_OPTIONS = ("target_size", "max_factor", "ref_percentage", "bins", "binning_strategy", "bin_balancing")
+# Mappings that hold a value, with the keys that they read.
+_VALUE_KEYS: dict[Any, frozenset[str]] = {
+    "_range_": frozenset({"from", "to", "step"}),
+    "_log_range_": frozenset({"from", "to", "num", "base"}),
+    "concat_transform": frozenset({"operations", "name", "source_processing"}),
+}
+_SEARCH_KEYS = frozenset({"type", "min", "low", "max", "high", "step", "log", "length", "element_type"})
 
 
 def _names_splitter_class(step: dict[str, Any]) -> bool:
@@ -60,6 +68,23 @@ def warn_unused_step_keys(steps: Any) -> None:
     """
     _warn_step_keys(steps)
     _warn_constraint_members(steps)
+    _warn_value_keys(steps)
+
+
+def warn_unused_root_keys(recipe: dict[str, Any]) -> None:
+    """Warn about the keys beside ``pipeline`` or ``steps`` that a run does not read."""
+    known = {"pipeline", "steps", "random_state", "has_generators", "num_configurations", "id", "title", "tags", "version"} | _DESCRIPTIVE
+    if unknown := [key for key in recipe if key not in known]:
+        _warn(f"Keys without effect beside the steps of the recipe: {unknown}. A recipe sets 'name' and 'random_state'. Give the other options to run().")
+
+
+def _warn_value_keys(node: Any, search: bool = False) -> None:
+    """Warn about the unknown keys of a range, of the space of a search and of ``concat_transform``."""
+    for key, value in node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, (list, tuple)) else ():
+        accepted = _SEARCH_KEYS if search and isinstance(value, dict) and {"min", "low"} & value.keys() else _VALUE_KEYS.get(key)
+        if accepted and isinstance(value, dict) and (unknown := [name for name in value if name not in accepted and not str(name).startswith("_")]):
+            _warn(f"Keys without effect in {key!r}: {unknown}. Accepted keys: {sorted(accepted)}.")
+        _warn_value_keys(value, search or key == "finetune_params")
 
 
 def _warn_constraint_members(node: Any) -> None:
@@ -146,6 +171,11 @@ def _warn_step_keys(steps: Any) -> None:
         inner = [key for key in value if key not in _AUGMENTATION_OPTIONS and not str(key).startswith("_")]
         if inner:
             _warn(f"Keys without effect in 'sample_augmentation': {inner}. Accepted keys: {sorted(_AUGMENTATION_OPTIONS - {'prepared_rows'})}.")
+        if "balance" not in value and (inner := [key for key in _BALANCE_OPTIONS if key in value]):
+            _warn(f"Options of 'sample_augmentation' without effect because 'balance' is not set: {inner}.")
+        for entry in value.get("transformers") or ():
+            if isinstance(entry, dict) and "transformer" in entry and (inner := [key for key in entry if key not in {"transformer", "variation_scope"} | _DESCRIPTIVE]):
+                _warn(f"Keys without effect beside 'transformer': {inner}. Accepted keys: ['transformer', 'variation_scope'].")
     if keyword == "branch":
         if {"parallel", "n_jobs"} & steps.keys():
             _warn("'parallel' and 'n_jobs' beside 'branch' have no effect: DAG-ML schedules the branches.")
@@ -172,9 +202,17 @@ def _warn(message: str) -> None:
 
 
 def _warn_component_keys(value: Any) -> None:
-    """A component is written ``{"class": path, "params": {...}}``; a generator may complete it."""
-    if not isinstance(value, dict) or "class" not in value or any(str(key).startswith("_") for key in value.keys() - _DESCRIPTIVE):
+    """A component is written ``{"class": path, "params": {...}}``, also inside ``params``; a generator may complete it."""
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            _warn_component_keys(item)
+    if not isinstance(value, dict) or any(str(key).startswith("_") for key in value.keys() - _DESCRIPTIVE):
         return
-    unknown = [key for key in value if key not in {"class", "params"} | _DESCRIPTIVE]
-    if unknown:
-        _warn(f"Keys without effect beside 'class': {unknown}. Accepted keys: ['class', 'params'].")
+    word = next((key for key in ("class", "function", "instance") if key in value), None)
+    if word is None:
+        return
+    accepted = [word, "params", *(("args", "framework") if word == "function" else ())]
+    if unknown := [key for key in value if key not in {*accepted, *_DESCRIPTIVE}]:
+        _warn(f"Keys without effect beside {word!r}: {unknown}. Accepted keys: {accepted}.")
+    if isinstance(value.get("params"), dict):
+        _warn_component_keys(list(value["params"].values()))
