@@ -658,17 +658,9 @@ def test_matrix_bytes_keep_the_numbers_of_any_layout(spectra):
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
-def test_non_finite_rows_keep_the_refusal_of_the_json_form(spectra, monkeypatch, value):
+def test_a_refusal_names_the_row_with_a_value_that_is_not_finite(spectra, monkeypatch, value):
     x, y, *_ = spectra
     x = x.copy()
     x[4, 5] = value
-    call, seen = methods.run_cv_refit_methods_in_process, []
-
-    def record(*args, matrices, **kwargs):
-        seen.append(matrices)
-        return call(*args, **kwargs)
-
-    monkeypatch.setattr(methods, "run_cv_refit_methods_in_process", record)
-    with pytest.raises(Exception, match="native Methods input map is not a strict TCV1 JSON document|is not strict TCV1 JSON"):
+    with pytest.raises(Exception, match="X contains NaN or Inf at row 4"):
         run([roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}], (x, y), monkeypatch, native_lane=True)
-    assert seen == [None]
