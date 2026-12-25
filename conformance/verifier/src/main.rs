@@ -369,8 +369,12 @@ fn unit_list(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(|x| x["id"].as_str().map(str::to_owned)).collect()
 }
 
+/// The averaged block of the output node; the other nodes of a composed model have their own.
 fn average_block(outcome: &Value) -> Option<&Value> {
-    outcome["oof_averages"].as_array()?.iter().find(|b| b["predictions"]["fold_id"] == "avg")
+    let output = &outcome["outputs"][0]["binding"]["node_id"];
+    let mut averages = outcome["oof_averages"].as_array()?.iter().filter(|b| b["predictions"]["fold_id"] == "avg");
+    let first = averages.clone().next();
+    averages.find(|b| b["predictions"]["producer_node"] == *output).or(first)
 }
 
 fn check_oof(outcome: &Value, anchor: &Value, labels: &Labels, part: &Partition, spec: &Value, checks: &mut Checks) {
@@ -473,8 +477,10 @@ fn check_scores(outcome: &Value, labels: &Labels, spec: &Value, checks: &mut Che
     };
     let near = |got: Option<f64>, want: f64| got.is_some_and(|g| (g - want).abs() <= atol);
     let variant = &outcome["selected_variant_id"];
+    let node = &average_block(outcome).unwrap_or(&Value::Null)["predictions"]["producer_node"];
     let report = outcome["score_set"]["reports"].as_array().into_iter().flatten().find(|r| {
-        r["partition"] == "validation" && r["fold_id"] == "avg" && (&r["variant_id"] == variant || r["variant_id"].is_null())
+        r["partition"] == "validation" && r["fold_id"] == "avg" && r["producer_node"] == *node
+            && (&r["variant_id"] == variant || r["variant_id"].is_null())
     });
     for (name, want) in &scores {
         let got = report.and_then(|r| number(&r["metrics"][name.as_str()]));

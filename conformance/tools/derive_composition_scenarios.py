@@ -96,20 +96,19 @@ class Residual:
     from the half of the training rows that did not fit it. The halves alternate
     over the row names sorted as text."""
 
-    def __init__(self, gate, in_sample=False, numeric_order=False):
-        self.gate, self.in_sample, self.numeric_order = gate, in_sample, numeric_order
+    def __init__(self, gate, in_sample=False, numeric_order=False, dtype=np.float32):
+        self.gate, self.in_sample, self.numeric_order, self.dtype = gate, in_sample, numeric_order, dtype
 
-    # The Python SDK gives single-precision spectra to scikit-learn.
-    @staticmethod
-    def fit(model, rows, target):
-        return make_pipeline(StandardScaler(), model).fit(X[rows].astype(np.float32), target)
+    # The Python SDK gives single-precision spectra to scikit-learn; Methods gets double precision.
+    def fit(self, model, rows, target):
+        return make_pipeline(StandardScaler(), model).fit(X[rows].astype(self.dtype), target)
 
     def halves(self, rows):
         rows = sorted(rows, key=None if self.numeric_order else lambda i: IDS[i])
         return np.array(rows), np.arange(len(rows)) % 2
 
     def base(self, rows, new):
-        return self.fit(PLSRegression(1), rows, Y[rows]).predict(new.astype(np.float32)).ravel()
+        return self.fit(PLSRegression(1), rows, Y[rows]).predict(new.astype(self.dtype)).ravel()
 
     def residuals(self, rows):
         rows, half = self.halves(rows)
@@ -122,7 +121,7 @@ class Residual:
 
     def learner(self, rows, new):
         rows, target = self.residuals(rows)
-        return self.fit(Ridge(1.0), rows, target).predict(new.astype(np.float32)).ravel()
+        return self.fit(Ridge(1.0), rows, target).predict(new.astype(self.dtype)).ravel()
 
     def gate_value(self, rows) -> float:
         if self.gate != "auto":
@@ -140,6 +139,27 @@ class Residual:
         return self.base(rows, new) + self.gate_value(rows) * self.learner(rows, new)
 
 
+def dense_record(held) -> dict:
+    """The twelve rows, their fold labels and the two Test rows as a dataset of the native route."""
+    ids, x = [*IDS, "t0", "t1"], np.vstack([X, TEST_X])
+    return {
+        "schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids,
+        "fold_ids": [*(f"fold{next(k for k, rows in enumerate(held) if i in rows)}" for i in range(ROWS)), None, None],
+        "dataset": {
+            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "composition-12x3", "sample_ids": ids,
+            "sources": [{
+                "name": "spectra", "sample_ids": ids, "representation_id": "tabular_numeric", "axes": ["sample", "feature"],
+                "feature_names": None, "axis_units": {}, "axis_coordinates": {},
+                "array": {"dtype": "float64", "shape": list(x.shape), "values": x.tolist()},
+            }],
+            "y": {"dtype": "float64", "shape": [len(ids)], "values": [*Y, *TEST_Y]},
+            "groups": None,
+            "partitions": {"dtype": "<U5", "shape": [len(ids)], "values": ["train"] * ROWS + ["test"] * 2},
+            "target_names": ["y"], "task_type": "regression",
+        },
+    }
+
+
 def residual(data: Path, anchors: Path) -> None:
     held = [[0, 3, 6, 9], [1, 4, 7, 10], [2, 5, 8, 11]]
     write(data / "composition.folds.json", fold_set("three-folds", held), 1)
@@ -147,24 +167,27 @@ def residual(data: Path, anchors: Path) -> None:
         "sample_ids": [*IDS, "t0", "t1"], "x": np.vstack([X, TEST_X]).tolist(), "y": [*Y, *TEST_Y], "train_rows": ROWS,
     })
     write(data / "composition.query.json", {"sample_ids": QUERY_IDS, "x": QUERY.tolist()})
+    write(data / "native_composition_12x3.json", dense_record(held))
     everything = list(range(ROWS))
-    for name, gate in (("oof", False), ("auto_gate", "auto")):
-        model = Residual(gate)
+    for (route, dtype), (name, gate) in itertools.product(
+        (("host", np.float32), ("native", np.float64)), (("oof", False), ("auto_gate", "auto"))
+    ):
+        model = Residual(gate, dtype=dtype)
         run = cross_validated(held, model.predict)
         wrong = {
-            "residuals_of_the_fitted_rows": cross_validated(held, Residual(gate, in_sample=True).predict)["rmse"],
-            "halves_in_row_order": cross_validated(held, Residual(gate, numeric_order=True).predict)["rmse"],
+            "residuals_of_the_fitted_rows": cross_validated(held, Residual(gate, in_sample=True, dtype=dtype).predict)["rmse"],
+            "halves_in_row_order": cross_validated(held, Residual(gate, numeric_order=True, dtype=dtype).predict)["rmse"],
             "base_only": cross_validated(held, model.base)["rmse"],
         }
         assert all(abs(run["rmse"] - other) > 1e-3 for other in wrong.values()), (name, run["rmse"], wrong)
-        write(anchors / f"host.residual.{name}.json", {
+        write(anchors / f"{route}.residual.{name}.json", {
             "provenance": provenance("scikit-learn PLSRegression and Ridge, inner halves applied by the tool"),
             **run,
             "gates": {**{f"fold{k}": model.gate_value([i for i in everything if i not in rows]) for k, rows in enumerate(held)}, "refit": model.gate_value(everything)},
             "other_scores": wrong,
             "replay": by_id(QUERY_IDS, model.predict(everything, QUERY)),
         }, 1)
-        print("residual", name, run["rmse"], wrong, model.gate_value(everything))
+        print("residual", route, name, run["rmse"], wrong, model.gate_value(everything))
 
 
 # ---------------------------------------------------------------- transfer

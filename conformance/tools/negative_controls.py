@@ -486,6 +486,12 @@ def c_other_score(name):
     return apply
 
 
+def c_base_alone(o):
+    base, *_, last = [b["predictions"] for b in outcome(o["fit"])["oof_averages"] if b["predictions"]["fold_id"] == "avg"]
+    values = dict(zip((unit["id"] for unit in base["unit_ids"]), base["values"], strict=True))
+    last["values"] = [values[unit["id"]] for unit in last["unit_ids"]]
+
+
 def c_refit_value(o):
     o["replay"]["values"][0] += 1e-9
 
@@ -673,6 +679,7 @@ CONTROLS = [
     ("repeated_cv.two_repeats@node", "Node average appears without updating the scenario", c_average_appears, ["host.pending"]),
     ("repeated_cv.row_outside_folds", "Refit on the row that no fold names", c_other_replay("every_row"), ["replay.refit_on_every_row"]),
     ("host.residual.oof", "Learner fitted on residuals of fitted rows", c_other_score("residuals_of_the_fitted_rows"), ["score.rmse_of_averages"]),
+    ("native.residual.oof", "Base model given without its correction", c_base_alone, ["oof.values_by_id"]),
     ("host.residual.oof@r", "Host gap closed without updating the scenario", c_empty_run, ["host.pending"]),
     ("host.transfer.frozen", "Scaler fitted again on the new data", c_other_replay("scaler_fitted_again"), ["replay.refit_on_every_row"]),
     ("host.transfer.frozen", "First model kept", c_other_replay("first_model_kept"), ["replay.refit_on_every_row"]),

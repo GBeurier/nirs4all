@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 168 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 171 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -241,8 +241,8 @@ and optionally `metadata` or `train_rows`, the number of rows before the Test ro
 
 When another SDK gets the form, add its call to its launcher and remove its declaration.
 Today: residual models (`host.residual.*`), transfer (`host.transfer.*`) and a search over
-topologies (`host.tune.*`). A residual model takes scikit-learn models only: the Python SDK
-refuses a Methods model there.
+topologies (`host.tune.*`). The residual models take scikit-learn models: `native.residual.*` has
+the same rows and folds with Methods models, for every SDK.
 
 ## Repeated cross-validation
 

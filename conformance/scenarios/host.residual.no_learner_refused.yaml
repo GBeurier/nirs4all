@@ -19,10 +19,10 @@ expect:
   outcome: {refused: "requires both `base` and `learner` models"}
 hosts:
   r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+    pending: {refused: "the R SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}
   octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}
   node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}
   rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "No public function fits a residual model; the DSL of the native route has no `residual` step"}
+    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "The models are scikit-learn models, which only Python runs; native.residual.no_learner_refused has the Methods models"}
