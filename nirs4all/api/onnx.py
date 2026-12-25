@@ -51,14 +51,10 @@ def export_onnx_linear(
     check_is_fitted(linear, ("coef_", "intercept_", "n_features_in_"))
     if input_estimator is not linear:
         check_is_fitted(input_estimator, ("mean_", "scale_", "n_features_in_"))
-        if input_estimator.n_features_in_ != linear.n_features_in_:
-            raise ValueError("The fitted scaler and linear estimator have different feature counts")
 
     if isinstance(feature_names, (str, bytes)) or isinstance(target_names, (str, bytes)):
         raise TypeError("feature_names and target_names must be sequences of strings")
     features = list(feature_names)
-    if len(features) != input_estimator.n_features_in_:
-        raise ValueError("feature_names must match the fitted input feature count")
     fitted_names = getattr(input_estimator, "feature_names_in_", None)
     if fitted_names is not None and features != list(fitted_names):
         raise ValueError("feature_names must match feature_names_in_ in fitted order")
