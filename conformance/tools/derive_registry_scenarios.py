@@ -125,20 +125,48 @@ def outlier_mask(name, params, x, y, reference):
             return np.abs(y - y.mean()) / y.std() <= params["threshold"]
         return np.asarray(roles.YOutlierFilter(**params).fit(x, y).get_mask(x, y), dtype=bool)
     if reference:  # hat leverage of the centred rows against `threshold_multiplier` times its mean
-        u, s, _ = np.linalg.svd(x - x.mean(0), full_matrices=False)
-        hat = np.sum(u[:, s > s[0] * 1e-10] ** 2, axis=1)
+        hat = leverage(x, x, params)
         return hat <= params["threshold_multiplier"] * hat.mean()
     return np.asarray(roles.HighLeverageFilter(**params).fit(x).get_mask(x), dtype=bool)
 
 
+def leverage(fit, rows, params):
+    """Leverage of `rows` in the space of the centred `fit` rows, or of their first components."""
+    _, s, v = np.linalg.svd(fit - fit.mean(0), full_matrices=False)
+    used = np.flatnonzero(s > s[0] * 1e-10)[: params.get("n_components")]
+    return np.sum(((rows - fit.mean(0)) @ v[used].T / s[used]) ** 2, axis=1)
+
+
+def row_branch(params, fx, qx, reference):
+    """Each row takes the chain of its own mark, learned from the `fx` rows of that mark."""
+    if reference:
+        limit = params["filter"]["threshold_multiplier"] * leverage(fx, fx, params["filter"]).mean()
+        marks = [leverage(fx, rows, params["filter"]) <= limit for rows in (fx, qx)]
+    else:
+        fitted = roles.HighLeverageFilter(**params["filter"]).fit(fx)
+        marks = [np.asarray(fitted.get_mask(rows), dtype=bool) for rows in (fx, qx)]
+    out = np.empty_like(fx), np.empty_like(qx)
+    for mark, chain in ((True, params["kept"]), (False, params["flagged"])):
+        fit, query = fx[marks[0] == mark], qx[marks[1] == mark]
+        assert len(fit) >= 5, "a branch learns from too few rows"
+        for name, options in chain:
+            following = transform(name, options, fit, fit, reference)
+            query, fit = transform(name, options, fit, query, reference) if len(query) else query, following
+        out[0][marks[0] == mark], out[1][marks[1] == mark] = fit, query
+    return *out, marks[0]
+
+
 def fit_predict(steps, model, x, y, rows, fit, reference):
-    """Fit the chain on `fit` rows only; return query predictions and removed rows."""
+    """Fit the chain on `fit` rows only; return query predictions and removed or flagged rows."""
     fx, fy, qx, kept, removed = x[fit], y[fit], rows, np.asarray(fit), []
     for name, params in steps:
         if name in ("y_outlier", "high_leverage"):
             keep = outlier_mask(name, params, fx, fy, reference)
             removed.append(kept[~keep].tolist())
             fx, fy, kept = fx[keep], fy[keep], kept[keep]
+        elif name == "row_branch":
+            fx, qx, kept_rows = row_branch(params, fx, qx, reference)
+            removed.append(kept[~kept_rows].tolist())
         elif name in ("append_noise", "noise", "gain_noise"):
             noisy = augment(name, params, fx, reference)
             fx, fy = (np.vstack([fx, noisy]), np.concatenate([fy, fy])) if name == "append_noise" else (noisy, fy)
@@ -221,7 +249,7 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
         "replay": {"sample_ids": query["sample_ids"], "values": replay},
     }
     if any(removed.values()):
-        anchor["excluded"] = removed
+        anchor["flagged" if steps[0][0] == "row_branch" else "excluded"] = removed
     if held != declared_or_none(record, ids, train):
         anchor["folds"] = [sorted(ids[i] for i in valid) for valid in held]
     return anchor
@@ -312,6 +340,13 @@ def native(out: Path) -> None:
     anchor("native.registry.zip_pairs", [("snv", {})], ("pls", {}), pairs, reg("generators", "generator_zip_paired"))
     drop_y = ("y_outlier", {"method": "zscore", "threshold": 1.5})
     anchor("native.registry.exclude_y", [drop_y, ("snv", {})], pls, [{}], reg("tags_exclude", "exclude_single_y_zscore"))
+    # Spectra that a float32 holds exactly: the Python SDK computes with float32 rows.
+    exact = record(x.astype(np.float32).astype(float), y, ids, folds, parts)
+    exact_query = {**query, "x": np.asarray(query["x"], dtype=np.float32).astype(float).tolist()}
+    write(data / "native_spectra_40x28.float32.json", exact)
+    write(data / "native_spectra_40x28.float32.query.json", exact_query)
+    marks = {"filter": {"method": "pca", "n_components": 3, "threshold_multiplier": 1.1}, "kept": [("snv", {})], "flagged": [("msc", {})]}
+    anchor("native.branch.by_filter", [("row_branch", marks)], pls, [{}], reg("branches_merges", "branch_separation_by_filter"), rec=exact, q=exact_query, python_sdk="nirs4all.run and nirs4all.predict of the Python SDK gave these values bit for bit on 2026-12-25")
     smooth = ("savgol", {"window_length": 5, "polyorder": 2, "mode": "interp"})
     seeded = "the order in which the augmenter receives the rows (dataset row order) is not documented by the owner: it was read from a run, and the published Core 0.10.0 gives the same, so this anchor pins it"
     anchor("native.registry.augment_append", [("snv", {}), ("append_noise", {"sigma": 0.05, "seed": 42})], pls, [{}], reg("augmentation", "sample_augmentation_gaussian"), shares=seeded)

@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
-id: native.pending.tag
-title: "`tag` with a Methods filter"
+id: native.registry.tag_y
+title: "A tag on outlying labels marks rows and changes no result"
 families: [T04]
 origin:
   kind: legacy
@@ -8,7 +8,8 @@ origin:
   adaptation: "The splitter comes first."
 route: native
 data: data/native_spectra_no_folds.json
-operations: [fit]
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
 recipe:
   schema: dag-ml.pipeline-dsl.v1
   generation: {profile: ordered-python-v1, seed: 42}
@@ -17,8 +18,16 @@ recipe:
     - {tag: {class: "n4m:filters.y_outlier"}}
     - {class: "n4m:preprocessing.scatter.snv"}
     - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The expected values are those of the same recipe without the tag. No filter runs for new rows, which have no y.
 expect:
-  outcome:
-    pending:
-      refused: "filters.y_outlier cannot be used as a Tag step"
-      gap: "The Methods catalog declares no operator role for this step"
+  outcome: run
+  anchor: anchors/native.splitter.kennard_stone.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: anchor, refit: fold_train}
+  fit_rows: {appended: 0, refit: fold_train}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

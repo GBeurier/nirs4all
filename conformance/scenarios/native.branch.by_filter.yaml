@@ -1,25 +1,36 @@
 schema: nirs4all.test-scenario.v0
-id: native.pending.by_filter
-title: "Separation branch by a filter"
+id: native.branch.by_filter
+title: "Rows that a filter keeps and rows that it flags take their own steps"
 families: [T02]
 origin:
   kind: legacy
   ref: "nirs4all/tests/integration/parity/cases_branches_merges.py::branch_separation_by_filter"
+  adaptation: "A filter that learns from X replaces the one that reads y: new rows have no y, so such a filter cannot choose their branch. Three declared folds replace the splitter."
 route: native
-data: data/native_spectra_no_folds.json
-operations: [fit]
+data: data/native_spectra_40x28.float32.json
+query: data/native_spectra_40x28.float32.query.json
+operations: [fit, export, load, predict]
 recipe:
   schema: dag-ml.pipeline-dsl.v1
   generation: {profile: ordered-python-v1, seed: 42}
   dsl:
-    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
     - branch:
-        by_filter: {class: "n4m:filters.y_outlier"}
+        by_filter: {class: "n4m:filters.high_leverage", params: {method: pca, n_components: 3, threshold_multiplier: 1.1}}
+        names: [passing, failing]
         steps: {passing: [{class: "n4m:preprocessing.scatter.snv"}], failing: [{class: "n4m:preprocessing.scatter.msc"}]}
-    - {merge: features}
+    - {merge: concat}
     - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+# The filter and each branch learn again from the training rows of every fit: it flags 9, 8, 5 and 10
+# rows in the folds and the refit. MSC learns its reference spectrum from the flagged rows only.
 expect:
-  outcome:
-    pending:
-      refused: "`by_filter` is an nirs4all branch option, not a branch name; the structural lowering does not expand it"
-      gap: "DAG-ML does not train a branch that sends samples or sources to different steps"
+  outcome: run
+  anchor: anchors/native.branch.by_filter.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
