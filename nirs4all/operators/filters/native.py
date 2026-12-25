@@ -8,13 +8,14 @@ point for a filter given as an instance, a role token string
 (``"n4m:filters.…"``) or a serialized component dict.
 """
 
+import copy
 import sys
 from typing import Any
 
 import numpy as np
 from sklearn.base import clone
 
-from .base import SampleFilter
+from .base import CompositeFilter, SampleFilter
 
 
 class NativeRoleFilter(SampleFilter):
@@ -60,7 +61,19 @@ def resolve_sample_filter(spec: Any) -> SampleFilter | None:
 
 
 def as_sample_filter(obj: Any) -> SampleFilter | None:
-    """``obj`` as a SampleFilter: itself, an n4m sample-filter role wrapped, else None."""
+    """``obj`` as a SampleFilter: itself, an n4m sample-filter role wrapped, else None.
+
+    The filters of a ``CompositeFilter`` are resolved in the same way, on a copy.
+    """
+    if isinstance(obj, CompositeFilter):
+        composite = copy.copy(obj)
+        composite.filters = []
+        for item in obj.filters:
+            member = resolve_sample_filter(item)
+            if member is None:
+                raise TypeError(f"CompositeFilter combines sample filters, got {item!r}. Write an instance, such as roles.YOutlierFilter().")
+            composite.filters.append(member)
+        return composite
     if isinstance(obj, SampleFilter):
         return obj
     # A role instance implies n4m.roles is loaded; nothing to import otherwise.

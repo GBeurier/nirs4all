@@ -13,7 +13,7 @@ import numpy as np
 from nirs4all.controllers.controller import OperatorController
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
-from nirs4all.operators.filters.base import SampleFilter, filter_targets
+from nirs4all.operators.filters.base import CompositeFilter, SampleFilter, filter_targets
 from nirs4all.operators.filters.metadata import MetadataFilter
 from nirs4all.operators.filters.native import resolve_sample_filter
 
@@ -170,7 +170,7 @@ class TagController(OperatorController):
                                    filter_targets(fit_y) if fit_y is not None else None)
 
                 # Get the mask (True = keep = False for outlier tag)
-                if isinstance(filter_obj, MetadataFilter):
+                if isinstance(filter_obj, MetadataFilter) or (isinstance(filter_obj, CompositeFilter) and filter_obj.reads_metadata):
                     metadata = dataset.metadata(selector, include_augmented=include_augmented)
                     mask = filter_obj.get_mask(X, y, metadata=metadata)
                 else:

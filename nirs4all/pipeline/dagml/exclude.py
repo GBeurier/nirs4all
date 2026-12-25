@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from nirs4all.operators.filters.base import filter_targets
+from nirs4all.operators.filters.base import CompositeFilter, filter_targets
 from nirs4all.operators.filters.metadata import MetadataFilter
 
 from .detect import _is_exclude_step
@@ -99,7 +99,7 @@ def _filter_mask_for_pool(filter_obj: Any, spectro: Any, pool: list[int], X: np.
 
         return filter_mask(filter_obj.role, X, y, pool)
     filter_obj.fit(X, y)
-    if isinstance(filter_obj, MetadataFilter):
+    if isinstance(filter_obj, MetadataFilter) or (isinstance(filter_obj, CompositeFilter) and filter_obj.reads_metadata):
         selector = {"sample": list(pool)}
         metadata = spectro.metadata(selector, include_augmented=False)
         stored = spectro.index_column("sample", selector)

@@ -341,13 +341,26 @@ class CompositeFilter(SampleFilter):
             f.fit(X, y)
         return self
 
-    def get_mask(self, X: np.ndarray, y: np.ndarray | None = None) -> np.ndarray:
+    @property
+    def _stateless(self) -> bool:
+        """Fixed criteria only: such a composite cleans the dataset, as each of its filters does alone."""
+        return bool(self.filters) and all(getattr(f, "_stateless", False) is True for f in self.filters)
+
+    @property
+    def reads_metadata(self) -> bool:
+        """Whether one of the filters is a ``MetadataFilter``."""
+        from .metadata import MetadataFilter
+
+        return any(isinstance(f, MetadataFilter) or (isinstance(f, CompositeFilter) and f.reads_metadata) for f in self.filters)
+
+    def get_mask(self, X: np.ndarray, y: np.ndarray | None = None, metadata: Any = None) -> np.ndarray:
         """
         Compute combined mask from all sub-filters.
 
         Args:
             X: Feature array of shape (n_samples, n_features).
             y: Target array of shape (n_samples,) or (n_samples, n_targets).
+            metadata: Metadata of the samples, for the filters that read it.
 
         Returns:
             np.ndarray: Boolean array where True = keep, False = exclude.
@@ -359,7 +372,12 @@ class CompositeFilter(SampleFilter):
             return np.ones(len(X), dtype=bool)
 
         # Collect all masks (True = keep)
-        masks = [f.get_mask(X, y) for f in self.filters]
+        from .metadata import MetadataFilter
+
+        masks = [
+            f.get_mask(X, y, metadata=metadata) if isinstance(f, MetadataFilter) or (isinstance(f, CompositeFilter) and f.reads_metadata) else f.get_mask(X, y)
+            for f in self.filters
+        ]
         stacked = np.stack(masks, axis=0)  # Shape: (n_filters, n_samples)
 
         if self.mode == "any":

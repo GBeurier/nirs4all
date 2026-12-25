@@ -13,7 +13,7 @@ import numpy as np
 from nirs4all.controllers.controller import OperatorController
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
-from nirs4all.operators.filters.base import SampleFilter, filter_targets
+from nirs4all.operators.filters.base import CompositeFilter, SampleFilter, filter_targets
 from nirs4all.operators.filters.metadata import MetadataFilter
 from nirs4all.operators.filters.native import NativeRoleFilter, resolve_sample_filter
 
@@ -167,7 +167,7 @@ class ExcludeController(OperatorController):
                 filter_obj.fit(X_train, y_train)
 
                 # Get the mask (True = keep, False = exclude)
-                if isinstance(filter_obj, MetadataFilter):
+                if isinstance(filter_obj, MetadataFilter) or (isinstance(filter_obj, CompositeFilter) and filter_obj.reads_metadata):
                     metadata = dataset.metadata(base_selector, include_augmented=False)
                     mask = filter_obj.get_mask(X_train, y_train, metadata=metadata)
                 else:

@@ -1065,6 +1065,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because the filter cannot be stored. Use `HighLeverageFilter` or
   `SpectralQualityFilter` there, or `{"exclude": filter}`.
 - `XOutlierFilter` in `exclude` runs together with `sample_augmentation`.
+- `CompositeFilter` works in `exclude` and `tag` with every filter of `n4m`, with
+  `MetadataFilter` and with members written as dictionaries. It gives the same result as the
+  list of its filters.
 
 ### Recipes that now run
 

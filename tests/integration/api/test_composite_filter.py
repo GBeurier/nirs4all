@@ -1,0 +1,60 @@
+"""A composite filter gives the same run as the list of its filters."""
+
+import numpy as np
+import pytest
+from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+
+import nirs4all
+from nirs4all.data.dataset import SpectroDataset
+from nirs4all.operators.filters import CompositeFilter, MetadataFilter
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(50, 12))
+y = X[:, 0] * 2 + X[:, 3] + rng.normal(size=50) * 0.3 + 0.123
+y[5] = 60
+X[7] *= 9
+
+FILTERS = {
+    "spectra": lambda: roles.XOutlierFilter(method="mahalanobis"),
+    "residuals": lambda: roles.XOutlierFilter(method="pca_residual", n_components=3),
+    "forest": lambda: roles.XOutlierFilter(method="isolation_forest", contamination=0.1),
+    "metadata": lambda: MetadataFilter(column="site", values_to_exclude=["b"]),
+    "target": lambda: roles.YOutlierFilter(method="iqr"),
+}
+
+
+def _score(step, tmp_path):
+    dataset = SpectroDataset("filters")
+    dataset.add_samples(X, {"partition": "train"})
+    dataset.add_targets(y)
+    dataset.add_metadata(np.array([["a" if row % 7 else "b"] for row in range(50)], dtype=object), headers=["site"])
+    return nirs4all.run([step, KFold(3), PLSRegression(3)], dataset, workspace_path=tmp_path, verbose=0, random_state=1).cv_best_score
+
+
+@pytest.mark.parametrize("mode", ["any", "all"])
+@pytest.mark.parametrize("name", ["spectra", "residuals", "forest", "metadata"])
+def test_exclude_with_a_composite_equals_the_list(tmp_path, name, mode):
+    members = [FILTERS[name](), FILTERS["target"]()]
+    composite = _score({"exclude": CompositeFilter(members, mode=mode)}, tmp_path / "a")
+    assert composite == pytest.approx(_score({"exclude": members, "mode": mode}, tmp_path / "b"), rel=1e-12)
+
+
+@pytest.mark.parametrize("name", ["spectra", "metadata"])
+def test_a_composite_of_one_filter_equals_the_filter(tmp_path, name):
+    composite = _score({"exclude": CompositeFilter([FILTERS[name]()])}, tmp_path / "a")
+    assert composite == pytest.approx(_score({"exclude": FILTERS[name]()}, tmp_path / "b"), rel=1e-7)
+
+
+def test_tag_and_dictionary_members(tmp_path):
+    members = [FILTERS["spectra"](), FILTERS["metadata"]()]
+    plain = _score({"tag": FILTERS["target"]()}, tmp_path / "a")
+    assert _score({"tag": CompositeFilter(members)}, tmp_path / "b") == plain
+    as_dict = {"class": "n4m.roles.XOutlierFilter", "params": {"method": "mahalanobis"}}
+    assert _score({"exclude": CompositeFilter([as_dict])}, tmp_path / "c") == pytest.approx(_score({"exclude": FILTERS["spectra"]()}, tmp_path / "d"), rel=1e-7)
+
+
+def test_a_class_is_no_filter(tmp_path):
+    with pytest.raises(TypeError, match="Write an instance"):
+        _score({"exclude": CompositeFilter([roles.XOutlierFilter])}, tmp_path)
