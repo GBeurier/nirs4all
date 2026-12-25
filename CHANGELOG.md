@@ -194,6 +194,10 @@
 - Native pipelines and stacks report inputs that they do not use, in the
   `warnings` of the result: the number of `test` and `predict` rows, and the
   operands that no step reads, such as a weight column without `fit_inputs`.
+- A group can be in both the training and the test data, such as the same plants at a
+  later date. It was refused. `warnings` gives the number of such groups: the test score
+  measures new samples of known groups. `warnings` also has the messages of nirs4all-io
+  about the dataset, for example rows left out by a join.
 - In Python, `run_portable_pipeline` and `parse_execution_plan` warn when you
   edited a loaded definition. As before, they run the original document.
 - Python `validation_diagnostics` aligns fold probabilities by class label

@@ -341,7 +341,7 @@ impl DatasetPackageMethodsProvider {
             }
         }
         let mut target_masks = None;
-        let mut warnings = Vec::new();
+        let mut warnings = package.warnings.clone();
         for audit in &package.audits {
             if let Some(mask) = audit.get("target_mask").filter(|mask| !mask.is_null()) {
                 let ids: Vec<String> = serde_json::from_value(audit["input_sample_ids"].clone())

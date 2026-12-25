@@ -361,6 +361,10 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     grouped = record(x, y, ids, [None if i not in specimen else "xyzzyxyxzxzy"[int(specimen[i][4:])] for i in range(40)], parts, groups=groups)
     write(data / "native_spectra_grouped.json", grouped)
     anchor("native.groups.declared_folds", [("msc", {})], ridge, [{}], "task item 3 (grouped folds)", rec=grouped)
+    # The groups of the test rows change no fit: native.groups.shared_with_test uses the same anchor.
+    shared = copy.deepcopy(grouped)
+    shared["dataset"]["groups"]["values"] = [{"spec90": "spec00", "spec91": "spec03"}.get(group, group) for group in groups]
+    write(data / "native_spectra_groups_in_test.json", shared)
     leaking = copy.deepcopy(grouped)
     leaking["fold_ids"] = folds
     write(data / "native_spectra_split_groups.json", leaking)
