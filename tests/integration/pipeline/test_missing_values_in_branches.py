@@ -16,6 +16,7 @@ from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
+from nirs4all.data import SpectroDataset
 
 pytestmark = pytest.mark.sklearn
 
@@ -46,6 +47,24 @@ def _data(value: float) -> tuple[np.ndarray, np.ndarray]:
 def test_snv_refuses_the_cell(place: str, value: float, tmp_path: Path) -> None:
     with pytest.raises(Exception, match="1 of .* rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
         nirs4all.run([KFold(4), *PLACES[place](), _model()], _data(value), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+def test_snv_on_joined_sources_refuses_the_cell(value: float, tmp_path: Path) -> None:
+    def run(cell: float) -> float:
+        X, y = _data(cell)
+        dataset = SpectroDataset("two")
+        dataset.add_samples([X[:, :20], X[:, 20:]], {"partition": "train"})
+        dataset.add_targets(y)
+        with nirs4all.run([KFold(4), roles.SNV(), _model()], dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+            return float(result.cv_best_score)
+
+    X, y = _data(5.0)
+    joined = X.astype(np.float32).astype(float)
+    held_out = cross_val_predict(_model(), (joined - joined.mean(axis=1, keepdims=True)) / joined.std(axis=1, keepdims=True), y, cv=KFold(4))
+    assert run(5.0) == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-3)
+    with pytest.raises(Exception, match="1 of .* rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
+        run(value)
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf])

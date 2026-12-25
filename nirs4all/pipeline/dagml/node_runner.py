@@ -2375,6 +2375,8 @@ def run_model_node(
                 assert isinstance(partial_source_name, str)
                 estimator = _PerTargetLateEstimator(model, partial_source_name, upstream)
             else:
+                if fitted_chain is None and resolver.is_multi_source() and source_index is None:
+                    upstream = _coordinate_chain(upstream, None)  # On joined sources too, an n4m step refuses the missing values that it spreads.
                 direct_chain = bool(upstream)
                 estimator = make_pipeline(*upstream, model) if upstream else model
         # The residual learner receives scheduler-derived targets in the original

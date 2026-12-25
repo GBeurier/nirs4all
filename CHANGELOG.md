@@ -249,6 +249,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SimpleImputer`. SDK 1.10.0 refused the data with a message about JSON. Before an imputer,
   a step that spreads an empty or infinite cell over the whole spectrum, such as SNV, is still
   refused, also in a branch.
+- **Recheck runs on several sources with an empty or infinite cell** before an n4m step such as
+  SNV and a model that accepts missing values. SDK 1.10.0 trained on a spectrum that SNV had
+  emptied, without a message. The run is now refused, as with one source.
 - A flat spectrum stays flat after `SavitzkyGolay`, so SNV after it gives zeros. In SDK 1.10.0
   the filter left a rounding error, which SNV scaled to values up to 28 or not, depending on the
   level of the spectrum: an RMSECV of 1.596 or 1.685 in one example, where 1.609 is right.
