@@ -400,11 +400,18 @@ impl N4aPredictPlan {
                 loaded(),
             )
             .map_err(|e| e.to_string())?;
-            let value = json!({
-                "replay": prediction.replay_json().map_err(|e| e.to_string())?,
+            let replay = prediction.replay_json().map_err(|e| e.to_string())?;
+            let names = pipeline_workflow::class_names(
+                &replay,
+                &prediction.sample_ids,
+                &prediction.class_labels,
+            )?;
+            let mut value = json!({
+                "replay": replay,
                 "receipt": prediction.receipt,
                 "sample_ids": prediction.sample_ids,
             });
+            value.as_object_mut().unwrap().extend(names);
             serde_json::to_string(&value).map_err(|e| e.to_string())
         })
     }

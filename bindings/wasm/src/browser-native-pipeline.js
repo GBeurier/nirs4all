@@ -41,7 +41,7 @@ export async function runBrowserPipeline(value, options = {}) {
   const schema = io.publicSourceSchema(dataset, sourceId);
   if (
     dataset.dataset.task_type === 'classification' &&
-    dataset.dataset.y?.values.flat().some((y) => !Number.isSafeInteger(y) || Math.fround(y) !== y)
+    dataset.dataset.y?.values.flat().some((y) => typeof y === 'number' && (!Number.isSafeInteger(y) || Math.fround(y) !== y))
   )
     throw new TypeError('Classification IDs must be exactly representable integers before storage conversion');
   // The IO measurements are binary64. Recipe integer tokens and keyed
