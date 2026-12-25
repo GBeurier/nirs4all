@@ -515,6 +515,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nirs4all dataset validate` accepts `sources:` and `variations:` files that `run`
   accepts. It stopped with `Expected dict for train_x_params, got list`. It also
   warns about a key that a run ignores, such as a key with a typing error.
+- With `DatasetConfigs.from_io`, a recipe can name a source by its `id` in the specification
+  (`nir`, `snp`), in `by_source` branches and in merges of sources. `source_0` and `source_1`
+  still work and give the same results. A wrong name is refused with the accepted names.
 
 ### Folds, groups and tuning
 

@@ -36,10 +36,10 @@ Row *i* of every file describes the same sample. The sources can have different
 numbers of features and different headers.
 
 In these two forms, the sources are named `source_0`, `source_1`, and so on, in
-the order of the list. With `DatasetConfigs.from_io`, a saved model finds its sources by
-their `id` in the specification, in any order. Without an `id`, give the sources in the
-order of the training. To use your own names in a recipe, to align the sources by sample identifier, or to mix spectra with
-images and series, build a
+the order of the list. With `DatasetConfigs.from_io`, you can also use the `id` of
+each source in the specification, and a saved model finds its sources by their `id`, in
+any order. Without an `id`, give the sources in the order of the training. To align the
+sources by sample identifier, or to mix spectra with images and series, build a
 `MultimodalDataset`: see {doc}`/user_guide/data/multimodal`.
 
 ## Source Branches
@@ -164,7 +164,7 @@ for row in result.top(2, fold_id="avg"):
 
 ## Troubleshooting
 
-### "by_source distinct preprocessing keys must exactly match source_layout.source_order"
+### "The source names must exactly match those of the dataset"
 The names under `steps` are not the names of the sources. The message lists the
 expected names.
 

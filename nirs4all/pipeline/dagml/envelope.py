@@ -75,6 +75,45 @@ def source_order(dataset: SpectroDataset) -> list[str]:
     return names
 
 
+def resolve_source_names(recipe: Any, dataset: SpectroDataset) -> Any:
+    """Return the recipe with the source names of the engine, so that every accepted form stores the same recipe and results."""
+    if isinstance(recipe, list):
+        # The steps after ``rep_to_sources`` name the sources that it creates.
+        end = next((index for index, step in enumerate(recipe) if isinstance(step, dict) and "rep_to_sources" in step), len(recipe))
+        steps = [resolve_source_names(step, dataset) for step in recipe[:end]] + recipe[end:]
+        return recipe if all(new is old for new, old in zip(steps, recipe, strict=True)) else steps
+    if not isinstance(recipe, dict) or "class" in recipe:
+        return recipe
+    resolved = dict(recipe)
+    for key, value in recipe.items():
+        if key in ("merge_sources", "sources") and isinstance(value, dict):
+            for option in {"sources", "select"} & value.keys():
+                if isinstance(value[option], list):
+                    names = _engine_names(value[option], dataset, [f"source_{index}" for index in range(dataset.n_sources)])
+                    resolved[key] = value if names == value[option] else {**value, option: names}
+        else:
+            resolved[key] = resolve_source_names(value, dataset)
+    if resolved.get("by_source") in (True, "auto") and isinstance(bodies := resolved.get("steps"), dict):
+        names = _engine_names(list(bodies), dataset, source_order(dataset), complete=True)
+        resolved["steps"] = bodies if names == list(bodies) else dict(zip(names, bodies.values(), strict=True))
+    return recipe if all(resolved[key] is recipe[key] for key in recipe) else resolved
+
+
+def _engine_names(names: list[Any], dataset: SpectroDataset, engine: list[str], *, complete: bool = False) -> list[Any]:
+    """Translate the ``source_N`` and the declared name of each source. A declared ``source_1`` counts only if the engine names do not fit."""
+    count = range(len(engine))
+    positions = [f"source_{index}" for index in count]
+    declared = dataset.source_ids if len(dataset.source_ids) == len(engine) else source_order(dataset)
+    known: dict[Any, Any] = dict(zip([*count, *engine], [*count, *engine], strict=True))
+    if not set(names) <= known.keys():
+        known.update(zip([*positions, *declared], [*engine, *engine], strict=True))
+    found = [known.get(name) for name in names]
+    if None in found or complete and len(set(found)) != len(engine):
+        accepted = ", ".join(name if name == position else f"{name} (or {position})" for name, position in zip(declared, positions, strict=True))
+        raise ValueError(f"The source names must exactly match those of the dataset, each source once: {accepted}. Received: {names}")
+    return found
+
+
 def _numeric_feature_axis(dataset: SpectroDataset, source_index: int) -> list[str] | None:
     """Return cm⁻¹ coordinates only when this source has valid spectral headers."""
     try:

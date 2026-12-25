@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .detect import _detect_branch_only_model_comparison, _detect_checkpoint_before_duplication_branch, _is_augmentation_step, _is_exclude_step
+from .envelope import resolve_source_names
 from .public_normalization import normalize_model_steps
 from .sequential_models import sequential_model_pipelines, share_model_folds
 from .steps import FrozenDagMlSplitStep, _is_split_step
@@ -230,6 +231,7 @@ def run_outputs(outputs: list[Output], pipeline: list[Any], dataset: Any, option
     from .run_backend import run_via_dagml
 
     spectro = _materialize_dataset(dataset)
+    pipeline = resolve_source_names(pipeline, spectro)
     named = outputs[0].branch_id is not None
     if named:
         # The seed of the run also fixes the folds of an unseeded splitter.

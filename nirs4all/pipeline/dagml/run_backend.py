@@ -76,6 +76,7 @@ from .detect import (
     steps_with_fit_inputs,
     with_prepared_rows,
 )
+from .envelope import resolve_source_names
 from .errors import BRANCH_FORMS, ONE_RECIPE_EACH, DagMlUnavailable, DagMlUnsupported, _OperatorLoweringUnsupported
 from .exclude import _excluded_from_pool, _resolve_exclude, _resolve_tags
 from .finetune_lowering import (
@@ -496,7 +497,6 @@ def run_via_dagml(
     pipeline = deserialize_component(pipeline)
     if isinstance(pipeline, list) and not pipeline:
         raise ValueError("The pipeline is empty. Add at least a model step, for example {\"model\": Ridge()}.")
-    configuration_source = pipeline
     from .methods_multimodal import methods_model_in_pipeline
 
     methods_model = methods_model_in_pipeline(pipeline)
@@ -516,6 +516,10 @@ def run_via_dagml(
     from .target_capture import with_measured_targets
 
     materialized = _materialize_dataset(dataset)
+    pipeline = configuration_source = resolve_source_names(pipeline, materialized)
+    if configurations is not None:
+        configurations = copy.copy(configurations)
+        configurations.steps = [resolve_source_names(steps, materialized) for steps in configurations.steps]
     check_repetition_columns(materialized)
     from nirs4all.data.bands import align_transfer_data, dataset_bands
 
@@ -788,7 +792,7 @@ def run_via_dagml(
                 _add_explicit_aggregate_twins(result, spectro)
         if output is not None:
             output.describe(result)
-            pipeline = output.steps
+            pipeline = resolve_source_names(output.steps, materialized)
         if generated_view_store is None and not methods_multimodal:
             _attach_export_spec(result, pipeline, dataset, name, random_state)
         if target_missing is not None:

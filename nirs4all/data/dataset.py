@@ -90,7 +90,7 @@ class SpectroDataset:
         # This is the primary way to specify grouping for splits and score aggregation
         self._repetition: str | None = None
         self._identity_columns: dict[str, str] = {}
-        # The names of the sources in the specification that IO loaded. Recipes and results name a source by its position.
+        # The names of the sources in the specification that IO loaded. Results and files name a source by its position.
         self.source_ids: list[str] = []
 
         # Metadata column that holds the ``groups`` passed with in-memory arrays.

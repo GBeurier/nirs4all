@@ -362,6 +362,7 @@ tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegr
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_q3_style_multi_dataset
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_q7_style_classification_from_regression
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_y_processing_variations
+tests/integration/pipeline/test_declared_source_names.py
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeControllerDirectly
 tests/integration/pipeline/test_inner_folds_of_estimators.py
 tests/integration/pipeline/test_merge_prediction_mode.py::TestMergeConfigSerialization
