@@ -44,6 +44,24 @@ test('native prediction reads typed-array rows and refuses values JSON cannot ca
   await assert.rejects(values(query.x.map((row, i) => (i === 0 ? row.with(0, NaN) : row))), /finite JSON numbers/);
 });
 
+test('a choice that cannot be fitted is left out with a warning', {
+  skip: !process.env.NIRS4ALL_CORE_CLI || !process.env.N4M_LIBRARY_PATH,
+}, async (t) => {
+  const fixture = new URL('../../../tests/parity/fixtures/native_stack.json', import.meta.url);
+  const { dataset } = JSON.parse(await readFile(fixture, 'utf8'));
+  const { mock } = t.mock.method(console, 'warn', () => {});
+  // The data has 3 bands.
+  const model = await runPipeline(dataset, {
+    steps: [{ method_id: 'models.pls.pls_regression', role: 'regressor' }],
+    candidates: [{ n_components: 2 }, { n_components: 4 }],
+  });
+  const [failed, ...others] = model.outcome.score_set.failed_variants;
+  assert.equal(others.length, 0);
+  assert.match(failed.error, /got 4, fold /);
+  assert.notEqual(model.outcome.selected_variant_id, failed.variant_id);
+  assert.match(mock.calls.map((call) => call.arguments[0]).join('\n'), /1 of 2 variants failed/);
+});
+
 test('native stack fits and replays its saved state', {
   skip: !process.env.NIRS4ALL_CORE_CLI || !process.env.N4M_LIBRARY_PATH,
 }, async () => {

@@ -296,6 +296,54 @@ fn generated_preprocessing_equals_one_run_for_each_choice() {
     }
 }
 
+/// The data has 7 bands, so 8 and 11 components cannot be fitted.
+#[test]
+fn a_range_of_components_beyond_the_bands_gives_the_best_possible_model() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let range = |last: u32| {
+        let model = json!({"class": PLS, "params": {"n_components": {"_range_": [2, last, 3]}}});
+        run(json!([{"class": SCALE}, {"model": model}]), &data)
+    };
+    let (all, possible) = (range(11).unwrap(), range(5).unwrap());
+    let chosen = |record: &Value| {
+        let outcome = &record["training_outcome"];
+        outcome["effective_plan"]["variants"][selected(record)]["choices"].clone()
+    };
+    assert_eq!(chosen(&all), chosen(&possible));
+    assert_eq!(predict(&all), predict(&possible));
+
+    let outcome = &all["training_outcome"];
+    let failed = outcome["score_set"]["failed_variants"].as_array().unwrap();
+    assert_eq!(failed.len(), 2);
+    for (variant, components) in failed.iter().zip([8, 11]) {
+        let choice = variant["choices"].as_object().unwrap().values().next();
+        assert_eq!(choice.unwrap()["value"], json!(components));
+        let error = variant["error"].as_str().unwrap();
+        assert!(
+            error.contains(&format!("got {components}, fold ")),
+            "{error}"
+        );
+        for report in outcome["score_set"]["reports"].as_array().unwrap() {
+            assert_ne!(report["variant_id"], variant["variant_id"]);
+        }
+    }
+    let warning = outcome["warnings"][0].as_str().unwrap();
+    assert!(warning.starts_with("2 of 4 variants failed"), "{warning}");
+    let other = &possible["training_outcome"];
+    assert_eq!(other["warnings"], json!([]));
+    assert!(other["score_set"].get("failed_variants").is_none());
+
+    let error = run(
+        json!([{"model": {"class": PLS, "params": {"n_components": {"_range_": [8, 9]}}}}]),
+        &data,
+    )
+    .unwrap_err();
+    assert!(error.contains("got 8"), "{error}");
+}
+
 #[test]
 fn a_branched_pipeline_predicts_and_retrains_from_its_stored_record() {
     if !crate::methods::test_runtime::available() {

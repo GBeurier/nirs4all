@@ -1,6 +1,6 @@
 //! Native adapters for the closed PLS profile and generic pipeline_steps_v1.
 //! All numerical operations and RAW-state inspection use the Methods role API.
-use super::estimator::{class_labels, keep_rows, union_rows};
+use super::estimator::{call_error, class_labels, keep_rows, union_rows};
 use crate::methods::contracts::phase_controls::*;
 use crate::methods::{MethodsPlsController, MethodsRuntime};
 #[cfg(target_arch = "wasm32")]
@@ -26,6 +26,10 @@ use std::sync::{
 
 fn failure(message: impl std::fmt::Display) -> DagMlError {
     DagMlError::RuntimeValidation(format!("native PLS RolePipeline: {message}"))
+}
+
+fn operator_failure(error: n4m::Error) -> DagMlError {
+    call_error(error, failure)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -802,7 +806,7 @@ impl RuntimeController for MethodsNativeRegressionController {
                             &context,
                             &FitInputs::new(matrix(&fit_rows.x)?).labels(&labels),
                         )
-                        .map_err(failure)?;
+                        .map_err(operator_failure)?;
                     // The learned domain, after intermediate roles and sample
                     // filters; not the raw labels of the fit rows.
                     let classes = model.classes().map_err(failure)?;
@@ -820,7 +824,7 @@ impl RuntimeController for MethodsNativeRegressionController {
                             &context,
                             &FitInputs::new(matrix(&fit_rows.x)?).y(matrix(y)?),
                         )
-                        .map_err(failure)?;
+                        .map_err(operator_failure)?;
                 }
                 if task.phase == Phase::Refit {
                     artifact = Some(self.export(
@@ -888,7 +892,7 @@ impl RuntimeController for MethodsNativeRegressionController {
                 }
                 let labels = model
                     .predict_labels(&context, matrix(&rows.x)?, Some(&feature_names))
-                    .map_err(failure)?;
+                    .map_err(operator_failure)?;
                 if labels.len() != rows.sample_ids.len() {
                     return Err(failure("predicted labels do not match named rows"));
                 }
@@ -896,7 +900,7 @@ impl RuntimeController for MethodsNativeRegressionController {
             } else {
                 let predicted = model
                     .predict(&context, matrix(&rows.x)?, Some(&feature_names))
-                    .map_err(failure)?;
+                    .map_err(operator_failure)?;
                 if predicted.rows != rows.sample_ids.len()
                     || predicted.cols != rows.target_names.len()
                 {

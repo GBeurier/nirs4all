@@ -17,7 +17,8 @@ export async function invoke(operation, record, options, flags = {}) {
       args.push('--input', input);
     }
     for (const [key, value] of Object.entries(flags)) if (value !== undefined) args.push('--' + key.replaceAll('_', '-'), String(value));
-    await promisify(execFile)(options.cli ?? process.env.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive', args, { maxBuffer: 4 * 1024 * 1024 });
+    const { stderr } = await promisify(execFile)(options.cli ?? process.env.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive', args, { maxBuffer: 4 * 1024 * 1024 });
+    if (stderr) console.warn(stderr.trim());
     return await readFile(output, 'utf8');
   } finally { await rm(directory, { recursive: true, force: true }); }
 }

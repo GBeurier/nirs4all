@@ -209,6 +209,7 @@ mod pls_controller {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex;
 
+    use super::super::estimator::call_error;
     use super::*;
     use dag_ml_core::runtime::{
         dense_stacking_matrix, stacking_deliveries, ArtifactBackend, ArtifactRef, HandleKind,
@@ -358,6 +359,10 @@ mod pls_controller {
                 "portable Methods PLS {operation} failed: {error}"
             ))
         }
+
+        fn operator_error(operation: &str, error: n4m::Error) -> DagMlError {
+            call_error(error, |error| Self::native_error(operation, error))
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     impl MethodsPlsController {
@@ -385,7 +390,7 @@ mod pls_controller {
             let y = MatrixRef::row_major(&targets.values, targets.rows, targets.cols)
                 .map_err(|error| Self::native_error("fit_y_matrix", error))?;
             let model = Model::fit(&context, &config, x, y)
-                .map_err(|error| Self::native_error("fit", error))?;
+                .map_err(|error| Self::operator_error("fit", error))?;
             Ok((context, model))
         }
 
@@ -398,7 +403,7 @@ mod pls_controller {
                 .map_err(|error| Self::native_error("predict_x_matrix", error))?;
             let prediction = model
                 .predict(context, x)
-                .map_err(|error| Self::native_error("predict", error))?;
+                .map_err(|error| Self::operator_error("predict", error))?;
             Ok(prediction
                 .data
                 .chunks(prediction.cols)
@@ -846,7 +851,7 @@ mod pls_controller {
             let y = MatrixRef::row_major(&targets.values, targets.rows, targets.cols)
                 .map_err(|error| MethodsPlsController::native_error("ridge_fit_targets", error))?;
             let model = Model::fit_ridge(&context, &config, x, y, Self::lambda(task)?)
-                .map_err(|error| MethodsPlsController::native_error("ridge_fit", error))?;
+                .map_err(|error| MethodsPlsController::operator_error("ridge_fit", error))?;
             Ok((context, model))
         }
 
@@ -860,7 +865,7 @@ mod pls_controller {
             )?;
             let prediction = model
                 .predict(context, x)
-                .map_err(|error| MethodsPlsController::native_error("ridge_predict", error))?;
+                .map_err(|error| MethodsPlsController::operator_error("ridge_predict", error))?;
             Ok(prediction
                 .data
                 .chunks(prediction.cols)

@@ -41,6 +41,17 @@ test('WASM role nodes retain one N4ME each; grouped multi-target replay cannot f
     await assert.rejects(runBrowserPipeline(input.toJSON(),{...options,pipeline:unsafe}),/invalid or missing parameter|parameter type/);
   }finally{native.ccall=original;}
 });
+test('a choice that cannot be fitted is left out with a warning', {skip:!qualified}, async t=>{
+  const options={...await dependencies(),pipeline:{steps:[{method_id:'models.pls.pls_regression',role:'regressor',params:{}}],candidates:[{n_components:2},{n_components:8}]}};
+  const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:X.map((_,i)=>`id-${i}`),y:X.map(row=>row[0]*2-row[2])});
+  const {mock}=t.mock.method(console,'warn',()=>{});
+  const model=await runBrowserPipeline(input.toJSON(),options);
+  const {score_set:scores,selected_variant_id:selected}=model.outcome;
+  assert.equal(scores.failed_variants.length,1);
+  assert.match(scores.failed_variants[0].error,/got 8, fold /);
+  assert.notEqual(selected,scores.failed_variants[0].variant_id);
+  assert.match(mock.calls.map(call=>call.arguments[0]).join('\n'),/1 of 2 variants failed/);
+});
 test('PLS-LDA classification uses native labels through CV/refit/replay', {skip:!qualified}, async()=>{
   const options={...await dependencies(),pipeline:{steps:[{method_id:'models.classification.pls_lda',role:'classifier',params:{n_components:1}}],candidates:[{}]}};
   const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:X.map((_,i)=>`id-${i}`),y:X.map((_,i)=>Math.floor(i/2)%2),taskType:'classification',targetNames:['class']});

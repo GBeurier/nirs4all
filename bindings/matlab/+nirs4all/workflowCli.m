@@ -21,6 +21,7 @@ end
 quoted = cellfun(@shellQuote, args, 'UniformOutput', false);
 [status, detail] = system([strjoin(quoted, ' ') ' 2>&1']);
 if status ~= 0, error('nirs4all:NativeWorkflow', '%s', strtrim(detail)); end
+if ~isempty(detail), warning('nirs4all:NativeWorkflow', '%s', strtrim(detail)); end
 nativeJson = fileread(output);
 result = nirs4all.fromNativeJSON(nativeJson);
 end

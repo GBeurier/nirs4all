@@ -20,6 +20,12 @@ again = fresh.predict(X(1,:), "sampleIds", ids(1));
 first = nirs4all.fromNativeJSON(out);   % jsondecode of Octave changes the last digit
 assert(isequal(again.outputs(1).predictions.values, first.outputs(1).predictions.values));
 operands.metadata.weight = rmfield(operands.metadata.weight,ids{1});
+% The data has 7 bands: 8 components cannot be fitted, and the other choice is the model.
+pls = struct('method_id', 'models.pls.pls_regression', 'role', 'regressor');
+lastwarn('');
+best = nirs4all.runPipeline(dataset, struct('steps', pls, 'candidates', struct('n_components', {2, 8})));
+assert(~isempty(strfind(lastwarn(), '1 of 2 variants failed')));
+assert(numel(best.outcome.score_set.failed_variants) == 1);
 refused = false;
 try
     nirs4all.runPipeline(dataset, recipe, 'operands', operands);

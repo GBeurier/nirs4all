@@ -1127,6 +1127,20 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             )?,
             _ => unreachable!(),
         };
+        if command.ends_with("-run") || command.ends_with("-retrain") {
+            // The hosts show the error stream of a command that worked.
+            let targets = result["target_models"].as_array().into_iter().flatten();
+            let warnings = targets
+                .map(|target| &target["model"])
+                .chain([&result])
+                .filter_map(|model| model["training_outcome"]["warnings"].as_array())
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<std::collections::BTreeSet<_>>();
+            for warning in warnings {
+                eprintln!("{warning}");
+            }
+        }
         return emit_json(values, &result);
     }
     if command == "workflow-run" {

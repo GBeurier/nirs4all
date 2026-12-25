@@ -2899,10 +2899,18 @@ impl dag_ml_core::RuntimeController for HostOperator {
                     ))
                 })
                 .map_err(|error| {
+                    // Its text is the error of the operator, for the user.
+                    let failure = Python::attach(|py| {
+                        let class = py.import("dag_ml").ok()?.getattr("OperatorFailure").ok()?;
+                        let failed = error.value(py).is_instance(&class).ok()?;
+                        failed.then(|| error.value(py).to_string())
+                    });
+                    let text = failure.clone().unwrap_or_else(|| error.to_string());
                     CoreDagMlError::RuntimeValidation(format!(
-                        "host operator {}: {error}",
+                        "host operator {}: {text}",
                         task.node_plan.node_id
                     ))
+                    .caused_by_operator(failure)
                 })
             })
     }

@@ -50,7 +50,9 @@ export async function runBrowserPipeline(value, options = {}) {
   const request = config.slice(0, -1) + former + ',"dataset":' + exactJson(dataset) + '}';
   const text = await executeBrowserMethods('train', request, { ...options, schema });
   if (JSON.parse(text).schema === 'nirs4all.native-operation.v1') return parseExact(text);
-  return loadBrowserPipeline(text);
+  const model = await loadBrowserPipeline(text);
+  for (const warning of model.outcome.warnings) console.warn(warning);
+  return model;
 }
 
 export class BrowserNativePipeline {

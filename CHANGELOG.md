@@ -33,6 +33,14 @@
 - **Removed:** `Workspace.copy_run_to_native`, and the operations `copy_sdk_v5`,
   `verify_sdk_v5` and `restore_sdk_v5` of `native_workspace`. Use Core 0.10 to restore a
   store that `copy_sdk_v5` kept.
+- A comparison goes on without a variant that its method cannot fit, for example a
+  `_range_` of components beyond the number of bands. It stopped the run. The variant
+  is left out as a whole: `score_set.failed_variants` gives its choices and its error.
+  A problem of the library or of the machine, a refit that fails and a comparison
+  without any fitted variant still stop the run. A Python host operator reports its
+  own failure with `dag_ml.OperatorFailure`.
+- The `warnings` of a native pipeline are shown when it is trained: by the command on
+  its error stream, by Octave as a warning, by JavaScript with `console.warn`.
 - Recorded draws (`fit_inputs_v1`) match a recipe that writes a `double` parameter as
   an integer, as R and JavaScript do. The run stopped with "missing draws".
 - A role envelope (`nirs4all.n4m.trained_pipeline.v8`), a `.n4a` archive or a native

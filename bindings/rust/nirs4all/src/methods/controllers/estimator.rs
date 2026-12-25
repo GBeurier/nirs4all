@@ -133,6 +133,43 @@ fn native_error(operation: &str, error: n4m::Error) -> DagMlError {
     ))
 }
 
+/// Whether the method refused these rows or these parameters. Any other status
+/// is a problem of the library or of the machine.
+#[cfg(not(target_arch = "wasm32"))]
+fn refused_by_method(error: &n4m::Error) -> bool {
+    use n4m::ErrorKind::*;
+    matches!(
+        error.kind,
+        InvalidArgument
+            | ShapeMismatch
+            | NumericalFailure
+            | ConvergenceFailed
+            | Unsupported
+            | NotImplemented
+    )
+}
+/// The same statuses in the text of `N4mError`, the class of the JavaScript binding.
+#[cfg(target_arch = "wasm32")]
+fn refused_by_method(error: &n4m::Error) -> bool {
+    let status = error.strip_prefix("n4m error ");
+    let status = status.and_then(|text| text.split_once(':'));
+    status.is_some_and(|(status, _)| ["1", "3", "7", "8", "10", "11"].contains(&status))
+}
+
+/// The error of a fit, a transform or a prediction. A comparison goes on without
+/// a variant that its method refused.
+pub(super) fn call_error(
+    error: n4m::Error,
+    describe: impl Fn(n4m::Error) -> DagMlError,
+) -> DagMlError {
+    let summary = refused_by_method(&error).then(|| error.to_string());
+    describe(error).caused_by_operator(summary)
+}
+
+fn operator_error(operation: &str, error: n4m::Error) -> DagMlError {
+    call_error(error, |error| native_error(operation, error))
+}
+
 fn lock_poisoned(what: &str) -> DagMlError {
     DagMlError::RuntimeValidation(format!("native Methods estimator {what} lock poisoned"))
 }
@@ -855,7 +892,7 @@ impl NodeMethod {
             None,
             |inputs| {
                 operator_clock(|| estimator.fit(context, inputs))
-                    .map_err(|error| native_error("fit", error))
+                    .map_err(|error| operator_error("fit", error))
             },
         )?;
         Ok(estimator)
@@ -1483,7 +1520,7 @@ impl MethodsEstimatorController {
             } else {
                 operator_clock(|| estimator.transform(&context, x))
             }
-            .map_err(|error| native_error("transform", error))?;
+            .map_err(|error| operator_error("transform", error))?;
             let output = with_features(dataset, owned(transformed));
             output.validate("transform output", false)?;
             Ok(output)
@@ -1538,7 +1575,7 @@ impl MethodsEstimatorController {
                     let y = y.as_deref().map(matrix).transpose()?;
                     let x = matrix(&rows.x)?;
                     operator_clock(|| estimator.apply_mask(&context, x, y))
-                        .map_err(|error| native_error("apply_mask", error))
+                        .map_err(|error| operator_error("apply_mask", error))
                 };
                 let keep = match partial {
                     Some(masks) if y_required => {
@@ -2054,13 +2091,13 @@ impl MethodsEstimatorController {
                 )));
             }
             operator_clock(|| estimator.predict_labels(context, x))
-                .map_err(|error| native_error("predict_labels", error))?
+                .map_err(|error| operator_error("predict_labels", error))?
                 .into_iter()
                 .map(|label| vec![label as f64])
                 .collect::<Vec<_>>()
         } else {
             let predicted = operator_clock(|| estimator.predict(context, x))
-                .map_err(|error| native_error("predict", error))?;
+                .map_err(|error| operator_error("predict", error))?;
             if predicted.cols != names.len() {
                 return Err(DagMlError::RuntimeValidation(format!(
                     "native Methods regressor `{node_id}` predicted {} targets for {} target names",
@@ -2089,7 +2126,7 @@ impl MethodsEstimatorController {
             && !(task.phase == Phase::Predict && targets.is_some())
         {
             let probabilities = operator_clock(|| estimator.predict_proba(context, x))
-                .map_err(|error| native_error("predict_proba", error))?;
+                .map_err(|error| operator_error("predict_proba", error))?;
             let classes = estimator
                 .classes()
                 .map_err(|error| native_error("classes", error))?;
@@ -2559,6 +2596,37 @@ mod tests {
         "../../../tests/fixtures/methods/package/data/coordinator_data_plan_envelope_sample12.json"
     );
     const SOURCE: &str = "exclude:outlier";
+
+    #[test]
+    fn only_a_refusal_of_the_method_is_an_operator_failure() {
+        use n4m::ErrorKind::*;
+        let code = |kind| {
+            let message = "n_components upper bound is 7; got 8".to_string();
+            let error = n4m::Error {
+                kind,
+                status: 1,
+                message,
+            };
+            operator_error("fit", error).code().to_string()
+        };
+        for kind in [
+            InvalidArgument,
+            ShapeMismatch,
+            NumericalFailure,
+            ConvergenceFailed,
+        ] {
+            assert_eq!(code(kind), "operator_failure", "{kind:?}");
+        }
+        for kind in [
+            OutOfMemory,
+            Cancelled,
+            AbiMismatch,
+            BackendUnavailable,
+            Internal,
+        ] {
+            assert_eq!(code(kind), "runtime_validation", "{kind:?}");
+        }
+    }
 
     #[test]
     fn only_a_saved_model_may_name_a_parameter_that_methods_removed() {
