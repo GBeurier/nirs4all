@@ -155,8 +155,8 @@ class SpectraChartController(OperatorController):
         if not isinstance(spectra_data, list):
             spectra_data = [spectra_data]
 
-        # Sort samples by y values (from lower to higher)
-        y_flat = y.flatten() if y.ndim > 1 else y
+        # Sort samples by y values (from lower to higher). Several targets: the first one gives the colours.
+        y_flat = y[:, 0] if y.ndim > 1 else y
         sorted_indices = np.argsort(y_flat)
         y_sorted = y_flat[sorted_indices]
 

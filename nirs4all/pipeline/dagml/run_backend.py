@@ -792,15 +792,20 @@ def run_via_dagml(
 
             annotate_recipe(result, pipeline, resolved_recipes, _model_step)
         if requested_charts:
-            from .chart_projection import render_run_charts
+            from .chart_projection import chart_name, render_run_charts
 
-            chart_paths = render_run_charts(
-                result, pipeline, spectro, original_spectro=chart_original_spectro,
-                pre_holdout_spectro=chart_pre_holdout_spectro,
-                file_holdout_lowered=holdout_train_sample_ids is not None,
-                workspace_path=workspace_path, save_charts=save_charts,
-                plots_visible=plots_visible, verbose=verbose,
-            )
+            chart_paths: list[str] = []
+            try:
+                chart_paths = render_run_charts(
+                    result, pipeline, spectro, original_spectro=chart_original_spectro,
+                    pre_holdout_spectro=chart_pre_holdout_spectro,
+                    file_holdout_lowered=holdout_train_sample_ids is not None,
+                    workspace_path=workspace_path, save_charts=save_charts,
+                    plots_visible=plots_visible, verbose=verbose,
+                )
+            except Exception as error:  # noqa: BLE001 - a picture must not cost the models that are already trained.
+                names = ", ".join(chart_name(step) for step in pipeline if _is_chart_step(step))
+                warnings.warn(f"{names} not drawn: {type(error).__name__}: {error}", UserWarning, stacklevel=2)
             for metadata in result.per_dataset.values():
                 metadata["chart_reports"] = chart_paths
         if _multimodal_tuning is not None:

@@ -1375,6 +1375,11 @@ refused now get a message that says what to write instead.
   `crossentropy` for a classification. Another name is refused. The weights and the order of
   the rows follow `random_state` of the run. In one example the RMSECV is 15.76 with seed 7,
   and stays 14.74 without a seed. Without both options the results stay the same.
+- A chart that fails no longer stops the run after the training. A warning gives its name, and
+  the run keeps its models and scores.
+  `chart_2d` and `chart_3d` accept several targets: the first one gives the colours.
+- The workspace stores the PyTorch networks `transformer`, `transformer_VG`,
+  `transformer_model` and their `_classification` forms, and `export` writes them.
 - **Breaking:** without `loss`, a PyTorch classifier uses the cross-entropy
   instead of `MSELoss`. In an example, the balanced accuracy goes from 0.52 to
   0.86. A written loss is obeyed, and `MSELoss` gives a warning. A network with

@@ -370,6 +370,7 @@ tests/integration/pipeline/test_merge_strategies.py::TestMergeStrategyValidation
 tests/integration/pipeline/test_nested_model_chain_identity.py::test_source_local_feature_reader_keeps_source_and_row_identity_in_each_mode
 tests/integration/pipeline/test_resampler_integration.py::TestResamplerController
 tests/integration/pipeline/test_resampler_integration.py::TestResamplerIntegration
+tests/integration/pipeline/test_run_kept_after_charts.py
 tests/integration/pipeline/test_spectra_transformer_pipeline.py
 tests/integration/pipeline/test_tag_workflow.py::TestTagDataSelectorIntegration
 tests/integration/pipeline/test_transfer_analysis_integration.py::TestAllPresets

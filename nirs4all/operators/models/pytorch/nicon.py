@@ -554,6 +554,27 @@ def _build_customizable_decon(input_shape, params, num_classes=1):
 
     return nn.Sequential(*layers)
 
+class _Transformer(nn.Module):
+    """Network of the ``transformer`` builders. In the module, so that a run can store it."""
+
+    def __init__(self, proj_in, encoder, pool, mlp, out):
+        super().__init__()
+        self.proj_in = proj_in
+        self.encoder = encoder
+        self.pool = pool
+        self.mlp = mlp
+        self.out = out
+
+    def forward(self, x):  # x: (N, C, L)
+        z = self.proj_in(x)  # (N, d_model, L)
+        z = z.permute(2, 0, 1)  # (L, N, d_model)
+        z = self.encoder(z)
+        z = z.permute(1, 2, 0)  # (N, d_model, L)
+        z = self.pool(z)  # (N, d_model)
+        z = self.mlp(z)
+        return self.out(z)
+
+
 def _build_transformer(input_shape, params, num_classes=1):
     c, seq_len = input_shape
     head_size = params.get("head_size", 16)
@@ -595,25 +616,7 @@ def _build_transformer(input_shape, params, num_classes=1):
     # Output layer
     out_layer = nn.Sequential(nn.Linear(in_size, 1), nn.Sigmoid()) if num_classes == 1 or num_classes == 2 else nn.Sequential(nn.Linear(in_size, num_classes), nn.Softmax(dim=1))
 
-    class _Transformer(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.proj_in = proj_in
-            self.encoder = encoder
-            self.pool = pooling
-            self.mlp = mlp_seq
-            self.out = out_layer
-
-        def forward(self, x):  # x: (N, C, L)
-            z = self.proj_in(x)  # (N, d_model, L)
-            z = z.permute(2, 0, 1)  # (L, N, d_model)
-            z = self.encoder(z)
-            z = z.permute(1, 2, 0)  # (N, d_model, L)
-            z = self.pool(z)  # (N, d_model)
-            z = self.mlp(z)
-            return self.out(z)
-
-    return _Transformer()
+    return _Transformer(proj_in, encoder, pooling, mlp_seq, out_layer)
 
 # -----------------------------------------------------------------------------
 #  Public API

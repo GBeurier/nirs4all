@@ -178,6 +178,11 @@ def _write_alternative(directory: Path, stem: str, snapshot: Any, context: Any, 
     )
 
 
+def chart_name(step: Any) -> str:
+    """Return the name of a chart step, for a message."""
+    return str(next(iter(step)) if isinstance(step, dict) else step)
+
+
 def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, original_spectro: Any | None = None,
                       pre_holdout_spectro: Any | None = None, file_holdout_lowered: bool = False, workspace_path: Path | None,
                       save_charts: bool, plots_visible: bool, verbose: int) -> list[str]:
@@ -214,26 +219,13 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
         raise RuntimeError("Chart augmentation stages are missing from the scored full-training pass.")
     output_paths: list[str] = []
     exclusion_count = 0
-    for index, step in enumerate(pipeline):
-        if not _is_chart_step(step):
-            if _is_split_step(step):
-                after_split = True
-            elif isinstance(step, dict) and "exclude" in step:
-                exclusion_count += 1
-            elif _is_augmentation_step(step):
-                augmentation_count += 1
-                prefix_at_last_augmentation = prefix
-            elif isinstance(step, dict) and "y_processing" in step:
-                processed_target = True
-            elif (isinstance(step, dict) and set(step) == {"preprocessing"}) or (not isinstance(step, dict) and hasattr(step, "transform") and not hasattr(step, "predict")):
-                prefix += 1
-            continue
+
+    def draw(index: int, step: Any) -> None:
         if exclusion_count and len(exclusion_stages) != sum(isinstance(item, dict) and "exclude" in item for item in pipeline):
-            name = next(iter(step)) if isinstance(step, dict) else step
-            warnings.warn(f"{name} is not drawn: the rows that this exclude removes are not known to the chart. "
+            warnings.warn(f"{chart_name(step)} is not drawn: the rows that this exclude removes are not known to the chart. "
                           "Give the filters of a first exclude step as a list, or place the chart before exclude.",
                           UserWarning, stacklevel=2)
-            continue
+            return
         materialized_stage = transform_snapshots.get((augmentation_count, prefix)) if augmentation_count else None
         snapshot_source = materialized_stage if materialized_stage is not None else (
             cast(list[Any], augmentation_snapshots)[augmentation_count - 1] if augmentation_count else (
@@ -326,6 +318,25 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
                                    plotted_groups=plotted_groups, include_augmented=include_augmented,
                                    processing_indices=processing_indices, plotted_axis=plotted_axis)
                 output_paths.append(str(directory / f"{stem}.html"))
+
+    for index, step in enumerate(pipeline):
+        if not _is_chart_step(step):
+            if _is_split_step(step):
+                after_split = True
+            elif isinstance(step, dict) and "exclude" in step:
+                exclusion_count += 1
+            elif _is_augmentation_step(step):
+                augmentation_count += 1
+                prefix_at_last_augmentation = prefix
+            elif isinstance(step, dict) and "y_processing" in step:
+                processed_target = True
+            elif (isinstance(step, dict) and set(step) == {"preprocessing"}) or (not isinstance(step, dict) and hasattr(step, "transform") and not hasattr(step, "predict")):
+                prefix += 1
+            continue
+        try:
+            draw(index, step)
+        except Exception as error:  # noqa: BLE001 - a picture must not cost the models that are already trained.
+            warnings.warn(f"{chart_name(step)} is not drawn: {type(error).__name__}: {error}", UserWarning, stacklevel=2)
     if plots_visible:
         import matplotlib.pyplot as plt
 

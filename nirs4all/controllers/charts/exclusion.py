@@ -217,7 +217,7 @@ class ExclusionChartController(OperatorController):
         if color_by == "y":
             y_raw = dataset.y({"sample": all_indices.tolist()}, include_excluded=True)
             if y_raw is not None:
-                y_all = y_raw.flatten() if y_raw.ndim > 1 else y_raw
+                y_all = y_raw[:, 0] if y_raw.ndim > 1 else y_raw
 
         # Get exclusion reasons if needed
         reasons: np.ndarray | None = None
