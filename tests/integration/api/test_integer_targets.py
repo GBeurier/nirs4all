@@ -86,6 +86,7 @@ REFERENCES = {
     "class by path": (lambda: [{"model": "sklearn.svm.SVR"}], lambda: SVR(), MOISTURE),
     "preprocessing": (lambda: [StandardScaler(), Ridge()], lambda: make_pipeline(StandardScaler(), Ridge()), MOISTURE),
     "two targets": (lambda: [PLSRegression(2)], lambda: PLSRegression(2), np.column_stack([MOISTURE, PROTEIN])),
+    "a column of 0 and 1 for each class": (lambda: [PLSRegression(2)], lambda: PLSRegression(2), np.eye(3, dtype=int)[np.digitize(MOISTURE, [28, 31])]),
     "two values": (lambda: [Ridge()], lambda: Ridge(), np.where(MOISTURE > 30, 7, 3)),
     "two decimals": (lambda: [Ridge()], lambda: Ridge(), np.where(MOISTURE > 30, 0.8, 0.2)),
 }
