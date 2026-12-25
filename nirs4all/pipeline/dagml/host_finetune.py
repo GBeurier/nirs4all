@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from hashlib import sha256
 from itertools import accumulate
 from math import prod
+from numbers import Real
 from typing import Any, cast
 
 import numpy as np
@@ -168,6 +169,8 @@ def is_host_finetune(config: dict[str, Any]) -> bool:
 
 def validate_host_finetune(config: dict[str, Any], *, internal: bool = False) -> dict[str, Any]:
     """Normalize the first restored host profile without ignoring controls."""
+    from nirs4all.pipeline.config.component_serialization import _preserve_finetune_ranges
+
     values = dict(config)
     inner_splitter = values.pop("__dagml_inner_splitter", None) if internal else None
     engine = str(values.get("engine", "optuna")).strip().lower()
@@ -226,6 +229,17 @@ def validate_host_finetune(config: dict[str, Any], *, internal: bool = False) ->
     params["model_params"] = {key: value.tolist() if isinstance(value, np.ndarray) else value for key, value in params["model_params"].items()}
     if "train_params" in params and not isinstance(params["train_params"], dict):
         raise TypeError("finetune_params.train_params must be a parameter mapping")
+    # The graph keeps lists only, so a range such as (1, 6) needs its own form before a list makes two choices of it.
+    params["model_params"] = _preserve_finetune_ranges(params["model_params"], parameters=True)
+    if "train_params" in params:
+        # A tuple inside a nested dictionary, such as the options of an optimizer, is a value: only the parameters themselves are searched.
+        params["train_params"] = {key: _preserve_finetune_ranges(value) if isinstance(value, tuple) else value for key, value in params["train_params"].items()}
+    for key, spec in params["model_params"].items():
+        if not isinstance(spec, dict) or spec.keys() != {"type", "min", "max"} or spec["type"] not in ("int", "float"):
+            continue
+        low, high = spec["min"], spec["max"]
+        if isinstance(low, Real) and isinstance(high, Real) and low > high:
+            raise ValueError(f"The search range ({low}, {high}) of {key!r} must give its smallest value first. Write the list [{low}, {high}] to try these two values only.")
     if engine == "optuna" and params.get("sampler") == "grid" and not params.get("phases") and not internal:
         points = prod(len(choices) for choices in manager._create_grid_search_space(params).values())  # noqa: SLF001
         if budget < points:

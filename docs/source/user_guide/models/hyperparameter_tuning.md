@@ -84,6 +84,7 @@ print(f"Best score: {result.best_score:.4f}")
 ```python
 # Integer ranges
 "n_components": ('int', 1, 20)          # Uniform integer 1-20
+"n_components": (1, 20)                 # The same range
 "n_estimators": ('int_log', 10, 1000)   # Log-uniform integer
 
 # Float ranges
@@ -93,6 +94,7 @@ print(f"Best score: {result.best_score:.4f}")
 # Categorical choices
 "kernel": ['linear', 'rbf', 'poly']
 "scale": [True, False]
+"n_components": [1, 20]                 # Only these two values
 ```
 
 #### Dict Format (Most Flexible)

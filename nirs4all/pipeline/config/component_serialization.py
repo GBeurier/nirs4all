@@ -7,7 +7,7 @@ import sys
 import warnings
 from enum import Enum
 from functools import cache, partial
-from numbers import Real
+from numbers import Integral, Real
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
 import numpy as np
@@ -338,12 +338,17 @@ def _deserialize_meta_estimator(cls, params: dict) -> Any:
 
     return instance
 
-def _preserve_finetune_ranges(value: Any) -> Any:
-    """Retain tuple search ranges before generic JSON tuple conversion."""
-    if isinstance(value, tuple) and len(value) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value):
-        return {"type": "int" if all(isinstance(v, int) for v in value) else "float", "min": value[0], "max": value[1]}
-    if isinstance(value, dict):
-        return {k: _preserve_finetune_ranges(v) for k, v in value.items()}
+def _preserve_finetune_ranges(value: Any, parameters: bool = False) -> Any:
+    """Retain tuple search ranges before generic JSON tuple conversion.
+
+    A dictionary with ``type``, ``choices`` or ``values`` describes one search and stays as it is.
+    With ``parameters``, its keys are names of parameters instead.
+    """
+    if isinstance(value, tuple) and len(value) == 2 and all(isinstance(v, Real) and not isinstance(v, bool) for v in value):
+        kind = int if all(isinstance(v, Integral) for v in value) else float
+        return {"type": kind.__name__, "min": kind(value[0]), "max": kind(value[1])}
+    if isinstance(value, dict) and (parameters or value.keys().isdisjoint({"type", "choices", "values"})):
+        return {k: _preserve_finetune_ranges(v, k in ("model_params", "train_params")) for k, v in value.items()}
     # Lists retain their categorical semantics, including tuple-valued choices.
     return value
 
@@ -393,7 +398,7 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
 
     if isinstance(obj, dict):
         return {
-            k: _serialize(_preserve_finetune_ranges(v) if k == "finetune_params" else v, _child_scope(obj, k, scope))
+            k: _serialize(_preserve_finetune_ranges(v, parameters=True) if k == "finetune_params" else v, _child_scope(obj, k, scope))
             for k, v in obj.items()
         }
     if isinstance(obj, list):

@@ -23,7 +23,7 @@ def _source_limit(max_bytes: int) -> None:
 
 
 def _range(value: tuple[Any, ...]) -> dict[str, Any] | None:
-    # Exactly the existing _preserve_finetune_ranges conversion, not a new DSL.
+    # The conversion of _preserve_finetune_ranges for two Python numbers, not a new DSL. That function also reads NumPy numbers.
     if len(value) == 2 and all(type(item) in (int, float) for item in value):
         return {"type": "int" if all(type(item) is int for item in value) else "float", "min": value[0], "max": value[1]}
     return None

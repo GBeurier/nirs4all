@@ -960,6 +960,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.10.0 used 5, the default, without a message. `split_params` works too. A list recipe with the
   class itself, `{"split": KFold}`, with or without `params`, stopped. It now runs in the same
   way. Beside an instance, such as `KFold(4)`, `params` has no effect and gives a warning.
+- **Run again the searches with a tuple of two numbers in `finetune_params`.**
+  `"n_components": (1, 6)` now tries the whole numbers from 1 to 6, as `("int", 1, 6)` and as
+  documented. A recipe given as a list tried only 1 and 6, with both optimizers. In one example
+  the search chose 1 component, and now chooses 2. The scores of such a search change, also the
+  cross-validation score, because the search inside each fold now has the whole range to choose
+  from. `(0.1, 10.0)` is the range of all numbers between them. Write a list, `[1, 6]`, to try
+  two values only: it gives the same results as before. `(6, 1)` is refused.
 
 ### Preview of steps on spectra
 
