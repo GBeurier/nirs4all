@@ -1090,6 +1090,8 @@ SDK 1.10.0 refused these recipes before the first fit.
 - `_chain_` with a single fold.
 - `_or_` between whole `branch` blocks before `{"merge": "features"}`.
 - The same with several steps in a branch.
+- `run(PipelineConfigs(recipe), ...)` with a choice (`_or_`, `_range_`, `_grid_`) and an
+  `n4m` step. It gives the scores of the same recipe written as a list.
 
 The recipes with branches, `sample_augmentation` or choices that are still
 refused now get a message that says what to write instead.

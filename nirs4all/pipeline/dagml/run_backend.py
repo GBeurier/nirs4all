@@ -1417,10 +1417,14 @@ def _dispatch_run(
         lowered, tags = _resolve_tags(filtered, spectro, cv_pool)
         configurations = _rebase_configurations(configurations, pipeline, lowered)
         submitted = _expand_operator_generators(configurations)
+        from .methods_lane import _role
+
+        # The Methods lane binds the steps of one recipe, so candidates with an n4m step run one by one, as from a list.
+        methods = any(_role(step) is not None for steps in submitted for step in steps if not _is_split_step(step))
         # DAG-ML scores several binary targets together for one model per graph.
-        if channel_sweep or binary_indicator_targets(spectro):
+        if channel_sweep or methods or binary_indicator_targets(spectro):
             if refit_top_k > 1:
-                raise DagMlUnsupported("Feature augmentation campaigns support one retained variant")
+                raise DagMlUnsupported("Feature augmentation campaigns and submitted choices with an n4m step support one retained variant")
             from nirs4all.pipeline.config.component_serialization import serialize_component
 
             from .sequential_models import freeze_splitter
