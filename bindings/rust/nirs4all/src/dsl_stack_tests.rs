@@ -246,6 +246,36 @@ fn a_stack_is_trained_again_on_the_same_and_on_other_rows() {
     assert_rows(&new_rows(&other, &data), &expected);
 }
 
+/// A splitter, then the folds that it made as a list. Each row has its own origin here.
+#[test]
+fn a_stack_takes_the_folds_of_a_splitter() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = spectra();
+    data["fold_ids"] = json!(vec![Value::Null; 40]);
+    let split = json!({"split": {"class": "n4m:splitters.kennard_stone",
+        "params": {"test_size": 0.3}}});
+    let mut dsl = stack(pls(2));
+    dsl.as_array_mut().unwrap().insert(0, split);
+    let record = run(dsl, &data).unwrap();
+    let set = &record["training_outcome"]["effective_plan"]["fold_set"];
+    let [fold] = set["folds"].as_array().unwrap().as_slice() else {
+        panic!("one fold");
+    };
+    let folds = json!({"folds": set["folds"]});
+    let listed = run_with(stack(pls(2)), &data, folds).unwrap();
+    let (split, listed) = (held_out(&record), held_out(&listed));
+    assert_eq!(
+        split.len(),
+        fold["validation_sample_ids"].as_array().unwrap().len()
+    );
+    for (id, value) in &split {
+        assert_near(*value, listed[id]);
+    }
+    assert_eq!(new_rows(&record, &data).len(), 4);
+}
+
 /// Groups of three neighbouring names. Inner folds that cut them give 0.181058817915.
 #[test]
 fn a_stack_keeps_the_groups_whole_in_the_inner_folds() {
