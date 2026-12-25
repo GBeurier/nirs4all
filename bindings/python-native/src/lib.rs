@@ -43,7 +43,7 @@ use nirs4all::{
     MethodsArchiveReplayJsonRequest,
 };
 use nirs4all::{
-    parse_native_recipe_json, predict_n4a_native as core_predict_n4a_native,
+    parse_native_recipe_json, predict_n4a_model,
     produce_n4a_native_with_view as core_produce_n4a_native_with_view, read_n4a_training_view,
     retrain_n4a_native as core_retrain_n4a_native, NativeActionRequest, NativeInput,
     NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy,
@@ -1122,7 +1122,7 @@ fn predict_n4a_native_json(
         let container = archive_input
             .into_owned(budget)
             .map_err(|e| e.to_string())?;
-        let prediction = core_predict_n4a_native(
+        let prediction = predict_n4a_model(
             &container,
             NativeActionRequest {
                 entrypoint,
@@ -1148,9 +1148,10 @@ fn predict_n4a_native_json(
         )
         .map_err(|e| e.to_string())?;
         let encoded = serde_json::json!({
-            "replay": serde_json::to_value(&prediction.replay).map_err(|e| e.to_string())?,
+            "replay": prediction.replay_json().map_err(|e| e.to_string())?,
             "receipt": serde_json::to_value(&prediction.receipt).map_err(|e| e.to_string())?,
             "sample_ids": prediction.sample_ids,
+            "class_labels": prediction.class_labels,
         });
         serde_json::to_string(&encoded).map_err(|e| e.to_string())
     })

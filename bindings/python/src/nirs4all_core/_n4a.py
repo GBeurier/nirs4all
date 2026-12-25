@@ -37,7 +37,7 @@ from typing import Any, BinaryIO, Protocol
 from ._archive import NativeArchiveUnavailableError
 
 _VIEW_KEYS = frozenset({"manifest", "receipt", "training"})
-_PREDICTION_KEYS = frozenset({"replay", "receipt", "sample_ids"})
+_PREDICTION_KEYS = frozenset({"replay", "receipt", "sample_ids", "class_labels"})
 
 
 def _native(name: str) -> Any:
@@ -192,11 +192,13 @@ def predict_n4a_native(
     require_training_schema: bool = True,
     memory_budget_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """Replay an n4a entrypoint and return ``{"replay", "receipt", "sample_ids"}``.
+    """Replay an n4a entrypoint: ``{"replay", "receipt", "sample_ids", "class_labels"}``.
 
     ``sample_ids`` lists the selected partition's sample IDs in the IO record's
     physical order. The signed ``replay`` keeps the owner's own order and is
     returned unchanged, so a caller aligns predictions to record order by ID.
+    ``class_labels`` holds the name of each class number. It is empty when the
+    numbers are the classes and for a regression.
 
     ``record=None`` selects the archive's stored input; bytes select an external
     record. ``require_training_schema=False`` only allows an unavailable schema

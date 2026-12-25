@@ -145,7 +145,7 @@ math and no fallback path. The public functions are:
   native-produced model slice only. Other shapes are refused.
 - `predict_n4a_native(archive_bytes, *, record, entrypoint, source_id,
   partition, request_id, run_id, methods_library_path, methods_library_sha256,
-  require_training_schema=True)` returns `{"replay", "receipt", "sample_ids"}`. `record=None`
+  require_training_schema=True)` returns `{"replay", "receipt", "sample_ids", "class_labels"}`. `record=None`
   selects `NativeInput::Stored` and bytes select `External`. The boolean maps to
   `RequireTrainingSchema` or `AllowUnavailable` and never ignores a present bad
   anchor.
