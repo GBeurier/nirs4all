@@ -412,7 +412,9 @@ fn execute(op: &str, request: &str, source: &str, run: &str) -> Transport<String
 }
 
 pub(crate) struct Context;
-pub(crate) struct Config;
+pub(crate) struct Config {
+    scale_x: Option<bool>,
+}
 impl Context {
     pub fn new() -> Transport<Self> {
         Ok(Self)
@@ -420,7 +422,11 @@ impl Context {
 }
 impl Config {
     pub fn new() -> Transport<Self> {
-        Ok(Self)
+        Ok(Self { scale_x: None })
+    }
+    pub fn set_scale_x(&mut self, enabled: bool) -> Transport<&mut Self> {
+        self.scale_x = Some(enabled);
+        Ok(self)
     }
 }
 #[derive(Clone, Copy)]
@@ -463,12 +469,13 @@ pub(crate) struct Model(JsValue);
 impl Model {
     pub fn fit_ridge(
         _: &Context,
-        _: &Config,
+        config: &Config,
         x: MatrixRef,
         y: MatrixRef,
         lambda: f64,
     ) -> Transport<Self> {
-        call("ridge", &[x.into(), y.into(), lambda.into()]).map(Self)
+        let scale_x = config.scale_x.into();
+        call("ridge", &[x.into(), y.into(), lambda.into(), scale_x]).map(Self)
     }
     pub fn predict(&self, _: &Context, x: MatrixRef) -> Transport<Matrix> {
         matrix(call("predict", &[self.0.clone(), x.into()])?)

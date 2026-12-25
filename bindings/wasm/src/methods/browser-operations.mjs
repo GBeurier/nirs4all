@@ -26,13 +26,16 @@ export function exactJson(value, requireExactIntegers = false) {
 
 // The stack controller calls the Ridge ABI with a single supplied penalty.
 // Keep both views and the penalty alive until Methods copies the result.
-function ridge(methods, context, x, y, lambda) {
+function ridge(methods, context, x, y, lambda, scaleX) {
   const cfg = methods.Config.create(),
     module = methods.getModule();
   const ptr = module._malloc(8);
   let result;
   try {
     if (!ptr) throw new Error('Ridge parameter allocation failed');
+    // Without this setting, Methods scales the inputs.
+    if (scaleX !== undefined && module.ccall('n4m_config_set_scale_x', 'number', ['number', 'number'], [cfg.handle, scaleX ? 1 : 0]) !== 0)
+      throw new Error('The scaling of the Ridge inputs could not be set');
     module.setValue(ptr, lambda, 'double');
     result = methods.MethodResult.run(
       'n4m_estimators_ridge_fit',
@@ -197,7 +200,7 @@ export function bindOperations(methods, native, options, inspectState) {
       return entry.value;
     },
     outputs: (entries) => n4mProcedureOutputsJson(wireOutputs(entries)),
-    ridge: (x, y, lambda) => owned((ctx) => ridge(methods, ctx, x, y, lambda)),
+    ridge: (x, y, lambda, scaleX) => owned((ctx) => ridge(methods, ctx, x, y, lambda, scaleX)),
     n4mm: (model) => model.toN4mm(),
     model: (b) => owned((ctx) => methods.NativeModel.fromN4mm(ctx, b)),
     inspectModel: (id, bytes) => inspectModel(methods, id, bytes),
