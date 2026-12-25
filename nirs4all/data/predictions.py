@@ -2290,12 +2290,14 @@ class Predictions:
                 enriched["scores"] = dict(json.loads(scores) if isinstance(scores, str) else scores)
                 metrics = list(dict.fromkeys([stored_metric, *(name for group in enriched["scores"].values() for name in group if ":" not in name)]))
                 read: dict[str, tuple[Any, ...]] = {entry_partition: (agg_y_true, agg_y_pred, agg_y_proba)}
+                repeated = len(agg_y_pred) < len(row["y_pred"])
+                without_rows: dict[str, tuple[Any, Any]] = {}
                 # The scores of one row share one unit: score the other partitions per sample too, or give none.
                 for partition, other in self.get_entry_partitions(row).items():
                     if partition == entry_partition or enriched.get(f"{partition}_score") is None:
                         continue
+                    without_rows[partition] = enriched[f"{partition}_score"], enriched["scores"].pop(partition, {})
                     enriched[f"{partition}_score"] = None
-                    enriched["scores"].pop(partition, None)
                     truth = None if other is None else other.get("y_true")
                     if other is None or truth is None or not np.size(truth) or truth.dtype.kind == "f" and np.isnan(truth).any():
                         continue
@@ -2305,6 +2307,11 @@ class Predictions:
                     )
                     if grouped:
                         read[partition] = tuple(arrays)
+                        del without_rows[partition]
+                        repeated |= len(arrays[1]) < len(other["y_pred"])
+                if not repeated:  # Each sample has one row, so the cross-validation score of a final row is per sample already.
+                    for partition, (score, measured) in without_rows.items():
+                        enriched[f"{partition}_score"], enriched["scores"][partition] = score, measured
                 for partition, (truth, points, probabilities) in read.items():
                     measured = evaluator.prediction_scores(
                         truth, points, metrics, probabilities=probabilities, class_labels=evaluator.prediction_classes(row),

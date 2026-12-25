@@ -664,7 +664,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck runs with `fit_on_all: True` on a step that learns from
   targets**, such as a supervised selector. The final model received the test
   targets, so its test score could be too good. Such a step now fits on the
-  training rows only, and a warning says so, except beside `sample_augmentation`.
+  training rows only, and a warning says so once in a run.
   This includes your own class with `fit(self, X, y=None)` when its code reads
   `y`, also when it only checks `y` or passes it on. If the step does not learn
   from `y`, do not read `y` in `fit`: it then fits on all rows, without `y`.
@@ -714,6 +714,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `score_scope="refit", rank_partition="test"`. The default still ranks them by
   validation. `top(by_repetition=...)` uses the aggregation method of the dataset
   when you do not pass `repetition_method`.
+- On data without repetitions, `evaluation_scope="sample"` keeps the validation score of the
+  final model.
 - With a repetition column, `row["scores"]`, `branch_summary` and the branch charts
   hold the score of the scans, as `test_score` does. SDK 1.10.0 put the score of the
   sample averages there: 0.3246 beside a `test_score` of 0.6865 in one example.
@@ -1508,6 +1510,9 @@ refused now get a message that says what to write instead.
   appear in the page. They were closed, with a warning in the log only.
 - The class numbers of a PyTorch network with one output for three classes or more no longer
   hold `-0.0`.
+- `branch_summary` and `plot_branch_comparison` also run on a stack with named branches with
+  `score_scope="cv"` or `"all"`: the final model of the stack is the row `no_branch`. A chart
+  of a partition without scores says so. Both stopped with an error, as in SDK 1.10.0.
 - `result.top(1)[0].eval_score()` gives all scores of a classifier. Without arguments, it
   stopped with an error, as in SDK 1.10.0.
 

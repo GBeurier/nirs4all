@@ -1174,7 +1174,7 @@ class PredictionAnalyzer:
         branch_data: dict[str, list[dict[str, Any]]] = {}
 
         for pred in all_preds:
-            branch_name = pred.get('branch_name', 'no_branch')
+            branch_name = pred.get('branch_name') or 'no_branch'  # The final model of a stack belongs to no branch.
             branch_id = pred.get('branch_id')
 
             if branch_name not in branch_data:
@@ -1302,11 +1302,11 @@ class PredictionAnalyzer:
         )
 
         assert isinstance(summary_df, pd.DataFrame)
-        if summary_df.empty:
+        if summary_df.empty or summary_df[f'{display_metric}_mean'].isna().all():
             if figsize is None:
                 figsize = effective_config.get_figsize('small')
             fig, ax = plt.subplots(figsize=figsize)
-            ax.text(0.5, 0.5, 'No branch data available',
+            ax.text(0.5, 0.5, 'No branch data available' if summary_df.empty else f"No {display_metric} of the {display_partition!r} partition with score_scope={score_scope!r}",
                     ha='center', va='center', fontsize=14)
             ax.axis('off')
             return fig
@@ -1467,7 +1467,7 @@ class PredictionAnalyzer:
         branch_scores: dict[str, list[float]] = {}
 
         for pred in all_preds:
-            branch_name = pred.get('branch_name', 'no_branch')
+            branch_name = pred.get('branch_name') or 'no_branch'
             partitions = pred.get('partitions', {})
             partition_data = partitions.get(display_partition, {})
 

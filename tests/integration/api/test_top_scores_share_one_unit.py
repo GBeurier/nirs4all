@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, KFold, cross_val_predict
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
@@ -69,3 +69,12 @@ def test_the_final_model_has_no_validation_score_per_sample(result: Any) -> None
     plain, = result.top(1, score_scope="refit", rank_partition="test")
     assert plain["val_score"] is not None
     assert plain["test_score"] == pytest.approx(float(np.sqrt(np.mean((y[TRAIN:] - predicted) ** 2))), rel=1e-4)
+
+
+def test_without_repetitions_the_final_model_keeps_its_validation_score(tmp_path: Path) -> None:
+    X, y = _values()
+    with nirs4all.run([KFold(3), Ridge()], (X, y, {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0) as run:
+        row, = run.top(1, evaluation_scope="sample", score_scope="refit", rank_partition="test")
+    held_out = cross_val_predict(Ridge(), X[:TRAIN], y[:TRAIN], cv=KFold(3))
+    assert row["val_score"] == row["scores"]["val"]["rmse"] == pytest.approx(float(np.sqrt(np.mean((held_out - y[:TRAIN]) ** 2))), rel=1e-4)
+    assert row["test_score"] == pytest.approx(float(np.sqrt(np.mean((Ridge().fit(X[:TRAIN], y[:TRAIN]).predict(X[TRAIN:]) - y[TRAIN:]) ** 2))), rel=1e-4)

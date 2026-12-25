@@ -3,6 +3,7 @@ tests/batteries/test_negative_controls.py
 tests/batteries/test_pack_copy.py
 tests/batteries/test_third_party_nodes.py
 tests/integration/api/test_attached_folds.py
+tests/integration/api/test_branch_summary_of_a_stack.py
 tests/integration/api/test_composite_filter.py
 tests/integration/api/test_composite_workspace_replay.py
 tests/integration/api/test_concurrent_imports.py
