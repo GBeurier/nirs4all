@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: native.augmentation.splitter
+title: "Two copies of each training row of a splitter, before the preprocessing"
+families: [T04, T05]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_augmentation.py::sample_augmentation_chained"
+  adaptation: "Kennard-Stone replaces ShuffleSplit, whose draws are random. The copies follow the rule of DAG-ML."
+route: native
+data: data/native_spectra_no_folds.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {split: {class: "n4m:splitters.kennard_stone", params: {test_size: 0.3}}}
+    - sample_augmentation:
+        transformers:
+          - {class: "n4m:augmentation.noise.gaussian_noise", params: {sigma: 0.05}}
+        count: 2
+        selection: random
+        random_state: 42
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}}
+expect:
+  outcome: run
+  anchor: anchors/native.augmentation.splitter.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: anchor, refit: fold_train}
+  fit_rows: {generated: anchor, refit: fold_train}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

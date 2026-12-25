@@ -7,7 +7,7 @@ use dag_ml_core::{
     compile_training_request_with, joins_models, ControllerId, DagMlError, DslOperatorBinding,
     DslTrainingRecipe, DslTuningOptions, DslTuningRangeKind, DslTuningValues, GraphSpec, NodeKind,
     NodeSpec, PortKind, SampleAugmentation, SampleId, SampleRelation, SplitFoldIndices,
-    TrainingDataFacts, TrainingTargetFacts, TrainingTask, GROUP_MODELS_METADATA_KEY,
+    TrainingDataFacts, TrainingTargetFacts, TrainingTask,
 };
 use serde::Deserialize;
 use serde_json::json;

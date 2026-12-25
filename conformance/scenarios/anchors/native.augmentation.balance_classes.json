@@ -1,0 +1,96 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_augmentation_scenarios.py: copies by hashlib and NumPy, model of scikit-learn",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.9.1"
+ },
+ "selection": {
+  "ranked_scores": [
+   0.7727272727272728
+  ],
+  "selected_patch": {}
+ },
+ "oof": {
+  "nir-36": 7.0,
+  "nir-37": 3.0,
+  "nir-03": 3.0,
+  "nir-04": 11.0,
+  "nir-39": 11.0,
+  "nir-05": 11.0,
+  "nir-00": 3.0,
+  "nir-06": 7.0,
+  "nir-01": 7.0,
+  "nir-07": 7.0,
+  "nir-19": 7.0,
+  "nir-08": 7.0,
+  "nir-20": 3.0,
+  "nir-09": 11.0,
+  "nir-21": 11.0,
+  "nir-10": 11.0,
+  "nir-22": 11.0,
+  "nir-23": 7.0,
+  "nir-12": 7.0,
+  "nir-30": 7.0,
+  "nir-13": 7.0,
+  "nir-25": 7.0,
+  "nir-31": 7.0,
+  "nir-14": 7.0,
+  "nir-26": 3.0,
+  "nir-32": 11.0,
+  "nir-15": 11.0,
+  "nir-27": 11.0,
+  "nir-33": 11.0,
+  "nir-16": 11.0,
+  "nir-28": 3.0,
+  "nir-34": 3.0,
+  "nir-17": 3.0,
+  "nir-29": 7.0,
+  "nir-35": 7.0,
+  "nir-18": 7.0
+ },
+ "generated": {
+  "nir-00": [
+   {
+    "nir-07": 1,
+    "nir-10": 1,
+    "nir-17": 1
+   }
+  ],
+  "nir-07": [
+   {
+    "nir-16": 1
+   }
+  ],
+  "nir-13": [
+   {
+    "nir-03": 1,
+    "nir-10": 1
+   }
+  ],
+  "refit": [
+   {
+    "nir-07": 1,
+    "nir-10": 1,
+    "nir-16": 1
+   }
+  ]
+ },
+ "other_scores": {
+  "no copy": 0.7449494949494949
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   3.0,
+   7.0,
+   7.0,
+   3.0
+  ]
+ }
+}

@@ -634,8 +634,9 @@ fn check_probabilities(block: &Value, emitted: &BTreeMap<String, Option<f64>>, e
 
 /// Rows each model fit really used: the fold's training rows, minus the rows
 /// its sample filters removed (`anchor.excluded`, one list per filter in step
-/// order), plus the generated rows (`appended` per fit row). Also the number of
-/// rows whose label is observed.
+/// order), plus the generated rows (`appended` per fit row, or the copies of each
+/// original in `anchor.generated`, one map per step). Also the number of rows whose
+/// label is observed.
 fn check_fit_rows(outcome: &Value, anchor: &Value, labels: &Labels, part: &Partition, spec: &Value, checks: &mut Checks) {
     let appended = spec["appended"].as_u64().unwrap_or(0) as usize;
     let holdout = spec["refit"] == "fold_train";
@@ -668,14 +669,36 @@ fn check_fit_rows(outcome: &Value, anchor: &Value, labels: &Labels, part: &Parti
         for removed in &removals {
             fit_rows = fit_rows.difference(removed).cloned().collect();
         }
-        if observation["kind"] == "sample_augmentation" {
+        let generated: Vec<BTreeMap<String, u64>> = if spec["generated"] == "anchor" {
+            serde_json::from_value(anchor["generated"][&label].clone()).unwrap_or_default()
+        } else {
+            vec![fit_rows.iter().map(|id| (id.clone(), appended as u64)).collect()]
+        };
+        if observation["kind"] == "sample_augmentation" && spec["generated"] == "anchor" {
+            let steps: BTreeSet<&str> = outcome["lineage"].as_array().into_iter().flatten()
+                .filter(|e| e["fit_observation"]["kind"] == "sample_augmentation").filter_map(|e| e["node_id"].as_str()).collect();
+            let want = steps.iter().position(|n| *n == node).and_then(|i| generated.get(i));
+            // Without `origins`, the step gives one copy of each original, in their order.
+            let mut got: BTreeMap<String, u64> = BTreeMap::new();
+            if observation.get("origins").is_some() {
+                strings(&observation["origins"]).into_iter().for_each(|id| *got.entry(id).or_default() += 1);
+            } else {
+                got.extend(fit_rows.iter().map(|id| (id.clone(), 1)));
+            }
+            let count = observation["generated_count"].as_u64() == Some(got.values().sum());
+            push(checks, &format!("fit_rows.generated[{label}][{node}]"), want == Some(&got) && count, format!("{} {got:?}, expected {want:?}", observation["generated_count"]));
+        } else if observation["kind"] == "sample_augmentation" {
             let want = appended * fit_rows.len();
             push(checks, &format!("fit_rows.generated[{label}][{node}]"), observation["generated_count"].as_u64() == Some(want as u64), format!("{}, expected {want}", observation["generated_count"]));
         }
         if entry["metrics"].get("native_fit_rows").is_some() {
             models += 1;
-            let observed = fit_rows.iter().filter(|id| labels.get(*id).is_some_and(|row| row.iter().all(Option::is_some))).count();
-            let want = [fit_rows.len() * (1 + appended), observed * (1 + appended)];
+            let observed = |id: &String| labels.get(id).is_some_and(|row| row.iter().all(Option::is_some));
+            let copies: Vec<(&String, &u64)> = generated.iter().flatten().collect();
+            let want = [
+                fit_rows.len() as u64 + copies.iter().map(|(_, n)| *n).sum::<u64>(),
+                fit_rows.iter().filter(|id| observed(id)).count() as u64 + copies.iter().filter(|(id, _)| observed(id)).map(|(_, n)| *n).sum::<u64>(),
+            ];
             let got = ["native_fit_rows", "native_observed_target_rows"].map(|k| number(&entry["metrics"][k]));
             push(checks, &format!("fit_rows.model[{label}]"), got == want.map(|w| Some(w as f64)), format!("{got:?}, expected {want:?}"));
         }

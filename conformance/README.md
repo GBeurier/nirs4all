@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 203 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 210 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -145,7 +145,7 @@ when hosts word it differently.
    declaration is removed.
 
 To compute the data and anchors again (offline, with `nirs4all-methods`,
-scikit-learn and SciPy installed), run the six `tools/derive_*.py`. Without a
+scikit-learn and SciPy installed), run the seven `tools/derive_*.py`. Without a
 change, `git diff` shows at most the last digits of the errors under
 `cross_checks`.
 

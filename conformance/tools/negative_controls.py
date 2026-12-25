@@ -378,6 +378,11 @@ def c_generated(o):
     lineage(outcome(o["fit"]), "sample_augmentation")["fit_observation"]["generated_count"] -= 1
 
 
+def c_other_origin(o):
+    origins = lineage(outcome(o["fit"]), "sample_augmentation")["fit_observation"]["origins"]
+    origins[0] = next(i for i in origins if i != origins[0])
+
+
 def c_fit_missing(o):
     result = outcome(o["fit"])
     result["lineage"] = [e for e in result["lineage"] if e["phase"] != "REFIT"]
@@ -692,6 +697,7 @@ CONTROLS = [
     ("native.registry.exclude_y", "Filter removal missing one row", c_filter_row, ["fit_rows.removed"]),
     ("native.registry.exclude_y", "Excluded row fitted anyway", c_filter_ignored, ["fit_rows.model"]),
     ("native.registry.augment_append", "One generated row fewer", c_generated, ["fit_rows.generated"]),
+    ("native.augmentation.all_in_turn", "Copy of another original", c_other_origin, ["fit_rows.generated"]),
     ("native.registry.augment_append", "No refit in the lineage", c_fit_missing, ["fit_rows.every_fit_recorded"]),
     ("native.structural.tied_candidates", "One tied candidate listed twice", c_tie_repeated, ["selection.ranking_rule"]),
     ("native.structural.tied_candidates", "Second-ranked candidate selected", c_not_first, ["selection.first_ranked_wins"]),

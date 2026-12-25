@@ -1,13 +1,14 @@
 schema: nirs4all.test-scenario.v0
 id: native.registry.two_appending_augmenters
-title: "A second appending augmenter is refused at plan time"
+title: "A second augmenter copies the original rows, not the first copies"
 families: [T04]
 origin:
   kind: legacy
   ref: "nirs4all/tests/integration/parity/cases_augmentation.py::sample_augmentation_chained"
 route: native
 data: data/native_spectra_40x28.json
-operations: [fit]
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
 recipe:
   steps:
     - {method_id: preprocessing.scatter.snv, role: transformer}
@@ -19,8 +20,18 @@ recipe:
       role: augmenter
       params: {sigma_gain: 0.01, seed: 2}
       augmentation_policy: {sample_scope: train_only, feature_scope: none}
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2}}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
   candidates:
     - {}
 expect:
-  outcome: {refused: "is a second appending augmenter downstream of appending augmenter"}
+  outcome: run
+  anchor: anchors/native.registry.two_appending_augmenters.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {generated: anchor}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

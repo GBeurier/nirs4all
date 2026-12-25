@@ -1,0 +1,32 @@
+schema: nirs4all.test-scenario.v0
+id: native.augmentation.balance_classes
+title: "Copies of the small classes, up to the size of the largest in each fit"
+families: [T04, T05, T07]
+origin:
+  kind: new
+  ref: "tools/derive_augmentation_scenarios.py"
+route: native
+data: data/native_spectra_classes.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - sample_augmentation:
+        transformers:
+          - {class: "n4m:augmentation.noise.gaussian_noise", params: {sigma: 0.05}}
+        balance: y
+        random_state: 42
+    - {model: {class: "n4m:models.classification.pls_lda", params: {n_components: 1, solver: simpls}}}
+expect:
+  outcome: run
+  anchor: anchors/native.augmentation.balance_classes.json
+  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  scores: {kind: classification, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {generated: anchor}
+  replay: {atol: 1.0e-12}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0
