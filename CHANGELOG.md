@@ -955,6 +955,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TuningWinner` and `winner_x` no longer need a score when the true values are
   given: the result reports the metric of the winner predictions, by default the
   metric of the tuning.
+- **Run again the recipes with `params` beside the path of a splitter class.**
+  `{"split": "sklearn.model_selection.KFold", "params": {"n_splits": 3}}` now uses 3 folds. SDK
+  1.10.0 used 5, the default, without a message. `split_params` works too. A list recipe with the
+  class itself, `{"split": KFold}`, with or without `params`, stopped. It now runs in the same
+  way. Beside an instance, such as `KFold(4)`, `params` has no effect and gives a warning.
 
 ### Preview of steps on spectra
 

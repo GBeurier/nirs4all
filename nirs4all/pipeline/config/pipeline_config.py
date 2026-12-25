@@ -16,6 +16,7 @@ from nirs4all.pipeline.random_state import run_seed
 from ._generator.keywords import GENERATION_KEYWORDS, PURE_GRID_KEYS, PURE_ZIP_KEYS
 from .component_serialization import _changed_kwargs, refuse_lost_values, serialize_component
 from .generator import count_combinations, expand_spec, expand_spec_with_choices
+from .step_options import join_splitter_params
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +225,7 @@ class PipelineConfigs:
             return [PipelineConfigs._preprocess_steps(step) for step in steps]
         elif isinstance(steps, dict):
             # Find all XX/XX_params pairs and merge them
-            result = steps.copy()
+            result = join_splitter_params(steps.copy())
 
             # Find all keys ending with '_params'. Keys may be non-strings
             # (e.g. bool partition values in a separation-branch per-branch

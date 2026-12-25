@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 from typing import Any
 
 # Options that each step keyword reads beside its own value. No other key has an effect.
@@ -27,6 +28,25 @@ _AUGMENTATION_OPTIONS = frozenset({
     "transformers", "count", "selection", "random_state", "variation_scope", "balance", "target_size", "max_factor",
     "ref_percentage", "bins", "binning_strategy", "bin_balancing", "prepared_rows",
 })
+
+
+def _names_splitter_class(step: dict[str, Any]) -> bool:
+    """Whether ``split`` holds a class, which takes ``params``, and not an instance or a file of folds."""
+    from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
+
+    splitter = step.get("split")
+    return isinstance(splitter, type) or isinstance(splitter, str) and Path(splitter).suffix.lower() not in FoldFileParser.SUPPORTED_EXTENSIONS
+
+
+def join_splitter_params(step: dict[Any, Any]) -> dict[Any, Any]:
+    """Write ``{"split": KFold, "params": {...}}`` as ``{"split": {"class": path of KFold, "params": {...}}}``."""
+    from .component_serialization import serialize_component
+
+    if not _names_splitter_class(step):
+        return step
+    params = {**(step.get("params") or {}), **(step.get("split_params") or {})}
+    component = {"class": serialize_component(step["split"]), "params": params} if params else serialize_component(step["split"])
+    return {**{key: value for key, value in step.items() if key not in ("params", "split_params")}, "split": component}
 
 
 def warn_unused_step_keys(steps: Any) -> None:
@@ -105,6 +125,8 @@ def _warn_step_keys(steps: Any) -> None:
         return
     keyword, = keywords
     accepted = _STEP_OPTIONS[keyword]
+    if _names_splitter_class(steps):
+        accepted |= {"params", "split_params"}
     if keyword == "model":
         unknown = [key for key in ("params", "steps", "fit_on_all") if key in steps]
         accepted_text = f"{sorted(accepted)}, or a parameter of the model"

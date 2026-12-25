@@ -721,6 +721,10 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
                 # silently trained with other hyperparameters is a wrong result.
                 raise ValueError(_invalid_parameters_message(cls_or_func, params, exc)) from exc
 
+        if scope is _Scope.PIPELINE and "split" in blob:
+            from .step_options import join_splitter_params
+
+            blob = join_splitter_params(blob)
         return {k: _deserialize(v, None, False, _child_scope(blob, k, scope)) for k, v in blob.items()}
 
     # should not reach here
