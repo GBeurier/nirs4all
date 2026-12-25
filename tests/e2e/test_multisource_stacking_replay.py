@@ -142,7 +142,7 @@ def _direct_stacking_oracle(pipeline_contract: dict[str, Any] | None = None) -> 
     branch_descriptors = [{key: value for key, value in spec.items() if key != "factory"} for spec in branch_specs]
     folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(**split_params).split(train)]
 
-    def x(ids: list[int]) -> np.ndarray:
+    def x(ids: list[int]) -> list[np.ndarray]:
         # The dataset preserves storage order when it materializes a selected
         # sample set. Nested CV deliberately uses canonical wire-ID ordering,
         # which is not numerical storage order (``…s100`` sorts before
@@ -152,12 +152,8 @@ def _direct_stacking_oracle(pipeline_contract: dict[str, Any] | None = None) -> 
         requested = [int(sample) for sample in ids]
         stored = dataset.index_column("sample", {"sample": requested})
         row_of = {int(sample): row for row, sample in enumerate(stored)}
-        # Known defect: the engine joins the sources before SNV, MSC and the derivative, and this oracle
-        # does the same. Once each source is transformed alone, use concat_source=False here.
-        values = np.asarray(
-            dataset.x({"sample": requested}, layout="2d", concat_source=True)
-        )
-        return values[[row_of[sample] for sample in requested]]
+        blocks = dataset.x({"sample": requested}, layout="2d", concat_source=False)
+        return [np.asarray(block)[[row_of[sample] for sample in requested]] for block in blocks]
 
     def y(ids: list[int]) -> np.ndarray:
         stored = dataset.index_column("sample", {"sample": [int(sample) for sample in ids]})
@@ -165,15 +161,17 @@ def _direct_stacking_oracle(pipeline_contract: dict[str, Any] | None = None) -> 
         values = np.asarray(dataset.y({"sample": [int(sample) for sample in ids]}), dtype=float).reshape(len(stored), -1)
         return values[[row_of[int(sample)] for sample in ids], 0]
 
-    def fit_branch(spec: dict[str, Any], sample_ids: list[int]) -> tuple[Any, PLSRegression]:
-        transform = spec["factory"]()
-        transformed = transform.fit_transform(x(sample_ids))
+    def fit_branch(spec: dict[str, Any], sample_ids: list[int]) -> tuple[list[Any], PLSRegression]:
+        blocks = x(sample_ids)
+        transforms = [spec["factory"]().fit(block) for block in blocks]  # One for each source.
+        transformed = np.hstack([transform.transform(block) for transform, block in zip(transforms, blocks, strict=True)])
         model = PLSRegression(n_components=spec["n_components"]).fit(transformed, y(sample_ids))
-        return transform, model
+        return transforms, model
 
-    def predict_branch(fitted: tuple[Any, PLSRegression], sample_ids: list[int]) -> np.ndarray:
-        transform, model = fitted
-        return np.asarray(model.predict(transform.transform(x(sample_ids)))).ravel()
+    def predict_branch(fitted: tuple[list[Any], PLSRegression], sample_ids: list[int]) -> np.ndarray:
+        transforms, model = fitted
+        transformed = np.hstack([transform.transform(block) for transform, block in zip(transforms, x(sample_ids), strict=True)])
+        return np.asarray(model.predict(transformed)).ravel()
 
     truth: dict[int, float] = {}
     meta_oof: dict[int, float] = {}

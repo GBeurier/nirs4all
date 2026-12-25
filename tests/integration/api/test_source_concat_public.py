@@ -171,16 +171,26 @@ def test_merged_matrix_cannot_claim_source_local_inputs(requirement):
         check_host_pipeline(steps, n_sources=2)
 
 
-def test_source_merge_refuses_target_transform_before_training(tmp_path, monkeypatch):
+def test_source_merge_before_target_processing_matches_hand_fits(tmp_path):
+    """The first step reads each source, and the step after the merge reads the joined row."""
+    from sklearn.compose import TransformedTargetRegressor
+    from sklearn.model_selection import cross_val_predict
+    from sklearn.preprocessing import Normalizer
+
     import nirs4all
 
+    rng = np.random.default_rng(3)
+    x, y = rng.normal(2, 1, size=(12, 7)), np.arange(12.0) ** 2
     data = SpectroDataset("ordered sources")
-    data.add_samples([np.ones((12, 3)), np.ones((12, 4))], {"partition": "train"})
-    data.add_targets(np.arange(12.0) ** 2)
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
-    pipeline = [StandardScaler(), {"merge_sources": "concat"}, {"y_processing": MinMaxScaler()}, KFold(3), {"model": Ridge()}]
-    with pytest.raises(RtError, match="supported full source concatenation"):
-        nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", verbose=0)
+    data.add_samples([x[:, :3], x[:, 3:]], {"partition": "train"})
+    data.add_targets(y)
+    pipeline = [Normalizer(), {"merge_sources": "concat"}, Normalizer("max"), {"y_processing": MinMaxScaler()}, KFold(3), {"model": Ridge()}]
+    with nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        score = result.cv_best_score
+    rows = np.hstack([part / np.linalg.norm(part, axis=1, keepdims=True) for part in (x[:, :3], x[:, 3:])])
+    rows /= np.abs(rows).max(axis=1, keepdims=True)
+    held_out = cross_val_predict(TransformedTargetRegressor(Ridge(), transformer=MinMaxScaler()), rows, y, cv=KFold(3))
+    np.testing.assert_allclose(score, np.sqrt(np.mean((held_out - y) ** 2)), rtol=1e-6)
 
 
 def test_source_merge_preserves_explicit_transform_parameters():

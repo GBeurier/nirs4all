@@ -156,7 +156,7 @@ register(
     PipelineCase(
         name="rep_to_sources_basic",
         description="rep_to_sources: each repetition group becomes a separate source. "
-        "Apply SNV to the joined scans before PLSR. The historical controller "
+        "Apply SNV to each scan before PLSR on the joined row. The historical controller "
         "normalized only the first scan.",
         keywords=("rep_to_sources", "model"),
         capabilities=(

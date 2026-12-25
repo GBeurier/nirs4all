@@ -70,6 +70,7 @@ from .detect import (
     _is_flat_single_operator_generator,
     _is_stacking_merge_step,
     _is_unconstrained_operator_generator,
+    _lower_source_merge,
     _merged_feature_branches,
     _reads_test_rows,
     model_step_name,
@@ -1356,7 +1357,7 @@ def _dispatch_run(
     # Rebasing a normalized template would discard its nested generator choices.
     pipeline = normalize_model_steps(pipeline)
     configuration_source = pipeline
-    pipeline = _lower_step_na_replacement(list(pipeline))
+    pipeline = _lower_source_merge(_lower_step_na_replacement(list(pipeline)), spectro.features_sources())
 
     variant_config_names: list[str] = []
     if configurations is not None:
@@ -1583,13 +1584,13 @@ def _dispatch_run(
 
             pipeline = _lower_filter_preprocessing(list(pipeline), branch, body)
             detected_separation_preproc_concat = None
-    feature_merge = _detect_feature_merge_step(list(pipeline)) if spectro.features_sources() == 1 else None
+    feature_merge = _detect_feature_merge_step(list(pipeline))
     if feature_merge is not None:
         position, bodies = feature_merge
         pipeline = [*pipeline[:position], _branch_merge_transformer_step(bodies, "features"), *pipeline[position + 2:]]
     if configurations is not None:
         configurations = _rebase_configurations(configurations, expanded_pipeline, pipeline)
-        if spectro.features_sources() == 1 and (choice := _detect_feature_merge_choices(pipeline)) is not None:
+        if (choice := _detect_feature_merge_choices(pipeline)) is not None:
             pipeline, configurations = _lower_feature_merge_choices(pipeline, configurations, choice)
         expanded_pipeline = pipeline
     detected_duplication = _detect_duplication_branch(list(pipeline))

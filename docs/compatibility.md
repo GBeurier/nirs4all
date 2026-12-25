@@ -139,7 +139,7 @@ measurements checked by `_conformance_helpers.assert_native_score_evidence`.
 
 | Case | Mechanism | Authority | Disposition | Band | Measured Δ | Evidence (`file:line`) |
 |---|---|---|---|---|---|---|
-| `rep_to_sources_basic` | historical SNV reached only the first scan | dag-ml | **PASS** parity-note; `cv_best_score` non-equivalence pinned | `n/a_semantic` | cv_best_score `6.6735` (legacy bug) vs `6.1906` (dag-ml, correct) | `test_conformance_dual_engine.py:LEGACY_CV_SCORE_DIVERGENCE` |
+| `rep_to_sources_basic` | historical SNV reached only the first scan | dag-ml | **PASS** parity-note; `cv_best_score` non-equivalence pinned | `n/a_semantic` | cv_best_score `6.6735` (legacy bug) vs `4.2349` (dag-ml, SNV on each scan) | `test_conformance_dual_engine.py:LEGACY_CV_SCORE_DIVERGENCE` |
 | `rep_to_pp_basic` | both historical candidates used raw scans | dag-ml | **PASS** parity-note; `cv_best_score` non-equivalence pinned | `n/a_semantic` | `6.1427` (legacy bug) vs `6.1906` (correct) | `test_conformance_dual_engine.py:LEGACY_CV_SCORE_DIVERGENCE` |
 | `generator_or_models_pls_ridge` | multi-model `_or_` operator-SELECT refits the **winner only**; legacy refits every loser and stores its `(train,final)`+`(test,final)` rows | dag-ml | **PASS** parity-note; `num_predictions` pinned | `cross_impl_score` (winner) | winner/score/winner-y_pred all match (Δ≈`2e-15`); only count differs **34**(legacy)/**32**(dag-ml) | `:190-195` |
 | `generator_chain_model_configs` | same SELECT semantic over `_chain_` of distinct models | dag-ml | **PASS** parity-note; `num_predictions` pinned | `cross_impl_score` (winner) | **49**(legacy)/**47**(dag-ml) | `:196-201` |

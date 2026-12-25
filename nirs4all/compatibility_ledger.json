@@ -187,7 +187,7 @@
       "disposition": "pass_parity_note",
       "authoritative_engine": "dag-ml",
       "tolerance_band": "n/a_semantic",
-      "mechanism": "legacy normalized only the first scan. DAG-ML applies the selected preprocessing to the joined scans"
+      "mechanism": "legacy normalized only the first scan. DAG-ML applies the selected preprocessing to each scan"
     },
     {
       "case": "rep_to_pp_basic",
@@ -298,7 +298,7 @@
       "case": "rep_to_sources_basic",
       "metric": "cv_best_score",
       "legacy": 6.673486795441247,
-      "dagml": 6.190624012206827,
+      "dagml": 4.234914546353227,
       "disposition": "pass_parity_note"
     },
     {

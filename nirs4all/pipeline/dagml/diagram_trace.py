@@ -88,12 +88,16 @@ class DiagramTrace:
         from sklearn.pipeline import Pipeline
         from sklearn.preprocessing import FunctionTransformer
 
+        from .source_steps import SourceSteps
+
         node_id = task["node_plan"]["node_id"]
         if not upstream_ids:
             output = invoke(x, *args, **kwargs)
             self.record(task, node_id, view, tuple(x.shape), tuple(output.shape) if view == "test" else None)
             return output
-        if type(estimator) is not Pipeline or len(estimator.steps) != len(upstream_ids) + 1:
+        parts = [part for _, part in estimator.steps[:-1]] if type(estimator) is Pipeline else []
+        sizes = [len(part.chains[0]) if isinstance(part := getattr(step, "operator", step), SourceSteps) else 1 for step in parts]
+        if sum(sizes) != len(upstream_ids):
             raise ValueError("Measured diagrams require a direct dense preprocessing chain")
 
         boundaries: list[tuple[int, ...]] = []
@@ -116,6 +120,9 @@ class DiagramTrace:
         estimator.steps = fitted
         if len(boundaries) != len(original):
             raise ValueError("Measured diagram did not observe every preprocessing boundary")
+        for index, (_, part) in reversed(list(enumerate(estimator.steps[:-1]))):
+            if isinstance(part := getattr(part, "operator", part), SourceSteps):
+                boundaries[index + 1:index + 2] = [(boundaries[index][0], width) for width in part.step_widths_]
         for index, upstream_id in enumerate(upstream_ids):
             self.record(task, upstream_id, view, boundaries[index], boundaries[index + 1])
         self.record(task, node_id, view, boundaries[-1], tuple(output.shape) if view == "test" else None)

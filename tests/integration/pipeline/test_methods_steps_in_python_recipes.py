@@ -132,13 +132,9 @@ def test_an_n4m_step_runs_where_a_python_step_runs(tmp_path, name: str) -> None:
         np.testing.assert_allclose(measured, expected, atol=2e-5)
 
 
-def _mean_line(rows: np.ndarray, targets: np.ndarray, new: np.ndarray) -> np.ndarray:
-    return np.ravel(make_pipeline(HostMSC(), Ridge()).fit(rows, targets).predict(new))
-
-
 @pytest.mark.filterwarnings("ignore")
 def test_recipes_in_python_match_independent_fits() -> None:
-    """Fits on the training rows only: a scaled target, sources side by side with copies, and a model before the copies."""
+    """Fits on the training rows only: a scaled target, sources with copies, and a model before the copies."""
     x = X.astype(np.float64)
     train, new, targets = x[:TRAIN], x[TRAIN:], Y[:TRAIN]
     twice, both = np.vstack([train, train]), np.tile(targets, 2)
@@ -152,10 +148,12 @@ def test_recipes_in_python_match_independent_fits() -> None:
     measured = final([CV, roles.SNV(), {"y_processing": MinMaxScaler()}, pls])
     for fold, (fit, validation) in enumerate(folds):
         assert min(np.abs(row - np.ravel(scaled.fit(train[fit], targets[fit]).predict(train[validation]))).max() for row in measured if len(row) == 16) < 1e-6, fold
-    # Without a source branch, a step reads the joined row of the sources, with or without copies.
+    # Without a source branch, a step reads each source alone, with or without copies.
+    lines = [HostMSC().fit(part) for part in (twice[:, :WIDTH], twice[:, WIDTH:])]
+    each = [np.hstack([lines[0].transform(rows[:, :WIDTH]), lines[1].transform(rows[:, WIDTH:])]) for rows in (twice, new)]
     for step in (HostMSC(), roles.MSC()):
-        (joined,) = [row for row in final([CV, _copies(), step, Ridge()], sources=True) if len(row) == 12]
-        np.testing.assert_allclose(joined, _mean_line(twice, both, new), atol=1e-5)
+        (predicted,) = [row for row in final([CV, _copies(), step, Ridge()], sources=True) if len(row) == 12]
+        np.testing.assert_allclose(predicted, Ridge().fit(each[0], both).predict(each[1]), atol=1e-5)
     # A model before the augmentation learns from the 48 measured rows alone. Its noisy copies would change it.
     noisy = {"sample_augmentation": {**_copies()["sample_augmentation"], "transformers": [roles.GaussianNoise(sigma=0.5)]}}
     result = nirs4all.run([CV, pls, noisy, Ridge()], _dataset(False), save_artifacts=False, save_charts=False, verbose=0)

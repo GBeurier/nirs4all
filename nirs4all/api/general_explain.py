@@ -71,9 +71,12 @@ def _is_affine_transform(operator: Any) -> bool:
     from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
     from nirs4all.pipeline.bundle.archived_classes import SavitzkyGolay as ArchivedSavitzkyGolay
+    from nirs4all.pipeline.dagml.source_steps import SourceSteps
 
     if operator is None or isinstance(operator, str) and operator == "passthrough":
         return True
+    if isinstance(operator, SourceSteps):
+        return all(_is_affine_transform(step) for chain in operator.chains_ for step in chain)
     if type(operator) in (roles.SavitzkyGolay, ArchivedSavitzkyGolay) or type(operator).__name__ == "_Float64FeatureEdge":
         return True
     if not type(operator).__module__.startswith("sklearn.") or isinstance(operator, MinMaxScaler) and operator.clip:

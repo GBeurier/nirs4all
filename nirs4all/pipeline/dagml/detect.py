@@ -258,6 +258,23 @@ def _detect_source_concat_merge(
     return {name: [*upstream, *chain] for name, chain in body.items()}, downstream
 
 
+def _lower_source_merge(pipeline: list[Any], n_sources: int) -> list[Any]:
+    """Replace a merge of all sources that no other route takes by a step after which the steps read the joined row."""
+    from .errors import DagMlUnsupported
+    from .source_steps import JoinSources
+
+    merges = [step for step in pipeline if isinstance(step, dict) and (
+        set(step) == {"merge_sources"} or set(step) == {"merge"} and isinstance(step["merge"], dict) and set(step["merge"]) == {"sources"}
+    )]
+    if (n_sources < 2 or len(merges) != 1 or any(_is_by_source_branch_step(step) for step in pipeline)
+            or _detect_source_concat_merge(pipeline, n_sources) is not None
+            or _source_concat_indices(merges[0].get("merge_sources") or merges[0]["merge"]["sources"], n_sources) != list(range(n_sources))):
+        return pipeline
+    if any(_is_augmentation_step(step) for step in pipeline[pipeline.index(merges[0]):]):
+        raise DagMlUnsupported("sample_augmentation makes the new rows of each source alone. Place the merge of sources after sample_augmentation")
+    return [JoinSources() if step is merges[0] else step for step in pipeline]
+
+
 # Step keywords whose presence forces the Python path even alongside a model param sweep: Optuna
 # finetune / per-model train kwargs are not part of the native generation+SELECT contract, so a
 # pipeline carrying them must NOT be mistaken for a clean param-sweep-only pipeline.

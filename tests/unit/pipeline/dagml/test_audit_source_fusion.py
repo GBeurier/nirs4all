@@ -16,7 +16,7 @@ from tests import _legacy_oracle
 from tests._historical_snv import HistoricalSNV
 
 
-def test_plain_dag_preprocessing_uses_concatenated_unequal_sources():
+def test_plain_dag_preprocessing_reads_each_of_unequal_sources():
     rng = np.random.default_rng(142)
     left = rng.normal(size=(48, 7)) + 10
     right = rng.normal(size=(48, 3)) * 4 - 5
@@ -30,12 +30,12 @@ def test_plain_dag_preprocessing_uses_concatenated_unequal_sources():
     # Compare the same stored inputs/targets as the native callbacks.
     fused = dataset.x({}, layout="2d", concat_source=True)
     stored_target = dataset.y({}).ravel()
-    reference = make_pipeline(roles.SNV(), Ridge(0.2)).fit(fused[:36], stored_target[:36])
-    expected = root_mean_squared_error(stored_target[36:], reference.predict(fused[36:]))
-    np.testing.assert_allclose(result.best_rmse, expected, rtol=1e-6, atol=1e-7)
     separately_normalized = np.hstack([roles.SNV().fit_transform(fused[:, :7]), roles.SNV().fit_transform(fused[:, 7:])])
     per_source = Ridge(0.2).fit(separately_normalized[:36], stored_target[:36])
-    different = root_mean_squared_error(stored_target[36:], per_source.predict(separately_normalized[36:]))
+    expected = root_mean_squared_error(stored_target[36:], per_source.predict(separately_normalized[36:]))
+    np.testing.assert_allclose(result.best_rmse, expected, rtol=1e-6, atol=1e-7)
+    joined = make_pipeline(roles.SNV(), Ridge(0.2)).fit(fused[:36], stored_target[:36])
+    different = root_mean_squared_error(stored_target[36:], joined.predict(fused[36:]))
     assert abs(expected - different) > 0.1, "witness must distinguish both scientific contracts"
 
 

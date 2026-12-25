@@ -208,6 +208,7 @@ def _output_chain(
     """A chain names one exact DAG output. CV and REFIT share its identity."""
     from .methods_lane import _Float64FeatureEdge
     from .node_runner import _artifact_id
+    from .source_steps import SourceSteps
 
     variant = source["variant_id"]
     producer = primary["producer_node"]
@@ -227,7 +228,7 @@ def _output_chain(
         if steps and not preprocessing:
             preprocessing = ">".join(
                 type(step.operator if isinstance(step, SpectralTransform) else step).__name__
-                for _, step in steps[:-1] if not isinstance(step, _Float64FeatureEdge)
+                for _, part in steps[:-1] for step in (part.chains[0] if isinstance(part, SourceSteps) else [part]) if not isinstance(step, _Float64FeatureEdge)
             )
     return {
         "chain_id": run_id if retained else str(uuid4()), "pipeline_id": str(uuid4()),

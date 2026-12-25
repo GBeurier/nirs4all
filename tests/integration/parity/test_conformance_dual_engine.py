@@ -194,7 +194,7 @@ STACKING_SEMANTIC_DIVERGENCE: dict[str, dict[str, Any]] = {
 LEGACY_CV_SCORE_DIVERGENCE: dict[str, _LegacyCvScoreDivergence] = {
     "rep_to_sources_basic": {
         "legacy": 6.673486795441247,
-        "dagml": 6.190624012206827,
+        "dagml": 4.234914546353227,
         "reason": "SNV reached only the first scan in the historical executor",
     },
     "rep_to_pp_basic": {
@@ -652,7 +652,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         assert_repetition_measurement(
             historical["cv_best_score"], final, (metrics["best_score"], metrics["rmse"], metrics["r2"]), profile=profile,
         )
-        assert_repetition_holdout(dagml, profile="joined")
+        assert_repetition_holdout(dagml, profile="each_scan" if case.name == "rep_to_sources_basic" else "joined")
         return
 
     if case.name in FLOAT32_RIDGE_REFERENCE_CASES:
@@ -781,12 +781,16 @@ def test_historical_repetition_preprocessing(case: PipelineCase, tmp_path: Path)
     from nirs4all.data import DatasetConfigs
 
     from ._datasets import historical_fusion_calibration
+    from ._repetition_reference import each_scan_cv_score
 
-    dataset = DatasetConfigs(historical_fusion_calibration(tmp_path), **case.dataset_kwargs)
+    folder = historical_fusion_calibration(tmp_path)
+    dataset = DatasetConfigs(folder, **case.dataset_kwargs)
     historical = A.archived_case(case, repetition=True)
     dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
     assert native, repr(dagml)
     _assert_legacy_cv_score_divergence(historical, dagml, case, LEGACY_CV_SCORE_DIVERGENCE[case.name])
+    if case.name == "rep_to_sources_basic":
+        assert dagml.cv_best_score == pytest.approx(each_scan_cv_score(Path(folder)), rel=1e-8)
     H.assert_native_score_evidence(dagml)
     A.assert_result(historical, dagml, case, compare_primary=False)
     A.assert_test_points(historical, dagml, H._DEFAULT_YPRED_TOL)  # noqa: SLF001

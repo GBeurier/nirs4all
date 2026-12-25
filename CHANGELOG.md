@@ -314,6 +314,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `val_group` as the validation partition, as `DatasetConfigs` does. They read
   them as test data before.
 
+### Several sources
+
+- **Recheck every run on two sources or more with a step before the model.** A
+  step now reads each source alone, as with the `legacy` engine of SDK 1.3. SDK 1.10.0
+  gave it the joined row of all sources: SNV mixed a spectrum with the markers beside it, and one
+  `PCA(3)` served all sources. In one example with SNV the RMSECV was 7.720 and is
+  now 9.820. With `PCA(3)` it was 7.288 and is now 7.468. These are the
+  values of scikit-learn.
+  - *Who is affected.* All steps on spectra before the model or a merge, with
+    scikit-learn and `n4m.roles` steps, in `concat_transform`,
+    `feature_augmentation`, branches, choices, stacks, searches and residual
+    models, also after `rep_to_sources`. Datasets with one source keep their
+    results, and so do `by_source` branches.
+  - *What to do.* Train again. To give the joined row to a step, write
+    `{"merge_sources": "concat"}` before it. A file trained before keeps its
+    predictions.
+- `{"merge": "features"}` accepts steps before the branches and after the merge with
+  several sources. Its columns come branch by branch, then source by source.
+- `{"merge_sources": "concat"}` now also stands before branches, choices,
+  `feature_augmentation`, `y_processing` or several models. It is refused before
+  `sample_augmentation`: place it after.
+
 ### Branches by metadata
 
 - **Recheck recipes with a transform in a `by_metadata` branch and the model
@@ -1245,15 +1267,6 @@ SDK 1.10.0 refused these recipes before the first fit.
   and `Normalizer()`, before `sample_augmentation`: the workspace stores the run.
 - An `n4m.roles` model before `sample_augmentation` learns from the measured rows
   only. In 1.10.0 it also learned from the copies made after it.
-- With several sources and `sample_augmentation`, a step after the augmentation
-  reads the joined row of the sources, as in a recipe without augmentation. In
-  1.10.0 a scikit-learn step was fitted on each source apart.
-- **Recheck `n4m.roles.SNV()` or `n4m.roles.SavitzkyGolay()` inside
-  `concat_transform` or `feature_augmentation` with several sources**, without
-  another n4m step in it. They read the joined row of the sources, as the classes
-  `SNV` and `SavitzkyGolay` of `nirs4all` 1.10.0 did, and as they do outside.
-  With another n4m step, such as `MSC()`, each source stays apart, as before. In
-  one example the RMSECV goes from 1.090 to 1.027.
 - **Recheck a `MultimodalRegressor` or `MultimodalClassifier` after an `n4m` step
   on one table of numbers.** SDK 1.10.0 trained and scored the model on the values
   before the step. In one example with `SNV` the RMSECV was 0.137 and is now

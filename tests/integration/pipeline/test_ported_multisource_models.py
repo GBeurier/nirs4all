@@ -167,7 +167,6 @@ def test_two_source_models_match_independent_fits_and_replay(name: str, cohort: 
     _check(CASES[name], *cohort, tmp_path)
 
 
-@pytest.mark.xfail(raises=AssertionError, strict=True, reason="spectrum operators read the concatenated sources instead of each source, as in published 1.10.0")
 @pytest.mark.parametrize("name", ROW_WISE)
 def test_spectrum_operators_process_each_source_separately(name: str, cohort: Any, tmp_path: Path) -> None:
     _check(ROW_WISE[name], *cohort, tmp_path)

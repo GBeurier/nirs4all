@@ -14,13 +14,14 @@ an independent evaluation. Split the specimens before assigning rows to
 partitions. A reshape refuses any group spanning multiple partitions,
 even if the grouping column is specified only in the reshape step.
 
-For the dense early-fusion PLS profile, a transform after
-`rep_to_sources` or `rep_to_pp` sees one vector containing the joined
-scans. SNV therefore normalizes this whole vector. To process each scan
-alone, use `{"branch": {"by_source": True, "steps": [SNV(), {"model": ...}]}}`
+A step after `rep_to_sources` reads each scan alone: SNV normalizes each scan,
+and the model reads the scans side by side. After `rep_to_pp` a step reads one
+vector containing the joined scans, and SNV normalizes this whole vector. To fit
+one model per scan, use
+`{"branch": {"by_source": True, "steps": [SNV(), {"model": ...}]}}`
 after the splitter, then `{"merge": {"sources": "concat"}}`. This runs the same
-steps on each scan and fits one model per scan. A different list of steps for
-each scan is refused after `rep_to_sources`.
+steps on each scan. A different list of steps for each scan is refused after
+`rep_to_sources`.
 
 ## Choose where repetitions belong
 

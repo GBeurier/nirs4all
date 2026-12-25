@@ -164,9 +164,9 @@ class FeatureConcat(BaseEstimator, TransformerMixin):
 
     @property
     def _requires_source_blocks(self) -> bool:
-        """Avoid applying a spectral kernel across source boundaries.
+        """Avoid applying a spectral kernel across source boundaries, after a merge of sources.
 
-        ``SNV`` and ``SavitzkyGolay`` were classes of nirs4all until 1.10. Alone, they read the joined row, as they did there.
+        ``SNV`` and ``SavitzkyGolay`` alone may read the joined row there, as they do outside a concatenation.
         """
         names = {
             spec["class"] if isinstance(spec, dict) else f"{type(spec).__module__}.{type(spec).__name__}"

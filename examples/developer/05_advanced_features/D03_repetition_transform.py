@@ -116,7 +116,7 @@ print("-" * 60)
 
 print("""
 A branch by source runs the same steps on each scan and fits one model for each.
-The preprocessing then sees one scan at a time, not the joined scans.
+The preprocessing also sees one scan at a time without the branch.
 """)
 
 run("branch by source", [

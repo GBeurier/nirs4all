@@ -985,11 +985,11 @@ lists the options that `run` refuses.
 
 ### `by_source` - Per-Source Preprocessing
 
-For a plain sequential pipeline on multiple sources, `engine="dag-ml"`
-concatenates the sources before applying its preprocessing chain. For example,
-`[SNV(), KFold(3), {"model": Ridge()}]` normalizes each sample across the
-combined channels, including when the sources have unequal widths. To prepare
-each source on its own, use a `by_source` branch.
+Every step before the model reads each source alone. For example,
+`[SNV(), KFold(3), {"model": Ridge()}]` normalizes the spectrum of each source,
+then Ridge reads the sources side by side. To give the joined row to a step, write
+`{"merge_sources": "concat"}` before it. Use a `by_source` branch to give
+different steps to the sources.
 
 **Syntax**: `branch` with `by_source` and `steps`, then a merge of the sources.
 

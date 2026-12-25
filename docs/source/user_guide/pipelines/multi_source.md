@@ -84,9 +84,26 @@ Rules:
 `average`, `dict`, `weights` and lists of selected sources. To leave a source
 out, load the dataset without it.
 
-Without a source branch, the sources are placed side by side before the first
-step. A step that reads a whole spectrum, such as `roles.SNV()`, then uses the joined
-row. To treat each source on its own, use the source branch above.
+Without a source branch, each step still reads each source alone. `roles.SNV()`
+normalizes the spectrum of each source, and `PCA(3)` learns three components for
+each source, on the training rows of the fold. The model reads the prepared
+sources side by side:
+
+```python
+pipeline = [roles.SNV(), KFold(n_splits=5), {"model": PLSRegression(n_components=10)}]
+```
+
+Three things join the sources: a merge of sources, a merge of features, and the
+model. The steps after a merge read the joined row. To give the joined row to a
+step, write the merge before it:
+
+```python
+pipeline = [{"merge_sources": "concat"}, roles.SNV(), KFold(n_splits=5), {"model": PLSRegression(n_components=10)}]
+```
+
+After branches with `{"merge": "features"}`, the columns come branch by branch,
+and inside a branch source by source. `exclude`, `tag`, the condition of
+`by_filter` and the splitters read the joined row.
 
 ## One Model per Source
 

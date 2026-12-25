@@ -95,6 +95,7 @@ need the target, because new samples have none.
 
 ### Source branches
 
+Without a branch, every step reads each source alone, with the same settings.
 `by_source` gives each source of a multi-source dataset its own steps. All
 samples go through every source branch, and the merge joins the prepared
 features before the model:

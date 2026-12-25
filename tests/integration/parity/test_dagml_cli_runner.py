@@ -3935,11 +3935,10 @@ def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
-def test_snv_before_pls_reads_the_joined_row_of_different_sources() -> None:
-    """SNV then PLS on three different sources: SNV reads the joined row, as in 1.10.0 and `pipeline_syntax.md`.
+def test_snv_before_pls_reads_each_of_different_sources() -> None:
+    """SNV then PLS on three different sources: SNV reads each source alone, as `pipeline_syntax.md` says.
 
-    One SNV for each source is as valid and gives other scores (question 43 of the 1.11 review). The scores must
-    equal scikit-learn PLS on SNV of the joined sources, for the pooled out-of-fold predictions and for the final test."""
+    The scores must equal scikit-learn PLS on SNV of each source, for the pooled out-of-fold predictions and for the final test."""
     from sklearn.metrics import mean_squared_error
 
     import nirs4all
@@ -3958,7 +3957,7 @@ def test_snv_before_pls_reads_the_joined_row_of_different_sources() -> None:
         joined = roles.SNV().fit_transform(np.hstack([np.asarray(block) for block in blocks]))
         each = np.hstack([roles.SNV().fit_transform(np.asarray(block)) for block in blocks])
         assert np.abs(joined - each).max() > 0.1, "the sources must tell both readings apart"
-        return joined
+        return each
 
     def y(sample_ints: list[int]) -> np.ndarray:
         return np.asarray(dataset.y({"sample": sample_ints}), dtype=float)
@@ -5193,8 +5192,8 @@ def test_public_run_engine_dagml_multi_source_baseline() -> None:
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
-def test_snv_before_pls_reads_the_joined_row_of_different_sources_with_a_shuffle_split() -> None:
-    """`[SNV, ShuffleSplit, PLSR]` on three different sources equals PLS on SNV of the joined sources, as in 1.10.0."""
+def test_snv_before_pls_reads_each_of_different_sources_with_a_shuffle_split() -> None:
+    """`[SNV, ShuffleSplit, PLSR]` on three different sources equals PLS on SNV of each source."""
     from sklearn.cross_decomposition import PLSRegression as _PLS
     from sklearn.metrics import mean_squared_error
     from sklearn.model_selection import ShuffleSplit
@@ -5210,7 +5209,7 @@ def test_snv_before_pls_reads_the_joined_row_of_different_sources_with_a_shuffle
 
     def fused(ids):
         blocks = dataset.x({"sample": [int(s) for s in ids]}, layout="2d", concat_source=False)
-        return roles.SNV().fit_transform(np.hstack([np.asarray(block) for block in blocks]))
+        return np.hstack([roles.SNV().fit_transform(np.asarray(block)) for block in blocks])
 
     def yof(ids):
         block = np.asarray(dataset.y({"sample": [int(s) for s in ids]}), dtype=float)

@@ -578,8 +578,7 @@ def test_source_channels_apply_methods_before_concatenation(spectra, monkeypatch
 
 @pytest.mark.parametrize("splitter", [[KFold(3)], []], ids=["folds", "no-splitter"])
 @pytest.mark.parametrize("keyword", ["concat_transform", "feature_augmentation"])
-def test_a_join_of_snv_and_savitzky_golay_reads_the_joined_row_of_the_sources(tmp_path, monkeypatch, keyword, splitter):
-    """They were classes of nirs4all until 1.10, where such a join read the joined row. Another n4m step makes it read each source apart."""
+def test_a_join_of_n4m_steps_reads_each_source_alone(tmp_path, monkeypatch, keyword, splitter):
     from sklearn.linear_model import Ridge
 
     from nirs4all.data import SpectroDataset
@@ -594,13 +593,13 @@ def test_a_join_of_snv_and_savitzky_golay_reads_the_joined_row_of_the_sources(tm
         dataset.add_targets(y[rows])
     raw = [] if keyword == "concat_transform" else [lambda block: block]
     snv, golay, msc = (lambda block: roles.SNV().fit_transform(block)), (lambda block: roles.SavitzkyGolay().fit_transform(block)), (lambda block: roles.MSC().fit(block[:40]).transform(block))
-    joined = [np.hstack(sources).astype(float)]
-    for operators, by_hand, blocks in (([roles.SNV(), roles.SavitzkyGolay()], [snv, golay], joined), ([roles.SNV(), roles.MSC()], [snv, msc], [source.astype(float) for source in sources])):
+    blocks = [source.astype(float) for source in sources]
+    for name, operators, by_hand in (("golay", [roles.SNV(), roles.SavitzkyGolay()], [snv, golay]), ("msc", [roles.SNV(), roles.MSC()], [snv, msc])):
         # The step before the join follows the same rule.
         features = np.hstack([np.asarray(view(np.asarray(snv(block)))) for block in blocks for view in [*raw, *by_hand]])
         expected = Ridge().fit(features[:40], y[:40]).predict(features[40:])
         result = nirs4all.run([*splitter, roles.SNV(), {keyword: operators}, Ridge()], dataset, verbose=0, save_charts=False)
-        predicted = nirs4all.predict(result.export(tmp_path / f"{len(blocks)}.n4a"), np.hstack(sources)[40:], verbose=0).y_pred
+        predicted = nirs4all.predict(result.export(tmp_path / f"{name}.n4a"), np.hstack(sources)[40:], verbose=0).y_pred
         np.testing.assert_allclose(np.ravel(predicted), expected, rtol=1e-3, atol=1e-3)
 
 

@@ -48,6 +48,7 @@ from .diagram_trace import active_diagram_trace
 from .generated_views import GeneratedTaskViews
 from .operator_failure import call_operator, fail_operator, is_operator_failure, non_finite_predictions, restore_generators, start_variant
 from .operator_routing import route_graph_node
+from .source_steps import by_source, joins_sources
 
 if TYPE_CHECKING:
     from .resolver import MaterializationResolver
@@ -530,11 +531,14 @@ class _PredictionFeatureChain:
         joined.branches, joined.features_first = branches, True
         return joined
 
-    def fit_features(self, X: np.ndarray, y: np.ndarray) -> _PredictionFeatureChain:
-        """Learn the declared branch features on the training rows of one model fit."""
+    def fit_features(self, X: np.ndarray, y: np.ndarray, widths: list[int] | None = None) -> _PredictionFeatureChain:
+        """Learn the declared branch features on the training rows of one model fit, for each source of these widths."""
         from .run_paths import DuplicationBranchMergeTransformer
 
-        return self.with_features([DuplicationBranchMergeTransformer(self.feature_steps).fit(X, y)])
+        features: Any = DuplicationBranchMergeTransformer(self.feature_steps)
+        if widths is not None:
+            (features,) = by_source([features], widths)
+        return self.with_features([features.fit(X, y)])
 
     def transform_ids(
         self, X: np.ndarray, sample_ids: list[str], sample_metadata: dict[str, dict[str, Any]] | None = None,
@@ -1481,8 +1485,12 @@ def _run_fitted_transform_node(
     # Source-subset recipes explicitly operate on the signed full concatenated
     # input. Ordinary multi-source transforms retain their per-source chains.
     dense_concat = (node_lookup(node_id).get("metadata") or {}).get("nirs4all_structural_dense_concat") is True
+    # A step that joins the sources gives one chain, and the steps after it read the joined row.
+    joined = not dense_concat and resolver.is_multi_source() and (
+        preceding is not None and preceding.source_steps is None or joins_sources(route_graph_node(node_lookup(node_id)))
+    )
     # Generated single-source tasks must read their validated native view below.
-    if not dense_concat and (resolver.is_multi_source() or (
+    if not dense_concat and not joined and (resolver.is_multi_source() or (
         generated_views is None and isinstance(raw := getattr(resolver, "_dataset", None), MultimodalSpectroDataset) and not raw.is_table
     )):
         resolved = resolver.resolve_feature_blocks(
@@ -1535,6 +1543,10 @@ def _run_fitted_transform_node(
         else:
             x_fit = np.asarray(resolver.resolve_features(ids, include_augmented=bool(view.get("include_augmented")))["values"])
         steps = list(preceding.steps) if preceding is not None else []
+        if joined:
+            blocks = resolver.resolve_feature_blocks(ids[:1], fold_label=task.get("fold_id") or "refit")["blocks"]
+            if preceding is not None and preceding.source_steps is not None:
+                steps, blocks = [preceding], preceding.transform_blocks(blocks)
         channel_widths = None
         if (node_lookup(node_id).get("metadata") or {}).get("nirs4all_upstream_processing_channels"):
             from nirs4all.operators.transforms.concat import FeatureConcat
@@ -1548,6 +1560,10 @@ def _run_fitted_transform_node(
         for transformer in steps:
             x_fit = np.asarray(call_operator(task, model_store, dense_transform, transformer, x_fit))
         transformer = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
+        if joined:
+            if joins_sources(transformer):
+                transformer = next(iter(by_source([transformer], [_fixed_block_width(block) for block in blocks], current_axes)), transformer)
+            current_axes = None
         transformer = _coordinate_chain([transformer], current_axes)[0]
         if channel_widths is not None:
             cast(Any, transformer).set_input_channels(channel_widths)
@@ -2283,10 +2299,16 @@ def run_model_node(
         feature_axes = _feature_axes(task)
         if not (resolver.is_multi_source() and source_index is None) and fitted_chain is None:
             upstream = _coordinate_chain(upstream, feature_axes, source_index or 0)
-        elif fitted_chain is None:
+        source_widths = None  # Of the sources that each step reads alone.
+        if resolver.is_multi_source() and source_index is None and (fitted_chain is None or joined_chain is not None) and named_input is None:
             source_contract = ((graph_node.get("metadata") or {}).get("nirs4all_source_stacking") or {}).get("source")
             if isinstance(source_contract, dict) and "column_start" in source_contract:
                 upstream = _coordinate_chain(upstream, feature_axes, int(source_contract["source_index"]))
+            elif generated_views is None and (upstream or joined_chain is not None or joins_sources(model)) and not any(
+                (node_lookup(upstream_id).get("metadata") or {}).get("nirs4all_structural_dense_concat") for upstream_id in _upstream_x_chain(node_id, edges)
+            ):
+                fold = task.get("fold_id") if phase == "FIT_CV" else "refit"
+                source_widths = [_fixed_block_width(block) for block in resolver.resolve_feature_blocks(train_ids[:1], fold_label=fold)["blocks"]]
         best_params = _resolve_finetune_best_params(
             graph_node=graph_node,
             node_id=node_id,
@@ -2324,10 +2346,9 @@ def run_model_node(
         source_concat = (
             source_chains is not None
             or ((graph_node.get("metadata") or {}).get("source_concat_x_chain") and resolver.is_multi_source())
-            or (resolver.is_multi_source() and source_index is None and any(
-                getattr(step, "_requires_source_blocks", False) for step in upstream
+            or (resolver.is_multi_source() and source_index is None and not any(map(joins_sources, upstream)) and any(
+                getattr(step, "_requires_source_blocks", False) or _needs_wavelength_injection(step) for step in upstream
             ))
-            or (resolver.is_multi_source() and any(_needs_wavelength_injection(step) for step in upstream))
         )
         from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
 
@@ -2385,7 +2406,13 @@ def run_model_node(
                 assert isinstance(partial_source_name, str)
                 estimator = _PerTargetLateEstimator(model, partial_source_name, upstream)
             else:
-                if fitted_chain is None and resolver.is_multi_source() and source_index is None:
+                if any(isinstance(op, list) for op in upstream):  # Not an error of the operator.
+                    raise RunRefusal("A choice inside a branch by source cannot be a list of steps. Use one step for each choice.")
+                if source_widths is not None:
+                    upstream = by_source(upstream, source_widths, feature_axes)
+                    if joins_sources(model):
+                        (model,) = by_source([model], source_widths)
+                elif fitted_chain is None and resolver.is_multi_source() and source_index is None:
                     upstream = _coordinate_chain(upstream, None)  # On joined sources too, an n4m step refuses the missing values that it spreads.
                 direct_chain = bool(upstream)
                 estimator = make_pipeline(*upstream, model) if upstream else model
@@ -2486,7 +2513,7 @@ def run_model_node(
                 raise ValueError("partition feature join requires sample metadata")
             if isinstance(joined_chain, _PredictionFeatureChain) and joined_chain.feature_steps:
                 joined_chain = call_operator(task, model_store, joined_chain.fit_features, x_train,
-                                             np.asarray(resolver.resolve_targets(resolver.target_sample_ids(fit_ids))["values"], dtype=float))
+                                             np.asarray(resolver.resolve_targets(resolver.target_sample_ids(fit_ids))["values"], dtype=float), widths=source_widths)
             x_train = call_operator(task, model_store, joined_chain.transform_ids, x_train, fit_ids, cast(dict[str, dict[str, Any]], sample_metadata))
         target_block = resolver.resolve_targets(resolver.target_sample_ids(fit_ids))
         y_train = np.asarray(target_block["values"], dtype=float)
@@ -2595,8 +2622,6 @@ def run_model_node(
             else:
                 fit_options.update(weighted_fit_kwargs(estimator, weights))
             if direct_chain:
-                if any(isinstance(op, list) for _, op in estimator.steps[:-1]):  # Not an error of the operator.
-                    raise RunRefusal("A choice inside a branch by source cannot be a list of steps. Use one step for each choice.")
                 # Resolve sample weights against the original names and signatures.
                 estimator.steps[:-1] = [(name, SpectralTransform(op)) for name, op in estimator.steps[:-1]]
             if diagram is None:
