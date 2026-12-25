@@ -1345,6 +1345,12 @@ refused now get a message that says what to write instead.
 - A run is stored when a file of its code changes during the training, for example
   when you save your script. A warning names the file, and the stored run
   describes the file as it was at the start.
+- **Train JAX models again if you wrote a `loss` or gave a seed.** SDK 1.10.0 ignored both. A
+  regression always learned with the squared error, and the initial weights always came from
+  seed 0. `loss` in `train_params` now accepts `mse` or `mae` for a regression, and
+  `crossentropy` for a classification. Another name is refused. The weights and the order of
+  the rows follow `random_state` of the run. In one example the RMSECV is 15.76 with seed 7,
+  and stays 14.74 without a seed. Without both options the results stay the same.
 - **Breaking:** without `loss`, a PyTorch classifier uses the cross-entropy
   instead of `MSELoss`. In an example, the balanced accuracy goes from 0.52 to
   0.86. A written loss is obeyed, and `MSELoss` gives a warning. A network with

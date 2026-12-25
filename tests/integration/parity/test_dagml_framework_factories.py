@@ -199,3 +199,58 @@ def test_raw_jax_model_export_replay(tmp_path, monkeypatch) -> None:
     archive = result.export(tmp_path / "jax_raw.n4a")
     np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:2]).y_pred).reshape(-1), expected, rtol=1e-6, atol=1e-6)
     result.close()
+
+
+@pytest.mark.jax
+def test_jax_uses_the_written_loss_and_the_seed_of_the_run(tmp_path, monkeypatch) -> None:
+    """The expected weights of the two losses come from gradient descent written here with NumPy."""
+    monkeypatch.setenv("JAX_PLATFORM_NAME", "cpu")
+    pytest.importorskip("jax")
+    nn = pytest.importorskip("flax.linen")
+    import nirs4all
+    from nirs4all.controllers.models.jax_model import JaxModelController
+    from nirs4all.core.task_type import TaskType
+    from nirs4all.operators.models.jax.nicon import DynamicModel, Flatten
+    from nirs4all.pipeline.random_state import default_run_generators, init_global_random_state
+
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(12, 4)).astype(np.float32)
+    y = (x @ np.array([1.0, -2.0, 0.5, 3.0]) + 5.0).reshape(-1, 1).astype(np.float32)
+
+    def kernel(task=TaskType.REGRESSION, outputs=1, targets=y, **controls):
+        model = DynamicModel(layers=[Flatten(), nn.Dense(features=outputs)])
+        fitted = JaxModelController()._train_model(model, x, targets, task_type=task, batch_size=12, lr=0.01, **controls)  # noqa: SLF001
+        return np.concatenate([np.ravel(value) for value in jax_leaves(fitted.state.params)])
+
+    def jax_leaves(tree):
+        import jax
+
+        return jax.tree_util.tree_leaves(tree)
+
+    def adam(gradient_of_error, epochs=20):
+        value = kernel(epochs=0)  # First the bias, then the kernel.
+        design, first, second = np.hstack([np.ones((12, 1)), x]).astype(float), 0.0, 0.0
+        for step in range(1, epochs + 1):
+            gradient = design.T @ gradient_of_error(design @ value - y.ravel()) / 12
+            first, second = 0.9 * first + 0.1 * gradient, 0.999 * second + 0.001 * gradient**2
+            value = value - 0.01 * first / (1 - 0.9**step) / (np.sqrt(second / (1 - 0.999**step)) + 1e-8)
+        return value
+
+    squared, absolute = adam(lambda error: 2 * error), adam(np.sign)
+    for loss in ({}, {"loss": "mse"}, {"loss": "MSELoss"}, {"loss": "mean_squared_error"}):
+        np.testing.assert_allclose(kernel(epochs=20, **loss), squared, atol=1e-4)
+    np.testing.assert_allclose(kernel(epochs=20, loss="mae"), absolute, atol=1e-4)
+    with pytest.raises(ValueError, match="Unknown JAX loss 'mse' for a classification. Use 'crossentropy'"):
+        kernel(TaskType.MULTICLASS_CLASSIFICATION, 3, np.arange(12) % 3, epochs=1, loss="mse")
+
+    with default_run_generators(True):
+        default = kernel(epochs=0)
+        init_global_random_state(7, loaded_only=True)
+        assert not np.allclose(kernel(epochs=0), default)
+
+    pipeline = [KFold(2), {"model": DynamicModel(layers=[Flatten(), nn.Dense(features=1)]), "train_params": {"epochs": 2}}]
+    scores = []
+    for seed in (None, 0, 7, 7):
+        with nirs4all.run(pipeline, (x, y), random_state=seed, save_charts=False, workspace_path=tmp_path / "workspace") as result:
+            scores.append(result.cv_best_score)
+    assert scores[0] == scores[1] != scores[2] == scores[3]

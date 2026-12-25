@@ -129,6 +129,11 @@ training rows and hold out none to monitor, so `patience` has no effect and
 gives a warning with the number of epochs. TensorFlow models hold out the last
 20 % of the training rows (`validation_split`) to monitor their loss.
 
+A JAX model accepts these values of `loss`: `mse` (default) or `mae` for a
+regression, and `crossentropy` (default) for a classification. The names of PyTorch
+and Keras for these losses, such as `MSELoss`, work too. Another name is refused. Its initial weights and the order of its rows follow the `random_state` of
+the run, which is 0 by default.
+
 A PyTorch network given as an object keeps its weights: every fold and the final
 fit start from a copy of them. Use this for initial weights of your choice. Do
 not give a network that already saw rows of the dataset, because the validation

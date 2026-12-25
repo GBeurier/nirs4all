@@ -10,6 +10,13 @@ import numpy as np
 
 # The seed of a run that receives no random_state.
 DEFAULT_RUN_SEED = 0
+# The seed of the run in this process, for a framework without global generator (JAX).
+_current_seed = DEFAULT_RUN_SEED
+
+
+def current_run_seed() -> int:
+    """Return the seed that the run in this process has set last."""
+    return _current_seed
 
 
 def run_seed(random_state: int | None) -> int:
@@ -30,9 +37,11 @@ def seeded_generator(random_state: int | None) -> np.random.Generator:
 @contextmanager
 def default_run_generators(active: bool) -> Iterator[None]:
     """If active, use the default seed inside the block, then give the caller its generators back."""
+    global _current_seed
     if not active:
         yield
         return
+    seed = _current_seed
     numpy_state, python_state = np.random.get_state(), random.getstate()
     environment = {key: os.environ.get(key) for key in ("PYTHONHASHSEED", "CUBLAS_WORKSPACE_CONFIG")}
     torch = sys.modules.get("torch")
@@ -44,6 +53,7 @@ def default_run_generators(active: bool) -> Iterator[None]:
     try:
         yield
     finally:
+        _current_seed = seed
         np.random.set_state(numpy_state)
         random.setstate(python_state)
         for key, value in environment.items():
@@ -68,7 +78,9 @@ def init_global_random_state(seed: int | None = None, *, loaded_only: bool = Fal
         seed: Random seed value. If None, uses default seed of 42 for TensorFlow and PyTorch.
         loaded_only: Seed TensorFlow and PyTorch only when they are already imported.
     """
+    global _current_seed
     if seed is not None:
+        _current_seed = seed
         np.random.seed(seed)
         random.seed(seed)
         os.environ['PYTHONHASHSEED'] = str(seed)

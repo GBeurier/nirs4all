@@ -19,6 +19,7 @@ import numpy as np
 
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
+from nirs4all.pipeline.random_state import current_run_seed
 from nirs4all.utils.backend import is_available, is_gpu_available, require_backend
 
 from ..models.base_model import BaseModelController
@@ -68,6 +69,36 @@ def _get_optax():
         import optax
         _jax_modules['optax'] = optax
     return _jax_modules['optax']
+
+def _resolve_loss_function(loss: Any, is_classification: bool, jnp: Any, optax: Any) -> Any:
+    """Return the training loss as a function of the outputs and the targets. A written loss is used or refused.
+
+    Raises:
+        ValueError: If the loss is unknown, or does not fit the task.
+    """
+    def cross_entropy(logits, batch_y):
+        if logits.shape[-1] == 1:
+            labels = batch_y[..., 1] if batch_y.ndim == 2 and batch_y.shape[1] > 1 else batch_y.reshape(-1)
+            return jnp.mean(optax.sigmoid_binary_cross_entropy(logits.reshape(-1), labels))
+        if batch_y.ndim == 1 or (batch_y.ndim == 2 and batch_y.shape[1] == 1):  # Integer labels
+            return jnp.mean(optax.softmax_cross_entropy_with_integer_labels(logits, batch_y.reshape(-1).astype(jnp.int32)))
+        return jnp.mean(optax.softmax_cross_entropy(logits, batch_y))  # One-hot labels
+
+    losses = {'crossentropy': cross_entropy} if is_classification else {
+        'mse': lambda outputs, targets: jnp.mean((outputs - targets) ** 2),
+        'mae': lambda outputs, targets: jnp.mean(jnp.abs(outputs - targets)),
+    }
+    if loss is None:
+        return next(iter(losses.values()))
+    names = {
+        'mseloss': 'mse', 'mean_squared_error': 'mse', 'l1loss': 'mae', 'mean_absolute_error': 'mae', 'crossentropyloss': 'crossentropy',
+        'sparse_categorical_crossentropy': 'crossentropy', 'categorical_crossentropy': 'crossentropy', 'binary_crossentropy': 'crossentropy',
+    }
+    name = names.get(str(loss).lower(), str(loss).lower())
+    if name not in losses:
+        raise ValueError(f"Unknown JAX loss {loss!r} for a {'classification' if is_classification else 'regression'}. "
+                         f"Use {' or '.join(map(repr, losses))}.")
+    return losses[name]
 
 @register_controller
 class JaxModelController(BaseModelController):
@@ -196,8 +227,8 @@ class JaxModelController(BaseModelController):
         batch_size = train_params.get('batch_size', 32)
         learning_rate = train_params.get('lr', train_params.get('learning_rate', 0.001))
 
-        # Initialize RNG
-        rng = jax.random.PRNGKey(0)
+        # Initialize RNG with the seed of the run
+        rng = jax.random.PRNGKey(current_run_seed())
         rng, init_rng = jax.random.split(rng)
 
         # Create TrainState
@@ -208,6 +239,7 @@ class JaxModelController(BaseModelController):
         # Define loss function (MSE for regression, CrossEntropy for classification)
         task_type = train_params.get('task_type')
         is_classification = task_type and task_type.is_classification
+        loss_of = _resolve_loss_function(train_params.get('loss'), bool(is_classification), jnp, optax)
 
         @jax.jit
         def train_step(state, batch_X, batch_y, rng):
@@ -231,22 +263,7 @@ class JaxModelController(BaseModelController):
                     )
                     new_model_state = None
 
-                if is_classification:
-                    # Handle classification loss
-                    if logits.shape[-1] == 1:
-                        labels = batch_y[..., 1] if batch_y.ndim == 2 and batch_y.shape[1] > 1 else batch_y.reshape(-1)
-                        loss = optax.sigmoid_binary_cross_entropy(logits.reshape(-1), labels)
-                    elif batch_y.ndim == 1 or (batch_y.ndim == 2 and batch_y.shape[1] == 1):
-                         # Integer labels
-                         labels = batch_y.reshape(-1).astype(jnp.int32)
-                         loss = optax.softmax_cross_entropy_with_integer_labels(logits, labels)
-                    else:
-                         # One-hot labels
-                         loss = optax.softmax_cross_entropy(logits, batch_y)
-                    loss = jnp.mean(loss)
-                else:
-                    # Simple MSE loss for regression
-                    loss = jnp.mean((logits - batch_y) ** 2)
+                loss = loss_of(logits, batch_y)
                 return loss, new_model_state
 
             grad_fn = jax.value_and_grad(loss_fn, has_aux=True)
@@ -266,19 +283,7 @@ class JaxModelController(BaseModelController):
                 variables['batch_stats'] = state.batch_stats
 
             logits = state.apply_fn(variables, batch_X, train=False)
-            if is_classification:
-                if logits.shape[-1] == 1:
-                    labels = batch_y[..., 1] if batch_y.ndim == 2 and batch_y.shape[1] > 1 else batch_y.reshape(-1)
-                    loss = optax.sigmoid_binary_cross_entropy(logits.reshape(-1), labels)
-                elif batch_y.ndim == 1 or (batch_y.ndim == 2 and batch_y.shape[1] == 1):
-                        labels = batch_y.reshape(-1).astype(jnp.int32)
-                        loss = optax.softmax_cross_entropy_with_integer_labels(logits, labels)
-                else:
-                        loss = optax.softmax_cross_entropy(logits, batch_y)
-                loss = jnp.mean(loss)
-            else:
-                loss = jnp.mean((logits - batch_y) ** 2)
-            return loss
+            return loss_of(logits, batch_y)
 
         # Training loop
         n_samples = X_train.shape[0]
