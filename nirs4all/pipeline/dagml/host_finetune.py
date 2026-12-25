@@ -155,12 +155,19 @@ def finetune_results(artifacts: Iterable[dict[str, Any]]) -> list[TuningResult]:
                 scope["fold_id"] = _legacy_fold_id(scope["fold_id"])  # As in the rows of the predictions.
             trials = {trial["trial_index"]: TrialResult(
                 number=trial["trial_index"], params=grouped(trial["params"], paths), value=trial.get("score"),
-                state="COMPLETE" if "score" in trial else "PRUNED", diagnostics=scope,
-            ) for trial in (*evidence["trials"], *evidence.get("pruned_trials", []))}
+                state="COMPLETE" if "score" in trial else "FAIL" if "error" in trial else "PRUNED",
+                diagnostics={**scope, "error": trial["error"]} if "error" in trial else scope,
+            ) for trial in (*evidence["trials"], *evidence.get("pruned_trials", []), *evidence.get("failed_trials", []))}
             best = trials[evidence["selected_trial_index"]]
             results.append(TuningResult(tuning=spec, best_params=best.params, best_value=cast(float, best.value),
                                         trials=tuple(trials.values()), optimizer=evidence["optimizer"]["name"]))
     return results
+
+
+def trial_error(text: str) -> str:
+    """The first line of the error of a trial, without the traceback that DAG-ML writes before it."""
+    lines = text.strip().rpartition("Traceback (most recent call last):\n")[2].splitlines()
+    return next((line for line in lines if not line.startswith(" ")), lines[-1]).removeprefix("runtime validation failed: ")
 
 
 def _estimator_proposal(model: Any, values: dict[str, Any]) -> dict[str, Any]:
@@ -439,6 +446,7 @@ def run_scoped_finetune(
     from .identity import mint_identity
     from .methods_classification import BINARY_TARGETS_PROFILE
     from .node_runner import bind_target_inputs, run_node
+    from .operator_failure import is_operator_failure
     from .operator_parameters import decode_constructor_value, encode_constructor_value
     from .resolver import MaterializationResolver
 
@@ -529,6 +537,7 @@ def run_scoped_finetune(
     study: Any = None
     optimizer = None
     interrupted: dict[int, Any] = {}
+    failed_trials: list[dict[str, Any]] = []
     if engine == "n4m":
         from nirs4all.optimization import n4m_engine
 
@@ -584,6 +593,8 @@ def run_scoped_finetune(
             saved_checkpoint = _recover_interrupted_optuna_study(study, saved_checkpoint)
             interrupted = {trial.number: trial for trial in study.trials if trial.state.name == "RUNNING"}
             terminal = saved_checkpoint.get("trials", [])
+            failed_trials = [{"trial_index": trial["trial_index"], "params": trial["params"], "error": trial_error(trial["error"])}
+                             for trial in terminal if trial["state"] == "failed"]
             if len(terminal) + len(interrupted) != len(study.trials) or any(
                 observed.number != index or observed.state.name.lower() != {"failed": "fail"}.get(native.get("state"), native.get("state"))
                 for index, (observed, native) in enumerate(zip(study.trials, terminal, strict=False))
@@ -592,6 +603,8 @@ def run_scoped_finetune(
         elif forced:
             study.enqueue_trial(forced)
     pending: dict[int, Any] = {}
+    proposals: dict[int, dict[str, Any]] = {}
+    causes: list[BaseException | None] = []
     stopped = False
 
     def stop_search() -> None:
@@ -631,8 +644,6 @@ def run_scoped_finetune(
         if request["operation"] == "pruned":
             trial = pending.pop(index)
             if optimizer is not None:
-                from nirs4all.optimization import n4m_engine
-
                 optimizer.tell_result(trial.id, n4m_engine.TrialStatus.PRUNED)
             else:
                 from optuna.trial import TrialState
@@ -640,10 +651,13 @@ def run_scoped_finetune(
                 study.tell(trial, state=TrialState.PRUNED)
             return None
         if request["operation"] == "fail":
+            failed_trials.append({"trial_index": index, "params": proposals[index], "error": trial_error(request["error"])})
             if optimizer is None:
                 from optuna.trial import TrialState
 
                 study.tell(pending.pop(index), state=TrialState.FAIL)
+            else:
+                optimizer.tell_result(pending.pop(index).id, n4m_engine.TrialStatus.FAILED, error=failed_trials[-1]["error"][:200])
             return None
         if request["operation"] == "ask":
             if optimizer is None:
@@ -682,7 +696,7 @@ def run_scoped_finetune(
                 }
             # Canonical JSON restoration preserves tuple/type-token grammars in
             # configuration; concrete proposed parameters are ordinary JSON.
-            values = cast(dict[str, Any], encode_constructor_value(values))
+            values = proposals[index] = cast(dict[str, Any], encode_constructor_value(values))
             if study is not None and params.get("storage") and params.get("n_jobs", 1) != 1:
                 journal = dict(study.user_attrs.get(_NATIVE_PENDING_ATTR) or {})
                 journal[str(index)] = values
@@ -697,19 +711,18 @@ def run_scoped_finetune(
             optimizer.tell(trial.id, request["score"])
         return None
 
-    def op_callback(task: dict[str, Any]) -> dict[str, Any]:
-        return cast(dict[str, Any], run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task),
-                                             graph_metadata=graph_metadata))
+    def op_callback(task: dict[str, Any], resolver: MaterializationResolver = resolver, store: dict[Any, Any] = store) -> dict[str, Any]:
+        try:
+            return cast(dict[str, Any], run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task),
+                                                 graph_metadata=graph_metadata))
+        except dag_ml.OperatorFailure as failure:
+            causes.append(failure.__cause__)
+            raise
 
     def candidate_callback_factory(_trial_index: int) -> Any:
         candidate_resolver = MaterializationResolver(dataset, identity)
         candidate_store: dict[Any, Any] = {}
-
-        def candidate_callback(task: dict[str, Any]) -> dict[str, Any]:
-            return cast(dict[str, Any], run_node(task, candidate_resolver, nodes.__getitem__, candidate_store,
-                                                 graph.get("edges", []), target_inputs(task), graph_metadata=graph_metadata))
-
-        return candidate_callback
+        return lambda task: op_callback(task, candidate_resolver, candidate_store)
 
     import importlib
 
@@ -780,10 +793,16 @@ def run_scoped_finetune(
                 raise RuntimeError("n4m optimizer completed without a best trial")
             best_trial_number = best[0].id
             sampler_class = params["sampler"]
+    except dag_ml.DagMlError as error:
+        if causes and is_operator_failure(error):  # No trial worked. DAG-ML keeps only the text of the first error.
+            raise error from causes[0]
+        raise
     finally:
         if optimizer is not None:
             optimizer.close()
     evidence["scope"] = scope
+    if failed_trials:
+        evidence["failed_trials"] = failed_trials
     if training_controls:
         from .training_controls import encode_training_controls
 

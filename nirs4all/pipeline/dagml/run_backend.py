@@ -826,7 +826,7 @@ def run_via_dagml(
                 metadata["chart_reports"] = chart_paths
         if _multimodal_tuning is not None:
             _multimodal_tuning.attach(result)
-        failed_variants = report_failed_variants(result, generator_choices)
+        failed_variants = report_failed_variants(result, generator_choices, pipeline)
         # A caller-requested standalone result is independent of the project.
         if native_results_enabled(results_path):
             result._dagml_results_dir = write_native_results(result, result._dagml_score_set, results_path)

@@ -25,10 +25,12 @@ from .cli_runner import data_bindings_for_nodes, split_invocation_for
 from .dataset import _materialize_dataset
 from .envelope import build_envelope, build_test_envelope
 from .folds import _pool_features, _pool_targets, _splitter_operator, plan_folds
+from .host_finetune import trial_error
 from .host_search_checkpoint import HostSearchOptimizer
 from .identity import mint_identity
 from .multimodal_tuning import _evaluate_host_task
 from .node_runner import clear_cv_weight_transfers
+from .operator_failure import warn_failed_trials
 from .resolver import MaterializationResolver
 from .steps import DagMlSplitStep, _split_pipeline
 from .structural_sources import validate_source_selection_alternatives
@@ -502,10 +504,12 @@ def _run_structural_tuning(pipeline: Any, dataset_input: Any, tuning: Any, *, ru
         params = {path: value for path, value in item["params"].items() if path != selector}
         trials.append(TrialResult(number=item["trial_index"], params=params, state=state,
                                   value=item["score"] if state == "COMPLETE" else None,
-                                  diagnostics={"engine": "dag-ml", "test_used": False, "recipe_id": item["params"][selector]}))
+                                  diagnostics={"engine": "dag-ml", "test_used": False, "recipe_id": item["params"][selector],
+                                               **({"error": trial_error(record["error"])} if state == "FAIL" else {})}))
     winner = next(item for item in evidence["trials"] if item["trial_index"] == evidence["selected_trial_index"])
     result._tuning_result = TuningResult(tuning=spec, best_params={path: value for path, value in evidence["selected_params"].items() if path != selector},
                                         best_value=winner["score"], trials=tuple(trials), optimizer="n4m")
+    warn_failed_trials(result)
     result.structural_tuning_evidence = copy.deepcopy(evidence)
     if retain_candidate_audit:
         result.structural_tuning_candidate_audit = [candidate_audits[index] for index in sorted(candidate_audits)]

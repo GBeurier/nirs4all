@@ -84,6 +84,10 @@ class HostHpoCandidate:
             if not isinstance(response, dict) or type(response.get("ok")) is not bool:
                 raise ValueError("host HPO candidate worker returned an invalid callback response")
             if not response["ok"]:
+                import dag_ml
+
+                if response["error_type"] == "OperatorFailure":
+                    raise dag_ml.OperatorFailure(response["error"])
                 raise RuntimeError(
                     f"host HPO candidate {self.index} {kind} failed: "
                     f"{response.get('error_type')}: {response.get('error')}"

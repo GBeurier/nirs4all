@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Callable, MutableMapping
 from typing import TYPE_CHECKING, Any
 
-from nirs4all.core.exceptions import FailedVariantWarning, RunRefusal
+from nirs4all.core.exceptions import FailedVariantWarning, MethodsFitInputError, RunRefusal
 from nirs4all.pipeline.random_state import save_generators
 
 from .cancellation import DagRunCancelled
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 _GENERATORS = "generators at the start of the variant"
 # These errors come from the computer, the installation or the user, so the next variant would meet them too.
-_STOPS = (MemoryError, NotImplementedError, DagRunCancelled, RunRefusal)
+_STOPS = (MemoryError, ImportError, NotImplementedError, DagRunCancelled, RunRefusal, MethodsFitInputError)
 _STOP_NAMES = {"OutOfMemoryError", "ResourceExhaustedError", "OUT_OF_MEMORY", "ABI_MISMATCH", "BACKEND_UNAVAILABLE", "CANCELLED", "INTERNAL"}
 
 
@@ -33,23 +33,29 @@ def restore_generators(store: MutableMapping[Any, Any]) -> None:
     store[_GENERATORS][1]()
 
 
-def call_operator(task: dict[str, Any], store: MutableMapping[Any, Any], function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
-    """Call an operator, and tell DAG-ML that an error of this call is an error of the operator.
+def fail_operator(task: dict[str, Any], store: MutableMapping[Any, Any], cause: BaseException, text: str) -> None:
+    """Tell DAG-ML that an operator failed in a fold.
 
-    The next variant finds the global generators as the failed one found them. Outside cross-validation there is
-    no other variant to go on with, so the error stays as it is.
+    Outside cross-validation there is no other variant to go on with, so nothing happens and the caller raises its own error.
     """
+    import dag_ml
+
+    if task["phase"] == "FIT_CV" and task.get("fold_id") is not None:
+        restore_generators(store)
+        raise dag_ml.OperatorFailure(text) from cause
+
+
+def call_operator(task: dict[str, Any], store: MutableMapping[Any, Any], function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+    """Call an operator, and tell DAG-ML that an error of this call is an error of the operator."""
     try:
         return function(*args, **kwargs)
     except Exception as error:
         import dag_ml
 
         # An error of n4m has the name of its status.
-        if (task["phase"] != "FIT_CV" or task.get("fold_id") is None or isinstance(error, (*_STOPS, dag_ml.OperatorFailure))
-                or {type(error).__name__, getattr(error, "status_name", "")} & _STOP_NAMES):
-            raise
-        restore_generators(store)
-        raise dag_ml.OperatorFailure(f"{type(error).__name__}: {error}") from error
+        if not (isinstance(error, (*_STOPS, dag_ml.OperatorFailure)) or {type(error).__name__, getattr(error, "status_name", "")} & _STOP_NAMES):
+            fail_operator(task, store, error, f"{type(error).__name__}: {error}")
+        raise
 
 
 def non_finite_predictions(task: dict[str, Any], result: dict[str, Any]) -> str | None:
@@ -79,28 +85,52 @@ def _text(value: Any) -> str:
         if "class" in value:
             return f"{_text(value['class'])}({_text(value.get('params') or {})})"
         return ", ".join(_text(item) if key in ("_or_", "_grid_", "model") else f"{key}={_text(item)}" for key, item in value.items())
+    if isinstance(value, list):
+        return f"[{', '.join(map(_text, value))}]"
     return value.rpartition(".")[2] if isinstance(value, str) else str(value)
 
 
 def warn_failed(failures: list[tuple[str, str]], worked: int, kind: str = "variants") -> None:
     """Give the one warning of a comparison: how many failed, which ones, and why."""
-    listed = "; ".join(f"{choices} ({(error.splitlines() or [''])[0]})" for choices, error in failures)
+    listed = list(dict.fromkeys(f"{choices} ({(error.splitlines() or [''])[0]})" for choices, error in failures))
+    others = f"; and {len(listed) - 5} others" if len(listed) > 5 else ""
+    end = (f"The best one is chosen among the {worked} that worked. See `failed_variants` of the result." if kind != "trials"
+           else "Each search chooses the best of its other trials. See `tuning_results` of the result.")
     warnings.warn(
-        f"{len(failures)} of {len(failures) + worked} {kind} failed in cross-validation and are not in the comparison: {listed}. "
-        f"The best one is chosen among the {worked} that worked. See `failed_variants` of the result.", FailedVariantWarning, stacklevel=2,
+        f"{len(failures)} of {len(failures) + worked} {kind} failed in cross-validation and are not in the comparison: {'; '.join(listed[:5])}{others}. {end}",
+        FailedVariantWarning, stacklevel=2,
     )
 
 
-def report_failed_variants(result: RunResult, generator_choices: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+def _with_parameter(choices: list[dict[str, Any]], recipe: list[Any]) -> list[dict[str, Any]]:
+    """Name the parameter of a range: ``{"n_components": 35}`` instead of ``{"_range_": 35}``."""
+    names = [step["param"] for step in recipe if isinstance(step, dict) and "param" in step]
+    ranges = [choice for choice in choices if choice.keys() & {"_range_", "_log_range_"}]
+    if len(names) != 1 or len(ranges) != 1:
+        return choices
+    return [{names[0]: next(iter(choice.values()))} if choice in ranges else choice for choice in choices]
+
+
+def report_failed_variants(result: RunResult, generator_choices: dict[str, list[dict[str, Any]]], recipe: list[Any]) -> list[dict[str, Any]]:
     """Name the choices of the failed variants of one recipe, and warn once. Return their rows for the workspace."""
-    stored = []
+    stored, texts = [], []
     for row in result.failed_variants:
         name = result._dagml_failed_names.get(row["variant_id"], "")
         choices = generator_choices.get(name) or [{"_grid_": choice["value"]} for choice in row["choices"].values()]
+        named = _with_parameter(choices, recipe)
         row["choices"] = row["choices"] or {f"{index}:{key}": {"label": _text({key: value}), "value": value}
-                                            for index, choice in enumerate(choices) for key, value in choice.items()}
+                                            for index, choice in enumerate(named) for key, value in choice.items()}
+        texts.append((", ".join(map(_text, named)) or name or row["variant_id"], row["error"]))
         stored.append({"config_name": name, "variant_id": row["variant_id"], "generator_choices": choices, "error": row["error"]})
     if stored:
-        worked = {report["variant_id"] for report in (result._dagml_score_set or {})["reports"]} - {None}
-        warn_failed([(", ".join(map(_text, row["generator_choices"])) or row["config_name"] or row["variant_id"], row["error"]) for row in stored], len(worked))
+        worked = {report.get("variant_id") for report in (result._dagml_score_set or {})["reports"]} - {None}
+        warn_failed(texts, len(worked))
+    warn_failed_trials(result)
     return stored
+
+
+def warn_failed_trials(result: RunResult) -> None:
+    """Count the trials that failed in the searches of a result, in one warning."""
+    trials = [trial for search in result.tuning_results for trial in search.trials]
+    if failed := [(_text(dict(trial.params)), trial.diagnostics["error"]) for trial in trials if trial.state == "FAIL"]:
+        warn_failed(failed, len(trials) - len(failed), "trials")

@@ -39,13 +39,14 @@ from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.pipeline import make_pipeline
 from sklearn.utils.metaestimators import available_if
 
+from nirs4all.core.exceptions import RunRefusal
 from nirs4all.pipeline.dagml_bridge import _META_MODEL_CONTROLLER_ID, _RESIDUAL_LEARNER_CONTROLLER_ID
 from nirs4all.utils.transform_output import SpectralTransform, dense_transform, normalize_transform_output
 
 from .cv_weight_transfer import CVWeightTransferStore, TransferIdentity, TransferInputContract, WarmStartRequest, validate_transfer_input
 from .diagram_trace import active_diagram_trace
 from .generated_views import GeneratedTaskViews
-from .operator_failure import call_operator, non_finite_predictions, restore_generators, start_variant
+from .operator_failure import call_operator, fail_operator, is_operator_failure, non_finite_predictions, restore_generators, start_variant
 from .operator_routing import route_graph_node
 from .resolver import as_block
 
@@ -1623,6 +1624,8 @@ def _resolve_finetune_best_params(
     if not metadata.get("nirs4all_finetune_params"):
         return {}
     finetune_params = _ordered_finetune_params(metadata)
+    import dag_ml
+
     from .host_finetune import _content_fingerprint, run_scoped_finetune, scoped_inner_cv
     from .training_controls import effective_training_controls
 
@@ -1726,21 +1729,27 @@ def _resolve_finetune_best_params(
     cached = model_store.get(cache_key)
     if cached is not None:
         return dict(cached)
-    best_params, evidence = run_scoped_finetune(
-        model, inner_upstream, None, y_train, finetune_params,
-        scope=scope, scoped_dataset=scoped_dataset, source_index=inner_source_index,
-        task_type=resolver._dataset.task_type,  # noqa: SLF001 -- host resolver owns this dataset
-        target_steps=_target_operators(task, target_nodes),
-        inner_cv=scoped_inner_cv(finetune_params, resolver, train_ids),
-        stack_steps=metadata.get("nirs4all_stack_search_steps"),
-        source_concat_preprocessing=metadata.get("source_concat_preprocessing"),
-        training_controls={
-            key: value
-            for key, value in effective_training_controls(metadata, task["phase"]).items()
-            if key != "use_pipeline_folds_for_aom"
-        },
-        binary_indicators=binary_indicators,
-    )
+    try:
+        best_params, evidence = run_scoped_finetune(
+            model, inner_upstream, None, y_train, finetune_params,
+            scope=scope, scoped_dataset=scoped_dataset, source_index=inner_source_index,
+            task_type=resolver._dataset.task_type,  # noqa: SLF001 -- host resolver owns this dataset
+            target_steps=_target_operators(task, target_nodes),
+            inner_cv=scoped_inner_cv(finetune_params, resolver, train_ids),
+            stack_steps=metadata.get("nirs4all_stack_search_steps"),
+            source_concat_preprocessing=metadata.get("source_concat_preprocessing"),
+            training_controls={
+                key: value
+                for key, value in effective_training_controls(metadata, task["phase"]).items()
+                if key != "use_pipeline_folds_for_aom"
+            },
+            binary_indicators=binary_indicators,
+        )
+    except dag_ml.DagMlError as error:
+        if is_operator_failure(error):  # The model of this fold has no parameters.
+            reason = error.context["error"].rpartition(", fold ")[0]
+            fail_operator(task, model_store, error.__cause__ or error, f"{reason} (no trial of finetune_params worked)")
+        raise
     model_store[cache_key] = best_params
     model_store[("host_hpo_evidence", node_id, variant_label, task["phase"], task.get("fold_id"))] = evidence
     return best_params
@@ -2579,6 +2588,8 @@ def run_model_node(
             else:
                 fit_options.update(weighted_fit_kwargs(estimator, weights))
             if direct_chain:
+                if any(isinstance(op, list) for _, op in estimator.steps[:-1]):  # Not an error of the operator.
+                    raise RunRefusal("A choice inside a branch by source cannot be a list of steps. Use one step for each choice.")
                 # Resolve sample weights against the original names and signatures.
                 estimator.steps[:-1] = [(name, SpectralTransform(op)) for name, op in estimator.steps[:-1]]
             if diagram is None:

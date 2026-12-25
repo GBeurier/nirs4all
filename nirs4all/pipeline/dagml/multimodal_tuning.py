@@ -19,7 +19,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 from .cli_runner import assemble_cv_refit_dsl
 from .envelope import build_envelope
 from .folds import plan_folds
-from .host_finetune import attach_host_finetune_splitter
+from .host_finetune import attach_host_finetune_splitter, trial_error
 from .host_search_checkpoint import HostSearchOptimizer
 from .identity import mint_identity
 from .late_tuning import prepare_late_tuning, validate_nested_local_finetune
@@ -431,7 +431,8 @@ def run_multimodal_tuning(pipeline: Any, cohort: Any, tuning: Any, *, run_option
         item = record.get("evidence", record)
         trials.append(TrialResult(number=item["trial_index"], params=item["params"],
                                   value=item["score"] if complete else None, state=state,
-                                  diagnostics={"engine": "dag-ml", "test_used": False}))
+                                  diagnostics={"engine": "dag-ml", "test_used": False,
+                                               **({"error": trial_error(record["error"])} if state == "FAIL" else {})}))
     winner = next(item for item in evidence["trials"] if item["trial_index"] == evidence["selected_trial_index"])
     completed = CompletedMultimodalTuning(
         tuning=TuningResult(tuning=spec, best_params=evidence["selected_params"],
