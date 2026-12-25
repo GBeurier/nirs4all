@@ -1,7 +1,8 @@
 //! Closure of a trained DSL pipeline: the stored recipe is the signed one, and
-//! only Methods operators and Methods states take part in a prediction.
+//! only operators of Methods or of a host, with their states, take part in a prediction.
 use std::collections::BTreeSet;
 
+use crate::methods::{fitted_method_id, is_estimator_artifact};
 use dag_ml_core::{
     joins_models, DslTrainingRecipe, NodeId, NodeKind, PortKind, PortablePredictorPackage,
     DSL_TRAINING_RECIPE_METADATA_KEY, DSL_TRAINING_RECIPE_SCHEMA,
@@ -59,7 +60,7 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
             .operator
             .as_ref()
             .and_then(Value::as_str)
-            .and_then(|reference| reference.strip_prefix("n4m:"))
+            .map(|reference| reference.strip_prefix("n4m:").unwrap_or(reference))
             .filter(|method| node.params.get("method_id").and_then(Value::as_str) == Some(*method))
             .ok_or_else(|| format!("`{}` is not a Methods operator", node.id))?;
         methods.insert(&node.id, method);
@@ -87,10 +88,6 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
         steps.retain(|_| !fusions.values().any(learner));
         steps
     };
-    let method_id = |artifact: &dag_ml_core::ArtifactRef| {
-        let descriptor = artifact.native_estimator_descriptor.as_ref();
-        descriptor.map(|descriptor| descriptor.method_id.clone())
-    };
     let predictors = package.predictor_node_ids.iter().collect::<BTreeSet<_>>();
     let mut fitted = BTreeSet::new();
     for refit in &package.execution_bundle.refit_artifacts {
@@ -104,15 +101,15 @@ pub(crate) fn validate(config: &Value, package: &PortablePredictorPackage) -> Re
             .filter(|state| state.node_id == refit.node_id)
             .filter_map(|state| {
                 let index = crate::methods::target_state_index(&state.artifact)?;
-                Some((index, method_id(&state.artifact)))
+                Some((index, fitted_method_id(&state.artifact)))
             })
             .collect::<Vec<_>>();
         on_target.sort();
-        let on_target = on_target.iter().map(|(_, method)| method.as_deref());
-        if artifact.kind != "n4m_estimator"
+        let on_target = on_target.iter().map(|(_, method)| *method);
+        if !is_estimator_artifact(artifact)
             || !predictors.contains(&refit.node_id)
             || !fitted.insert(&refit.node_id)
-            || method_id(artifact).as_deref() != methods.get(&refit.node_id).copied()
+            || fitted_method_id(artifact) != methods.get(&refit.node_id).copied()
             || !on_target.eq(target_steps(&refit.node_id))
         {
             return Err(format!(

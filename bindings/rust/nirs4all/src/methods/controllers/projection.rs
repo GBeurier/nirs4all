@@ -1,6 +1,7 @@
 //! Project auxiliary data only after the scheduler, filters and target masks
 //! have fixed the fit matrix. Feature handles retain identities, never fold indices.
 use super::*;
+use crate::methods::host::HostRows;
 use crate::methods::{
     AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, RowOperand,
 };
@@ -581,6 +582,50 @@ impl Layout {
             }
         }
         Some(y)
+    }
+
+    /// The rows of a fit or of a split for the host, with what the dataset knows of them.
+    /// The host selects; only declared weights are weights.
+    pub fn host_rows<'a>(
+        &'a self,
+        method: &NativeMethod,
+        decl: &FitDeclarations,
+        rows: &'a NumericView,
+        split_groups: Option<&[i64]>,
+    ) -> Result<HostRows<'a>> {
+        let masks = rows.y_validity_masks.iter().flatten().flatten();
+        let observed = method.uses("y") && masks.into_iter().all(|observed| *observed);
+        let groups = match (&decl.groups, split_groups) {
+            _ if !method.uses("groups") => None,
+            (Some(spec), _) => Some(self.codes(spec, rows, false)?),
+            (None, Some(groups)) => Some(groups.to_vec()),
+            (None, None) => self.codes(&RowOperand::Relations(true), rows, false).ok(),
+        };
+        let weights = decl.sample_weight.as_ref();
+        let of_rows = |column: &'a BTreeMap<String, Value>| {
+            let values = rows.sample_ids.iter().map(|id| self.get(column, id));
+            values.collect::<Result<Vec<_>>>().ok()
+        };
+        let metadata = self.data.metadata.iter();
+        let whole_axis = AxisRef::Source {
+            source: true,
+            unit: None,
+        };
+        let axis = self.axis_values(decl.axis.as_ref().unwrap_or(&whole_axis));
+        Ok(HostRows {
+            x: Some(&rows.x),
+            y: rows.y.as_ref().filter(|_| observed),
+            sample_ids: &rows.sample_ids,
+            target_names: &rows.target_names,
+            groups,
+            sample_weight: weights
+                .map(|spec| self.numbers(spec, rows, true))
+                .transpose()?,
+            metadata: metadata
+                .filter_map(|(name, column)| Some((name.as_str(), of_rows(column)?)))
+                .collect(),
+            axis: axis.ok().map(|(unit, values)| (unit.to_owned(), values)),
+        })
     }
 
     /// The caller has already restricted supervised rows to observed targets.

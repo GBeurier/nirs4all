@@ -24,6 +24,8 @@
 //! attest class probabilities on the report-only CV surfaces when their method
 //! defines them.
 
+#[path = "hosted.rs"]
+mod hosted;
 #[path = "projection.rs"]
 mod projection;
 #[path = "row_branch.rs"]
@@ -33,6 +35,8 @@ mod stacked;
 #[path = "target.rs"]
 mod target;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
+pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
+use hosted::{Fitted, HostNode};
 use projection::Layout;
 pub(crate) use projection::NativeInputs;
 use row_branch::{RowBranch, RowLabels, RowUse};
@@ -53,6 +57,9 @@ use sha2::{Digest, Sha256};
 use crate::methods::contracts::controller_specs::{
     n4m_controller_id, n4m_host_controller_specs, n4m_role_from_controller_id, N4mRole,
     METHODS_ESTIMATOR_FIT_INPUTS_PARAM, N4M_TAG_CONTROLLERS, N4M_TARGET_CONTROLLER,
+};
+use crate::methods::host::{
+    host_method, host_session, HostTask, HOST_METHOD_KIND, HOST_SEED_PARAM,
 };
 use crate::methods::{
     MethodsPlsController, MethodsRuntime, METHODS_ABI_MAJOR, METHODS_N4ME_MIN_ABI_MINOR,
@@ -248,11 +255,22 @@ impl NativeCatalog {
         ))
     }
 
-    fn method(&self, method_id: &str) -> Result<&Arc<NativeMethod>> {
-        self.0.get(method_id).ok_or_else(|| {
-            DagMlError::RuntimeValidation(format!(
-                "native Methods manifest has no method `{method_id}`"
-            ))
+    /// The method of Methods, or the one that the host of the session has.
+    fn method(&self, method_id: &str) -> Result<Arc<NativeMethod>> {
+        if let Some(method) = self.0.get(method_id) {
+            return Ok(Arc::clone(method));
+        }
+        let session = host_session();
+        let method = session.map(|session| host_method(&session, method_id));
+        let method = method.transpose();
+        let method = method.map_err(DagMlError::RuntimeValidation)?.flatten();
+        method.map(Arc::new).ok_or_else(|| {
+            DagMlError::RuntimeValidation(match method_id.split_once(':') {
+                Some((language, _)) => {
+                    format!("`{method_id}` needs a `{language}` host that has it")
+                }
+                None => format!("native Methods manifest has no method `{method_id}`"),
+            })
         })
     }
 }
@@ -741,6 +759,8 @@ impl Drop for MethodsRunLease {
 /// Resolved method of one node task.
 struct NodeMethod {
     method_id: String,
+    /// The calls of an operator of the host, which has no native parameter.
+    host: Option<Arc<HostNode>>,
     info: Arc<NativeMethod>,
     params: Vec<(String, ParamValue)>,
     allow_training_rows: bool,
@@ -760,6 +780,17 @@ impl NodeMethod {
             catalog,
             !matches!(task.phase, Phase::FitCv | Phase::Refit),
         )
+        .and_then(|mut method| {
+            let scope = HostTask {
+                node_id: task.node_plan.node_id.to_string(),
+                phase: task.phase.as_str().into(),
+                variant_id: task.variant_id.as_ref().map(ToString::to_string),
+                fold_id: task.fold_id.as_ref().map(ToString::to_string),
+                seed: task.seed,
+            };
+            method.host = HostNode::new(&method.info, &task.node_plan.params, scope)?;
+            Ok(method)
+        })
     }
 
     /// A `saved` model may name a parameter that Methods has removed since: its state holds the
@@ -789,7 +820,8 @@ impl NodeMethod {
             .method(&method_id)
             .map_err(|error| invalid(format!("names an unknown method: {error}")))?
             .under(params);
-        if info.kind.as_deref() != Some("estimator") || !info.roles.contains(&role) {
+        let hosted = info.kind.as_deref() == Some(HOST_METHOD_KIND);
+        if !(hosted || info.kind.as_deref() == Some("estimator")) || !info.roles.contains(&role) {
             return Err(invalid(format!(
                 "method `{method_id}` is not a {} estimator",
                 role.as_str()
@@ -847,6 +879,7 @@ impl NodeMethod {
                 || name == METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM
                 || name == METHODS_ESTIMATOR_FIT_INPUTS_PARAM
                 || name == "native_target_index"
+                || hosted
             {
                 continue;
             }
@@ -872,6 +905,7 @@ impl NodeMethod {
         }
         Ok(Self {
             method_id,
+            host: None,
             info,
             params: typed,
             allow_training_rows,
@@ -931,7 +965,7 @@ impl NodeMethod {
         data: &NumericView,
         layout: &Layout,
         task: &NodeTask,
-    ) -> Result<Estimator> {
+    ) -> Result<Fitted> {
         let projected = self.target_rows(data)?;
         let data = projected.as_ref();
         if data.y.is_none() && self.supervised() {
@@ -966,6 +1000,9 @@ impl NodeMethod {
         } else {
             data
         };
+        if let Some(host) = &self.host {
+            return host.fit(layout.host_rows(&self.info, &self.declared, data, None)?);
+        }
         let mut estimator = self.estimator(context)?;
         layout.invoke(
             &self.info,
@@ -978,14 +1015,17 @@ impl NodeMethod {
                     .map_err(|error| operator_error("fit", error))
             },
         )?;
-        Ok(estimator)
+        Ok(Fitted::Native(estimator))
     }
 
-    fn import(&self, context: &Context, state: &[u8]) -> Result<Estimator> {
+    fn import(&self, context: &Context, state: &[u8]) -> Result<Fitted> {
+        if let Some(host) = &self.host {
+            return host.load(state);
+        }
         let estimator = Estimator::from_n4me(context, state)
             .map_err(|error| native_error("import_n4me", error))?;
         self.check_imported(context, &estimator)?;
-        Ok(estimator)
+        Ok(Fitted::Native(estimator))
     }
 
     /// Replay integrity: every explicit node parameter must equal the value
@@ -1499,7 +1539,7 @@ impl MethodsEstimatorController {
         &self,
         task: &NodeTask,
         context: &Context,
-        estimator: &Estimator,
+        estimator: &Fitted,
         method: &NodeMethod,
     ) -> Result<(ArtifactRef, HandleRef)> {
         self.refit_state(task, context, estimator, method, "")
@@ -1510,14 +1550,10 @@ impl MethodsEstimatorController {
         &self,
         task: &NodeTask,
         context: &Context,
-        estimator: &Estimator,
+        estimator: &Fitted,
         method: &NodeMethod,
         part: &str,
     ) -> Result<(ArtifactRef, HandleRef)> {
-        let bytes = estimator
-            .to_n4me(context, method.allow_training_rows)
-            .map_err(|error| native_error("export_n4me", error))?;
-        let descriptor = inspect_descriptor(&self.shared.catalog, &self.id, &bytes)?;
         // One REFIT state per node and variant: a multi-variant REFIT (top-k)
         // must never overwrite another variant's exported payload.
         let scope = format!(
@@ -1528,28 +1564,13 @@ impl MethodsEstimatorController {
                 .map(|id| id.as_str())
                 .unwrap_or("base")
         );
-        let id = ArtifactId::new(format!("artifact:n4m:{scope}:refit"))?;
-        let artifact = ArtifactRef {
-            id: id.clone(),
-            kind: NATIVE_ESTIMATOR_ARTIFACT_KIND.to_string(),
-            controller_id: self.id.clone(),
-            backend: Some(ArtifactBackend::Raw),
-            uri: Some(format!("methods/{}.n4me", scope.replace(':', "_"))),
-            content_fingerprint: Some(descriptor.artifact_sha256.clone()),
-            size_bytes: Some(bytes.len() as u64),
-            plugin: None,
-            plugin_version: None,
-            abi_major: Some(METHODS_ABI_MAJOR),
-            abi_min_minor: Some(METHODS_N4ME_MIN_ABI_MINOR),
-            native_predictor_descriptor: None,
-            native_estimator_descriptor: Some(descriptor),
-        };
-        artifact.validate()?;
+        let (artifact, bytes) =
+            estimator.export(context, method, &self.shared.catalog, &self.id, &scope)?;
         self.shared
             .exported
             .lock()
             .map_err(|_| lock_poisoned("N4ME export"))?
-            .insert(id, bytes);
+            .insert(artifact.id.clone(), bytes);
         Ok((artifact, self.handle(HandleKind::Model)))
     }
 
@@ -1559,7 +1580,7 @@ impl MethodsEstimatorController {
         task: &NodeTask,
         context: &Context,
         method: &NodeMethod,
-    ) -> Result<Estimator> {
+    ) -> Result<Fitted> {
         self.hydrated_state(task, context, method, None)
     }
 
@@ -1570,7 +1591,7 @@ impl MethodsEstimatorController {
         context: &Context,
         method: &NodeMethod,
         step: Option<usize>,
-    ) -> Result<Estimator> {
+    ) -> Result<Fitted> {
         let node_id = &task.node_plan.node_id;
         let missing = |what: &str| {
             DagMlError::RuntimeValidation(format!(
@@ -1582,7 +1603,7 @@ impl MethodsEstimatorController {
             .values()
             .find(|input| {
                 input.controller_id == self.id
-                    && input.artifact.kind == NATIVE_ESTIMATOR_ARTIFACT_KIND
+                    && is_estimator_artifact(&input.artifact)
                     && target_state_index(&input.artifact) == step
             })
             .ok_or_else(|| missing("its retained N4ME artifact reference"))?;
@@ -1608,14 +1629,19 @@ impl MethodsEstimatorController {
         scores: Scores,
         artifacts: impl IntoIterator<Item = (ArtifactRef, HandleRef)>,
     ) -> Result<NodeResult> {
-        Self::result_with_flags(
+        let mut result = Self::result_with_flags(
             &self.id,
             task,
             outputs,
             scores,
             artifacts,
             method.allow_training_rows,
-        )
+        )?;
+        if let Some(seed) = method.host.as_ref().and_then(|host| host.used_seed()) {
+            let metrics = &mut result.lineage.metrics;
+            metrics.insert(HOST_SEED_PARAM.into(), seed as f64);
+        }
+        Ok(result)
     }
 
     fn result_with_flags(
@@ -1723,6 +1749,7 @@ impl MethodsEstimatorController {
         // the fitted state, never refit on the new observations.
         let row_aware =
             if method.declared.external_parameter.is_some() && task.phase != Phase::Predict {
+                let estimator = estimator.native()?;
                 let params = estimator
                     .params(&context)
                     .map_err(|e| native_error("params", e))?;
@@ -1746,11 +1773,11 @@ impl MethodsEstimatorController {
             if dataset.sample_ids.is_empty() && features.rows.whole().is_some() {
                 return Ok(dataset.clone());
             }
-            let x = matrix(&dataset.x)?;
             let transformed = if let (Some(pipeline), Some(spec)) =
                 (&row_aware, &method.declared.external_parameter)
             {
                 let values = features.layout.numbers(spec, dataset, false)?;
+                let x = matrix(&dataset.x)?;
                 operator_clock(|| {
                     pipeline.transform_with_inputs(
                         &context,
@@ -1758,11 +1785,12 @@ impl MethodsEstimatorController {
                         None,
                     )
                 })
+                .map(owned)
+                .map_err(|error| operator_error("transform", error))?
             } else {
-                operator_clock(|| estimator.transform(&context, x))
-            }
-            .map_err(|error| operator_error("transform", error))?;
-            let output = with_features(dataset, owned(transformed));
+                estimator.transform(&context, &dataset.x, &dataset.sample_ids)?
+            };
+            let output = with_features(dataset, transformed);
             output.validate("transform output", false)?;
             Ok(output)
         };
@@ -1770,17 +1798,21 @@ impl MethodsEstimatorController {
         // transforms the raw scoring view and the prediction rows.
         let fit = apply(&features.fit)?;
         let output = Arc::new(FeatureSet {
-            layout: if fit.sample_ids.is_empty() {
-                features.layout.clone()
-            } else {
-                features.layout.transformed(
+            layout: match &estimator {
+                _ if fit.sample_ids.is_empty() => features.layout.clone(),
+                Fitted::Native(estimator) => features.layout.transformed(
                     &method.info,
                     method.declared.axis.as_ref(),
-                    &estimator,
+                    estimator,
                     &context,
                     &features.fit,
                     fit.x.cols,
-                )?
+                )?,
+                Fitted::Host(_) => {
+                    let aligned = method.info.capabilities.contains("column_aligned");
+                    let same_width = features.fit.x.cols == fit.x.cols;
+                    features.layout.host_output(aligned && same_width)?
+                }
             },
             fit,
             validation: features.validation.as_ref().map(apply).transpose()?,
@@ -1856,7 +1888,7 @@ impl MethodsEstimatorController {
                 // Every filter learns from the rows that enter the step.
                 let kept = |filter: &NodeMethod| {
                     let estimator = filter.fit(&context, &features.fit, &features.layout, task)?;
-                    self.kept_training_rows(task, filter, features, &context, &estimator)
+                    self.kept_training_rows(task, filter, features, &context, estimator.native()?)
                 };
                 let mut keep = kept(method)?;
                 for other in &method.combined {
@@ -2220,9 +2252,7 @@ impl MethodsEstimatorController {
             Phase::FitCv => {
                 let estimator = method.fit(&context, fit, &features.layout, task)?;
                 if self.role == N4mRole::Classifier {
-                    let classes = estimator
-                        .classes()
-                        .map_err(|error| native_error("classes", error))?;
+                    let classes = estimator.classes()?;
                     self.shared
                         .fitted_classes
                         .lock()
@@ -2259,9 +2289,7 @@ impl MethodsEstimatorController {
             Phase::Refit => {
                 let estimator = method.fit(&context, fit, &features.layout, task)?;
                 if self.role == N4mRole::Classifier {
-                    let classes = estimator
-                        .classes()
-                        .map_err(|error| native_error("classes", error))?;
+                    let classes = estimator.classes()?;
                     self.shared
                         .fitted_classes
                         .lock()
@@ -2331,7 +2359,7 @@ impl MethodsEstimatorController {
         task: &NodeTask,
         method: &NodeMethod,
         context: &Context,
-        estimator: &Estimator,
+        estimator: &Fitted,
         target: &FittedTarget,
         rows: &NumericView,
         partition: PredictionPartition,
@@ -2344,7 +2372,6 @@ impl MethodsEstimatorController {
             .prediction_names
             .as_ref()
             .unwrap_or(&rows.target_names);
-        let x = matrix(&rows.x)?;
         let values = if self.role == N4mRole::Classifier {
             if rows.target_names.len() != 1 {
                 return Err(DagMlError::RuntimeValidation(format!(
@@ -2352,14 +2379,10 @@ impl MethodsEstimatorController {
                     rows.target_names.len()
                 )));
             }
-            operator_clock(|| estimator.predict_labels(context, x))
-                .map_err(|error| operator_error("predict_labels", error))?
-                .into_iter()
-                .map(|label| vec![label as f64])
-                .collect::<Vec<_>>()
+            let labels = estimator.predict_labels(context, rows)?;
+            labels.into_iter().map(|label| vec![label]).collect()
         } else {
-            let predicted = operator_clock(|| estimator.predict(context, x))
-                .map_err(|error| operator_error("predict", error))?;
+            let predicted = estimator.predict(context, rows)?;
             if predicted.cols != names.len() {
                 return Err(DagMlError::RuntimeValidation(format!(
                     "native Methods regressor `{node_id}` predicted {} targets for {} target names",
@@ -2367,12 +2390,12 @@ impl MethodsEstimatorController {
                     names.len()
                 )));
             }
-            let predicted = target.original_unit(context, owned(predicted))?;
+            let predicted = target.original_unit(context, predicted)?;
             predicted
                 .values
                 .chunks(predicted.cols)
                 .map(<[f64]>::to_vec)
-                .collect()
+                .collect::<Vec<_>>()
         };
         let fold_id = (task.phase == Phase::FitCv)
             .then(|| task.fold_id.clone())
@@ -2385,14 +2408,12 @@ impl MethodsEstimatorController {
             .filter(|_| self.shared.prediction_names.is_none());
         // A replay of labelled rows returns their labels. DAG-ML takes class
         // probabilities from a replay only without labels.
-        let scored = method.info.capabilities.contains("predict_proba")
-            && !(task.phase == Phase::Predict && targets.is_some());
-        if self.role == N4mRole::Classifier && (scored || prediction_ports.len() > 1) {
-            let probabilities = operator_clock(|| estimator.predict_proba(context, x))
-                .map_err(|error| operator_error("predict_proba", error))?;
-            let classes = estimator
-                .classes()
-                .map_err(|error| native_error("classes", error))?;
+        let several = prediction_ports.len() > 1;
+        let scored = !(task.phase == Phase::Predict && targets.is_some());
+        let probabilities = (self.role == N4mRole::Classifier && (scored || several))
+            .then(|| estimator.predict_proba(context, &method.info, rows))
+            .transpose()?;
+        if let Some((classes, probabilities)) = probabilities.flatten() {
             let names = classes.iter().map(ToString::to_string).collect();
             let block = ClassificationProbabilityBlock {
                 point_is_class_label: true,
@@ -2403,7 +2424,7 @@ impl MethodsEstimatorController {
                 sample_ids: rows.sample_ids.clone(),
                 class_labels: classes.into_iter().map(|class| class as f64).collect(),
                 values: probabilities
-                    .data
+                    .values
                     .chunks(probabilities.cols)
                     .map(<[f64]>::to_vec)
                     .collect(),
@@ -2412,6 +2433,11 @@ impl MethodsEstimatorController {
             scores
                 .classification_probabilities
                 .extend(scored.then_some(block));
+        } else if self.role == N4mRole::Classifier && several {
+            return Err(DagMlError::RuntimeValidation(format!(
+                "`{}` gives no class probabilities, which the stack above it reads",
+                method.info.method_id
+            )));
         }
         if let Some(targets) = targets {
             scores.regression_targets.push(RegressionTargetBlock {
@@ -2556,6 +2582,18 @@ impl RuntimeController for MethodsEstimatorController {
             .is_some_and(|masks| masks.iter().any(|row| row.contains(&false)))
         {
             return refuse("received target-missing samples; declare their fold set instead");
+        }
+        let scope = HostTask {
+            node_id: task.split_id.clone(),
+            phase: Phase::Plan.as_str().into(),
+            ..HostTask::default()
+        };
+        if let Some(host) = HostNode::new(&method, &task.params, scope)? {
+            let layout = self.shared.layout(binding, rows)?;
+            return Ok(dag_ml_core::SplitControllerResult {
+                schema: dag_ml_core::SPLIT_CONTROLLER_RESULT_SCHEMA.to_string(),
+                folds: host.split(layout.host_rows(&method, &declared, rows, groups)?)?,
+            });
         }
         let context = Context::new().map_err(|e| native_error("context_create", e))?;
         let mut params = task.params.clone();
@@ -2791,8 +2829,10 @@ impl RuntimeController for MethodsEstimatorController {
             &self.shared.catalog,
             true,
         )?;
+        // A host transform receives the target when there is one, as in the folds.
+        let hosted = method.info.kind.as_deref() == Some(HOST_METHOD_KIND);
         let supervised = method.filters().any(NodeMethod::supervised);
-        Ok(supervised)
+        Ok(supervised || (hosted && method.info.uses("y")))
     }
 
     fn hydrate_artifact_payload(
@@ -2801,8 +2841,11 @@ impl RuntimeController for MethodsEstimatorController {
         payload: &[u8],
     ) -> Result<HandleRef> {
         let artifact = &request.artifact;
-        self.runtime.ensure_n4me_compatible(artifact)?;
-        if artifact.kind != NATIVE_ESTIMATOR_ARTIFACT_KIND
+        let native = artifact.kind == NATIVE_ESTIMATOR_ARTIFACT_KIND;
+        if native {
+            self.runtime.ensure_n4me_compatible(artifact)?;
+        }
+        if !is_estimator_artifact(artifact)
             || artifact.backend != Some(ArtifactBackend::Raw)
             || artifact.controller_id != self.id
             || request.controller_id != self.id
@@ -2822,8 +2865,8 @@ impl RuntimeController for MethodsEstimatorController {
                 artifact.id
             )));
         }
-        let inspected = inspect_estimator_artifact(&self.shared.catalog, artifact, payload)?;
-        if artifact.native_estimator_descriptor.as_ref() != Some(&inspected) {
+        let inspect = || inspect_estimator_artifact(&self.shared.catalog, artifact, payload);
+        if artifact.native_estimator_descriptor != native.then(inspect).transpose()? {
             return Err(DagMlError::RuntimeValidation(format!(
                 "N4ME payload `{}` does not match its inspected estimator descriptor",
                 artifact.id

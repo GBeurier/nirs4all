@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
 
+use crate::methods::host;
 use crate::methods_contracts::{
     N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
 };
@@ -22,7 +23,8 @@ use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 const FIT_INPUTS: &str = "fit_inputs";
 const ALLOW_TRAINING_ROWS: &str = "allow_training_rows_in_artifact";
 /// Parameters of a step that Core writes.
-const RESERVED: [&str; 3] = [
+const RESERVED: [&str; 4] = [
+    host::HOST_SEED_PARAM,
     "unsafe_flags",
     "native_target_index",
     crate::methods_contracts::METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
@@ -55,11 +57,13 @@ impl Catalog {
         library: &Path,
         recipe: &DslTrainingRecipe,
         task: TrainingTask,
+        hosted: BTreeMap<String, N4mManifestMethod>,
     ) -> Result<Self, String> {
         let _runtime = crate::methods::configure_methods_runtime_for_source(library)
             .map_err(|e| e.to_string())?;
         let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
-        let manifest = N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
+        let mut manifest = N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
+        manifest.methods.extend(hosted.into_values());
         let mut specs = manifest
             .host_controller_specs()
             .map_err(|e| e.to_string())?;
@@ -199,14 +203,24 @@ impl<'a> Operators<'a> {
     /// Replace the DSL parameters by the controller parameters of the step.
     fn bind(&mut self, operator: DslOperatorBinding<'_>) -> Result<(), String> {
         let params = operator.params;
+        let hosted = |reference: &str| self.catalog.method(reference).is_ok();
         let method_id = operator
             .operator
             .as_str()
-            .and_then(|reference| reference.strip_prefix("n4m:"))
+            .and_then(|reference| {
+                let hosted = hosted(reference).then_some(reference);
+                reference.strip_prefix("n4m:").or(hosted)
+            })
             .ok_or_else(|| {
+                let reference = operator.operator.as_str();
+                let reference = reference.or_else(|| operator.operator["class"].as_str());
+                let host = host::host_session();
+                let host = host.map(|session| session.refusal(reference.unwrap_or_default()));
                 format!(
-                    "{} is not a Methods operator `n4m:<method_id>`",
-                    operator.operator
+                    "{} is not a Methods operator `n4m:<method_id>`, and {}",
+                    operator.operator,
+                    host.as_deref()
+                        .unwrap_or("this session has no host for the operators of another library")
                 )
             })?;
         for reserved in RESERVED {
@@ -304,7 +318,7 @@ fn write_searched(
                 .all(|value| value.as_f64().is_some_and(|value| value.fract() == 0.0)),
         };
         match param.param_type.as_str() {
-            "double" => {}
+            "double" | "any" => {}
             "int" if whole => {}
             kind => {
                 return Err(format!(
@@ -445,7 +459,12 @@ pub(super) fn run_dsl_pipeline(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    let input: Input = Deserialize::deserialize(record)
+    let mut record = record.clone();
+    let mut hosted = BTreeMap::new();
+    if let Some(session) = host::host_session() {
+        host::bind_references(&mut record["pipeline"]["dsl"], &session, &mut hosted)?;
+    }
+    let input: Input = Deserialize::deserialize(&record)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
     if !input.pipeline.refit {
         return Err("a native pipeline exports its refitted model; `refit` must be true".into());
@@ -479,7 +498,7 @@ pub(super) fn run_dsl_pipeline(
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
-    let catalog = Catalog::live(library, &input.pipeline, task)?;
+    let catalog = Catalog::live(library, &input.pipeline, task, hosted)?;
     let compile = |operators: &mut Operators<'_>,
                    provider: &DatasetPackageMethodsProvider,
                    facts: &_,
@@ -565,7 +584,22 @@ pub(super) fn run_dsl_pipeline(
         let automatic = facts.declared_folds.is_empty() && !needs_split(&request);
         crate::bridge::browser_options(&mut request, automatic)?;
     }
+    let seed = request.campaign.root_seed.unwrap_or_default();
+    if let Some(session) = host::host_session() {
+        let given = written(&dsl, "root_seed")
+            .iter()
+            .any(|seed| !seed.is_null());
+        let _ = session.run_seed.set((seed, given));
+    }
     if needs_split(&request) {
+        if let Some(split) = &mut request.campaign.split_invocation {
+            let method = split.params.get("method_id").and_then(Value::as_str);
+            if method.is_some_and(|id| id.contains(':')) {
+                split
+                    .params
+                    .insert(host::HOST_SEED_PARAM.into(), json!(seed));
+            }
+        }
         prepare_operation(&mut request, &provider, library, None)?;
         let split = request.campaign.split_invocation.as_ref();
         if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain)

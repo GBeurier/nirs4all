@@ -18,6 +18,9 @@ use wasm_bindgen::prelude::*;
 mod estimator;
 #[path = "../../rust/nirs4all/src/methods/facets.rs"]
 pub(crate) mod facets;
+#[allow(dead_code)] // No JavaScript host carries the calls yet.
+#[path = "../../rust/nirs4all/src/methods/host.rs"]
+pub(crate) mod host;
 #[path = "../../rust/nirs4all/src/matrix_replay.rs"]
 mod matrix_replay;
 #[path = "../../rust/nirs4all/src/n4a_owner_native.rs"]
@@ -63,7 +66,7 @@ pub(crate) mod methods {
         contracts,
         contracts::*,
         estimator::*,
-        facets,
+        facets, host,
         pls::*,
         replay::*,
         residual::{

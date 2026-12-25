@@ -345,7 +345,9 @@ impl FeatureStore {
         };
         let steps = self.0.augmentations.iter();
         let steps = steps.filter_map(SampleAugmentation::warning);
-        let warnings = fits.iter().map(warning).chain(steps);
+        let notice = crate::methods::host::host_session();
+        let notice = notice.and_then(|session| session.notice());
+        let warnings = fits.iter().map(warning).chain(steps).chain(notice);
         Ok(warnings.collect::<BTreeSet<_>>().into_iter().collect())
     }
 }
@@ -383,6 +385,7 @@ impl MethodsEstimatorController {
             phase => return Err(unsupported_phase(task, phase)),
         };
         if let Some(estimator) = &estimator {
+            let estimator = estimator.native()?;
             let mark = |rows: &NumericView| {
                 let x = matrix(&rows.x)?;
                 operator_clock(|| estimator.apply_mask(&context, x, None))

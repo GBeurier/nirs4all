@@ -24,6 +24,13 @@ use dag_ml_core::terminal_procedure::{
 
 /// Operator reference prefix naming one native method: `n4m:<method_id>`.
 pub const N4M_OPERATOR_REF_PREFIX: &str = "n4m:";
+/// The reference of a method: a host operator has its language in its id.
+fn operator_ref(method_id: &str) -> String {
+    match method_id.contains(':') {
+        true => method_id.into(),
+        false => format!("{N4M_OPERATOR_REF_PREFIX}{method_id}"),
+    }
+}
 /// Reserved, fingerprinted operand declarations, separate from numerical parameters.
 pub const METHODS_ESTIMATOR_FIT_INPUTS_PARAM: &str = "fit_inputs_v1";
 /// Data-only native feature join; available to pure compilation as well.
@@ -276,6 +283,10 @@ impl N4mManifestMethod {
                 self.method_id
             ))
         };
+        if self.kind.as_deref() == Some(crate::methods::host::HOST_METHOD_KIND) {
+            // The library of the host checks its own parameters.
+            return Ok(values.clone());
+        }
         let mut resolved = BTreeMap::new();
         for p in &self.params {
             if let Some(value) = values.get(&p.name).or(p.default.as_ref()) {
@@ -414,7 +425,7 @@ impl N4mManifest {
             spec.operator_selectors = vec![OperatorSelector {
                 refs: method_ids
                     .iter()
-                    .map(|method_id| format!("{N4M_OPERATOR_REF_PREFIX}{method_id}"))
+                    .map(|method_id| operator_ref(method_id))
                     .collect(),
                 ..OperatorSelector::default()
             }];
@@ -474,7 +485,7 @@ impl N4mManifest {
         let methods = self.methods.iter();
         let refs = methods
             .filter(|method| method.transforms_targets())
-            .map(|method| format!("{N4M_OPERATOR_REF_PREFIX}{}", method.method_id))
+            .map(|method| operator_ref(&method.method_id))
             .collect::<BTreeSet<_>>();
         let version = format!("n4m-abi-{}", self.abi);
         let mut spec =

@@ -4,6 +4,7 @@
 //! original unit. The fitted operators are states of the model, beside its own one.
 
 use super::*;
+use crate::methods::host::HostRows;
 use dag_ml_core::{ControllerManifest, PortCardinality, PortKind, PortSpec};
 
 /// Let the native regressor read a transformed target.
@@ -34,18 +35,34 @@ fn part(step: usize) -> String {
 
 /// The number of the step on the target that this state of a model belongs to.
 pub(crate) fn target_state_index(artifact: &ArtifactRef) -> Option<usize> {
-    let descriptor = artifact.native_estimator_descriptor.as_ref()?;
+    let id = artifact.id.as_str().strip_suffix(":refit")?;
+    let Some(descriptor) = &artifact.native_estimator_descriptor else {
+        return id.rsplit_once(":target:")?.1.parse().ok();
+    };
     let owner = n4m_role_from_controller_id(artifact.controller_id.as_str())?;
-    let (_, step) = artifact
-        .id
-        .as_str()
-        .strip_suffix(":refit")?
-        .rsplit_once(':')?;
+    let (_, step) = id.rsplit_once(':')?;
     (!descriptor.roles.contains(&owner)).then(|| step.parse().ok())?
 }
 
+impl NodeMethod {
+    /// Fit a step on the target: its columns are the features of the operator.
+    fn fit_target(&self, context: &Context, y: &NumericMatrix) -> Result<Fitted> {
+        if let Some(host) = &self.host {
+            return host.fit(HostRows {
+                x: Some(y),
+                ..HostRows::default()
+            });
+        }
+        let mut estimator = self.estimator(context)?;
+        let inputs = FitInputs::new(matrix(y)?);
+        operator_clock(|| estimator.fit(context, &inputs))
+            .map_err(|error| operator_error("fit on the target", error))?;
+        Ok(Fitted::Native(estimator))
+    }
+}
+
 /// The fitted operators, first one first.
-pub(super) struct FittedTarget(Vec<Estimator>);
+pub(super) struct FittedTarget(Vec<Fitted>);
 
 impl FittedTarget {
     /// Fit the operators on the observed targets. The rows hold the targets that the
@@ -69,15 +86,9 @@ impl FittedTarget {
             None => y.clone(),
         };
         for step in steps {
-            let mut estimator = step.estimator(context)?;
-            let inputs = FitInputs::new(matrix(&observed)?);
-            operator_clock(|| estimator.fit(context, &inputs))
-                .map_err(|error| operator_error("fit on the target", error))?;
+            let estimator = step.fit_target(context, &observed)?;
             for values in [&mut observed, &mut learned] {
-                let x = matrix(values)?;
-                let transformed = operator_clock(|| estimator.transform(context, x))
-                    .map_err(|error| operator_error("transform of the target", error))?;
-                *values = owned(transformed);
+                *values = estimator.transform(context, values, &[])?;
             }
             fitted.0.push(estimator);
         }
@@ -92,10 +103,7 @@ impl FittedTarget {
         mut values: NumericMatrix,
     ) -> Result<NumericMatrix> {
         for estimator in self.0.iter().rev() {
-            let x = matrix(&values)?;
-            values = operator_clock(|| estimator.inverse_transform(context, x))
-                .map(owned)
-                .map_err(|error| operator_error("inverse transform of a prediction", error))?;
+            values = estimator.inverse_transform(context, &values)?;
         }
         Ok(values)
     }

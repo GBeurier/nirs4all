@@ -1,0 +1,333 @@
+//! Operators of the libraries of a host language (scikit-learn, PyTorch, an R package).
+//!
+//! Core keeps the recipe, the folds, the selection and the scores. For an operator that
+//! Methods does not have, it calls the [`Host`] of the session: fit on these rows, predict
+//! those rows. One [`HostCall`] is one frame, some JSON fields and a few blocks of binary64
+//! or bytes, so the host can be a function of this process or a worker behind a pipe.
+//!
+//! A fitted model stays in the host, which gives a handle. Core asks for its bytes only for
+//! the model of the final refit, and never reads them.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use dag_ml_core::runtime::NumericMatrix;
+use dag_ml_core::{NodeKind, SampleId, SplitFoldIndices};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::Value;
+
+use crate::methods_contracts::{N4mManifestMethod, N4mRole, NativeParam};
+
+/// Kind of the artifacts that hold the bytes of a host model. `plugin` names its operator.
+pub const HOST_ESTIMATOR_ARTIFACT_KIND: &str = "host_estimator";
+/// `kind` of a host operator beside the methods of Methods.
+pub(crate) const HOST_METHOD_KIND: &str = "host";
+/// Seed of the run, that Core writes for a host splitter.
+pub(crate) const HOST_SEED_PARAM: &str = "host_seed";
+
+/// The libraries of one language.
+pub trait Host: Send + Sync {
+    /// Namespace of its operators: `python` for `python:sklearn.linear_model.Ridge`.
+    fn language(&self) -> &str;
+    fn call(&self, call: &HostCall<'_>) -> Result<HostAnswer, HostError>;
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostAction {
+    /// Answers `operator`, or nothing when the host does not have it.
+    Describe,
+    /// Answers `handle`, and `classes` for a classifier.
+    Fit,
+    Transform,
+    InverseTransform,
+    /// Classes for a classifier.
+    Predict,
+    /// Answers one column for each class, or nothing when the model has no probabilities.
+    PredictProba,
+    /// Answers `folds`.
+    Split,
+    /// Answers `state`: the bytes of a fitted model.
+    Export,
+    /// The inverse of `Export`; answers as `Fit`.
+    Load,
+    /// Core does not use this handle any more.
+    Release,
+}
+
+/// Where a call comes from.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct HostTask {
+    pub node_id: String,
+    pub phase: String,
+    pub variant_id: Option<String>,
+    pub fold_id: Option<String>,
+    /// For an operator that draws and whose seed the user left empty: from the seed of the
+    /// run and the place of the step, below 2^31 so that each language can use it.
+    pub seed: Option<u64>,
+}
+
+#[derive(Serialize)]
+pub struct HostCall<'a> {
+    pub action: HostAction,
+    /// Reference without the language.
+    pub operator: &'a str,
+    pub params: &'a BTreeMap<String, Value>,
+    pub task: &'a HostTask,
+    pub handle: Option<u64>,
+    pub rows: HostRows<'a>,
+    /// Block of bytes of `Load`.
+    #[serde(skip)]
+    pub state: Option<&'a [u8]>,
+}
+
+/// Rows of one call, borrowed from the store of Core. The JSON fields hold the shapes of
+/// `x` and `y`; their values are blocks. All but `x` and `sample_ids` is for `Fit` and
+/// `Split`, and only when the dataset has it.
+#[derive(Default, Serialize)]
+pub struct HostRows<'a> {
+    #[serde(serialize_with = "shape")]
+    pub x: Option<&'a NumericMatrix>,
+    #[serde(serialize_with = "shape")]
+    pub y: Option<&'a NumericMatrix>,
+    pub sample_ids: &'a [SampleId],
+    pub target_names: &'a [String],
+    pub groups: Option<Vec<i64>>,
+    pub sample_weight: Option<Vec<f64>>,
+    pub metadata: BTreeMap<&'a str, Vec<&'a Value>>,
+    /// Unit and position of each column.
+    pub axis: Option<(String, Vec<f64>)>,
+}
+
+fn shape<S: Serializer>(matrix: &Option<&NumericMatrix>, serializer: S) -> Result<S::Ok, S::Error> {
+    matrix
+        .map(|matrix| [matrix.rows, matrix.cols])
+        .serialize(serializer)
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HostAnswer {
+    pub operator: Option<HostOperator>,
+    pub handle: Option<u64>,
+    pub classes: Option<Vec<i64>>,
+    pub folds: Vec<SplitFoldIndices>,
+    /// What received `task.seed`: parameters, or a global generator of the library.
+    pub seeded: Vec<String>,
+    /// Rows and columns of the block, when it holds numbers.
+    pub shape: Option<[usize; 2]>,
+    /// Block of numbers.
+    #[serde(skip)]
+    pub values: Option<NumericMatrix>,
+    /// Block of bytes.
+    #[serde(skip)]
+    pub state: Vec<u8>,
+}
+
+impl HostAnswer {
+    /// Read one answer frame: its JSON fields and its block, little-endian binary64 for a
+    /// matrix.
+    pub fn from_frame(fields: &str, block: &[u8]) -> Result<Self, HostError> {
+        let invalid = |message: String| HostError {
+            message: format!("invalid answer of the host: {message}"),
+            refused: false,
+        };
+        let mut answer: Self =
+            serde_json::from_str(fields).map_err(|error| invalid(error.to_string()))?;
+        match answer.shape {
+            Some([rows, cols]) if Some(block.len()) == rows.checked_mul(cols).map(|n| n * 8) => {
+                let values = block.chunks_exact(8);
+                let value = |bytes: &[u8]| f64::from_le_bytes(bytes.try_into().expect("8 bytes"));
+                let values = values.map(value).collect();
+                answer.values = Some(NumericMatrix { rows, cols, values });
+            }
+            Some(shape) => return Err(invalid(format!("{} bytes for {shape:?}", block.len()))),
+            None => answer.state = block.to_vec(),
+        }
+        Ok(answer)
+    }
+}
+
+/// What a host says of one of its operators, in the words of the Methods manifest.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostOperator {
+    /// `transformer`, `regressor`, `classifier` or `splitter`.
+    pub roles: Vec<N4mRole>,
+    /// `inverse_transform`, `column_aligned`.
+    #[serde(default)]
+    pub capabilities: BTreeSet<String>,
+    /// `required` or `optional`, for `y`, `sample_weight` and `groups`.
+    #[serde(default)]
+    pub inputs: BTreeMap<String, String>,
+    /// Every parameter. The type `any` leaves the value to the host.
+    #[serde(default)]
+    pub params: Vec<NativeParam>,
+}
+
+#[derive(Debug)]
+pub struct HostError {
+    /// Type and text of the error of the library.
+    pub message: String,
+    /// The operator refused these rows or parameters: a comparison goes on without it.
+    pub refused: bool,
+}
+
+/// The language of a reference. The `::` of an R or a C++ name is not one.
+fn language(reference: &str) -> Option<&str> {
+    let (language, name) = reference.split_once(':')?;
+    (!name.starts_with(':')).then_some(language)
+}
+
+/// By step: the operator, what received the seed, and the last seed.
+type Seeds = BTreeMap<String, (String, Vec<String>, u64)>;
+
+/// The hosts of one run or prediction, and the seeds that their operators received.
+pub(crate) struct HostSession {
+    hosts: Vec<Arc<dyn Host>>,
+    /// Seed of the run, and whether the user gave it.
+    pub(crate) run_seed: OnceLock<(u64, bool)>,
+    seeds: Mutex<Seeds>,
+}
+
+impl HostSession {
+    /// The host of the language of this reference.
+    pub(crate) fn host(&self, reference: &str) -> Option<&Arc<dyn Host>> {
+        let language = language(reference)?;
+        self.hosts.iter().find(|host| host.language() == language)
+    }
+
+    /// Why no host runs this reference.
+    pub(crate) fn refusal(&self, reference: &str) -> String {
+        if language(reference).is_some() && self.host(reference).is_none() {
+            let hosts = self
+                .hosts
+                .iter()
+                .map(|host| format!("`{}`", host.language()));
+            let hosts = hosts.collect::<Vec<_>>().join(", ");
+            return format!("this session has no host of its language, only {hosts}");
+        }
+        let host = self.host(reference).unwrap_or(&self.hosts[0]);
+        format!("the `{}` host does not have it", host.language())
+    }
+
+    pub(crate) fn note_seed(&self, step: &str, operator: &str, seeded: &[String], seed: u64) {
+        let mut seeds = self.seeds.lock().unwrap_or_else(|error| error.into_inner());
+        seeds.insert(step.into(), (operator.into(), seeded.to_vec(), seed));
+    }
+
+    /// One notice for the run, when an operator received a seed.
+    pub(crate) fn notice(&self) -> Option<String> {
+        let seeds = self.seeds.lock().unwrap_or_else(|error| error.into_inner());
+        let (run, given) = self.run_seed.get().filter(|_| !seeds.is_empty())?;
+        let run = match given {
+            true => format!("seed {run} of the run"),
+            false => format!("no random_state given: seed {run} used for the run"),
+        };
+        let steps = seeds.iter().map(|(step, (operator, seeded, seed))| {
+            format!(
+                "step `{step}` `{operator}` received {seed} ({})",
+                seeded.join(", ")
+            )
+        });
+        Some(format!("{run}; {}", steps.collect::<Vec<_>>().join("; ")))
+    }
+}
+
+thread_local! {
+    static SESSION: RefCell<Option<Arc<HostSession>>> = const { RefCell::new(None) };
+}
+
+/// Run one workflow with these hosts, one for each language. The first one is the caller's:
+/// it has the operators that a recipe names without a language.
+pub fn with_hosts<T>(hosts: Vec<Arc<dyn Host>>, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Arc<HostSession>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SESSION.set(self.0.take());
+        }
+    }
+    let session = (!hosts.is_empty()).then(|| {
+        Arc::new(HostSession {
+            hosts,
+            run_seed: OnceLock::new(),
+            seeds: Mutex::default(),
+        })
+    });
+    let _before = Restore(SESSION.replace(session));
+    run()
+}
+
+pub(crate) fn host_session() -> Option<Arc<HostSession>> {
+    SESSION.with_borrow(Clone::clone)
+}
+
+/// The operator `reference` of a host, as a method beside those of Methods.
+pub(crate) fn host_method(
+    session: &HostSession,
+    reference: &str,
+) -> Result<Option<N4mManifestMethod>, String> {
+    let Some(host) = session.host(reference) else {
+        return Ok(None);
+    };
+    let operator = &reference[host.language().len() + 1..];
+    let call = HostCall {
+        action: HostAction::Describe,
+        operator,
+        params: &BTreeMap::new(),
+        task: &HostTask::default(),
+        handle: None,
+        rows: HostRows::default(),
+        state: None,
+    };
+    let answer = host.call(&call).map_err(|error| error.message)?;
+    Ok(answer.operator.map(|described| {
+        let mut node_kinds = Vec::<NodeKind>::new();
+        node_kinds.extend(described.roles.iter().filter_map(|role| role.node_kind()));
+        N4mManifestMethod {
+            method_id: reference.into(),
+            roles: described.roles,
+            node_kinds,
+            capabilities: described.capabilities,
+            state_format: "any".into(),
+            required_when: Vec::new(),
+            params: described.params,
+            kind: Some(HOST_METHOD_KIND.into()),
+            inputs: described.inputs,
+        }
+    }))
+}
+
+/// Write the language before each reference of a recipe (`sklearn.svm.SVR` becomes
+/// `python:sklearn.svm.SVR` for a Python caller), and add the operators to `found`.
+pub(crate) fn bind_references(
+    recipe: &mut Value,
+    session: &HostSession,
+    found: &mut BTreeMap<String, N4mManifestMethod>,
+) -> Result<(), String> {
+    match recipe {
+        Value::Array(items) => items
+            .iter_mut()
+            .try_for_each(|item| bind_references(item, session, found)),
+        Value::Object(fields) => fields
+            .iter_mut()
+            .filter(|(key, _)| !matches!(key.as_str(), "params" | "metadata" | "name"))
+            .try_for_each(|(_, value)| bind_references(value, session, found)),
+        Value::String(text) if !text.starts_with("n4m:") && text.contains(['.', ':']) => {
+            let reference = match language(text) {
+                Some(_) => text.clone(),
+                None => format!("{}:{text}", session.hosts[0].language()),
+            };
+            if !found.contains_key(&reference) {
+                let Some(method) = host_method(session, &reference)? else {
+                    return Ok(());
+                };
+                found.insert(reference.clone(), method);
+            }
+            *text = reference;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}

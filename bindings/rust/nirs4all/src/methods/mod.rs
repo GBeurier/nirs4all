@@ -9,6 +9,7 @@ pub(crate) use controllers::{
 };
 pub mod facets;
 pub use facets::*;
+pub mod host;
 
 #[cfg(feature = "methods-linked")]
 mod linkage;

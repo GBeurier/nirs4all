@@ -30,8 +30,8 @@ DAG-ML reads the recipe, and the bindings do not interpret it. See
 [its rules and refusals](https://github.com/GBeurier/dag-ml/blob/main/docs/TRAINING_CONTRACTS.md#from-a-dsl-recipe-to-a-training-request).
 Core adds these rules:
 
-- Every operator is a Methods operator, written `n4m:<method_id>`. Another
-  operator is refused.
+- An operator of Methods is written `n4m:<method_id>`. An operator of another library
+  needs a [host](#operators-of-a-host-language); without one it is refused.
 - A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
   "params": {"test_size": 0.25}}}`, before every other step.
 - With a splitter that gives one fold, the final model is refitted on the training
@@ -413,6 +413,42 @@ The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
 The exported schema is `nirs4all.native-pipeline.v2`. Export, load, predict and
 retrain are the same functions as below. A `.n4a` archive cannot be written from
 this recipe yet.
+
+## Operators of a host language
+
+A recipe takes a transform, a regressor, a classifier, a splitter or a step on the target
+from a library of a host language: `python:sklearn.linear_model.Ridge`. Core keeps the
+folds, the selection, the refit and the scores, and calls the host of this language for
+each fit, transform and prediction. A name without a language is of the first host of
+the run, the one of the caller. One recipe can use several languages.
+
+In Python:
+
+```python
+from nirs4all_core import SklearnHost, run_pipeline
+from sklearn.linear_model import Ridge
+from sklearn.preprocessing import StandardScaler
+
+model = run_pipeline(data, [StandardScaler(), Ridge(alpha=0.5)], host=SklearnHost())
+model.predict(new_rows)
+```
+
+In Rust, implement `nirs4all::methods::host::Host` and run inside `with_hosts`. One call
+is one frame: JSON fields (action, operator, parameters, step, phase, variant, fold, seed,
+sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes of a model).
+
+- The library checks the parameters. Its error stops the run with the step, the fold and
+  the text of the library. Parameters that the data refuse take one variant out of a
+  comparison, as with Methods.
+- An operator with an empty `random_state` or `seed`, also inside a pipeline, receives a
+  seed made from the seed of the run, the step, the variant and the fold. A value in the
+  recipe does not change. A generator of the whole process (NumPy, Python, PyTorch) is
+  seeded for the call, then put back. The `warnings` of the outcome give the seed of the
+  last fit of each step, and `lineage` the seed of each fit in `host_seed`.
+- The stored model holds the bytes that the host gave for the refit, with the language.
+  It predicts with the same hosts only. Python writes them with `pickle`: open only files
+  that you trust.
+- A filter, an augmentation and `exclude` take Methods operators only.
 
 ## Folds as a list
 

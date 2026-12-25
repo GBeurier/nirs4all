@@ -1,0 +1,367 @@
+//! Fitted states of the estimator controllers: a native one, or a handle of the session's
+//! [`Host`](crate::methods::host::Host). The controllers above do not tell them apart.
+use std::sync::atomic::AtomicBool;
+
+use super::*;
+use crate::methods::host::{
+    host_session, Host, HostAction, HostAnswer, HostCall, HostError, HostRows, HostSession,
+    HostTask, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
+};
+
+/// Whether an artifact holds the state of an estimator, native or of a host.
+pub(crate) fn is_estimator_artifact(artifact: &ArtifactRef) -> bool {
+    [NATIVE_ESTIMATOR_ARTIFACT_KIND, HOST_ESTIMATOR_ARTIFACT_KIND].contains(&artifact.kind.as_str())
+}
+
+/// The operator that left this state.
+pub(crate) fn fitted_method_id(artifact: &ArtifactRef) -> Option<&str> {
+    match &artifact.native_estimator_descriptor {
+        Some(descriptor) => Some(&descriptor.method_id),
+        None => artifact.plugin.as_deref(),
+    }
+}
+
+/// One host operator on one node: what each of its calls repeats.
+pub(super) struct HostNode {
+    session: Arc<HostSession>,
+    host: Arc<dyn Host>,
+    info: Arc<NativeMethod>,
+    params: BTreeMap<String, serde_json::Value>,
+    task: HostTask,
+    seeded: AtomicBool,
+}
+
+impl HostNode {
+    /// None for a method of Methods.
+    pub(super) fn new(
+        info: &Arc<NativeMethod>,
+        params: &BTreeMap<String, serde_json::Value>,
+        mut task: HostTask,
+    ) -> Result<Option<Arc<Self>>> {
+        if info.kind.as_deref() != Some(HOST_METHOD_KIND) {
+            return Ok(None);
+        }
+        let mut params = params.clone();
+        for reserved in [
+            ESTIMATOR_METHOD_PARAM,
+            METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
+            METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
+            "native_target_index",
+        ] {
+            params.remove(reserved);
+        }
+        if let Some(seed) = params.remove(HOST_SEED_PARAM) {
+            task.seed = seed.as_u64();
+        }
+        // Every language takes a seed of 31 bits.
+        task.seed = task.seed.map(|seed| seed % (1 << 31));
+        let id = &info.method_id;
+        let session = host_session()
+            .and_then(|session| Some((Arc::clone(session.host(id)?), session)))
+            .ok_or_else(|| {
+                DagMlError::RuntimeValidation(format!("`{id}` needs the host of its language"))
+            });
+        let (host, session) = session?;
+        Ok(Some(Arc::new(Self {
+            session,
+            host,
+            info: Arc::clone(info),
+            params,
+            task,
+            seeded: AtomicBool::new(false),
+        })))
+    }
+
+    /// The seed of this step, when its operator used it.
+    pub(super) fn used_seed(&self) -> Option<u64> {
+        let seeded = self.seeded.load(Ordering::SeqCst);
+        self.task.seed.filter(|_| seeded)
+    }
+
+    fn call(
+        &self,
+        action: HostAction,
+        handle: Option<u64>,
+        rows: HostRows<'_>,
+        state: Option<&[u8]>,
+    ) -> Result<HostAnswer> {
+        let id = &self.info.method_id;
+        let call = HostCall {
+            action,
+            operator: id.split_once(':').map_or(id.as_str(), |(_, name)| name),
+            params: &self.params,
+            task: &self.task,
+            handle,
+            rows,
+            state,
+        };
+        let HostTask {
+            node_id, fold_id, ..
+        } = &self.task;
+        let answer = operator_clock(|| self.host.call(&call));
+        let answer = answer.map_err(|HostError { message, refused }| {
+            let fold = fold_id.as_ref().map(|fold| format!(", fold `{fold}`"));
+            let fold = fold.unwrap_or_default();
+            DagMlError::RuntimeValidation(format!(
+                "`{id}` failed in {action:?} at step `{node_id}`{fold}: {message}"
+            ))
+            .caused_by_operator(refused.then_some(message))
+        })?;
+        if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
+            self.seeded.store(true, Ordering::SeqCst);
+            let session = &self.session;
+            session.note_seed(node_id, id, &answer.seeded, seed);
+        }
+        Ok(answer)
+    }
+
+    fn answered<T>(&self, action: HostAction, value: Option<T>) -> Result<T> {
+        value.ok_or_else(|| {
+            let id = &self.info.method_id;
+            DagMlError::RuntimeValidation(format!(
+                "the host of `{id}` gave no answer to {action:?}"
+            ))
+        })
+    }
+
+    fn fitted(self: &Arc<Self>, action: HostAction, answer: HostAnswer) -> Result<Fitted> {
+        Ok(Fitted::Host(HostState {
+            handle: self.answered(action, answer.handle)?,
+            classes: answer.classes,
+            node: Arc::clone(self),
+        }))
+    }
+
+    pub(super) fn fit(self: &Arc<Self>, rows: HostRows<'_>) -> Result<Fitted> {
+        let answer = self.call(HostAction::Fit, None, rows, None)?;
+        self.fitted(HostAction::Fit, answer)
+    }
+
+    pub(super) fn load(self: &Arc<Self>, state: &[u8]) -> Result<Fitted> {
+        let rows = HostRows::default();
+        let answer = self.call(HostAction::Load, None, rows, Some(state))?;
+        self.fitted(HostAction::Load, answer)
+    }
+
+    pub(super) fn split(&self, rows: HostRows<'_>) -> Result<Vec<dag_ml_core::SplitFoldIndices>> {
+        let answer = self.call(HostAction::Split, None, rows, None)?;
+        Ok(answer.folds)
+    }
+}
+
+/// A fitted model that the host keeps.
+pub(super) struct HostState {
+    node: Arc<HostNode>,
+    handle: u64,
+    classes: Option<Vec<i64>>,
+}
+
+impl Drop for HostState {
+    fn drop(&mut self) {
+        let rows = HostRows::default();
+        // A worker that stopped has no handle to free.
+        let _ = self
+            .node
+            .call(HostAction::Release, Some(self.handle), rows, None);
+    }
+}
+
+impl HostState {
+    fn block(
+        &self,
+        action: HostAction,
+        x: &NumericMatrix,
+        sample_ids: &[SampleId],
+    ) -> Result<Option<NumericMatrix>> {
+        let rows = HostRows {
+            x: Some(x),
+            sample_ids,
+            ..HostRows::default()
+        };
+        let answer = self.node.call(action, Some(self.handle), rows, None)?;
+        if let Some(values) = &answer.values {
+            if values.rows != x.rows || values.values.len() != values.rows * values.cols {
+                let id = &self.node.info.method_id;
+                return Err(DagMlError::RuntimeValidation(format!(
+                    "`{id}` returned {} rows for {} in {action:?}",
+                    values.rows, x.rows
+                )));
+            }
+        }
+        Ok(answer.values)
+    }
+
+    fn required(
+        &self,
+        action: HostAction,
+        x: &NumericMatrix,
+        sample_ids: &[SampleId],
+    ) -> Result<NumericMatrix> {
+        let block = self.block(action, x, sample_ids)?;
+        self.node.answered(action, block)
+    }
+}
+
+pub(super) enum Fitted {
+    Native(Estimator),
+    Host(HostState),
+}
+
+impl Fitted {
+    /// The state of a method that no host has: a filter, or a step with a row parameter.
+    pub(super) fn native(&self) -> Result<&Estimator> {
+        match self {
+            Self::Native(estimator) => Ok(estimator),
+            Self::Host(state) => Err(DagMlError::RuntimeValidation(format!(
+                "`{}` cannot do this in the host",
+                state.node.info.method_id
+            ))),
+        }
+    }
+
+    pub(super) fn transform(
+        &self,
+        context: &Context,
+        x: &NumericMatrix,
+        sample_ids: &[SampleId],
+    ) -> Result<NumericMatrix> {
+        match self {
+            Self::Native(estimator) => {
+                let x = matrix(x)?;
+                operator_clock(|| estimator.transform(context, x))
+                    .map(owned)
+                    .map_err(|error| operator_error("transform", error))
+            }
+            Self::Host(state) => state.required(HostAction::Transform, x, sample_ids),
+        }
+    }
+
+    pub(super) fn inverse_transform(
+        &self,
+        context: &Context,
+        x: &NumericMatrix,
+    ) -> Result<NumericMatrix> {
+        match self {
+            Self::Native(estimator) => {
+                let x = matrix(x)?;
+                operator_clock(|| estimator.inverse_transform(context, x))
+                    .map(owned)
+                    .map_err(|error| operator_error("inverse transform of a prediction", error))
+            }
+            Self::Host(state) => state.required(HostAction::InverseTransform, x, &[]),
+        }
+    }
+
+    pub(super) fn predict(&self, context: &Context, rows: &NumericView) -> Result<NumericMatrix> {
+        match self {
+            Self::Native(estimator) => {
+                let x = matrix(&rows.x)?;
+                operator_clock(|| estimator.predict(context, x))
+                    .map(owned)
+                    .map_err(|error| operator_error("predict", error))
+            }
+            Self::Host(state) => state.required(HostAction::Predict, &rows.x, &rows.sample_ids),
+        }
+    }
+
+    pub(super) fn predict_labels(&self, context: &Context, rows: &NumericView) -> Result<Vec<f64>> {
+        match self {
+            Self::Native(estimator) => {
+                let x = matrix(&rows.x)?;
+                operator_clock(|| estimator.predict_labels(context, x))
+                    .map(|labels| labels.into_iter().map(|label| label as f64).collect())
+                    .map_err(|error| operator_error("predict_labels", error))
+            }
+            Self::Host(_) => self.predict(context, rows).map(|labels| labels.values),
+        }
+    }
+
+    /// The classes and their probabilities, for a method that has them.
+    pub(super) fn predict_proba(
+        &self,
+        context: &Context,
+        method: &NativeMethod,
+        rows: &NumericView,
+    ) -> Result<Option<(Vec<i64>, NumericMatrix)>> {
+        let values = match self {
+            Self::Native(estimator) if method.capabilities.contains("predict_proba") => {
+                let x = matrix(&rows.x)?;
+                let values = operator_clock(|| estimator.predict_proba(context, x))
+                    .map_err(|error| operator_error("predict_proba", error))?;
+                Some(owned(values))
+            }
+            Self::Native(_) => None,
+            Self::Host(state) => {
+                state.block(HostAction::PredictProba, &rows.x, &rows.sample_ids)?
+            }
+        };
+        values
+            .map(|values| Ok((self.classes()?, values)))
+            .transpose()
+    }
+
+    pub(super) fn classes(&self) -> Result<Vec<i64>> {
+        match self {
+            Self::Native(estimator) => estimator
+                .classes()
+                .map_err(|error| native_error("classes", error)),
+            Self::Host(state) => {
+                let classes = state.classes.clone();
+                state.node.answered(HostAction::Fit, classes)
+            }
+        }
+    }
+
+    /// The state without its id, its address and its controller.
+    pub(super) fn export(
+        &self,
+        context: &Context,
+        method: &NodeMethod,
+        catalog: &NativeCatalog,
+        owner: &ControllerId,
+        scope: &str,
+    ) -> Result<(ArtifactRef, Vec<u8>)> {
+        let (bytes, descriptor) = match self {
+            Self::Native(estimator) => {
+                let bytes = estimator
+                    .to_n4me(context, method.allow_training_rows)
+                    .map_err(|error| native_error("export_n4me", error))?;
+                let descriptor = inspect_descriptor(catalog, owner, &bytes)?;
+                (bytes, Some(descriptor))
+            }
+            Self::Host(state) => {
+                let rows = HostRows::default();
+                let handle = Some(state.handle);
+                (
+                    state
+                        .node
+                        .call(HostAction::Export, handle, rows, None)?
+                        .state,
+                    None,
+                )
+            }
+        };
+        let native = descriptor.is_some();
+        let (kind, folder, suffix) = match native {
+            true => (NATIVE_ESTIMATOR_ARTIFACT_KIND, "methods", "n4me"),
+            false => (HOST_ESTIMATOR_ARTIFACT_KIND, "host", "state"),
+        };
+        let artifact = ArtifactRef {
+            id: ArtifactId::new(format!("artifact:n4m:{scope}:refit"))?,
+            kind: kind.to_string(),
+            controller_id: owner.clone(),
+            backend: Some(ArtifactBackend::Raw),
+            uri: Some(format!("{folder}/{}.{suffix}", scope.replace(':', "_"))),
+            content_fingerprint: Some(format!("{:x}", Sha256::digest(&bytes))),
+            size_bytes: Some(bytes.len() as u64),
+            plugin: (!native).then(|| method.method_id.clone()),
+            plugin_version: None,
+            abi_major: native.then_some(METHODS_ABI_MAJOR),
+            abi_min_minor: native.then_some(METHODS_N4ME_MIN_ABI_MINOR),
+            native_predictor_descriptor: None,
+            native_estimator_descriptor: descriptor,
+        };
+        artifact.validate()?;
+        Ok((artifact, bytes))
+    }
+}

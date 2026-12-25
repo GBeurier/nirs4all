@@ -41,6 +41,17 @@
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for
   revision checks and the requirements for prediction.
+- A recipe in the DAG-ML DSL takes operators of the libraries of a host language, beside
+  those of Methods: transforms, regressors, classifiers, splitters and steps on the target.
+  Core keeps the folds, the selection, the refit and the scores, and calls the host for each
+  fit, transform and prediction. In Python, `run_pipeline(data, steps, host=SklearnHost())`
+  accepts scikit-learn classes and objects in `steps`. In Rust, implement
+  `nirs4all::methods::host::Host` and run inside `with_hosts`. A run takes one host for each
+  language, and `python:` or `r:` before the name of an operator chooses its host. An
+  operator with an empty `random_state` receives a seed made from the seed of the run, the
+  step and the fold, so a second run gives the same numbers; the warnings of the outcome give
+  this seed. Prediction and retraining need the same hosts. An operator without a host is
+  refused, as before, before any fit.
 - A recipe in the DAG-ML DSL accepts `tuning`: one search over the generated pipelines
   and the numeric parameters of their models, in Python, R, Octave, Node.js and Rust,
   with the trials and the winner that the Python SDK gives. The outcome holds each
