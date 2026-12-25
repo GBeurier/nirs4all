@@ -810,6 +810,7 @@ fn stored_recipe_retrain_works_in_both_directions() {
         let produced = retrain_n4a_native(
             wasm_container,
             NativeRetrainRequest {
+                mode: RetrainMode::Full,
                 record,
                 runtime: runtime(&q),
                 run_id: RUN_ID,
@@ -819,7 +820,7 @@ fn stored_recipe_retrain_works_in_both_directions() {
             },
         )
         .unwrap();
-        let outcome = serde_json::to_value(&produced.training.outcome).unwrap();
+        let outcome = serde_json::to_value(&produced.outcome).unwrap();
         assert!(
             phases(&outcome)
                 .is_superset(&BTreeSet::from(["FIT_CV".to_owned(), "REFIT".to_owned()])),

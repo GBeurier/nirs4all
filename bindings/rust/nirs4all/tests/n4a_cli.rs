@@ -778,6 +778,65 @@ fn retrain_uses_the_owner_api_and_leaves_the_source_unchanged() {
     assert!(!refused.exists());
 }
 
+#[test]
+fn a_transfer_reports_no_score_and_needs_an_archive() {
+    let Some(runtime) = runtime() else { return };
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let source = produce(directory, &fixtures(), &runtime, false);
+    let input = write_json(directory, "train-v2.json", &fixtures().train_v2);
+    let step = json!({"method_id": "models.regularized.ridge", "role": "regressor",
+        "params": {"alpha": 9.0, "scale_x": false}});
+    let step = write_json(directory, "step.json", &step);
+    let (made, output) = (directory.join("moved.n4a"), directory.join("moved.json"));
+    let base = [
+        ["n4a-retrain", "--archive"],
+        [s(&source.archive), "--input"],
+        [s(&input), "--expected-archive-sha256"],
+        [&source.sha256, "--run-id"],
+        ["run:cli:transfer", "--container-id"],
+        ["cli-transfer", "--destination"],
+        [s(&made), "--methods-library"],
+        [s(&runtime.library), "--methods-library-sha256"],
+        [&runtime.sha256, "--output"],
+        [s(&output), "--mode"],
+    ]
+    .concat();
+    let with = |extra: &[&'static str]| -> Vec<String> {
+        base.iter().chain(extra).map(|a| a.to_string()).collect()
+    };
+    let new_model = |mode| [with(&[mode, "--new-model"]), vec![s(&step).into()]].concat();
+    for (args, reason) in [
+        (with(&["finetune"]), "mode must be full or transfer"),
+        (new_model("full"), "new_model needs mode transfer"),
+    ] {
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        assert!(refuses(&args, &output).contains(reason));
+        assert!(!made.exists());
+    }
+    let args = new_model("transfer");
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let report = succeeds(&args, &output);
+    assert_eq!(report["archive_sha256"], sha256_file(&made).as_str());
+    assert_eq!(report["training_source_id"], "spectra");
+    assert!(report["training_outcome"].is_null());
+    assert_eq!(report["warnings"], json!([]));
+    assert_eq!(report["entrypoints"], json!(["predict-external"]));
+
+    // The JSON route has no transfer.
+    let pair = json!({"model": {}, "dataset": {}, "mode": "transfer"});
+    let pair = write_json(directory, "pair.json", &pair);
+    let refused = directory.join("refused.json");
+    let args = [
+        "pipeline-retrain",
+        "--input",
+        s(&pair),
+        "--output",
+        s(&refused),
+    ];
+    assert!(refuses(&args, &refused).contains("a transfer needs a .n4a file"));
+}
+
 /// `fit_inputs.target_source` names the second source of the record as the
 /// paired reference of a transfer step. The archive then predicts from the
 /// features alone, and a retrain reads its own reference.

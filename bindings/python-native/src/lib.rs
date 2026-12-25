@@ -1040,6 +1040,7 @@ fn retrain_n4a_native_with_view<'py>(
             let produced = core_retrain_n4a_native(
                 &container,
                 NativeRetrainRequest {
+                    mode: Default::default(),
                     record,
                     runtime: NativeRuntime {
                         library: Path::new(methods_library_path),
@@ -1052,7 +1053,7 @@ fn retrain_n4a_native_with_view<'py>(
                 },
             )
             .map_err(|e| e.to_string())?;
-            let view = n4a_view_json(&produced.container, &produced.training)?;
+            let view = produced.view_json()?;
             Ok((produced.container.into_archive_bytes(), view))
         })
         .map_err(|detail| n4a_error("retraining", detail))?;

@@ -27,7 +27,8 @@ pub use crate::native_pipeline_contract::{
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::bind_reference_source;
 use crate::n4a_owner_portable::{
-    canonical_export_training_request, check_training_retention, provider_linear_facts,
+    canonical_export_training_request, check_training_retention, provider_linear_facts, StoredFit,
+    UnscoredRetrain, PREDICTION_NAMES_METADATA, TRANSFER_OF_METADATA,
 };
 
 /// Execute a ranked selection pipeline from its JSON recipe, using the
@@ -77,27 +78,25 @@ pub(crate) fn former_recipe(
         serde::Deserialize::deserialize(outcome).map_err(|e| e.to_string())?;
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    retrain_recipe(recipe, &outcome)
+    retrain_recipe(recipe, &StoredFit::Scored(Box::new(outcome)))
 }
 
 /// The recipe of a retrain: each step names the values that its refit state holds and that the
 /// recipe and the selected candidate would not give any more. Needs a configured Methods runtime.
 pub(crate) fn retrain_recipe(
     mut recipe: NativePipelineRecipe,
-    outcome: &TrainingOutcome,
+    fit: &StoredFit,
 ) -> Result<NativePipelineRecipe, String> {
     let (first, last) = (recipe.splitter().is_some(), recipe.steps.len() - 1);
-    for record in &outcome.execution_bundle.refit_artifacts {
-        let index = record.node_id.as_str().strip_prefix("transform:");
+    for (node_id, state) in fit.states() {
+        let index = node_id.as_str().strip_prefix("transform:");
         let index = index.and_then(|index| index.parse::<usize>().ok());
         let step = &mut recipe.steps[index.map_or(last, |index| index + usize::from(first))];
         let known = n4m::roles::method_info(&step.method_id).map_err(|e| e.to_string())?;
-        let plan = &outcome.effective_plan.node_plans[&record.node_id];
-        let mut given = plan.params.clone();
+        let mut given = fit.plan().node_plans[node_id].params.clone();
         given.retain(|name, _| known.params.iter().any(|param| &param.name == name));
         let class = format!("n4m:{}", step.method_id);
         let token = serde_json::json!({"class": class, "params": given});
-        let state = &outcome.execution_bundle.raw_artifact_payloads[&record.artifact.id];
         let named = crate::n4m_roles::name_former_defaults(token, state)?;
         let mut named = named["params"].as_object().cloned().unwrap_or_default();
         named.retain(|name, _| !given.contains_key(name));
@@ -275,39 +274,54 @@ pub fn train_native_pipeline_for_export(
 /// `prediction_names` names its outputs, as in [`run_pipeline`]: the response
 /// columns (time and event of a survival model) are not what it predicts.
 /// The folds of the record serve out-of-fold predictions, which this omits.
+/// A `retrain` takes any number of rows, repetitions and a classifier. Its outputs
+/// are the targets of the model, unless the saved model had names of its own.
+/// Returns the package, and what the fit did not use.
 pub(crate) fn fit_unscored_pipeline(
     record: &Value,
     source_id: &str,
     recipe: &NativePipelineRecipe,
-    prediction_names: &[String],
+    prediction_names: Option<&[String]>,
+    retrain: Option<UnscoredRetrain>,
     library: &Path,
     run_id: &str,
-) -> Result<dag_ml_core::InitialFullRefitPackage, String> {
+) -> Result<(dag_ml_core::InitialFullRefitPackage, Vec<String>), String> {
     use dag_ml_core as dag;
-    if recipe.splitter().is_some() || recipe.steps.last().is_none_or(|s| s.role != "regressor") {
+    if retrain.is_none()
+        && (recipe.splitter().is_some()
+            || recipe.steps.last().is_none_or(|s| s.role != "regressor"))
+    {
         return Err("an unscored archive requires one regressor and no splitter".into());
     }
     let (dataset, _) =
         nirs4all_io_core::public_dataset::masked_matrix_dataset_package(record, source_id)?;
     let provider = DatasetPackageMethodsProvider::for_recipe(&dataset, record, source_id, recipe)?;
-    let facts = provider_linear_facts(&dataset, &provider)?;
-    check_prediction_names(prediction_names, recipe, &facts.target_names)?;
+    let mut facts = provider_linear_facts(&dataset, &provider)?;
+    if let Some(names) = prediction_names {
+        check_prediction_names(names, recipe, &facts.target_names)?;
+    }
+    if retrain.is_some() {
+        facts.declared_folds.clear();
+    }
     let mut recipe = recipe.clone();
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
-    let mut request = crate::methods_contracts::lower_native_pipeline(&facts, &recipe, &manifests)?;
+    let mut request =
+        crate::methods_contracts::lower_pipeline(&facts, &recipe, &manifests, retrain.is_some())?;
     request.campaign.split_invocation = None;
     let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
-    for (key, value) in [
-        ("raw_source_schema", schema),
-        (
-            crate::n4a_owner_portable::PREDICTION_NAMES_METADATA,
-            serde_json::json!(prediction_names),
-        ),
-    ] {
-        request.campaign.metadata.insert(key.into(), value);
+    let names = match prediction_names {
+        Some(names) => names.to_vec(),
+        None => request.options.outputs[0].target_names.clone(),
+    };
+    let metadata = &mut request.campaign.metadata;
+    metadata.insert("raw_source_schema".into(), schema);
+    metadata.insert(PREDICTION_NAMES_METADATA.into(), serde_json::json!(names));
+    let UnscoredRetrain { transfer_of, kept } = retrain.unwrap_or_default();
+    if let Some(source) = transfer_of {
+        metadata.insert(TRANSFER_OF_METADATA.into(), source.into());
     }
-    let names = Some(prediction_names.to_vec());
-    let (controllers, _store) = prepare_operation(&mut request, &provider, library, names)?;
+    let (controllers, store) = prepare_operation(&mut request, &provider, library, Some(names))?;
+    store.keep(kept);
     let fit = || -> dag::Result<dag::InitialFullRefitPackage> {
         let mut registry = dag::ControllerRegistry::new();
         for manifest in &request.controller_manifests {
@@ -335,7 +349,8 @@ pub(crate) fn fit_unscored_pipeline(
         })?;
         Ok(execution.package)
     };
-    fit().map_err(|e| e.to_string())
+    let package = fit().map_err(|e| e.to_string())?;
+    Ok((package, provider.unused_input_warnings()))
 }
 
 fn check_prediction_names(

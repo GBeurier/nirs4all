@@ -37,7 +37,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use n4m::roles::{self, Estimator, FitInputs, ParamType, ParamValue, Params};
 use n4m::{Context, MatrixRef};
@@ -327,6 +327,7 @@ pub fn register_host_feature_store(
         features: Mutex::default(),
         exported: Mutex::default(),
         hydrated: Mutex::default(),
+        kept: OnceLock::new(),
         fitted_classes: Mutex::default(),
         row_branches: graph.map(row_branch::row_branches).transpose()?,
         borrowed_fits: Mutex::default(),
@@ -667,6 +668,8 @@ struct SharedState {
     features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,
     exported: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
     hydrated: Mutex<BTreeMap<u64, Vec<u8>>>,
+    /// Steps of a saved model that a REFIT loads instead of fitting them.
+    kept: OnceLock<BTreeMap<dag_ml_core::NodeId, Vec<u8>>>,
     // Same node/phase/fold take-once key as the linear classifier hook.
     // Keep it past the scheduler context so the training bank can take it.
     fitted_classes: FittedClasses,
@@ -925,6 +928,13 @@ impl NodeMethod {
                     .map_err(|error| operator_error("fit", error))
             },
         )?;
+        Ok(estimator)
+    }
+
+    fn import(&self, context: &Context, state: &[u8]) -> Result<Estimator> {
+        let estimator = Estimator::from_n4me(context, state)
+            .map_err(|error| native_error("import_n4me", error))?;
+        self.check_imported(context, &estimator)?;
         Ok(estimator)
     }
 
@@ -1392,10 +1402,7 @@ impl MethodsEstimatorController {
             .map_err(|_| lock_poisoned("hydrated N4ME"))?
             .remove(&handle.handle)
             .ok_or_else(|| missing("N4ME bytes hydrated by this controller registration"))?;
-        let estimator = Estimator::from_n4me(context, &bytes)
-            .map_err(|error| native_error("import_n4me", error))?;
-        method.check_imported(context, &estimator)?;
-        Ok(estimator)
+        method.import(context, &bytes)
     }
 
     fn result(
@@ -1507,7 +1514,12 @@ impl MethodsEstimatorController {
         let context = Context::new().map_err(|error| native_error("context_create", error))?;
         let (estimator, artifact) = match task.phase {
             Phase::FitCv | Phase::Refit => {
-                let estimator = method.fit(&context, &features.fit, &features.layout, task)?;
+                let kept = self.shared.kept.get();
+                let kept = kept.and_then(|states| states.get(&task.node_plan.node_id));
+                let estimator = match kept {
+                    Some(state) => method.import(&context, state)?,
+                    None => method.fit(&context, &features.fit, &features.layout, task)?,
+                };
                 let artifact = (task.phase == Phase::Refit)
                     .then(|| self.refit_artifact(task, &context, &estimator, method))
                     .transpose()?;
@@ -2738,6 +2750,7 @@ mod tests {
             features: Mutex::default(),
             exported: Mutex::default(),
             hydrated: Mutex::default(),
+            kept: OnceLock::new(),
             fitted_classes: Mutex::default(),
             row_branches: None,
             borrowed_fits: Mutex::default(),

@@ -10,12 +10,13 @@ use serde_json::{json, Value};
 mod support;
 use support::*;
 
-fn retrain(source: &OwnedN4a, record: &Value, label: &str) -> NativeProduction {
+fn retrain(source: &OwnedN4a, record: &Value, label: &str) -> NativeRetrained {
     let library = library();
     let sha = std::env::var("N4M_EXPECTED_LIBRARY_SHA256").unwrap();
     retrain_n4a_native(
         source,
         NativeRetrainRequest {
+            mode: RetrainMode::Full,
             record: &serde_json::to_vec(record).unwrap(),
             runtime: NativeRuntime {
                 library: &library,
@@ -67,14 +68,14 @@ fn retrain_takes_recipe_and_source_from_the_validated_package() {
             old.template.campaign.metadata["native_pipeline_recipe"]
         );
         assert_ne!(new.data_identities, old.data_identities);
-        assert_eq!(produced.training.source_id, "spectra");
+        assert_eq!(produced.source_id, "spectra");
         assert_eq!(
             new.output_bindings[0].target_names,
             expected_names(selected)
         );
         // The view is the actual new fit, not the stored one.
         assert_eq!(
-            produced.training.outcome.outcome_fingerprint,
+            produced.outcome.unwrap().outcome_fingerprint,
             new.training_outcome.outcome_fingerprint
         );
         let external = serde_json::to_vec(&record("future", 5, false, false)).unwrap();

@@ -12,7 +12,8 @@ use dag_ml_core::artifact_facets::*;
 #[cfg(test)]
 use dag_ml_core::{ArtifactLoadMode, SampleId};
 use dag_ml_core::{
-    ExternalDataPlanEnvelope, NumericView, RunId, SampleRelationSet, TrainingReplayOutcome,
+    ExternalDataPlanEnvelope, NumericView, RunId, SampleRelationSet, TrainingOutcome,
+    TrainingReplayOutcome,
 };
 use nirs4all_io_core::materialize::DatasetPackage;
 #[cfg(test)]
@@ -31,7 +32,10 @@ pub use crate::n4a_owner_portable::{
     NATIVE_ACTION_FEATURES,
 };
 use crate::native_methods_replay::configure_attested_methods_runtime;
-use crate::pipeline_workflow::{train_native_pipeline_for_export, NativePipelineRecipe};
+use crate::pipeline_workflow::{
+    fit_unscored_pipeline, retrain_recipe, train_native_pipeline_for_export, NativePipelineRecipe,
+    NativePipelineStep,
+};
 
 /// Explicit runtime identity; evaluated only after all static checks.
 #[derive(Clone, Copy)]
@@ -262,7 +266,13 @@ impl ModelPrediction {
         match &self.replay {
             FacetMethodsReplayOutcome::Predictor(replay) => serde_json::to_value(replay),
             FacetMethodsReplayOutcome::ChildRefit(replay) => serde_json::to_value(replay),
-            FacetMethodsReplayOutcome::InitialRefit(replay) => serde_json::to_value(replay),
+            FacetMethodsReplayOutcome::InitialRefit(replay, probabilities) => {
+                let mut value = serde_json::to_value(replay)?;
+                if !probabilities.is_empty() {
+                    value["classification_probabilities"] = serde_json::to_value(probabilities)?;
+                }
+                Ok(value)
+            }
         }
     }
 }
@@ -305,11 +315,12 @@ pub fn produce_unscored_n4a_native(
     let value = decode_record(request.record, request.memory_budget)?;
     normalized_record(&value)?;
     configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
-    let package = crate::pipeline_workflow::fit_unscored_pipeline(
+    let (package, _) = fit_unscored_pipeline(
         &value,
         request.source_id,
         request.recipe,
-        prediction_names,
+        Some(prediction_names),
+        None,
         request.runtime.library,
         request.run_id,
     )
@@ -460,6 +471,7 @@ pub fn produce_n4a_native_with_view(
 /// New training bytes for a stored model. Recipe and source come from the
 /// validated owner package of `container`, never from the caller.
 pub struct NativeRetrainRequest<'a> {
+    pub mode: RetrainMode,
     pub record: &'a [u8],
     pub runtime: NativeRuntime<'a>,
     pub run_id: &'a str,
@@ -468,13 +480,70 @@ pub struct NativeRetrainRequest<'a> {
     pub memory_budget: N4aMemoryBudget,
 }
 
-/// Fit the stored recipe on `request.record` and seal a new archive, through
-/// the producer and its native policy. `container` stays immutable; the result
-/// is a new model, not a continuation of the stored fit.
+#[derive(Clone, Debug, Default)]
+pub enum RetrainMode {
+    /// Every step is fitted again.
+    #[default]
+    Full,
+    /// The fitted transformers and selectors are kept. Filters and augmenters run
+    /// again, and the model, or `new_model`, is fitted.
+    Transfer {
+        new_model: Option<NativePipelineStep>,
+    },
+}
+
+const NEW_MODEL: &str = "new_model must be one regressor or classifier step with fixed parameters";
+
+impl RetrainMode {
+    /// The mode that a host names, with the JSON text of its new model.
+    pub fn parse(
+        mode: &str,
+        new_model: Option<&str>,
+        budget: N4aMemoryBudget,
+    ) -> ActionResult<Self> {
+        let refuse = |reason: &str| Err(NativeActionError::Record(reason.into()));
+        match (mode, new_model) {
+            ("full", None) => Ok(Self::Full),
+            ("full", _) => {
+                refuse("new_model needs mode transfer: a full retrain fits the stored recipe")
+            }
+            ("transfer", text) => Ok(Self::Transfer {
+                new_model: text
+                    .map(|text| parse_closed_json(text, NEW_MODEL, budget))
+                    .transpose()?,
+            }),
+            _ => refuse("mode must be full or transfer"),
+        }
+    }
+}
+
+/// A new model from a stored one.
+pub struct NativeRetrained {
+    pub container: OwnedN4a,
+    pub source_id: String,
+    /// `None` for a fit without folds, which has no score.
+    pub outcome: Option<TrainingOutcome>,
+    /// Rows of the record that the fit did not use.
+    pub warnings: Vec<String>,
+}
+
+impl NativeRetrained {
+    /// The view of [`n4a_view_json`]; its outcome is null for a fit without folds.
+    pub fn view_json(&self) -> Result<String, String> {
+        let outcome = serde_json::to_value(&self.outcome).map_err(|e| e.to_string())?;
+        model_view_json(&self.container, outcome, &self.source_id)
+    }
+}
+
+/// Fit the stored recipe on `request.record` and seal a new archive. A full retrain
+/// of a model with folds goes through the producer and its native policy. A transfer,
+/// or a model without folds, gives one fit of the selected configuration on every
+/// training row, without a score. `container` stays immutable; the result is a new
+/// model, not a continuation of the stored fit.
 pub fn retrain_n4a_native(
     container: &OwnedN4a,
     request: NativeRetrainRequest<'_>,
-) -> ActionResult<NativeProduction> {
+) -> ActionResult<NativeRetrained> {
     retrain_stored(
         &read_stored_training(container, request.memory_budget)?,
         request,
@@ -484,19 +553,83 @@ pub fn retrain_n4a_native(
 pub(crate) fn retrain_stored(
     stored: &StoredTraining,
     request: NativeRetrainRequest<'_>,
-) -> ActionResult<NativeProduction> {
-    configure_attested_methods_runtime(request.runtime.library, request.runtime.expected_sha256)?;
-    let (recipe, outcome) = (stored.recipe.clone(), &stored.view.outcome);
-    let recipe = crate::pipeline_workflow::retrain_recipe(recipe, outcome);
-    produce_n4a_native_with_view(NativeProduceRequest {
-        record: request.record,
-        source_id: &stored.view.source_id,
-        recipe: &recipe.map_err(NativeActionError::Record)?,
-        runtime: request.runtime,
-        run_id: request.run_id,
-        container_id: request.container_id,
-        embed_training_record: request.embed_training_record,
-        memory_budget: request.memory_budget,
+) -> ActionResult<NativeRetrained> {
+    let recipe = || {
+        configure_attested_methods_runtime(
+            request.runtime.library,
+            request.runtime.expected_sha256,
+        )?;
+        retrain_recipe(stored.recipe.clone(), &stored.fit).map_err(NativeActionError::Record)
+    };
+    if let (StoredFit::Scored(_), RetrainMode::Full) = (&stored.fit, &request.mode) {
+        let made = produce_n4a_native_with_view(NativeProduceRequest {
+            record: request.record,
+            source_id: &stored.source_id,
+            recipe: &recipe()?,
+            runtime: request.runtime,
+            run_id: request.run_id,
+            container_id: request.container_id,
+            embed_training_record: request.embed_training_record,
+            memory_budget: request.memory_budget,
+        })?;
+        return Ok(NativeRetrained {
+            container: made.container,
+            source_id: made.training.source_id,
+            warnings: made.training.outcome.warnings.clone(),
+            outcome: Some(made.training.outcome),
+        });
+    }
+    let value = decode_record(request.record, request.memory_budget)?;
+    let normalized = normalized_record(&value)?;
+    let (mut retrain, mut changed) = (UnscoredRetrain::default(), None);
+    if let RetrainMode::Transfer { new_model } = &request.mode {
+        let model =
+            |step: &NativePipelineStep| matches!(step.role.as_str(), "regressor" | "classifier");
+        if new_model.as_ref().is_some_and(|step| !model(step)) {
+            return Err(NativeActionError::Record(NEW_MODEL.into()));
+        }
+        stored.check_same_bands(&normalized)?;
+        changed = new_model.clone();
+        retrain = stored.transfer();
+    }
+    let mut recipe = recipe()?;
+    // The splitter and the other candidates have no part in a fit without folds.
+    recipe
+        .steps
+        .drain(..usize::from(recipe.splitter().is_some()));
+    let mut model = recipe
+        .steps
+        .pop()
+        .expect("a stored recipe ends with a model");
+    model.params.extend(stored.fit.selected_params());
+    let names = match changed {
+        Some(_) => None,
+        None => stored.prediction_names(),
+    };
+    recipe.steps.push(changed.unwrap_or(model));
+    recipe.candidates = vec![BTreeMap::new()];
+    let (package, warnings) = fit_unscored_pipeline(
+        &value,
+        &stored.source_id,
+        &recipe,
+        names.as_deref(),
+        Some(retrain),
+        request.runtime.library,
+        request.run_id,
+    )
+    .map_err(|e| NativeActionError::Producer(NativePipelineProducerError::Training(e)))?;
+    Ok(NativeRetrained {
+        container: seal_model_facets(
+            request.record,
+            &value,
+            build_initial_refit_artifact_facets(&package)?,
+            request.container_id,
+            request.embed_training_record,
+            request.memory_budget,
+        )?,
+        source_id: stored.source_id.clone(),
+        outcome: None,
+        warnings,
     })
 }
 

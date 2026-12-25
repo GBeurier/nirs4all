@@ -183,9 +183,14 @@ fn with_host<T, E: fmt::Display>(
 pub struct N4aSealed {
     bytes: Vec<u8>,
     view_json: String,
+    warnings: Vec<String>,
 }
 #[wasm_bindgen]
 impl N4aSealed {
+    /// What the fit did not use.
+    pub fn warnings(&self) -> Vec<String> {
+        self.warnings.clone()
+    }
     /// The archive. It moves out: a second call returns an empty array.
     pub fn take_bytes(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.bytes)
@@ -200,6 +205,7 @@ fn sealed(production: n4a_owner_native::NativeProduction) -> Result<N4aSealed, S
             &production.container,
             &production.training,
         )?,
+        warnings: production.training.outcome.warnings,
         bytes: production.container.into_archive_bytes().into_vec(),
     })
 }
@@ -256,6 +262,7 @@ pub fn n4a_produce(
                     Value::Null,
                     source_id,
                 )?,
+                warnings: Vec::new(),
                 bytes: container.into_archive_bytes().into_vec(),
             });
         }
@@ -283,7 +290,9 @@ impl N4aRetrainFacts {
         .map_err(|e| JsError::new(&e.to_string()))
     }
 
-    /// Fit the stored recipe on a new IO record and seal the result.
+    /// Fit the stored recipe on a new IO record and seal the result. The mode
+    /// `transfer` fits only the model, or the step of `new_model`.
+    #[allow(clippy::too_many_arguments)]
     pub fn retrain(
         &self,
         record: &[u8],
@@ -292,21 +301,31 @@ impl N4aRetrainFacts {
         embed_training_record: bool,
         memory_budget: Option<u64>,
         host: Function,
+        mode: &str,
+        new_model: Option<String>,
     ) -> Result<N4aSealed, JsError> {
         with_host(host, || {
-            n4a_owner_native::retrain_stored(
+            let budget = budget(memory_budget);
+            let mode = n4a_owner_native::RetrainMode::parse(mode, new_model.as_deref(), budget)
+                .map_err(|e| e.to_string())?;
+            let made = n4a_owner_native::retrain_stored(
                 &self.stored,
                 n4a_owner_native::NativeRetrainRequest {
+                    mode,
                     record,
                     runtime: loaded(),
                     run_id,
                     container_id,
                     embed_training_record,
-                    memory_budget: budget(memory_budget),
+                    memory_budget: budget,
                 },
             )
-            .map_err(|e| e.to_string())
-            .and_then(sealed)
+            .map_err(|e| e.to_string())?;
+            Ok::<_, String>(N4aSealed {
+                view_json: made.view_json()?,
+                warnings: made.warnings,
+                bytes: made.container.into_archive_bytes().into_vec(),
+            })
         })
     }
 }

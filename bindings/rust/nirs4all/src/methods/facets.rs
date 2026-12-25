@@ -145,7 +145,11 @@ mod facet_methods {
     pub enum FacetMethodsReplayOutcome {
         Predictor(Box<dag_ml_core::TrainingReplayOutcome>),
         ChildRefit(Box<dag_ml_core::PortableRefitReplayOutcomeV3>),
-        InitialRefit(Box<dag_ml_core::InitialRefitReplayOutcome>),
+        /// The outcome, and the class probabilities that it has no field for.
+        InitialRefit(
+            Box<dag_ml_core::InitialRefitReplayOutcome>,
+            Vec<dag_ml_core::ClassificationProbabilityBlock>,
+        ),
     }
 
     /// Explicit native execution consumes the private admitted value. Runtime
@@ -240,20 +244,24 @@ mod facet_methods {
                 let mut controllers = RuntimeControllerRegistry::new();
                 crate::methods::register_methods(&mut controllers, runtime)?;
                 let store = dag_ml_core::runtime::InMemoryArtifactStore::new();
-                Ok(FacetMethodsReplayOutcome::InitialRefit(Box::new(
-                    dag_ml_core::execute_initial_full_refit_prediction(
-                        dag_ml_core::InitialRefitReplayInput {
-                            package,
-                            envelope: envelopes.values().next().expect("admitted cohort"),
-                            output_ids,
-                            run_id,
-                            controllers: &controllers,
-                            data_provider: &provider,
-                            artifact_store: &store,
-                        },
-                    )?
-                    .outcome,
-                )))
+                let replay = dag_ml_core::execute_initial_full_refit_prediction(
+                    dag_ml_core::InitialRefitReplayInput {
+                        package,
+                        envelope: envelopes.values().next().expect("admitted cohort"),
+                        output_ids,
+                        run_id,
+                        controllers: &controllers,
+                        data_provider: &provider,
+                        artifact_store: &store,
+                    },
+                )?;
+                let results = replay.results.into_iter();
+                Ok(FacetMethodsReplayOutcome::InitialRefit(
+                    Box::new(replay.outcome),
+                    results
+                        .flat_map(|result| result.classification_probabilities)
+                        .collect(),
+                ))
             }
             _ => Err(unsupported_payload("admitted native request combination")),
         }

@@ -22,7 +22,7 @@ use crate::n4a_native_package::{open_native_package, LoadedNativePackage};
 use crate::n4a_owner_native::{
     parse_native_recipe_json, predict_n4a_model, produce_n4a_native_with_view,
     produce_unscored_n4a_native, retrain_n4a_native, NativeActionRequest, NativeInput,
-    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy,
+    NativeProduceRequest, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy, RetrainMode,
 };
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::{
@@ -283,6 +283,8 @@ fn options(
             "embed-training-record",
             "methods-library",
             "methods-library-sha256",
+            "mode",
+            "new-model",
             "output",
             "memory-budget-bytes",
         ],
@@ -1022,6 +1024,12 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             serde_json::from_str(&read_json_transport(Path::new(required(values, "input")?))?)?;
         let result = match command {
             "pipeline-retrain" | "native-multimodal-retrain" => {
+                if record.get("mode").or(record.get("new_model")).is_some() {
+                    return Err(format!(
+                        "{command} fits every step again; a transfer needs a .n4a file"
+                    )
+                    .into());
+                }
                 if record.as_object().is_none_or(|fields| {
                     fields.len()
                         != 2 + usize::from(
@@ -2327,9 +2335,19 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
     let record = read_budgeted(Path::new(required(values, "input")?), budget, "record")?;
     let run_id = text_option(values, "run-id")?;
     let embed = bool_option(values, "embed-training-record")?;
-    let production = retrain_n4a_native(
+    let mode = match values.get("mode") {
+        Some(_) => text_option(values, "mode")?,
+        None => "full",
+    };
+    let new_model = values
+        .get("new-model")
+        .map(|path| read_budgeted(Path::new(path), budget, "new model"))
+        .transpose()?;
+    let new_model = new_model.map(String::from_utf8).transpose()?;
+    let retrained = retrain_n4a_native(
         &source,
         NativeRetrainRequest {
+            mode: RetrainMode::parse(mode, new_model.as_deref(), budget)?,
             record: &record,
             runtime: NativeRuntime {
                 library: Path::new(required(values, "methods-library")?),
@@ -2345,10 +2363,11 @@ fn n4a_retrain(values: &BTreeMap<String, OsString>, budget: N4aMemoryBudget) -> 
         "n4a-retrain",
         values,
         &destinations,
-        &production.container,
+        &retrained.container,
         json!({
-            "training_source_id": production.training.source_id,
-            "training_outcome": production.training.outcome,
+            "training_source_id": retrained.source_id,
+            "training_outcome": retrained.outcome,
+            "warnings": retrained.warnings,
             "run_id": run_id, "embed_training_record": embed,
             "source_archive_sha256": source.receipt().container_sha256,
         }),

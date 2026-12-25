@@ -409,6 +409,17 @@ pub(crate) fn lower_native_pipeline(
     recipe: &NativePipelineRecipe,
     manifests: &[ControllerManifest],
 ) -> Result<TrainingRequest, String> {
+    lower_pipeline(facts, recipe, manifests, false)
+}
+
+/// [`lower_native_pipeline`]; `without_folds` asks for one fit on every row, whatever
+/// their number and their groups.
+pub(crate) fn lower_pipeline(
+    facts: &NativeLinearPipelineFacts,
+    recipe: &NativePipelineRecipe,
+    manifests: &[ControllerManifest],
+    without_folds: bool,
+) -> Result<TrainingRequest, String> {
     if recipe.steps.is_empty()
         || recipe.steps.len() > 32
         || recipe.candidates.is_empty()
@@ -425,7 +436,8 @@ pub(crate) fn lower_native_pipeline(
     if !recipe.has_model() && (recipe.candidates.len() != 1 || !recipe.candidates[0].is_empty()) {
         return Err("data operations require one fixed configuration".into());
     }
-    let refit_only = facts.target_names.is_empty()
+    let refit_only = without_folds
+        || facts.target_names.is_empty()
         || (recipe.procedure().is_some()
             && recipe.splitter().is_none()
             && facts.declared_folds.is_empty());

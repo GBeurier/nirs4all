@@ -28,7 +28,8 @@ pub use n4a_owner_native::{
     read_n4a_training_view, retrain_n4a_native, ModelPrediction, N4aTrainingView,
     NativeActionError, NativeActionReceipt, NativeActionRequest, NativeCalibration,
     NativeCalibrationOptions, NativeInput, NativePrediction, NativeProduceRequest,
-    NativeProduction, NativeRetrainRequest, NativeRuntime, NativeSchemaPolicy,
+    NativeProduction, NativeRetrainRequest, NativeRetrained, NativeRuntime, NativeSchemaPolicy,
+    RetrainMode,
 };
 pub mod multimodal_workflow;
 pub mod n4a;

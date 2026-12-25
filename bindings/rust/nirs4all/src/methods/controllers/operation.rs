@@ -23,6 +23,11 @@ fn materialize(rows: &NumericView) -> OperationRows {
 pub struct FeatureStore(pub(super) Arc<SharedState>);
 
 impl FeatureStore {
+    /// Fitted steps that the next REFIT loads, by node.
+    pub(crate) fn keep(&self, states: BTreeMap<dag_ml_core::NodeId, Vec<u8>>) {
+        self.0.kept.set(states).expect("a new feature store");
+    }
+
     /// The terminal input is the authorized REFIT handle, after filters,
     /// feature projection and any training-only augmentation.
     fn procedure(
