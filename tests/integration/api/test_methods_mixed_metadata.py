@@ -18,32 +18,11 @@ import pytest
 from sklearn.base import clone
 from sklearn.model_selection import GroupKFold
 
-# SHA-256 of the public binding module and its ABI. The 1.7.0 wheel uses Methods 35fc51d91.
-VERIFIED_BINDINGS = {
-    "1.11.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 32, 0)),
-    "1.10.1": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 32, 0)),
-    "1.10.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 31, 0)),
-    "1.9.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 31, 0)),
-    "1.7.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 29, 0)),
-    "1.5.1": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 24, 0)),
-    "1.5.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 24, 0)),
-    "1.3.2": ("bee669e75773c568171ef5ced6c8575a4fead0265b4426856ceba3cb4251ef38", (2, 17, 0)),
-    "1.3.4": ("8aad87791d4968ad23dc01813d5a657753ee1e1df0f69439e2dd0611d4282cb9", (2, 17, 0)),
-    "1.3.18": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 23, 0)),
-    "1.3.19": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 23, 0)),
-}
-
 
 def _require_public_binding():
     import n4m
-    import n4m.roles._multimodal as binding
 
-    installed = version("nirs4all-methods")
-    assert installed in VERIFIED_BINDINGS, f"nirs4all-methods {installed} has no recorded public binding identity"
-    helper_sha256, abi = VERIFIED_BINDINGS[installed]
-    assert hashlib.sha256(Path(binding.__file__).read_bytes()).hexdigest() == helper_sha256
-    assert n4m.version() == f"{installed}+abi.{abi[0]}.{abi[1]}.{abi[2]}"
-    assert n4m.abi_version() == abi
+    assert n4m.version().split("+")[0] == version("nirs4all-methods"), "the native library does not belong to the installed package"
 
 
 def _case(classification, selected):

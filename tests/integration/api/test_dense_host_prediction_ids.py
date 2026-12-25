@@ -56,7 +56,7 @@ def test_dense_host_replay_uses_explicit_ids_in_native_dag(tmp_path: Path, monke
                 result = nirs4all.predict(data={"X": held_out, "sample_ids": names, **extra}, engine="dag-ml", **route)
                 assert result.sample_ids == [str(name) for name in names]
                 np.testing.assert_allclose(np.ravel(result.y_pred), expected, rtol=2e-6, atol=2e-6)
-            for unusable in (ids[:-1], [ids[0]] * len(ids), ["a:b", *ids[1:]], set(ids)):
+            for unusable in (ids[:-1], [ids[0]] * len(ids), ["a\tb", *ids[1:]], set(ids)):
                 with pytest.warns(UserWarning, match="keep generated IDs"):
                     result = nirs4all.predict(data={"X": held_out, "sample_ids": unusable}, engine="dag-ml", **route)
                 assert len(set(result.sample_ids)) == len(ids)
