@@ -92,6 +92,14 @@ class Case:
     def predict(self, features, model, rows, new, new_sites):
         return model(features(self.x, rows, self.x[rows], self.sites[rows]), self.y[rows], features(self.x, rows, new, new_sites))
 
+    def each_site(self, features, model, rows, new, new_sites):
+        """One model for each site, fitted on the rows of the site alone."""
+        out = np.full(len(new), np.nan)
+        for name in np.unique(new_sites):
+            own, asked = rows[self.sites[rows] == name], new_sites == name
+            out[asked] = self.predict(features, model, own, new[asked], new_sites[asked])
+        return out
+
     def residual(self, features, rows, new, new_sites):
         """One PLS component, then a ridge on its out-of-fold errors: the halves alternate over
         the names sorted as text, and the steps learn again in each half."""
@@ -108,8 +116,9 @@ class Case:
         new = features(self.x, rows, new, new_sites)
         return base(x, self.y[rows], new) + ridge(x, target, new)
 
-    def run(self, features, model):
-        fit = self.residual if model is None else lambda features, *rest: self.predict(features, model, *rest)
+    def run(self, features, model, by_site=False):
+        one = self.each_site if by_site else self.predict
+        fit = self.residual if model is None else lambda features, *rest: one(features, model, *rest)
         oof = {}
         for label in sorted(set(self.folds[self.train])):
             rows, held = (self.train[(self.folds[self.train] == label) == side] for side in (False, True))
@@ -120,12 +129,14 @@ class Case:
             "rmse": rmse(values - self.y[self.train]),
             "oof": dict(zip(self.ids[self.train].tolist(), values.tolist(), strict=True)),
             "replay": fit(features, self.train, *new).tolist(),
+            "final": dict(zip(self.ids.tolist(), fit(features, self.train, self.x, self.sites).tolist(), strict=True)),
         }
 
 
-def anchor(path, case, features, model, wrong, *, others=(), patch=None):
-    """`others` are the candidates that lose, `wrong` the scores that a mistake would give."""
-    result = case.run(features, model)
+def anchor(path, case, features, model, wrong, *, others=(), patch=None, by_site=False):
+    """`others` are the candidates that lose, `wrong` the scores that a mistake would give.
+    With one model for each site (`by_site`), the anchor holds the final model on every row."""
+    result = case.run(features, model, by_site)
     wrong = {name: case.run(*form)["rmse"] for name, form in wrong.items()}
     assert all(abs(result["rmse"] - other) > MARGIN for other in wrong.values()), (path.name, result["rmse"], wrong)
     losers = [case.run(*form)["rmse"] for form in others]
@@ -138,6 +149,7 @@ def anchor(path, case, features, model, wrong, *, others=(), patch=None):
         },
         "selection": {"ranked_scores": sorted([result["rmse"], *losers]), "selected_patch": patch or {}},
         "oof": result["oof"],
+        **({"final": result["final"]} if by_site else {}),
         "other_scores": wrong,
         "replay": {"sample_ids": case.query["sample_ids"], "values": result["replay"]},
     }, 1)
@@ -201,10 +213,17 @@ def main() -> None:
         anchor(anchors / f"{name}.json", of, branch(steps, of), model, errors(steps, model, of))
     anchor(anchors / "native.branch.by_metadata.candidates.json", case, branch(same), ridge,
            errors(same, ridge), others=[(everywhere(snv), ridge)])
+    wrong = {
+        "steps_learn_from_all_rows": (lambda _, rows, new, __: scale(case.x[case.train], new), ridge, True),
+        "one_model_for_all_rows": (branch(same), ridge),
+        "no_step": (lambda _, __, new, ___: new, ridge, True),
+    }
+    anchor(anchors / "native.models.by_metadata.json", case, everywhere(scale), ridge, wrong, by_site=True)
     # The negative control: two rows with the label of the other must move the score.
-    moved = mistaken.run(branch(same, mistaken), pls)["rmse"]
-    assert abs(moved - case.run(branch(same), pls)["rmse"]) > MARGIN, moved
-    print("    two labels exchanged:", moved)
+    for features, model, by_site in ((lambda of: branch(same, of), pls, False), (lambda _: everywhere(scale), ridge, True)):
+        moved = mistaken.run(features(mistaken), model, by_site)["rmse"]
+        assert abs(moved - case.run(features(case), model, by_site)["rmse"]) > MARGIN, moved
+        print("    two labels exchanged:", moved)
 
 
 if __name__ == "__main__":

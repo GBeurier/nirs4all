@@ -13,7 +13,7 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>194</strong> of 200</td><td><strong>185</strong> of 200</td><td><strong>185</strong> of 200</td><td><strong>186</strong> of 200</td><td><strong>185</strong> of 200</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>197</strong> of 203</td><td><strong>188</strong> of 203</td><td><strong>188</strong> of 203</td><td><strong>189</strong> of 203</td><td><strong>188</strong> of 203</td></tr>
 <tr><td>Pending scenario</td><td>6</td><td>15</td><td>15</td><td>14</td><td>15</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>340</td><td>340</td><td>340</td><td>340</td></tr>
@@ -187,9 +187,11 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="#scenarios-native-finetune">native.finetune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-native-generator">native.generator</a></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td></tr>
 <tr><td><a href="#scenarios-native-groups">native.groups</a></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td><td><span class="sd-badge sd-outline-success sd-text-success">8/8</span></td></tr>
+<tr><td><a href="#scenarios-native-models">native.models</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
 <tr><td><a href="#scenarios-native-multimodal">native.multimodal</a></td><td><span class="sd-badge sd-outline-success sd-text-success">14/14</span></td><td><span class="sd-badge sd-outline-success sd-text-success">14/14</span></td><td><span class="sd-badge sd-outline-success sd-text-success">14/14</span></td><td><span class="sd-badge sd-outline-success sd-text-success">14/14</span></td><td><span class="sd-badge sd-outline-success sd-text-success">14/14</span></td></tr>
 <tr><td><a href="#scenarios-native-option">native.option</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-native-pending">native.pending</a></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/6</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/6</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/6</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/6</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/6</span></td></tr>
+<tr><td><a href="#scenarios-native-refusal">native.refusal</a></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td><td><span class="sd-badge sd-outline-success sd-text-success">1/1</span></td></tr>
 <tr><td><a href="#scenarios-native-registry">native.registry</a></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td><td><span class="sd-badge sd-outline-success sd-text-success">15/15</span></td></tr>
 <tr><td><a href="#scenarios-native-repeated-cv">native.repeated_cv</a></td><td><span class="sd-badge sd-outline-success sd-text-success">6/6</span></td><td><span class="sd-badge sd-outline-success sd-text-success">6/6</span></td><td><span class="sd-badge sd-outline-success sd-text-success">6/6</span></td><td><span class="sd-badge sd-outline-success sd-text-success">6/6</span></td><td><span class="sd-badge sd-outline-success sd-text-success">6/6</span></td></tr>
 <tr><td><a href="#scenarios-native-residual">native.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
@@ -405,6 +407,21 @@ The number of scenarios that each host passes. A family is the first part of the
 </details>
 
 <details>
+<summary>native.models: 2 scenarios</summary>
+<div id="scenarios-native-models">
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.models.by_metadata.unknown_group_refused.yaml">native.models.by_metadata.unknown_group_refused</a><br>No model answers for a new row of an unknown site<br><small>The expected result is a refusal.</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.models.by_metadata.yaml">native.models.by_metadata</a><br>One model for each site</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</details>
+
+<details>
 <summary>native.multimodal: 14 scenarios</summary>
 <div id="scenarios-native-multimodal">
 <div class="table-wrapper docutils container">
@@ -461,6 +478,20 @@ The number of scenarios that each host passes. A family is the first part of the
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.pending.rep_to_pp.yaml">native.pending.rep_to_pp</a><br>Repetitions reshaped into preprocessing views<br><small>All hosts. Pending: DAG-ML has no step that reshapes repetitions</small></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.pending.rep_to_sources.yaml">native.pending.rep_to_sources</a><br>Repetitions reshaped into sources<br><small>All hosts. Pending: DAG-ML has no step that reshapes repetitions</small></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
 <tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.pending.sample_augmentation.yaml">native.pending.sample_augmentation</a><br><code>sample_augmentation</code> with counts and random selection<br><small>All hosts. Pending: Core reads one Methods operator in this step, not a list of operators with options</small></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+</details>
+
+<details>
+<summary>native.refusal: 1 scenario</summary>
+<div id="scenarios-native-refusal">
+<div class="table-wrapper docutils container">
+<table class="docutils align-default">
+<thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/native.refusal.by_metadata_model_fold.yaml">native.refusal.by_metadata_model_fold</a><br>A fold without a training row of a site gives no model for the site<br><small>The expected result is a refusal.</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>

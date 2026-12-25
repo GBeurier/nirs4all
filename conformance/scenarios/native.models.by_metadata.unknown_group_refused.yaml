@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.models.by_metadata.unknown_group_refused
+title: "No model answers for a new row of an unknown site"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_metadata_scenarios.py"
+route: native
+data: data/native_sites_40x28.json
+query: data/native_sites_40x28.unknown.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        by_metadata: site
+        steps:
+          - {class: "n4m:preprocessing.scaling.standard_scale"}
+          - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+    - {merge: concat}
+expect:
+  outcome: {refused: 'a branch by metadata `site` has no group for 1 row(s): `nir-02` of `Brest`. The groups of the training rows are {"Albi", "Le Mans", "Sète"}'}

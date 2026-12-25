@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.refusal.by_metadata_model_fold
+title: "A fold without a training row of a site gives no model for the site"
+families: [T02]
+origin:
+  kind: new
+  ref: "tools/derive_metadata_scenarios.py"
+route: native
+data: data/native_sites_40x28.one_fold.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  generation: {profile: ordered-python-v1, seed: 42}
+  dsl:
+    - branch:
+        by_metadata: site
+        steps:
+          - {class: "n4m:preprocessing.scaling.standard_scale"}
+          - {model: {class: "n4m:models.regularized.ridge", params: {alpha: 1.0, scale_x: false}}}
+    - {merge: concat}
+# Fold b holds every row of Albi. A model of another site would invent the predictions of these rows.
+expect:
+  outcome: {refused: "the branch by 'site' fits one model for each group, and 1 fold has no training row for 'Albi' (fold:declared:1: 11 validation rows). Use folds that keep each group in training, or put one model after the merge."}
