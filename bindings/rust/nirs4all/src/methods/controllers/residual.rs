@@ -6,13 +6,16 @@ use std::collections::BTreeMap;
 use dag_ml_core::runtime::{NodeResult, NumericMatrix, NumericView, RuntimeController};
 use dag_ml_core::{
     ControllerCapability, ControllerFitScope, ControllerId, ControllerManifest, DagMlError,
-    HostControllerSpec, NodeKind, NodeTask, Result, RngPolicy,
+    HostControllerSpec, ModelInputPortSpec, NodeKind, NodeTask, Result, RngPolicy,
 };
 
 use crate::methods::contracts::{n4m_controller_id, N4mRole};
 
 /// DAG-ML computes the fusion itself: it holds no state and calls no operator.
 pub(crate) const METHODS_RESIDUAL_FUSION_CONTROLLER: &str = "controller:n4m.residual_fusion";
+
+/// The port where the learner of a residual model reads its features.
+const ORIGINAL: &str = "x_original";
 
 /// Let the native regressor learn residuals, and declare the fusion. Only a
 /// recipe with a residual model needs them, so the others keep their request.
@@ -22,6 +25,18 @@ pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -
         if Some(manifest.controller_id.as_str()) == regressor {
             let learns = ControllerCapability::ConsumesOofPredictions;
             manifest.capabilities.insert(learns);
+            // Without a step before it, the learner reads the dataset at this port.
+            if let Some(mut inputs) = manifest.model_input_spec()? {
+                let port = inputs.ports.iter().find(|port| port.name == "x");
+                inputs
+                    .ports
+                    .extend(port.cloned().map(|port| ModelInputPortSpec {
+                        name: ORIGINAL.into(),
+                        optional: true,
+                        ..port
+                    }));
+                manifest.data_requirements = Some(serde_json::to_value(inputs)?);
+            }
         }
     }
     let mut fusion = HostControllerSpec::new(
@@ -60,7 +75,6 @@ impl RuntimeController for ResidualFusion {
 /// The input of a node: the learner of a residual model also reads its base, so
 /// DAG-ML names its features `x_original`.
 pub(super) fn feature_port(task: &NodeTask) -> &'static str {
-    const ORIGINAL: &str = "x_original";
     let bindings = &task.node_plan.data_bindings;
     if bindings
         .iter()

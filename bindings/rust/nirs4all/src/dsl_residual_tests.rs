@@ -319,6 +319,25 @@ fn a_residual_model_competes_and_predicts_several_targets() {
     }
 }
 
+/// Both models scale the spectra themselves, so a scaler before them changes nothing.
+#[test]
+fn a_residual_model_reads_the_spectra_without_a_step_before_it() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let residual = json!({"residual": {
+        "base": {"class": PLS, "params": {"n_components": 1, "scale_x": true}},
+        "learner": {"class": RIDGE, "params": {"alpha": 0.3, "scale_x": true}},
+    }});
+    let data = full_table();
+    let alone = run(json!([residual]), &data).unwrap();
+    let scaled = run(json!([{"class": SCALE}, residual]), &data).unwrap();
+    assert_close(&oof_rows(&alone, 0), &oof_rows(&scaled, 0), "folds");
+    let rows = everything();
+    let new = predict_rows(&alone, &rows);
+    assert_close(&new, &predict_rows(&scaled, &rows), "new rows");
+}
+
 #[test]
 fn a_residual_step_changes_no_other_request() {
     if !crate::methods::test_runtime::available() {
