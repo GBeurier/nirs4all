@@ -143,6 +143,31 @@ def _warn_about_unsplit(results: list[RunResult]) -> None:
         )
 
 
+def _ranked_on_the_same_rows(results: list[RunResult]) -> list[RunResult]:
+    """Leave out of the ranking a pipeline that could not predict every row that another one predicts in cross-validation."""
+    unscored = [{name: frozenset(info.get("unscored_rows", ())) for name, info in result.per_dataset.items()} for result in results]
+    fewest: dict[str, frozenset[int]] = {}
+    for rows in unscored:
+        for name, missing in rows.items():
+            fewest[name] = min(fewest.get(name, missing), missing, key=len)
+    ranked, left_out = [], []
+    for result, rows in zip(results, unscored, strict=True):
+        if all(missing == fewest[name] for name, missing in rows.items()):
+            ranked.append(result)
+        else:
+            left_out.append((result, rows))
+    if left_out:
+        names = "; ".join(sorted(
+            f"{result.predictions.filter_predictions(load_arrays=False)[0]['config_name']} (no prediction for {max(map(len, rows.values()))} training rows)" for result, rows in left_out
+        ))
+        warnings.warn(
+            f"Not ranked, because their scores leave out rows that the other pipelines predict: {names}. "
+            "The best model is chosen among the pipelines with a score on the same rows. Run a pipeline alone to use its model.",
+            UserWarning, stacklevel=2,
+        )
+    return ranked
+
+
 class DagMLBatchResult(RunResult):
     """A normal result view whose child runs retain their own artifact identities."""
 
@@ -172,9 +197,11 @@ class DagMLBatchResult(RunResult):
                     if isinstance(info.get("run_predictions"), Predictions) and isinstance(aggregate.get("run_predictions"), Predictions):
                         aggregate["run_predictions"].merge_predictions(info["run_predictions"])
         super().__init__(predictions=predictions, per_dataset=per_dataset)
-        if any(result._ranked_predictions is not None for result in results):
+        ranked = _ranked_on_the_same_rows([result for result in results if not _is_unsplit(result)])
+        ranked += [result for result in results if _is_unsplit(result)]
+        if len(ranked) < len(results) or any(result._ranked_predictions is not None for result in results):
             self._ranked_predictions = Predictions()
-            for result in results:
+            for result in ranked:
                 self._ranked_predictions.merge_predictions(result._ranked_predictions or result.predictions)
 
     @property

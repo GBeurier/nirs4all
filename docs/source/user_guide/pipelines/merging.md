@@ -218,6 +218,10 @@ pipeline = [
 ]
 ```
 
+When all the rows of a site are in one fold, the cross-validation cannot predict them,
+and a warning gives their number. In a list of pipelines, such a pipeline is not ranked
+against the others, because its score leaves out rows that they predict.
+
 ## Sources
 
 See {doc}`multi_source`.

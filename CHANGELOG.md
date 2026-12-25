@@ -176,6 +176,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     chosen among the pipelines with a validation score. A warning names the
     others. SDK 1.10.0 compared a test score with a cross-validation error: in
     one example it chose the model without a splitter.
+- **Recheck a list of pipelines where a `by_metadata` branch won.** When all the
+  training rows of one site are in one fold, the cross-validation has no
+  prediction for this site. The score of the branch then left these rows out, and
+  was compared with scores on all rows. In one example the branch won with an
+  RMSECV of 0.66 on 32 rows, against 23.5 on 48 rows, and its test RMSE was 14.3.
+  Such a pipeline is now left out of the choice of the best model, with a warning
+  that gives the number of rows. Run it alone to use its model.
 - **Recheck a model that you took from the first row of `result.top()`.** After
   a cross-validation of several models, SDK 1.10.0 placed the final models by
   their test score. The first row could be the model with the worst

@@ -2250,7 +2250,8 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     # Per-sample criterion values: the first map seeds the envelope relations (native fan-out reads
     # partition values from it); the second is the adapter's sample_id→metadata map for branch_view.
     metadata_by_sample, sample_metadata = _branch_metadata(spectro, identity, mode, key, blank="None")
-    test_samples = _predictable_test_rows(spectro, key, metadata_by_sample[key], set(pool) - set(excluded), folds)
+    unscored: set[int] = set()
+    test_samples = _predictable_test_rows(spectro, key, metadata_by_sample[key], set(pool) - set(excluded), folds, unscored)
     group_by_sample = _split_group_grain(splitter, spectro, pool)
     if augmentation_by_sample is not None:
         samples = [int(sample) for sample in spectro.index_column("sample", {})]
@@ -2349,15 +2350,22 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
             result._ranked_predictions = _join_groups(predictions, winner_variant_id)  # noqa: SLF001
     from .native_results import separation_replay_manifest
 
+    if unscored:
+        result.per_dataset[spectro.name]["unscored_rows"] = sorted(unscored)
     replay_manifest = separation_replay_manifest(graph, key, outcome["refit_artifacts"])
     if replay_manifest is not None:
         result.per_dataset[spectro.name]["separation_replay"] = replay_manifest
     return result
 
 
-def _predictable_test_rows(spectro: Any, key: str, group_of: dict[int, str], fitted: Iterable[int], folds: list[tuple[list[int], list[int]]]) -> list[int]:
-    """Return the test rows of the groups that have a model. Warn about the rows that no model predicts."""
-    unscored: set[int] = set()
+def _predictable_test_rows(
+    spectro: Any, key: str, group_of: dict[int, str], fitted: Iterable[int], folds: list[tuple[list[int], list[int]]], unscored: set[int] | None = None,
+) -> list[int]:
+    """Return the test rows of the groups that have a model. Warn about the rows that no model predicts.
+
+    ``unscored`` receives the training rows without a cross-validation prediction.
+    """
+    unscored = set() if unscored is None else unscored
     for train, validation in folds:
         trained = {group_of[int(sample)] for sample in train}
         unscored.update(row for row in validation if group_of[int(row)] not in trained)
