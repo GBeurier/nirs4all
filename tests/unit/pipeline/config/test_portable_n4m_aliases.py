@@ -209,8 +209,8 @@ def test_group_sparse_recipe_rejects_unknown_parameter() -> None:
         ("n4m.SparseSIMPLS", [0.9908421322687999, 2.2185030364862115, 0.9364520576202217]),
         ("n4m.ECR", [1.1953068770625324, 2.0055006340124004, 0.4704252881332379]),
         ("n4m.ContinuumRegression", [0.9908421322688001, 2.21850303648621, 0.9364520576202217]),
-        # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (1.000001 a'a).
-        ("n4m.MIRPLS", [1.1845212449051223, 2.249790792971598, 0.2612902009884681]),
+        # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (a'a).
+        ("n4m.MIRPLS", [1.1845211240196742, 2.2497917373556984, 0.2612891568719764]),
     ],
 )
 def test_affine_recipe_held_out_matches_reference(alias: str, expected: list[float]) -> None:
