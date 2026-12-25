@@ -707,8 +707,14 @@ def predict_canonical_n4a(
         raise CanonicalN4aError("Core's physical-order sample ids differ from the replay block ids (missing or extra ids)")
     position = {sample_id: row for row, sample_id in enumerate(block_ids)}
     values = values[[position[sample_id] for sample_id in physical_ids]]
+    from nirs4all.pipeline.dagml.core_archive_replay import name_classes, replayed_probabilities
+
+    names = result["class_labels"]
+    y_proba, class_names = replayed_probabilities({**replay, "class_labels": names}, physical_ids) or (None, None)
     return PredictResult(
-        y_pred=values,
+        y_pred=name_classes(values, names),
+        y_proba=y_proba,
+        class_names=class_names,
         sample_ids=list(physical_ids),
         metadata={
             "engine": "native",

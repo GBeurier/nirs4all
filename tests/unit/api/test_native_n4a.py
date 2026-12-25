@@ -210,7 +210,7 @@ class Bridge:
         assert not archive_bytes.closed
         self.predict_calls.append({"archive_bytes": archive_bytes, **kwargs})
         replay = {"outputs": [{"predictions": [{"sample_ids": list(self.block), "values": [[value] for value in self.block.values()]}]}]}
-        result: dict[str, Any] = {"replay": replay, "receipt": {"kind": "stub-receipt"}}
+        result: dict[str, Any] = {"replay": replay, "receipt": {"kind": "stub-receipt"}, "class_labels": []}
         if self.physical_ids is not _OMIT:
             result["sample_ids"] = self.physical_ids
         return result

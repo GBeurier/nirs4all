@@ -122,7 +122,8 @@ def predict_core_methods_archive_v2(
             raise CoreArchiveReplayError("Core/DAG-ML/Methods native PLS phase archive replay failed") from error
 
     X, sample_ids = _normalize_dataset(data)
-    target_names = tuple(_single_binding(validation.package)["target_names"])
+    binding = _single_binding(validation.package)
+    target_names = tuple(binding["target_names"])
     metadata = {
         "engine": "core-native",
         "archive_path": str(candidate),
@@ -167,7 +168,7 @@ def predict_core_methods_archive_v2(
     except Exception as error:
         raise CoreArchiveReplayError("Core/DAG-ML/Methods Archive V2 replay failed") from error
     values = _decode_prediction(outcome, sample_ids, target_names=target_names)
-    return values, metadata
+    return name_classes(values, next(iter(binding.get("class_labels", ())), None)), metadata
 
 
 def validate_core_methods_archive_v2(
@@ -498,15 +499,20 @@ def _decode_prediction(
     return cast(np.ndarray, values)
 
 
-def replayed_probabilities(outcome: dict[str, Any], sample_ids: Sequence[str]) -> tuple[np.ndarray, list[int]] | None:
-    """Class probabilities of a native replay in ``sample_ids`` order, with the class ID of each column."""
+def name_classes(values: Any, names: Sequence[str] | None) -> np.ndarray:
+    """Give the class names of a model that learned text classes. Without names, the numbers are the classes."""
+    return np.asarray(names)[np.asarray(values).astype(int)] if names else np.asarray(values)
+
+
+def replayed_probabilities(outcome: dict[str, Any], sample_ids: Sequence[str]) -> tuple[np.ndarray, list[Any]] | None:
+    """Class probabilities of a native replay in ``sample_ids`` order, with the class of each column."""
     blocks = outcome.get("classification_probabilities")
     if not blocks:
         return None
     (block,) = blocks
     row = {sample_id: index for index, sample_id in enumerate(block["sample_ids"])}
     values = np.asarray(block["values"], dtype=float)[[row[sample_id] for sample_id in sample_ids]]
-    return values, [int(label) for label in block["class_labels"]]
+    return values, name_classes([int(label) for label in block["class_labels"]], outcome.get("class_labels")).tolist()
 
 
 def _canonical_json(value: Any) -> str:
@@ -520,6 +526,7 @@ __all__ = [
     "CoreArchiveValidation",
     "core_input",
     "predict_core_methods_archive_v2",
+    "name_classes",
     "replayed_probabilities",
     "validate_core_methods_archive_v2",
 ]

@@ -371,11 +371,11 @@ def predict(
                 raise ValueError("Catalog replay accepts one fitted source, X and explicit sample_ids")
             replay = catalog.predict(data["X"], sample_ids=data["sample_ids"])
             (prediction,) = replay["outputs"][0]["predictions"]
-            from nirs4all.pipeline.dagml.core_archive_replay import replayed_probabilities
+            from nirs4all.pipeline.dagml.core_archive_replay import name_classes, replayed_probabilities
 
             y_proba, class_names = replayed_probabilities(replay, prediction["sample_ids"]) or (None, None)
             return PredictResult(
-                y_pred=np.asarray(prediction["values"]), y_proba=y_proba, class_names=class_names, model_name="Methods", metadata={"engine": "native", "sample_ids": prediction["sample_ids"], "target_names": prediction["target_names"]}, preprocessing_steps=[]
+                y_pred=name_classes(prediction["values"], replay.get("class_labels")), y_proba=y_proba, class_names=class_names, model_name="Methods", metadata={"engine": "native", "sample_ids": prediction["sample_ids"], "target_names": prediction["target_names"]}, preprocessing_steps=[]
             )
         if published_native_session:
             assert isinstance(session, (NativeArchiveSession, NativeMethodsSession))

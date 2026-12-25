@@ -1315,6 +1315,9 @@ refused now get a message that says what to write instead.
 
 ### Calibration and prediction
 
+- `nirs4all.predict` gives the names of the classes, in `y_pred` and `class_names`, for a model
+  of text classes that Core trained in any language. A `.n4a` file that Core wrote for a
+  classifier now also gives `y_proba`.
 - **Recheck conformal intervals calibrated on a dataset with integer or text
   targets.** `nirs4all.calibrate` measured the errors against label numbers
   0, 1, 2... In a test, the half width was 24.7 instead of 1.13. It now reads
