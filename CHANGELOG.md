@@ -500,6 +500,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `metadata` in the dict form is also kept when another key, such as
     `sample_ids` or `repetition`, stands beside it. A dict that declares two
     different `groups` is refused.
+- **Recheck datasets with the key `group_by` beside `repetition`, or with several
+  columns in `group_by`.** The key is another name of `aggregate`, and a warning now
+  says it. The folds do not follow it in these two cases. Write
+  `{"split": KFold(5), "group_by": "batch"}` in the pipeline. The results stay the same.
 - A run names the keys of `{"X": X, "y": y, ...}` that it does not use, such as
   `sample_weight` or `sample_ids`, in a warning. SDK 1.10.0 dropped them
   without a message.
@@ -699,6 +703,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other than 0.95 is refused. A run refuses an `aggregate` or `repetition` that is
   no metadata column before it trains, and lists the columns. `aggregate="y"` means
   the target value, as `True` does; it stopped the run.
+- **Recheck runs of `DatasetConfigs.from_io` with another name of `repetition` or
+  `aggregate`, such as `repetition_column`, `repeat_by`, `aggregate_by` or `group_by`.**
+  SDK 1.10.0 dropped the key without a message, and folds could separate the scans of
+  one sample. `from_io` now does the same as `DatasetConfigs`.
 - `aggregate_method: "median"` with class labels now reports the most frequent
   label of each sample, and gives a warning. SDK 1.10.0 took the median of the
   class numbers, so two scans with labels 0 and 1 gave 0.5, which is no class.

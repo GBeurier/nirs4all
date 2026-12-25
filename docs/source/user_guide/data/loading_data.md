@@ -386,7 +386,8 @@ In a dense table, declare the metadata columns in `sample_index`.
 
 Set `repetition="specimen"` to keep scans of the same specimen together and
 reject specimens shared by the declared training and test partitions. For a one-to-one
-metadata join, use the unique observation column as the join key.
+metadata join, use the unique observation column as the join key. `from_io` accepts the
+other names of this key that `DatasetConfigs` accepts, such as `repetition_column`.
 
 The CSV reader can infer digit-only values such as `1` or `10` as integers
 even in declared ID columns. In the example below, Parquet string columns

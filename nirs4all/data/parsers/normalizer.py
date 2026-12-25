@@ -214,6 +214,18 @@ class ConfigNormalizer:
                 normalized[mapped_key] = value
             normalized.pop(key, None)
 
+        # In a split step the same word names the groups that the folds keep together.
+        group_key = next((key for key in config if cls._normalize_key(key) == "groupby" and config[key]), None)
+        if group_key is not None:
+            column = config[group_key]
+            if isinstance(column, str) and normalized["aggregate"] == column:
+                effect = (f"is read as 'aggregate': the rows '_agg' of the results give scores after the predictions of all rows with the same {column!r} are combined. "
+                          "No spectrum is averaged. The folds keep these rows together only if the dataset has no other 'repetition'")
+            else:
+                effect = "is not used: it is another name of 'aggregate', which takes one column"
+            warnings.warn(f"The dataset key {group_key!r} {effect}. To keep groups together in the folds, write {{'split': <splitter>, 'group_by': {column!r}}} in the pipeline.",
+                          UserWarning, stacklevel=2)
+
         return normalized
 
     def normalize(

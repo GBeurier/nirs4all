@@ -922,6 +922,7 @@ tests/unit/data/test_dataset_merge.py
 tests/unit/data/test_dataset_tags.py
 tests/unit/data/test_dataset_wavelength_conversion.py
 tests/unit/data/test_describe.py
+tests/unit/data/test_group_by_dataset_key.py
 tests/unit/data/test_group_split_validation.py::TestGroupSplitSyntax
 tests/unit/data/test_group_split_validation.py::TestSerialization
 tests/unit/data/test_materialization_audit_regressions.py::test_io_directory_settings_do_not_scan_positional_conventions

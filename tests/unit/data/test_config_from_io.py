@@ -333,6 +333,19 @@ def _assert_agg_state_equal(ref, mine):
     assert ref.aggregate_exclude_outliers == mine.aggregate_exclude_outliers
 
 
+@pytest.mark.parametrize(("key", "column"), [("repetition_column", "sample_id"), ("repeat_by", "sample_id"), ("aggregate_by", "sample_id"), ("group_by", "batch")])
+@pytest.mark.filterwarnings("ignore:The dataset key 'group_by'")
+def test_from_io_reads_the_other_names_of_repetition_and_aggregate(tmp_path, key, column):
+    cfg = {**_config_with_groups(tmp_path), key: column}
+
+    mine = DatasetConfigs.from_io(dict(cfg)).get_dataset_at(0)
+
+    assert (mine.repetition, mine.aggregate) == (column, column)
+    # Rows 0 and 1 are sample 0; rows 0 to 3 are batch 0.
+    assert list(mine.repetition_groups.values())[0] == ([0, 1] if column == "sample_id" else [0, 1, 2, 3])
+    _assert_agg_state_equal(DatasetConfigs(dict(cfg)).get_dataset_at(0), mine)
+
+
 def test_from_io_config_repetition_with_override_aggregate(tmp_path):
     """Config-level repetition is preserved when only aggregate is overridden.
 

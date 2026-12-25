@@ -587,7 +587,8 @@ class DatasetConfigs:
             parsed = None
         if not isinstance(parsed, dict):
             return None, None, None, None, None
-        parsed = parsed.get("resolved_spec") or parsed  # An IO plan holds the specification that IO loads.
+        # An IO plan holds the specification that IO loads. IO also reads other names of the keys, such as ``repeat_by``.
+        parsed = _normalizer._apply_key_aliases(parsed.get("resolved_spec") or parsed)
         cfg_tt = parsed.get("task_type")
         cfg_agg = parsed.get("aggregate")
         cfg_meth = parsed.get("aggregate_method")

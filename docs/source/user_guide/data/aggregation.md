@@ -207,6 +207,7 @@ dataset = DatasetConfigs(config, repetition="batch_id")  # Uses "batch_id"
 - Setting `repetition` automatically enables aggregation with the same column
 - Setting `aggregate` (string) automatically enables fold grouping with the same column
 - You can override this by setting both `repetition` and `aggregate` to different values
+- `group_by` in a dataset is another name of `aggregate`, and gives a warning. To keep groups together in the folds, also beside `repetition`, write `{"split": KFold(5), "group_by": "batch"}` in the pipeline
 
 ## Aggregation Algorithm
 
