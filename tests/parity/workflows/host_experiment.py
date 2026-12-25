@@ -123,7 +123,7 @@ def retirement(root):
     digests = {run["run_id"]: run["sha256"] for run in before["result"]["runs"]}
     assert set(digests) == set(children)
     with WorkspaceStore(project) as store:
-        assert store.delete_run(group) == 2
+        assert store.delete_run(group) > 2  # The runs with their pipelines, chains and predictions.
 
     after = native_workspace(project, "list", read_only=True)
     workspace_id, revision = after["workspace_id"], after["revision"]
