@@ -18,16 +18,22 @@ from sklearn.pipeline import Pipeline
 
 
 class FrozenTransferTransform(TransformerMixin, BaseEstimator):
-    """Apply a captured transformation without fitting it on transfer data."""
+    """Apply a captured transformation without fitting it on transfer data.
 
-    def __init__(self, fitted: Any, state_fingerprint: str | None = None) -> None:
+    ``fit_inputs`` keeps what the source recipe declared, for a later full retrain that fits the transformation again.
+    """
+
+    fit_inputs: dict[str, Any] | None = None  # An object of SDK 1.10 does not hold it.
+
+    def __init__(self, fitted: Any, state_fingerprint: str | None = None, fit_inputs: dict[str, Any] | None = None) -> None:
         self.fitted = fitted
+        self.fit_inputs = fit_inputs
         self.state_fingerprint = state_fingerprint if state_fingerprint is not None else _state_fingerprint(fitted)
 
     def __sklearn_clone__(self) -> FrozenTransferTransform:
         # sklearn's ordinary clone would reset the captured transformation.
         # Each task instead owns a private copy of its deliberately frozen state.
-        return type(self)(deepcopy(self.fitted), self.state_fingerprint)
+        return type(self)(deepcopy(self.fitted), self.state_fingerprint, self.fit_inputs)
 
     def fit(self, X: Any, y: Any = None) -> FrozenTransferTransform:
         if _state_fingerprint(self.fitted) != self.state_fingerprint:
@@ -126,13 +132,20 @@ def training_row_steps(pipeline: Any) -> list[Any] | str:
     return written
 
 
-def model_steps(estimator: Any, fit_inputs: dict[str, Any]) -> list[dict[str, Any]]:
-    """One model step, or one step for each operator when the recipe gave one of them ``fit_inputs``."""
+def _operators(estimator: Any) -> list[Any]:
+    """The operators of a captured pipeline, also those that a transfer keeps as one frozen step."""
+    if not isinstance(estimator, Pipeline):
+        return [estimator]
+    return [operator for name, step in estimator.steps for operator in (_operators(step) if name == "captured_preprocessing" else [step])]
+
+
+def model_steps(estimator: Any, fit_inputs: dict[str, Any], keyword: str = "model") -> list[dict[str, Any]]:
+    """One step with this keyword, or one step for each operator when the recipe gave one of them ``fit_inputs``."""
     from nirs4all.pipeline.dagml_bridge import _qualname
 
-    chain = [step for _, step in estimator.steps] if isinstance(estimator, Pipeline) else [estimator]
-    steps = [{"model" if step is chain[-1] else "preprocessing": step, "fit_inputs": fit_inputs.get(_qualname(step), {})} for step in chain]
-    return steps if any(step["fit_inputs"] for step in steps) else [{"model": estimator}]
+    chain = _operators(estimator)
+    steps = [{keyword if step is chain[-1] else "preprocessing": step, "fit_inputs": fit_inputs.get(_qualname(step), {})} for step in chain]
+    return steps if any(step["fit_inputs"] for step in steps) else [{keyword: estimator}]
 
 
 def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None, fit_inputs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -160,7 +173,7 @@ def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None, 
         raise ValueError("transfer model clone retained the source estimator")
     if preprocessing is not None:
         fresh_model = Pipeline([
-            ("captured_preprocessing", FrozenTransferTransform(deepcopy(preprocessing))),
+            ("captured_preprocessing", FrozenTransferTransform(deepcopy(preprocessing), fit_inputs=fit_inputs or None)),
             ("model", fresh_model),
         ])
     if isinstance(target, CapturedTargetTransform):
@@ -184,6 +197,11 @@ def _frozen_transforms(operator: Any) -> list[FrozenTransferTransform]:
     if not isinstance(operator, type) and callable(getattr(operator, "get_params", None)):
         values.extend(operator.get_params(deep=True).values())
     return [value for value in values if isinstance(value, FrozenTransferTransform)]
+
+
+def frozen_fit_inputs(operator: Any) -> dict[str, Any]:
+    """What the first recipe declared for the operators that a transfer keeps frozen, for a new fit of them."""
+    return {name: inputs for frozen in _frozen_transforms(operator) for name, inputs in (frozen.fit_inputs or {}).items()}
 
 
 class BoundTransferOperator:

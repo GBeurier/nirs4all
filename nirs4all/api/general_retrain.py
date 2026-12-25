@@ -92,7 +92,7 @@ def captured_training_spec(
     else:
         return None
 
-    from .general_transfer import fresh_training_estimator, model_steps, transfer_training_steps
+    from .general_transfer import fresh_training_estimator, frozen_fit_inputs, model_steps, transfer_training_steps
 
     if not isinstance(source, dict) and before_1_11(loaded["manifest"].get("nirs4all_version")):
         if mode == "transfer" and isinstance(estimator, Pipeline):  # It keeps the fitted preprocessing.
@@ -134,7 +134,7 @@ def captured_training_spec(
     steps = deserialize_component(row_steps)
     if fresh_target is not None:
         steps.append({"y_processing": fresh_target})
-    steps.extend(model_steps(fresh_model, fit_inputs))
+    steps.extend(model_steps(fresh_model, {**frozen_fit_inputs(estimator), **fit_inputs}))
     return steps, {
         "schema_version": 1, "operation": "retrain", "mode": "full", "engine": "dag-ml",
         **identity, "training_contract": "captured_estimator_parameters.v1",

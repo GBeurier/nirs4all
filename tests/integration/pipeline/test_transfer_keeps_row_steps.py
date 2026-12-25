@@ -135,3 +135,25 @@ def test_a_transfer_from_an_archive_without_the_record_says_that_all_weights_are
         result = nirs4all.retrain(origin, _weighted_data(NEW), mode="transfer", verbose=0, save_charts=False)
     predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "new.n4a"), NEW[0], verbose=0).y_pred)
     np.testing.assert_allclose(predicted, _by_hand(roles.MSC().fit(OLD[0]), np.ones(len(NEW[1]))), atol=1e-3)
+
+
+@pytest.mark.parametrize("source", ["archive", "prediction"])
+def test_a_full_retrain_after_a_transfer_fits_the_preprocessing_with_its_declared_input(tmp_path, monkeypatch, source):
+    monkeypatch.chdir(tmp_path)
+    steps = [KFold(3), StandardScaler(), {"preprocessing": roles.EPO(), "fit_inputs": {"external_parameter": "w"}}, {"model": roles.PLSRegression(n_components=2)}]
+    new = _weighted_data(NEW)
+
+    def predicted(result, name):
+        return np.ravel(nirs4all.predict(result.export(tmp_path / name), NEW[0], verbose=0).y_pred)
+
+    with nirs4all.run(steps, _weighted_data(OLD), verbose=0, save_charts=False) as original:
+        origin = original.export(tmp_path / "source.n4a")
+    with nirs4all.run(steps, new, verbose=0, save_charts=False) as fresh:
+        expected = predicted(fresh, "fresh.n4a")
+    with nirs4all.retrain(origin, new, mode="transfer", verbose=0, save_charts=False) as first:
+        with nirs4all.retrain(first.export(tmp_path / "first.n4a"), new, mode="transfer", verbose=0, save_charts=False) as second:
+            transferred = second.export(tmp_path / "second.n4a") if source == "archive" else second.best
+            with nirs4all.retrain(transferred, new, mode="full", verbose=0, save_charts=False) as result:
+                np.testing.assert_allclose(predicted(result, "full.n4a"), expected, rtol=1e-6)
+            with pytest.raises(Exception, match="missing metadata column 'w'"):
+                nirs4all.retrain(transferred, _weighted_data(NEW, "other"), mode="full", verbose=0, save_charts=False)
