@@ -462,11 +462,7 @@ class TransferPreprocessingSelector:
             - stacked_pipelines: List of stacked transforms [[SNV(), D1()], ...]
             - augmented_combinations: List of augmentation combos [[SNV()], [D1()], ...]
         """
-        from nirs4all.pipeline.config.generator import (
-            ARRANGE_KEYWORD,
-            PICK_KEYWORD,
-            expand_spec,
-        )
+        from nirs4all.pipeline.config.generator import expand_spec
 
         if self.preprocessing_spec is None:
             return [], [], []
@@ -475,8 +471,8 @@ class TransferPreprocessingSelector:
 
         # Determine if the spec used pick (augmentation) or arrange (stacking)
         spec = self.preprocessing_spec
-        uses_pick = PICK_KEYWORD in spec if isinstance(spec, dict) else False
-        uses_arrange = ARRANGE_KEYWORD in spec if isinstance(spec, dict) else False
+        uses_pick = "pick" in spec if isinstance(spec, dict) else False
+        uses_arrange = "arrange" in spec if isinstance(spec, dict) else False
 
         singles: list[Any] = []
         stacked: list[list[Any]] = []

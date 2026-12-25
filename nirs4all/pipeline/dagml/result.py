@@ -380,7 +380,7 @@ def _native_operator_config_by_label(steps: list[Any], ordered_config_names: lis
     cannot be computed (non-finite / non-str-key / non-JSON param / helper error) — the caller runs this
     inside its narrow lowering guard so it demotes to Python-expand, never crashes.
     """
-    from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
+    from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS
     from nirs4all.pipeline.dagml_bridge import _INERT_GENERATOR_ANNOTATION_KEYS, constrained_operator_survivor_sequences, operator_choice_variant_label, operator_sequence_variant_label
 
     generator_index = next((index for index, step in enumerate(steps) if isinstance(step, dict) and GENERATION_KEYWORDS & set(step)), None)

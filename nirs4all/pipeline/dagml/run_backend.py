@@ -903,7 +903,7 @@ def _attach_export_spec(result: RunResult, pipeline: Any, dataset: Any, name: st
 def _derive_config_name(pipeline: Any, name: str) -> str:
     """Derive a single display label only for a concrete pipeline."""
     try:
-        from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
+        from nirs4all.pipeline.config.generator import has_nested_generator_keywords
         from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
         from nirs4all.pipeline.dagml.detect import _generation_kind
 
@@ -955,8 +955,8 @@ def _rebase_configurations(configurations: PipelineConfigs, source: list[Any], c
     Raises:
         DagMlUnsupported: A rewritten step carries a generator, so its choices would be lost.
     """
-    from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
     from nirs4all.pipeline.config.component_serialization import serialize_component
+    from nirs4all.pipeline.config.generator import has_nested_generator_keywords
 
     if len(source) == len(current) and all(before is after for before, after in zip(source, current, strict=True)):
         return configurations
@@ -1634,7 +1634,7 @@ def _dispatch_run(
     # otherwise the prefix is mistaken for one sklearn transformer. Every choice
     # still runs and is scored by DAG-ML, with its own content-derived sample IDs.
     if augmentation_steps:
-        from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
+        from nirs4all.pipeline.config.generator import has_nested_generator_keywords
 
         last_augmentation = max(index for index, step in enumerate(pipeline) if _is_augmentation_step(step))
         has_early_generator = any(

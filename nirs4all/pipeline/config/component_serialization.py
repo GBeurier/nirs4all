@@ -12,6 +12,7 @@ from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
 import numpy as np
 
+from .generator import GENERATION_KEYWORDS, has_nested_generator_keywords
 from .portable_method_specs import PORTABLE_METHOD_SPECS, PORTABLE_ROLE_ALIASES
 
 
@@ -32,25 +33,6 @@ _DESCRIPTIVE_KEYS = frozenset({"name", "description", "metadata", "_metadata_", 
 _ARGUMENT_KEYS = frozenset({"params", "args", "_grid_", "_zip_"})
 _COMPONENT_KEYS = ("class", "function", "instance")
 _SEPARATION_KEYS = frozenset({"by_tag", "by_metadata", "by_filter", "by_source"})
-# Mirror of ``_generator.keywords.GENERATION_KEYWORDS``: this module must stay
-# loadable without the generator package.
-_GENERATOR_KEYS = frozenset({"_or_", "_range_", "_log_range_", "_grid_", "_zip_", "_chain_", "_sample_", "_cartesian_"})
-
-
-def has_nested_generator_keywords(node: Any, _visited: set | None = None) -> bool:
-    """Check parameter trees without importing the execution or generator packages."""
-    if not isinstance(node, (dict, list)):
-        return False
-    if _visited is None:
-        _visited = set()
-    if id(node) in _visited:
-        return False
-    _visited.add(id(node))
-    if isinstance(node, dict):
-        if not _GENERATOR_KEYS.isdisjoint(node):
-            return True
-        node = node.values()
-    return any(has_nested_generator_keywords(value, _visited) for value in node)
 
 
 def _declares_component(mapping: dict) -> bool:
@@ -68,7 +50,7 @@ def _named_scope(owner: dict, key: Any) -> _Scope | None:
     same position keeps its own fields.
     """
     value = owner[key]
-    if not isinstance(value, dict) or _declares_component(value) or not _GENERATOR_KEYS.isdisjoint(value):
+    if not isinstance(value, dict) or _declares_component(value) or not GENERATION_KEYWORDS.isdisjoint(value):
         return None
     if key == "branch":
         return _Scope.BRANCHES if _SEPARATION_KEYS.isdisjoint(value) else None
@@ -621,7 +603,7 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
 
             # A class with unresolved choices is a template. Constructing it
             # here would hide the generator inside a live estimator.
-            if has_nested_generator_keywords(blob.get("params")) or not _GENERATOR_KEYS.isdisjoint(blob):
+            if has_nested_generator_keywords(blob.get("params")) or not GENERATION_KEYWORDS.isdisjoint(blob):
                 return blob
             portable_name = blob[key]
             assert isinstance(portable_name, str)

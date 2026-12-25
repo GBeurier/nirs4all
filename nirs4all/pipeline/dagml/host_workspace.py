@@ -138,7 +138,6 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
     def check_component(step: Any, *, model: bool = False, structural: bool = False) -> None:
         if not model and isinstance(step, dict) and "auto_transfer_preproc" in step:
             from nirs4all.controllers.data.auto_transfer_preproc import AutoTransferPreprocessingController
-            from nirs4all.pipeline.config.generator import OR_KEYWORD, PICK_KEYWORD
 
             requested = step["auto_transfer_preproc"]
             config = {} if requested is None else requested
@@ -151,12 +150,12 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             if spec is not None:
                 # The selector reads these canonical generator keys. Keep the
                 # candidate list concrete and let the existing DSL lower it.
-                if type(spec) is not dict or set(spec) - {OR_KEYWORD, PICK_KEYWORD}:
+                if type(spec) is not dict or set(spec) - {"_or_", "pick"}:
                     raise ValueError(refusal)
-                candidates = spec.get(OR_KEYWORD)
+                candidates = spec.get("_or_")
                 if type(candidates) is not list or not candidates:
                     raise ValueError(refusal)
-                if PICK_KEYWORD in spec and type(spec[PICK_KEYWORD]) is not int:
+                if "pick" in spec and type(spec["pick"]) is not int:
                     raise ValueError(refusal)
 
                 for candidate in candidates:

@@ -223,6 +223,14 @@ def fixtures():
     synthetic_module("n4m.transform.scatter", SNV=Holder)
     synthetic_module("phase7_source")
     synthetic_module("phase7_source.portable_method_specs", PORTABLE_METHOD_SPECS={}, PORTABLE_ROLE_ALIASES={})
+    # The words come from the native Core, which this process must not load.
+    words = frozenset({"_or_", "_range_", "_log_range_", "_grid_", "_zip_", "_chain_", "_sample_", "_cartesian_"})
+
+    def nested(node):
+        values = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+        return (isinstance(node, dict) and not words.isdisjoint(node)) or any(map(nested, values))
+
+    synthetic_module("phase7_source.generator", GENERATION_KEYWORDS=words, has_nested_generator_keywords=nested)
     return safe
 
 

@@ -487,7 +487,7 @@ def _run_native_operator_generation(
     # DISTINCT `_OperatorLoweringUnsupported` sentinel the routing branch catches. A non-lowering error (e.g.
     # an internal invariant) is NOT a coverage gap — let it propagate.
     try:
-        from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
+        from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS
 
         if binary_indicator_targets(spectro):
             raise DagMlUnsupported("DAG-ML scores several binary targets together for one model per graph")

@@ -17,7 +17,7 @@ from typing import Any
 
 import nirs4all.controllers  # noqa: F401 - registers legacy controllers
 from nirs4all.controllers.registry import CONTROLLER_REGISTRY
-from nirs4all.pipeline.config._generator.keywords import ALL_KEYWORDS
+from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS, GENERATOR_OPTIONS
 from nirs4all.pipeline.steps.parser import StepParser
 
 SNAPSHOT_PATH = Path(__file__).with_name("public_surface.json")
@@ -82,7 +82,7 @@ def discover_public_surface() -> dict[str, Any]:
             "reserved_keywords": sorted(StepParser.RESERVED_KEYWORDS),
             "serialization_operators": sorted(StepParser.SERIALIZATION_OPERATORS),
         },
-        "generator_keywords": sorted(ALL_KEYWORDS),
+        "generator_keywords": sorted(GENERATION_KEYWORDS | GENERATOR_OPTIONS),
         "controller_routes": {cls.__name__: _controller_route(cls) for cls in sorted(CONTROLLER_REGISTRY, key=lambda cls: cls.__name__)},
         "operator_exports": {package: sorted(getattr(importlib.import_module(package), "__all__", ())) for package in _OPERATOR_PACKAGES},
     }

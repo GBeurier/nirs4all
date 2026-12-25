@@ -2850,8 +2850,8 @@ class RunResult:
         try:
             import json
 
-            from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
             from nirs4all.pipeline.config.component_serialization import serialize_component
+            from nirs4all.pipeline.config.generator import has_nested_generator_keywords
             from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
             from nirs4all.pipeline.config.stored_recipes import write_defaults
             from nirs4all.pipeline.dagml.detect import _generation_kind

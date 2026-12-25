@@ -16,8 +16,7 @@ from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
-from nirs4all.pipeline.config.component_serialization import _GENERATOR_KEYS, deserialize_component, serialize_component
+from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 
 DESCRIPTIVE = ("name", "description", "metadata", "_metadata_", "_tags_")
 ARGUMENT = ("params", "args", "nir_params")
@@ -173,7 +172,3 @@ def test_component_declared_under_a_grammar_keyword_is_still_a_component() -> No
 
     assert isinstance(restored[0]["branch"], Ridge) and restored[0]["branch"].alpha == 0.4
     assert isinstance(restored[1]["tag"], roles.YOutlierFilter) and restored[1]["tag"].threshold == 2.5
-
-
-def test_generator_keys_mirror_the_generator_grammar() -> None:
-    assert _GENERATOR_KEYS == GENERATION_KEYWORDS

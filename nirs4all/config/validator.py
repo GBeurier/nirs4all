@@ -457,8 +457,7 @@ def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
     """
     from nirs4all.controllers.splitters.fold_file_loader import is_fold_file
     from nirs4all.pipeline.config import component_serialization as components
-    from nirs4all.pipeline.config._generator.keywords import ALL_KEYWORDS, GENERATION_KEYWORDS
-    from nirs4all.pipeline.config.generator import expand_spec_iter
+    from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS, GENERATOR_OPTIONS, expand_spec_iter
     from nirs4all.pipeline.dagml.run_backend import _is_chart_step
     from nirs4all.pipeline.dagml.steps import _RESERVED_STEP_KEYS, _apply_model_params
     from nirs4all.pipeline.dagml_bridge import _require_imported
@@ -488,7 +487,7 @@ def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
         for generator in ("_grid_", "_zip_"):
             grid = parameters.pop(generator, {})
             parameters.update({name: values if isinstance(values, dict) else {"_or_": values} for name, values in grid.items()})
-        sweep = {key: parameters.pop(key) for key in ALL_KEYWORDS & parameters.keys()}
+        sweep = {key: parameters.pop(key) for key in (GENERATION_KEYWORDS | GENERATOR_OPTIONS) & parameters.keys()}
         if "param" in parameters:  # {"model": ..., "_range_": [1, 5], "param": "n_components"}
             parameters[parameters.pop("param")] = sweep
         node = {"model": node["model"], **(node.get("model_params") or {}), **parameters}

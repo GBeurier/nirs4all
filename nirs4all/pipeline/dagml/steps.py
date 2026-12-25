@@ -15,7 +15,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from nirs4all.operators._removed_names import current_step
-from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
+from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS
 
 from .errors import ONE_RECIPE_EACH, DagMlUnsupported
 

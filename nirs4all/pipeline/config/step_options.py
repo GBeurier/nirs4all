@@ -88,44 +88,18 @@ def _warn_value_keys(node: Any, search: bool = False) -> None:
 
 def _warn_constraint_members(node: Any) -> None:
     """Warn about a member of ``_mutex_``, ``_requires_`` or ``_exclude_`` that is no choice of the generator."""
-    from ._generator.constraints import parse_constraints, validate_constraints
     from .component_serialization import deserialize_component, serialize_component
+    from .generator import recipe_warnings
     from .pipeline_config import PipelineConfigs
 
-    for child in node.values() if isinstance(node, dict) else node if isinstance(node, (list, tuple)) else ():
-        _warn_constraint_members(child)
-    if not isinstance(node, dict) or not any(parse_constraints(node).values()):
+    if not isinstance(node, dict) or not any(node.get(key) for key in ("_mutex_", "_requires_", "_exclude_")):
+        for child in node.values() if isinstance(node, dict) else node if isinstance(node, (list, tuple)) else ():
+            _warn_constraint_members(child)
         return
     # A run compares the operators that it creates, so a class, its import path and its default parameters are equal.
     node = deserialize_component({key: value for key, value in node.items() if str(key).startswith("_")})
-    node = serialize_component(PipelineConfigs._preprocess_steps(node))
-    choices = _constraint_choices(node.get("_or_", node.get("_cartesian_")))
-    if choices is None:
-        return
-    unknown = [error for error in validate_constraints(parse_constraints(node), choices) if error.endswith("not in choices")]
-    if unknown:
-        listed = [choice for index, choice in enumerate(choices) if choice not in choices[:index]]
-        _warn(f"Constraint members without effect, because they match no choice of the generator: {'; '.join(unknown)}. Possible members: {listed}.")
-
-
-def _constraint_choices(options: Any) -> list[Any] | None:
-    """List every value that a constraint can name, or return None if a choice is itself computed."""
-    from ._generator.keywords import has_nested_generator_keywords
-
-    if not isinstance(options, (list, tuple)):
-        return None
-    choices: list[Any] = []
-    for option in options:
-        if isinstance(option, dict) and "_or_" in option:
-            nested = _constraint_choices(option["_or_"])
-        elif has_nested_generator_keywords(option):
-            nested = None
-        else:
-            nested = [option, *option] if isinstance(option, (list, tuple)) else [option]
-        if nested is None:
-            return None
-        choices.extend(nested)
-    return choices
+    for message in recipe_warnings(serialize_component(PipelineConfigs._preprocess_steps(node))):
+        _warn(message)
 
 
 def _warn_step_keys(steps: Any) -> None:
@@ -188,7 +162,7 @@ def _refuse_unknown_keyword(step: dict[str, Any]) -> None:
     """Accept a component, a generator, a chart or an AutoGluon step, and refuse any other step without a step keyword."""
     from nirs4all.pipeline.dagml.run_backend import _is_chart_step
 
-    from ._generator.keywords import GENERATION_KEYWORDS
+    from .generator import GENERATION_KEYWORDS
 
     unknown = [key for key in step if key not in _DESCRIPTIVE] or list(step)
     known = ({"class", "function", "instance"} | GENERATION_KEYWORDS) & step.keys()

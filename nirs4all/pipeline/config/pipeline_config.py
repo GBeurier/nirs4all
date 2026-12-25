@@ -13,9 +13,8 @@ from sklearn.pipeline import Pipeline
 from nirs4all.data.relations import check_repetition_exclusivity
 from nirs4all.pipeline.random_state import run_seed
 
-from ._generator.keywords import GENERATION_KEYWORDS, PURE_GRID_KEYS, PURE_ZIP_KEYS
 from .component_serialization import _changed_kwargs, refuse_lost_values, serialize_component
-from .generator import count_combinations, expand_spec, expand_spec_with_choices
+from .generator import GENERATION_KEYWORDS, count_combinations, expand_spec_with_choices
 from .step_options import join_splitter_params
 
 logger = logging.getLogger(__name__)
@@ -25,44 +24,21 @@ logger = logging.getLogger(__name__)
 _SEPARATION_BRANCH_KEYS = frozenset({"by_tag", "by_metadata", "by_filter", "by_source"})
 
 
-def _sweep_over_fixed_params(node: Any, expand_native_grids: bool) -> Any:
-    """Move a ``_grid_`` or ``_zip_`` beside an operator with fixed ``params`` into these ``params``.
+def _native_grids(node: Any, expand: bool) -> set[int]:
+    """Return the ``id`` of each step whose grid stays, because DAG-ML runs it under the name of the step.
 
-    The operator is the value of ``model`` or ``y_processing``, or the step itself in its ``class`` form.
-
-    The owner of the expansion returns the sibling form unchanged. A single-option ``_or_`` adds the
-    swept values to the fixed ones, in the order of the same sweep without ``params``. A swept value
-    replaces a fixed one, as with ``_range_``. DAG-ML runs a native grid itself, under the name of the
-    unexpanded step, so such a grid moves only with ``expand_native_grids``.
+    This is the grid of a model with fixed ``params``. With ``expand`` it expands here, except
+    in a branch, which is a run of its own.
     """
     from nirs4all.pipeline.dagml_bridge import step_has_native_grid
 
     if isinstance(node, list):
-        return [_sweep_over_fixed_params(item, expand_native_grids) for item in node]
+        return set().union(*(_native_grids(item, expand) for item in node))
     if not isinstance(node, dict):
-        return node
-    # Each branch is a run of its own, with its own native grid.
-    node = {key: _sweep_over_fixed_params(value, expand_native_grids and key != "branch") for key, value in node.items()}
-    place = next((key for key in ("model", "y_processing") if key in node), None)
-    operator, keywords = node.get(place) if place or "class" not in node else node, GENERATION_KEYWORDS & node.keys()
-    fixed = operator.get("params") if isinstance(operator, dict) else None
-    if (not fixed or not isinstance(fixed, dict) or GENERATION_KEYWORDS & fixed.keys() or "param" in node
-            or len(keywords) != 1 or not keywords <= {"_grid_", "_zip_"} or (step_has_native_grid(node) and not expand_native_grids)):
-        return node
-    swept = node[next(iter(keywords))]
-    if not isinstance(swept, dict):
-        return node
-    sweep = {key: node.pop(key) for key in list(node) if key in PURE_GRID_KEYS | PURE_ZIP_KEYS}
-    params = {**{key: value for key, value in fixed.items() if key not in swept}, "_or_": [sweep]}
-    return {**node, place: {**operator, "params": params}} if place else {**node, "params": params}
-
-
-def _keep_chain_order(node: Any) -> Any:
-    """Let `_chain_` with `count` keep its first choices: only its own `_seed_` makes it a random draw, not the seed of the run."""
-    if isinstance(node, dict):
-        ordered = {key: _keep_chain_order(value) for key, value in node.items()}
-        return {"_seed_": None, **ordered} if "_chain_" in node and "count" in node else ordered
-    return [_keep_chain_order(item) for item in node] if isinstance(node, list) else node
+        return set()
+    inside: set[int] = set().union(*(_native_grids(value, expand and key != "branch") for key, value in node.items()))
+    fixed = isinstance(node.get("model"), dict) and node["model"].get("params")
+    return inside | {id(node)} if fixed and not expand and step_has_native_grid(node) else inside
 
 
 class PipelineConfigs:
@@ -133,8 +109,12 @@ class PipelineConfigs:
                 expand_native_grids = _generation_kind([
                     {key: value for key, value in step.items() if key != "train_params"} if isinstance(step, dict) else step for step in self.steps
                 ]) == "operator"
-            self.steps = _sweep_over_fixed_params(self.steps, expand_native_grids)
-            count = count_combinations(self.steps)
+            native_grids = _native_grids(self.steps, expand_native_grids)
+
+            def keep(node: Any) -> bool:
+                return id(node) in native_grids
+
+            count = count_combinations(self.steps, recipe=True, keep=keep)
             if count > max_generation_count:
                 raise ValueError(f"Configuration expansion would generate {count} configurations, exceeding the limit of {max_generation_count}. Please simplify your configuration.")
             # Always expand generator syntax, even if count=1
@@ -143,8 +123,7 @@ class PipelineConfigs:
                 self.has_configurations = count > 1
                 # Use expand_spec_with_choices to track generator choices
                 expanded_with_choices = expand_spec_with_choices(
-                    _keep_chain_order(self.steps),
-                    seed=run_seed(self.random_state),
+                    self.steps, seed=run_seed(self.random_state), recipe=True, keep=keep,
                 )
                 self.steps = [config for config, choices in expanded_with_choices]
                 self.generator_choices = [choices for config, choices in expanded_with_choices]

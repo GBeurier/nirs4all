@@ -280,6 +280,7 @@ def _lower_source_merge(pipeline: list[Any], n_sources: int) -> list[Any]:
 # pipeline carrying them must NOT be mistaken for a clean param-sweep-only pipeline.
 _FORCE_PYTHON_STEP_KEYS = frozenset({"finetune_params", "train_params"})
 
+_CONSTRAINT_KEYS = frozenset({"_mutex_", "_requires_", "_exclude_"})
 # Sampling modifiers that DEMOTE a constrained operator generator to the Python expand path (ADR-17 item 5
 # B MUST-FIX 1): legacy `expand_spec` SAMPLES the post-prune survivors (seeded subsample / weighted random),
 # but dag-ml's native generator `count` TRUNCATES (a different set) and rejects `count == 0` (legacy = "no
@@ -306,7 +307,7 @@ def _generation_kind(pipeline: list[Any]) -> str:
     Any other generator (or unsupported finetune/train_params) → ``"operator"`` (the correct Python ``expand_spec``
     path). ``"none"`` means no generators at all. When in doubt, this never returns ``"param_model"``.
     """
-    from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS, has_nested_generator_keywords
+    from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS, has_nested_generator_keywords
     from nirs4all.pipeline.dagml_bridge import is_param_generator_spec, step_has_native_grid
 
     has_param_model = False
@@ -388,8 +389,8 @@ def _is_flat_single_operator_generator(pipeline: list[Any]) -> bool:
     ``False`` (stays on the proven Python expand path, still dag-ml-native via that route). When in doubt,
     this returns ``False``.
     """
-    from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS, has_nested_generator_keywords
     from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+    from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS, has_nested_generator_keywords
     from nirs4all.pipeline.dagml.steps import _has_model
     from nirs4all.pipeline.dagml_bridge import _INERT_GENERATOR_ANNOTATION_KEYS, _is_bare_operator_choice, _is_multistep_operator_choice, _operator_choice_operators
 
@@ -483,13 +484,7 @@ def _is_constrained_operator_generator(pipeline: list[Any]) -> bool:
     ``_sample_`` operator generator; a non-pure node; a non-routable choice) → ``False`` (stays on the proven
     Python ``expand_spec`` path, still dag-ml-native via that route). When in doubt, this returns ``False``.
     """
-    from nirs4all.pipeline.config._generator.keywords import (
-        CONSTRAINT_KEYWORDS,
-        GENERATION_KEYWORDS,
-        has_nested_generator_keywords,
-        is_pure_cartesian_node,
-        is_pure_or_node,
-    )
+    from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS, GENERATOR_OPTIONS, has_nested_generator_keywords
 
     generator_steps = [step for step in pipeline if isinstance(step, dict) and GENERATION_KEYWORDS & set(step)]
     if len(generator_steps) != 1:
@@ -530,15 +525,15 @@ def _is_constrained_operator_generator(pipeline: list[Any]) -> bool:
     #     different survivor structure), or a `_cartesian_` `pick`/`arrange` (pipeline-pair selection, not the
     #     multi-op-sequence shape) all demote.
     if "_cartesian_" in generator:
-        if not is_pure_cartesian_node(generator):
+        if not keys <= {"_cartesian_"} | GENERATOR_OPTIONS:
             return False
-        if "pick" in keys or "arrange" in keys:
+        if {"pick", "arrange", "then_pick", "then_arrange"} & keys:
             return False
         stages = generator["_cartesian_"]
         if not isinstance(stages, list) or len(stages) < 2:
             return False
     elif "_or_" in generator:
-        if not is_pure_or_node(generator):
+        if not keys <= {"_or_"} | GENERATOR_OPTIONS:
             return False
         if "then_pick" in keys or "then_arrange" in keys:
             return False
@@ -558,7 +553,7 @@ def _is_constrained_operator_generator(pipeline: list[Any]) -> bool:
 
     # (B) CONSTRAINED scope: at least one `_mutex_`/`_requires_`/`_exclude_` (a bare pick/arrange `_or_` is the
     #     flat / unconstrained path).
-    if not (CONSTRAINT_KEYWORDS & keys):
+    if not (_CONSTRAINT_KEYS & keys):
         return False
 
     # (C) SAMPLING modifiers (`count`/`_seed_`/`_weights_`) DEMOTE (MUST-FIX 1): legacy SAMPLES the post-prune
@@ -646,7 +641,7 @@ def _constrained_generator_has_duplicate_options(generator: dict[str, Any]) -> b
     generator with ANY operator identity in two or more options DEMOTES to the Python expand path. Identity is
     nirs4all's own ``_normalize_item`` (the constraint-match key) so the check mirrors how a ref resolves.
     """
-    from nirs4all.pipeline.config._generator.constraints import _normalize_item
+    from nirs4all.pipeline.dagml_bridge import _normalize_item
 
     seen: set[Any] = set()
     for option in _constrained_generator_all_options(generator):
@@ -731,7 +726,7 @@ def _constrained_constraints_well_formed(generator: dict[str, Any]) -> bool:
       :func:`_constrained_exclude_diverges`);
     * EVERY ref (across all three) resolves to a real option of the generator (by ``_normalize_item``).
     """
-    from nirs4all.pipeline.config._generator.constraints import _normalize_item
+    from nirs4all.pipeline.dagml_bridge import _normalize_item
 
     option_identities = {_normalize_item(option) for option in _constrained_generator_all_options(generator)}
 
@@ -805,13 +800,7 @@ def _is_unconstrained_operator_generator(pipeline: list[Any]) -> bool:
     option) → ``False`` (stays on the proven Python ``expand_spec`` path, still dag-ml-native via that
     route). When in doubt, this returns ``False``.
     """
-    from nirs4all.pipeline.config._generator.keywords import (
-        CONSTRAINT_KEYWORDS,
-        GENERATION_KEYWORDS,
-        has_nested_generator_keywords,
-        is_pure_cartesian_node,
-        is_pure_or_node,
-    )
+    from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS, GENERATOR_OPTIONS, has_nested_generator_keywords
 
     generator_steps = [step for step in pipeline if isinstance(step, dict) and GENERATION_KEYWORDS & set(step)]
     if len(generator_steps) != 1:
@@ -840,15 +829,15 @@ def _is_unconstrained_operator_generator(pipeline: list[Any]) -> bool:
     #     `build_permutations` enumerates in the SAME index order as legacy `itertools.permutations`, and the
     #     config map is content-keyed, so ordered survivors align (verified e2e); arrange therefore ADMITS.
     if "_cartesian_" in generator:
-        if not is_pure_cartesian_node(generator):
+        if not keys <= {"_cartesian_"} | GENERATOR_OPTIONS:
             return False
-        if "pick" in keys or "arrange" in keys:
+        if {"pick", "arrange", "then_pick", "then_arrange"} & keys:
             return False
         stages = generator["_cartesian_"]
         if not isinstance(stages, list) or len(stages) < 2:
             return False
     elif "_or_" in generator:
-        if not is_pure_or_node(generator):
+        if not keys <= {"_or_"} | GENERATOR_OPTIONS:
             return False
         if "then_pick" in keys or "then_arrange" in keys:
             return False
@@ -867,7 +856,7 @@ def _is_unconstrained_operator_generator(pipeline: list[Any]) -> bool:
     # (B) UNCONSTRAINED scope: NO `_mutex_`/`_requires_`/`_exclude_` (a constrained node is the constrained
     #     predicate's domain). This is the ONLY gate that differs from `_is_constrained_operator_generator` —
     #     here the constraint set must be EMPTY, there it must be NON-empty.
-    if CONSTRAINT_KEYWORDS & keys:
+    if _CONSTRAINT_KEYS & keys:
         return False
 
     # (C) SAMPLING modifiers (`count`/`_seed_`/`_weights_`) DEMOTE: the Python expander SAMPLES the

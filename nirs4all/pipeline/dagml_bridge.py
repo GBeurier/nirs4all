@@ -29,6 +29,7 @@ import json
 from typing import Any, cast
 
 from nirs4all import __version__ as _NIRS4ALL_VERSION
+from nirs4all.pipeline.config.generator import GENERATION_KEYWORDS
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
 
 # Stacking meta-model wiring (backlog #10). The meta-node is a `model`-kind node bound to a dedicated
@@ -41,14 +42,10 @@ _RESIDUAL_LEARNER_REF = "nirs4all.residual_learner"
 _PREDICTION_FEATURE_CONTROLLER_ID = "controller:nirs4all.prediction_feature_join"
 _SOURCE_RECIPE_CONTROLLER_ID = "controller:nirs4all.source_recipe"
 
-# Every nirs4all generation keyword (mirrors config._generator.keywords.GENERATION_KEYWORDS). Used
-# to detect a generator-shaped model sibling that this bridge does NOT lower natively, so it can fail
-# loud instead of silently demoting it to a plain param.
-_GENERATION_KEYWORDS = frozenset({"_or_", "_range_", "_log_range_", "_grid_", "_zip_", "_chain_", "_sample_", "_cartesian_"})
 _ONE_RECIPE_PER_VALUE = "Give one recipe for each value: nirs4all.run([recipe_1, recipe_2], dataset)."
 
 # Inert generator-annotation keys (`_tags_` / `_metadata_`) that do NOT change the variant set — they
-# annotate a generator node only (see config._generator). A flat-single operator `_or_` carrying just
+# annotate a generator node only (see config.generator). A flat-single operator `_or_` carrying just
 # these still lowers natively (the variant set is the bare `_or_`); any OTHER sibling key forces the
 # Python expand path (see `_lower_operator_generator`).
 _INERT_GENERATOR_ANNOTATION_KEYS = frozenset({"_tags_", "_metadata_", "name"})
@@ -384,7 +381,7 @@ def _lower_operator_generator(step: dict[str, Any]) -> dict[str, Any]:
     Inert annotation keys (``_tags_`` / ``_metadata_`` / ``name``) are no-ops that do not change the
     variant set, so they are tolerated and dropped (the lowered ``_or_`` carries the choices only).
     """
-    keywords = _GENERATION_KEYWORDS & set(step)
+    keywords = GENERATION_KEYWORDS & set(step)
     if keywords != {"_or_"}:
         raise NotImplementedError(
             f"dag-ml bridge lowers only a flat single `_or_` operator generator natively; "
@@ -465,7 +462,7 @@ def _resolve_constraint_ref(operator: Any, identity: dict[Any, str]) -> str:
     A ref that names no option is a malformed constraint — nirs4all's own ``validate_constraints`` rejects
     it, so demote to the Python expand path rather than emit a dangling ref dag-ml would also reject.
     """
-    branch_id = identity.get(_normalize_item_key(operator))
+    branch_id = identity.get(_normalize_item(operator))
     if branch_id is None:
         raise NotImplementedError(f"dag-ml bridge: constraint references operator {operator!r} that is not one of the generator options")
     return branch_id
@@ -543,7 +540,7 @@ def _native_constrained_generator(generator_node: dict[str, Any], tail: list[dic
             branches = []
             for option_index, operator in enumerate(stage["_or_"]):
                 branch_id = f"s{stage_index}op{option_index}"
-                identity.setdefault(_normalize_item_key(operator), branch_id)
+                identity.setdefault(_normalize_item(operator), branch_id)
                 branches.append(_operator_option_step(operator, branch_id))
             stages.append({"id": f"stage{stage_index}", "branches": branches})
         generator_dsl["mode"] = "cartesian"
@@ -552,7 +549,7 @@ def _native_constrained_generator(generator_node: dict[str, Any], tail: list[dic
         branches = []
         for option_index, operator in enumerate(generator_node["_or_"]):
             branch_id = f"op{option_index}"
-            identity.setdefault(_normalize_item_key(operator), branch_id)
+            identity.setdefault(_normalize_item(operator), branch_id)
             branches.append(_operator_option_step(operator, branch_id))
         generator_dsl["mode"] = "or"
         generator_dsl["branches"] = branches
@@ -568,11 +565,13 @@ def _native_constrained_generator(generator_node: dict[str, Any], tail: list[dic
     return generator_dsl
 
 
-def _normalize_item_key(operator: Any) -> Any:
-    """nirs4all ``_normalize_item`` identity of an operator (the constraint-match key)."""
-    from nirs4all.pipeline.config._generator.constraints import _normalize_item
-
-    return _normalize_item(operator)
+def _normalize_item(item: Any) -> Any:
+    """Return a hashable form of an operator, the key that a constraint compares."""
+    if isinstance(item, dict):
+        return frozenset((key, _normalize_item(value)) for key, value in item.items())
+    if isinstance(item, (list, set)):
+        return (tuple if isinstance(item, list) else frozenset)(map(_normalize_item, item))
+    return item
 
 
 def lower_constrained_operator_pipeline(steps: list[Any], dsl_id: str = "nirs4all-pipeline") -> dict[str, Any]:
@@ -600,7 +599,7 @@ def lower_constrained_operator_pipeline(steps: list[Any], dsl_id: str = "nirs4al
     strict bare-operator path so a stray non-JSON param fails loud (→ Python expand), and a constraint ref
     that names no option (a malformed constraint) likewise demotes.
     """
-    generator_index = next((index for index, step in enumerate(steps) if isinstance(step, dict) and _GENERATION_KEYWORDS & set(step)), None)
+    generator_index = next((index for index, step in enumerate(steps) if isinstance(step, dict) and GENERATION_KEYWORDS & set(step)), None)
     if generator_index is None:
         raise NotImplementedError("dag-ml bridge: no operator generator step to lower as a constrained native generator")
     generator_node = steps[generator_index]
@@ -1151,7 +1150,7 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
                     continue  # already lowered to a native Grid generator above
                 if is_param_generator_spec(value):
                     generators.append(_param_generator(key, value))
-                elif (key in _GENERATION_KEYWORDS) or (isinstance(value, dict) and _GENERATION_KEYWORDS & set(value)):
+                elif (key in GENERATION_KEYWORDS) or (isinstance(value, dict) and GENERATION_KEYWORDS & set(value)):
                     # A generator-shaped sibling the bridge does NOT lower natively (a non-native `_grid_`,
                     # the dict range form, or a modifier-bearing sweep). Fail loud rather than silently
                     # treat it as a plain param — run_via_dagml routes these to the Python expand path.
@@ -1199,7 +1198,7 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
         if "y_processing" in step:
             from nirs4all.pipeline.dagml.target_capture import has_categorical_target_output
 
-            if sweep := sorted(_GENERATION_KEYWORDS & set(step)):
+            if sweep := sorted(GENERATION_KEYWORDS & set(step)):
                 raise NotImplementedError(f"{sweep} beside 'y_processing' does not run here, for example in a branch before a merge. {_ONE_RECIPE_PER_VALUE}")
             op = step["y_processing"]
             if not isinstance(op, str) and not hasattr(op, "inverse_transform") and not has_categorical_target_output(op):
@@ -1216,7 +1215,7 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
             # feature axis (the FLAT_2D materialization a 2D model already sees). The 3D/multi-source
             # shapes (parallel channels to a DL model) fail loud naming the data-plane (#29/#31).
             return _lower_feature_augmentation(step)
-        if _GENERATION_KEYWORDS & set(step):
+        if GENERATION_KEYWORDS & set(step):
             # A flat single `_or_` of bare operators lowers to a compat `{"_or_": [<op>, …]}` Generator
             # step — dag-ml compiles it to operator-variant models and the in-process binding scores +
             # SELECTs natively (#23 Phase 7). Any richer operator generator (`_cartesian_`/`_grid_`/

@@ -70,7 +70,7 @@ def write_defaults(value: Any, published: bool = False) -> Any:
         if published and isinstance(tuning := value.get("finetune_params"), dict) and is_host_finetune(tuning):
             value["finetune_params"] = {"eval_mode": "best", **tuning}  # 1.10.0 ranked a trial by its best fold.
     name, given = (value.get("class"), value.get("params") or {}) if isinstance(value, dict) else (value, {})
-    if not isinstance(name, str) or not components._GENERATOR_KEYS.isdisjoint(given):
+    if not isinstance(name, str) or not components.GENERATION_KEYWORDS.isdisjoint(given):
         return value
     if name == "n4m.Selector":  # It passes ``method_params`` to the class of its method.
         own = given.get("method_params") or {}

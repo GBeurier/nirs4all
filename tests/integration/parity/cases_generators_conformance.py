@@ -28,13 +28,6 @@ Verified generator semantics (measured against ``nirs4all.pipeline.config
 * ``count_combinations`` does NOT apply constraints (it returns the pre-filter
   count); only ``expand_spec`` prunes — and the orchestrator runs ``expand_spec``,
   so the variant count (and ``num_predictions``) reflects the PRUNED set.
-* ``_depends_on_`` is declared in ``CONSTRAINT_KEYWORDS`` but the constraint
-  engine (``parse_constraints`` / ``apply_all_constraints``) NEVER consults it —
-  it is a DEAD keyword with no filter semantics. Adding it to a top-level
-  generator node even BREAKS expansion (it is absent from the pure-node key sets,
-  so the node leaves its strategy path). It is documented by
-  ``test_generators_conformance_extra.test_depends_on_is_inert_in_constraint_engine``
-  rather than a pipeline case, because no runnable pipeline shape can carry it.
 * A single-variant GENERATOR (degenerate ``_or_`` of one, a ``_range_`` of one
   point, or a constraint that prunes to one) yields an EMPTY ``config_name`` on
   the dag-ml side (no selection among multiple), while legacy populates it. This
@@ -68,8 +61,8 @@ Additional coverage (sections 7-14) for genuine exhaustiveness:
   with UNEQUAL-length lists (truncate-to-shortest);
 * ``_cartesian_`` with ``pick`` (selecting pairs of complete pipelines);
 * TWO constraint types composed on ONE node (``_mutex_`` + ``_exclude_``);
-* the INERT annotation keywords ``_tags_`` / ``_metadata_`` (clean no-ops that, unlike
-  ``_depends_on_``, do NOT break expansion and do NOT change the variant set);
+* the INERT annotation keywords ``_tags_`` / ``_metadata_`` (clean no-ops that do NOT
+  change the variant set);
 * ``count`` capping with ``_seed_``.
 
 The EXACT surviving variant set (members, not just count) for every constraint case
