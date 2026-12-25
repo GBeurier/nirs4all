@@ -9,6 +9,8 @@ mod on_target;
 mod residual;
 #[path = "dsl_search_tests.rs"]
 mod search;
+#[path = "dsl_stack_tests.rs"]
+mod stack;
 
 const RIDGE: &str = "n4m:models.regularized.ridge";
 const PLS: &str = "n4m:models.pls.pls_regression";
@@ -1191,8 +1193,7 @@ fn a_row_branch_refuses_what_it_cannot_do() {
     let x = json!({"class": "n4m:filters.x_outlier"});
     refused(by_filter(x, snv.clone(), snv.clone()), "x_outlier");
 
-    // The marks of inner folds are not used: no native controller reads the
-    // out-of-fold predictions of branch models, after a row branch or not.
+    // The marks of a filter belong to one fit, and a stack has inner folds.
     let mut stack = by_filter(leverage(), snv.clone(), snv);
     let model = json!({"model": {"class": RIDGE}});
     stack[2] = json!({"branch": {"a": [model], "b": [{"class": SCALE}, model]}});
@@ -1200,6 +1201,6 @@ fn a_row_branch_refuses_what_it_cannot_do() {
     steps.extend([json!({"merge": "predictions"}), model.clone()]);
     refused(
         stack,
-        "`a_oof` is not supported by controller `controller:n4m.regressor`",
+        "a stack after a branch by filter, tag or metadata does not run",
     );
 }

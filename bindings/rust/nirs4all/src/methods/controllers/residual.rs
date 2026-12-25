@@ -18,15 +18,16 @@ pub(crate) const METHODS_RESIDUAL_FUSION_CONTROLLER: &str = "controller:n4m.resi
 /// The port where the learner of a residual model reads its features.
 const ORIGINAL: &str = "x_original";
 
-/// Let the native regressor learn residuals, and declare the fusion. Only a
-/// recipe with a residual model needs them, so the others keep their request.
-pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
+/// Let the native regressor learn from the predictions of other models: residuals, or
+/// the features of the final model of a stack. The other recipes keep their request.
+pub(crate) fn admit_stacked_models(controllers: &mut [ControllerManifest]) -> Result<()> {
     let regressor = n4m_controller_id(N4mRole::Regressor);
     for manifest in controllers.iter_mut() {
         if Some(manifest.controller_id.as_str()) == regressor {
             let learns = ControllerCapability::ConsumesOofPredictions;
             manifest.capabilities.insert(learns);
-            // Without a step before it, the learner reads the dataset at this port.
+            // Without a step before it, the learner reads the dataset at this port. The
+            // final model of a stack takes the rows and their targets there.
             if let Some(mut inputs) = manifest.model_input_spec()? {
                 let port = inputs.ports.iter().find(|port| port.name == "x");
                 inputs
@@ -40,6 +41,12 @@ pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -
             }
         }
     }
+    Ok(())
+}
+
+/// Let the native regressor learn residuals, and declare the fusion.
+pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
+    admit_stacked_models(controllers)?;
     admit_prediction_join(controllers)
 }
 
@@ -161,6 +168,41 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    /// The dataset features would replace the predictions without a message.
+    #[test]
+    fn a_model_refuses_predictions_without_their_held_out_deliveries() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var_os("NIRS4ALL_METHODS_LIB").unwrap();
+        let runtime =
+            crate::methods::configure_methods_runtime_for_source(library.as_ref()).unwrap();
+        let mut registry = RuntimeControllerRegistry::new();
+        crate::methods::register_methods(&mut registry, runtime).unwrap();
+        let provider = InMemoryDataProvider::new(ControllerId::new("controller:provider").unwrap());
+        let regressor = n4m_controller_id(N4mRole::Regressor).unwrap();
+        let mut task = task(regressor, "model");
+        task.residual_targets = None;
+        let params = &mut task.node_plan.params;
+        params.insert("method_id".into(), json!("models.regularized.ridge"));
+        let input = serde_json::from_value(json!({
+            "producer_node": "model:base", "source_port": "oof", "target_port": "x_meta",
+            "partition": "validation", "fold_id": "fold0", "sample_ids": ["a"],
+            "values": [[0.5]], "prediction_width": 1
+        }));
+        task.prediction_inputs
+            .insert("model:base.oof".into(), input.unwrap());
+        let controller = registry.get(&ControllerId::new(regressor).unwrap());
+        let refused = controller
+            .unwrap()
+            .invoke_with_data_provider(&task, &provider);
+        let error = refused.unwrap_err().to_string();
+        assert!(
+            error.contains("has no separate held-out predictions"),
+            "{error}"
+        );
     }
 
     #[test]

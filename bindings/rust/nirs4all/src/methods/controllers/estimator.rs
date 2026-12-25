@@ -28,6 +28,8 @@
 mod projection;
 #[path = "row_branch.rs"]
 mod row_branch;
+#[path = "stacked.rs"]
+mod stacked;
 #[path = "target.rs"]
 mod target;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
@@ -655,11 +657,15 @@ impl FeatureScope {
     }
 }
 
+type RemovedBy = (Phase, Option<dag_ml_core::FoldId>, dag_ml_core::NodeId);
+
 #[derive(Default)]
 struct ScopedFeatures {
     handles: BTreeMap<u64, (ControllerId, Arc<FeatureSet>)>,
     /// The steps on the target that a model reads, by handle.
     targets: BTreeMap<u64, TargetSteps>,
+    /// The training rows that each `exclude` step removed, by fit.
+    removed: BTreeMap<RemovedBy, Vec<dag_ml_core::SampleId>>,
     lease: Option<Weak<MethodsRunLease>>,
 }
 
@@ -1346,9 +1352,12 @@ impl MethodsEstimatorController {
                 .iter()
                 .any(|b| b.input_name == "x")
             && !self.requires_refit_target(&task.node_plan)?;
+        stacked::refuse_undelivered(task)?;
         let port = super::residual::feature_port(task);
-        self.shared
-            .input_features(task, provider, port, feature_only)
+        let features = self
+            .shared
+            .input_features(task, provider, port, feature_only)?;
+        self.shared.stacked(task, features)
     }
     fn emit_features(&self, task: &NodeTask, features: Arc<FeatureSet>) -> Result<HandleRef> {
         let handle = self.handle(HandleKind::Data);
@@ -1759,7 +1768,19 @@ impl MethodsEstimatorController {
                     .zip(&keep)
                     .filter(|(_, keep)| !**keep)
                     .map(|(id, _)| id.clone())
-                    .collect();
+                    .collect::<Vec<_>>();
+                let node_id = task.node_plan.node_id.clone();
+                self.shared
+                    .features
+                    .lock()
+                    .map_err(|_| lock_poisoned("feature store"))?
+                    .entry(FeatureScope::from_task(task))
+                    .or_default()
+                    .removed
+                    .insert(
+                        (task.phase, task.fold_id.clone(), node_id),
+                        removed_sample_ids.clone(),
+                    );
                 let output = Arc::new(FeatureSet {
                     layout: features.layout.clone(),
                     fit,

@@ -354,6 +354,7 @@ impl FeatureStore {
             super::super::residual::feature_port(task),
             false,
         )?;
+        let input = self.0.stacked(task, input)?;
         if input.mixed_targets
             || input.fit_scoring.as_ref().is_some_and(|raw| {
                 self.0.children.is_empty() || !input.fit.sample_ids.starts_with(&raw.sample_ids)

@@ -70,6 +70,11 @@ impl Catalog {
         let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
         if !written(&dsl, "residual").is_empty() {
             crate::methods::admit_residual_models(&mut controllers).map_err(|e| e.to_string())?;
+        } else if written(&dsl, "merge")
+            .iter()
+            .any(|merge| merge.to_string().contains("\"prediction"))
+        {
+            crate::methods::admit_stacked_models(&mut controllers).map_err(|e| e.to_string())?;
         }
         // One model for each group of a metadata column: their predictions are joined.
         let group_models = |branch: &&Value| {

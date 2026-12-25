@@ -40,6 +40,13 @@
   one model for each group, in every language. The scores are those of the joined
   predictions, and new rows get the model of their group. See
   [One model for each group](docs/native_pipeline_contract.md#one-model-for-each-group).
+- A recipe in the DAG-ML DSL accepts a stack of regressors: `branch`, `merge: predictions`,
+  then one model that learns from the predictions of the models in the branches. Every
+  Methods regressor can be this model. In each fold, two inner folds give it one prediction
+  for each training row, by models that did not see the row, and groups stay whole. The
+  final model learns from the held-out predictions of the folds. Refused before any fit: a
+  classification target, a branch by filter, tag or metadata in the same recipe, and a step
+  between the merge and the model.
 - A recipe in the DAG-ML DSL accepts `y_processing`, in every language: the model learns the
   transformed target, and every prediction is in the original unit before it is scored.
   Example: with `n4m:preprocessing.scaling.standard_scale`, a PLS with `scale_y: false` and
