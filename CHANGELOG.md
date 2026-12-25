@@ -283,6 +283,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A flat spectrum stays flat after `SavitzkyGolay`, so SNV after it gives zeros. In SDK 1.10.0
   the filter left a rounding error, which SNV scaled to values up to 28 or not, depending on the
   level of the spectrum: an RMSECV of 1.596 or 1.685 in one example, where 1.609 is right.
+- `roles.MSC` and `roles.EMSC` refuse a constant spectrum, whose slope on the reference is zero.
+  SDK 1.10.0 divided by a rounding error. A `MinMaxScaler` before `MSC` can make such a
+  spectrum: a sample with the lowest value at every wavelength. Put `MSC` before the scaler.
 - A test partition without targets, such as new samples given as `test_x` without `test_y`,
   no longer stops the run. The model is trained, validated and refitted. The new samples get
   predictions without a score, in the partition `"prediction"`, and a warning says so, as with
@@ -1592,6 +1595,7 @@ refused now get a message that says what to write instead.
 - The stored reports of a regression (`score_set`) no longer hold `accuracy`,
   `balanced_accuracy` and `f1`, which had no meaning there. The other scores, the scores of a
   classifier and the chosen model are the same. Workspaces written before keep them.
+  `result.best_accuracy` is therefore NaN for a regression.
 - A default run keeps the fitted model of any pipeline that trains,
   including your own transforms, filters, estimators and Torch modules.
   A metadata branch with one model per partition and no merge keeps its
