@@ -187,4 +187,3 @@ cd examples
 | `nirs4all/data/_features/array_storage.py` | `ArrayStorage` (block-based), `SharedBlocks` (CoW) |
 | `nirs4all/data/_features/feature_source.py` | `FeatureSource.evict_oldest_processings()` |
 | `nirs4all/data/_features/processing_manager.py` | `ProcessingManager.remove_processing()` |
-| `nirs4all/data/performance/cache.py` | `DataCache` (LRU/LFU backend), `CacheEntry` |

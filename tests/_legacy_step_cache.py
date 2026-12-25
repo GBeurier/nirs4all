@@ -25,7 +25,7 @@ import numpy as np
 
 from nirs4all.core.logging import get_logger
 from nirs4all.data._features.array_storage import SharedBlocks
-from nirs4all.data.performance.cache import DataCache
+from tests._legacy_data_cache import DataCache
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset

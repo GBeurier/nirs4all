@@ -865,7 +865,6 @@ tests/unit/data/indexer/test_tag_columns.py
 tests/unit/data/indexer/test_tag_serialization.py
 tests/unit/data/loaders/test_base.py
 tests/unit/data/loaders/test_loader_choice_warnings.py
-tests/unit/data/performance/test_exports.py
 tests/unit/data/predictions/test_predictions.py::TestAddPrediction
 tests/unit/data/predictions/test_predictions.py::TestClearAndSlice
 tests/unit/data/predictions/test_predictions.py::TestContextManager
@@ -878,8 +877,6 @@ tests/unit/data/predictions/test_predictions.py::TestRepetitionColumn
 tests/unit/data/selection/test_sampling.py
 tests/unit/data/targets/test_processing_chain.py
 tests/unit/data/targets/test_targets_refactored.py
-tests/unit/data/test_binning_cache_audit.py::test_cache_clear_releases_each_entry_once_and_resets_size
-tests/unit/data/test_binning_cache_audit.py::test_cache_refuses_nonpositive_capacity_without_hanging
 tests/unit/data/test_config.py::TestDatasetConfigAggregate
 tests/unit/data/test_config.py::TestDatasetConfigAggregateMethod
 tests/unit/data/test_config.py::TestSpectroDatasetAggregate
