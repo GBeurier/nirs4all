@@ -47,6 +47,15 @@ python -m pytest tests/integration/parity/test_parity_compiles.py \
     tests/integration/parity/test_conformance_dual_engine.py
 ```
 
+To run tests on Core in the place of the Python engine, set `NIRS4ALL_CORE_SWITCH=1`:
+`nirs4all.run` then sends the recipe to `nirs4all_core`, which calls Python for the operators
+of its libraries. The end of the session gives the number of tests that pass through Core,
+and the refusals in order. See `core_switch.py`.
+
+```sh
+NIRS4ALL_CORE_SWITCH=1 python -m pytest tests/integration/pipeline/test_merge_strategies.py
+```
+
 To verify historical behaviour, pass the **absolute path** of the
 `historical-reference.txt` manifest to `python -m pytest @/absolute/path/to/historical-reference.txt`
 from a clean 1.10.0 checkout with the matching installed SDK. These tests

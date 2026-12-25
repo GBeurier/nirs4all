@@ -285,7 +285,8 @@ def observe(plan: dict, work: Path) -> dict:
         return observation
     if route == "native":
         folds = json.loads(Path(plan["folds"]).read_text())["folds"] if plan.get("folds") else None
-        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands, folds=folds)
+        host = nirs4all_core.SklearnHost() if plan["id"].startswith("host.sklearn.") else None
+        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands, folds=folds, host=host)
     elif route == "native-stack":
         model = nirs4all_core.run_pipeline(data_text, stack=plan["recipe"])
     else:

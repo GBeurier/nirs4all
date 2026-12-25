@@ -34,6 +34,10 @@ def pytest_configure(config):
     """
     # Use non-interactive backend for all tests
     matplotlib.use('Agg')
+    if os.environ.get("NIRS4ALL_CORE_SWITCH"):
+        from tests.core_switch import install
+
+        install(config)
 
 def pytest_unconfigure(config):
     """
