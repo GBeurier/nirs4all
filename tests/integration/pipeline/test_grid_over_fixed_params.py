@@ -5,7 +5,7 @@ import pytest
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.svm import SVR
@@ -85,6 +85,25 @@ def test_sweep_without_splitter(keywords, data, tmp_path):
     step = {"model": {"class": RIDGE, "params": {"positive": True}}, **keywords}
     result = nirs4all.run([step], data, workspace_path=tmp_path, verbose=0, save_charts=False)
     assert len({row["config_name"] for row in result.predictions.filter_predictions()}) == 2
+
+
+def test_grid_beside_a_fixed_parameter_with_one_fold(tmp_path):
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(60, 8))
+    y = X @ rng.normal(size=8) + 3 + 0.3 * rng.normal(size=60)
+    splitter = ShuffleSplit(1, test_size=0.25, random_state=1)
+    train, val = next(splitter.split(X[:45]))
+
+    def rmse(alpha, fit, score):
+        return np.sqrt(np.mean((Ridge(alpha, fit_intercept=False).fit(X[fit], y[fit]).predict(X[score]) - y[score]) ** 2))
+
+    step = {"_grid_": {"alpha": [0.1, 10.0]}, "model": Ridge(fit_intercept=False)}
+    result = nirs4all.run([splitter, step], (X, y, {"train": 45}), workspace_path=tmp_path, verbose=0, save_charts=False)
+    scores = [rmse(alpha, train, val) for alpha in (0.1, 10.0)]
+    rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) == "0"]
+    np.testing.assert_allclose(sorted(row["val_score"] for row in rows), sorted(scores), rtol=1e-6)
+    best = (0.1, 10.0)[int(np.argmin(scores))]
+    assert result.best["test_score"] == pytest.approx(rmse(best, slice(45), slice(45, None)), rel=1e-6)
 
 
 def test_run_warns_about_an_unknown_constraint_member(data, tmp_path):

@@ -1045,6 +1045,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   `"frown"`, and a convex one bends up, like `"smile"`.
 - `verbose` in the `train_params` of a search with a Torch model. It only changes
   the messages.
+- `_grid_` beside a model with a fixed parameter, such as `Ridge(fit_intercept=False)`,
+  with a splitter of one fold, such as `ShuffleSplit(1)`.
 - Several models after a choice of preprocessing (`_or_`, `_cartesian_`) and a
   distance splitter such as `SPXYFold`: each choice gives its own folds.
 - `sample_augmentation`, a transform and then a `mean` of branches, with an

@@ -1984,6 +1984,19 @@ def _dispatch_run(
                 refit=refit,
                 refit_top_k=refit_top_k,
             )
+        if configurations is not None and any(isinstance(step, dict) and "_grid_" in step for step in configurations.steps[0]):
+            # A grid beside a model with fixed parameters is still whole here. Expand it, with the labels of the submitted recipe.
+            from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+            labelled, configurations = (
+                PipelineConfigs(steps, name=configurations.names[0].rpartition("_")[0], random_state=random_state, expand_native_grids=True)
+                for steps in (configurations.original_template, list(pipeline))
+            )
+            variant_config_names = _derive_variant_config_names(labelled, name)
+            config_name = config_name if variant_config_names else labelled.names[0]
+            if resolved_recipes is not None:
+                resolved_recipes.clear()
+                resolved_recipes.update(zip(labelled.names, labelled.steps, strict=True))
 
     # FLAT-SINGLE operator `_or_` (a bare-operator preprocessing sweep) → ONE native dag-ml operator-SELECT
     # run (#23 Phase 7): the bridge lowers the `_or_` to a compat Generator step, dag-ml compiles the
