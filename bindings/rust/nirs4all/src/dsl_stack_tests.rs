@@ -492,3 +492,331 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
         "a stack makes two inner folds, and fold `fold:declared:0` has only one training row";
     assert!(error.contains(text), "{error}");
 }
+
+const LOGISTIC: &str = "n4m:models.classification.pls_logistic";
+const QDA: &str = "n4m:models.classification.pls_qda";
+const LDA: &str = "n4m:models.classification.pls_lda";
+
+fn classifier(class: &str, n_components: u32) -> Value {
+    json!({"model": {"class": class, "params": {"n_components": n_components}}})
+}
+
+/// SNV and `first`, MSC and PLS-logistic with two components, and `last` on the
+/// probabilities of both.
+fn class_stack(first: Value, last: Value) -> Value {
+    json!([
+        {"branch": {"snv": [{"class": SNV}, first],
+            "msc": [{"class": MSC}, classifier(LOGISTIC, 2)]}},
+        {"merge": "predictions"},
+        last,
+    ])
+}
+
+/// The rows of `spectra` in the same folds with three classes, under other names.
+fn graded(name: impl Fn(&str) -> &'static str) -> Value {
+    let path = "../../../conformance/scenarios/data/native_spectra_text_classes.json";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    let mut data: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    for class in data["dataset"]["y"]["values"].as_array_mut().unwrap() {
+        *class = json!(name(class.as_str().unwrap()));
+    }
+    data
+}
+
+fn three(name: &str) -> &'static str {
+    ["high", "low", "medium"]
+        .into_iter()
+        .find(|known| *known == name)
+        .unwrap()
+}
+
+fn two(name: &str) -> &'static str {
+    if name == "high" {
+        "rich"
+    } else {
+        "poor"
+    }
+}
+
+/// The balanced accuracy of the held-out labels, and the sum of the probability of the
+/// true class of each row.
+fn class_scores(record: &Value, data: &Value) -> (f64, f64) {
+    let outcome = &record["training_outcome"];
+    let output = &outcome["outputs"][0]["binding"];
+    let names: Vec<String> = serde_json::from_value(output["class_labels"][0].clone()).unwrap();
+    let truth = self::names(data)
+        .into_iter()
+        .zip(data["dataset"]["y"]["values"].as_array().unwrap());
+    let truth = truth.collect::<BTreeMap<_, _>>();
+    let truth = |id: &str| names.iter().position(|name| truth[id] == name).unwrap();
+    let mut counts = vec![(0.0, 0.0); names.len()];
+    for (id, label) in held_out(record) {
+        let class = truth(&id);
+        counts[class].0 += f64::from(label == class as f64);
+        counts[class].1 += 1.0;
+    }
+    let shares = counts.iter().map(|(right, all)| right / all).sum::<f64>();
+    let mut blocks = outcome["oof_averages"].as_array().unwrap().iter();
+    let block = blocks.find(|block| {
+        let block = &block["predictions"];
+        block["fold_id"] == "avg" && block["producer_node"] == output["node_id"]
+    });
+    let block = &block.unwrap()["classification_probabilities"];
+    let ids: Vec<String> = serde_json::from_value(block["sample_ids"].clone()).unwrap();
+    let values: Vec<Vec<f64>> = serde_json::from_value(block["values"].clone()).unwrap();
+    let own = ids.iter().zip(&values).map(|(id, row)| row[truth(id)]);
+    (shares / names.len() as f64, own.sum())
+}
+
+/// The names and the probabilities of the classes for the four test rows.
+fn new_classes(record: &Value, data: &Value) -> (Vec<String>, Vec<Vec<f64>>) {
+    let partition = data["dataset"]["partitions"]["values"].as_array().unwrap();
+    let rows = (0..40).filter(|row| partition[*row] == "test");
+    let rows = rows.collect::<Vec<_>>();
+    let pick = |values: &Value| rows.iter().map(|row| values[*row].clone()).collect();
+    let ids: Vec<Value> = pick(&data["dataset"]["sample_ids"]);
+    let x: Vec<Value> = pick(&data["dataset"]["sources"][0]["array"]["values"]);
+    let stored =
+        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let request = json!({"model": stored, "sample_ids": ids, "x": x});
+    let replay = predict_pipeline(&request, &library(), "classes-replay").unwrap();
+    let labels = serde_json::from_value(replay["labels"].clone()).unwrap();
+    let block = &replay["classification_probabilities"][0]["values"];
+    (
+        labels,
+        serde_json::from_value(block.clone()).unwrap_or_default(),
+    )
+}
+
+/// The values of StackingClassifier(stack_method="predict_proba", cv=<the three folds>) for
+/// the test rows, and of the same estimators by hand for the held-out rows. The PLS-QDA of
+/// Methods divides a covariance by n - 1, and so does the reference; scikit-learn by n. A final model
+/// that learns from rows which its branches trained on gives (0.888500388500, 28.1245933977)
+/// for the first stack.
+#[test]
+fn a_stack_of_classifiers_gives_the_values_of_scikit_learn() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (three, two) = (graded(three), graded(two));
+    let names = ["high", "low", "medium", "high"];
+    for (data, last, (score, own), first, labels) in [
+        (
+            &three,
+            classifier(LOGISTIC, 2),
+            (0.805167055167, 26.8752858178),
+            vec![0.923701925, 0.0, 0.076298075],
+            names,
+        ),
+        (
+            &three,
+            classifier(QDA, 1),
+            (0.749611499611, 24.0152748226),
+            vec![0.992746550, 0.0, 0.007253450],
+            names,
+        ),
+        (
+            &two,
+            classifier(LOGISTIC, 1),
+            (0.901337792642, 30.7657435020),
+            vec![0.046374756, 0.953625244],
+            ["rich", "poor", "poor", "rich"],
+        ),
+    ] {
+        let dsl = class_stack(classifier(QDA, 1), last);
+        let record = run(dsl.clone(), data).unwrap();
+        let (left, right) = class_scores(&record, data);
+        assert_near(left, score);
+        assert_near(right, own);
+        // Export, load, predict, and a full training again.
+        let new = new_classes(&record, data);
+        assert_eq!(new.0, labels);
+        assert_eq!(new.1.len(), 4);
+        assert_rows(&new.1[0], &first);
+        let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+        let again = run_pipeline(&again, "spectra", &library(), "classes-retrain").unwrap();
+        assert_eq!(held_out(&again), held_out(&record));
+        assert_eq!(new_classes(&again, data), new);
+    }
+    // PLS-LDA has labels only. It can end a stack, and it cannot be a branch model.
+    let last = class_stack(classifier(QDA, 1), classifier(LDA, 2));
+    let record = run(last, &three).unwrap();
+    let names_of = held_out(&record);
+    assert_eq!(names_of.len(), 36);
+    assert_eq!(new_classes(&record, &three).0, names);
+    let dsl = class_stack(classifier(LDA, 1), classifier(LOGISTIC, 2));
+    let error = run(dsl, &three).unwrap_err();
+    let text = "`models.classification.pls_lda` gives no class probabilities; a stack needs them";
+    assert!(error.contains(text), "{error}");
+}
+
+/// Discriminant models read the classes in any order. The new names sort the other way.
+#[test]
+fn other_names_of_the_classes_give_the_same_stack_of_classifiers() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let other = |name: &str| match name {
+        "high" => "C",
+        "medium" => "B",
+        _ => "A",
+    };
+    let (data, renamed) = (graded(three), graded(other));
+    let dsl = class_stack(classifier(QDA, 1), classifier(QDA, 1));
+    let dsl = {
+        let mut dsl = dsl;
+        dsl[0]["branch"]["msc"][1] = classifier(QDA, 1);
+        dsl
+    };
+    let runs = [&data, &renamed].map(|data| run(dsl.clone(), data).unwrap());
+    let codes = held_out(&runs[0]);
+    // high 0, low 1, medium 2; then A 0 (low), B 1 (medium), C 2 (high).
+    for (id, code) in held_out(&runs[1]) {
+        assert_eq!([1.0, 2.0, 0.0][code as usize], codes[&id], "{id}");
+    }
+    let (first, second) = (
+        class_scores(&runs[0], &data),
+        class_scores(&runs[1], &renamed),
+    );
+    assert_near(first.0, second.0);
+    assert_near(first.1, second.1);
+    let names = new_classes(&runs[0], &data).0;
+    let names = names.iter().map(|name| other(name)).collect::<Vec<_>>();
+    assert_eq!(new_classes(&runs[1], &renamed).0, names);
+}
+
+/// Three classes, with `count` rows of the class `low` for the training of the fold `a`.
+fn few_low_rows(count: usize) -> Value {
+    let mut data = graded(three);
+    let mut kept = 0;
+    for row in 0..40 {
+        let fold = data["fold_ids"][row].clone();
+        if data["dataset"]["y"]["values"][row] == "low" && !fold.is_null() && fold != "a" {
+            if kept == count {
+                data["fold_ids"][row] = json!("a");
+            } else {
+                kept += 1;
+            }
+        }
+    }
+    data
+}
+
+/// Groups of neighbouring names. Inner folds that cut the groups of three rows give
+/// (0.769230769231, 28.8611048817).
+#[test]
+fn a_stack_of_classifiers_keeps_groups_whole_and_every_class_in_each_fit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let grouped = |mut data: Value, size: usize| {
+        let plots = names(&data).into_iter().map(|name| {
+            let number = name.strip_prefix("nir-").unwrap().parse::<usize>().unwrap();
+            format!("plot{:02}", number / size)
+        });
+        let plots = plots.collect::<Vec<_>>();
+        let known = plots.iter().collect::<BTreeSet<_>>();
+        let known = known.into_iter().collect::<Vec<_>>();
+        for (row, plot) in plots.iter().enumerate() {
+            let fold = known.iter().position(|one| *one == plot).unwrap() % 3;
+            if !data["fold_ids"][row].is_null() {
+                data["fold_ids"][row] = json!(["a", "b", "c"][fold]);
+            }
+        }
+        data["dataset"]["groups"] =
+            json!({"dtype": "<U6", "shape": [plots.len()], "values": plots});
+        data
+    };
+    let dsl = class_stack(classifier(LOGISTIC, 1), classifier(LOGISTIC, 1));
+    let data = grouped(graded(two), 3);
+    let (score, own) = class_scores(&run(dsl.clone(), &data).unwrap(), &data);
+    assert_near(score, 0.956521739130);
+    assert_near(own, 32.0537405656);
+
+    let error = run(dsl.clone(), &grouped(graded(three), 2)).unwrap_err();
+    let text = "a stack makes two inner folds, and fold `fold:declared:";
+    assert!(error.contains(text), "{error}");
+    assert!(error.contains("group of class `"), "{error}");
+    let few = few_low_rows(1);
+    let error = run(dsl.clone(), &few).unwrap_err();
+    let text = "has only one training row of class `low`";
+    assert!(error.contains(text), "{error}");
+    // A row without a class.
+    let mut unknown = graded(three);
+    let row = (0..40).find(|row| !unknown["fold_ids"][*row].is_null());
+    let known = (0..40).map(|one| Some(one) != row).collect::<Vec<_>>();
+    unknown["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": [40], "values": known});
+    let error = run(dsl, &unknown).unwrap_err();
+    assert!(
+        error.contains("has no class; a stack of classifiers needs it"),
+        "{error}"
+    );
+}
+
+/// Two models in one choice, in a branch and at the end, each with the rows of its own run.
+#[test]
+fn a_choice_makes_one_stack_of_classifiers_for_each_value() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = graded(three);
+    for (path, models) in [
+        ("first", [classifier(QDA, 1), classifier(LOGISTIC, 1)]),
+        ("last", [classifier(QDA, 1), classifier(LOGISTIC, 2)]),
+    ] {
+        let dsl = |model: Value| match path {
+            "first" => class_stack(model, classifier(LOGISTIC, 2)),
+            _ => class_stack(classifier(QDA, 1), model),
+        };
+        let alone = models.each_ref().map(|model| {
+            let record = run(dsl(model.clone()), &data).unwrap();
+            (class_scores(&record, &data).0, held_out(&record))
+        });
+        let record = run(dsl(json!({"_or_": models})), &data).unwrap();
+        let best = usize::from(alone[1].0 > alone[0].0);
+        assert_eq!(selected(&record), best, "{path}");
+        assert_eq!(held_out(&record), alone[best].1);
+    }
+}
+
+/// A stack as the first branch of another one, by hand with scikit-learn. A stack whose
+/// models see the rows that the next one learns from gives (0.939799331104, 33.9779659313)
+/// for the classes.
+#[test]
+fn a_stack_in_a_branch_gives_the_values_of_the_hand_version() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = graded(two);
+    let nested = |inner: Value, model: Value, last: Value| {
+        json!([{"branch": {"both": inner, "msc": [{"class": MSC}, model]}},
+            {"merge": "predictions"}, last])
+    };
+    let last = || classifier(LOGISTIC, 1);
+    let dsl = nested(class_stack(last(), last()), last(), last());
+    let record = run(dsl.clone(), &data).unwrap();
+    let (score, own) = class_scores(&record, &data);
+    assert_near(score, 0.901337792642);
+    assert_near(own, 29.5292614242);
+    let new = new_classes(&record, &data);
+    assert_rows(&new.1[0], &[0.009963877, 0.990036123]);
+    assert_rows(&new.1[3], &[0.011469481, 0.988530519]);
+    let again = json!({"dataset": data, "pipeline": record["config"]["pipeline"]});
+    let again = run_pipeline(&again, "spectra", &library(), "nested-retrain").unwrap();
+    assert_eq!(new_classes(&again, &data), new);
+    // Three rows of a class are enough for one level and too few for two.
+    let few = few_low_rows(3);
+    run(class_stack(last(), last()), &few).unwrap();
+    let refused = run(dsl, &few).unwrap_err();
+    let text = "has only one training row of class `low`";
+    assert!(refused.contains(text), "{refused}");
+
+    // On numbers, such a leak gives 0.327029720040.
+    let data = spectra();
+    let mut inner = stack(ridge(0.5));
+    inner[0]["branch"] = json!({"snv": [{"class": SNV}, pls(1)], "msc": [{"class": MSC}, pls(2)]});
+    let record = run(nested(inner, pls(2), ridge(0.5)), &data).unwrap();
+    assert_near(error(&held_out(&record), &data), 0.233158756318);
+    let expected = [1.031378658, 0.261884455, 0.454138824, 0.99938087];
+    assert_rows(&new_rows(&record, &data), &expected);
+}

@@ -19,12 +19,14 @@ pub(crate) const METHODS_RESIDUAL_FUSION_CONTROLLER: &str = "controller:n4m.resi
 /// The port where the learner of a residual model reads its features.
 const ORIGINAL: &str = "x_original";
 
-/// Let the native regressor learn from the predictions of other models: residuals, or
-/// the features of the final model of a stack. The other recipes keep their request.
-pub(crate) fn admit_stacked_models(controllers: &mut [ControllerManifest]) -> Result<()> {
-    let regressor = n4m_controller_id(N4mRole::Regressor);
+/// Let the native models of one role learn from the predictions of other models: residuals,
+/// or the features of the final model of a stack. The other recipes keep their request.
+pub(crate) fn admit_stacked_models(
+    controllers: &mut [ControllerManifest],
+    role: N4mRole,
+) -> Result<()> {
     for manifest in controllers.iter_mut() {
-        if Some(manifest.controller_id.as_str()) == regressor {
+        if Some(manifest.controller_id.as_str()) == n4m_controller_id(role) {
             let learns = ControllerCapability::ConsumesOofPredictions;
             manifest.capabilities.insert(learns);
             // Without a step before it, the learner reads the dataset at this port. The
@@ -47,7 +49,7 @@ pub(crate) fn admit_stacked_models(controllers: &mut [ControllerManifest]) -> Re
 
 /// Let the native regressor learn residuals, and declare the fusion.
 pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
-    admit_stacked_models(controllers)?;
+    admit_stacked_models(controllers, N4mRole::Regressor)?;
     admit_prediction_join(controllers)
 }
 

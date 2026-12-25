@@ -13,7 +13,9 @@ use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
 
-use crate::methods_contracts::{N4mManifest, N4mManifestMethod, NativeLinearPipelineFacts};
+use crate::methods_contracts::{
+    N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
+};
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 
 /// Fit inputs of one operator, under `params`, as `NativePipelineStep` names them.
@@ -44,6 +46,8 @@ struct Catalog {
     manifest: N4mManifest,
     controllers: Vec<ControllerManifest>,
     task: TrainingTask,
+    /// A classifier learns from the class probabilities of others.
+    stacks_classes: bool,
 }
 
 impl Catalog {
@@ -68,13 +72,18 @@ impl Catalog {
             .map_err(|e| e.to_string())?;
         crate::methods::admit_target_steps(&mut controllers);
         let dsl = serde_json::to_value(&recipe.dsl).map_err(|e| e.to_string())?;
+        let mut stacks_classes = false;
         if !written(&dsl, "residual").is_empty() {
             crate::methods::admit_residual_models(&mut controllers).map_err(|e| e.to_string())?;
         } else if written(&dsl, "merge")
             .iter()
             .any(|merge| merge.to_string().contains("\"prediction"))
         {
-            crate::methods::admit_stacked_models(&mut controllers).map_err(|e| e.to_string())?;
+            stacks_classes = task == TrainingTask::Classification;
+            let roles = [N4mRole::Regressor, N4mRole::Classifier];
+            let role = roles[usize::from(stacks_classes)];
+            let admitted = crate::methods::admit_stacked_models(&mut controllers, role);
+            admitted.map_err(|e| e.to_string())?;
         }
         // One model for each group of a metadata column, or the average of the branches.
         let group_models = |branch: &&Value| {
@@ -93,6 +102,7 @@ impl Catalog {
             manifest,
             controllers,
             task,
+            stacks_classes,
         })
     }
 
@@ -394,6 +404,7 @@ fn data_facts(
             })
             .collect::<Result<_, String>>()?,
         declared_fold_ids: facts.declared_fold_ids.clone(),
+        sample_classes: BTreeMap::new(),
     })
 }
 
@@ -439,11 +450,18 @@ pub(super) fn run_dsl_pipeline(
         Ok::<_, String>((provider, facts))
     };
     let catalog = Catalog::live(library, &input.pipeline, task)?;
-    let compile = |operators: &mut Operators<'_>, facts: &_, targets: &[String]| {
+    let compile = |operators: &mut Operators<'_>,
+                   provider: &DatasetPackageMethodsProvider,
+                   facts: &_,
+                   targets: &[String]| {
+        let mut data = data_facts(facts, task, targets)?;
+        if let (true, Some(target)) = (catalog.stacks_classes, targets.first()) {
+            data.sample_classes = provider.classes(target)?;
+        }
         compile_training_request_with(
             &input.pipeline,
             &catalog.controllers,
-            &data_facts(facts, task, targets)?,
+            &data,
             &mut |operator| operators.admit(operator),
         )
         .map_err(|e| e.to_string())
@@ -456,7 +474,7 @@ pub(super) fn run_dsl_pipeline(
     let names = facts.target_names.clone();
     let first = &names[..1.min(names.len())];
     let mut operators = Operators::new(&catalog, &names, None);
-    let mut request = compile(&mut operators, &facts, first)?;
+    let mut request = compile(&mut operators, &provider, &facts, first)?;
     if let Some(supplied) = &input.operands {
         let unused = operators.seen.unused_operands(supplied)?;
         if !unused.is_empty() {
@@ -481,12 +499,14 @@ pub(super) fn run_dsl_pipeline(
         (provider, facts) = open(operands)?;
         request = compile(
             &mut Operators::new(&catalog, &names, predicted),
+            &provider,
             &facts,
             &targets,
         )?;
     }
     check_terminal_role(&request, task)?;
     check_augmentations(&request.graph, &catalog, &facts)?;
+    check_probabilities(&request, &catalog)?;
     // A recipe without `tag` or `y_processing` keeps its request and its fingerprint.
     for kind in [NodeKind::Tag, NodeKind::YTransform] {
         if !request.graph.nodes.iter().any(|node| node.kind == kind) {
@@ -585,6 +605,21 @@ fn declares_full_train(recipe: &DslTrainingRecipe) -> Result<bool, String> {
         .flat_map(|split| written(split, "refit_scope"))
         .any(|scope| scope.to_string().contains("\"full_train\""));
     Ok(declared)
+}
+
+/// The final model of classifiers learns from their class probabilities.
+fn check_probabilities(request: &TrainingRequest, catalog: &Catalog) -> Result<(), String> {
+    let nodes = request.graph.nodes.iter();
+    for node in nodes.filter(|node| node.metadata.contains_key("auxiliary_prediction_ports")) {
+        let id = &node.params[dag_ml_core::ESTIMATOR_METHOD_PARAM];
+        let id = id.as_str().unwrap_or_default();
+        if !catalog.method(id)?.capabilities.contains("predict_proba") {
+            return Err(format!(
+                "`{id}` gives no class probabilities; a stack needs them"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Every generated pipeline ends in a model of the dataset's task.

@@ -2144,7 +2144,7 @@ impl MethodsEstimatorController {
         task: &NodeTask,
         method: &NodeMethod,
         features: &FeatureSet,
-        prediction_port: &str,
+        prediction_ports: &[String],
     ) -> Result<NodeResult> {
         if self.role == N4mRole::Classifier && features.mixed_targets {
             return Err(DagMlError::RuntimeValidation(format!(
@@ -2153,10 +2153,9 @@ impl MethodsEstimatorController {
             )));
         }
         let group_model = self.shared.is_group_model(task, features)?;
-        let outputs = BTreeMap::from([(
-            prediction_port.to_string(),
-            self.handle(HandleKind::Prediction),
-        )]);
+        let outputs = prediction_ports.iter();
+        let outputs = outputs.map(|port| (port.clone(), self.handle(HandleKind::Prediction)));
+        let outputs = outputs.collect::<BTreeMap<_, _>>();
         if group_model && task.phase == Phase::Predict && features.fit.sample_ids.is_empty() {
             return self.result(task, method, outputs, Scores::default(), None);
         }
@@ -2316,7 +2315,7 @@ impl MethodsEstimatorController {
                 &target,
                 &rows,
                 partition,
-                prediction_port,
+                prediction_ports,
                 &mut scores,
             )?;
         }
@@ -2324,7 +2323,8 @@ impl MethodsEstimatorController {
     }
 
     /// Predict one surface in the original unit of the target, with its targets and, for
-    /// a classifier on a report-only CV surface, its class probabilities.
+    /// a classifier on a report-only CV surface, its class probabilities. The second port of
+    /// a classifier gives them, on every surface, to the final model of a stack.
     #[allow(clippy::too_many_arguments)]
     fn score(
         &self,
@@ -2335,7 +2335,7 @@ impl MethodsEstimatorController {
         target: &FittedTarget,
         rows: &NumericView,
         partition: PredictionPartition,
-        prediction_port: &str,
+        prediction_ports: &[String],
         scores: &mut Scores,
     ) -> Result<()> {
         let node_id = &task.node_plan.node_id;
@@ -2377,38 +2377,41 @@ impl MethodsEstimatorController {
         let fold_id = (task.phase == Phase::FitCv)
             .then(|| task.fold_id.clone())
             .flatten();
-        let producer_port = Some(prediction_port.to_string());
+        let producer_port = Some(prediction_ports[0].clone());
+        let mut stacked = None;
         let targets = rows
             .y
             .as_ref()
             .filter(|_| self.shared.prediction_names.is_none());
         // A replay of labelled rows returns their labels. DAG-ML takes class
         // probabilities from a replay only without labels.
-        if self.role == N4mRole::Classifier
-            && method.info.capabilities.contains("predict_proba")
-            && !(task.phase == Phase::Predict && targets.is_some())
-        {
+        let scored = method.info.capabilities.contains("predict_proba")
+            && !(task.phase == Phase::Predict && targets.is_some());
+        if self.role == N4mRole::Classifier && (scored || prediction_ports.len() > 1) {
             let probabilities = operator_clock(|| estimator.predict_proba(context, x))
                 .map_err(|error| operator_error("predict_proba", error))?;
             let classes = estimator
                 .classes()
                 .map_err(|error| native_error("classes", error))?;
+            let names = classes.iter().map(ToString::to_string).collect();
+            let block = ClassificationProbabilityBlock {
+                point_is_class_label: true,
+                producer_node: node_id.clone(),
+                producer_port: producer_port.clone(),
+                partition: partition.clone(),
+                fold_id: fold_id.clone(),
+                sample_ids: rows.sample_ids.clone(),
+                class_labels: classes.into_iter().map(|class| class as f64).collect(),
+                values: probabilities
+                    .data
+                    .chunks(probabilities.cols)
+                    .map(<[f64]>::to_vec)
+                    .collect(),
+            };
+            stacked = (prediction_ports.get(1)).map(|port| (port, names, block.values.clone()));
             scores
                 .classification_probabilities
-                .push(ClassificationProbabilityBlock {
-                    point_is_class_label: true,
-                    producer_node: node_id.clone(),
-                    producer_port: producer_port.clone(),
-                    partition: partition.clone(),
-                    fold_id: fold_id.clone(),
-                    sample_ids: rows.sample_ids.clone(),
-                    class_labels: classes.into_iter().map(|class| class as f64).collect(),
-                    values: probabilities
-                        .data
-                        .chunks(probabilities.cols)
-                        .map(<[f64]>::to_vec)
-                        .collect(),
-                });
+                .extend(scored.then_some(block));
         }
         if let Some(targets) = targets {
             scores.regression_targets.push(RegressionTargetBlock {
@@ -2433,7 +2436,7 @@ impl MethodsEstimatorController {
                 task.phase.as_str()
             )));
         }
-        scores.predictions.push(PredictionBlock {
+        let block = PredictionBlock {
             prediction_id: Some(format!(
                 "n4m:{node_id}:{}:{}:{}:{partition:?}",
                 task.phase.as_str(),
@@ -2453,7 +2456,16 @@ impl MethodsEstimatorController {
             sample_ids: rows.sample_ids.clone(),
             values,
             target_names: names.clone(),
+        };
+        let stacked = stacked.map(|(port, target_names, values)| PredictionBlock {
+            prediction_id: block.prediction_id.clone().map(|id| id + ":" + port),
+            producer_port: Some(port.clone()),
+            values,
+            target_names,
+            ..block.clone()
         });
+        scores.predictions.push(block);
+        scores.predictions.extend(stacked);
         Ok(())
     }
 }
@@ -2650,10 +2662,12 @@ impl RuntimeController for MethodsEstimatorController {
             )));
         }
         if matches!(self.role, N4mRole::Regressor | N4mRole::Classifier)
-            && (prediction_ports.len() != 1 || prediction_ports[0].trim().is_empty())
+            && (prediction_ports.is_empty()
+                || prediction_ports.len() > 1 + usize::from(self.role == N4mRole::Classifier)
+                || prediction_ports.iter().any(|port| port.trim().is_empty()))
         {
             return Err(DagMlError::RuntimeValidation(format!(
-                "native Methods model `{}` requires exactly one prediction output port, got {:?}",
+                "native Methods model `{}` requires exactly one prediction output port, or for a classifier a second one with its class probabilities, got {:?}",
                 task.node_plan.node_id, prediction_ports
             )));
         }
@@ -2689,7 +2703,7 @@ impl RuntimeController for MethodsEstimatorController {
         let result = match self.role {
             N4mRole::Transformer | N4mRole::Selector => self.transform(task, &method, &features),
             N4mRole::Regressor | N4mRole::Classifier => {
-                self.model(task, &method, &features, &prediction_ports[0])
+                self.model(task, &method, &features, prediction_ports)
             }
             N4mRole::SampleFilter if self.kind == Some(dag_ml_core::NodeKind::Tag) => {
                 self.tag(task, &method, &features)

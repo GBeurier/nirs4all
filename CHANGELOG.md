@@ -45,8 +45,16 @@
   Methods regressor can be this model. In each fold, two inner folds give it one prediction
   for each training row, by models that did not see the row, and groups stay whole. The
   final model learns from the held-out predictions of the folds. Refused before any fit: a
-  classification target, a branch by filter, tag or metadata in the same recipe, and a step
-  between the merge and the model.
+  branch by filter, tag or metadata in the same recipe, and a step between the merge and the
+  model.
+- A stack in the DAG-ML DSL accepts classifiers, in every language. The final model learns
+  from the class probabilities of the models in the branches, never from class numbers: the
+  probability of the second class for two classes, those of all the classes for more. Every
+  Methods classifier can be this model, and its labels, probabilities and class names are
+  those of one classifier. Refused before any fit: a model without probabilities in a branch,
+  such as `pls_lda`, a training row without a class, and a fold or one of its two inner folds
+  that trains without a class.
+- A stack in the DAG-ML DSL can be a model in a branch of another stack.
 - A recipe in the DAG-ML DSL accepts `merge: mean` as its last step, after a `branch` with
   one regressor in each branch: the prediction is the mean of the models. A mean of
   classes, `weighted_mean` and `proba_mean` are refused before any fit.

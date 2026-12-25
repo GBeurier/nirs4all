@@ -588,6 +588,31 @@ impl DatasetPackageMethodsProvider {
             .collect()
     }
 
+    /// The class of each training sample, by its name or else by its number.
+    pub(crate) fn classes(&self, target: &str) -> Result<BTreeMap<SampleId, String>, String> {
+        let records = self.relations.records.iter();
+        let ids = records.map(|record| record.sample_id.to_string());
+        let ids = ids.collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+        let rows = self.training_view("native:classes", &ids, Phase::Plan)?;
+        let column = rows.target_names.iter().position(|name| name == target);
+        let (Some(column), Some(y)) = (column, rows.y) else {
+            return Err(format!("the dataset has no target `{target}`"));
+        };
+        let names = &self.class_labels()[column];
+        let masks = rows.y_validity_masks;
+        let classes = rows.sample_ids.into_iter().enumerate().map(|(row, id)| {
+            if masks.as_ref().is_some_and(|masks| !masks[row][column]) {
+                return Err(format!(
+                    "`{id}` has no class; a stack of classifiers needs it"
+                ));
+            }
+            let code = y.values[row * y.cols + column];
+            let name = names.get(code as usize).cloned();
+            Ok((id, name.unwrap_or_else(|| code.to_string())))
+        });
+        classes.collect()
+    }
+
     /// One target cell as a number: IO delivers a text class by its name.
     fn target_number(&self, value: &serde_json::Value, column: usize) -> Result<f64, String> {
         let Some(name) = value.as_str() else {
