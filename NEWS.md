@@ -66,7 +66,8 @@
   prediction is one risk, so the archive holds no score.
 - `nirs4all_run_portable_pipeline()` uses the `sample_ids` of a plain-list
   dataset (it ignored them and reported positional identities) and forwards
-  `axis`, `metadata` and `provenance`. A field that has no effect is
+  `axis`, `metadata` and `provenance`. Names that Core does not take, such as
+  `plot 1` or `été`, give a warning and positional identities. A field that has no effect is
   named in a warning. It refuses what it used to misread: a factor target of a regression recipe (its level codes were
   fitted), a target given as text or as `TRUE`/`FALSE` (use `as.numeric()`), ragged or null cells (recycled), two target columns, and names of
   `X` or `y` that contradict the declared rows.

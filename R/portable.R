@@ -1016,6 +1016,15 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
     if (length(y) != nrow(X) || anyNA(y) || any(!is.finite(y)))
       stop("dataset y must be finite and row-aligned", call. = FALSE)
   }
+  # Core names samples with ASCII letters, digits, "_", "-" and ".". Other names only
+  # label the rows, so the recipe runs with positional identities, as without names.
+  plain <- grepl("^[A-Za-z0-9_.-]{1,128}$", sample_ids, perl = TRUE)
+  if (!all(plain)) {
+    warning("dataset sample_ids are not used, the identities of the result are positional: ",
+            dQuote(sample_ids[!plain][[1L]], FALSE), " holds other characters than ASCII ",
+            "letters, digits, \"_\", \"-\" and \".\", or is longer than 128", call. = FALSE)
+    sample_ids <- NULL
+  }
   list(X = X, y = y, class_values = class_values, sample_ids = sample_ids)
 }
 
@@ -1070,6 +1079,8 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
 #'   declared `profile`; owner runs add `mode`, `identities` and `owner`.
 #'   `identities$kind` is `"declared"` when the dataset gives `sample_ids`
 #'   (unique strings or integers, one per row) and `"positional"` otherwise.
+#'   Names with a space, an accent or a sign such as `/` give a warning and
+#'   positional identities.
 #'   [nirs4all_native_json()] returns the exact owner response.
 #'   For a holdout, `splitter` records the design. Its optional
 #'   `distance_prefix_length` counts preceding preprocessing steps.

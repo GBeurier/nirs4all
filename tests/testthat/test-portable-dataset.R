@@ -53,6 +53,18 @@ test_that("a plain-list dataset keeps its declared sample IDs under row permutat
   expect_identical(positional$identities$kind, "positional")
 })
 
+test_that("names that Core does not take keep the run, with a warning", {
+  skip_if_not(core_available, "nirs4all-core-archive")
+  data <- fixture()
+  plain <- nirs4all_run_portable_pipeline(holdout, list(X = data$X, y = data$y))
+  for (name in c("\u00e9t\u00e9", "scan 1", "plot/1", "a:1", strrep("a", 129L))) {
+    dataset <- list(X = data$X, y = data$y, sample_ids = replace(data$ids, 3L, name))
+    expect_warning(result <- nirs4all_run_portable_pipeline(holdout, dataset), name, fixed = TRUE)
+    expect_identical(result$identities, plain$identities)
+    expect_identical(result$variants, plain$variants)
+  }
+})
+
 test_that("sample IDs are converted exactly or refused", {
   skip_if_not(core_available, "nirs4all-core-archive")
   data <- fixture()
