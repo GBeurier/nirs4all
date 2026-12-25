@@ -20,6 +20,7 @@ from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import GroupKFold
 
 import nirs4all
+from nirs4all.core.exceptions import FailedVariantWarning
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
 from tests._runner_guard import forbid_pipeline_runner
@@ -295,7 +296,9 @@ def test_failed_worker_retains_successful_sibling_and_closes_every_owner(monkeyp
     saved = json.loads(path.read_text())["native_checkpoint"]["trials"]
     assert [record["state"] for record in saved] == ["failed", "complete"]
     assert injected and controllers and all(controller.closed for controller in controllers)
-    with _run(late.example, tmp_path / "resume", {**tuning, "resume": True}) as resumed:
+    with pytest.warns(FailedVariantWarning, match="1 of 4 trials"):
+        resumed = _run(late.example, tmp_path / "resume", {**tuning, "resume": True})
+    with resumed:
         _audit(resumed, [2, 3])
         assert json.loads(path.read_text())["native_checkpoint"]["trials"][:2] == saved
     assert all(controller.closed for controller in controllers)

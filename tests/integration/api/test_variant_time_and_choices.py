@@ -12,6 +12,7 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from nirs4all.core.exceptions import FailedVariantWarning
 from nirs4all.pipeline.storage import WorkspaceStore
 
 X = np.random.default_rng(0).normal(size=(40, 12))
@@ -96,13 +97,23 @@ def test_choices_of_steps_that_dag_ml_expands(tmp_path):
         assert row["generator_choices"][0]["_or_"] in row["expanded_config"]
 
 
-@pytest.mark.parametrize("sweep", [
-    {"model": PLSRegression, "param": "n_components", "_range_": [2, 30, 28]},
-    {"model": PLSRegression(), "_grid_": {"n_components": [2, 30]}},
+SWEEPS = pytest.mark.parametrize("sweep", [
+    lambda *counts: {"model": PLSRegression, "param": "n_components", "_range_": [*counts, counts[1] - counts[0]]},
+    lambda *counts: {"model": PLSRegression(), "_grid_": {"n_components": [*counts]}},
 ], ids=["separate runs", "one run"])
+
+
+@SWEEPS
 def test_a_failure_names_the_variant_and_its_parameters(tmp_path, sweep):
+    with pytest.warns(FailedVariantWarning, match=r"1 of 2 variants .*: n_components=30 \(ValueError: .*Got 30 instead"):
+        _run(tmp_path, [KFold(FOLDS), sweep(2, 30)]).close()
+    assert sorted((row["status"], row["error"] is None) for row in _pipelines(tmp_path)) == [("completed", True), ("failed", False)]
+
+
+@SWEEPS
+def test_the_error_of_a_run_without_a_variant_that_works_names_the_first(tmp_path, sweep):
     with pytest.raises(Exception, match="n_components` upper bound is") as caught:
-        _run(tmp_path, [KFold(FOLDS), sweep])
+        _run(tmp_path, [KFold(FOLDS), sweep(30, 40)])
     cause, last = str(caught.value).rstrip().rsplit("\n", 1)
     assert "Got 30 instead" in cause
     assert last.startswith("This error occurred in variant ")

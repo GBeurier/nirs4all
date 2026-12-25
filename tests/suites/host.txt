@@ -44,6 +44,8 @@ tests/integration/api/test_data_provider.py::test_unsupported_engine_refuses_bef
 tests/integration/api/test_data_provider.py::test_view_provider_refuses_before_eager_materialization_or_fit
 tests/integration/api/test_dense_host_prediction_ids.py
 tests/integration/api/test_failed_run_record.py
+tests/integration/api/test_failed_trials.py
+tests/integration/api/test_failed_variants.py
 tests/integration/api/test_finetune_trials.py
 tests/integration/api/test_general_dag_run.py
 tests/integration/api/test_general_explain.py
@@ -56,7 +58,7 @@ tests/integration/api/test_header_unit_none.py
 tests/integration/api/test_host_finetune.py::test_a_grid_larger_than_the_budget_gives_both_numbers
 tests/integration/api/test_host_finetune.py::test_a_search_behind_a_methods_step_fits_that_step_in_each_inner_fold
 tests/integration/api/test_host_finetune.py::test_each_optuna_phase_tries_values_of_its_own
-tests/integration/api/test_host_finetune.py::test_failed_inner_fit_propagates_once_without_retry
+tests/integration/api/test_host_finetune.py::test_each_trial_fits_once_when_all_fail
 tests/integration/api/test_host_finetune.py::test_forced_first_trial_is_not_a_resume
 tests/integration/api/test_host_finetune.py::test_grid_exhaustion_stops_before_budget_without_duplicate_trials
 tests/integration/api/test_host_finetune.py::test_host_search_real_scores_selection_and_export

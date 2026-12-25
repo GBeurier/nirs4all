@@ -20,6 +20,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 import nirs4all
 from nirs4all.api.result import RunResult
+from nirs4all.core.exceptions import FailedVariantWarning
 from nirs4all.operators.models.multimodal import TensorPCA
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
@@ -291,13 +292,14 @@ def test_failed_late_encoder_trial_is_preserved_and_not_retried(tmp_path: Path, 
 
     monkeypatch.setattr(TensorPCA, "fit", record)
     with pytest.raises(Exception, match="n_components=99"):
-        _run(_cohort(), config, tmp_path / "failed-workspace")
+        _run(_cohort(), {**config, "n_trials": 1}, tmp_path / "failed-workspace")
     prefix = _checkpoint(directory)["native_checkpoint"]["trials"]
     assert len(prefix) == 1 and prefix[0]["state"] == "failed"
     assert prefix[0].get("evidence", prefix[0])["params"]["branches.image.0.n_components"] == 99
     assert seen == [99]
     seen.clear()
-    recovered = _run(_cohort(), {**config, "resume": True}, tmp_path / "recovered-workspace")
+    with pytest.warns(FailedVariantWarning, match="1 of 3 trials"):
+        recovered = _run(_cohort(), {**config, "resume": True}, tmp_path / "recovered-workspace")
     try:
         assert recovered.tuning_result is not None
         assert [trial.state for trial in recovered.tuning_result.trials] == ["FAIL", "COMPLETE", "COMPLETE"]

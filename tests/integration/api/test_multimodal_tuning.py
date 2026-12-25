@@ -255,6 +255,8 @@ nirs4all.run(
 
 
 def test_failed_raw_encoder_trial_is_checkpointed_and_not_evaluated_again_on_resume(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from nirs4all.core.exceptions import FailedVariantWarning
+
     cohort = _cohort(unequal_groups=True)
     directory = tmp_path / "failed-study"
     # Native random seed 7 proposes 99, 1, 1, 99 components for this space.
@@ -268,7 +270,7 @@ def test_failed_raw_encoder_trial_is_checkpointed_and_not_evaluated_again_on_res
         return original_fit(self, X, y)
 
     monkeypatch.setattr(MultimodalRegressor, "fit", observe_fit)
-    with pytest.raises(Exception, match="n_components=99"):
+    with pytest.raises(Exception, match="cancelled between trials"):
         _run(cohort, {**config, "progress_callback": _stop_after(1, [])}, tmp_path / "failed-workspace")
     prefix = _checkpoint(directory)["native_checkpoint"]["trials"]
     assert len(prefix) == 1
@@ -279,7 +281,8 @@ def test_failed_raw_encoder_trial_is_checkpointed_and_not_evaluated_again_on_res
     seen.clear()
     # Limit the resumed total to three trials; the failing fourth proposal is
     # outside this budget, so any repeated 99 is an invalid retry of trial 0.
-    resumed = _run(cohort, {**config, "resume": True, "n_trials": 3}, tmp_path / "recovered-workspace")
+    with pytest.warns(FailedVariantWarning, match="1 of 3 trials .*n_components=99"):
+        resumed = _run(cohort, {**config, "resume": True, "n_trials": 3}, tmp_path / "recovered-workspace")
     try:
         assert 99 not in seen
         assert resumed.tuning_result is not None

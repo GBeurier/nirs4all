@@ -153,18 +153,18 @@ def test_a_grid_larger_than_the_budget_gives_both_numbers(tmp_path):
     assert sum("combinations" in str(item.message) for item in caught) == 1
 
 
-def test_failed_inner_fit_propagates_once_without_retry(tmp_path, monkeypatch):
+def test_each_trial_fits_once_when_all_fail(tmp_path, monkeypatch):
     X, y = _data()
     calls = []
 
-    def fail_fit(*args, **kwargs):
-        calls.append(1)
-        raise RuntimeError("deliberate inner candidate failure")
+    def fail_fit(self, *args, **kwargs):
+        calls.append(self.n_components)
+        raise RuntimeError(f"deliberate failure {len(calls)}")
 
     monkeypatch.setattr(PLSRegression, "fit", fail_fit)
-    with pytest.raises(Exception, match="deliberate inner candidate failure"):
+    with pytest.raises(Exception, match="deliberate failure 1"):
         _run(X, y, tmp_path, n_trials=5)
-    assert calls == [1]
+    assert sorted(calls) == [1, 2]
 
 
 @pytest.mark.parametrize("eval_mode", [None, "best", "mean", "robust_best"])

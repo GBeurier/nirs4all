@@ -22,6 +22,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.core.exceptions import FailedVariantWarning
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
@@ -1031,8 +1032,8 @@ def test_generated_hpo_parallel_failure_keeps_shared_view_manifest(tmp_path: Pat
         "save_charts": False, "random_state": 19, "verbose": 0,
         "results_path": tmp_path / "parallel-failure-results",
     }
-    with pytest.raises(Exception, match="n_components=99"):
-        nirs4all.run([GroupKFold(3), {"model": _model()}], provider, tuning=controls, **options)
+    with pytest.warns(FailedVariantWarning, match="1 of 2 trials .*n_components=99"):
+        nirs4all.run([GroupKFold(3), {"model": _model()}], provider, tuning={**controls, "n_trials": 2}, **options).close()
     trials = _checkpoint(study)["native_checkpoint"]["trials"]
     assert [trial["state"] for trial in trials] == ["failed", "complete"]
     failed_manifest = trials[0]["generated_view_manifest"]
@@ -1040,11 +1041,12 @@ def test_generated_hpo_parallel_failure_keeps_shared_view_manifest(tmp_path: Pat
     assert failed_manifest == successful_manifest
     assert failed_manifest["views"]
 
-    resumed = nirs4all.run(
-        [GroupKFold(3), {"model": _model()}], provider,
-        tuning={**controls, "resume": True},
-        **{**options, "results_path": tmp_path / "parallel-failure-resumed"},
-    )
+    with pytest.warns(FailedVariantWarning, match="1 of 3 trials .*n_components=99"):
+        resumed = nirs4all.run(
+            [GroupKFold(3), {"model": _model()}], provider,
+            tuning={**controls, "resume": True},
+            **{**options, "results_path": tmp_path / "parallel-failure-resumed"},
+        )
     try:
         assert len(resumed.tuning_result.trials) == 3
         assert _checkpoint(study)["native_checkpoint"]["trials"][:2] == trials

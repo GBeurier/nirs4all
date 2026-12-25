@@ -522,18 +522,12 @@ def test_real_worker_shutdown_clears_an_unconsumed_native_fold_snapshot(
         CVWeightTransferStore.close = close
         CVWeightTransferStore.capture = capture
         SGDRegressor.fit = fit
-        error = None
-        try:
-            run_jsonl_loop(sys.stdin, sys.stdout, _build_handler())
-        except RuntimeError as exc:
-            assert sys.argv[1] == 'error' and str(exc) == 'injected worker CV error'
-            error = str(exc)
+        run_jsonl_loop(sys.stdin, sys.stdout, _build_handler())  # It answers with the error and goes on.
         assert captured == [1]
         assert stores and all(store.pending_count == 0 and store.pending_bytes == 0 for store in stores)
         assert closed and any(before == 1 for before, count, size in closed)
         assert all(count == 0 and size == 0 for before, count, size in closed)
-        assert (error is not None) == (sys.argv[1] == 'error')
-        print(json.dumps({'termination': sys.argv[1], 'closed': closed, 'captured': captured, 'error': error}))
+        print(json.dumps({'termination': sys.argv[1], 'closed': closed, 'captured': captured}))
     """)
     process = subprocess.run(
         [sys.executable, "-c", script, termination],
@@ -543,6 +537,7 @@ def test_real_worker_shutdown_clears_an_unconsumed_native_fold_snapshot(
         capture_output=True, text=True, check=False, timeout=180,
     )
     assert process.returncode == 0, process.stderr[-5000:]
+    assert ("injected worker CV error" in process.stdout and "operator_failure" in process.stdout) == (termination == "error")
     receipt = json.loads(process.stdout.splitlines()[-1])
     assert receipt["termination"] == termination and receipt["captured"] == [1]
     assert all(count == 0 and size == 0 for _, count, size in receipt["closed"])

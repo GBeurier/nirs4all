@@ -24,6 +24,7 @@ from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.core.exceptions import FailedVariantWarning
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml import node_runner
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
@@ -380,14 +381,16 @@ def test_source_candidate_failure_closes_projection_handles_and_resumes_fresh(mo
     dataset = example.make_dataset()
     tuning = {**example.make_tuning(tmp_path / "study"), "n_trials": 4}
     observer.fail_fold = "fold1"
-    with pytest.raises(Exception, match="injected failure after real structural candidate FIT"):
+    with pytest.raises(Exception, match="cancelled by progress callback"):
         _run(dataset, tmp_path, tuning={**tuning, "progress_callback": baseline._stop_after(1)})
     checkpoint = json.loads((tmp_path / "study/structural-source-subsets.n4mopt.json").read_text())
     assert checkpoint["native_checkpoint"]["trials"][0]["state"] == "failed"
     observer.assert_closed()
     observer.fail_fold = None
     before = len(observer.callbacks)
-    with _run(dataset, tmp_path / "recovered", tuning={**tuning, "resume": True}) as recovered:
+    with pytest.warns(FailedVariantWarning, match="1 of 4 trials"):
+        recovered = _run(dataset, tmp_path / "recovered", tuning={**tuning, "resume": True})
+    with recovered:
         assert recovered.tuning_result.trials[0].state == "FAIL"
         assert [trial.state for trial in recovered.tuning_result.trials[1:]] == ["COMPLETE"] * 3
         calls = [call for call in observer.callbacks[before:] if call["search"] == 1]
