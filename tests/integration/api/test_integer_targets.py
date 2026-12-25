@@ -373,3 +373,18 @@ def test_a_row_of_a_classifier_gives_all_its_scores(bounds: list[int], tmp_path:
         scores = row.eval_score()
     assert scores["balanced_accuracy"] == pytest.approx(balanced_accuracy_score(np.ravel(row["y_true"]), np.ravel(row["y_pred"])))
     assert ("f1_macro" in scores) == (len(bounds) == 2)
+
+
+@pytest.mark.parametrize(("model", "params", "metric"), [
+    (PLSRegression(), {"n_components": [1, 2, 3]}, "rmse"),
+    (RandomForestClassifier(5, random_state=0), {"max_depth": [1, 2, 3]}, "balanced_accuracy"),
+])
+def test_finetune_ranks_the_trials_by_the_task_of_the_model(model: Any, params: dict[str, Any], metric: str, tmp_path: Path) -> None:
+    """The numbers 0 to 4 are measured values for a regressor, although they can be class numbers."""
+    pipeline = [KFold(3), {"model": model, "finetune_params": {"n_trials": 3, "sampler": "grid", "model_params": params}}]
+    trials = []
+    for search in ({}, {"metric": metric}):
+        pipeline[1]["finetune_params"].update(search)
+        with nirs4all.run(pipeline, (X, PROTEIN // 6 - 4), workspace_path=tmp_path / str(len(search)), save_charts=False, verbose=0, random_state=0) as result:
+            trials.append([trial.value for found in result.tuning_results for trial in found.trials])
+    assert trials[0] == trials[1]

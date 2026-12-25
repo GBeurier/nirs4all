@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What to do.* Train again. The model now learns the measured values. A
     model or `.n4a` file trained before keeps predicting label numbers, and
     nothing in the file shows it.
+- **Search again a regressor whose targets are the numbers 0, 1, 2...**
+  `finetune_params` of a regressor ranked its trials by balanced accuracy when
+  the targets were exactly 0, 1, 2... without a declared task, although the
+  run itself reported an RMSE. It now ranks them by RMSE. A search with its
+  own `metric` keeps its results.
 - **Recheck every regression whose targets were text or held an empty Python
   value.** SDK 1.10.0 sorted the texts and trained the regressor on their
   ranks. One cell such as `<LOD`, `n.d.` or `1,234.5` was enough to turn a

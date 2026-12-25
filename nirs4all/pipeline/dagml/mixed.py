@@ -33,6 +33,10 @@ class _EdgeResolver(MaterializationResolver):
     def resolve_feature_blocks(self, observation_ids: list[str], **kwargs: Any) -> dict[str, Any]:
         return {"feature_set_id": "x", "observation_ids": observation_ids, "blocks": [np.asarray([self.rows[key] for key in observation_ids])]}
 
+    def resolve_source_block(self, observation_ids: list[str], source_index: int, **kwargs: Any) -> dict[str, Any]:
+        """A search starts from the values of the source: it fits the steps before the model again in each inner fold."""
+        return MaterializationResolver(self._dataset, self._identity).resolve_source_block(observation_ids, source_index, **kwargs)
+
 
 class HostOperators:
     """Invoke only the scheduled host node. Upstream features are already fitted."""

@@ -449,11 +449,14 @@ def run_scoped_finetune(
     from .operator_failure import is_operator_failure
     from .operator_parameters import decode_constructor_value, encode_constructor_value
     from .resolver import MaterializationResolver
+    from .target_capture import pipeline_task_type
 
     params = validate_host_finetune(config, internal=True)
     engine = params["engine"]
     seed = params.setdefault("seed", 0 if engine == "n4m" else 42)
-    metric = params.get("metric", "balanced_accuracy" if "classif" in str(task_type) else "rmse")
+    # As in the run: whole numbers look like classes, but the task of a model that declares one decides.
+    task = pipeline_task_type([{"model": model}], str(task_type))
+    metric = params.get("metric", "balanced_accuracy" if task == "classification" else "rmse")
     if metric not in {"rmse", "mse", "mae", "r2", "accuracy", "balanced_accuracy"}:
         raise ValueError(f"DAG host finetuning metric {metric!r} is not supported by native scoring")
     direction = params.setdefault("direction", "maximize" if metric in {"r2", "accuracy", "balanced_accuracy"} else "minimize")
@@ -501,7 +504,7 @@ def run_scoped_finetune(
             split["fold_set"]["sample_groups"] = {identity.to_wire(sample): group for sample, group in groups.items()}
         dsl = {
             "id": "stack-search", "steps": stack_steps, "split_invocation": split,
-            "inner_cv": _stacking_inner_cv("classification" if "classif" in str(task_type).lower() else "regression",
+            "inner_cv": _stacking_inner_cv(task,
                                            dataset, pool, folds, identity, seed, groups),
         }
         graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests(dsl)).graph.to_dict()
