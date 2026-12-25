@@ -332,7 +332,7 @@ class YChartController(OperatorController):
             ax.bar(x_pos + width / 2, val_counts, width, label='Val/Test', color=val_color, alpha=0.9)
 
         ax.set_xticks(x_pos)
-        ax.set_xticklabels([str(val) for val in unique_values], rotation=45, fontsize=8)
+        ax.set_xticklabels([f"{val:.7g}" if isinstance(val, np.floating) else str(val) for val in unique_values], rotation=45, fontsize=8)
 
     def _plot_continuous_fold(self, ax, y_train: np.ndarray, y_val: np.ndarray,
                               bins: np.ndarray, cmap,
@@ -404,7 +404,7 @@ class YChartController(OperatorController):
             self._create_categorical_bicolor_plot(ax, y_train_flat, y_test_flat, unique_values, y_excluded_flat, layout=layout)
             ax.set_xlabel('Y Categories')
             ax.set_xticks(range(len(unique_values)))
-            ax.set_xticklabels([str(val) for val in unique_values], rotation=45)
+            ax.set_xticklabels([f"{val:.7g}" if isinstance(val, np.floating) else str(val) for val in unique_values], rotation=45)
             layout_note = f' [{layout}]' if layout != 'standard' else ''
             title = f'Y Distribution: Train vs Test (Categorical){layout_note}'
         else:

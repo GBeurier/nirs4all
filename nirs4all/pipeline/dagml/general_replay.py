@@ -264,8 +264,8 @@ def predict_captured_artifact(
         elif callable(metadata_predict) and metadata_by_id is not None:
             prediction = metadata_predict(x, {metadata_key: [metadata_by_id[sample_id] for sample_id in ids]})
         else:
-            if isinstance(estimator, Pipeline) and isinstance(x, np.ndarray) and not np.isfinite(x).all():
-                checked = x
+            if isinstance(estimator, Pipeline) and isinstance(x, np.ndarray) and x.dtype.kind == "f" and not np.isfinite(x).all():
+                checked: Any = x
                 for _, step in estimator.steps[:-1]:
                     checked = transform_step(step, checked)
             prediction = estimator.predict_numeric(x, **options) if isinstance(estimator, _DagmlNativeStackingModel) else estimator.predict(x, **options)

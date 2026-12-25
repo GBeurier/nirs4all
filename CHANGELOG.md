@@ -986,7 +986,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Read again the tables of `top(by_repetition=...)`.** Every score of a row is now per
   sample. Only the score of the row's own partition was: in one example a fold showed a
   validation RMSE of 0.934 per sample beside a test RMSE of 1.375 per scan, which is 0.946 per
-  sample. The `val_score` of the final model is `None` there, because its validation score is the
+  sample. SDK 1.10.0 also wrote the score per sample over the stored score of the run, so a
+  later table or chart could show another best row. The `val_score` of the final model is `None` there, because its validation score is the
   mean of the folds, per scan: a format such as `f"{row['val_score']:.3f}"` must accept it.
   The ranking does not change.
 
@@ -1274,6 +1275,10 @@ refused now get a message that says what to write instead.
   works on transformed spectra, the transfer mode is refused: use the full mode
   from an `.n4a` file. That mode was right, except for the file of a run with
   `_or_` or `finetune_params`, which also learned the outliers.
+- **Train again after `retrain(mode="full")` from the file of a stack with named
+  branches**, such as `{"branch": {"a": [...], "b": [...]}}` with
+  `{"merge": "predictions"}`. SDK 1.10.0 trained the first branch only, without
+  the meta-model and without a message. Branches written as a list were right.
 - A full retrain from the file of a run with branches and no merge trains the
   exported branch, as it does for several models in a row. SDK 1.10.0 trained
   every branch and kept the best one on the new data.
@@ -1495,6 +1500,8 @@ refused now get a message that says what to write instead.
   `Predictions.from_workspace` and `WorkspaceStore.query_predictions`, as in SDK
   1.10.0. Its row has `refit_context="standalone_prediction"` and no run, chain
   or score, so no ranking returns it. SDK 1.10.0 made a run and a chain for it.
+- In `Predictions.from_workspace`, the `config_name` of a final model ends with `_refit`, as in the
+  result of the run. A filter on the name without it returns the fold rows only.
 - `query_predictions(limit=...)` returns the rows of the newest run first. SDK 1.10.0
   sorted by partition and fold, so the same limit gave other rows.
 - `WorkspaceStore` reads one run at a time, and a ranking reads the scores without
@@ -1623,6 +1630,10 @@ refused now get a message that says what to write instead.
     curved response goes from 0.375 to 0.317. `lambda_in_similarity=0` gives the
     old result. With the new default, `n_neighbors` has no effect in
     `mode="weighted"`.
+  - `roles.CPPLS` with several targets: it follows the method of the R package `pls`. SDK 1.10.0
+    used the direction of an ordinary PLS2, so its results change: in one example the RMSECV on
+    two targets goes from 2.92 to 3.91. With one target and `gamma=0.5` nothing changes. The
+    other values of `gamma` now have an effect.
   - `roles.SparsePLSDA`: a linear discriminant gives the class. The error rate goes
     from 27 % to 14 %. `classifier="indicator"` gives the old result.
   - `roles.YOutlierFilter`: `threshold` is 3 for `method="zscore"` and 3.5 for

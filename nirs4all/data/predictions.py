@@ -2284,6 +2284,7 @@ class Predictions:
                 # A presentation query must not overwrite the producer's scores.
                 scores = enriched.get("scores") or {}
                 enriched["scores"] = dict(json.loads(scores) if isinstance(scores, str) else scores)
+                metrics = list(dict.fromkeys([stored_metric, *(name for group in enriched["scores"].values() for name in group if ":" not in name)]))
                 read: dict[str, tuple[Any, ...]] = {entry_partition: (agg_y_true, agg_y_pred, agg_y_proba)}
                 # The scores of one row share one unit: score the other partitions per sample too, or give none.
                 for partition, other in self.get_entry_partitions(row).items():
@@ -2301,12 +2302,12 @@ class Predictions:
                     if grouped:
                         read[partition] = tuple(arrays)
                 for partition, (truth, points, probabilities) in read.items():
-                    score = evaluator.prediction_scores(
-                        truth, points, [stored_metric], probabilities=probabilities, class_labels=evaluator.prediction_classes(row),
+                    measured = evaluator.prediction_scores(
+                        truth, points, metrics, probabilities=probabilities, class_labels=evaluator.prediction_classes(row),
                         multiclass=row.get("task_type") == "multiclass_classification", task_type=row.get("task_type"),
-                    )[stored_metric]
-                    enriched[f"{partition}_score"] = score
-                    enriched["scores"][partition] = {stored_metric: score}
+                    )
+                    enriched[f"{partition}_score"] = measured[stored_metric]
+                    enriched["scores"][partition] = measured
 
         return y_true, y_pred, was_aggregated
 

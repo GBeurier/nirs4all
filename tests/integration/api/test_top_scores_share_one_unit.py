@@ -26,9 +26,14 @@ def _values() -> tuple[np.ndarray, np.ndarray]:
     return latent + 0.6 * rng.normal(size=latent.shape), latent @ rng.normal(size=6)
 
 
+def _scores_per_sample(truth: np.ndarray, predicted: np.ndarray, samples: np.ndarray) -> dict[str, float]:
+    means = np.array([(truth[samples == name].mean(), predicted[samples == name].mean()) for name in np.unique(samples)])
+    mse = float(np.mean((means[:, 0] - means[:, 1]) ** 2))
+    return {"rmse": mse**0.5, "mse": mse, "mae": float(np.mean(abs(means[:, 0] - means[:, 1]))), "r2": 1 - mse / float(means[:, 0].var())}
+
+
 def _error_per_sample(truth: np.ndarray, predicted: np.ndarray, samples: np.ndarray) -> float:
-    means = [(truth[samples == name].mean(), predicted[samples == name].mean()) for name in np.unique(samples)]
-    return float(np.sqrt(np.mean([(a - b) ** 2 for a, b in means])))
+    return _scores_per_sample(truth, predicted, samples)["rmse"]
 
 
 @pytest.fixture
@@ -49,9 +54,9 @@ def test_the_scores_of_a_fold_are_all_per_sample(result: Any) -> None:
         train, validation = folds[int(row["fold_id"])]
         model = Ridge().fit(X[train], y[train])
         for partition, read in (("train", train), ("val", validation), ("test", np.arange(TRAIN, len(y)))):
-            expected = _error_per_sample(y[read], model.predict(X[read]), SAMPLES[read])
-            assert row[f"{partition}_score"] == pytest.approx(expected, rel=1e-4)
-            assert row["scores"][partition] == {"rmse": row[f"{partition}_score"]}
+            expected = _scores_per_sample(y[read], model.predict(X[read]), SAMPLES[read])
+            assert row[f"{partition}_score"] == pytest.approx(expected["rmse"], rel=1e-4)
+            assert row["scores"][partition] == pytest.approx(expected, rel=1e-3)
 
 
 def test_the_final_model_has_no_validation_score_per_sample(result: Any) -> None:

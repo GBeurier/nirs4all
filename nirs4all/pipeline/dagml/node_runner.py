@@ -180,11 +180,11 @@ class _FrozenTransform(TransformerMixin, BaseEstimator):
 def _refuse_spread_values(name: str, X: np.ndarray, transformed: np.ndarray | None = None) -> None:
     """Refuse missing or infinite values that an n4m step spreads over a whole spectrum or to complete rows.
 
-    A filter with a window, such as Savitzky-Golay, keeps them near their place, and a later imputer can fill them.
-    A spectrum that was empty before the step loses nothing.
+    A filter with a window keeps them near their place, and a later imputer can fill them. Savitzky-Golay is never refused,
+    as in SDK 1.10.0: it can empty a spectrum with many gaps. A spectrum that was empty before the step loses nothing.
     """
     missing = ~np.isfinite(X).all(axis=1)
-    if missing.any():
+    if missing.any() and name != "n4m:preprocessing.derivatives.savitzky_golay":
         after = np.ones((len(X), 1), dtype=bool) if transformed is None else ~np.isfinite(transformed)
         if after[np.isfinite(X).any(axis=1)].all(axis=1).any() or after[~missing].any():
             kind = "missing" if np.isnan(X).any() else "infinite"

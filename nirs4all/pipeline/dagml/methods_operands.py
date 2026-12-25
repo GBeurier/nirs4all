@@ -262,8 +262,8 @@ class PreprocessingPipeline(TransformerMixin, BaseEstimator):
     def transform(self, X: np.ndarray) -> np.ndarray:
         from .node_runner import _refuse_spread_values
 
-        values = np.asarray(self.fitted_.transform(X), dtype=float)
-        _refuse_spread_values(self.steps[0]["class"], np.asarray(X), values)
+        values = np.asarray(self.fitted_.transform(X), dtype=np.float64)
+        _refuse_spread_values(" + ".join(step["class"] for step in self.steps), np.asarray(X), values)
         return values
 
 
