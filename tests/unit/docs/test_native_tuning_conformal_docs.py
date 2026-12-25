@@ -9,49 +9,6 @@ from nirs4all.api.predict import predict
 from nirs4all.api.run import run
 
 
-def _native_registry_entries() -> list[dict]:
-    entries = []
-    for entry in nirs4all.get_keyword_registry()["entries"]:
-        path = entry["path"]
-        if path in {
-            "run.engine",
-            "run.calibration",
-            "predict.coverage",
-            "predict.all_predictions",
-            "predict.save_to_workspace",
-            "predict.workspace_metadata",
-            "predict.workspace_result_metadata",
-            "predict_calibrated.result_metadata",
-        }:
-            entries.append(entry)
-        elif path.startswith(("run.tuning", "calibrate", "robustness")):
-            entries.append(entry)
-    return entries
-
-
-def test_native_tuning_conformal_guide_covers_registry_paths_and_effects() -> None:
-    """The user guide must stay aligned with the machine-readable keyword registry."""
-
-    docs_root = Path(__file__).resolve().parents[3] / "docs" / "source"
-    guide = docs_root / "user_guide" / "models" / "native_tuning_conformal.md"
-    text = guide.read_text(encoding="utf-8")
-
-    missing: list[str] = []
-    for entry in _native_registry_entries():
-        path = entry["path"]
-        expected_terms = [
-            path,
-            entry["lifecycle_stage"],
-            entry["invalidates_calibration"],
-            *entry.get("changes", []),
-        ]
-        for term in expected_terms:
-            if str(term) not in text:
-                missing.append(f"{path}: {term}")
-
-    assert not missing, "native_tuning_conformal.md missing registry coverage:\n" + "\n".join(missing)
-
-
 def test_native_tuning_conformal_guide_has_integration_quick_map() -> None:
     """The guide must expose a concise integration map beyond accessor names."""
 
@@ -187,7 +144,7 @@ def test_native_tuning_conformal_guide_documents_typed_dataset_backed_tuning_hel
     assert "prediction.tuning_calibration_source" in normalized
     assert "calibrated.tuning_calibration_source" in normalized
     assert "The raw alias `tuning_id` is accepted, but must not be combined with `workspace_tuning_id`" in normalized
-    assert "`workspace_metadata` is constrained by the published keyword registry schema to strict JSON-native values with canonical string keys" in normalized
+    assert "`workspace_metadata` is constrained to strict JSON-native values with canonical string keys" in normalized
     assert "Robustness workspace metadata follows the same strict JSON-native published schema" in normalized
     assert "Prediction workspace publication applies the same rule to `predict(..., save_to_workspace=True, workspace_metadata=..., workspace_result_metadata=...)`" in normalized
     assert "strict JSON-native result-level metadata for the workspace prediction row" in normalized
@@ -506,7 +463,7 @@ def test_public_reference_docs_describe_composite_tuning_conformal_accessors() -
     assert "Inspection does not execute a predictor" in cli_reference
 
 
-def test_cli_reference_documents_keyword_registry_force_params_export() -> None:
+def test_cli_reference_documents_the_static_exports() -> None:
     docs_root = Path(__file__).resolve().parents[3] / "docs" / "source"
     cli = docs_root / "reference" / "cli.md"
     text = cli.read_text(encoding="utf-8")
@@ -515,9 +472,6 @@ def test_cli_reference_documents_keyword_registry_force_params_export() -> None:
     assert "nirs4all keyword-registry --output artifacts/keyword-registry.json" in text
     assert "nirs4all tuning-space --input tuning.json --output artifacts/tuning-space.json" in text
     assert "nirs4all tuning-space --schema --output artifacts/tuning-space.schema.json" in text
-    assert "`run.tuning.force_params`" in text
-    assert "`changes` field records `trial_sequence`, `candidate_fit`, and `selection`" in normalized
-    assert "strict JSON-native schemas for tuning, conformal, prediction, robustness and workspace metadata" in normalized
     assert "`nirs4all.tuning.ordered_search_space` artifact" in normalized
     assert "`nirs4all.inspect_tuning_space(...)`" in normalized
     assert "`tuning-space --schema`" in normalized
@@ -571,7 +525,7 @@ def test_native_tuning_conformal_guide_documents_all_supported_robustness_scenar
     assert "`RobustnessScenarioDistribution`" in normalized
     assert "with `normal` and centered `uniform` noise supported fail-closed" in normalized
     assert "`uniform` samples from `[-severity, +severity]`" in normalized
-    assert "runtime, report metadata, and keyword registry" in normalized
+    assert "runtime and the report metadata" in normalized
     assert "explicit-X spectral cells require `X` and exactly one frozen replay source" in normalized
     assert "`predictor` and `predictor_bundle` are mutually exclusive" in normalized
     assert "nirs4all.predict(model=predictor_bundle" in normalized

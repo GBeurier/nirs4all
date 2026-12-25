@@ -115,7 +115,6 @@ def test_native_release_audit_page_covers_public_contracts_and_non_claims() -> N
         "Public conformal result metadata supplied through",
         "`calibrate(..., result_metadata=...)` or",
         "`predict_calibrated(..., result_metadata=...)` is validated at the API seam",
-        "keyword registry publishes both entries with strict JSON-native schemas",
         "Prediction workspace metadata uses the same strict JSON-native sidecar boundary",
         "`predict(..., save_to_workspace=True, workspace_metadata=..., workspace_result_metadata=...)` fail closed",
         "Top-level `NativeTuning` core fields are parsed through `DagMLTuningSpec`",

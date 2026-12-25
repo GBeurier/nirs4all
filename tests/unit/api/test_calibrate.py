@@ -91,20 +91,11 @@ def _write_calibration_dataset_config(tmp_path) -> str:
     return str(config_path)
 
 
-def test_public_conformal_vocabulary_constants_match_registry_and_runtime() -> None:
-    registry = nirs4all.get_keyword_registry()
-    entries = {entry["id"]: entry for entry in registry["entries"]}
-
+def test_public_conformal_vocabulary_constants_match_the_runtime() -> None:
     assert nirs4all.CONFORMAL_CALIBRATION_METHODS == ("split_absolute_residual",)
     assert nirs4all.CONFORMAL_CALIBRATION_UNITS == ("physical_sample",)
     assert nirs4all.CONFORMAL_MULTI_TARGET_POLICIES == ("marginal", "joint_max")
     assert nirs4all.CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES == ("marginal", "joint_max")
-    assert entries["calibrate.method"]["value_schema"]["enum"] == list(nirs4all.CONFORMAL_CALIBRATION_METHODS)
-    assert entries["calibrate.unit"]["value_schema"]["const"] == nirs4all.CONFORMAL_CALIBRATION_UNITS[0]
-    assert entries["calibrate.multi_target"]["value_schema"]["enum"] == list(nirs4all.CONFORMAL_MULTI_TARGET_POLICIES)
-    assert entries["calibrate.group_by"]["status"] == "partial"
-    assert entries["calibrate.prediction_groups"]["status"] == "partial"
-    assert entries["calibrate.prediction_metadata"]["status"] == "partial"
 
     result = nirs4all.calibrate(
         y_true=[1.0, 2.0, 3.0],

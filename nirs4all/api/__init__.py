@@ -36,12 +36,8 @@ For more examples, see the examples/Q40_new_api.py file.
 """
 
 # Result classes (Phase 1)
-from ..pipeline.keyword_registry import (
-    get_keyword_registry,
-    get_keyword_registry_schema,
-    keyword_registry_json,
-    keyword_registry_schema_json,
-)
+from nirs4all_core.generator import recipe_keywords as get_keyword_registry
+
 from .calibrate import (
     CONFORMAL_CALIBRATION_METHODS,
     CONFORMAL_CALIBRATION_UNITS,
@@ -233,11 +229,8 @@ __all__ = [
     "FINETUNE_OPTUNA_SAMPLERS",
     "FINETUNE_SAMPLER_KEY_ALIASES",
     "get_keyword_registry",
-    "get_keyword_registry_schema",
     "get_robustness_summary_schema",
     "get_tuning_summary_schema",
-    "keyword_registry_json",
-    "keyword_registry_schema_json",
     "robustness_summary_schema_json",
     "tuning_summary_schema_json",
     "ROBUSTNESS_EXECUTABLE_MODES",

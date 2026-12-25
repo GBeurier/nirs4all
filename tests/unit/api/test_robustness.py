@@ -127,13 +127,10 @@ def test_public_robustness_accepts_typed_scenarios() -> None:
     assert biased.metrics.bias == pytest.approx(0.25)
 
 
-def test_public_robustness_scenario_kinds_constant_matches_report_metadata_and_registry() -> None:
+def test_public_robustness_scenario_kinds_constant_matches_report_metadata() -> None:
     result = PredictResult(y_pred=np.asarray([1.0, 2.0], dtype=float))
 
     report = nirs4all.robustness(result, y_true=[1.0, 2.0])
-    registry = nirs4all.get_keyword_registry()
-    entries = {entry["id"]: entry for entry in registry["entries"]}
-    distribution_condition = entries["robustness.scenarios"]["value_schema"]["items"]["allOf"][0]["if"]["properties"]["kind"]["enum"]
 
     assert nirs4all.ROBUSTNESS_SCENARIO_KINDS == (
         "observed",
@@ -148,16 +145,10 @@ def test_public_robustness_scenario_kinds_constant_matches_report_metadata_and_r
     assert nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS == ("prediction_noise", "spectral_noise")
     assert nirs4all.ROBUSTNESS_SCENARIO_DISTRIBUTIONS == ("normal", "uniform")
     assert report.metadata["supported_scenario_kinds"] == list(nirs4all.ROBUSTNESS_SCENARIO_KINDS)
-    assert entries["robustness.scenarios.kind"]["value_schema"]["enum"] == list(nirs4all.ROBUSTNESS_SCENARIO_KINDS)
-    assert entries["robustness.scenarios.distribution"]["value_schema"]["enum"] == list(nirs4all.ROBUSTNESS_SCENARIO_DISTRIBUTIONS)
-    assert distribution_condition == list(nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS)
 
 
-def test_public_robustness_mode_constants_match_registry_and_runtime() -> None:
+def test_public_robustness_mode_constants_match_the_runtime() -> None:
     result = PredictResult(y_pred=np.asarray([1.0, 2.0], dtype=float))
-    registry = nirs4all.get_keyword_registry()
-    entries = {entry["id"]: entry for entry in registry["entries"]}
-    mode_schema = entries["robustness.mode"]["value_schema"]
 
     assert nirs4all.ROBUSTNESS_MODES == (
         "clean_frozen",
@@ -165,8 +156,6 @@ def test_public_robustness_mode_constants_match_registry_and_runtime() -> None:
         "structural_refit",
     )
     assert nirs4all.ROBUSTNESS_EXECUTABLE_MODES == ("clean_frozen",)
-    assert mode_schema["enum"] == list(nirs4all.ROBUSTNESS_MODES)
-    assert mode_schema["x-executable-values"] == list(nirs4all.ROBUSTNESS_EXECUTABLE_MODES)
 
     assert nirs4all.robustness(result, y_true=[1.0, 2.0], mode=nirs4all.ROBUSTNESS_EXECUTABLE_MODES[0]).mode == "clean_frozen"
     with pytest.raises(NotImplementedError, match="clean_frozen"):

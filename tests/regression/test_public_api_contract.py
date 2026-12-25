@@ -180,14 +180,11 @@ EXPECTED_SIGNATURES: dict[str, str] = {
         "workspace_name: 'str' = '', workspace_robustness_id: 'str | None' = None, "
         "workspace_metadata: 'Mapping[str, Any] | None' = None) -> 'RobustnessReport'"
     ),
-    "get_keyword_registry": ("() -> 'KeywordRegistry'"),
-    "get_keyword_registry_schema": ("() -> 'dict[str, Any]'"),
+    "get_keyword_registry": ("() -> 'list[dict[str, str]]'"),
     "get_robustness_summary_schema": ("() -> 'dict[str, Any]'"),
     "get_tuning_space_schema": ("() -> 'dict[str, Any]'"),
     "get_tuning_summary_schema": ("() -> 'dict[str, Any]'"),
     "inspect_tuning_space": ("(tuning: 'DagMLTuningSpec | NativeTuning | Mapping[str, Any]') -> 'dict[str, Any]'"),
-    "keyword_registry_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
-    "keyword_registry_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
     "robustness_summary_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
     "tuning_space_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
     "tuning_summary_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
@@ -356,10 +353,7 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "RobustnessScenarioResult",
     "RobustnessScenarioSpec",
     "RobustnessSliceResult",
-    "Run",
-    "RunConfig",
     "RunResult",
-    "RunStatus",
     "SearchSpaceParameter",
     "Session",
     "SessionClosedError",
@@ -389,10 +383,8 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "export_onnx_linear",
     "fit_native_pipeline",
     "framework",
-    "generate_run_id",
     "generate_variants",
     "get_keyword_registry",
-    "get_keyword_registry_schema",
     "get_robustness_summary_schema",
     "get_tuning_space_schema",
     "get_tuning_summary_schema",
@@ -401,8 +393,6 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "inspect_tuning_space",
     "is_gpu_available",
     "is_tensorflow_available",
-    "keyword_registry_json",
-    "keyword_registry_schema_json",
     "load_calibrated_result",
     "load_native_tuning",
     "load_session",
@@ -525,15 +515,12 @@ EXPECTED_API_ALL: list[str] = [
     "fit_native_pipeline",
     "generate_variants",
     "get_keyword_registry",
-    "get_keyword_registry_schema",
     "get_robustness_summary_schema",
     "get_tuning_space_schema",
     "get_tuning_summary_schema",
     "inspect_n4a",
     "inspect_portable_predictor_archive_v2",
     "inspect_tuning_space",
-    "keyword_registry_json",
-    "keyword_registry_schema_json",
     "load_calibrated_result",
     "load_native_tuning",
     "load_session",
@@ -1039,12 +1026,9 @@ def test_conformal_and_robustness_signatures_frozen() -> None:
         "robustness",
         "robustness_from_workspace_prediction",
         "get_keyword_registry",
-        "get_keyword_registry_schema",
         "get_robustness_summary_schema",
         "get_tuning_space_schema",
         "get_tuning_summary_schema",
-        "keyword_registry_json",
-        "keyword_registry_schema_json",
         "robustness_summary_schema_json",
         "tuning_space_schema_json",
         "tuning_summary_schema_json",
@@ -1139,12 +1123,9 @@ def test_native_tuning_conformal_helper_exports_are_public() -> None:
     assert nirs4all.FinetunePruner is nirs4all_api.FinetunePruner
     assert nirs4all.FinetuneSampler is nirs4all_api.FinetuneSampler
     assert nirs4all.get_keyword_registry is nirs4all_api.get_keyword_registry
-    assert nirs4all.get_keyword_registry_schema is nirs4all_api.get_keyword_registry_schema
     assert nirs4all.get_robustness_summary_schema is nirs4all_api.get_robustness_summary_schema
     assert nirs4all.get_tuning_space_schema is nirs4all_api.get_tuning_space_schema
     assert nirs4all.get_tuning_summary_schema is nirs4all_api.get_tuning_summary_schema
-    assert nirs4all.keyword_registry_json is nirs4all_api.keyword_registry_json
-    assert nirs4all.keyword_registry_schema_json is nirs4all_api.keyword_registry_schema_json
     assert nirs4all.robustness_summary_schema_json is nirs4all_api.robustness_summary_schema_json
     assert nirs4all.tuning_space_schema_json is nirs4all_api.tuning_space_schema_json
     assert nirs4all.tuning_summary_schema_json is nirs4all_api.tuning_summary_schema_json

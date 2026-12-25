@@ -566,93 +566,18 @@ class TestCLIConfigSchema:
 
 
 class TestCLIKeywordRegistry:
-    """Test machine-readable keyword/effect registry export."""
+    """The words of the recipe language, as JSON."""
 
-    def test_keyword_registry_outputs_json(self, capsys):
-        """CLI exports the public keyword/effect registry as JSON."""
-        exit_code = invoke_cli(["keyword-registry", "--compact"])
-        payload = json.loads(capsys.readouterr().out)
+    def test_the_list_goes_to_stdout_or_to_a_file(self, tmp_path, capsys):
+        assert invoke_cli(["keyword-registry"]) == 0
+        words = json.loads(capsys.readouterr().out)
+        assert set(words[0]) == {"name", "place", "status", "text"}
+        assert "_or_" in {word["name"] for word in words}
 
-        assert exit_code == 0
-        assert payload["schema_version"] == 1
-        entries = {entry["id"]: entry for entry in payload["entries"]}
-        assert "robustness.scenarios.kind" in entries
-        assert entries["run.tuning.space"]["value_schema"] == {"type": "object"}
-        assert entries["run.tuning.space"]["ui"]["control"] == "object"
-        assert entries["run.tuning.force_params"]["changes"] == ["trial_sequence", "candidate_fit", "selection"]
-        assert entries["run.tuning.force_params"]["invalidates_calibration"] == "if_predictor_changes"
-        assert "public decoded syntax" in entries["run.tuning.force_params"]["summary"]
-        score_data_schema = entries["run.tuning.score_data"]["value_schema"]
-        workspace_metadata_schema = entries["run.tuning.workspace_metadata"]["value_schema"]
-        calibration_selector_schema = entries["calibrate.calibration_data.selector"]["value_schema"]
-        calibrate_result_metadata_schema = entries["calibrate.result_metadata"]["value_schema"]
-        predict_calibrated_result_metadata_schema = entries["predict_calibrated.result_metadata"]["value_schema"]
-        predict_workspace_metadata_schema = entries["predict.workspace_metadata"]["value_schema"]
-        predict_workspace_result_metadata_schema = entries["predict.workspace_result_metadata"]["value_schema"]
-        robustness_workspace_metadata_schema = entries["robustness.workspace_metadata"]["value_schema"]
-        assert score_data_schema["oneOf"][0]["properties"]["metadata"] == {"$ref": "#/$defs/json_native_metadata"}
-        assert workspace_metadata_schema["$ref"] == "#/$defs/json_native_mapping"
-        assert calibration_selector_schema["$ref"] == "#/$defs/json_native_mapping"
-        assert calibrate_result_metadata_schema["$ref"] == "#/$defs/json_native_mapping"
-        assert predict_calibrated_result_metadata_schema["$ref"] == "#/$defs/json_native_mapping"
-        assert predict_workspace_metadata_schema["$ref"] == "#/$defs/json_native_mapping"
-        assert predict_workspace_result_metadata_schema["$ref"] == "#/$defs/json_native_mapping"
-        assert robustness_workspace_metadata_schema["$ref"] == "#/$defs/json_native_mapping"
-        assert workspace_metadata_schema["x-nirs4all-json-native"] is True
-        assert calibration_selector_schema["x-nirs4all-json-native"] is True
-        assert calibrate_result_metadata_schema["x-nirs4all-json-native"] is True
-        assert predict_calibrated_result_metadata_schema["x-nirs4all-json-native"] is True
-        assert predict_workspace_metadata_schema["x-nirs4all-json-native"] is True
-        assert predict_workspace_result_metadata_schema["x-nirs4all-json-native"] is True
-        assert robustness_workspace_metadata_schema["x-nirs4all-json-native"] is True
-        jsonschema.validate({"X": [[1.0]], "y": [1.0], "metadata": {"site": "north", "nested": {"ok": [1, True, None]}}}, score_data_schema)
-        jsonschema.validate({"site": "north", "nested": {"ok": [1, True, None]}}, workspace_metadata_schema)
-        jsonschema.validate({"partition": "calibration", "nested": {"ok": [1, True, None]}}, calibration_selector_schema)
-        jsonschema.validate({"site": "north", "nested": {"ok": [1, True, None]}}, calibrate_result_metadata_schema)
-        jsonschema.validate({"site": "north", "nested": {"ok": [1, True, None]}}, predict_calibrated_result_metadata_schema)
-        jsonschema.validate({"site": "north", "nested": {"ok": [1, True, None]}}, predict_workspace_metadata_schema)
-        jsonschema.validate({"robustness_evidence": {"predictor_bundle": "model.n4a"}}, predict_workspace_result_metadata_schema)
-        jsonschema.validate({"site": "north", "nested": {"ok": [1, True, None]}}, robustness_workspace_metadata_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"X": [[1.0]], "y": [1.0], "metadata": {" bad": 1}}, score_data_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"bad": object()}, workspace_metadata_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"bad": object()}, calibration_selector_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"bad": object()}, calibrate_result_metadata_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"bad": object()}, predict_calibrated_result_metadata_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"bad": object()}, predict_workspace_metadata_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"bad": object()}, predict_workspace_result_metadata_schema)
-        with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate({"bad": object()}, robustness_workspace_metadata_schema)
-        assert "invalid conformal sidecar fails validation" in entries["predict.coverage"]["summary"]
-
-    def test_keyword_registry_outputs_schema_json(self, capsys):
-        """CLI exports the registry JSON Schema for static consumers."""
-        exit_code = invoke_cli(["keyword-registry", "--schema", "--compact"])
-        payload = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert payload["$id"] == "https://nirs4all.org/schemas/keyword-effects/v1"
-        assert payload["properties"]["schema_id"]["const"] == payload["$id"]
-
-    def test_keyword_registry_writes_output_file(self, tmp_path, capsys):
-        """CLI can write the registry artifact for CI or Studio generation."""
         output = tmp_path / "artifacts" / "keyword-registry.json"
-
-        exit_code = invoke_cli(["keyword-registry", "--output", str(output)])
-        stdout = capsys.readouterr().out
-        payload = json.loads(output.read_text(encoding="utf-8"))
-
-        assert exit_code == 0
-        assert stdout == ""
-        assert payload["schema_id"] == "https://nirs4all.org/schemas/keyword-effects/v1"
-        entries = {entry["id"]: entry for entry in payload["entries"]}
-        assert "invalid conformal sidecar fails validation" in entries["predict.coverage"]["summary"]
+        assert invoke_cli(["keyword-registry", "--output", str(output)]) == 0
+        assert capsys.readouterr().out == ""
+        assert json.loads(output.read_text(encoding="utf-8")) == words
 
 
 class TestCLIRobustnessSummarySchema:

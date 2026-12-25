@@ -33,27 +33,7 @@ if TYPE_CHECKING:
         LoaderArtifactProvider,
         MapArtifactProvider,
     )
-    from .keyword_registry import (
-        KEYWORD_REGISTRY_SCHEMA_ID,
-        KEYWORD_REGISTRY_SCHEMA_VERSION,
-        KEYWORD_REGISTRY_VERSION,
-        get_keyword_registry,
-        get_keyword_registry_schema,
-        keyword_registry_json,
-        keyword_registry_schema_json,
-    )
     from .resolver import FoldStrategy, PredictionResolver, ResolvedPrediction, SourceType
-    from .run import (
-        DatasetInfo,
-        Run,
-        RunConfig,
-        RunStatus,
-        RunSummary,
-        TemplateInfo,
-        generate_run_id,
-        get_metric_info,
-        is_better_score,
-    )
     from .storage.library import PipelineLibrary
     from .trace import (
         ExecutionStep,
@@ -74,26 +54,10 @@ _LAZY_EXPORTS = {
     'ArtifactProvider': ('.config.context', 'ArtifactProvider'),
     'LoaderArtifactProvider': ('.config.context', 'LoaderArtifactProvider'),
     'MapArtifactProvider': ('.config.context', 'MapArtifactProvider'),
-    'KEYWORD_REGISTRY_SCHEMA_ID': ('.keyword_registry', 'KEYWORD_REGISTRY_SCHEMA_ID'),
-    'KEYWORD_REGISTRY_SCHEMA_VERSION': ('.keyword_registry', 'KEYWORD_REGISTRY_SCHEMA_VERSION'),
-    'KEYWORD_REGISTRY_VERSION': ('.keyword_registry', 'KEYWORD_REGISTRY_VERSION'),
-    'get_keyword_registry': ('.keyword_registry', 'get_keyword_registry'),
-    'get_keyword_registry_schema': ('.keyword_registry', 'get_keyword_registry_schema'),
-    'keyword_registry_json': ('.keyword_registry', 'keyword_registry_json'),
-    'keyword_registry_schema_json': ('.keyword_registry', 'keyword_registry_schema_json'),
     'FoldStrategy': ('.resolver', 'FoldStrategy'),
     'PredictionResolver': ('.resolver', 'PredictionResolver'),
     'ResolvedPrediction': ('.resolver', 'ResolvedPrediction'),
     'SourceType': ('.resolver', 'SourceType'),
-    'DatasetInfo': ('.run', 'DatasetInfo'),
-    'Run': ('.run', 'Run'),
-    'RunConfig': ('.run', 'RunConfig'),
-    'RunStatus': ('.run', 'RunStatus'),
-    'RunSummary': ('.run', 'RunSummary'),
-    'TemplateInfo': ('.run', 'TemplateInfo'),
-    'generate_run_id': ('.run', 'generate_run_id'),
-    'get_metric_info': ('.run', 'get_metric_info'),
-    'is_better_score': ('.run', 'is_better_score'),
     'PipelineLibrary': ('.storage.library', 'PipelineLibrary'),
     'ExecutionStep': ('.trace', 'ExecutionStep'),
     'ExecutionTrace': ('.trace', 'ExecutionTrace'),
@@ -120,13 +84,6 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "PipelineConfigs",
-    "KEYWORD_REGISTRY_SCHEMA_ID",
-    "KEYWORD_REGISTRY_SCHEMA_VERSION",
-    "KEYWORD_REGISTRY_VERSION",
-    "get_keyword_registry",
-    "get_keyword_registry_schema",
-    "keyword_registry_json",
-    "keyword_registry_schema_json",
     "PredictionResolver",
     "ResolvedPrediction",
     "SourceType",
@@ -148,14 +105,4 @@ __all__ = [
     "BundleLoader",
     "BundleFormat",
     "BundleMetadata",
-    # Run entities
-    "Run",
-    "RunStatus",
-    "RunConfig",
-    "RunSummary",
-    "TemplateInfo",
-    "DatasetInfo",
-    "generate_run_id",
-    "get_metric_info",
-    "is_better_score",
 ]

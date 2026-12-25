@@ -176,13 +176,8 @@ def test_public_tuning_result_summary_artifact_is_deterministic(tmp_path) -> Non
 
 
 def test_public_tuning_optimizer_persistence_keys_are_discoverable() -> None:
-    entries = {entry["id"]: entry for entry in nirs4all.get_keyword_registry()["entries"]}
-
     assert nirs4all.TUNING_OPTIMIZER_PERSISTENCE_KEYS == ("storage", "study_name")
     assert set(nirs4all.TUNING_OPTIMIZER_PERSISTENCE_KEYS) <= set(nirs4all.TUNING_CONTRACT_KEYS)
-    assert {f"run.tuning.{key}" for key in nirs4all.TUNING_OPTIMIZER_PERSISTENCE_KEYS} == {entry_id for entry_id, entry in entries.items() if entry["scope"] == "optimizer_persistence"}
-    assert entries["run.tuning.storage"]["value_schema"]["pattern"] == "^[A-Za-z][A-Za-z0-9+.-]*://"
-    assert entries["run.tuning.study_name"]["value_schema"]["pattern"] == "^[^\\u0000]+$"
 
 
 def test_public_native_tuning_typed_payload_normalizes_to_existing_mapping() -> None:
@@ -1108,8 +1103,7 @@ def test_public_tuning_winner_and_native_tuning_reject_coercive_payloads() -> No
     assert normalized_calibration["workspace_conformal_id"] == "raw-conformal"
 
 
-def test_public_tuning_vocabulary_constants_match_registry_and_runtime() -> None:
-    registry_entries = {entry["id"]: entry for entry in nirs4all.get_keyword_registry()["entries"]}
+def test_public_tuning_vocabulary_constants_match_the_runtime() -> None:
 
     assert nirs4all.TUNING_ENGINES == ("optuna", "n4m")
     assert nirs4all.TUNING_DIRECTIONS == ("minimize", "maximize")
@@ -1139,7 +1133,6 @@ def test_public_tuning_vocabulary_constants_match_registry_and_runtime() -> None
         "workspace_metadata",
         "workspace_tuning_id",
     )
-    assert registry_entries["run.tuning.engine"]["value_schema"]["enum"] == list(nirs4all.TUNING_ENGINES)
 
     for engine in nirs4all.TUNING_ENGINES:
         spec = parse_tuning_spec({"engine": engine, "space": {"alpha": [0.2]}, "n_trials": 1})
@@ -1247,7 +1240,7 @@ def test_public_native_tuning_exposes_space_inspection_method() -> None:
     assert isinstance(patch, nirs4all.ParameterPatch)
 
 
-def test_public_finetune_vocabulary_constants_match_registry_and_runtimes() -> None:
+def test_public_finetune_vocabulary_constants_match_the_runtimes() -> None:
     from nirs4all.optimization.n4m_engine import _PRUNER_MAP as n4m_pruner_map
     from nirs4all.optimization.n4m_engine import _SAMPLER_MAP as n4m_sampler_map
     from nirs4all.optimization.optuna import VALID_APPROACHES, VALID_EVAL_MODES, VALID_PRUNERS, VALID_SAMPLERS
@@ -1258,16 +1251,7 @@ def test_public_finetune_vocabulary_constants_match_registry_and_runtimes() -> N
         lower_deterministic_finetune_params_to_generators,
     )
 
-    registry_entries = {entry["id"]: entry for entry in nirs4all.get_keyword_registry()["entries"]}
-    engine_entry = registry_entries["pipeline.step.finetune_params.engine"]
-    sampler_entry = registry_entries["pipeline.step.finetune_params.sampler"]
-    eval_mode_entry = registry_entries["pipeline.step.finetune_params.eval_mode"]
 
-    assert nirs4all.FINETUNE_ENGINES == tuple(engine_entry["value_schema"]["enum"])
-    assert nirs4all.FINETUNE_ENGINE_ALIASES == tuple((alias["name"], alias["canonical"]) for alias in engine_entry["aliases"])
-    assert nirs4all.FINETUNE_SAMPLER_KEY_ALIASES == tuple((alias["name"], alias["canonical"]) for alias in sampler_entry["aliases"])
-    assert nirs4all.FINETUNE_EVAL_MODES == tuple(eval_mode_entry["value_schema"]["enum"])
-    assert nirs4all.FINETUNE_EVAL_MODE_ALIASES == tuple((alias["name"], alias["canonical"]) for alias in eval_mode_entry["aliases"])
 
     assert set(nirs4all.FINETUNE_APPROACHES) == VALID_APPROACHES
     assert set(nirs4all.FINETUNE_EVAL_MODES) == VALID_EVAL_MODES

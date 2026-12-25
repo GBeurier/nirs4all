@@ -142,15 +142,12 @@ if TYPE_CHECKING:
         export_onnx_linear,
         fit_native_pipeline,
         get_keyword_registry,
-        get_keyword_registry_schema,
         get_robustness_summary_schema,
         get_tuning_space_schema,
         get_tuning_summary_schema,
         inspect_n4a,
         inspect_portable_predictor_archive_v2,
         inspect_tuning_space,
-        keyword_registry_json,
-        keyword_registry_schema_json,
         load_calibrated_result,
         load_session,
         load_workspace_calibrated_predict_result,
@@ -184,13 +181,7 @@ if TYPE_CHECKING:
     from .controllers import CONTROLLER_REGISTRY, register_controller
 
     # Core pipeline components - for advanced usage
-    from .pipeline import (
-        PipelineConfigs,
-        Run,
-        RunConfig,
-        RunStatus,
-        generate_run_id,
-    )
+    from .pipeline import PipelineConfigs
 
     # Utility functions for backend detection
     from .utils import (
@@ -291,13 +282,10 @@ _LAZY_EXPORTS = {
     'export_onnx_linear': ('.api', 'export_onnx_linear'),
     'fit_native_pipeline': ('.api', 'fit_native_pipeline'),
     'get_keyword_registry': ('.api', 'get_keyword_registry'),
-    'get_keyword_registry_schema': ('.api', 'get_keyword_registry_schema'),
     'get_robustness_summary_schema': ('.api', 'get_robustness_summary_schema'),
     'get_tuning_space_schema': ('.api', 'get_tuning_space_schema'),
     'get_tuning_summary_schema': ('.api', 'get_tuning_summary_schema'),
     'inspect_tuning_space': ('.api', 'inspect_tuning_space'),
-    'keyword_registry_json': ('.api', 'keyword_registry_json'),
-    'keyword_registry_schema_json': ('.api', 'keyword_registry_schema_json'),
     'load_calibrated_result': ('.api', 'load_calibrated_result'),
     'load_session': ('.api', 'load_session'),
     'load_workspace_calibrated_predict_result': ('.api', 'load_workspace_calibrated_predict_result'),
@@ -332,10 +320,6 @@ _LAZY_EXPORTS = {
     'CONTROLLER_REGISTRY': ('.controllers', 'CONTROLLER_REGISTRY'),
     'register_controller': ('.controllers', 'register_controller'),
     'PipelineConfigs': ('.pipeline', 'PipelineConfigs'),
-    'Run': ('.pipeline', 'Run'),
-    'RunConfig': ('.pipeline', 'RunConfig'),
-    'RunStatus': ('.pipeline', 'RunStatus'),
-    'generate_run_id': ('.pipeline', 'generate_run_id'),
     'framework': ('.utils', 'framework'),
     'is_gpu_available': ('.utils', 'is_gpu_available'),
     'is_tensorflow_available': ('.utils', 'is_tensorflow_available'),
@@ -420,12 +404,9 @@ __all__ = [
     "FINETUNE_OPTUNA_SAMPLERS",
     "FINETUNE_SAMPLER_KEY_ALIASES",
     "get_keyword_registry",
-    "get_keyword_registry_schema",
     "get_robustness_summary_schema",
     "get_tuning_space_schema",
     "get_tuning_summary_schema",
-    "keyword_registry_json",
-    "keyword_registry_schema_json",
     "robustness_summary_schema_json",
     "tuning_space_schema_json",
     "tuning_summary_schema_json",
@@ -488,10 +469,6 @@ __all__ = [
     "RobustnessSliceResult",
     # Pipeline components (advanced usage)
     "PipelineConfigs",
-    "Run",
-    "RunStatus",
-    "RunConfig",
-    "generate_run_id",
     # Controller system
     "register_controller",
     "CONTROLLER_REGISTRY",

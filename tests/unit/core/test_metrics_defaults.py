@@ -111,18 +111,6 @@ class TestMetricDirection:
         assert is_higher_better("unknown_metric") is False
         assert infer_ascending("unknown_metric") is True
 
-    def test_metric_metadata_consistency(self):
-        """Ensure METRIC_METADATA in pipeline/run.py is consistent with centralized direction."""
-        from nirs4all.pipeline.run import METRIC_METADATA
-
-        for metric_name, meta in METRIC_METADATA.items():
-            if metric_name == "default":
-                continue
-            assert is_higher_better(metric_name) == meta["higher_is_better"], (
-                f"Mismatch for '{metric_name}': is_higher_better={is_higher_better(metric_name)} "
-                f"but METRIC_METADATA says higher_is_better={meta['higher_is_better']}"
-            )
-
 
 def test_jaccard_score_alias_uses_same_ranking_direction():
     assert is_higher_better("jaccard_score")
