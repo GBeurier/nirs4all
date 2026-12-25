@@ -178,10 +178,13 @@ def _build_handler() -> NodeHandler:
     """
     import pickle
 
+    from dag_ml import OperatorFailure
+
     from nirs4all.data.config import DatasetConfigs
 
     from .identity import mint_identity
     from .node_runner import bind_target_inputs, clear_cv_weight_transfers, run_node
+    from .operator_failure import non_finite_predictions
     from .resolver import MaterializationResolver
     from .training_controls import validate_cv_weight_transfer_graph
 
@@ -227,6 +230,8 @@ def _build_handler() -> NodeHandler:
         else:
             result = run_node(task, resolver, nodes.__getitem__, store, edges, target_inputs(task), sample_metadata,
                               graph_metadata=graph.get("metadata"))
+        if (error := non_finite_predictions(task, result)) is not None:  # JSON has no NaN.
+            raise OperatorFailure(error)
         capture = os.environ.get("N4A_DAGML_RESULT_CAPTURE")
         if capture and task["phase"] == "FIT_CV":
             key = ("host_hpo_evidence", task["node_plan"]["node_id"], task.get("variant_id") or "base", "FIT_CV", task.get("fold_id"))

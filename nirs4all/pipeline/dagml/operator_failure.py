@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import warnings
 from collections.abc import Callable, MutableMapping
 from typing import TYPE_CHECKING, Any
@@ -27,6 +28,11 @@ def start_variant(task: dict[str, Any], store: MutableMapping[Any, Any]) -> None
         store[_GENERATORS] = variant, save_generators()
 
 
+def restore_generators(store: MutableMapping[Any, Any]) -> None:
+    """Give the next variant the global generators that the failed one found."""
+    store[_GENERATORS][1]()
+
+
 def call_operator(task: dict[str, Any], store: MutableMapping[Any, Any], function: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
     """Call an operator, and tell DAG-ML that an error of this call is an error of the operator.
 
@@ -39,11 +45,20 @@ def call_operator(task: dict[str, Any], store: MutableMapping[Any, Any], functio
         import dag_ml
 
         # An error of n4m has the name of its status.
-        if (task["phase"] != "FIT_CV" or isinstance(error, (*_STOPS, dag_ml.OperatorFailure))
+        if (task["phase"] != "FIT_CV" or task.get("fold_id") is None or isinstance(error, (*_STOPS, dag_ml.OperatorFailure))
                 or {type(error).__name__, getattr(error, "status_name", "")} & _STOP_NAMES):
             raise
-        store[_GENERATORS][1]()
+        restore_generators(store)
         raise dag_ml.OperatorFailure(f"{type(error).__name__}: {error}") from error
+
+
+def non_finite_predictions(task: dict[str, Any], result: dict[str, Any]) -> str | None:
+    """Give the error of a model with a prediction that is not finite in a fold, in the words of DAG-ML."""
+    if task["phase"] == "FIT_CV" and task.get("fold_id") is not None:
+        for block in (*result["predictions"], *result.get("classification_probabilities", [])):
+            if bad := sum(not all(map(math.isfinite, row)) for row in block["values"]):
+                return f"non-finite predictions in {bad} of {len(block['values'])} rows"
+    return None
 
 
 def is_operator_failure(error: Exception) -> bool:

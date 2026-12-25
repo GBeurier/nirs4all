@@ -45,7 +45,7 @@ from nirs4all.utils.transform_output import SpectralTransform, dense_transform, 
 from .cv_weight_transfer import CVWeightTransferStore, TransferIdentity, TransferInputContract, WarmStartRequest, validate_transfer_input
 from .diagram_trace import active_diagram_trace
 from .generated_views import GeneratedTaskViews
-from .operator_failure import call_operator, start_variant
+from .operator_failure import call_operator, non_finite_predictions, restore_generators, start_variant
 from .operator_routing import route_graph_node
 from .resolver import as_block
 
@@ -3478,6 +3478,8 @@ def _run_node(
             result = run_meta_model_node(task, resolver, node_lookup, model_store, graph_metadata=graph_metadata)
         else:
             result = run_model_node(task, resolver, node_lookup, model_store, edges, target_nodes, sample_metadata, generated_views, graph_metadata=graph_metadata)
+        if non_finite_predictions(task, result):  # DAG-ML leaves the variant out.
+            restore_generators(model_store)
         if task["phase"] == "REFIT":  # DAG-ML gives a stack the out-of-fold predictions of its models, not these.
             model_store.update({
                 ("refit_rows", node_plan["node_id"], task.get("variant_id") or "base", block.get("producer_port", "oof")): dict(zip(block["sample_ids"], block["values"], strict=True))
