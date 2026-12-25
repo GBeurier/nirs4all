@@ -43,6 +43,12 @@
 - **Changed results.** In `nirs4all_run_portable_pipeline()`, `n4m.Ridge` no longer
   scales the features by default, as in `nirs4all_fit()` and scikit-learn. Write
   `scale_x = TRUE` to keep the old numbers.
+- **Changed results.** `nirs4all_n4m_method()` and the recipe names `n4m.RidgePLS` and
+  `n4m.SparseSIMPLS` divide each feature by its standard deviation, as Core does. Without
+  a `ridge_lambda`, `ridge_pls` takes 0.1; it took 1. In an example of the tests, a
+  prediction goes from 1.020 to 1.215 and from 0.991 to 1.214. `scale_x = FALSE`, and
+  `ridge_lambda = 1` for `ridge_pls`, give the old numbers. Files saved before predict
+  and train again as before.
 - `nirs4all_run_portable_pipeline()` accepts every recipe that Core accepts, as
   Python and JavaScript do. R had its own shorter list of models, selectors and
   parameters: it refused `n4m:models.pls.pcr`, `n4m:selection.uve` or

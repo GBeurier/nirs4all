@@ -19,7 +19,9 @@ transductive and must be intentional. Group-sparse PLS requires
 \code{group_assignment}: one non-negative integer ID per transformed feature;
 optional names must match transformed feature names in order. The model accepts
 \code{keep_groups}, \code{mode}, \code{scale}, \code{max_iter}, and \code{tol}.
-Continuum regression requires an explicit \code{alpha}.}
+Continuum regression requires an explicit \code{alpha}. \code{ridge_pls} and
+\code{sparse_simpls} divide each feature by its standard deviation, unless
+\code{scale_x = FALSE}.}
 }
 \description{
 Fits a Methods affine regressor through \code{n4m::n4m_affine_fit()}.

@@ -19,12 +19,14 @@
 #'   `mode`, `scale`, `max_iter` and `tol` parameters.
 #'   Named group assignments must match the transformed feature names in order.
 #'   Continuum regression requires an explicit `alpha`.
+#'   `ridge_pls` and `sparse_simpls` divide each feature by its standard
+#'   deviation, unless `scale_x = FALSE`.
 #' @export
 nirs4all_n4m_method <- function(method, n_components = 2L, params = list()) {
   allowed <- list(
-    ridge = "ridge_lambda", ridge_pls = "ridge_lambda",
+    ridge = "ridge_lambda", ridge_pls = c("ridge_lambda", "scale_x"),
     robust_pls = c("huber_k", "max_irls_iter"), cppls = "gamma",
-    sparse_simpls = "sparsity_lambda", ecr = "alpha",
+    sparse_simpls = c("sparsity_lambda", "scale_x"), ecr = "alpha",
     continuum_regression = "alpha", mir_pls = character(),
     fused_sparse_pls = c("l1_lambda", "fusion_lambda"),
     bagging_pls = c("n_estimators", "seed"),

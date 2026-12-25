@@ -33,8 +33,8 @@ stopifnot(
             ref_ridge_predict(X, y, X_test, 0.5))) < 1e-10,
   max(abs(predict(with_step, X_test) -
             ref_ridge_predict(ref_snv(X), y, ref_snv(X_test), 1))) < 1e-10)
-# With one response and their default options, these two are unscaled PLS.
+# With one response and their default options, these two are PLS; sparse_simpls scales X.
 for (method in c("cppls", "sparse_simpls"))
   stopifnot(max(abs(predict(nirs4all_fit(nirs4all_pipeline(
     learner = nirs4all_n4m_method(method, 2L)), X, y), X_test) -
-      ref_pls_predict(X, y, X_test, 2L, scale = FALSE))) < 1e-10)
+      ref_pls_predict(X, y, X_test, 2L, scale = method == "sparse_simpls"))) < 1e-10)

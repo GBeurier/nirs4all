@@ -341,9 +341,7 @@ coefficients without drawing again. The alias defaults make Ridge's X scaling
 and the robust/Ridge-PLS settings explicit; using similarly named host classes
 without these settings
 does not guarantee parity. `nirs4all_run_portable_pipeline()` runs these names in
-Core. Two of them do not give the same numbers there without options:
-`n4m.RidgePLS` scales the features and takes `ridge_lambda = 0.1` (here: not
-scaled, 1), and `n4m.SparseSIMPLS` scales the features. Trained-state transfer is separate
+Core, with the same defaults. Trained-state transfer is separate
 from this level-1 recipe support and is not implied by this paragraph.
 
 R additionally supports `n4m.MBPLS` with required `block_sizes`, at least

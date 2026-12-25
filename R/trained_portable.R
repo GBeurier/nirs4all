@@ -335,7 +335,8 @@ nirs4all_import_trained_pipeline <- function(source) {
   selection.bipls = list(n_components = 2L), selection.swpa_pls = list(n_components = 2L),
   selection.rep = list(vip_threshold = 1),
   random_subspace_pls = list(features_per_subspace = 10L),
-  robust_pls = list(huber_k = 1.345, max_irls_iter = 20L))
+  robust_pls = list(huber_k = 1.345, max_irls_iter = 20L),
+  ridge_pls = list(ridge_lambda = 1, scale_x = FALSE), sparse_simpls = list(scale_x = FALSE))
 
 # The pipeline that nirs4all_retrain() fits: a recipe written before 1.11 means
 # the defaults of 1.10.0 for the values that it does not name.

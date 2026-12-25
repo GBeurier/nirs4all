@@ -1,6 +1,6 @@
 # Frozen held-out Python Methods predictions, libn4m 2.6.0. The full n4m
-# wrappers are used for RidgePLS/RobustPLS/CPPLS/ECR/Continuum; pls4all.sklearn
-# supplies Ridge (scale_x=FALSE), SparseSIMPLS and MIRPLS. These are native
+# wrappers are used for RobustPLS/CPPLS/ECR/Continuum; pls4all.sklearn
+# supplies Ridge (scale_x=FALSE) and MIRPLS. These are native
 # coefficient predictions, not training-set fitted values.
 library(nirs4all)
 
@@ -22,14 +22,16 @@ X_test <- X[c(2L, 8L, 17L), , drop = FALSE] + 0.031
 y <- 1.3 + 0.7 * X[, 2L] - 0.4 * X[, 6L]
 expected <- list(
   ridge = c(1.119585507454503, 2.2247502591042467, 0.8880639379404299),
-  ridge_pls = c(1.0183856539647425, 2.164229001896515, 0.9228238984475714),
+  # NumPy, same features: PLS on [X; sqrt(0.1) I] and [y - mean(y); 0].
+  ridge_pls = c(1.2145020937342106, 2.3674551871836544, 0.5515941605754373),
   # R chemometrics 1.4.4: prm(X, y, a = 2, fairct = 4, opt = "l1m"), whose line
   # `dt <- T - mt` is `dt <- sweep(T, 2L, mt)` (each score loses its own median, as
   # published) and whose L1 median (pcaPP 2.0.5) is finished by Newton steps.
   # Same reference as Methods: benchmarks/cross_binding/model_references/prm_l1m.R.
   robust_pls = c(1.2314111850379676, 2.1488078167932296, 0.5127906190571911),
   cppls = c(0.9908421322688001, 2.2185030364862115, 0.9364520576202219),
-  sparse_simpls = c(0.9908421322687999, 2.2185030364862115, 0.9364520576202217),
+  # NumPy: SIMPLS on features divided by their SD. The sparsity 0.05 keeps all 8.
+  sparse_simpls = c(1.2143693341803283, 2.373428054254558, 0.54873537654919),
   ecr = c(1.1953068770625324, 2.0055006340124004, 0.4704252881332379),
   continuum_regression = c(1.0601251478760563, 2.285195247718287, 0.919738050799327),
   # Base R: the slopes a of each column on y, then the inverse of one target,
@@ -51,7 +53,6 @@ classes <- c(
 
 # Methods 1.7.0 / ABI 2.29.0, Python pls4all C ABI, binary64. The
 # earlier oracle above remains evidence for the historical profiles.
-expected$ridge_pls <- c(1.0198316595260775, 2.1663592175515474, 0.9217940505573636)
 expected$continuum_regression <- c(0.9908421322688001, 2.21850303648621, 0.9364520576202215)
 
 for (method in names(expected)) {
