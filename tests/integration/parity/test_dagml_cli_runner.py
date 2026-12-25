@@ -4749,7 +4749,7 @@ def test_nested_concat_and_feature_augmentation_ops_fail_loud_catchably() -> Non
     assert not isinstance(concat_error.value, DagMlUnsupported)
 
     feataug_lambda = [{"feature_augmentation": [FunctionTransformer(func=lambda x: x)]}, split, {"model": PLSRegression(n_components=2)}]
-    with pytest.raises(DagMlUnsupported, match="reconstructible"):
+    with pytest.raises(DagMlUnsupported, match="cannot keep func="):
         run_via_dagml(feataug_lambda, dataset_path("regression"))
 
     # DEEPLY NESTED CHAIN: FeatureConcat recurses chains-of-chains (``_build_operation``), so a transform
@@ -4767,16 +4767,14 @@ def test_non_serializable_param_transform_fails_loud_catchably() -> None:
     """P0: a transform with a non-JSON-serializable param (a ``lambda``) raises a catchable error.
 
     FQN-importability is necessary but not sufficient: the runtime rebuilds the transform with
-    ``cls(**json_params)``, where ``_json_safe_params`` stringifies a non-JSON value (e.g.
-    ``FunctionTransformer(func=lambda x: x)``) via ``default=repr`` — the constructor then receives the
-    ``repr`` STRING and crashes uncaught in ``fit``. The lossless-param guard rejects such a transform up
-    front as a catchable ``DagMlUnsupported``."""
+    ``cls(**json_params)``, and the text of a recipe cannot hold a lambda. The lossless-param guard rejects
+    such a transform up front as a catchable ``DagMlUnsupported`` that names the argument."""
     from sklearn.preprocessing import FunctionTransformer
 
     from nirs4all.pipeline.dagml.run_backend import DagMlUnsupported, run_via_dagml
 
     pipeline = [FunctionTransformer(func=lambda x: x), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=2)}]
-    with pytest.raises(DagMlUnsupported, match="reconstructible"):
+    with pytest.raises(DagMlUnsupported, match="cannot keep func="):
         run_via_dagml(pipeline, dataset_path("regression"))
 
 

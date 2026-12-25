@@ -122,7 +122,7 @@ def test_fixed_pipeline_dispatch_remains_separate() -> None:
 def test_constructor_identity_rejects_nonfinite_or_repr_only_values(value: Any) -> None:
     pipeline = _pipeline()
     pipeline[2]["model"]["_or_"][0].set_params(alpha=value)
-    with pytest.raises(Exception, match="(?i)(finite|json|fingerprint)"):
+    with pytest.raises(Exception, match="(?i)(finite|json|fingerprint|cannot keep alpha=)"):
         validate_structural_profile(pipeline)
 
 

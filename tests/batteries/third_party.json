@@ -174,13 +174,6 @@
       "threshold": 0.0005
      }
     },
-    "FeatureAgglomeration": {
-     "refusal": {
-      "kind": "scope",
-      "message": "cannot route FeatureAgglomeration",
-      "reason": "Its default pooling_func is a Python function, which a recipe cannot store."
-     }
-    },
     "NMF": {
      "tolerance": {
       "rtol": 0,

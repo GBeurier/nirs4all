@@ -365,10 +365,12 @@ def serialize_component(obj: Any) -> Any:
 def _serialize(obj: Any, scope: _Scope) -> Any:
     """Normalize a component while retaining its pipeline/argument context."""
 
-    if obj is None or isinstance(obj, (bool, int, float)):
+    # An argument keeps its IntEnum or StrEnum. A word of a step is the text that this enum holds.
+    is_enum = scope is _Scope.ARGUMENT and isinstance(obj, Enum)
+    if obj is None or isinstance(obj, (bool, int, float)) and not is_enum:
         return obj
 
-    if isinstance(obj, str):
+    if isinstance(obj, str) and not is_enum:
         if scope is _Scope.LITERAL:
             return obj
         # Normalize string module paths to internal module paths for hash consistency
@@ -408,6 +410,9 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
     if inspect.isclass(obj):
         return f"{obj.__module__}.{obj.__qualname__}"
 
+    if type(obj).__name__ == "ufunc" and getattr(np, obj.__name__, None) is obj:  # np.log1p
+        return {"function": f"numpy.{obj.__name__}"}
+
     if isinstance(obj, partial):
         serialized = _serialize(obj.func, scope)
         if not isinstance(serialized, dict) or "function" not in serialized:
@@ -428,8 +433,6 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
     # Use the existing constructor syntax, readable by older library versions.
     if hasattr(obj, '__array__') or (hasattr(obj, 'tolist') and hasattr(obj, 'shape')):
         try:
-            import numpy as np
-
             if isinstance(obj, np.ndarray) and obj.dtype.kind in "biuf":
                 return {"class": "numpy.array", "params": {"object": obj.tolist(), "dtype": str(obj.dtype)}}
             return obj.tolist()
@@ -439,7 +442,7 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
     if _selector_role(obj) is not None:
         return {"class": "n4m.Selector", "params": _serialize(obj.get_params(deep=False), _Scope.ARGUMENT)}
     params = _changed_kwargs(obj)
-    if scope is _Scope.ARGUMENT:  # A run makes this object again from the text. A splitter alone in a recipe is used as it is.
+    if scope is _Scope.ARGUMENT or hasattr(obj, "fit"):  # A run makes this object again from the text. A splitter alone in a recipe is used as it is.
         refuse_lost_values(obj, params)
 
     method_id = _n4m_role_method_id(obj)
@@ -490,6 +493,16 @@ def deserialize_component(blob: Any, infer_type: Any = None, *, strict_imports: 
     Branch, source, partition and tag names are names, never descriptive fields.
     """
     return _deserialize(blob, infer_type, strict_imports, _Scope.PIPELINE)
+
+
+def rebuildable(value: Any) -> Any:
+    """Serialize a member of an Enum, a function or an object, or return None when the text does not give it again."""
+    with contextlib.suppress(TypeError, ValueError, ImportError, AttributeError):
+        blob = _serialize(value, _Scope.ARGUMENT)
+        again = _deserialize(blob, None, True, _Scope.PIPELINE)
+        if again is value or type(again) is type(value) and not inspect.isroutine(value) and repr(vars(again)) == repr(vars(value)):
+            return blob
+    return None
 
 
 def _read_old_name(path: str, params: dict[str, Any]) -> Any:
@@ -777,8 +790,10 @@ def _has_no_text(value: Any) -> bool:
     """Whether a recipe, which holds only the name of the class, gives another value: an empty set for ``{3}``."""
     if isinstance(value, (dict, list, tuple)):
         return any(map(_has_no_text, value.values() if isinstance(value, dict) else value))
+    if inspect.isroutine(value):  # A lambda, a method or a function inside a function has no name to import.
+        return getattr(sys.modules.get(value.__module__), value.__name__, None) is not value
     if isinstance(value, (str, int, float)) or hasattr(value, "__dict__") or callable(value) or isinstance(value, (np.ndarray, np.generic)):
-        return type(value).__name__ == "ufunc"
+        return type(value).__name__ == "ufunc" and getattr(np, value.__name__, None) is not value
     with contextlib.suppress(Exception):
         return not (all(hasattr(value, name) for name in [*inspect.signature(type(value).__init__).parameters][1:]) or type(value)() == value)
     return True
@@ -788,9 +803,14 @@ def refuse_lost_values(owner: Any, params: dict[str, Any]) -> None:
     """Refuse an argument that the text of a recipe cannot hold, such as ``np.random.RandomState(4)``."""
     for name, value in params.items():
         if _has_no_text(value):
-            write = f"a whole number, such as {name}=4" if isinstance(value, (np.random.RandomState, np.random.Generator)) else "a number, a text, a list or a function of your own module"
-            raise NotImplementedError(f"{type(owner).__name__} cannot keep {name}={value!r:.80}: a run makes this object again from the text of the recipe, "
-                                      f"and this value has no text form. Write {write}.")
+            raise lost_value(type(owner).__name__, name, value)
+
+
+def lost_value(owner: str, name: str, value: Any) -> NotImplementedError:
+    """Return the refusal of a value that the text of a recipe cannot hold."""
+    write = f"a whole number, such as {name}=4" if isinstance(value, (np.random.RandomState, np.random.Generator)) else "a number, a text, a list or a function of your own module"
+    return NotImplementedError(f"{owner} cannot keep {name}={value!r:.80}: a run makes this object again from the text of the recipe, "
+                               f"and this value has no text form. Write {write}.")
 
 
 def refuse_catboost_settings(obj: Any, params: dict[str, Any]) -> None:

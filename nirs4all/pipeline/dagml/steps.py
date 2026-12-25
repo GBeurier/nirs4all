@@ -11,6 +11,7 @@ import contextlib
 import pydoc
 import warnings
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from nirs4all.operators._removed_names import current_step
@@ -180,12 +181,19 @@ def _check_x_operator(operator: Any) -> None:
     if operator is None:
         return
     from nirs4all.pipeline.config.component_serialization import _methods_descriptor
-    from nirs4all.pipeline.dagml_bridge import _require_imported
+    from nirs4all.pipeline.dagml_bridge import _json_safe_params, _require_imported
 
     if _methods_descriptor(operator) is not None:
         return
     _require_imported(operator)
     if not _is_routable_transform(operator):
+        if isinstance(operator, partial):
+            raise DagMlUnsupported(f"functools.partial is not a step. Give the object that it creates, such as {getattr(operator.func, '__name__', 'Step')}(...).")
+        if hasattr(operator, "get_params") and not isinstance(operator, type):
+            try:
+                _json_safe_params(operator)
+            except NotImplementedError as error:
+                raise DagMlUnsupported(str(error)) from None
         raise DagMlUnsupported(
             f"engine='dag-ml' cannot route {type(operator).__name__} — it is not a reconstructible "
             "sklearn-contract transform (needs fit/transform/get_params, an importable class, and "

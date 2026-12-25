@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import is_dataclass
+from enum import Enum
 from inspect import isfunction
 from typing import Any
 
@@ -66,6 +67,11 @@ def encode_constructor_value(value: Any) -> Any:
         return {key: encode_constructor_value(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [encode_constructor_value(item) for item in value]
+    if isinstance(value, Enum) or not isinstance(value, (str, type)) and (callable(value) or hasattr(value, "__dict__")):
+        from nirs4all.pipeline.config.component_serialization import rebuildable
+
+        # A member of an Enum, a function, or an object such as KFold(3).
+        return value if (blob := rebuildable(value)) is None else {_COMPONENT: {"kind": "component", "value": blob}}
     return value
 
 

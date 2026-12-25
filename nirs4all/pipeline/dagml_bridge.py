@@ -141,6 +141,17 @@ def _qualname(obj: Any) -> str:
     return f"{cls.__module__}.{cls.__qualname__}"
 
 
+def _json_of(owner: str, values: Any) -> Any:
+    """Return the parameters of a class or of a search as JSON, or refuse the first value that no text can hold."""
+    from nirs4all.pipeline.config.component_serialization import lost_value
+    from nirs4all.pipeline.dagml.operator_parameters import encode_constructor_value
+
+    def refuse(value: Any) -> None:
+        raise lost_value(owner, next((name for name, item in values.items() if item is value), "a value"), value)
+
+    return json.loads(json.dumps(encode_constructor_value(values), default=refuse))
+
+
 def _json_safe_params(obj: Any) -> dict[str, Any]:
     """Constructor parameters as JSON, preserving nested sklearn components."""
     from nirs4all.pipeline.config.component_serialization import _changed_kwargs, refuse_catboost_settings
@@ -161,8 +172,7 @@ def _json_safe_params(obj: Any) -> dict[str, Any]:
     # carries its constructor state, including non-default nested parameters.
     given = obj.get_params(deep=False)
     refuse_catboost_settings(obj, given)
-    params: dict[str, Any] = json.loads(json.dumps(encode_constructor_value(given), default=repr))
-    return params
+    return cast(dict[str, Any], _json_of(type(obj).__name__, given))
 
 
 def _param_generator(param: str, spec: Any) -> dict[str, Any]:
@@ -1083,7 +1093,7 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
                 dsl_step["params"].update(configured_model_params)
             host_metadata: dict[str, Any] = {}
             if "finetune_params" in step:
-                host_metadata["nirs4all_finetune_params"] = json.loads(json.dumps(encode_constructor_value(step["finetune_params"]), default=repr))
+                host_metadata["nirs4all_finetune_params"] = _json_of("finetune_params", step["finetune_params"])
                 model_params = step["finetune_params"].get("model_params") if isinstance(step["finetune_params"], dict) else None
                 if isinstance(model_params, dict):
                     host_metadata["nirs4all_finetune_model_param_order"] = list(model_params)

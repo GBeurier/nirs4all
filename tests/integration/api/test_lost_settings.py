@@ -2,17 +2,21 @@
 
 import copy
 import decimal
+import enum
+import functools
 import operator
 import pathlib
 import warnings
 
 import numpy as np
 import pytest
+from scipy.special import expit
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.model_selection import GridSearchCV, KFold
+from sklearn.linear_model import LassoCV, LogisticRegression, Ridge, RidgeCV
+from sklearn.model_selection import GridSearchCV, KFold, ShuffleSplit
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
 
@@ -78,7 +82,7 @@ def test_a_random_state_without_text_form_is_refused(tmp_path, recipe):
         _run(recipe, tmp_path)
 
 
-@pytest.mark.parametrize("value", [{3}, [1, {3}], pathlib.Path("a"), decimal.Decimal(3), b"a", 3 + 1j, slice(3), np.random.default_rng(4), np.log1p], ids=lambda value: type(value).__name__)
+@pytest.mark.parametrize("value", [{3}, [1, {3}], pathlib.Path("a"), decimal.Decimal(3), b"a", 3 + 1j, slice(3), np.random.default_rng(4), expit], ids=lambda value: type(value).__name__)
 def test_a_value_without_text_form_is_refused_in_a_pipeline(tmp_path, value):
     with pytest.raises(Exception, match="Holder cannot keep value=.*Write a"):
         _run([KFold(3), make_pipeline(Holder(value), Ridge())], tmp_path)
@@ -89,6 +93,73 @@ def test_a_value_without_text_form_is_refused_in_a_pipeline(tmp_path, value):
 def test_a_value_with_a_text_form_still_runs_in_a_pipeline(tmp_path, step):
     with _run([KFold(3), make_pipeline(step, Ridge())], tmp_path) as result:
         assert result.cv_best_score == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
+
+
+class Kind(enum.Enum):
+    PLAIN = 1
+    CUBE = 3
+
+
+class Number(enum.IntEnum):
+    CUBE = 3
+
+
+class PowerRidge(Ridge):
+    """A model that compares its argument with the members of an Enum."""
+
+    def __init__(self, kind=None, alpha=1.0):
+        super().__init__(alpha=alpha)
+        self.kind = kind
+
+    def _bend(self, X):
+        return X**3 if self.kind is Kind.CUBE or self.kind is Number.CUBE else X
+
+    def fit(self, X, y):
+        return super().fit(self._bend(X), y)
+
+    def predict(self, X):
+        return super().predict(self._bend(X))
+
+
+def near(distances):
+    return 1 / (distances + 1) ** 2
+
+
+@pytest.mark.parametrize("steps", [
+    [RidgeCV([0.1, 300.0], cv=KFold(5))], [GridSearchCV(Ridge(), {"alpha": [0.1, 300.0]}, cv=KFold(4))], [LassoCV(cv=ShuffleSplit(3, random_state=1), random_state=0)],
+    [KNeighborsRegressor(weights=near)], [TransformedTargetRegressor(Ridge(), func=np.log, inverse_func=np.exp)], [FunctionTransformer(np.cbrt), Ridge()],
+    [PowerRidge(Kind.CUBE)], [PowerRidge(Number.CUBE)],
+], ids=["splitter", "splitter of a search", "random splitter", "function", "numpy functions", "numpy function of a step", "enum", "whole number enum"])
+@pytest.mark.parametrize("place", ["alone", "choice"])
+def test_an_object_or_a_function_as_an_argument_is_used(tmp_path, steps, place):
+    *before, model = steps
+    with _run([KFold(3), *before, {"_or_": [model]} if place == "choice" else model], tmp_path) as result:
+        assert result.cv_best_score == pytest.approx(_by_hand(*steps), rel=1e-5)
+        path = result.export(tmp_path / "model.n4a")
+    fitted = X
+    for step in before:
+        fitted = step.fit_transform(fitted)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X[:4], verbose=0).y_pred), copy.deepcopy(model).fit(fitted, Y).predict(fitted[:4]), rtol=1e-4)
+
+
+def test_a_search_tries_the_objects_that_it_names(tmp_path):
+    def search(model, **space):
+        with _run([KFold(3), {"model": model, "finetune_params": {"n_trials": 2, "sampler": "grid", "model_params": space}}], tmp_path) as result:
+            return result.cv_best_score
+
+    assert search(PowerRidge(), kind=[Kind.PLAIN, Kind.CUBE]) == pytest.approx(_by_hand(PowerRidge(Kind.CUBE)), rel=1e-5)
+    with pytest.raises(Exception, match="finetune_params cannot keep .*lambda"):
+        search(KNeighborsRegressor(), weights=["uniform", lambda distances: 1 / distances])
+
+
+@pytest.mark.parametrize("step, message", [
+    (_forest(), "cannot keep random_state=RandomState.*Write a whole number, such as random_state=4"), (KNeighborsRegressor(weights=lambda distances: 1 / distances), "cannot keep weights=<function"),
+    (FunctionTransformer(lambda X: X), "cannot keep func=<function"), (Holder({3}), r"cannot keep value=\{3\}"), (Holder(expit), "cannot keep value=<ufunc 'expit'>"),
+    (functools.partial(Ridge, 3), r"such as Ridge\(\.\.\.\)"),
+], ids=["random state", "lambda", "lambda of a step", "set", "other ufunc", "partial"])
+def test_a_value_without_text_form_is_refused_in_a_step(tmp_path, step, message):
+    with pytest.raises(Exception, match=message):
+        _run([KFold(3), step, Ridge()], tmp_path)
 
 
 def test_a_random_state_of_the_splitter_alone_still_runs(tmp_path):

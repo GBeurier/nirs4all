@@ -207,7 +207,7 @@ def test_nested_transformer_with_local_callable_is_refused_before_fit(tmp_path: 
     pipeline = _pipeline()
     pipeline[1]["branch"]["steps"]["metadata"][0] = ColumnTransformer([("unsafe", FunctionTransformer(lambda X: X), [0])])
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unreconstructible transformer reached fitting"))
-    with pytest.raises(Exception, match="cannot route ColumnTransformer"):
+    with pytest.raises(Exception, match="FunctionTransformer cannot keep func="):
         nirs4all.run(pipeline, _cohort(), engine="dag-ml", workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
 
 
