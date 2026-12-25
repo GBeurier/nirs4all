@@ -239,10 +239,8 @@ print(f"Config 2: {config2}")
 
 diff = diff_configs(config1, config2)
 print("\nDifferences:")
-print(f"  Left only:  {diff.get('left_only', {})}")
-print(f"  Right only: {diff.get('right_only', {})}")
-print(f"  Different:  {diff.get('different', {})}")
-print(f"  Same:       {diff.get('same', {})}")
+for path, (left, right) in diff.items():
+    print(f"  {path}: {left} -> {right}")
 
 # =============================================================================
 # Section 8: Expansion Tree Visualization

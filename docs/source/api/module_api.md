@@ -648,8 +648,8 @@ bundle path for saved-bundle replay, route, and sample-id forwarding status.
 when present so UI/CI consumers can audit replay provenance without loading the
 full report.
 `nirs4all.ROBUSTNESS_SCENARIO_KINDS` exposes the same ordered vocabulary for
-Python tooling, bindings and Studio forms, and matches the keyword registry enum
-and report metadata. `nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS` lists the
+Python tooling, bindings and Studio forms, and matches the report
+metadata. `nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS` lists the
 scenario kinds that accept `distribution`, and
 `nirs4all.ROBUSTNESS_SCENARIO_DISTRIBUTIONS` lists the accepted distribution
 tokens.
@@ -658,40 +658,23 @@ tokens.
 
 ### nirs4all.get_keyword_registry()
 
-Return the machine-readable keyword/effect registry used by generated docs,
-forms, Studio and bindings.
+Return the words that a recipe can hold. DAG-ML publishes them, so every SDK gives
+the same list. Each entry has a `name`, a `place`, a `status` and a `text`.
 
 ```python
-registry = nirs4all.get_keyword_registry()
-payload = nirs4all.keyword_registry_json(indent=2)
-schema = nirs4all.get_keyword_registry_schema()
-schema_payload = nirs4all.keyword_registry_schema_json(indent=2)
-
-scenario_entry = next(
-    entry for entry in registry["entries"] if entry["id"] == "robustness.scenarios"
-)
-print(scenario_entry["value_schema"])
+words = nirs4all.get_keyword_registry()
+print(next(word["text"] for word in words if word["name"] == "_grid_"))
 ```
 
-The same registry can be exported from the CLI for CI, docs generation or
-Studio build steps:
+The command line writes the same list:
 
 ```bash
 nirs4all keyword-registry --output keyword-registry.json
-nirs4all keyword-registry --schema --output keyword-registry.schema.json
-nirs4all keyword-registry --compact
 nirs4all robustness-summary-schema --output robustness-summary.schema.json
 ```
 
-Published HTML documentation also includes the same document as
-`_static/keyword-registry.json` and the JSON Schema as
-`_static/keyword-registry.schema.json`, so Studio/Web builds can consume and
-validate the registry without importing Python at runtime. It also publishes
-`_static/robustness-summary.schema.json` for robustness summary cards.
-
-The registry records keyword paths, value schemas, read/change effects,
-calibration invalidation behavior, engine support and UI hints. It is
-descriptive only; execution still happens through the public runtime functions.
+The HTML documentation publishes it as `_static/keyword-registry.json`, beside
+`_static/robustness-summary.schema.json`.
 
 ### Native tuning helpers
 

@@ -67,7 +67,7 @@ and {doc}`model` first. Then add views, paths or searches as your question requi
 | `_or_`, `_range_`, `_log_range_`, `_grid_`, `_zip_`, `_cartesian_`, `_chain_`, `_sample_` | {doc}`generators` |
 | `pick`, `arrange`, `then_pick`, `then_arrange`, `count` | {doc}`/reference/generator_keywords` |
 | `_seed_`, `_weights_`, `_mutex_`, `_requires_`, `_exclude_`, `_preset_` | {doc}`/reference/generator_keywords` |
-| `_tags_`, `_metadata_`, `_depends_on_` | {doc}`/reference/generator_keywords` (advanced/reserved limits) |
+| `_tags_`, `_metadata_` | {doc}`/reference/generator_keywords` (limits) |
 
 ## Choose the execution environment once
 

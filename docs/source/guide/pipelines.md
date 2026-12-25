@@ -232,7 +232,7 @@ This example requires the nirs4all Python library. For R, Octave, or JavaScript,
 | Keep matched settings together | `_zip_` | Paired choices, instead of all combinations |
 | Join ordered specifications | `_chain_` | Concatenated ordered expansions |
 | Sample a space | `_sample_`, `_seed_` | A reproducible bounded sample |
-| Remove incompatible choices | `_mutex_`, `_requires_`, `_depends_on_`, `_exclude_` | Explicit compatibility rules |
+| Remove incompatible choices | `_mutex_`, `_requires_`, `_exclude_` | Explicit compatibility rules |
 | Reuse a named definition | `_preset_` | Expanded registered settings |
 
 The {doc}`generator page </reference/nodes/generators>` shows each mechanism; the {doc}`exact keyword reference </reference/generator_keywords>` gives schemas and defaults. Some advanced expansions have runtime-specific support; inspect the generated values and preflight the chosen engine.

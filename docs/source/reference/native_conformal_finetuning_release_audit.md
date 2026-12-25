@@ -328,9 +328,7 @@ Important effects:
   `calibrate(..., result_metadata=...)` or
   `predict_calibrated(..., result_metadata=...)` is validated at the API seam
   before generated guarantee metadata is merged; non-canonical keys, Python
-  objects, tuples and non-finite numbers fail closed with public labels. The
-  keyword registry publishes both entries with strict JSON-native schemas and
-  explicit calibrated-result fingerprint effects.
+  objects, tuples and non-finite numbers fail closed with public labels.
 - Robustness workspace metadata uses the same strict JSON-native row boundary:
   `save_workspace_robustness_report(...)` and
   `robustness(..., workspace_path=..., workspace_metadata=...)` fail closed
@@ -439,7 +437,7 @@ configuration.
 | `TuningResult.summary_artifact()` | `run(tuning=...)`, `tune_single_estimator(...)`, workspace tuning loaders | Lightweight HPO card/index payload: fingerprint, engine, metric, optimizer, sampler, pruner, seed, best value/params, safe persistence flags, compact trial status rows and scalar trial diagnostics such as `error_type`, `score_family`, `score_extractor` and fingerprints. It excludes candidate params and raw exception messages. |
 | `RobustnessReport` | `robustness()`, `PredictResult.robustness()` or `nirs4all.robustness_from_workspace_prediction()` | Audit-only metrics, slices, scenarios and deterministic exports. |
 | `summary.json` | `RobustnessReport.summary_artifact()` or `save_artifacts()` | Lightweight card/dashboard payload for CI, Studio and bindings, including optional `conformal_guarantee_status` and `spectral_replay` blocks. |
-| `keyword-registry.json` | `get_keyword_registry()` / docs build / CLI | Machine-readable syntax, effects, invalidations, support level and UI hints. |
+| `keyword-registry.json` | `get_keyword_registry()` / docs build / CLI | Words of a recipe, with their place, status and text. |
 | `robustness-summary.schema.json` | `get_robustness_summary_schema()` / docs build / CLI | JSON Schema for validating robustness summary cards without parsing full reports. |
 | `tuning-summary.schema.json` | `get_tuning_summary_schema()` / docs build | JSON Schema for validating tuning summary cards without parsing full HPO tapes. |
 | Conformal result stores, workspace `conformal_results` rows and `.n4a` sidecars | `calibrate()`, `save_workspace_calibrated_result(...)`, `attach_calibrated_result_to_bundle(...)` | Verified conformal result JSON. Reload revalidates the `CalibratedRunResult` identity contract, including required canonical prediction `sample_ids`, before exposing a `CalibratedRunResult` or conformal `PredictResult`. |
@@ -489,8 +487,7 @@ monolithic test run after every edit. Relevant gates include:
 - public API and storage regression tests:
   `tests/regression/test_public_api_contract.py`,
   `tests/regression/test_native_workspace_history.py`;
-- keyword/effect registry and docs coverage:
-  `tests/unit/pipeline/test_keyword_registry.py`,
+- keyword list and docs coverage:
   `tests/unit/docs/test_keyword_registry_extension.py`,
   `tests/unit/docs/test_native_tuning_conformal_docs.py`;
 - Studio endpoint and UI tests for conformal/robustness summaries, exports and

@@ -423,12 +423,8 @@ consumers should validate the schema version and fingerprint before displaying
 release cards or Studio result cards.
 `tuning-summary-schema` does the same for `TuningResult.summary_artifact()` and
 HPO `summary.json` cards.
-`keyword-registry` publishes machine-readable keyword effects for forms and
-Studio, including HPO controls such as `run.tuning.force_params`, whose
-`changes` field records `trial_sequence`, `candidate_fit`, and `selection`.
-The exported registry also carries the strict JSON-native schemas for tuning,
-conformal, prediction, robustness and workspace metadata, so external forms can
-reject non-canonical metadata before invoking Python helpers.
+`keyword-registry` writes the words that a recipe can hold. Each entry has a name, a
+place, a status and a text.
 `tuning-space` publishes the same JSON-native
 `nirs4all.tuning.ordered_search_space` artifact as
 `nirs4all.inspect_tuning_space(...)`: canonical dotted paths, ordered

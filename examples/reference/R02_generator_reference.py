@@ -29,11 +29,6 @@ import json
 
 # Generator API imports
 from nirs4all.pipeline.config.generator import (
-    ARRANGE_KEYWORD,
-    # Keywords
-    PICK_KEYWORD,
-    THEN_ARRANGE_KEYWORD,
-    THEN_PICK_KEYWORD,
     batch_iter,
     clear_presets,
     count_combinations,
@@ -49,8 +44,6 @@ from nirs4all.pipeline.config.generator import (
     # Preset functions
     register_preset,
     resolve_presets_recursive,
-    # Utilities
-    sample_with_seed,
     summarize_configs,
     # Export utilities
     to_dataframe,
@@ -349,14 +342,12 @@ clear_presets()
 
 register_preset(
     "spectral_transforms",
-    {"_or_": ["SNV", "MSC", "Detrend"], "pick": (1, 2)},
-    description="Common spectral preprocessing"
+    {"_or_": ["SNV", "MSC", "Detrend"], "pick": (1, 2)}
 )
 
 register_preset(
     "pls_components",
-    {"_range_": [2, 15]},
-    description="Range of PLS components"
+    {"_range_": [2, 15]}
 )
 
 print(f"Registered presets: {list_presets()}")

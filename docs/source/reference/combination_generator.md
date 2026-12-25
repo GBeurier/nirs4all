@@ -4,22 +4,6 @@
 
 The Combination Generator is a powerful Python utility that expands configuration specifications into all possible combinations based on flexible syntax rules. It supports basic combinations, size constraints, explicit selection semantics (`pick`/`arrange`), second-order permutations (`then_pick`/`then_arrange`), and stochastic sampling for efficient exploration of large configuration spaces.
 
-## Architecture
-
-The generator module follows a modular architecture:
-
-```
-nirs4all/pipeline/config/
-├── generator.py              # Main API: expand_spec(), count_combinations()
-└── _generator/
-    ├── __init__.py           # Package exports
-    ├── keywords.py           # Keyword constants and detection utilities
-    └── utils/
-        ├── __init__.py
-        ├── combinatorics.py  # Combination/permutation generators and counters
-        └── sampling.py       # Deterministic random sampling with seed support
-```
-
 ## Core Concepts
 
 ### Basic "_or_" Combinations
@@ -179,127 +163,26 @@ With `then_pick` / `then_arrange`:
 - Uses random sampling without replacement
 - Works with any selection configuration
 
-## Implementation Details
+## Functions
 
-### Module Structure
+DAG-ML expands the generators, so every language gives the same variants in the same order.
+In Python the functions are in `nirs4all.pipeline.config.generator`. A class or an instance in a
+recipe comes back as the same object.
 
-The generator is organized into modular components:
+| Function | Result |
+|----------|--------|
+| `expand_spec(node, seed=None)` | Every variant |
+| `expand_spec_iter(node, seed=None, sample_size=None)` | The variants one by one, or a random sample of them |
+| `expand_spec_with_choices(node, seed=None)` | Every variant with the choices that gave it |
+| `count_combinations(node)` | The number of variants, before `_mutex_`, `_requires_` and `_exclude_` remove some |
+| `batch_iter(node, batch_size, seed=None)` | The variants in lists |
+| `recipe_warnings(node)` | The members of `_mutex_`, `_requires_` and `_exclude_` that match no choice |
+| `is_generator_node(node)` | Whether a mapping has a generator keyword |
+| `register_preset`, `unregister_preset`, `list_presets`, `clear_presets`, `resolve_presets_recursive` | The presets of the process |
+| `to_dataframe`, `summarize_configs`, `diff_configs`, `print_expansion_tree` | Views of an expansion |
 
-```
-nirs4all/pipeline/config/
-├── generator.py                    # Main API
-│   ├── expand_spec(node)          # Expand to all combinations
-│   ├── count_combinations(node)   # Count without generating
-│   ├── _expand_with_pick()        # Handle pick keyword
-│   ├── _expand_with_arrange()     # Handle arrange keyword
-│   ├── _handle_pick_then_*()      # Second-order with pick primary
-│   ├── _handle_arrange_then_*()   # Second-order with arrange primary
-│   └── _generate_range()          # Numeric range generation
-│
-└── _generator/
-    ├── keywords.py                 # Keyword constants and utilities
-    │   ├── OR_KEYWORD, RANGE_KEYWORD
-    │   ├── PICK_KEYWORD, ARRANGE_KEYWORD
-    │   ├── THEN_PICK_KEYWORD, THEN_ARRANGE_KEYWORD
-    │   ├── is_generator_node()
-    │   ├── is_pure_or_node()
-    │   ├── extract_modifiers()
-    │   └── extract_base_node()
-    │
-    └── utils/
-        ├── combinatorics.py       # Mathematical operations
-        │   ├── generate_combinations()
-        │   ├── generate_permutations()
-        │   ├── count_combinations()
-        │   ├── count_permutations()
-        │   └── normalize_size_spec()
-        │
-        └── sampling.py            # Deterministic random sampling
-            ├── sample_with_seed()
-            ├── shuffle_with_seed()
-            └── random_choice_with_seed()
-```
-
-### Core Functions
-
-#### `expand_spec(node)`
-Main recursive expansion function that handles:
-- Lists: Cartesian product expansion
-- Dictionaries: OR nodes, range nodes, pick/arrange constraints, count limits
-- Scalars: Direct return
-
-#### `count_combinations(node)`
-Calculate total number of combinations without generating them:
-- Returns exact count that `expand_spec` would produce
-- Uses mathematical formulas (combinations, permutations, factorials)
-- Supports `_or_`, `_range_`, `pick`, `arrange`, `then_pick`, `then_arrange`
-- Extremely fast even for large configuration spaces
-- Essential for performance planning and safety checks
-
-#### `pick` (combinations)
-- Generates C(n, k) combinations where order doesn't matter
-- Supports int or tuple (from, to) range specification
-- Handles second-order with `then_pick` or `then_arrange`
-
-#### `arrange` (permutations)
-- Generates P(n, k) permutations where order matters
-- Supports int or tuple (from, to) range specification
-- Handles second-order with `then_pick` or `then_arrange`
-
-#### `_range_` (numeric sequences)
-- Supports array syntax: `[from, to]` or `[from, to, step]`
-- Supports dict syntax: `{"from": start, "to": end, "step": step}`
-- Handles positive and negative steps
-- End value is inclusive
-
-### Keywords Module
-
-Centralized keyword constants and detection utilities:
-
-```python
-from nirs4all.pipeline.config.generator import (
-    # Constants
-    OR_KEYWORD,           # "_or_"
-    RANGE_KEYWORD,        # "_range_"
-    PICK_KEYWORD,         # "pick"
-    ARRANGE_KEYWORD,      # "arrange"
-    THEN_PICK_KEYWORD,    # "then_pick"
-    THEN_ARRANGE_KEYWORD, # "then_arrange"
-    COUNT_KEYWORD,        # "count"
-
-    # Detection functions
-    is_generator_node,     # Check if node has _or_ or _range_
-    is_pure_or_node,       # Check if node is purely an OR node
-    is_pure_range_node,    # Check if node is purely a range node
-    extract_modifiers,     # Extract count, pick, arrange modifiers
-    extract_base_node,     # Extract non-keyword keys
-)
-```
-
-### Sampling Utilities
-
-Deterministic random sampling with optional seed support:
-
-```python
-from nirs4all.pipeline.config._generator.utils import sample_with_seed
-
-# Deterministic sampling with seed
-result = sample_with_seed(["A", "B", "C", "D"], k=2, seed=42)
-# → Same result every time with seed=42
-
-# Without seed (non-deterministic)
-result = sample_with_seed(["A", "B", "C", "D"], k=2)
-# → Random each time
-```
-
-### Dependencies
-
-```python
-from itertools import product, combinations, permutations
-from collections.abc import Mapping
-from math import comb, factorial
-import random
-```
+A random draw without a seed uses the seed 0, and a warning says so. Give `seed`, or write `_seed_`
+in the recipe, for other draws.
 
 ## Performance Planning
 
@@ -476,15 +359,6 @@ print(f"Range 1-1000 has {estimated} values")  # Should be 1000
 if len(results) > 100:
     config[0]["count"] = 10  # Limit to 10 samples
 ```
-
-## Version History
-
-- **v1.0**: Basic OR combinations and size constraints
-- **v1.1**: Tuple range support for size constraints
-- **v1.2**: Second-order combinations
-- **v1.3**: Stochastic count sampling
-- **v1.4**: Fixed permutation logic for inner arrays
-- **v1.5**: Added `_range_` keyword for numeric sequences with tuple and dict syntax
 
 ## Related Documentation
 

@@ -21,24 +21,12 @@ Pipeline steps in nirs4all can be plain operators (class or instance) or **dict-
 
 ---
 
-## Lifecycle keyword and effect registry
+## Words of the recipe language
 
-The following alphabetical index includes nested lifecycle paths, their complete value schemas, effects, aliases and per-engine availability. It is generated from the machine-readable
-`nirs4all.pipeline.keyword_registry` module. Documentation and future Studio
-forms consume the same descriptive records. The runtime parser and execution
-engines do **not** import the registry, so adding this table does not change
-pipeline behavior.
-
-Statuses are contractual:
-
-- **supported** means the named surface exists, subject to the per-engine cell;
-- **partial** means the public surface exists but its stated behavior is not yet
-  proven for every relevant model or engine;
-- **planned** means the syntax is reserved for the roadmap and is not executable.
-
-In the generated `Engine support` column, `dag-ml` and `native` name execution
-backends. `optuna` and `n4m` name optimizer engines. An entry can list both
-kinds of engine when a feature involves both execution and optimization.
+DAG-ML publishes this list and every SDK shows the same one. A supported word runs. A partial word
+has limits, which its text gives. A planned word is reserved and does not run. The arguments of
+`run`, `calibrate`, `predict` and `robustness` are not words of a recipe: see
+{doc}`/reference/public_interfaces`.
 
 ```{keyword-effects}
 ```
@@ -373,16 +361,13 @@ result = nirs4all.run(
 )
 ```
 
-The machine-readable keyword registry exposes structured schemas for these
-runtime-only blocks. `run.tuning.score_data` advertises explicit `X`/`y`,
+These blocks exist only at run time. `score_data` takes explicit `X`/`y`,
 `X_score`/`y_score`, dataset-backed `dataset` + `selector`, and tuple forms.
-`run.tuning.winner` advertises explicit `X`/`y_true` and dataset-backed forms.
-`run.tuning.calibration` advertises `y_pred`, `prediction_sample_ids`, single or
-multi-coverage, conformal method/unit constants, workspace metadata, and an
-explicit `calibration_data: false` schema entry because calibration evidence is
-derived from `winner`. Studio and bindings should use these registry schemas to
-build forms, then still rely on runtime validation for Python objects and array
-shape checks.
+`winner` takes explicit `X`/`y_true` and dataset-backed forms.
+`calibration` takes `y_pred`, `prediction_sample_ids`, single or
+multi-coverage, conformal method/unit constants, and workspace metadata.
+It takes no `calibration_data`, because the calibration evidence comes from
+`winner`.
 
 In a pipeline with several steps, a tuning path starts with the name of the step
 (`model.alpha`). A pipeline with one model takes the argument alone (`alpha`).
@@ -746,7 +731,7 @@ canonical non-empty strings without surrounding whitespace or NULs. Omitting the
 id generates one; providing an empty or non-string value fails closed.
 Optional tuning workspace link ids, including `run_id`, `pipeline_id` and
 `chain_id`, use the same strict identifier boundary when supplied.
-`workspace_metadata` is constrained by the published keyword registry schema to
+`workspace_metadata` is constrained to
 strict JSON-native values with canonical string keys; it is display/storage
 metadata only and never changes optimizer behavior.
 The raw `tuning_id` alias is accepted for `workspace_tuning_id`, but providing
@@ -1940,33 +1925,20 @@ renew guarantees. Both metadata mappings are strict JSON-native: keys must be
 canonical strings and numeric values must be finite before the prediction
 sidecar is written.
 
-The machine-readable registry behind this reference is available from the
-top-level Python package:
+The list of the words of a recipe is available in Python and from the command line. Each entry has
+a `name`, a `place`, a `status` and a `text`:
 
 ```python
-registry = nirs4all.get_keyword_registry()
-registry_json = nirs4all.keyword_registry_json(indent=2)
-registry_schema = nirs4all.get_keyword_registry_schema()
-registry_schema_json = nirs4all.keyword_registry_schema_json(indent=2)
+words = nirs4all.get_keyword_registry()
 ```
-
-For build systems and release artifacts, the same document can be emitted from
-the CLI:
 
 ```bash
 nirs4all keyword-registry --output keyword-registry.json
-nirs4all keyword-registry --schema --output keyword-registry.schema.json
 nirs4all robustness-summary-schema --output robustness-summary.schema.json
 ```
 
-Every successful HTML documentation build also publishes
-`_static/keyword-registry.json` and `_static/keyword-registry.schema.json` next
-to the generated pages, plus `_static/robustness-summary.schema.json` for
-robustness dashboard/card consumers.
-
-Generated docs, Studio, forms and bindings can use it to inspect keyword paths,
-value schemas, lifecycle effects, calibration invalidation semantics, engine
-support and UI hints without parsing prose.
+Every HTML documentation build also publishes `_static/keyword-registry.json` and
+`_static/robustness-summary.schema.json`.
 
 (planned-robustness-campaigns)=
 ### Robustness/generalization reports
@@ -2057,8 +2029,7 @@ The current executable scope is intentionally narrow:
 - `mode="clean_frozen"` only;
 - `nirs4all.ROBUSTNESS_MODES` exposes the reserved mode vocabulary, while
   `nirs4all.ROBUSTNESS_EXECUTABLE_MODES` exposes the currently executable
-  subset. The keyword registry mirrors this via
-  `robustness.mode.value_schema["x-executable-values"]`;
+  subset;
 - already replayed `PredictResult` or `CalibratedRunResult`;
 - `{"kind": "observed", "severity": 0.0}` for the unmodified prediction
   audit cell;
@@ -2123,12 +2094,11 @@ The current executable scope is intentionally narrow:
   numbers, bytes and other opaque values are rejected before report execution;
 - `nirs4all.ROBUSTNESS_SCENARIO_KINDS` exposes the same `kind` vocabulary at
   runtime for Python tooling, bindings and Studio forms; the tuple is aligned
-  with report metadata and the keyword registry enum;
+  with report metadata;
 - `nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS` exposes the scenario kinds
   that accept `distribution`, and
   `nirs4all.ROBUSTNESS_SCENARIO_DISTRIBUTIONS` exposes the accepted
-  distribution vocabulary. Both are aligned with the runtime validator and the
-  keyword registry schema;
+  distribution vocabulary. Both are aligned with the runtime validator;
 - `seed` controls `prediction_noise` and `spectral_noise` reproducibility.
   `spectral_offset`, `spectral_scale`, `spectral_slope` and `spectral_shift` metrics are
   deterministic for fixed `X`/predictor/severity, although the seed remains recorded in report

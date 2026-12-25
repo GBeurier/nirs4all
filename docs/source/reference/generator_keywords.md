@@ -31,7 +31,7 @@ Independent choice counts multiply. Inspect expansion before committing to model
 | Limit/reproduce selection | {ref}`generator-keyword-count`, {ref}`generator-keyword-seed`, {ref}`generator-keyword-weights` |
 | Constrain choices | {ref}`generator-keyword-mutex`, {ref}`generator-keyword-requires`, {ref}`generator-keyword-exclude` |
 | Reuse choices | {ref}`generator-keyword-preset` |
-| Advanced/reserved names | {ref}`generator-keyword-tags`, {ref}`generator-keyword-metadata`, {ref}`generator-keyword-depends-on` |
+| Advanced names | {ref}`generator-keyword-tags`, {ref}`generator-keyword-metadata` |
 
 ## Alternatives and numeric values
 
@@ -237,7 +237,7 @@ print(expand_spec(spec))
 
 **Expanded result:** approximately `[0.6394268, 0.0250108, 0.2750293]`.
 
-`_seed_` makes the draw repeatable. Without a seed, repeated expansion may produce different candidate values.
+`_seed_` makes the draw repeatable. Without a seed, the draw uses the seed of the run, or else the seed 0, and a warning says so.
 
 | Distribution | Required settings | Useful for |
 |---|---|---|
@@ -1148,16 +1148,14 @@ finally:
 
 
 **Expanded result:** `[2, 3, 4]`. Resolve before expansion. Circular references
-are rejected. Built-in preset registration is explicit; do not assume a name
-exists just because another notebook registered it.
+are rejected. A preset exists only in the process that registered it.
 
 ## Advanced names with limited effects
 
 (generator-keyword-tags)=
 ### `_tags_`
 
-Tags can describe a generator specification or a registered preset. They do not
-create sample tags: use {doc}`/reference/nodes/tag` for that.
+Tags can describe a generator specification. They do not create sample tags: use {doc}`/reference/nodes/tag` for that.
 
 ::::{tab-set}
 :sync-group: language
@@ -1262,12 +1260,8 @@ print(expand_spec(spec))
 **Expanded result:** `['A', 'B']`, without metadata injected into each choice.
 Keep the original specification with its annotations.
 
-(generator-keyword-depends-on)=
-### `_depends_on_`
-
-This name is registered in keyword utilities, but the current expansion
-strategies do **not implement conditional expansion through this field**.
-It is not an executable recipe for parameter dependency.
+(generator-conditional-parameters)=
+### Parameters that depend on a choice
 
 To express a conditional model family, enumerate complete valid alternatives
 with `_or_`. For example, Ridge has `alpha`, whereas a forest has
@@ -1348,13 +1342,10 @@ Start by counting, expanding a small specimen, and reviewing the concrete recipe
 
 ```python
 from nirs4all.pipeline.config.generator import (
-    count_combinations, expand_spec, expand_spec_iter, validate_spec,
+    count_combinations, expand_spec, expand_spec_iter,
 )
 
 spec = {"_grid_": {"alpha": [0.1, 1.0], "fit_intercept": [True, False]}}
-validation = validate_spec(spec)
-if not validation.is_valid:
-    raise ValueError(validation.errors)
 print("Candidate count:", count_combinations(spec))
 for candidate in expand_spec(spec):
     print(candidate)
@@ -1373,8 +1364,8 @@ meaning. Constraints can filter candidates; inspect actual expanded results
 rather than relying only on a theoretical count.
 
 Generator tools also provide `expand_spec_with_choices` for choice tracking,
-`batch_iter` for batches, `to_dataframe`/`format_config_table` for inspection and
-preset export/import. Their Python API signatures are documented in
+`batch_iter` for batches, and `to_dataframe`, `summarize_configs`, `diff_configs` and
+`print_expansion_tree` for inspection. They are documented in
 {doc}`/reference/combination_generator`.
 
 Executable tutorials:

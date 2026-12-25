@@ -26,16 +26,13 @@ for decision in decisions:
     # Call decision.require() only when refusal should raise.
 ```
 
-Static pipeline consumers can inspect syntax and effect support without loading
-a dataset:
+The words that a recipe can hold are listed without a dataset:
 
 ```console
-nirs4all keyword-registry --schema
 nirs4all keyword-registry
 ```
 
-The registry preflights declared syntax and effects. Dynamic constraints are
-still checked at the `run()` boundary before the affected scientific operation.
+The list gives the status of each word. Dynamic constraints are checked at the `run()` boundary before the affected scientific operation.
 
 ## Limitations and their preflight
 
@@ -43,8 +40,8 @@ still checked at the `run()` boundary before the affected scientific operation.
 | --- | --- | --- |
 | Explicit and ambient `legacy` and `dual` requests are forbidden. | Resolve the requested profile with `nirs4all.pipeline.engine.resolve_engine(...)`. | `ExecutionProfileError` identifies the forbidden profile. |
 | `allow_fallback=True` is not an execution route. | Call `resolve_engine(engine, allow_fallback=True)` before preparing data. | Both selectors refuse it. |
-| Archive V2 native training accepts raw PLS or exact row-wise SNV (`ddof=0`) -> Savitzky-Golay (`mode="interp"`, `deriv=0`, `delta=1`) -> PLS, with KFold and explicit target names for multi-target data. | Use the keyword registry for static syntax, then call `run(..., engine="native")`; its compiler validates the complete shape before fitting. | `NativeArchiveTrainingError` describes the unsupported shape. Simplify the pipeline or select a supported DAG-ML profile. |
-| `dag-ml` covers more of the pipeline language but not every operator shape. | Inspect the keyword registry, then use `run(..., engine="dag-ml")`; runtime validation occurs before the unsupported effect executes. | A structured `RtError` reports the missing capability and mitigation. There is no fallback. |
+| Archive V2 native training accepts raw PLS or exact row-wise SNV (`ddof=0`) -> Savitzky-Golay (`mode="interp"`, `deriv=0`, `delta=1`) -> PLS, with KFold and explicit target names for multi-target data. | Read the list of the words of a recipe, then call `run(..., engine="native")`; its compiler validates the complete shape before fitting. | `NativeArchiveTrainingError` describes the unsupported shape. Simplify the pipeline or select a supported DAG-ML profile. |
+| `dag-ml` covers more of the pipeline language but not every operator shape. | Read the list of the words, then use `run(..., engine="dag-ml")`; runtime validation occurs before the unsupported effect executes. | A structured `RtError` reports the missing capability and mitigation. There is no fallback. |
 | A legacy Archive V1 is unavailable for replay through a default-native `Session`. | Use a fitted archive supported by the selected profile. | Native prediction reports `legacy_archive_conversion_required`. Open the original archive with the software that produced it. |
 | Retrain support depends on mode, engine, plugin selector, session state, and bundle contents. | `retrain_preflight(...).to_dict()` checks the mode and selector without opening the source. Execution also validates the fitted source. | For captured Python predictors, `engine="dag-ml"` supports full retraining and transfer with frozen preprocessing. Native Methods refit requires a supported native parent. Finetune and unknown plugins are refused. |
 | Explain remains a Python-host feature during this window. | `explain_preflight(...)`. | Use `engine="dag-ml"` for the supported Python library plugin. |

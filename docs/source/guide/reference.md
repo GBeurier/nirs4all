@@ -94,7 +94,7 @@ Further help: {doc}`/user_guide/troubleshooting/faq`, {doc}`/user_guide/troubles
 
 ```{dropdown} For validators, forms and advanced tools
 
-The documentation build emits the <a href="../_static/keyword-registry.json">keyword inventory</a>, <a href="../_static/keyword-registry.schema.json">keyword schema</a>, <a href="../_static/tuning-summary.schema.json">tuning summary schema</a> and <a href="../_static/robustness-summary.schema.json">robustness summary schema</a>.
+The documentation build emits the <a href="../_static/keyword-registry.json">keyword list</a>, <a href="../_static/tuning-summary.schema.json">tuning summary schema</a> and <a href="../_static/robustness-summary.schema.json">robustness summary schema</a>.
 
-The public registry includes exact paths, value schemas, scopes, engine support and documentation anchors. A schema checks document structure; runtime checks additionally establish data identity, fitted state and supported execution. Consult {doc}`/reference/native_capability_preflight` for refusals.
+The list gives the name, the place, the status and a short text for each word of a recipe. A schema checks document structure; runtime checks additionally establish data identity, fitted state and supported execution. Consult {doc}`/reference/native_capability_preflight` for refusals.
 ```

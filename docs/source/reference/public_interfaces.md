@@ -23,9 +23,9 @@ The public Python API runs the supported pipeline/dataset contracts. The CLI pro
 | `nirs4all.read_portable_predictor_archive_v2(...)` | Core validates the selected native closure; DAG-ML parses the exact Package V2 root | Core native Package V2 container path | DAG-ML `PortablePredictorPackage` |
 | `nirs4all.replay_portable_predictor_archive_v2(...)` | Replay a signed current cohort through explicitly trusted controller callbacks | Core archive, signed request/envelopes, trust manifests and read-only callbacks | Native DAG-ML replay outcome |
 | `nirs4all.calibrate(...)` | Fit split-conformal intervals from explicit calibration evidence | Replayed calibration predictions or selected calibration cohort + prediction ids | `CalibratedRunResult` or `PredictResult` |
-| `nirs4all.CONFORMAL_CALIBRATION_METHODS` / `CONFORMAL_CALIBRATION_UNITS` | Discover conformal method and exchangeability-unit vocabularies | None | Tuples aligned with runtime validation and registry schema |
-| `nirs4all.CONFORMAL_MULTI_TARGET_POLICIES` / `CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES` | Discover reserved and currently executable multi-target policies | None | Tuples aligned with runtime validation and registry schema |
-| `nirs4all.TUNING_ENGINES` / `TUNING_DIRECTIONS` | Discover optimizer engines and objective directions accepted by the strict native tuning contract | None | Tuples aligned with `DagMLTuningSpec` validation and registry schema |
+| `nirs4all.CONFORMAL_CALIBRATION_METHODS` / `CONFORMAL_CALIBRATION_UNITS` | Discover conformal method and exchangeability-unit vocabularies | None | Tuples aligned with runtime validation |
+| `nirs4all.CONFORMAL_MULTI_TARGET_POLICIES` / `CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES` | Discover reserved and currently executable multi-target policies | None | Tuples aligned with runtime validation |
+| `nirs4all.TUNING_ENGINES` / `TUNING_DIRECTIONS` | Discover optimizer engines and objective directions accepted by the strict native tuning contract | None | Tuples aligned with `DagMLTuningSpec` validation |
 | `nirs4all.TUNING_CONTRACT_KEYS` / `TUNING_OPTIMIZER_PERSISTENCE_KEYS` / `TUNING_RUNTIME_KEYS` | Separate deterministic tuning-contract keys, optimizer persistence keys, and `run(tuning=...)` runtime wrapper keys | None | Tuples for validators, bindings, CLIs and Studio forms |
 | `nirs4all.NativeTuning(..., force_params=...)` | Warm-start native HPO with an explicit first trial | Public decoded parameter values keyed by `tuning.space` paths | Deterministic contract entry that can change trial order and selected predictor |
 | `nirs4all.run(..., tuning={..., "resume": True})` | Resume the supported native HPO lanes | Matching workspace result, Optuna storage, or n4m file checkpoint plus the same search-space contract | Validated completed evidence followed by only the remaining work; `n_trials` is the target total |
@@ -33,7 +33,7 @@ The public Python API runs the supported pipeline/dataset contracts. The CLI pro
 | `nirs4all.get_tuning_space_schema()` / `tuning_space_schema_json(...)` | Publish the ordered tuning-space JSON Schema | None or optional JSON indentation | Stable schema for bindings, CLI validators and Studio tuning forms |
 | `TuningResult.summary_artifact()` / `save_summary(...)` | Publish a lightweight HPO summary for CI, release indexes, bindings and Studio cards | `TuningResult` | `nirs4all.tuning.summary` payload or `summary.json` path, including safe persistence flags without raw storage URIs |
 | `nirs4all.CONFORMAL_TUNING_SCORE_METRICS` | Discover conformal-aware objective metrics that require `score_data.conformal_calibration` | None | Tuple aligned with `NativeTuning` payload validation |
-| `nirs4all.FINETUNE_ENGINES` / `FINETUNE_ENGINE_ALIASES` | Discover registry-level model-local `finetune_params.engine` vocabulary and read-only aliases | None | Tuples aligned with keyword registry aliases |
+| `nirs4all.FINETUNE_ENGINES` / `FINETUNE_ENGINE_ALIASES` | Discover registry-level model-local `finetune_params.engine` vocabulary and read-only aliases | None | Tuples |
 | `nirs4all.FINETUNE_OPTUNA_SAMPLERS` / `FINETUNE_OPTUNA_PRUNERS` | Discover Optuna model-local HPO controls | None | Tuples aligned with `OptunaManager` validation |
 | `nirs4all.FINETUNE_N4M_SAMPLERS` / `FINETUNE_N4M_PRUNERS` | Discover native n4m model-local HPO controls | None | Tuples aligned with `N4MFinetuneManager` validation |
 | `nirs4all.FINETUNE_DAGML_DETERMINISTIC_ENGINES` / `FINETUNE_DAGML_SELECTION_METRICS` | Discover deterministic DAG-ML `finetune_params` lowering subset | None | Tuples aligned with native DAG-ML lowering validation |
@@ -45,18 +45,15 @@ The public Python API runs the supported pipeline/dataset contracts. The CLI pro
 | `nirs4all.conformal_metrics(...)` | Compute empirical conformal diagnostics | Calibrated result or conformal `PredictResult`, observed targets and optional ordered `sample_ids` | `dict[coverage, ConformalMetricSet]` |
 | `nirs4all.robustness(...)` | Produce an audit-only robustness/generalization report | Replayed predictions + observed targets + scenarios/slices | `RobustnessReport` |
 | `nirs4all.robustness_from_workspace_prediction(...)` | Compute robustness directly from one stored prediction row | Workspace path + prediction id + observed targets | `RobustnessReport`, optionally persisted back to the same workspace |
-| `nirs4all.ROBUSTNESS_MODES` / `ROBUSTNESS_EXECUTABLE_MODES` | Discover reserved robustness modes and the subset executable today | None | Tuples aligned with runtime validation and registry schema |
-| `nirs4all.ROBUSTNESS_SCENARIO_KINDS` | Discover the ordered public robustness scenario `kind` vocabulary | None | Tuple aligned with report metadata and registry enum |
-| `nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS` / `ROBUSTNESS_SCENARIO_DISTRIBUTIONS` | Discover which scenarios accept `distribution` and which distribution tokens are supported | None | Tuples aligned with runtime validation and registry schema |
+| `nirs4all.ROBUSTNESS_MODES` / `ROBUSTNESS_EXECUTABLE_MODES` | Discover reserved robustness modes and the subset executable today | None | Tuples aligned with runtime validation |
+| `nirs4all.ROBUSTNESS_SCENARIO_KINDS` | Discover the ordered public robustness scenario `kind` vocabulary | None | Tuple aligned with report metadata |
+| `nirs4all.ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS` / `ROBUSTNESS_SCENARIO_DISTRIBUTIONS` | Discover which scenarios accept `distribution` and which distribution tokens are supported | None | Tuples aligned with runtime validation |
 | `PredictResult.robustness(...)` / `CalibratedRunResult.robustness(...)` | Convenience method equivalent to `nirs4all.robustness(result, ...)` | Result object + observed targets + optional scenarios/slices/workspace | `RobustnessReport` |
 | `RobustnessReport.save_artifacts(...)` / `load_artifacts(...)` | Publish/reload a verified robustness artifact directory | `RobustnessReport` or artifact directory | Manifested JSON/summary/Markdown/HTML/Parquet bundle or verified `RobustnessReport` |
 | `nirs4all.save_workspace_robustness_report(...)` / `load_workspace_robustness_report(...)` | Persist/reload verified robustness reports in a workspace | Workspace path + `RobustnessReport` or id/fingerprint | Robustness id or `RobustnessReport` |
 | `nirs4all.tune_single_estimator(...)` | Run the native single-estimator/linear tuning lane | Estimator or linear pipeline + explicit score data | `RunResult` or `TunedSingleEstimatorConformalResult` |
 | `TunedSingleEstimatorConformalResult.interval(...)` / `metrics(...)` / `robustness(...)` | Inspect the calibrated result returned by native tuning+calibration without reaching into nested fields | `TunedSingleEstimatorConformalResult` + coverage or observed targets | Materialized interval, conformal metrics, or `RobustnessReport` |
-| `nirs4all.get_keyword_registry()` | Return the machine-readable keyword/effect registry | None | JSON-compatible registry dict |
-| `nirs4all.keyword_registry_json(...)` | Serialize the keyword/effect registry deterministically | Optional JSON indentation | Registry JSON text |
-| `nirs4all.get_keyword_registry_schema()` | Return the registry JSON Schema for static consumers | None | JSON Schema dict |
-| `nirs4all.keyword_registry_schema_json(...)` | Serialize the registry JSON Schema deterministically | Optional JSON indentation | Schema JSON text |
+| `nirs4all.get_keyword_registry()` | Return the words that a recipe can hold | None | List of `name`, `place`, `status`, `text` |
 | `nirs4all.get_robustness_summary_schema()` | Return the JSON Schema for `RobustnessReport.summary_artifact()` | None | JSON Schema dict |
 | `nirs4all.robustness_summary_schema_json(...)` | Serialize the robustness summary JSON Schema deterministically | Optional JSON indentation | Schema JSON text |
 | `nirs4all.get_tuning_summary_schema()` | Return the JSON Schema for `TuningResult.summary_artifact()` | None | JSON Schema dict |
@@ -712,7 +709,7 @@ Use `nirs4all <group> <command> --help` for exact options.
 | root | `--test-install` | Print dependency/install diagnostics. |
 | root | `--test-integration` | Run the packaged integration smoke test. |
 | root | `--version` | Print installed package version. |
-| root | `keyword-registry [--schema] [--output file]` | Export the keyword/effect registry or its JSON Schema for docs, CI, Studio/Web, forms, and bindings. |
+| root | `keyword-registry [--output file]` | Write the words that a recipe can hold as JSON. |
 | root | `robustness-summary-schema [--output file]` | Export the JSON Schema for `RobustnessReport.summary_artifact()` and bundle `summary.json` artifacts. |
 | root | `tuning-summary-schema [--output file]` | Export the JSON Schema for `TuningResult.summary_artifact()` and `tuning-summary.json` artifacts. |
 | root | `robustness-report <report.json-or-artifacts> [--format json\|summary\|markdown\|html\|parquet\|artifacts] [--output path]` | Republish a verified `RobustnessReport` JSON artifact or artifact directory as CI/release summary JSON, Markdown, HTML, JSON, Parquet-directory, or complete artifact-directory output. |

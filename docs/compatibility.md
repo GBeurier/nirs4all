@@ -180,7 +180,7 @@ the predictions and scores with independent fits for each layout.
 | `generator_sample_log_uniform_alpha` | RNG — unseeded `_sample_` (`_seed_` not set): variant set / winner is intentionally stochastic | neither | **PASS** run-only native contract; no equality claim | `n/a_rng` | `UNSEEDED_NONDETERMINISTIC_CASES`; seeded twin `generator_sample_seeded_alpha` carries strict equality |
 
 > **The `_or_ count/_weights_` path is now a live parity case.** `_seed_` and
-> `_weights_` are threaded into `OrStrategy.sample_with_seed`, so
+> `_weights_` reach the draw of DAG-ML, so
 > `generator_or_count_seed` and `generator_or_weights_count_seed` run alongside
 > the deterministic `_cartesian_` count path in `SAME_WINNER_CASES`.
 >

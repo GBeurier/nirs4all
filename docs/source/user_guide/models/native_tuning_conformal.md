@@ -340,7 +340,7 @@ The native conformal/tuning surface exposes stable top-level containers from
   unsupported distributions before execution.
 - `ROBUSTNESS_SCENARIO_KINDS` / `RobustnessScenarioKind`: public discovery and
   typing helpers for the exact scenario `kind` vocabulary exposed by the
-  runtime, report metadata, and keyword registry.
+  runtime and the report metadata.
 - `ROBUSTNESS_STOCHASTIC_SCENARIO_KINDS`,
   `ROBUSTNESS_SCENARIO_DISTRIBUTIONS`, and
   `RobustnessScenarioDistribution`: public discovery and typing helpers for the
@@ -354,28 +354,17 @@ These types are intended for Python users, CI automation, Studio integration and
 bindings. Prefer their accessors and export helpers over private implementation
 modules.
 
-The keyword/effect registry is also exposed from the top-level package for
-generated docs, forms, Studio and bindings:
+The words of a recipe and the summary schemas are also exposed from the
+top-level package:
 
 ```python
-registry = nirs4all.get_keyword_registry()
-registry_json = nirs4all.keyword_registry_json(indent=2)
-registry_schema = nirs4all.get_keyword_registry_schema()
-registry_schema_json = nirs4all.keyword_registry_schema_json(indent=2)
+words = nirs4all.get_keyword_registry()
 robustness_summary_schema = nirs4all.get_robustness_summary_schema()
 robustness_summary_schema_json = nirs4all.robustness_summary_schema_json(indent=2)
-
-scenario_keywords = [
-    entry for entry in registry["entries"] if entry["path"].startswith("robustness.scenarios")
-]
 ```
 
-The registry is descriptive. It reports keyword paths, value schemas, effects,
-engine support and UI hints, but it does not execute or validate a run by
-itself. For static consumers, `nirs4all keyword-registry --output
-keyword-registry.json` and `nirs4all keyword-registry --schema --output
-keyword-registry.schema.json` emit the same artifacts as the published docs
-`_static/keyword-registry*.json` files.
+`nirs4all keyword-registry --output keyword-registry.json` writes the same words as
+the published `_static/keyword-registry.json`.
 `get_robustness_summary_schema()` and `robustness_summary_schema_json()` expose
 the JSON Schema for `RobustnessReport.summary_artifact()` / `summary.json`, so
 bindings and Studio can validate card/dashboard payloads without loading the
@@ -691,15 +680,14 @@ canonical non-empty strings without surrounding whitespace or NULs. Omitting
 these ids asks the workspace store to generate ids that remain outside the
 scientific result fingerprints.
 
-### Registry coverage reference
+### Argument reference
 
-The public keyword registry is the canonical machine-readable contract for
-forms, bindings, Studio and docs generation. The table below mirrors the native
-tuning/conformal/robustness entries that this guide covers. `Changes` names the
+The table below gives the tuning, conformal and robustness arguments that this
+guide covers. `Changes` names the
 state affected by the keyword; `Invalidates calibration` explains whether a
 previous conformal result must be treated as stale.
 
-| Registry path | Lifecycle | Changes | Invalidates calibration | Summary |
+| Argument | Lifecycle | Changes | Invalidates calibration | Summary |
 |---------------|-----------|---------|-------------------------|---------|
 | `run.engine` | `execution` | `execution_backend` | `if_predictor_changes` | Selects the pipeline execution backend; native is the fail-closed Archive V2 Methods subset, while dual is a bounded native-first, no-fallback oracle only for explicit array regression with KFold(shuffle=False) and PLSRegression; neither selects the HPO algorithm. |
 | `run.tuning` | `search` | `candidate_fit, selection, final_predictor` | `always` | Fixed-topology full-DAG HPO argument. The public subset currently executes only `engine="dag-ml"` single-estimator array pipelines with explicit `score_data`; broader DAG shapes remain fail-closed. |
@@ -774,8 +762,8 @@ surrounding whitespace or NULs.
 | `robustness.workspace_name` | `reporting` | `workspace_robustness_results` | `not_applicable` | Human-readable workspace label for a persisted robustness report. It affects only workspace inventory and does not enter the report fingerprint. |
 | `robustness.workspace_metadata` | `reporting` | `workspace_robustness_results` | `not_applicable` | Strict JSON-native workspace metadata stored alongside the robustness report row for CI/Studio indexing. It does not enter the report fingerprint. |
 
-For tuning, `workspace_metadata` is constrained by the published keyword
-registry schema to strict JSON-native values with canonical string keys; it is
+For tuning, `workspace_metadata` is constrained to
+strict JSON-native values with canonical string keys; it is
 display/storage metadata only and never changes optimizer behavior.
 Robustness workspace metadata follows the same strict JSON-native published
 schema and the workspace store rejects invalid values before inserting the
