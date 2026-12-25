@@ -33,11 +33,11 @@ expected <- list(
   ecr = c(1.1953068770625324, 2.0055006340124004, 0.4704252881332379),
   continuum_regression = c(1.0601251478760563, 2.285195247718287, 0.919738050799327),
   # Base R: the slopes a of each column on y, then the inverse of one target,
-  # mean(y) + (x - mean(X)) a / (1.000001 a'a).
+  # mean(y) + (x - mean(X)) a / (a'a).
   mir_pls = local({
     centre <- colMeans(X)
     a <- crossprod(sweep(X, 2L, centre), y - mean(y)) / sum((y - mean(y))^2)
-    mean(y) + drop(sweep(X_test, 2L, centre) %*% a) / (1.000001 * sum(a^2))
+    mean(y) + drop(sweep(X_test, 2L, centre) %*% a) / sum(a^2)
   }))
 # On these data the weights of robust_pls have not settled when it stops: a
 # change of 1e-12 in the L1 median of the reference moves the result by 9e-8.

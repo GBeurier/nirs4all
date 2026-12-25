@@ -18,11 +18,11 @@ datasets <- lapply(exchange$datasets, function(data) {
 envelope_text <- function(envelope) as.character(jsonlite::toJSON(
   envelope, auto_unbox = TRUE, null = "null", digits = NA))
 # The envelopes hold models of n4m 1.10.1, and a retrain uses the defaults of
-# 1.10.0. This method itself changed since: its inverse no longer depends on units.
+# 1.10.0. This method itself changed since: it uses the pseudoinverse.
 retrained <- list(
-  # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (1.000001 a'a).
+  # NumPy, with a the slopes of each band on y: mean(y) + (x - mean(X)) a / (a'a).
   # The values of test_r_trained_envelopes.py in the Python SDK.
-  mir_pls = c(1.8468929327378063, 2.7639608425040114, -0.14170412935041))
+  mir_pls = c(1.846893474224046, 2.763962301058161, -0.14170557646123205))
 # Fitting SPA and the generic selectors needs Core; replaying them does not.
 needs_core <- function(name) grepl("spa|selector", name) && name != "random_subspace_pls"
 
