@@ -1,11 +1,10 @@
 """
-Model Controller Utilities - Task detection, loss/metric configuration, and scoring
+Model Controller Utilities - loss/metric configuration, and scoring
 
 This module provides controller-specific utilities that were relocated from utils/model_utils.py
 to be co-located with model controllers.
 
 Provides:
-- Task type detection and enumeration
 - Default loss function and metric selection based on task type
 - Loss function validation
 - Score formatting utilities
@@ -14,7 +13,6 @@ Provides:
 import numpy as np
 
 from nirs4all.core.metrics import is_higher_better
-from nirs4all.core.task_detection import detect_task_type as _detect_task_type
 from nirs4all.core.task_type import TaskType
 
 
@@ -41,23 +39,6 @@ class ModelControllerUtils:
         TaskType.BINARY_CLASSIFICATION: "balanced_accuracy",
         TaskType.MULTICLASS_CLASSIFICATION: "balanced_accuracy"
     }
-
-    @staticmethod
-    def detect_task_type(y: np.ndarray, threshold: float = 0.05) -> TaskType:
-        """
-        Detect task type based on target values.
-
-        Delegates to standalone task_detection module to avoid circular imports.
-
-        Args:
-            y: Target values array
-            threshold: Threshold for determining if values are continuous (regression)
-                      vs discrete (classification).
-
-        Returns:
-            TaskType: Detected task type
-        """
-        return _detect_task_type(y, threshold)
 
     @staticmethod
     def get_default_loss(task_type: TaskType, framework: str = "sklearn") -> str:

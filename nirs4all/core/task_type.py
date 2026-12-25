@@ -64,18 +64,3 @@ def matches_task_type(record_task_type: str | None, filter_value: str) -> bool:
     if resolved == "_any_classification":
         return "classification" in record_task_type.lower()
     return record_task_type.lower() == resolved
-
-
-def resolve_task_type_sql(filter_value: str) -> tuple[str, list[str]]:
-    """Resolve a user-supplied task_type filter into a SQL condition fragment.
-
-    Returns:
-        ``(sql_fragment, params)`` — e.g. ``("task_type = ?", ["regression"])``
-        or ``("task_type LIKE ?", ["%classification%"])``.
-    """
-    resolved = _TASK_TYPE_ALIASES.get(filter_value.lower())
-    if resolved is None:
-        return "task_type = ?", [filter_value]
-    if resolved == "_any_classification":
-        return "task_type LIKE ?", ["%classification%"]
-    return "task_type = ?", [resolved]

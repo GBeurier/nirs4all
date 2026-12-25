@@ -7,7 +7,7 @@ style positional parameters for safe parameterised execution via SQLite.
 
 from __future__ import annotations
 
-from nirs4all.core.task_type import resolve_task_type_sql
+from nirs4all.core.task_type import _TASK_TYPE_ALIASES
 
 # =========================================================================
 # Run queries
@@ -202,6 +202,21 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 # =========================================================================
 
 # ---- Chain summary (from v_chain_summary VIEW) --------------------------
+
+
+def resolve_task_type_sql(filter_value: str) -> tuple[str, list[str]]:
+    """Resolve a user-supplied task_type filter into a SQL condition fragment.
+
+    Returns:
+        ``(sql_fragment, params)`` — e.g. ``("task_type = ?", ["regression"])``
+        or ``("task_type LIKE ?", ["%classification%"])``.
+    """
+    resolved = _TASK_TYPE_ALIASES.get(filter_value.lower())
+    if resolved is None:
+        return "task_type = ?", [filter_value]
+    if resolved == "_any_classification":
+        return "task_type LIKE ?", ["%classification%"]
+    return "task_type = ?", [resolved]
 
 
 def build_chain_predictions_query(

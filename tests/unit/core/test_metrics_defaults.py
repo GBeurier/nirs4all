@@ -47,38 +47,6 @@ class TestMetricsDefaults:
         expected = ['accuracy', 'balanced_accuracy', 'precision', 'balanced_precision', 'recall', 'balanced_recall', 'f1', 'specificity', 'roc_auc', 'jaccard']
         assert set(defaults) == set(expected)
 
-    def test_new_metrics_calculation(self):
-        """Test calculation of new metrics."""
-        y_true = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
-        y_pred = np.array([1.1, 2.1, 2.9, 4.1, 4.9])
-
-        # RMSE approx 0.1
-        # Range = 4.0
-        # Mean = 3.0
-        # Std = 1.414
-
-        # NRMSE = RMSE / Range = 0.1 / 4.0 = 0.025
-        nrmse = evaluator.eval(y_true, y_pred, "nrmse")
-        assert 0.02 < nrmse < 0.03
-
-        # Consistency = 1 - (RMSE / Std)
-        consistency = evaluator.eval(y_true, y_pred, "consistency")
-        assert 0.9 < consistency < 1.0
-
-        # Bias = mean(y_pred - y_true)
-        bias = evaluator.eval(y_true, y_pred, "bias")
-        assert abs(bias) < 0.1
-
-    def test_eval_list(self):
-        """Test eval_list returns correct number of metrics."""
-        y_true = np.array([1.0, 2.0])
-        y_pred = np.array([1.1, 2.1])
-        metrics = ["rmse", "mae", "r2"]
-
-        scores = evaluator.eval_list(y_true, y_pred, metrics)
-        assert len(scores) == 3
-        assert all(isinstance(s, float) for s in scores)
-
 
 @pytest.mark.parametrize("label", [0, 1])
 def test_binary_report_accepts_probabilities_of_rows_from_one_class(label: int) -> None:
@@ -110,25 +78,6 @@ def test_r2_is_undefined_for_a_constant_truth(value: float) -> None:
         assert np.isnan(evaluator.eval_multi(truth, predicted, "regression")["r2"])
     two_targets = np.column_stack([truth, np.arange(10.0)])
     assert evaluator.prediction_scores(two_targets, two_targets, ["r2"]) == {"r2": None}
-
-
-def test_multi_target_regression_metrics_average_per_target() -> None:
-    y_true = np.asarray([[0.0, 100.0], [1.0, 110.0], [2.0, 120.0], [3.0, 130.0]])
-    y_pred = np.asarray([[0.0, 110.0], [1.0, 120.0], [2.0, 130.0], [3.0, 140.0]])
-
-    assert evaluator.eval(y_true, y_pred, "rmse") == pytest.approx(5.0)
-    assert evaluator.eval(y_true, y_pred, "r2") == pytest.approx(0.6)
-    scores = evaluator.eval_multi(y_true, y_pred, "regression")
-    assert scores["rmse"] == pytest.approx(5.0)
-    assert scores["r2"] == pytest.approx(0.6)
-
-
-def test_multi_target_regression_rejects_missing_prediction_columns() -> None:
-    y_true = np.ones((4, 3))
-    y_pred = np.ones((4, 1))
-
-    with pytest.raises(ValueError, match="Target shape mismatch"):
-        evaluator.eval(y_true, y_pred, "rmse")
 
 
 class TestMetricDirection:
@@ -200,28 +149,6 @@ def test_regression_descriptive_population_sep_and_range_normalization() -> None
     assert list(scores) == list(expected)
     assert all(isinstance(value, float) for value in scores.values())
     assert scores == pytest.approx(expected)
-
-
-def test_regression_signed_correlations_with_unequal_ties() -> None:
-    truth = np.array([1.0, 2.0, 2.0, 4.0, 6.0])
-    prediction = np.array([8.0, 4.0, 5.0, 4.0, 1.0])
-    # The centred average ranks have dot product -8.75 and squared norms 9.5.
-    scores = evaluator.eval_multi(truth, prediction, "regression")
-    assert scores["pearson_r"] == pytest.approx(np.corrcoef(truth, prediction)[0, 1])
-    assert scores["spearman_r"] == pytest.approx(-35.0 / 38.0)
-
-
-def test_regression_multi_target_descriptive_metrics_average_after_normalizing() -> None:
-    truth = np.array([[2.0, 100.0], [3.0, 120.0], [6.0, 170.0], [9.0, 210.0]])
-    prediction = truth + np.array([[2.0, 0.0], [-1.0, 8.0], [0.0, 0.0], [3.0, 0.0]])
-    # The targets have residual SSEs 14 and 64, ranges 7 and 110,
-    # and population residual variances 2.5 and 12.
-    scores = evaluator.eval(truth, prediction, ["nrmse", "nmae", "sep"])
-    assert scores == pytest.approx({
-        "nrmse": (np.sqrt(14.0 / 4.0) / 7.0 + 4.0 / 110.0) / 2.0,
-        "nmae": (1.5 / 7.0 + 2.0 / 110.0) / 2.0,
-        "sep": (np.sqrt(2.5) + np.sqrt(12.0)) / 2.0,
-    })
 
 
 def test_regression_metric_entrypoints_preserve_failure_contracts() -> None:

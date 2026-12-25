@@ -800,6 +800,7 @@ tests/unit/controllers/test_transformer_nan_tags.py
 tests/unit/controllers/test_transformer_wavelengths.py
 tests/unit/controllers/test_y_transformer_controller.py
 tests/unit/core/test_logging.py
+tests/unit/core/test_task_detection.py
 tests/unit/core/test_task_type_matching.py
 tests/unit/data/features/test_augmentation_handler.py
 tests/unit/data/features/test_feature_components.py

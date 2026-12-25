@@ -128,7 +128,6 @@ tests/unit/controllers/test_branch_controller.py::TestBranchGeneratorIntegration
 tests/unit/controllers/test_branch_controller.py::TestBranchGeneratorNaming
 tests/unit/controllers/test_fold_file_loader.py::TestFoldConfigSchema
 tests/unit/core/test_metrics_defaults.py
-tests/unit/core/test_task_detection.py
 tests/unit/data/loaders/test_archive_loader.py
 tests/unit/data/loaders/test_csv_loader.py
 tests/unit/data/loaders/test_csv_loader_new.py

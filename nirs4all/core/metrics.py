@@ -12,10 +12,6 @@ from nirs4all.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Both packages are required dependencies. The names stay for code that imports them.
-SKLEARN_AVAILABLE = True
-SCIPY_AVAILABLE = True
-
 # Metric abbreviation mapping: full name -> abbreviated name
 METRIC_ABBREVIATIONS = {
     # Regression metrics

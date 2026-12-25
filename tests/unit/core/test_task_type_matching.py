@@ -1,8 +1,8 @@
-"""Tests for task-type matching and SQL resolution in nirs4all.core.task_type."""
+"""Tests for task-type matching in nirs4all.core.task_type."""
 
 import pytest
 
-from nirs4all.core.task_type import matches_task_type, resolve_task_type_sql
+from nirs4all.core.task_type import matches_task_type
 
 
 class TestMatchesTaskType:
@@ -57,43 +57,3 @@ class TestMatchesTaskType:
         """Unknown alias falls back to case-insensitive exact match."""
         assert matches_task_type("custom_type", "custom_type") is True
         assert matches_task_type("custom_type", "other") is False
-
-
-class TestResolveTaskTypeSql:
-    """Test SQL fragment generation for task_type filters."""
-
-    def test_regression(self):
-        sql, params = resolve_task_type_sql("regression")
-        assert sql == "task_type = ?"
-        assert params == ["regression"]
-
-    def test_reg_alias(self):
-        sql, params = resolve_task_type_sql("reg")
-        assert sql == "task_type = ?"
-        assert params == ["regression"]
-
-    def test_classification_uses_like(self):
-        sql, params = resolve_task_type_sql("classification")
-        assert sql == "task_type LIKE ?"
-        assert params == ["%classification%"]
-
-    def test_clf_uses_like(self):
-        sql, params = resolve_task_type_sql("clf")
-        assert sql == "task_type LIKE ?"
-        assert params == ["%classification%"]
-
-    def test_binary(self):
-        sql, params = resolve_task_type_sql("binary")
-        assert sql == "task_type = ?"
-        assert params == ["binary_classification"]
-
-    def test_multiclass(self):
-        sql, params = resolve_task_type_sql("multiclass")
-        assert sql == "task_type = ?"
-        assert params == ["multiclass_classification"]
-
-    def test_unknown_filter_passthrough(self):
-        """Unknown alias passes the raw value through."""
-        sql, params = resolve_task_type_sql("custom_type")
-        assert sql == "task_type = ?"
-        assert params == ["custom_type"]
