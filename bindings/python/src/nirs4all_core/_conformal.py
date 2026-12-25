@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import tempfile
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,6 +67,61 @@ def calibrate(model: Workflow | str | Path, data: Any, *, coverages: Any = (0.9,
                      coverages=json.dumps(list(coverages), allow_nan=False),
                      small_sample_policy=json.dumps(small_sample_policy))
     return CalibratedWorkflow(target, record["calibration"])
+
+
+def _column(values: Any) -> list[Any] | None:
+    # JSON has no NaN: Core names the row of a null.
+    values = values.tolist() if hasattr(values, "tolist") else values
+    if values is None:
+        return None
+    return [_column(v) if isinstance(v, (list, tuple)) or hasattr(v, "tolist")
+            else None if isinstance(v, float) and not math.isfinite(v) else v for v in values]
+
+
+def _matrix(values: Any) -> list[list[Any]] | None:
+    rows = _column(values)
+    return rows and [row if isinstance(row, list) else [row] for row in rows]
+
+
+def _rows(y_pred: Any, sample_ids: Any, y_true: Any, **columns: Any) -> dict[str, Any]:
+    groups = {name: _column(values) for name, values in (columns.pop("groups") or {}).items()}
+    columns = {name: _column(values) for name, values in columns.items()}
+    return {"predictions": _matrix(y_pred), "sample_ids": _column(sample_ids),
+            "truth": _matrix(y_true), "groups": groups, **columns}
+
+
+def calibrate_predictions(y_true: Any, y_pred: Any, sample_ids: Any, *, coverages: Any = (0.9,),
+                          multi_target_policy: str = "marginal", small_sample_policy: str = "error",
+                          unit: str | None = None, unit_ids: Any = None,
+                          group_by: Any = (), groups: Any = None, classes: Any = (),
+                          origin_ids: Any = None, augmented: Any = None, training_ids: Any = None,
+                          training_unit_ids: Any = None, cli: str | Path | None = None) -> dict[str, Any]:
+    """Calibrate intervals or class sets from the held-out predictions of any model.
+
+    Rows of one ``sample_ids`` value are repeated scans and give one score. ``unit`` names a
+    larger independent unit, such as ``"plot"``, that ``unit_ids`` holds. ``group_by`` names
+    columns of ``groups`` whose values have their own radius. With ``classes``, ``y_pred``
+    holds one probability per class. ``training_ids`` are the samples of the model, which
+    invalidate the guarantee when they are calibration rows too.
+    """
+    options = {"coverages": [coverages] if isinstance(coverages, (int, float)) else _column(coverages),
+               "multi_target_policy": multi_target_policy, "small_sample_policy": small_sample_policy,
+               "unit": unit, "group_by": list(group_by), "classes": _column(classes),
+               "training_ids": _column(training_ids), "training_unit_ids": _column(training_unit_ids)}
+    rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups,
+                 origin_ids=origin_ids, augmented=augmented)
+    calibration = _invoke(cli, "conformal-predictions", {"rows": rows, "options": options})
+    for message in calibration["warnings"]:
+        warnings.warn(message, UserWarning, stacklevel=2)
+    return calibration
+
+
+def apply_calibration(calibration: dict[str, Any], y_pred: Any, sample_ids: Any, *, y_true: Any = None,
+                      unit_ids: Any = None, groups: Any = None, origin_ids: Any = None,
+                      cli: str | Path | None = None) -> dict[str, Any]:
+    """Intervals or class sets of new predictions, and their coverage when ``y_true`` is known."""
+    rows = _rows(y_pred, sample_ids, y_true, unit_ids=unit_ids, groups=groups, origin_ids=origin_ids)
+    return _invoke(cli, "conformal-predictions", {"rows": rows, "calibration": calibration})
 
 
 def predict_calibrated(model: CalibratedWorkflow | str | Path, x: Any, *, sample_ids: Any = None,

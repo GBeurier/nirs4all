@@ -1,0 +1,29 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.class_sets
+title: Sets of classes from the probability above the observed class, with ties
+families: [T15]
+origin:
+  kind: definition
+  ref: "Romano, Sesia and Candes 2020, adaptive prediction sets without the random draw"
+route: conformal-rows
+data: data/conformal_rows.classes.json
+operations: [calibrate, apply]
+recipe:
+  coverages: [0.5, 0.8]
+  multi_target_policy: "marginal"
+  small_sample_policy: "error"
+  classes: ["low", "mid", "high"]
+  training_ids: []
+expect:
+  outcome: run
+  conformal_rows:
+    guarantee: active
+    warnings: []
+  cross_host:
+    fields: []
+    numeric_atol: 0.0
+hosts:
+  python:
+    pending: {refused: "unknown route conformal-rows", gap: "The launcher of the Python SDK does not call nirs4all_core.calibrate_predictions and apply_calibration yet"}
+  r:
+    pending: {refused: "unknown route conformal-rows", gap: "The R SDK has no function for this calibration yet"}

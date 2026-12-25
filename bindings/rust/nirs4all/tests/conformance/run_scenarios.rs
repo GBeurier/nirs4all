@@ -491,6 +491,16 @@ impl Scenario<'_> {
         Ok([fit, Value::Null, Value::Null])
     }
 
+    fn conformal_rows(&self) -> Result<Observed> {
+        let data = self.input("data")?;
+        let call = |key: &str, rows: &Value, value: &Value| {
+            conformal::conformal_request(&json!({"rows": rows, key: value}).to_string())
+        };
+        let fit = call("options", &data["calibration"], &self.plan["recipe"])?;
+        let replay = call("calibration", &data["query"], &fit)?;
+        Ok([fit, replay, Value::Null])
+    }
+
     fn observe(&self) -> Result<Observed> {
         match self.plan["route"].as_str().unwrap_or_default() {
             "native" => self.native("pipeline"),
@@ -498,6 +508,7 @@ impl Scenario<'_> {
             "native-multimodal" => self.multimodal(),
             "native-tune" => self.tune(),
             "native-conformal" => self.conformal(),
+            "conformal-rows" => self.conformal_rows(),
             "portable" => self.portable(),
             "archive" => self.saved_file(),
             // run_pipeline takes a fold list, for catalog models. This route asks for a model of the host.

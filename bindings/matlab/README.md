@@ -41,6 +41,8 @@ The other languages can open the same file.
   `exportTuning()` and `loadTuning()` preserve the native study identity.
 - `nirs4all.calibrate()`, `predictCalibrated()`, `conformalMetrics()` and
   `robustness()` expose held-out calibration and frozen native audits.
+- `nirs4all.calibratePredictions()` and `applyCalibration()` give intervals or class sets
+  for the predictions of any model, with repeated scans, plots and groups.
 
 The installed workflow gate targets `nirs4all-core-archive` 0.11 and
 Methods 1.11.0 (ABI 2.32.0). The retained Core 0.4.7 qualification

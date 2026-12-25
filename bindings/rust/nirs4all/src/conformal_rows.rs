@@ -1,0 +1,387 @@
+//! Split conformal calibration from the predictions of any model.
+//!
+//! DAG-ML owns the scores, ranks, radii, intervals and class sets. This module decides
+//! which rows form one independent unit, and records what the promised coverage rests on.
+use std::collections::{BTreeMap, BTreeSet};
+
+use dag_ml_core::conformal::aligned::{self, CalibrationScores};
+use dag_ml_core::conformal::minimum_conformal_sample_count;
+use dag_ml_core::{ConformalMultiTargetPolicy, ConformalRadius, ConformalSmallSamplePolicy};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+pub const PREDICTION_CALIBRATION_SCHEMA: &str = "nirs4all.conformal.v1";
+
+/// Predictions of one model. Every column has one entry per row.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConformalRows {
+    /// Measured sample. Repeated scans of one sample repeat its name.
+    pub sample_ids: Vec<String>,
+    /// One number per target, or one probability per class.
+    pub predictions: Vec<Vec<f64>>,
+    /// One number per target, or the observed class.
+    pub truth: Option<Vec<Vec<Value>>>,
+    /// Sample from which the row was made, when it has another name.
+    pub origin_ids: Option<Vec<String>>,
+    pub augmented: Option<Vec<bool>>,
+    /// The unit that [`ConformalOptions::unit`] names. It holds whole samples.
+    pub unit_ids: Option<Vec<String>>,
+    /// Columns that [`ConformalOptions::group_by`] can name.
+    pub groups: BTreeMap<String, Vec<Value>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConformalOptions {
+    pub coverages: Vec<f64>,
+    pub multi_target_policy: ConformalMultiTargetPolicy,
+    pub small_sample_policy: ConformalSmallSamplePolicy,
+    /// Name of the independent unit, for example `plot`. The sample by default.
+    pub unit: Option<String>,
+    /// Each group has its own radius, from its own units.
+    #[serde(default)]
+    pub group_by: Vec<String>,
+    /// Class of each probability column. Empty for a regression.
+    #[serde(default)]
+    pub classes: Vec<Value>,
+    /// Samples and origins that fitted or selected the model. The calibration keeps no copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub training_ids: Option<BTreeSet<String>>,
+    /// Units of these samples, for a named unit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub training_unit_ids: Option<BTreeSet<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PredictionCalibration {
+    pub schema: String,
+    pub options: ConformalOptions,
+    /// Number of targets or of classes.
+    pub width: usize,
+    /// One map per target, or a single one for `joint_max` and for classes. Its keys are the
+    /// `group_by` values as a JSON list, `[]` without groups.
+    pub calibrators: Vec<BTreeMap<String, CalibrationScores>>,
+    pub sample_ids: BTreeSet<String>,
+    pub unit_ids: BTreeSet<String>,
+    /// `active`, or `invalidated` when calibration samples trained the model.
+    pub guarantee: String,
+    pub training_overlap: String,
+    pub warnings: Vec<String>,
+    /// Identity of each model of the `.n4a` that holds this calibration.
+    pub models: BTreeMap<String, String>,
+}
+
+struct Identities<'a> {
+    samples: &'a [String],
+    units: &'a [String],
+    groups: Vec<String>,
+}
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+/// Number of different names, and the first ones.
+fn named<'a>(names: impl Iterator<Item = &'a String>) -> (usize, String) {
+    let names = names.map(String::as_str).collect::<BTreeSet<_>>();
+    let shown = names.iter().take(5).copied().collect::<Vec<_>>();
+    let end = if names.len() > 5 { ", ..." } else { "" };
+    (names.len(), shown.join(", ") + end)
+}
+
+/// Name of a group or a class: `1`, `1.0` and `"1"` are one name in every language.
+fn label(value: &Value) -> Result<String, String> {
+    match (value, value.as_f64()) {
+        (Value::String(name), _) if !name.trim().is_empty() => Ok(name.clone()),
+        (_, Some(x)) if x.fract() == 0.0 && x.abs() < 9e15 => Ok((x as i64).to_string()),
+        (Value::Bool(_) | Value::Number(_), _) => Ok(value.to_string()),
+        _ => Err(format!("{value} cannot name a group or a class")),
+    }
+}
+
+fn check_width<T>(matrix: &[Vec<T>], width: usize, what: &str) -> Result<(), String> {
+    match matrix.iter().position(|row| row.len() != width) {
+        Some(row) => Err(format!("row {row} of {what} needs {width} values")),
+        None => Ok(()),
+    }
+}
+
+fn select(matrix: &[Vec<f64>], columns: &[usize]) -> Vec<Vec<f64>> {
+    let row = |row: &Vec<f64>| columns.iter().map(|column| row[*column]).collect();
+    matrix.iter().map(row).collect()
+}
+
+impl ConformalOptions {
+    fn identities<'a>(&self, rows: &'a ConformalRows) -> Result<Identities<'a>, String> {
+        let count = rows.sample_ids.len();
+        let samples = rows.origin_ids.as_ref().unwrap_or(&rows.sample_ids);
+        let units = match (&self.unit, &rows.unit_ids) {
+            (None, None) => samples,
+            (Some(_), Some(units)) => units,
+            (None, _) => return Err("unit_ids needs the name of the unit in `unit`".into()),
+            (Some(unit), _) => return Err(format!("unit_ids must give the {unit} of each row")),
+        };
+        let truth = rows.truth.as_ref().map_or(count, Vec::len);
+        let augmented = rows.augmented.as_ref().map_or(count, Vec::len);
+        let lengths = [rows.predictions.len(), samples.len(), units.len()];
+        if [truth, augmented] != [count; 2] || lengths != [count; 3] {
+            return Err(format!("each column needs {count} rows, like sample_ids"));
+        }
+        let augmented = rows.augmented.iter().flatten().zip(&rows.sample_ids);
+        let copies = augmented.filter(|(copy, _)| **copy).map(|(_, name)| name);
+        let (copies, names) = (copies.clone().count(), named(copies).1);
+        if copies > 0 {
+            let refusal = "rows are augmented copies, not measured samples";
+            return Err(format!("{copies} of {count} {refusal}: {names}"));
+        }
+        let mut unit_of = BTreeMap::new();
+        for (sample, unit) in samples.iter().zip(units) {
+            if *unit_of.entry(sample).or_insert(unit) != unit {
+                return Err(format!("sample {sample} is in two units"));
+            }
+        }
+        let mut groups = vec![Vec::new(); count];
+        for name in &self.group_by {
+            let column = rows.groups.get(name).filter(|column| column.len() == count);
+            let column =
+                column.ok_or_else(|| format!("groups must give the {name} of each row"))?;
+            for (group, value) in groups.iter_mut().zip(column) {
+                group.push(label(value)?);
+            }
+        }
+        let groups = groups.iter().map(|group| json!(group).to_string());
+        Ok(Identities {
+            samples,
+            units,
+            groups: groups.collect(),
+        })
+    }
+
+    /// Columns that each calibrator reads: one target, or all of them together.
+    fn columns(&self, width: usize) -> Vec<Vec<usize>> {
+        let joint = self.multi_target_policy == ConformalMultiTargetPolicy::JointMax;
+        match joint || !self.classes.is_empty() {
+            true => vec![(0..width).collect()],
+            false => (0..width).map(|target| vec![target]).collect(),
+        }
+    }
+
+    /// Measured values of a regression, or the column of each observed class.
+    fn truth(&self, truth: &[Vec<Value>], width: usize) -> Result<Vec<Vec<f64>>, String> {
+        let classes = self
+            .classes
+            .iter()
+            .map(label)
+            .collect::<Result<Vec<_>, _>>()?;
+        check_width(truth, if classes.is_empty() { width } else { 1 }, "truth")?;
+        let number = |row: usize, value: &Value| {
+            if classes.is_empty() {
+                let refusal = || format!("truth of row {row} is not a number: {value}");
+                return value.as_f64().ok_or_else(refusal);
+            }
+            let name = label(value)?;
+            let found = classes.iter().position(|class| *class == name);
+            let refusal = || format!("truth of row {row}: the model has no class {name}");
+            Ok(found.ok_or_else(refusal)? as f64)
+        };
+        let row = |(row, cells): (usize, &Vec<Value>)| {
+            cells.iter().map(|cell| number(row, cell)).collect()
+        };
+        truth.iter().enumerate().map(row).collect()
+    }
+}
+
+/// Calibrate the intervals or the class sets of a model on rows that it never saw.
+///
+/// One unit gives one score, the largest of its rows. A coverage of 0.9 then promises that
+/// for 90 % of the new units, every row is covered. Rows that trained the model are
+/// accepted, with a warning and an `invalidated` guarantee.
+pub fn calibrate_predictions(
+    rows: &ConformalRows,
+    options: &ConformalOptions,
+) -> Result<PredictionCalibration, String> {
+    let ids = options.identities(rows)?;
+    let mut options = options.clone();
+    options.coverages.sort_by(f64::total_cmp);
+    options.coverages.dedup();
+    let training = options.training_ids.take();
+    let training_units = options.training_unit_ids.take();
+    let (levels, groups) = (&options.coverages, Some(ids.groups.as_slice()));
+    let truth = rows.truth.as_ref();
+    let truth = truth.ok_or("a calibration needs the measured truth")?;
+    let points = &rows.predictions;
+    let width = match options.classes.len() {
+        0 => points.first().map_or(0, Vec::len),
+        classes => classes,
+    };
+    check_width(points, width, "predictions")?;
+    let truth = options.truth(truth, width)?;
+    let mut calibrators = Vec::new();
+    for columns in options.columns(width) {
+        let part = if options.classes.is_empty() {
+            let (truth, points) = (select(&truth, &columns), select(points, &columns));
+            let joint = ConformalMultiTargetPolicy::JointMax;
+            aligned::calibrate_units(&truth, &points, levels, joint, groups, ids.units)
+        } else {
+            let scores = aligned::class_scores(points).map_err(text)?;
+            let scores = scores.iter().zip(&truth);
+            let scores = scores.map(|(row, class)| row[class[0] as usize]);
+            let scores = scores.collect::<Vec<_>>();
+            aligned::calibrate_scores(&scores, levels, groups, Some(ids.units))
+        };
+        calibrators.push(part.map_err(text)?.groups);
+    }
+    let mut warnings = Vec::new();
+    for (group, part) in calibrators.first().ok_or("there is no prediction")? {
+        for (coverage, radius) in levels.iter().zip(&part.radii) {
+            if *radius == ConformalRadius::Unbounded {
+                let needed = minimum_conformal_sample_count(*coverage).map_err(text)?;
+                let units = part.scores.len();
+                warnings.push(format!("group {group} has {units} independent units, coverage {coverage} needs {needed}: its intervals are infinite"));
+            }
+        }
+    }
+    if options.small_sample_policy == ConformalSmallSamplePolicy::Error && !warnings.is_empty() {
+        return Err(warnings.join("; "));
+    }
+    // Without a named unit, `training_unit_ids` names nothing that these rows hold.
+    let training_units = training_units.filter(|_| options.unit.is_some());
+    let checked = training.is_some() && training_units.is_some() == options.unit.is_some();
+    let (training, training_units) = (
+        training.unwrap_or_default(),
+        training_units.unwrap_or_default(),
+    );
+    let known = (0..ids.samples.len()).filter(|row| {
+        training.contains(&rows.sample_ids[*row])
+            || training.contains(&ids.samples[*row])
+            || training_units.contains(&ids.units[*row])
+    });
+    let (known, names) = named(known.map(|row| &ids.samples[row]));
+    let sample_ids = ids.samples.iter().cloned().collect::<BTreeSet<_>>();
+    let (guarantee, training_overlap) = if known > 0 {
+        let count = sample_ids.len();
+        let overlap = format!("{known} of {count} calibration samples were used to train or select this model: {names}");
+        warnings.push(format!("{overlap}. Its errors on them are too small: the intervals can cover far fewer new samples than requested, and the guarantee is invalidated"));
+        ("invalidated", overlap)
+    } else if checked {
+        ("active", "none".into())
+    } else {
+        warnings.push("nobody could check whether the calibration samples trained this model. If they did, the intervals can cover far fewer new samples than requested".into());
+        ("active", "not checked".into())
+    };
+    Ok(PredictionCalibration {
+        schema: PREDICTION_CALIBRATION_SCHEMA.into(),
+        options,
+        width,
+        calibrators,
+        sample_ids,
+        unit_ids: ids.units.iter().cloned().collect(),
+        guarantee: guarantee.into(),
+        training_overlap,
+        warnings,
+        models: BTreeMap::new(),
+    })
+}
+
+impl PredictionCalibration {
+    /// Read a calibration that this version wrote.
+    pub fn from_value(value: Value) -> Result<Self, String> {
+        let read: Self = serde_json::from_value(value).map_err(text)?;
+        let levels = read.options.coverages.len();
+        let mut parts = read.calibrators.iter().flat_map(BTreeMap::values);
+        if read.schema != PREDICTION_CALIBRATION_SCHEMA
+            || read.calibrators.len() != read.options.columns(read.width).len()
+            || parts.any(|part| part.radii.len() != levels)
+        {
+            return Err("this is not a complete conformal calibration".into());
+        }
+        Ok(read)
+    }
+
+    /// Intervals or class sets of new rows, and their observed coverage when they hold `truth`.
+    ///
+    /// Rows of a calibration unit or of a group without calibration are refused.
+    pub fn apply(&self, rows: &ConformalRows) -> Result<Value, String> {
+        let (options, points) = (&self.options, &rows.predictions);
+        let ids = options.identities(rows)?;
+        check_width(points, self.width, "predictions")?;
+        let samples = ids
+            .samples
+            .iter()
+            .filter(|id| self.sample_ids.contains(*id));
+        let units = ids.units.iter().filter(|id| self.unit_ids.contains(*id));
+        let (seen, names) = named(samples.chain(units));
+        if seen > 0 {
+            return Err(format!(
+                "{seen} samples or units were used to calibrate: {names}"
+            ));
+        }
+        let truth = rows.truth.as_ref();
+        let truth = truth
+            .map(|truth| options.truth(truth, self.width))
+            .transpose()?;
+        let mut results = Vec::new();
+        for (part, columns) in self.calibrators.iter().zip(options.columns(self.width)) {
+            for (index, coverage) in options.coverages.iter().enumerate() {
+                let radii = part
+                    .iter()
+                    .map(|(key, part)| (key.clone(), part.radii[index]));
+                let radii = radii.collect::<BTreeMap<_, _>>();
+                let groups = Some((ids.groups.as_slice(), &radii));
+                let shared = ConformalRadius::Unbounded;
+                let mut result = json!({"columns": columns, "coverage": coverage});
+                let covered = if options.classes.is_empty() {
+                    let points = select(points, &columns);
+                    let interval = aligned::apply(&points, *coverage, shared, groups);
+                    let interval = interval.map_err(text)?;
+                    result["cells"] = json!(interval.cells);
+                    let truth = truth.as_ref().map(|truth| select(truth, &columns));
+                    if let Some(truth) = &truth {
+                        let metrics = aligned::evaluate(truth, &interval).map_err(text)?;
+                        result["row_metrics"] = json!(metrics);
+                    }
+                    truth.map(|truth| aligned::covered_rows(&truth, &interval))
+                } else {
+                    let sets = aligned::class_sets(points, shared, groups).map_err(text)?;
+                    result["sets"] = json!(sets);
+                    let rows = truth.as_ref().map(|truth| sets.iter().zip(truth));
+                    rows.map(|rows| rows.map(|(set, class)| set[class[0] as usize]).collect())
+                };
+                if let Some(covered) = covered {
+                    let units = aligned::covered_units(&covered, ids.units).map_err(text)?;
+                    result["n_covered_units"] = json!(units.0);
+                    result["n_units"] = json!(units.1);
+                    result["unit_coverage"] = json!(units.0 as f64 / units.1 as f64);
+                }
+                results.push(result);
+            }
+        }
+        let schema = "nirs4all.conformal.prediction.v1";
+        Ok(
+            json!({"schema": schema, "sample_ids": rows.sample_ids, "classes": options.classes,
+            "predictions": points, "results": results, "guarantee": self.guarantee,
+            "training_overlap": self.training_overlap}),
+        )
+    }
+}
+
+/// One JSON request for every language: `options` calibrate the `rows`, or a `calibration`
+/// is applied to them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConformalRequest {
+    rows: ConformalRows,
+    options: Option<ConformalOptions>,
+    calibration: Option<Value>,
+}
+
+pub fn conformal_request(request: &str) -> Result<Value, String> {
+    let request: ConformalRequest = serde_json::from_str(request).map_err(text)?;
+    match (request.options, request.calibration) {
+        (Some(options), None) => Ok(json!(calibrate_predictions(&request.rows, &options)?)),
+        (None, Some(stored)) => PredictionCalibration::from_value(stored)?.apply(&request.rows),
+        _ => Err("give either options or a calibration".into()),
+    }
+}

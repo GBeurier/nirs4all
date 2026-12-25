@@ -218,6 +218,11 @@ async function observe(plan, recipe, work) {
     const result = await core.runBrowserPortablePipeline(source, JSON.parse(read(plan.data)), { methods });
     return { fit: encode(result), replay: 'null' };
   }
+  if (plan.route === 'conformal-rows') {
+    const { calibration: rows, query: newRows } = JSON.parse(read(plan.data));
+    const calibration = await core.calibratePredictions(rows, JSON.parse(encode(recipe)));
+    return { fit: encode(calibration), replay: encode(await core.applyCalibration(calibration, newRows)) };
+  }
   if (plan.route === 'native-conformal') {
     const { components, preprocessing, coverages, small_sample_policy: smallSamplePolicy } = JSON.parse(encode(recipe));
     const workflow = await core.run(JSON.parse(read(plan.data)), { methods, components, preprocessing });

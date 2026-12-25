@@ -1,0 +1,58 @@
+"""The Python call of Core's calibration on rows. Core's own tests prove the science."""
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+import nirs4all_core as core
+
+pytest.importorskip("nirs4all_core._native")
+SCANS = np.array(["a", "a", "b", "b", "c", "c"])
+PREDICTED = np.array([10.0, 10.0, 20.0, 20.0, 30.0, 30.0])
+# Errors 1 5, 2 2 and 3 4: rank 2 of the samples gives 4.
+MEASURED = np.array([11, 5, 22, 18, 33, 34])
+
+
+def test_arrays_of_repeated_scans():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        calibration = core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=0.5, training_ids=[])
+    result = core.apply_calibration(calibration, np.array([0.0, 0.0]), ["d", "d"], y_true=[4, 4.5])
+    (level,) = result["results"]
+    assert level["cells"] == [[{"status": "finite", "lower": -4.0, "upper": 4.0}]] * 2
+    assert (level["n_units"], level["n_covered_units"]) == (1, 0)
+
+
+def test_groups_and_named_units():
+    calibration = core.calibrate_predictions(
+        MEASURED, PREDICTED, SCANS, coverages=[0.5], unit="plot", unit_ids=["p", "p", "q", "q", "r", "r"],
+        group_by=["year"], groups={"year": np.array([1, 1, 1, 1, 1, 1])}, training_ids=[], training_unit_ids=[])
+    result = core.apply_calibration(calibration, [0.0], ["d"], unit_ids=["s"], groups={"year": [1.0]})
+    assert result["results"][0]["cells"][0][0]["upper"] == 4.0
+
+
+def test_an_overlap_with_the_training_samples_warns():
+    with pytest.warns(UserWarning, match="1 of 3 calibration samples were used to train or select this model: b"):
+        calibration = core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5], training_ids=["b"])
+    assert calibration["guarantee"] == "invalidated"
+    with pytest.warns(UserWarning, match="nobody could check"):
+        core.calibrate_predictions(MEASURED, PREDICTED, SCANS, coverages=[0.5])
+
+
+def test_classes_give_sets():
+    calibration = core.calibrate_predictions(
+        np.array([1, 2, 2]), np.array([[0.75, 0.25], [0.25, 0.75], [0.75, 0.25]]), ["a", "b", "c"],
+        coverages=[0.5], classes=np.array([1, 2]), training_ids=[])
+    result = core.apply_calibration(calibration, [[0.875, 0.125]], ["d"])
+    assert result["classes"] == [1, 2]
+    assert result["results"][0]["sets"] == [[True, False]]
+
+
+def test_refusals_name_the_row():
+    truth = [11.0, 5.0, float("nan"), 18.0, 33.0, 34.0]
+    with pytest.raises(Exception, match="truth of row 2 is not a number"):
+        core.calibrate_predictions(truth, PREDICTED, SCANS, coverages=[0.5])
+    with pytest.raises(Exception, match="coverage 0.9 needs 9"):
+        core.calibrate_predictions(MEASURED, PREDICTED, SCANS)

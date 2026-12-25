@@ -18,6 +18,7 @@ mod capability_profiles_data;
 pub mod charts;
 pub mod conformal;
 pub mod conformal_json;
+pub mod conformal_rows;
 mod durability;
 mod formats_io;
 pub mod generation;

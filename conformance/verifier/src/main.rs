@@ -978,6 +978,73 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
     }
 }
 
+/// Calibration from the predictions of any model. Everything follows from the rows of
+/// the data file: one score for each unit, the rank of each group, then the cells or the
+/// class sets of the new rows and the share of new units that are covered.
+fn check_conformal_rows(observation: &Value, recipe: &Value, data: &Value, spec: &Value, checks: &mut Checks) {
+    let classes = strings(&recipe["classes"]);
+    let policies = strings(&recipe["group_by"]);
+    let units = |rows: &Value| strings(if recipe["unit"].is_string() { &rows["unit_ids"] } else { &rows["sample_ids"] });
+    let groups = |rows: &Value| -> Vec<String> {
+        let columns: Vec<Vec<String>> = policies.iter().map(|name| strings(&rows["groups"][name])).collect();
+        (0..units(rows).len()).map(|row| json!(columns.iter().map(|column| &column[row]).collect::<Vec<_>>()).to_string()).collect()
+    };
+    let matrix = |value: &Value| -> Vec<Vec<f64>> { value.as_array().into_iter().flatten().map(|row| flat(row).into_iter().flatten().collect()).collect() };
+    let above = |row: &[f64], class: usize| row.iter().filter(|p| **p > row[class]).sum::<f64>().abs();
+    let observed = |rows: &Value| -> Vec<usize> { rows["truth"].as_array().into_iter().flatten().map(|t| classes.iter().position(|c| t[0] == c.as_str()).unwrap_or(usize::MAX)).collect() };
+    let (calibration, query) = (&data["calibration"], &data["query"]);
+    let (points, new) = (matrix(&calibration["predictions"]), matrix(&query["predictions"]));
+    let width = points.first().map_or(0, Vec::len);
+    let parts: Vec<Vec<usize>> = if recipe["multi_target_policy"] == "joint_max" || !classes.is_empty() { vec![(0..width).collect()] } else { (0..width).map(|c| vec![c]).collect() };
+    // Error of each row: the largest over the targets, or the mass above the observed class.
+    let errors = |rows: &Value, points: &[Vec<f64>], part: &[usize]| -> Vec<f64> {
+        if !classes.is_empty() {
+            return points.iter().zip(observed(rows)).map(|(row, class)| above(row, class)).collect();
+        }
+        points.iter().zip(matrix(&rows["truth"])).map(|(p, t)| part.iter().map(|c| (p[*c] - t[*c]).abs()).fold(0.0, f64::max)).collect()
+    };
+    let coverages: Vec<f64> = numbers(&recipe["coverages"]).into_iter().flatten().collect();
+    let results = observation["replay"]["results"].as_array().cloned().unwrap_or_default();
+    push(checks, "conformal_rows.results", results.len() == parts.len() * coverages.len() && !new.is_empty(), format!("{} results", results.len()));
+    for (index, result) in results.iter().enumerate() {
+        let (Some(part), c) = (parts.get(index / coverages.len()), coverages[index % coverages.len()]) else { continue };
+        let mut scores: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
+        for ((group, unit), error) in groups(calibration).into_iter().zip(units(calibration)).zip(errors(calibration, &points, part)) {
+            let largest = scores.entry(group).or_default().entry(unit).or_insert(0.0);
+            *largest = largest.max(error);
+        }
+        let radius = |group: &String| -> f64 {
+            let mut own: Vec<f64> = scores.get(group).map(|s| s.values().copied().collect()).unwrap_or_default();
+            own.sort_by(f64::total_cmp);
+            let rank = ((own.len() as f64 + 1.0) * c - 1e-9).ceil() as usize;
+            own.get(rank - 1).copied().unwrap_or(f64::INFINITY)
+        };
+        let radii: Vec<f64> = groups(query).iter().map(radius).collect();
+        let name = if parts.len() > 1 { format!("{c}, target {}", part[0]) } else { c.to_string() };
+        let (key, want) = if classes.is_empty() {
+            let cell = |p: f64, r: f64| if r.is_finite() { json!({"status": "finite", "lower": p - r, "upper": p + r}) } else { json!({"status": "unbounded"}) };
+            ("cells", json!(new.iter().zip(&radii).map(|(row, r)| part.iter().map(|c| cell(row[*c], *r)).collect::<Vec<_>>()).collect::<Vec<_>>()))
+        } else {
+            ("sets", json!(new.iter().zip(&radii).map(|(row, r)| (0..width).map(|class| above(row, class) <= *r).collect::<Vec<_>>()).collect::<Vec<_>>()))
+        };
+        let mut differences = Vec::new();
+        equal(&result[key], &want, 0.0, key, &mut differences);
+        push(checks, &format!("conformal_rows.{key}[{name}]"), differences.is_empty() && number(&result["coverage"]) == Some(c), format!("radii {radii:?} {differences:?}"));
+        let mut covered: BTreeMap<String, bool> = BTreeMap::new();
+        for ((unit, error), r) in units(query).into_iter().zip(errors(query, &new, part)).zip(&radii) {
+            *covered.entry(unit).or_insert(true) &= error <= *r;
+        }
+        let kept = covered.values().filter(|c| **c).count();
+        let ok = result["n_units"] == covered.len() && result["n_covered_units"] == kept && number(&result["unit_coverage"]) == Some(kept as f64 / covered.len() as f64);
+        push(checks, &format!("conformal_rows.unit_coverage[{name}]"), ok, format!("{kept} of {} units", covered.len()));
+    }
+    let messages = strings(&observation["fit"]["warnings"]);
+    let wanted = strings(&spec["warnings"]);
+    push(checks, "conformal_rows.warnings", messages.len() == wanted.len() && messages.iter().zip(&wanted).all(|(m, w)| m.contains(w.as_str())), format!("{messages:?}"));
+    let status = &spec["guarantee"];
+    push(checks, "conformal_rows.guarantee", observation["fit"]["guarantee"] == *status && observation["replay"]["guarantee"] == *status, format!("want {status}"));
+}
+
 /// Cross-validation on a fold set given by the user, where a row can be
 /// validated several times, once or never. A fold fitted on other rows gives
 /// other predictions, so the values by fold and sample ID prove the fit scope.
@@ -1270,6 +1337,7 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             }
         }
         Some("native-multimodal") => check_multimodal(observation, scenario, scenario_path, &anchor, &data, checks),
+        Some("conformal-rows") => check_conformal_rows(observation, &scenario["recipe"], &data, &expect["conformal_rows"], checks),
         Some("native-conformal") => {
             let sorted = difference["rows"] == "sorted by sample ID";
             check_conformal(&observation["fit"], &anchor, scenario, scenario_path, &expect["conformal"], sorted, checks)
@@ -1301,7 +1369,7 @@ fn projection(scenario: &Value, observation: &Value) -> Map<String, Value> {
             out.insert("intervals".into(), fit["prediction"]["interval_block"]["intervals"].clone());
             out.insert("metrics".into(), fit["metrics"]["coverages"].clone());
         }
-        Some("fold-cv") | Some("host") => {
+        Some("fold-cv") | Some("host") | Some("conformal-rows") => {
             out.insert("fit".into(), observation["fit"].clone());
             out.insert("replay".into(), observation["replay"].clone());
         }

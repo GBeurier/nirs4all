@@ -13,6 +13,10 @@ use dag_ml_core::{
 };
 use serde_json::{json, Value};
 
+pub use crate::conformal_rows::{
+    calibrate_predictions, conformal_request, ConformalOptions, ConformalRows,
+    PredictionCalibration,
+};
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_native_package::LoadedNativePackage;
 use crate::n4a_owner_portable::validate_independent_record;
@@ -275,7 +279,7 @@ pub fn calibrate_archive_from_file(
                 .is_some_and(|id| id != &record.sample_id)
             || record.is_augmented
     }) {
-        return Err("this bounded calibrator requires independent physical samples without groups, origins or augmentation".into());
+        return Err("this calibration of one record requires independent physical samples; for repeated scans, groups or other units, use calibrate_predictions on the predicted rows".into());
     }
     provider.bind_replay_requirement(requirement)?;
     let envelopes = BTreeMap::from([(requirement.key(), provider.external_envelope().clone())]);

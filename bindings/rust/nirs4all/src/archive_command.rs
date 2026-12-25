@@ -102,6 +102,7 @@ fn options(
             | "conformal-predict"
             | "conformal-load"
             | "conformal-metrics"
+            | "conformal-predictions"
             | "robustness"
             | "n4a-inspect"
             | "n4a-write"
@@ -165,6 +166,7 @@ fn options(
         "generate" | "conformal-metrics" => &["input", "output"],
         "robustness" => &["input", "archive", "methods-library", "run-id", "output"],
         "conformal-load" | "tuning-load" => &["archive", "output"],
+        "conformal-predictions" => &["input", "output"],
         "tuning-run" => &[
             "input",
             "source-id",
@@ -972,6 +974,10 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             values,
             &json!({"schema": "nirs4all.calibrated.v1", "calibration": calibration}),
         );
+    }
+    if command == "conformal-predictions" {
+        let request = read_json_transport(Path::new(required(values, "input")?))?;
+        return emit_json(values, &crate::conformal::conformal_request(&request)?);
     }
     if command == "conformal-metrics" {
         let input: Value =

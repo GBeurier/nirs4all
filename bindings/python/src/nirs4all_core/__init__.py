@@ -29,7 +29,9 @@ from ._capabilities import (
 from ._charts import chart, draw_chart
 from ._conformal import (
     CalibratedWorkflow,
+    apply_calibration,
     calibrate,
+    calibrate_predictions,
     conformal_metrics,
     export_calibrated,
     load_calibrated,
@@ -135,9 +137,11 @@ __all__ = [
     "Upstream",
     "Workflow",
     "Workspace",
+    "apply_calibration",
     "available_upstreams",
     "bind_training_runtimes",
     "calibrate",
+    "calibrate_predictions",
     "capability_manifest",
     "chart",
     "conformal_metrics",

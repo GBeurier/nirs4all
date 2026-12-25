@@ -1,0 +1,25 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.group_too_small_refused
+title: Refuse a coverage that one group is too small to give
+families: [T15]
+origin:
+  kind: definition
+  ref: "Lei et al. 2018, split conformal prediction: rank ceil((n + 1) c) of the calibration scores"
+route: conformal-rows
+data: data/conformal_rows.groups.json
+operations: [calibrate, apply]
+recipe:
+  coverages: [0.5, 0.8]
+  multi_target_policy: "joint_max"
+  small_sample_policy: "error"
+  unit: "plot"
+  group_by: ["site"]
+  training_ids: []
+  training_unit_ids: []
+expect:
+  outcome: {refused: "group [\"south\"] has 3 independent units, coverage 0.8 needs 4"}
+hosts:
+  python:
+    pending: {refused: "unknown route conformal-rows", gap: "The launcher of the Python SDK does not call nirs4all_core.calibrate_predictions and apply_calibration yet"}
+  r:
+    pending: {refused: "unknown route conformal-rows", gap: "The R SDK has no function for this calibration yet"}

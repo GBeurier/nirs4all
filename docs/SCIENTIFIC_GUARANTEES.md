@@ -219,6 +219,23 @@ Calibration rows must not have been used to train the model. When you calibrate 
 native archive from its own training record, an overlap is refused. When you give
 arrays of targets and predictions, the library cannot know which rows trained the
 model, so this check is yours.
+
+`calibrate_predictions` in Python, and the same function in Rust, Octave and Node.js,
+takes the predictions of any model with the name of each sample:
+
+- Repeated scans of one sample are not independent. A sample gives one error, the
+  largest of its scans, and *n* counts samples. An interval then covers all the scans of
+  a new sample together. With `unit`, *n* counts plots or another unit that you name.
+- With `group_by`, each group has its own rank and its own half-width. A group that is
+  too small for the coverage is refused, or has infinite intervals if you ask for them. A
+  new row of a group without calibration is refused.
+- With `classes`, the result is a set of classes. The score of a class is the total
+  probability of the classes that are more probable (Romano, Sesia and Candès, 2020). The
+  most probable class is always in the set, so a set can cover more than you ask.
+- Augmented copies are refused. If you give the training samples of the model, an overlap
+  gives a warning with its size, and the guarantee is marked `invalidated`. If you do not
+  give them, a warning says that nobody checked it.
+<!-- bindings/rust/nirs4all/tests/conformal_rows.rs calibration_by_sample_keeps_its_promise_and_calibration_by_scan_does_not, each_group_has_its_own_rank, rows_that_trained_the_model_invalidate_the_guarantee -->
 <!-- bindings/rust/nirs4all/tests/methods_artifact_facet_actions.rs owner_derived_context_refuses_physical_and_origin_training_overlap; nirs4all/nirs4all/api/calibrate.py takes arrays without a training record -->
 
 ## The portable runner

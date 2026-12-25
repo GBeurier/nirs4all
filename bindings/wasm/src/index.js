@@ -12,7 +12,7 @@ export { Workflow, run, predict, retrain, exportWorkflow, load } from './workflo
 export { dataset, MultimodalPredictor } from './multimodal.js';
 export { generate, tune, NativeTuningResult, loadTuning } from './tuning.js';
 export { tuneBrowser, loadBrowserTuning, BrowserTuningResult } from './browser-tuning.js';
-export { CalibratedWorkflow, calibrate, predictCalibrated, conformalMetrics, exportCalibrated, loadCalibrated } from './conformal.js';
+export { CalibratedWorkflow, calibrate, predictCalibrated, conformalMetrics, exportCalibrated, loadCalibrated, calibratePredictions, applyCalibration } from './conformal.js';
 
 export const upstreams = Object.freeze([
   {

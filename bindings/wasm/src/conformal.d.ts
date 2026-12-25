@@ -28,3 +28,28 @@ export function predictCalibrated(model: CalibratedWorkflow | Uint8Array, value:
 export function conformalMetrics(model: CalibratedWorkflow, prediction: CalibratedPrediction, truth: { sample_ids: string[]; values: number[][] }): Promise<Record<string, unknown>>;
 export function loadCalibrated(archive: Uint8Array, options?: Record<string, unknown>): Promise<CalibratedWorkflow>;
 export function exportCalibrated(model: CalibratedWorkflow): Uint8Array;
+/** One entry per row in every column. Repeated scans of one sample repeat its name in `sample_ids`. */
+export interface ConformalRows {
+  sample_ids: string[];
+  /** One number per target, or one probability per class. */
+  predictions: number[][];
+  truth?: (number | string | boolean)[][];
+  origin_ids?: string[];
+  augmented?: boolean[];
+  unit_ids?: string[];
+  groups?: Record<string, (number | string | boolean)[]>;
+}
+export interface ConformalOptions {
+  coverages: number[];
+  multi_target_policy: 'marginal' | 'joint_max';
+  small_sample_policy: 'error' | 'unbounded';
+  /** Name of the independent unit that `unit_ids` holds. The sample by default. */
+  unit?: string;
+  group_by?: string[];
+  classes?: (number | string | boolean)[];
+  training_ids?: string[];
+  training_unit_ids?: string[];
+}
+/** Node only: it starts the native Core program. */
+export function calibratePredictions(rows: ConformalRows, calibrationOptions: ConformalOptions, options?: { cli?: string }): Promise<Record<string, unknown>>;
+export function applyCalibration(calibration: Record<string, unknown>, rows: ConformalRows, options?: { cli?: string }): Promise<Record<string, unknown>>;

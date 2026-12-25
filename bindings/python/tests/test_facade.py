@@ -49,6 +49,8 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "calibrate",
             "chart",
             "draw_chart",
+            "calibrate_predictions",
+            "apply_calibration",
             "predict_calibrated",
             "conformal_metrics",
             "classification_diagnostics",

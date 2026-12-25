@@ -253,6 +253,12 @@ if strcmp(plan.route, 'portable')
     [~, fit] = nirs4all.runPortablePipeline(source, data_text);
     return
 end
+if strcmp(plan.route, 'conformal-rows')
+    calibration = nirs4all.calibratePredictions(raw_member(data_text, 'calibration'), recipe);
+    fit = calibration.native_json;
+    [~, replay] = nirs4all.applyCalibration(calibration, raw_member(data_text, 'query'));
+    return
+end
 if strcmp(plan.route, 'native-conformal')
     o = jsondecode(recipe);
     archive = fullfile(work, [host '.n4a']);

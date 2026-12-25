@@ -687,7 +687,7 @@ export { generate, tune, NativeTuningResult, loadTuning } from './tuning.js';
 export { tuneBrowser, loadBrowserTuning, BrowserTuningResult } from './browser-tuning.js';
 export type { BrowserTuneOptions } from './browser-tuning.js';
 export type { GenerateOptions, GenerationConstraints, TuneOptions } from './tuning.js';
-export { CalibratedWorkflow, calibrate, predictCalibrated, conformalMetrics, exportCalibrated, loadCalibrated } from './conformal.js';
+export { CalibratedWorkflow, calibrate, predictCalibrated, conformalMetrics, exportCalibrated, loadCalibrated, calibratePredictions, applyCalibration, ConformalRows, ConformalOptions } from './conformal.js';
 export type { PublicDatasetRecord, PublicDataset, MultimodalOptions, MultimodalPrediction } from './multimodal.js';
 
 export { robustness } from './robustness.js';

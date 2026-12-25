@@ -15,6 +15,14 @@
   such a model is refused.
   In Python, `predict_n4a_native` returns these names in `class_labels`, and accepts a model
   without a score, such as a survival model, as the other languages do.
+- Conformal calibration takes the predictions of any model, with the name of the sample of
+  each row: `conformal::calibrate_predictions` in Rust, `calibrate_predictions` and
+  `apply_calibration` in Python, `calibratePredictions` and `applyCalibration` in Octave and
+  Node.js. Repeated scans of a sample, or the samples of a plot or another named unit, give
+  one score. `group_by` gives each group its own intervals. A model with classes gives sets
+  of classes. Calibration samples that trained the model give a warning with their number,
+  and the guarantee is marked `invalidated`. See
+  [prediction intervals](docs/SCIENTIFIC_GUARANTEES.md#prediction-intervals).
 - Native projects can publish and reopen complete snapshots across hosts.
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for

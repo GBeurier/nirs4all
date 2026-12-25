@@ -2,6 +2,7 @@
 import { Workflow, workflowDependencies, workflowReplay, workflowHashes, workflowEnvelope } from './workflow.js';
 import { loadArchiveV2Native, readPortableArchiveV2, replayMethodsArchiveV2, calibrateNativePackage } from './archive-v2.js';
 import { ownerAsync } from './host-options.js';
+import { invoke } from './native-cli.js';
 import { independentPhysicalDataset } from './uncertainty-cohort.js';
 
 const json = JSON.stringify;
@@ -178,4 +179,16 @@ async function nativeMethodsCalibrationReplay(bytes, record, pkg, packageJson, a
       truth: { sample_ids: [...raw.sample_ids], values: raw.y.values.map(y => [y]),
         target_names: [...raw.target_names], validity_masks: raw.target_mask.values.map(valid => [valid]) } };
   } finally { adapter.close(); }
+}
+
+/** Calibrate intervals or class sets from the held-out predictions of any model. */
+export async function calibratePredictions(rows, calibrationOptions, options = {}) {
+  const calibration = JSON.parse(await invoke('conformal-predictions', { rows, options: calibrationOptions }, options));
+  for (const warning of calibration.warnings) console.warn(warning);
+  return calibration;
+}
+
+/** Intervals or class sets of new predictions, and their coverage when the rows hold `truth`. */
+export async function applyCalibration(calibration, rows, options = {}) {
+  return JSON.parse(await invoke('conformal-predictions', { rows, calibration }, options));
 }

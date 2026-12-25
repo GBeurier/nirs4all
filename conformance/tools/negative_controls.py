@@ -481,6 +481,34 @@ def c_conformal_point(o):
     values[0] = [values[0][0] + 1e-6] if isinstance(values[0], list) else values[0] + 1e-6
 
 
+def c_scan_radius(o):
+    # The radius that ten independent scans give at coverage 0.5.
+    for row, value in zip(o["replay"]["results"][0]["cells"], o["replay"]["predictions"], strict=True):
+        row[0]["lower"], row[0]["upper"] = value[0] - 1, value[0] + 1
+
+
+def c_scan_coverage(o):
+    # 3 of the 6 new scans are covered, and 1 of the 3 new samples.
+    o["replay"]["results"][0].update(n_covered_units=3, n_units=6, unit_coverage=0.5)
+
+
+def c_result_missing(o):
+    o["replay"]["results"].pop()
+
+
+def c_overlap_forgotten(o):
+    o["replay"]["guarantee"] = "active"
+
+
+def c_warning_lost(o):
+    o["fit"]["warnings"] = []
+
+
+def c_top_class_alone(o):
+    for row in o["replay"]["results"][0]["sets"]:
+        row[:] = [kept and not any(row[:i]) for i, kept in enumerate(row)]
+
+
 def c_components(o):
     o["fit"]["variants"][0]["n_components"] += 1
 
@@ -761,6 +789,12 @@ CONTROLS = [
     ("native.generator.constraints", "A pair that a constraint removes is ranked", c_removed_pair_ranked, ["selection.ranked_scores"]),
     ("native.generator.grid", "One generated pipeline missing", c_pipeline_not_expanded, ["selection.ranked_scores"]),
     ("native.generator.range_dict", "OOF of a pipeline that was not selected", c_other_pipeline, ["oof.values_by_id"]),
+    ("native.conformal.repeated_scans@rust", "Each scan counted as a sample", c_scan_radius, ["conformal_rows.cells[0.5]"]),
+    ("native.conformal.repeated_scans@rust", "Coverage counted by scan", c_scan_coverage, ["conformal_rows.unit_coverage[0.5]"]),
+    ("native.conformal.repeated_scans@rust", "Second coverage missing", c_result_missing, ["conformal_rows.results"]),
+    ("native.conformal.training_overlap@rust", "Overlap forgotten by the prediction", c_overlap_forgotten, ["conformal_rows.guarantee"]),
+    ("native.conformal.training_overlap@rust", "Overlap without a warning", c_warning_lost, ["conformal_rows.warnings"]),
+    ("native.conformal.class_sets@rust", "One of two tied classes dropped", c_top_class_alone, ["conformal_rows.sets[0.5]"]),
     ("native.multimodal.absent_source", "Rows without the source dropped from the fit", c_rows_without_source_dropped, ["response/replay.values"]),
 ]
 
