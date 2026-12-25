@@ -2835,7 +2835,7 @@ class RunResult:
             for index, step in enumerate(steps):
                 if not isinstance(step, dict):
                     continue
-                for key in ("model", "y_processing"):
+                for key in ("model", "y_processing", "preprocessing"):
                     value = step.get(key)
                     if isinstance(value, (FrozenTransferTransform, Pipeline)) and _frozen_transforms(value):
                         steps[index] = {**steps[index], key: fresh_training_estimator(value)}

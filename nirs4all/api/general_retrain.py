@@ -92,7 +92,7 @@ def captured_training_spec(
     else:
         return None
 
-    from .general_transfer import fresh_training_estimator, transfer_training_steps
+    from .general_transfer import fresh_training_estimator, model_steps, transfer_training_steps
 
     if not isinstance(source, dict) and before_1_11(loaded["manifest"].get("nirs4all_version")):
         if mode == "transfer" and isinstance(estimator, Pipeline):  # It keeps the fitted preprocessing.
@@ -102,15 +102,15 @@ def captured_training_spec(
 
     training_bands = loaded["manifest"].get("training_bands")
     row_steps = loaded["manifest"].get("training_row_steps", [])
-    declared = loaded["manifest"].get("training_fit_inputs", [])
-    if declared and (mode == "full" or new_model is None and "model" in declared):
-        raise _unsupported(f"mode={mode!r} would train without the `fit_inputs` of the recipe. Export the run and use mode='full' from the .n4a file, or run the recipe on the new data", mode)
+    fit_inputs = loaded["manifest"].get("training_fit_inputs") or {}
+    if isinstance(fit_inputs, str):
+        raise _unsupported(f"mode={mode!r} cannot give the new training the `fit_inputs` of the recipe: {fit_inputs}. Run the recipe on the new data", mode)
     if isinstance(row_steps, str):
         other = "Use mode='full'" if mode == "transfer" else "Export the run and retrain from the .n4a file"
         raise _unsupported(f"mode={mode!r} cannot select or augment the new rows as the recipe did: {row_steps}. {other}, or run the recipe on the new data", mode)
     if mode == "transfer":
         try:
-            steps = [*deserialize_component(row_steps), *transfer_training_steps(estimator, target_transform, new_model)]
+            steps = [*deserialize_component(row_steps), *transfer_training_steps(estimator, target_transform, new_model, fit_inputs)]
         except (TypeError, ValueError, RuntimeError) as error:
             raise _unsupported(f"captured transfer cannot initialize a fresh model: {error}", mode) from error
         return steps, {
@@ -134,7 +134,7 @@ def captured_training_spec(
     steps = deserialize_component(row_steps)
     if fresh_target is not None:
         steps.append({"y_processing": fresh_target})
-    steps.append({"model": fresh_model})
+    steps.extend(model_steps(fresh_model, fit_inputs))
     return steps, {
         "schema_version": 1, "operation": "retrain", "mode": "full", "engine": "dag-ml",
         **identity, "training_contract": "captured_estimator_parameters.v1",

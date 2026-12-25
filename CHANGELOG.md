@@ -1306,10 +1306,9 @@ refused now get a message that says what to write instead.
   {"sample_weight": "w"}}`. This concerns `mode="transfer"`, and `mode="full"`
   from `result.best`. SDK 1.10.0 forgot the declaration and trained with weights
   1, without a message. In one example the predictions move by up to 3.11, for
-  targets with a standard deviation of 6.6. Both are now refused: export the run
-  and use `mode="full"` from the `.n4a` file, which reads the column of the new data
-  and was right. A transfer from an archive of 1.10.0 still uses weights 1, with a
-  warning.
+  targets with a standard deviation of 6.6. Both now read the column of the new data, as
+  `mode="full"` from an `.n4a` file always did, and refuse data without it. A transfer from
+  an archive of 1.10.0 still uses weights 1, with a warning.
 - **Recheck a stack of PLS models with a final `Ridge` that you ran with
   `engine="native"`.** SDK 1.10.0 scaled the PLS predictions before the `Ridge`, which
   scikit-learn does not do: with `alpha=1` the predictions moved by about 5 % of their

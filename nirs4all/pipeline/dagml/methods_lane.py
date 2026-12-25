@@ -330,6 +330,7 @@ def run_cv_refit_lane(
         observer.emit(f"{spectro.name}: Native Methods {activity} in progress")
     outcome = _run_native_methods(
         steps=roles,
+        operators=steps,
         declarations=declarations,
         dsl=dsl,
         envelope=envelope,
@@ -348,6 +349,7 @@ def _run_native_methods(
     *,
     declarations: list[dict[str, Any]],
     steps: list[Any],
+    operators: list[Any],
     dsl: dict[str, Any],
     envelope: dict[str, Any],
     spectro: Any,
@@ -359,6 +361,7 @@ def _run_native_methods(
 ) -> dict[str, Any]:
     import importlib
 
+    from nirs4all.api.general_transfer import bind_transfer_operators
     from nirs4all.pipeline.dagml_bridge import controller_manifests
 
     from .methods_runtime import resolve_methods_library_path
@@ -424,6 +427,8 @@ def _run_native_methods(
     from .node_runner import collect_cv_searches
 
     host = HostOperators(graph, resolver, (native_dsl.get("split_invocation") or {}).get("fold_set")) if hosts else None
+    if host:
+        bind_transfer_operators(host.nodes, operators)
     failure: BaseException | None = None
 
     def call_host(*args: Any) -> Any:

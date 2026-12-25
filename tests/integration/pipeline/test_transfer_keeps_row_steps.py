@@ -83,35 +83,55 @@ def test_a_row_step_on_transformed_spectra_is_refused(tmp_path, step):
         nirs4all.retrain(origin, NEW, mode="transfer", verbose=0, save_charts=False)
 
 
-def _weighted_run():
-    data = {"X": OLD[0], "y": OLD[1], "metadata": {"w": np.arange(1.0, len(OLD[1]) + 1)}}
-    model = {"model": roles.WeightedPLS(n_components=2), "fit_inputs": {"sample_weight": "w"}}
-    return nirs4all.run([KFold(3), roles.MSC(), model], data, verbose=0, save_charts=False)
+WEIGHTED = {"model": roles.WeightedPLS(n_components=2), "fit_inputs": {"sample_weight": "w"}}
 
 
-def test_a_retrain_that_would_forget_the_weight_column_is_refused(tmp_path, monkeypatch):
-    """The captured model does not hold the declaration. The recipe of an archive does."""
+def _weighted_data(rows, column="w"):
+    return {"X": rows[0], "y": rows[1], "metadata": {column: np.random.default_rng(3).permutation(len(rows[1])) + 1.0}}
+
+
+def _by_hand(scatter, weights):
+    x = scatter.transform(NEW[0])
+    return np.ravel(roles.WeightedPLS(n_components=2).fit(x, NEW[1], sample_weight=weights).predict(x))
+
+
+@pytest.mark.parametrize("mode", ["transfer", "full"])
+@pytest.mark.parametrize("source", ["archive", "prediction"])
+def test_the_model_learns_with_the_weight_column_of_the_new_data(tmp_path, monkeypatch, source, mode):
     monkeypatch.chdir(tmp_path)
-    weights = np.random.default_rng(3).permutation(len(NEW[1])) + 1.0
-    new = {"X": NEW[0], "y": NEW[1], "metadata": {"w": weights}}
-    with _weighted_run() as original:
-        archive = original.export(tmp_path / "source.n4a")
-        for origin, mode in ((original.best, "full"), (original.best, "transfer"), (archive, "transfer")):
-            with pytest.raises(Exception, match=f"mode='{mode}' would train without the `fit_inputs` of the recipe"):
-                nirs4all.retrain(origin, new, mode=mode, verbose=0, save_charts=False)
-        nirs4all.retrain(archive, new, mode="transfer", new_model=Ridge(), verbose=0, save_charts=False).close()
-    with nirs4all.retrain(archive, new, mode="full", verbose=0, save_charts=False) as result:
-        predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "again.n4a"), NEW[0], verbose=0).y_pred)
-    x = roles.MSC().fit(NEW[0]).transform(NEW[0])
-    np.testing.assert_allclose(predicted, np.ravel(roles.WeightedPLS(n_components=2).fit(x, NEW[1], sample_weight=weights).predict(x)), atol=1e-3)
+    new = _weighted_data(NEW)
+    with nirs4all.run([KFold(3), roles.MSC(), WEIGHTED], _weighted_data(OLD), verbose=0, save_charts=False) as original:
+        origin = original.export(tmp_path / "source.n4a") if source == "archive" else original.best
+        with nirs4all.retrain(origin, new, mode=mode, verbose=0, save_charts=False) as result:
+            again = result.export(tmp_path / "again.n4a")
+        with pytest.raises(Exception, match="missing metadata column 'w'"):
+            nirs4all.retrain(origin, _weighted_data(NEW, "other"), mode=mode, verbose=0, save_charts=False)
+        if mode == "transfer":  # Another model has no weight column to read.
+            nirs4all.retrain(origin, _weighted_data(NEW, "other"), mode=mode, new_model=Ridge(), verbose=0, save_charts=False).close()
+    scatter = roles.MSC().fit((OLD if mode == "transfer" else NEW)[0])
+    expected = _by_hand(scatter, new["metadata"]["w"])
+    assert np.abs(expected - _by_hand(scatter, np.ones(len(NEW[1])))).max() > 1
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(again, NEW[0], verbose=0).y_pred), expected, atol=1e-3)
+    # The retrained model keeps the declaration, and a full retrain learns the frozen preprocessing again.
+    with nirs4all.retrain(again, new, mode="full", verbose=0, save_charts=False) as result:
+        last = np.ravel(nirs4all.predict(result.export(tmp_path / "last.n4a"), NEW[0], verbose=0).y_pred)
+    np.testing.assert_allclose(last, _by_hand(roles.MSC().fit(NEW[0]), new["metadata"]["w"]), atol=1e-3)
+
+
+def test_a_choice_between_weighted_and_unweighted_models_of_one_class_is_refused(tmp_path):
+    steps = [KFold(3), {"_or_": [WEIGHTED, {"model": roles.WeightedPLS(n_components=2)}]}]
+    with nirs4all.run(steps, _weighted_data(OLD), verbose=0, save_charts=False, workspace_path=tmp_path / "w") as original:
+        with pytest.raises(Exception, match="same class declare different fit_inputs"):
+            nirs4all.retrain(original.best, _weighted_data(NEW), mode="transfer", verbose=0, save_charts=False)
 
 
 def test_a_transfer_from_an_archive_without_the_record_says_that_all_weights_are_1(tmp_path, monkeypatch):
     """SDK 1.10.0 wrote the declaration in the recipe only."""
     monkeypatch.chdir(tmp_path)
-    write = native_results._manifest_header
-    monkeypatch.setattr(native_results, "_manifest_header", lambda *args, **kwargs: {key: value for key, value in write(*args, **kwargs).items() if key != "training_fit_inputs"})
-    with _weighted_run() as original:
-        archive = original.export(tmp_path / "source.n4a")
+    monkeypatch.setattr("nirs4all.api.general_transfer.training_fit_inputs", lambda pipeline: {})
+    with nirs4all.run([KFold(3), roles.MSC(), WEIGHTED], _weighted_data(OLD), verbose=0, save_charts=False) as original:
+        origin = original.export(tmp_path / "source.n4a")
     with pytest.warns(UserWarning, match="new training uses sample weights 1"):
-        nirs4all.retrain(archive, {"X": NEW[0], "y": NEW[1]}, mode="transfer", verbose=0, save_charts=False).close()
+        result = nirs4all.retrain(origin, _weighted_data(NEW), mode="transfer", verbose=0, save_charts=False)
+    predicted = np.ravel(nirs4all.predict(result.export(tmp_path / "new.n4a"), NEW[0], verbose=0).y_pred)
+    np.testing.assert_allclose(predicted, _by_hand(roles.MSC().fit(OLD[0]), np.ones(len(NEW[1]))), atol=1e-3)

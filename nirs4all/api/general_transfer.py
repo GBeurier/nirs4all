@@ -68,13 +68,26 @@ def fresh_training_estimator(estimator: Any) -> Any:
     return fresh
 
 
-def training_fit_inputs(pipeline: Any) -> list[str]:
-    """The keywords of the steps that declare ``fit_inputs``, which a captured estimator does not hold."""
+def training_fit_inputs(pipeline: Any) -> dict[str, Any] | str:
+    """The ``fit_inputs`` of a recipe by class of operator, for a new training, or why the class does not tell them."""
+    from nirs4all.pipeline.config.component_serialization import deserialize_component
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
     from nirs4all.pipeline.dagml.detect import steps_with_fit_inputs
+    from nirs4all.pipeline.dagml_bridge import _qualname
 
     steps = pipeline.original_template if isinstance(pipeline, PipelineConfigs) else PipelineConfigs._load_steps(pipeline)  # noqa: SLF001
-    return sorted({"model" if "model" in step else "preprocessing" for step in steps_with_fit_inputs(steps)})
+    declared: dict[str, Any] = {}
+
+    def visit(value: Any, inputs: dict[str, Any]) -> bool:
+        if isinstance(value, dict):
+            return visit(list(value.values()), value.get("fit_inputs") or inputs)
+        if isinstance(value, (list, tuple)):
+            return all(visit(item, inputs) for item in value)
+        return not hasattr(value, "fit") or declared.setdefault(_qualname(value), inputs) == inputs
+
+    if steps_with_fit_inputs(steps) and not visit(deserialize_component(steps), {}):
+        return "two steps of the same class declare different fit_inputs"
+    return {name: inputs for name, inputs in declared.items() if inputs}
 
 
 def training_row_steps(pipeline: Any) -> list[Any] | str:
@@ -113,7 +126,16 @@ def training_row_steps(pipeline: Any) -> list[Any] | str:
     return written
 
 
-def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None) -> list[dict[str, Any]]:
+def model_steps(estimator: Any, fit_inputs: dict[str, Any]) -> list[dict[str, Any]]:
+    """One model step, or one step for each operator when the recipe gave one of them ``fit_inputs``."""
+    from nirs4all.pipeline.dagml_bridge import _qualname
+
+    chain = [step for _, step in estimator.steps] if isinstance(estimator, Pipeline) else [estimator]
+    steps = [{"model" if step is chain[-1] else "preprocessing": step, "fit_inputs": fit_inputs.get(_qualname(step), {})} for step in chain]
+    return steps if any(step["fit_inputs"] for step in steps) else [{"model": estimator}]
+
+
+def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None, fit_inputs: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """Freeze the captured X/y transforms and initialize a fresh final model.
 
     Only the recorded sklearn pipeline boundary is used to separate a final
@@ -148,8 +170,7 @@ def transfer_training_steps(estimator: Any, target: Any, new_model: Any = None) 
         if not callable(getattr(target, "transform", None)) or not callable(getattr(target, "inverse_transform", None)):
             raise ValueError("transfer target preprocessing must transform and inverse-transform")
         steps.append({"y_processing": FrozenTransferTransform(deepcopy(target))})
-    steps.append({"model": fresh_model})
-    return steps
+    return [*steps, *model_steps(fresh_model, fit_inputs or {})]
 
 
 def _state_fingerprint(fitted: Any) -> str:
@@ -190,8 +211,8 @@ def bind_transfer_operators(nodes: dict[str, dict[str, Any]], steps: list[Any]) 
     """
     for step in steps:
         if not isinstance(step, dict):
-            continue
-        for keyword, kind in (("model", "model"), ("y_processing", "y_transform")):
+            step = {"preprocessing": step}
+        for keyword, kind in (("model", "model"), ("y_processing", "y_transform"), ("preprocessing", "transform")):
             operator = step.get(keyword)
             frozen = _frozen_transforms(operator)
             if not frozen:

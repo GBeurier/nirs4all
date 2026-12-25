@@ -238,6 +238,7 @@ def run_full_train(
         warnings.warn(message, NoSplitEvaluationWarning, stacklevel=2)
         native = _run_native_methods(
             steps=roles,
+            operators=steps,
             declarations=[step.get("fit_inputs", {}) if isinstance(step, dict) else {} for step in steps],
             dsl=dsl,
             envelope=envelope,

@@ -87,5 +87,8 @@ class HostOperators:
             return matrix_bytes(transformer.transform(np.asarray(values).reshape(-1, width)))
 
         names = getattr(transformer, "get_feature_names_out", None)
-        aligned = columns is not None and callable(names) and list(names(columns)) == columns
+        try:
+            aligned = columns is not None and callable(names) and list(names(columns)) == columns
+        except AttributeError:  # A scikit-learn pipeline or union with a step that does not name its output.
+            aligned = False
         return result, (project(fit), project(validation), project(test), aligned)
