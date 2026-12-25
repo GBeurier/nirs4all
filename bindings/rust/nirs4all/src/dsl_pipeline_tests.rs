@@ -118,7 +118,8 @@ fn predict(record: &Value) -> Value {
         })
         .collect::<Vec<Vec<f64>>>();
     let replay = predict_pipeline(
-        &json!({"model": stored, "sample_ids": ["q2", "q0", "q1"], "x": x}),
+        &json!({"model": stored, "sample_ids": ["q2", "q0", "q1"], "x": x,
+            "metadata": {"site": ["A", "B", "A"]}}),
         &library(),
         "dsl-replay",
     )
