@@ -162,3 +162,52 @@ def test_a_resumed_search_tries_the_values_of_a_search_without_stop(
     assert [(trial["params"], trial["score"]) for trial in resumed["trials"]] == [(trial["params"], trial["score"]) for trial in whole["trials"]]
     assert len(resumed["trials"]) == 12
     assert selected == winner
+
+
+@pytest.mark.parametrize("sampler", ["random", "grid"])
+def test_a_resumed_parallel_search_runs_the_interrupted_trials_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sampler: str) -> None:
+    x, y, config, scope = _local_inputs(tmp_path)
+    space = {"alpha": [2.0**power for power in range(6)]} if sampler == "grid" else {"alpha": ("float_log", 1e-2, 1e3)}
+    config |= {"sampler": sampler, "n_trials": 6, "n_jobs": 2, "model_params": space}
+    winner, whole = _local_search(x, y, {key: value for key, value in config.items() if key not in ("storage", "study_name")}, scope)
+    stopped, fit = whole["trials"][2]["params"]["alpha"], Ridge.fit  # The fourth trial runs at the same time.
+
+    def interrupted_fit(self: Ridge, *args: Any, **kwargs: Any) -> Ridge:
+        if self.alpha == stopped:
+            raise KeyboardInterrupt
+        return fit(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Ridge, "fit", interrupted_fit)
+        _local_search(x, y, config, scope)
+    selected, resumed = _local_search(x, y, {**config, "resume": True}, scope)
+    assert [(trial["params"], trial["score"]) for trial in resumed["trials"]] == [(trial["params"], trial["score"]) for trial in whole["trials"]]
+    assert len(resumed["trials"]) == 6
+    assert selected == winner
+    study = optuna.load_study(study_name=resumed["optimizer"]["study_name"], storage=config["storage"])
+    assert [trial.state.name for trial in study.trials] == ["COMPLETE"] * 6
+
+
+@pytest.mark.parametrize("n_jobs", [1, 2])
+def test_a_trial_that_stops_the_search_twice_counts_as_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, n_jobs: int) -> None:
+    """For example a trial that uses all the memory: without this rule, no resume would pass it."""
+    x, y, config, scope = _local_inputs(tmp_path)
+    alphas = [2.0**power for power in range(6)]
+    config |= {"sampler": "grid", "n_trials": 6, "n_jobs": n_jobs, "model_params": {"alpha": alphas}}
+    _, whole = _local_search(x, y, {key: value for key, value in config.items() if key not in ("storage", "study_name")}, scope)
+    fatal, fit = whole["trials"][2]["params"]["alpha"], Ridge.fit
+
+    def interrupted_fit(self: Ridge, *args: Any, **kwargs: Any) -> Ridge:
+        if self.alpha == fatal:
+            raise KeyboardInterrupt
+        return fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(Ridge, "fit", interrupted_fit)
+    for resume in ({}, {"resume": True}):
+        with pytest.raises(KeyboardInterrupt):
+            _local_search(x, y, {**config, **resume}, scope)
+    _, resumed = _local_search(x, y, {**config, "resume": True}, scope)
+    study = optuna.load_study(study_name=resumed["optimizer"]["study_name"], storage=config["storage"])
+    states = {trial.params["alpha"]: trial.state.name for trial in study.trials}
+    assert states[fatal] == "FAIL" and sorted(states) == alphas
+    assert list(states.values()).count("COMPLETE") >= 4  # The trial beside it can have stopped twice too.

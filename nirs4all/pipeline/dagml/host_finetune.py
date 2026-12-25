@@ -19,6 +19,7 @@ TRIAL_TRAIN_PREFIX = "nirs4all_trial_fit__"
 _NATIVE_CHECKPOINT_ATTR = "nirs4all_dagml_host_hpo_checkpoint_v1"
 _NATIVE_PREPARED_ATTR = "nirs4all_dagml_host_hpo_prepared_v1"
 _NATIVE_PENDING_ATTR = "nirs4all_dagml_host_hpo_pending_v1"
+_NATIVE_RERUN_ATTR = "nirs4all_dagml_host_hpo_rerun_v1"
 
 
 def _content_fingerprint(values: np.ndarray) -> str:
@@ -33,8 +34,11 @@ def _content_fingerprint(values: np.ndarray) -> str:
     return digest.hexdigest()
 
 
-def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any], *, rerun: bool) -> dict[str, Any]:
-    """Pair a prepared native terminal and fail unfinished work, or leave it to a sequential search to ``rerun``."""
+def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any]) -> dict[str, Any]:
+    """Pair a prepared native terminal and leave the unfinished trials to the resumed search, which runs them again.
+
+    A trial runs again once only. If it also stops the second search, for example for lack of memory, it counts as failed.
+    """
     import dag_ml
     from optuna.trial import TrialState
 
@@ -48,9 +52,14 @@ def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any], *, reru
             raise RuntimeError("Optuna native prepared terminal has a non-contiguous trial index")
     elif prepared is not None:
         raise RuntimeError("Optuna native prepared terminal is malformed")
-    if rerun and prepared is not None and prepared["trials"][-1]["state"] == "failed" and study.trials[-1].state == TrialState.RUNNING:
+    if prepared is not None and prepared["trials"][-1]["state"] == "failed" and study.trials[-1].state == TrialState.RUNNING:
         prepared = None  # Ctrl-C stopped this trial: a model that fails also fails the Optuna trial.
     first_orphan = len(terminal) + int(prepared is not None)
+    again = set(study.user_attrs.get(_NATIVE_RERUN_ATTR) or [])
+    for trial in study.trials[first_orphan:]:
+        if trial.state == TrialState.RUNNING and trial.number in again:
+            study.tell(trial.number, state=TrialState.FAIL)
+    study.set_user_attr(_NATIVE_RERUN_ATTR, [trial.number for trial in study.trials[first_orphan:] if trial.state == TrialState.RUNNING])
     observed = study.trials
     if len(observed) < first_orphan:
         raise RuntimeError("Optuna study is shorter than its native terminal journal")
@@ -62,7 +71,7 @@ def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any], *, reru
         trial = observed[index]
         if trial.number != index or trial.state not in (TrialState.RUNNING, TrialState.FAIL):
             raise RuntimeError("Optuna has an unpaired completed trial without native score evidence")
-        if rerun and trial.state == TrialState.RUNNING:
+        if trial.state == TrialState.RUNNING:
             continue
         values = pending.get(str(index), trial.params)
         if not isinstance(values, dict):
@@ -85,9 +94,6 @@ def _recover_interrupted_optuna_study(study: Any, saved: dict[str, Any], *, reru
             raise RuntimeError("Optuna prepared terminal disagrees with optimizer trial state")
         elif state == "complete" and trial.value != event["evidence"]["score"]:
             raise RuntimeError("Optuna prepared terminal disagrees with optimizer trial score")
-    for orphan in interrupted:
-        if observed[orphan["trial_index"]].state == TrialState.RUNNING:
-            study.tell(orphan["trial_index"], state=TrialState.FAIL)
     study.set_user_attr(_NATIVE_CHECKPOINT_ATTR, recovered)
     study.set_user_attr(_NATIVE_PREPARED_ATTR, None)
     study.set_user_attr(_NATIVE_PENDING_ATTR, {})
@@ -544,7 +550,7 @@ def run_scoped_finetune(
                     "DAG host Optuna resume requires a paired native DAG trial checkpoint; "
                     "an existing optimizer study cannot be replayed as new candidate evidence"
                 )
-            saved_checkpoint = _recover_interrupted_optuna_study(study, saved_checkpoint, rerun=params.get("n_jobs", 1) == 1)
+            saved_checkpoint = _recover_interrupted_optuna_study(study, saved_checkpoint)
             interrupted = {trial.number: trial for trial in study.trials if trial.state.name == "RUNNING"}
             terminal = saved_checkpoint.get("trials", [])
             if len(terminal) + len(interrupted) != len(study.trials) or any(

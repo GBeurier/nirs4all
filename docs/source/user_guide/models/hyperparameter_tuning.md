@@ -309,9 +309,11 @@ finetune_params={
   `n_trials=8` try the same values as one search of 8 trials.
 - The data, the pipeline, the seed and the search space must stay the same. Any other
   change is refused.
-- With `n_jobs` other than 1, the trials that were running count as failed and are not
-  run again. The next values are new, but they can differ from those of a search
-  without a stop.
+- With `n_jobs` other than 1, all trials that were running run again with the same
+  values. With the `tpe` sampler, the next values are new, but they can differ from
+  those of a search without a stop.
+- A trial runs again only once. If it also stops the second search, for example for lack
+  of memory, the third one counts it as failed and continues with the next values.
 - `engine="n4m"` has no `storage`: such a search starts again from its first trial.
 
 `run(tuning=...)` differs: its `resume=True` only reuses a finished search with the same

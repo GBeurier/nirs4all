@@ -704,8 +704,8 @@ def test_optuna_parallel_storage_recovers_crash_between_tell_and_checkpoint(tmp_
         (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path / "resumed",
     )
     searches = resumed._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
-    assert any(search["checkpoint"]["trials"][1]["state"] == "failed" for search in searches)
     for search in searches:
+        assert [trial["state"] for trial in search["checkpoint"]["trials"]] == ["complete"] * 3  # The second trial had not ended: it ran again.
         study = optuna.load_study(study_name=search["optimizer"]["study_name"], storage=storage)
         assert len(study.trials) == 3
         assert all(trial.state.is_finished() for trial in study.trials)

@@ -978,7 +978,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for the same `seed`. In SDK 1.10.0 each run could choose another value. With
   `storage`, also give a `study_name`.
 - `finetune_params` with `storage`: `resume` runs the interrupted trial again,
-  and a larger `n_trials` tries new values, the same as one longer search.
+  and a larger `n_trials` tries new values, the same as one longer search. A trial that stops
+  the search twice, for example for lack of memory, counts as failed.
+- **Recheck `finetune_params` searches with `n_jobs` other than 1 that you stopped and
+  resumed.** `resume` now runs again all trials that were running. SDK 1.10.0 counted them as
+  failed and never tried their values: in one example the RMSECV was 0.490 instead of 0.166.
 - **Breaking:** each phase of `phases` has its own seed, so any search with
   phases can choose other values. Before, a random phase tried the values of the
   random phase before it.
