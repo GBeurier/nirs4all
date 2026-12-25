@@ -29,7 +29,8 @@ def host_run(plan: dict, work: Path) -> dict:
     """Give the recipe to `nirs4all.run`, then to `nirs4all.retrain` when the scenario asks for it.
 
     The recipe is ``{"pipeline": [...], "run": {...}, "retrain": {...}}``: the two mappings hold
-    the options of the two calls. A form that only this SDK has needs no other code here.
+    the options of the two calls, and "retrain" can be a list for several retrains in a row.
+    A form that only this SDK has needs no other code here.
     """
     recipe = deserialize_component(plan["recipe"])
     data = json.loads(Path(plan["data"]).read_text())
@@ -45,9 +46,11 @@ def host_run(plan: dict, work: Path) -> dict:
         result.export(str(archive))
         if "retrain" in plan["operations"]:
             new = json.loads(Path(plan["retrain_data"]).read_text())
-            result = nirs4all.retrain(str(archive), arrays(new), **quiet, **recipe["retrain"])
-            archive = work / f"{HOST}.retrained.n4a"
-            result.export(str(archive))
+            retrains = recipe["retrain"]
+            for position, options in enumerate(retrains if isinstance(retrains, list) else [retrains]):
+                result = nirs4all.retrain(str(archive), arrays(new), **quiet, **options)
+                archive = work / f"{HOST}.retrained.{position}.n4a"
+                result.export(str(archive))
         replay = predict(archive, plan)
     return {"status": "ok", "message": "", "fit": fit, "replay": replay}
 
