@@ -19,6 +19,7 @@ from sklearn.model_selection import ShuffleSplit
 
 import nirs4all
 from nirs4all.workspace.store import WorkspaceStore
+from tests.fixtures.spectra import regression_dataset
 
 pytestmark = pytest.mark.methods
 
@@ -121,7 +122,7 @@ class TestSNVPLSvsSklearn:
 
 class TestNativePipeline:
     def test_native_snv_pls_matches_fixed_component_fold_oracles(self, tmp_path: Path) -> None:
-        generated = nirs4all.generate.regression(n_samples=80, random_state=0, target_component=0, engine="dag-ml")
+        generated = regression_dataset(80, seed=0)
         X = np.asarray(generated.x({}, layout="2d"), dtype=np.float64)
         y = generated.y({}).ravel()
         train_count = len(generated.x({"partition": "train"}, layout="2d"))

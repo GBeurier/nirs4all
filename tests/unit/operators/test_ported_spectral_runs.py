@@ -14,6 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests.fixtures.spectra import classification_dataset, regression_dataset
 
 AXIS = np.linspace(1000, 2500, 30)
 TOLERANCE = {"rtol": 1e-5, "atol": 1e-5}
@@ -54,8 +55,8 @@ def test_resampled_spectra_are_interpolated_on_the_declared_axis(tmp_path: Path,
         np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, **TOLERANCE)
 
 
-def test_generated_regression_data_matches_an_independent_snv_pls(tmp_path: Path) -> None:
-    dataset = nirs4all.generate.regression(n_samples=80, random_state=0, target_component=0, engine="dag-ml")
+def test_regression_dataset_matches_an_independent_snv_pls(tmp_path: Path) -> None:
+    dataset = regression_dataset(80, seed=0)
     train = {"partition": "train"}
     x, y = np.asarray(dataset.x(train, layout="2d"), dtype=float), np.ravel(dataset.y(train)).astype(float)
     snv = (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
@@ -72,12 +73,12 @@ def test_generated_regression_data_matches_an_independent_snv_pls(tmp_path: Path
 
 
 @pytest.mark.parametrize("task", ["regression", "classification"])
-def test_generated_data_runs_through_a_sklearn_recipe(tmp_path: Path, task: str) -> None:
+def test_dataset_runs_through_a_sklearn_recipe(tmp_path: Path, task: str) -> None:
     if task == "regression":
-        dataset = nirs4all.generate.regression(n_samples=120, target_component=0, complexity="simple", random_state=42, engine="dag-ml")
+        dataset = regression_dataset(120)
         steps = [MinMaxScaler(), PLSRegression(n_components=3)]
     else:
-        dataset = nirs4all.generate.classification(n_samples=120, n_classes=2, complexity="simple", random_state=42, engine="dag-ml")
+        dataset = classification_dataset(120)
         steps = [StandardScaler(), KNeighborsClassifier(n_neighbors=3)]
     train, test = {"partition": "train"}, {"partition": "test"}
     x, y = np.asarray(dataset.x(train, layout="2d")), np.ravel(dataset.y(train))

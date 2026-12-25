@@ -674,15 +674,9 @@ class TestCompetingBranchesRefit:
         from sklearn.cross_decomposition import PLSRegression
         from sklearn.model_selection import KFold
 
-        from nirs4all.synthesis.builder import SyntheticDatasetBuilder
+        from tests.fixtures.spectra import regression_dataset
 
-        dataset = (
-            SyntheticDatasetBuilder(n_samples=80, random_state=42)
-            .with_features(complexity="simple")
-            .with_targets(distribution="uniform", range=(10, 50))
-            .with_partitions(train_ratio=0.8)
-            .build()
-        )
+        dataset = regression_dataset(80)
 
         pipeline = [
             KFold(n_splits=3, shuffle=True, random_state=42),

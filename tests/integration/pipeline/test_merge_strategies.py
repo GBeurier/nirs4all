@@ -21,6 +21,7 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.pipeline.dagml.rt import RtError
+from tests.fixtures.spectra import regression_dataset
 
 
 class TestMergeAutoDetectsBranchType:
@@ -29,7 +30,7 @@ class TestMergeAutoDetectsBranchType:
     @pytest.fixture
     def simple_dataset(self):
         """Create a simple dataset for testing."""
-        return nirs4all.generate.regression(n_samples=50, random_state=42, engine="dag-ml")
+        return regression_dataset(50, n_targets=5)
 
     def test_features_merge_with_duplication_branch(self, simple_dataset):
         """Test features merge with standard duplication branches."""
@@ -169,7 +170,7 @@ class TestMergeModesCombination:
     @pytest.fixture
     def dataset(self):
         """Use a scalar target to test merge modes independently of multi-target stacking."""
-        return nirs4all.generate.regression(n_samples=50, target_component=0, random_state=42, engine="dag-ml")
+        return regression_dataset(50)
 
     @staticmethod
     def _verify_prediction_merge(dataset, tmp_path, monkeypatch, mode):
@@ -303,7 +304,7 @@ class TestMergeDictConfig:
     @pytest.fixture
     def dataset(self):
         """Create a simple dataset."""
-        return nirs4all.generate.regression(n_samples=50, random_state=42, engine="dag-ml")
+        return regression_dataset(50, n_targets=5)
 
     def test_dict_features_config(self, dataset):
         """Test dict config for features merge."""

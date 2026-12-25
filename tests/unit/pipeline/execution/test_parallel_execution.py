@@ -13,19 +13,8 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from tests import _legacy_oracle
+from tests.fixtures.spectra import regression_dataset
 
-
-def _make_dataset():
-    """Build a small synthetic regression dataset for testing."""
-    from nirs4all.synthesis.builder import SyntheticDatasetBuilder
-
-    return (
-        SyntheticDatasetBuilder(n_samples=60, random_state=42)
-        .with_features(complexity="simple")
-        .with_targets(distribution="uniform", range=(10, 50))
-        .with_partitions(train_ratio=0.8)
-        .build()
-    )
 
 class TestParallelExecution:
     """Tests that parallel execution (n_jobs != 1) works without pickling errors."""
@@ -38,7 +27,7 @@ class TestParallelExecution:
         """
         from nirs4all.config.cache_config import CacheConfig
 
-        dataset = _make_dataset()
+        dataset = regression_dataset(60)
 
         # _or_ with 2 options generates 2 variants → triggers parallel path
         pipeline = [
@@ -63,7 +52,7 @@ class TestParallelExecution:
     def test_parallel_vs_sequential_results_consistent(self, tmp_path):
         """Parallel and sequential execution should produce equivalent results."""
 
-        dataset = _make_dataset()
+        dataset = regression_dataset(60)
 
         # 2 variants to trigger parallel path
         pipeline = [
@@ -99,7 +88,7 @@ class TestParallelExecution:
     def test_parallel_multiple_variants(self, tmp_path):
         """Parallel execution with multiple pipeline variants produces results for each."""
 
-        dataset = _make_dataset()
+        dataset = regression_dataset(60)
 
         # _or_ with 3 options generates 3 variants → triggers parallel path
         pipeline = [
@@ -131,7 +120,7 @@ class TestParallelExecution:
         from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
         from tests._legacy_store.workspace_store import WorkspaceStore
 
-        dataset = _make_dataset()
+        dataset = regression_dataset(60)
         workspace = tmp_path / f"workspace_{n_jobs}"
 
         pipeline = [
@@ -183,7 +172,7 @@ class TestParallelExecution:
         """
         from tests._legacy_store.workspace_store import WorkspaceStore
 
-        dataset = _make_dataset()
+        dataset = regression_dataset(60)
         workspace = tmp_path / "workspace"
 
         pipeline = [

@@ -14,6 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from tests.fixtures.data_generators import TestDataManager
+from tests.fixtures.spectra import regression_dataset
 
 # ===========================================================================
 # Duplication branches + auto merge
@@ -24,7 +25,7 @@ class TestAutoMergeDuplicationBranch:
 
     @pytest.fixture
     def dataset(self):
-        return nirs4all.generate.regression(n_samples=50, random_state=42, engine="dag-ml")
+        return regression_dataset(50, n_targets=5)
 
     def test_merge_auto_string(self, dataset):
         """{"merge": "auto"} resolves to feature merge for duplication."""
