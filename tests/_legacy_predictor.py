@@ -278,8 +278,8 @@ class Predictor:
 
     def _make_minimal_strategy(self) -> _PredictionStrategy:
         """Build the minimal-pipeline replay strategy plan."""
-        from nirs4all.pipeline.minimal_predictor import MinimalArtifactProvider
         from nirs4all.pipeline.trace import TraceBasedExtractor
+        from tests._legacy_minimal_predictor import MinimalArtifactProvider
 
         assert self._resolved is not None
         assert self._execution_trace is not None
