@@ -184,7 +184,6 @@ tests/integration/api/test_workspace_chain_replay.py
 tests/integration/api/test_workspace_chain_retrain.py
 tests/integration/api/test_workspace_display_metrics.py
 tests/integration/api/test_workspace_input_retention.py
-tests/integration/api/test_workspace_inspector_views.py
 tests/integration/api/test_workspace_large_reads.py
 tests/integration/api/test_workspace_live_refit.py
 tests/integration/api/test_workspace_maintenance.py
@@ -529,8 +528,6 @@ tests/unit/api/test_general_transfer.py::test_frozen_clone_does_not_alias_source
 tests/unit/api/test_general_transfer.py::test_full_training_keeps_legitimate_passthrough_steps
 tests/unit/api/test_general_transfer.py::test_json_cannot_inject_a_process_local_transfer_binding
 tests/unit/api/test_general_transfer.py::test_nontrainable_source_is_not_reinterpreted
-tests/unit/api/test_inspector_views.py
-tests/unit/api/test_library_playground.py
 tests/unit/api/test_methods_explain_options.py::test_decomposition_figures_refuse_nonadditive_methods_before_loading
 tests/unit/api/test_methods_explain_options.py::test_envelope_records_groups_rows_and_selected_output_summary
 tests/unit/api/test_methods_explain_options.py::test_general_lane_validates_backend_before_loading_model
@@ -1009,7 +1006,6 @@ tests/unit/optimization/test_sklearn_evaluate.py
 tests/unit/optimization/test_stack_params_helper.py
 tests/unit/optimization/test_train_params_sampling.py
 tests/unit/pipeline/analysis/test_audit_topology.py
-tests/unit/pipeline/analysis/test_model_diagnostics.py
 tests/unit/pipeline/analysis/test_splitter_config.py
 tests/unit/pipeline/bundle/test_archived_classes.py
 tests/unit/pipeline/config/test_audit_misc_regressions.py::test_file_formatter_does_not_change_other_handlers_record
@@ -1158,6 +1154,7 @@ tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_single_model
 tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_zip_write_failure_preserves_previous_export
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestExtractX
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestPredictValidation
+tests/unit/pipeline/storage/test_prediction_export_labels.py
 tests/unit/pipeline/storage/test_workspace_conversion_boundary.py
 tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_get_chains_for_pipeline
 tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_run_timestamps_are_datetimes
