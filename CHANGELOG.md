@@ -1278,6 +1278,11 @@ refused now get a message that says what to write instead.
 - `patience` for a PyTorch or JAX model now gives a warning. It never had an
   effect: no training row is held out to monitor, so every declared epoch runs.
   The warning gives their number. Results stay the same.
+- PyTorch networks such as `decon_Sep`, and `nicon` on 175 to 219 bands, train when the
+  last batch has one row: this row joins the batch before it. SDK 1.10.0 stopped with
+  "Expected more than 1 value per channel", for example with 65 training rows and
+  `batch_size=32`. JAX classifiers with three classes or more stopped there too. Runs
+  that worked keep their results.
 - A PyTorch network that was trained before the run now gives a warning. Every
   fold starts from its weights, as in SDK 1.10.0, so the score is too good if it
   saw rows of the dataset: in one example an RMSE of 0.19 where a new network

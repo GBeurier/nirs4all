@@ -120,6 +120,10 @@ Control the training process:
 }
 ```
 
+The rows are shuffled at each epoch, and the last batch can be smaller. If it has one
+row, and a PyTorch network cannot normalize one row (`BatchNorm1d` after `Flatten`),
+this row joins the batch before it. With `batch_size=1` such a network is refused.
+
 PyTorch and JAX models train for every declared epoch. They are fitted on all
 training rows and hold out none to monitor, so `patience` has no effect and
 gives a warning with the number of epochs. TensorFlow models hold out the last

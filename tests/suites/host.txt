@@ -807,6 +807,7 @@ tests/unit/controllers/models/stacking/test_finetune_integration.py::TestMetaMod
 tests/unit/controllers/models/stacking/test_finetune_integration.py::TestMetaModelGetParams
 tests/unit/controllers/models/stacking/test_finetune_integration.py::TestMetaModelLevel
 tests/unit/controllers/models/stacking/test_finetune_integration.py::TestMetaModelSetParams
+tests/unit/controllers/models/test_last_batch_of_one_row.py
 tests/unit/controllers/models/test_model_file_loading.py
 tests/unit/controllers/models/test_residual_target_name.py::test_registered_residual_step_requires_dag_scheduling
 tests/unit/controllers/models/test_sklearn_model_controller.py::TestSklearnFinetuneConstraints

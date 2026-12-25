@@ -238,7 +238,7 @@ class JaxModelController(BaseModelController):
                         loss = optax.sigmoid_binary_cross_entropy(logits.reshape(-1), labels)
                     elif batch_y.ndim == 1 or (batch_y.ndim == 2 and batch_y.shape[1] == 1):
                          # Integer labels
-                         labels = batch_y.squeeze().astype(jnp.int32)
+                         labels = batch_y.reshape(-1).astype(jnp.int32)
                          loss = optax.softmax_cross_entropy_with_integer_labels(logits, labels)
                     else:
                          # One-hot labels
@@ -271,7 +271,7 @@ class JaxModelController(BaseModelController):
                     labels = batch_y[..., 1] if batch_y.ndim == 2 and batch_y.shape[1] > 1 else batch_y.reshape(-1)
                     loss = optax.sigmoid_binary_cross_entropy(logits.reshape(-1), labels)
                 elif batch_y.ndim == 1 or (batch_y.ndim == 2 and batch_y.shape[1] == 1):
-                        labels = batch_y.squeeze().astype(jnp.int32)
+                        labels = batch_y.reshape(-1).astype(jnp.int32)
                         loss = optax.softmax_cross_entropy_with_integer_labels(logits, labels)
                 else:
                         loss = optax.softmax_cross_entropy(logits, batch_y)

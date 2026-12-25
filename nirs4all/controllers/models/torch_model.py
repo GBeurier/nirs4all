@@ -126,6 +126,18 @@ def _classification_loss(model: Any, outputs: Any, loss: Any, num_classes: int |
     # CrossEntropyLoss applies a softmax: a network that ends with its own softmax gives it the logarithms.
     return lambda values, y: nn.functional.cross_entropy(values.clamp_min(1e-12).log() if normalized else values, y.reshape(-1).long())
 
+def _refuses_one_row(model: Any, inputs: list[Any], targets: Any, names: tuple[str, ...] | None) -> bool:
+    """Whether a batch normalization of this network stops the training on a batch of one row. Neither the network nor the random numbers change."""
+    torch, trial = _get_torch(), copy.deepcopy(model).train()
+    if hasattr(trial, 'set_targets'):
+        trial.set_targets(targets)
+    with torch.no_grad(), torch.random.fork_rng():
+        try:
+            trial(**dict(zip(names, inputs, strict=True))) if names is not None else trial(inputs[0])
+        except ValueError as error:
+            return "more than 1 value per channel" in str(error)
+    return False
+
 @register_controller
 class PyTorchModelController(BaseModelController):
     """Controller for PyTorch models.
@@ -224,7 +236,7 @@ class PyTorchModelController(BaseModelController):
         nn = _get_nn()
         optim = _torch_modules['optim']
         from torch import Tensor
-        from torch.utils.data import DataLoader, TensorDataset
+        from torch.utils.data import BatchSampler, DataLoader, RandomSampler, TensorDataset
 
         train_params = kwargs
         verbose = train_params.get('verbose', 0)
@@ -301,6 +313,20 @@ class PyTorchModelController(BaseModelController):
         train_inputs = [X_train[name] for name in input_names] if input_names is not None else [X_train]
         train_dataset = TensorDataset(*train_inputs, y_train)
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+        if batch_size and (batch_size == 1 or len(y_train) % batch_size == 1) and _refuses_one_row(model, [value[:1] for value in train_inputs], y_train[:1], input_names):
+            if batch_size == 1 or len(y_train) == 1:
+                raise ValueError(f"This network has a batch normalization that cannot learn from one row: with batch_size={batch_size} and {len(y_train)} training rows, a batch has only one. "
+                                 "Set 'batch_size' in train_params to 2 or more, and give at least 2 training rows.")
+
+            class JoinedLastRow(BatchSampler):  # The single last row joins the batch before it.
+                def __iter__(self) -> Any:
+                    *batches, before, last = super().__iter__()
+                    return iter([*batches, before + last])
+
+                def __len__(self) -> int:
+                    return super().__len__() - 1
+
+            train_loader = DataLoader(train_dataset, batch_sampler=JoinedLastRow(RandomSampler(train_dataset), batch_size, drop_last=False))
 
         val_loader = None
         if (
