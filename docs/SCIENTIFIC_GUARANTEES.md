@@ -179,6 +179,9 @@ member before it is used. A changed, truncated or incomplete file is refused.
   <!-- bindings/python/tests/test_methods_fit_scopes.py test_replay_permutation_only_moves_predictions_and_keeps_native_source_pointer -->
 - **Retraining is a new run.** It fits the recipe on the data you give. The old
   archive does not change.
+- **A transfer has no score.** `mode: transfer` keeps the fitted preprocessing and fits
+  the model on all the rows you give. Keep other samples to test it.
+  <!-- bindings/rust/nirs4all/tests/n4a_transfer.rs, conformance/scenarios/host.transfer.*.yaml -->
 - **Reading is not executing.** Every SDK can list the contents of an archive. To
   predict, the SDK must support its model. A scikit-learn model needs Python, and an
   R model needs R. See the [archive compatibility page](N4A_COMPATIBILITY.md).

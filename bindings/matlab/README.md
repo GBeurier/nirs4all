@@ -127,7 +127,10 @@ fallback or converter here.
   validated stored recipe from the package, so neither is an argument, and it
   performs one production. Nothing is retrained in MATLAB/Octave, the source
   container is left untouched, and owner errors are raised unchanged as
-  `nirs4all:N4aRefusal`.
+  `nirs4all:N4aRefusal`. With `'mode', 'transfer'` the fitted transformers and
+  selectors are kept and only the model is fitted on the new rows, without folds
+  or a score. `'newModel', struct('method_id', ..., 'role', ..., 'params', ...)`
+  fits another model.
 
 Scope and requirements:
 

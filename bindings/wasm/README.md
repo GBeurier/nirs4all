@@ -129,6 +129,9 @@ const retrained = await retrainN4aNative(trained.archiveBytes, newTrainingRecord
 
 Production fits once and returns sealed `archiveBytes`. Retraining reads the
 recipe from the validated archive; the caller supplies no replacement recipe.
+`retrainN4aNative(archive, record, { mode: 'transfer' })` keeps the fitted transformers
+and selectors and fits only the model on the new rows, without folds or a score. Add
+`newModel: { method_id, role, params }` to fit another model.
 Prediction exposes physical record-order `sampleIds` while preserving the signed
 DAG replay unchanged. Align replay values by sample ID and target name. Inspection
 returns the closed native-model view; readability alone does not grant execution.

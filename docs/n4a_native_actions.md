@@ -227,6 +227,28 @@ recipes retrain natively. Python exposes `retrain_n4a_native(archive_bytes, *,
 record, methods_library_path, methods_library_sha256, run_id, container_id,
 embed_training_record=True)`, which returns `{"archive_bytes", "view"}`.
 
+**Transfer.** `NativeRetrainRequest.mode` is `RetrainMode::Full` or
+`RetrainMode::Transfer { new_model }`. The other hosts write it `mode: full|transfer`
+(`--mode` and `--new-model FILE` of the command `n4a-retrain`). A transfer keeps the
+fitted states of the transformers and selectors, and fits the model once on all the
+training rows of the new record:
+
+- Row filters and augmenters run again on the new rows, with the kept states before them.
+- There are no folds and no score. `training_outcome` is `null`, the metadata of the
+  campaign holds `native_pipeline_transfer_of` (the fingerprint of the source model), and
+  Rust reads the model with `predict_n4a_model`.
+- `new_model` is one regressor or classifier step with fixed parameters,
+  `{"method_id", "role", "params"}`. It replaces the model of the stored recipe. A `full`
+  retrain refuses it.
+- The new rows need the bands of the first training. Other bands are refused with
+  "the new data does not match the fitted estimator". The type `float32` or `float64`
+  may differ.
+- A second transfer starts from the kept states. A `full` retrain after a transfer fits
+  every step again, also without folds.
+
+Example: a scaler and a Ridge trained on instrument A, then a transfer on 8 samples of
+instrument B. The scaler keeps the means of A, and only the Ridge is fitted on B.
+
 **JavaScript/WASM.** `n4a_produce`, `n4a_retrain` and `n4a_predict` in
 `wasm-native` call the native actions above with the same controllers and
 scheduler. Methods runs in its own WASM module, which Core calls through one

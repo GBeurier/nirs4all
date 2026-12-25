@@ -57,7 +57,8 @@ Limits of the shared functions:
 | Predict with the result of `run` | `nirs4all.predict`, `core.predict` | `nirs4all_native_predict` | `predict` | `predict` |
 | Predict with the result of `run_pipeline` | `core.NativePipeline.predict` | `nirs4all_pipeline_predict` | `NativePipeline.predict` | `NativePipeline.predict` in Node.js, `predictBrowserPipeline` in a browser |
 | Retrain a complete recipe on new data | `nirs4all.retrain`, `core.retrain` | `nirs4all_native_retrain`, `nirs4all_pipeline_retrain`, `nirs4all_retrain` | `retrain`, `NativePipeline.retrain` | `retrain`, `NativePipeline.retrain` in Node.js |
-| Transfer or fine-tune a fitted model | `nirs4all.retrain` with `mode="transfer"` or `mode="finetune"` | — | — | — |
+| Keep the fitted preprocessing and fit the model on new data | `nirs4all.retrain` with `mode="transfer"` | `nirs4all_n4a_retrain` with `mode = "transfer"` | `n4aRetrain` with `'mode', 'transfer'` | `retrainN4aNative` with `mode: 'transfer'` |
+| Fine-tune a fitted model | `nirs4all.retrain` with `mode="finetune"` | — | — | — |
 
 ## Tune
 

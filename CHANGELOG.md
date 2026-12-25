@@ -12,6 +12,15 @@
   marks new rows from their spectra. See
   [Rows of a filter in their own branch](docs/native_pipeline_contract.md#rows-of-a-filter-in-their-own-branch)
   for the refusals and for a branch without training rows.
+- A saved `.n4a` model can be retrained in mode transfer from Rust, R, Octave, JavaScript
+  and the command line, with the same numbers as `nirs4all.retrain(mode="transfer")` in
+  Python. The fitted transformers and selectors are kept, and only the model is fitted on
+  the new rows, or another one: `n4a-retrain --mode transfer --new-model step.json`.
+  Example: keep the scaler of instrument A and fit the Ridge on 8 samples of instrument B.
+  A transfer has no folds and no score. In Rust, `NativeRetrainRequest` has the new field
+  `mode`, and `retrain_n4a_native` returns `NativeRetrained`, whose `outcome` is empty
+  after a transfer. A `.n4a` model without a score can be retrained too. See
+  [native n4a actions](docs/n4a_native_actions.md).
 - **The stored form of a run has changed.** An experiment held its scores and
   predictions twice, in the files of DAG-ML and in `result_view.json`. It now
   holds only the files of DAG-ML, and every reader takes the rows from them. The

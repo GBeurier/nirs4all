@@ -13,8 +13,8 @@ lists the public functions.
 <table class="docutils align-default">
 <thead><tr><th class="head"></th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td>Passes the shared scenario</td><td><strong>161</strong> of 171</td><td><strong>149</strong> of 171</td><td><strong>149</strong> of 171</td><td><strong>150</strong> of 171</td><td><strong>149</strong> of 171</td></tr>
-<tr><td>Pending scenario</td><td>10</td><td>22</td><td>22</td><td>21</td><td>22</td></tr>
+<tr><td>Passes the shared scenario</td><td><strong>162</strong> of 172</td><td><strong>153</strong> of 172</td><td><strong>153</strong> of 172</td><td><strong>154</strong> of 172</td><td><strong>153</strong> of 172</td></tr>
+<tr><td>Pending scenario</td><td>10</td><td>19</td><td>19</td><td>18</td><td>19</td></tr>
 <tr><td>Method cases without a refusal or defect of the SDK</td><td><strong>343</strong> of 346</td><td><strong>345</strong> of 346</td><td><strong>346</strong> of 346</td><td><strong>334</strong> of 346</td><td><strong>346</strong> of 346</td></tr>
 <tr><td>Pipeline equals the direct call</td><td>337</td><td>340</td><td>340</td><td>340</td><td>340</td></tr>
 <tr><td>Archive equals the direct call</td><td>337</td><td>340</td><td>340</td><td>328</td><td>340</td></tr>
@@ -98,21 +98,6 @@ most cases comes first. The reasons are those of the conformance files.
 
 <p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.auto_gate.yaml">host.residual.auto_gate</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.no_learner_refused.yaml">host.residual.no_learner_refused</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.residual.oof.yaml">host.residual.oof</a></p>
 
-### Shared scenarios: `host.transfer`
-
-<span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python.
-
-<div class="table-wrapper docutils container">
-<table class="docutils align-default">
-<thead><tr><th class="head">SDK (cases)</th><th class="head">Status and declared reason</th></tr></thead>
-<tbody>
-<tr><td>R (3)<br>Octave (3)<br>Node/WASM (3)<br>Rust (3)</td><td>Pending: Retraining always fits the preprocessing again; no public function keeps it</td></tr>
-</tbody>
-</table>
-</div>
-
-<p>Affected: <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.frozen.yaml">host.transfer.frozen</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.new_model.yaml">host.transfer.new_model</a>, <a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.other_width_refused.yaml">host.transfer.other_width_refused</a></p>
-
 ### Shared scenarios: `host.tune`
 
 <span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span> No entry for: Python.
@@ -194,7 +179,7 @@ The number of scenarios that each host passes. A family is the first part of the
 <thead><tr><th class="head">Family</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
 <tr><td><a href="#scenarios-host-residual">host.residual</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
-<tr><td><a href="#scenarios-host-transfer">host.transfer</a></td><td><span class="sd-badge sd-outline-success sd-text-success">3/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/3</span></td></tr>
+<tr><td><a href="#scenarios-host-transfer">host.transfer</a></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td><td><span class="sd-badge sd-outline-success sd-text-success">4/4</span></td></tr>
 <tr><td><a href="#scenarios-host-tune">host.tune</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td><td><span class="sd-badge sd-outline-danger sd-text-danger">0/2</span></td></tr>
 <tr><td><a href="#scenarios-native-branch">native.branch</a></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td><td><span class="sd-badge sd-outline-success sd-text-success">2/2</span></td></tr>
 <tr><td><a href="#scenarios-native-classification">native.classification</a></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">2/3</span></td></tr>
@@ -242,15 +227,16 @@ The number of scenarios that each host passes. A family is the first part of the
 </details>
 
 <details>
-<summary>host.transfer: 3 scenarios</summary>
+<summary>host.transfer: 4 scenarios</summary>
 <div id="scenarios-host-transfer">
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
 <thead><tr><th class="head">Scenario</th><th class="head">Python</th><th class="head">R</th><th class="head">Octave</th><th class="head">Node/WASM</th><th class="head">Rust</th></tr></thead>
 <tbody>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.frozen.yaml">host.transfer.frozen</a><br>Transfer keeps the fitted preprocessing and fits only the model on the new data<br><small>R, Octave, Node/WASM, Rust. Pending: Retraining always fits the preprocessing again; no public function keeps it</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.new_model.yaml">host.transfer.new_model</a><br>Transfer with another model keeps the fitted preprocessing<br><small>R, Octave, Node/WASM, Rust. Pending: Retraining always fits the preprocessing again; no public function keeps it</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
-<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.other_width_refused.yaml">host.transfer.other_width_refused</a><br>Transfer to data with another number of variables is refused<br><small>The expected result is a refusal.</small><br><small>R, Octave, Node/WASM, Rust. Pending: Retraining always fits the preprocessing again; no public function keeps it</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td><td><span class="sd-badge sd-bg-warning sd-bg-text-warning">pending</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.frozen.yaml">host.transfer.frozen</a><br>Transfer keeps the fitted preprocessing and fits only the model on the new data</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.new_model.yaml">host.transfer.new_model</a><br>Transfer with another model keeps the fitted preprocessing</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.other_width_refused.yaml">host.transfer.other_width_refused</a><br>Transfer to data with another number of variables is refused<br><small>The expected result is a refusal.</small></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
+<tr><td><a href="https://github.com/GBeurier/nirs4all-core/blob/main/conformance/scenarios/host.transfer.then_full.yaml">host.transfer.then_full</a><br>A full retrain after a transfer fits every step again</td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td><td><span class="sd-badge sd-outline-success sd-text-success">passes</span></td></tr>
 </tbody>
 </table>
 </div>

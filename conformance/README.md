@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 171 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 172 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -125,7 +125,7 @@ when hosts word it differently.
 | `native-conformal` | Native workflow, calibration, intervals and their metrics |
 | `portable` | Portable pipeline document on a dense dataset or a dataset record |
 | `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
-| `host` | A form that not every SDK has. Today only Python runs it, with `nirs4all.run` and `nirs4all.retrain` |
+| `host` | A form that not every SDK has. Python runs it with `nirs4all.run` and `nirs4all.retrain`, the others with their functions for `.n4a` files |
 
 ## Add a scenario
 
@@ -234,15 +234,16 @@ scenario is shared all the same: the host that has the form is judged, and each 
 host declares the missing function under `hosts.<host>.pending`.
 
 The Python recipe is `{"pipeline": [...], "run": {...}, "retrain": {...}}`: the pipeline
-and the options of `nirs4all.run` and `nirs4all.retrain`. A new form needs a scenario and
+and the options of `nirs4all.run` and `nirs4all.retrain`, with a list of options for
+several retrains in a row. A new form needs a scenario and
 no change in the launcher. The launcher adds the folds of `folds` as the first step,
 unless the pipeline has a `split` step. The data file holds `x`, `y` and `sample_ids`,
 and optionally `metadata` or `train_rows`, the number of rows before the Test rows.
 
 When another SDK gets the form, add its call to its launcher and remove its declaration.
-Today: residual models (`host.residual.*`), transfer (`host.transfer.*`) and a search over
-topologies (`host.tune.*`). The residual models take scikit-learn models: `native.residual.*` has
-the same rows and folds with Methods models, for every SDK.
+Every SDK runs a transfer (`host.transfer.*`). Only Python runs a search over topologies
+(`host.tune.*`) and residual models with scikit-learn models (`host.residual.*`):
+`native.residual.*` has the same rows and folds with Methods models, for every SDK.
 
 ## Repeated cross-validation
 
