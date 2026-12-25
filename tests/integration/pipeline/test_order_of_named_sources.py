@@ -76,14 +76,39 @@ def test_a_retraining_reads_the_sources_by_name(model: tuple[str, Path, dict[str
     np.testing.assert_allclose(np.ravel(predicted), _by_hand(recipe, 1, 2), atol=1e-4)
 
 
-def test_other_names_are_refused(model: tuple[str, Path, dict[str, Any]]) -> None:
-    with pytest.raises(ValueError, match=r"trained on the sources \['nir', 'snp'\], and the new data has \['nir', 'mir'\]"):
-        nirs4all.predict(model[1], _dataset(1, names=("nir", "mir")), verbose=0)
+def test_a_name_at_another_place_beside_an_unknown_one_is_refused(model: tuple[str, Path, dict[str, Any]]) -> None:
+    with pytest.raises(ValueError, match=r"trained on the sources \['nir', 'snp'\], and the new data has \['mir', 'nir'\]"):
+        nirs4all.predict(model[1], _dataset(1, names=("mir", "nir")), verbose=0)
 
 
-def test_data_without_names_is_read_by_position(model: tuple[str, Path, dict[str, Any]]) -> None:
-    predicted = nirs4all.predict(model[1], _dataset(1, names=()), verbose=0).y_pred
+def test_one_other_name_gives_a_warning(model: tuple[str, Path, dict[str, Any]]) -> None:
+    with pytest.warns(UserWarning, match=r"the new data has \['nir', 'mir'\]. The sources are read by position"):
+        predicted = nirs4all.predict(model[1], _dataset(1, names=("nir", "mir")), verbose=0).y_pred
     np.testing.assert_allclose(np.ravel(predicted), _by_hand(model[0], 0, 1), atol=1e-4)
+
+
+@pytest.mark.parametrize("names", [(), ("test_x_0", "test_x_1")])
+@pytest.mark.filterwarnings("error:The model was trained on the sources")
+def test_data_without_names_of_its_own_is_read_by_position(model: tuple[str, Path, dict[str, Any]], names: tuple[str, ...]) -> None:
+    predicted = nirs4all.predict(model[1], _dataset(1, names=names), verbose=0).y_pred
+    np.testing.assert_allclose(np.ravel(predicted), _by_hand(model[0], 0, 1), atol=1e-4)
+
+
+def test_files_without_an_id_are_read_in_their_order(tmp_path: Path) -> None:
+    def files(folder: str, seed: int, part: str) -> DatasetConfigs:
+        sources, y = _values(seed)
+        (tmp_path / folder).mkdir()
+        paths = []
+        for name, table in {**sources, "y": y[:, None]}.items():
+            paths.append(str(tmp_path / folder / f"{folder}_{name}.csv"))
+            header = ";".join(["y"] if name == "y" else [str(1000 + band) for band in range(table.shape[1])])
+            np.savetxt(paths[-1], table, delimiter=";", header=header, comments="")
+        return DatasetConfigs.from_io({f"{part}_x": paths[:2], f"{part}_y": paths[2]})
+
+    with nirs4all.run(RECIPES["joined"], files("cal", 0, "train"), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        result.export(tmp_path / "model.n4a")
+    predicted = nirs4all.predict(tmp_path / "model.n4a", files("new", 1, "test"), verbose=0).y_pred
+    np.testing.assert_allclose(np.ravel(predicted), _by_hand("joined", 0, 1), atol=1e-4)
 
 
 def _files(folder: Path, seed: int, order: tuple[str, ...]) -> DatasetConfigs:

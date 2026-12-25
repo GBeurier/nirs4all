@@ -37,8 +37,8 @@ numbers of features and different headers.
 
 In these two forms, the sources are named `source_0`, `source_1`, and so on, in
 the order of the list. With `DatasetConfigs.from_io`, a saved model finds its sources by
-their `id` in the specification, in any order, and refuses other names. To use your own
-names in a recipe, to align the sources by sample identifier, or to mix spectra with
+their `id` in the specification, in any order. Without an `id`, give the sources in the
+order of the training. To use your own names in a recipe, to align the sources by sample identifier, or to mix spectra with
 images and series, build a
 `MultimodalDataset`: see {doc}`/user_guide/data/multimodal`.
 

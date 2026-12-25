@@ -1290,9 +1290,9 @@ refused now get a message that says what to write instead.
   another order.** A saved model held the positions of its sources only. New data with `snp`
   before `nir` gave wrong predictions without a message when the widths fit: up to 25.0 away
   in one example. With `DatasetConfigs.from_io`, the model now stores the `id` of each source.
-  `predict`, `explain` and `retrain` put the sources in the order of the training, and a
-  prediction with other names is refused. Arrays, and models saved before this version, have
-  no names: their sources are read by position, as before.
+  `predict`, `explain` and `retrain` put the sources in the order of the training. When only
+  some names are the same, a warning says so, and a name at another place is refused. Arrays,
+  files without an `id`, and models saved before this version are read by position, as before.
 
 ### Classifiers and networks
 

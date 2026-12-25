@@ -266,8 +266,13 @@ def align_new_data(training: list[SourceBands] | None, dataset: Any, source: int
         if given != names and len(given) > 1 and set(given) == set(names) and dataset.n_sources == len(names):
             order = [given.index(name) for name in names]
             dataset, new = dataset.with_sources(order), [new[index] for index in order]
-        elif given not in (names, [names[source or 0]]):
-            raise ValueError(f"The model was trained on the sources {names}, and the new data has {given}. Give the same sources in the same order, with the same `id`.")
+        else:  # IO names the sources of files without an `id`, such as `train_x_0` and `test_x_0`: names that share nothing say nothing.
+            expected = names if len(given) > 1 else [names[source or 0]]
+            differ = f"The model was trained on the sources {names}, and the new data has {given}."
+            if any(name in names and name != there for name, there in zip(given, expected, strict=True)):
+                raise ValueError(f"{differ} Give the same sources in the same order, with the same `id`.")
+            if given != expected and set(given) & set(names):
+                warnings.warn(f"{differ} The sources are read by position. If one of them is another measurement, the predictions are wrong.", UserWarning, stacklevel=3)
     first_source = 0
     if source is not None and len(new) == 1 and len(new[0]["kept"]) < sum(len(bands["kept"]) for bands in training):
         # The new data holds only the source that the model reads.
