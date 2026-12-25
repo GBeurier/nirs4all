@@ -39,6 +39,8 @@ mod pls;
 mod portable_execution;
 #[path = "../../rust/nirs4all/src/methods/replay.rs"]
 mod replay;
+#[path = "../../rust/nirs4all/src/methods/controllers/residual.rs"]
+mod residual;
 #[path = "../../rust/nirs4all/src/methods/controllers/role_pipeline.rs"]
 mod role_pipeline;
 pub(crate) use native_methods_replay::MethodsArchiveMatrixPredictRequest;
@@ -58,7 +60,14 @@ pub(crate) mod io_training {
 }
 pub(crate) mod methods {
     pub(crate) use super::{
-        contracts, contracts::*, estimator::*, facets, pls::*, replay::*, role_pipeline::*,
+        contracts,
+        contracts::*,
+        estimator::*,
+        facets,
+        pls::*,
+        replay::*,
+        residual::{admit_residual_models, METHODS_RESIDUAL_FUSION_CONTROLLER},
+        role_pipeline::*,
     };
     #[derive(Clone)]
     pub(crate) struct MethodsRuntime(u32, u32);
