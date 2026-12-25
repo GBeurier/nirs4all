@@ -91,7 +91,7 @@ def route_operator(
 
         # The model callback binds this declaration to its fit IDs through Core.
         declaration = _import_class(fqn)(**merged)
-        if has_categorical_target_output(declaration):
+        if has_categorical_target_output(declaration) or hasattr(declaration, "inverse_transform"):
             return declaration
     if fqn.startswith(("n4m.roles.", "n4m.feature_selection.")):
         raise ValueError(f"{fqn} requires a Core Methods controller")

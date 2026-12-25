@@ -137,6 +137,7 @@ tests/integration/api/test_native_pls_fold_hpo.py::test_fold_evidence_readers_re
 tests/integration/api/test_native_pls_phase_controls.py::test_historical_default_archive_remains_n4mm
 tests/integration/api/test_native_run_removal.py
 tests/integration/api/test_native_standalone_prediction.py
+tests/integration/api/test_native_target_step.py
 tests/integration/api/test_nested_stacking_search.py::test_meta_search_refuses_misbound_params
 tests/integration/api/test_network_classes.py
 tests/integration/api/test_one_source.py

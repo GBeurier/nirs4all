@@ -1126,12 +1126,11 @@ def _target_operators(task: dict[str, Any], nodes: Sequence[dict[str, Any]]) -> 
     steps = [route_graph_node(node, variant_overrides=_variant_overrides(task, node["id"])) for node in nodes]
     if len(steps) > 1:
         from .errors import DagMlUnsupported
-        from .methods_lane import _role
         from .target_capture import has_categorical_target_output
 
         for step in steps:
-            if _role(step) is not None or has_categorical_target_output(step) or not callable(getattr(step, "inverse_transform", None)):
-                raise DagMlUnsupported("A composed target path requires invertible numeric host transformers")
+            if has_categorical_target_output(step) or not callable(getattr(step, "inverse_transform", None)):
+                raise DagMlUnsupported("A composed target path requires invertible numeric transformers")
     return steps
 
 
@@ -2524,7 +2523,7 @@ def run_model_node(
         from .methods_lane import _role
 
         native_target = _role(y_transform)
-        if native_target is not None:
+        if native_target is not None and has_categorical_target_output(native_target):
             from n4m.roles import NativeEstimator
             from nirs4all_core import N4mRolePipeline
 
