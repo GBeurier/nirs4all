@@ -35,6 +35,17 @@ assert(strcmp(nirs4all.nativeJSON(struct('a', {{}}, 'b', [], 'c', '', 'd', [true
 keyed = containers.Map(); keyed('cal.s0') = 1.5;
 assert(strcmp(nirs4all.nativeJSON(keyed), '{"cal.s0":1.5}'));
 
+% The page function keeps one new sample and one band as rows.
+here = fileparts(mfilename('fullpath')); folder = tempname(); mkdir(folder);
+page = fileread(fullfile(here, '..', '..', '..', 'docs', 'getting_started.md'));
+out = fopen(fullfile(folder, 'write_record.m'), 'w'); fputs(out, regexp(page, 'function write_record.*?\n(?=```)', 'match', 'once')); fclose(out);
+addpath(folder); file = fullfile(folder, 'record.json');
+write_record(file, {'n1'}, [1.5 2.5]); text = fileread(file);
+assert(~isempty(strfind(text, '"shape":[1,2],"values":[[1.5,2.5]]')) && ~isempty(strfind(text, '"fold_ids":[null]')));
+write_record(file, {'s1'; 's2'}, [1.5; 2.5], [3; 4]); text = fileread(file);
+assert(~isempty(strfind(text, '"shape":[2,1],"values":[[1.5],[2.5]]')) && ~isempty(strfind(text, '"fold_ids":[null,null]')));
+rmpath(folder); delete(fullfile(folder, 'write_record.m')); delete(file); rmdir(folder);
+
 % Missing values are explicit.
 refuses(@() nirs4all.nativeJSON([1 NaN]), 'nirs4all:NativeJSON');
 refuses(@() nirs4all.nativeJSON(Inf, true), 'nirs4all:NativeJSON');
