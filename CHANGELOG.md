@@ -629,6 +629,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.131. Do not compare `cv_best_score` between the two versions. The scores in a
   prediction row count each row: `result.best["test_score"]` is 1.386 here, and
   was 1.131 in 1.10.0.
+- A multimodal cohort can have the same group in its training and in its test data,
+  such as the same plants at a later date. The run was refused. It now gives a warning
+  with the number of shared groups, as for a table: the folds keep each group together,
+  and the test score measures new samples of known groups, not new groups. An
+  independent unit in both stays refused.
 - A multimodal cohort with independent units runs with an ordinary splitter,
   such as `KFold`. The rows of a unit stay in one fold. SDK 1.10.0 refused
   the run when a fold cut a unit.

@@ -126,9 +126,6 @@ def _check_data(cohort: Any, envelopes: dict[str, Any], training: bool) -> list[
         if test:
             if prediction["role"] != "external_test" or prediction["target_names"] != ["y"]:
                 raise ValueError("Expected the external test population for y")
-            all_groups = _group_ids_for_pool(pool + test, cohort.groups[pool + test])
-            if {all_groups[i] for i in pool}.intersection(all_groups[i] for i in test):
-                raise ValueError("Training groups overlap the external test population")
             check(prediction, "relations", test)
     else:
         if cohort.y is not None or cohort.target_names or not prediction or prediction["role"] != "inference":

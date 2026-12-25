@@ -79,7 +79,9 @@ dataset = MultimodalDataset(
 Every observation has a unique string ID. Repetitions have different observation
 IDs; assign them to the same split group to keep them together. IO reorders each source to the canonical observation
 order; the default `source_alignment="strict"` rejects missing, extra or duplicate
-IDs. A group cannot span train and test.
+IDs. A group can be in both the training and the test data, such as the same plants
+at a later date. A warning then gives the number of shared groups: the test score
+measures new samples of known groups, not new groups.
 Use an explicit grouped splitter such as `GroupKFold(3)`.
 
 Source arrays are copied and exposed read-only. Units are supplied by the caller;

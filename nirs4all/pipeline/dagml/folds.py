@@ -223,8 +223,9 @@ def _group_ids_for_pool(pool: list[int], groups: np.ndarray, *, reserved: set[st
     if len(distinct_ids) != len(ids_by_key):
         ids_by_key = {key: f"group-{index}" for index, key in enumerate(ids_by_key)}
     if reserved and not reserved.isdisjoint(ids_by_key.values()):
-        # IO already enforces disjoint partitions. Generated DataIds in
-        # separate pools can still collide. Preserve every noncolliding ID.
+        # A training ID can stand for a block of several groups, or be generated.
+        # A test group never takes one, also when it is a training group: the
+        # test cohort only needs its own groups. Preserve every other ID.
         used = reserved.union(ids_by_key.values())
         index = 0
         for key, group_id in ids_by_key.items():
@@ -495,6 +496,15 @@ def check_repetition_columns(spectro: Any) -> None:
             raise ValueError(f"repetition or aggregate: {name!r} is not a column of the metadata; columns: {spectro.metadata_columns}")
 
 
+def _declared_group_column(spectro: Any) -> str | None:
+    """Return the metadata column of the groups that the dataset declares by itself, or None."""
+    from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+    if isinstance(spectro, MultimodalSpectroDataset):
+        return None if spectro.cohort.groups is None else "group_id"
+    return cast("str | None", getattr(spectro, "identity_columns", {}).get("group_id"))
+
+
 def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None, validation_ids: Sequence[int] = ()) -> None:
     """Refuse one physical sample on both sides of an evaluation, and warn about shared names and groups.
 
@@ -505,7 +515,8 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None, valid
 
     roles = getattr(spectro, "identity_columns", {})
     samples = {_repetition_column(spectro), getattr(spectro, "specimen_column", None)}
-    columns = dict.fromkeys(name for name in (_repetition_column(spectro), *declared_split_columns(spectro), roles.get("sample_id")) if name)
+    group_column = _declared_group_column(spectro)
+    columns = dict.fromkeys(name for name in (_repetition_column(spectro), *declared_split_columns(spectro), group_column, roles.get("sample_id")) if name)
     held_out = [*spectro.index_column("sample", {"partition": "test"}), *validation_ids]
     if not columns or not held_out:
         return
@@ -521,7 +532,7 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None, valid
         if name in samples:
             raise ValueError(f"Grouping column {name!r} identifies the same sample in train and test partitions. Keep every measurement of one physical "
                              "sample in a single partition. If the names restart in each file, give each sample its own name.")
-        if name == roles.get("group_id"):
+        if name == group_column:
             _warn_about_shared_groups(shared, name)
         else:
             warnings.warn(
@@ -643,7 +654,7 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
     if not test:
         return
     columns = declared
-    if columns is None:
+    if columns is None or columns in (_declared_group_column(spectro), [_declared_group_column(spectro)]):  # Reported by validate_repetition_holdout.
         return
     selector = {"sample": [*(int(sample) for sample in train), *sorted(test)]}
     labels = compute_effective_groups(spectro, columns, ignore_repetition=True, context=selector, include_augmented=False)
