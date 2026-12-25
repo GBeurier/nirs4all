@@ -20,14 +20,14 @@ from nirs4all.data.loaders.base import HEADER_IS_DATA, first_row_looks_like_data
 
 # One source, as JSON values: ``names`` of the kept columns or ``None``, their positions ``kept``
 # in the file, the ``width`` of the file, the declared ``unit`` of the names, and whether the
-# names can be a ``sample`` that was read as the header row.
+# names can be a ``sample`` that was read as the header row. Data of IO adds the id of the ``source``.
 SourceBands: TypeAlias = dict[str, Any]
 
 # The bands of a prediction matrix whose caller has already taken it out of its dataset.
 _MATRIX_BANDS: ContextVar[list[SourceBands] | None] = ContextVar("nirs4all_matrix_bands", default=None)
-# The bands of the frozen preprocessing that a transfer applies, in a one-item tuple: models
-# saved before nirs4all 1.11 have ``None``.
-_FROZEN_BANDS: ContextVar[tuple[list[SourceBands] | None] | None] = ContextVar("nirs4all_frozen_bands", default=None)
+# The bands of the frozen preprocessing that a transfer applies, and ``True``: models
+# saved before nirs4all 1.11 have ``None``. A full retraining takes the order of the sources only: ``False``.
+_FROZEN_BANDS: ContextVar[tuple[list[SourceBands] | None, bool] | None] = ContextVar("nirs4all_frozen_bands", default=None)
 
 _OTHER_SOURCES = "The new data holds the bands of the training data in another order and in other sources."
 _BY_POSITION = "Columns are matched by position. Check that each column holds the same band."
@@ -73,15 +73,16 @@ def dataset_bands(dataset: Any) -> list[SourceBands] | None:
         return None
     sources = dataset._features.sources
     recorded = dataset._removed_bands
+    ids = [{"source": name} for name in dataset.source_ids] if len(dataset.source_ids) == len(sources) else [{}] * len(sources)
     if recorded is not None and [len(bands["kept"]) for bands in recorded] == [source.num_features for source in sources]:
-        return list(recorded)
+        return [{**bands, **name} for bands, name in zip(recorded, ids, strict=True)]
     described = []
     for index, source in enumerate(sources):
         names, width = source.headers, source.num_features
         declared = dataset.header_unit_recorded(index) and not source._header_mgr.header_unit_assumed
         described.append({
             "names": _own_names(names, range(width)) if names and len(names) == width else None,
-            "kept": list(range(width)), "width": width, "unit": str(dataset.header_unit(index)) if declared else None, "sample": False,
+            "kept": list(range(width)), "width": width, "unit": str(dataset.header_unit(index)) if declared else None, "sample": False, **ids[index],
         })
     return described
 
@@ -185,9 +186,9 @@ def matrix_bands(dataset: Any) -> Iterator[None]:
 
 
 @contextmanager
-def frozen_bands(training: list[SourceBands] | None) -> Iterator[None]:
-    """Give the data of the runs started here the bands of their frozen preprocessing."""
-    token = _FROZEN_BANDS.set((training,))
+def frozen_bands(training: list[SourceBands] | None, transfer: bool = True) -> Iterator[None]:
+    """Give the data of the runs started here the bands of their frozen preprocessing, or only the order of the sources."""
+    token = _FROZEN_BANDS.set((training, transfer))
     try:
         yield
     finally:
@@ -195,9 +196,14 @@ def frozen_bands(training: list[SourceBands] | None) -> Iterator[None]:
 
 
 def align_transfer_data(dataset: Any) -> Any:
-    """Return training data with the bands of the frozen preprocessing of a transfer, or refuse other bands."""
-    frozen = _FROZEN_BANDS.get()
-    return dataset if frozen is None else align_new_data(frozen[0], dataset)
+    """Give training data the bands of a transfer, or refuse other bands. A full retraining takes the order of the sources only."""
+    training, transfer = _FROZEN_BANDS.get() or (None, False)
+    if transfer:
+        return align_new_data(training, dataset)
+    names: list[Any] = [bands.get("source") for bands in training or ()]
+    if None in names or names == dataset.source_ids or sorted(names) != sorted(dataset.source_ids):
+        return dataset
+    return dataset.with_sources([dataset.source_ids.index(name) for name in names])
 
 
 def source_read(manifest: dict[str, Any], output: str | None = None) -> int | None:
@@ -255,6 +261,13 @@ def align_new_data(training: list[SourceBands] | None, dataset: Any, source: int
                 f"na_policy 'remove_feature' removed bands from the new data, and the bands of the training data are not recorded. {_BY_POSITION}", UserWarning, stacklevel=3,
             )
         return dataset
+    names, given = [bands.get("source") for bands in training], [bands.get("source") for bands in new]
+    if len(names) > 1 and len(given) in (len(names), 1 if source is not None else 0) and None not in names + given:
+        if given != names and len(given) > 1 and set(given) == set(names) and dataset.n_sources == len(names):
+            order = [given.index(name) for name in names]
+            dataset, new = dataset.with_sources(order), [new[index] for index in order]
+        elif given not in (names, [names[source or 0]]):
+            raise ValueError(f"The model was trained on the sources {names}, and the new data has {given}. Give the same sources in the same order, with the same `id`.")
     first_source = 0
     if source is not None and len(new) == 1 and len(new[0]["kept"]) < sum(len(bands["kept"]) for bands in training):
         # The new data holds only the source that the model reads.

@@ -90,6 +90,8 @@ class SpectroDataset:
         # This is the primary way to specify grouping for splits and score aggregation
         self._repetition: str | None = None
         self._identity_columns: dict[str, str] = {}
+        # The names of the sources in the specification that IO loaded. Recipes and results name a source by its position.
+        self.source_ids: list[str] = []
 
         # Metadata column that holds the ``groups`` passed with in-memory arrays.
         # Group splitters use it. Other splitters need ``group_by``.
@@ -123,7 +125,7 @@ class SpectroDataset:
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Load a dataset that an earlier version pickled without the attributes added since 1.10.0."""
-        added: dict[str, Any] = {"_identity_columns": {}, "_groups_column": None, "_validation_measures": False, "_removed_bands": None, "_regressors_choose_class": False}
+        added: dict[str, Any] = {"_identity_columns": {}, "source_ids": [], "_groups_column": None, "_validation_measures": False, "_removed_bands": None, "_regressors_choose_class": False}
         self.__dict__.update({**added, **state})
 
     # ========== PRIMARY API: Feature Methods ==========
@@ -388,6 +390,16 @@ class SpectroDataset:
             if headers is not None:
                 source._header_mgr._headers = [headers[column] for column in order]
         moved._removed_bands = bands
+        moved._invalidate_content_hash()
+        return moved
+
+    def with_sources(self, order: list[int]) -> "SpectroDataset":
+        """Return a copy with its sources in this order."""
+        moved = copy.deepcopy(self)
+        for owner, name in ((moved._features, "sources"), (moved, "source_ids"), (moved, "_signal_types"), (moved, "_signal_type_forced"), (moved, "_removed_bands")):
+            values = getattr(owner, name)
+            if values and len(values) == len(order):
+                setattr(owner, name, [values[index] for index in order])
         moved._invalidate_content_hash()
         return moved
 

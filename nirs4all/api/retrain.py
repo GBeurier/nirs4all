@@ -227,7 +227,8 @@ def _native_full_retrain(
             "learned_state_reused": False,
         }
         with open_n4a_source(source_path) if opened_source is None else nullcontext(opened_source) as opened:
-            lineage["source_random_state"] = (opened.require_host().bundle_manifest or {}).get("random_state")
+            manifest = opened.require_host().bundle_manifest or {}
+            lineage["source_random_state"], training_bands = manifest.get("random_state"), manifest.get("training_bands")
 
     # Without a seed from the caller, use the one of the source. An archive of SDK 1.10.0 holds none: the default applies.
     unseeded = options.get("random_state") is None
@@ -237,7 +238,7 @@ def _native_full_retrain(
     from .run import run
 
     # A transfer keeps the preprocessing that was fitted on the bands of the source model.
-    with frozen_bands(training_bands) if mode == "transfer" else nullcontext(), default_run_generators(unseeded):
+    with frozen_bands(training_bands, mode == "transfer"), default_run_generators(unseeded):
         result = cast(
             RunResult,
             run(
