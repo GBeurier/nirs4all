@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import warnings
 
+import nirs4all_core as core
 import numpy as np
 import pytest
-
-import nirs4all_core as core
 
 pytest.importorskip("nirs4all_core._native")
 SCANS = np.array(["a", "a", "b", "b", "c", "c"])
