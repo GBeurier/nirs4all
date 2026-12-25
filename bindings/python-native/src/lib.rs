@@ -9,6 +9,7 @@
 
 #![allow(clippy::useless_conversion)] // PyO3's exported-function wrapper converts PyErr to itself.
 
+mod host;
 mod methods;
 mod onnx_linear;
 #[cfg(all(target_os = "linux", target_endian = "little"))]

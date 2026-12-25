@@ -1,0 +1,210 @@
+"""Host of a Core run for scikit-learn, and for the classes with its interface.
+
+Core keeps the folds, the selection and the scores. It calls this object for each fit,
+transform and prediction of an operator that Methods does not have.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import pickle
+import random
+import sys
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from importlib import import_module
+from itertools import count
+from typing import Any
+
+
+class SklearnHost:
+    """Runs the operators ``python:<module>.<class>`` of one session."""
+
+    language = "python"
+
+    def __init__(self) -> None:
+        self._objects: dict[str, Any] = {}
+        self._fitted: dict[int, Any] = {}
+        self._handles = count(1)
+
+    def recipe(self, value: Any) -> Any:
+        """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""
+        if isinstance(value, Mapping):
+            return {key: self.recipe(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
+        if hasattr(value, "tolist"):
+            return value.tolist()
+        cls = value if isinstance(value, type) else type(value)
+        name, public = f"{cls.__module__}.{cls.__qualname__}", f"{cls.__module__.split('._')[0]}.{cls.__qualname__}"
+        name = public if self._find(public) is cls else name
+        if cls is value:
+            return f"python:{name}"
+        if value is None or isinstance(value, (str, int, float)):
+            return value
+        defaults, params = _defaults(cls), value.get_params(deep=False) if hasattr(value, "get_params") else getattr(value, "__dict__", {})
+        if self._find(name) is cls and defaults.keys() <= params.keys():
+            params = {key: params[key] for key, default in defaults.items() if params[key] is not default}
+            if all(_is_json(item) for item in params.values()):
+                return {"class": f"python:{name}", "params": params}
+        name = f"object.{len(self._objects)}"
+        self._objects[name] = value
+        return {"class": f"python:{name}"}
+
+    def __call__(self, fields: str, x: Any, y: Any, state: bytes | None) -> tuple[str, bytes | None]:
+        """Answer one frame of Core."""
+        import numpy as np
+
+        call = json.loads(fields)
+        action, name, rows, fitted = call["action"], call["operator"], call["rows"], self._fitted.get(call["handle"])
+        if action == "describe":
+            return json.dumps({"operator": self._describe(name)}), None
+        if action == "release":
+            self._fitted.pop(call["handle"], None)
+            return "{}", None
+        if action == "export":
+            return "{}", pickle.dumps(fitted)
+        if action == "load":
+            return self._keep(pickle.loads(state or b""), [])
+        x = np.frombuffer(x, dtype="=f8").reshape(rows["x"])
+        y = None if y is None else np.frombuffer(y, dtype="=f8").reshape(rows["y"])
+        y = y[:, 0] if y is not None and y.shape[1] == 1 else y
+        seed, seeded = call["task"]["seed"], []
+        with _global_generators(seed, seeded):
+            if action == "split":
+                groups = [] if rows["groups"] is None else [rows["groups"]]
+                splits = _seeded(self._make(name, call["params"]), seed, seeded).split(x, y, *groups)
+                folds = [{"train": np.asarray(train).tolist(), "validation": np.asarray(test).tolist()} for train, test in splits]
+            elif action == "fit":
+                fitted = _seeded(self._make(name, call["params"]), seed, seeded)
+                y = y.astype(int) if _role(fitted) == "classifier" else y
+                weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
+                fitted.fit(x, *([] if y is None else [y]), **weight)
+            elif action == "predict_proba" and not hasattr(fitted, action):
+                return "{}", None
+            else:
+                block = getattr(fitted, action)(x)
+        if action in ("split", "fit"):
+            return self._keep(fitted, seeded) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
+        block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
+        block = block.reshape(len(block), -1)
+        return json.dumps({"shape": block.shape, "seeded": seeded}), block.tobytes()
+
+    def _keep(self, fitted: Any, seeded: list[str]) -> tuple[str, None]:
+        handle = next(self._handles)
+        self._fitted[handle] = fitted
+        classes = [int(label) for label in fitted.classes_] if _role(fitted) == "classifier" else None
+        return json.dumps({"handle": handle, "classes": classes, "seeded": seeded}), None
+
+    def _find(self, name: str) -> Any:
+        """The object or the class of a reference, or None."""
+        module, _, attribute = name.rpartition(".")
+        if name in self._objects or not module:
+            return self._objects.get(name)
+        try:
+            found = getattr(import_module(module), attribute, None)
+        except (ImportError, TypeError, ValueError):
+            return None
+        return found if isinstance(found, type) else None
+
+    def _describe(self, name: str) -> dict[str, Any] | None:
+        found = self._find(name)
+        role = _role(found)
+        if role is None:
+            return None
+        cls = found if isinstance(found, type) else type(found)
+        bases = {base.__name__ for base in cls.__mro__}
+        capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
+        capabilities += ["inverse_transform"] if hasattr(found, "inverse_transform") else []
+        if role == "splitter":
+            inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
+        else:
+            reads = inspect.signature(cls.fit).parameters
+            inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
+            inputs |= {} if role == "transformer" else {"y": "required"}
+        params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in _defaults(cls).items()]
+        return {"roles": [role], "capabilities": capabilities, "inputs": inputs, "params": params}
+
+    def _make(self, name: str, params: Mapping[str, Any]) -> Any:
+        """A new unfitted operator. A number that a generator wrote as 3.0 is 3 for an integer."""
+        found = self._find(name)
+        defaults = _defaults(found if isinstance(found, type) else type(found))
+        values = {}
+        for key, item in params.items():
+            if isinstance(item, dict) and isinstance(item.get("class"), str):
+                item = self._make(item["class"].removeprefix("python:"), item.get("params") or {})
+            elif isinstance(item, float) and item.is_integer() and type(defaults.get(key)) in (int, type(None)):
+                item = int(item)
+            values[key] = item
+        if isinstance(found, type):
+            return found(**values)
+        from sklearn.base import clone
+
+        made = clone(found, safe=False)
+        return made.set_params(**values) if values else made
+
+
+def _role(operator: Any) -> str | None:
+    if hasattr(operator, "split") and hasattr(operator, "get_n_splits"):
+        return "splitter"
+    if not hasattr(operator, "fit") or not (hasattr(operator, "predict") or hasattr(operator, "transform")):
+        return None
+    if not hasattr(operator, "predict"):
+        return "transformer"
+    from sklearn.base import is_classifier
+
+    cls = operator if isinstance(operator, type) else type(operator)
+    known = any(base.__name__ == "ClassifierMixin" for base in cls.__mro__)
+    return "classifier" if known or (cls is not operator and is_classifier(operator)) else "regressor"
+
+
+def _defaults(cls: type) -> dict[str, Any]:
+    named = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+    found = [item for item in inspect.signature(cls).parameters.values() if item.kind in named]
+    return {item.name: None if item.default is item.empty else item.default for item in found}
+
+
+def _is_json(value: Any) -> bool:
+    try:
+        return bool(json.loads(json.dumps(value)) == value)
+    except (TypeError, ValueError):
+        return False
+
+
+def _seeded(operator: Any, seed: int, seeded: list[str]) -> Any:
+    """Give the seed of the step to each seed parameter that the user left empty, nested ones too."""
+    fits = hasattr(operator, "get_params")
+    params = operator.get_params() if fits else vars(operator)
+    empty = {key: seed for key, item in params.items() if item is None and key.rpartition("__")[2] in ("random_state", "seed")}
+    if empty and (fits or getattr(operator, "shuffle", True)):
+        operator.set_params(**empty) if fits else vars(operator).update(empty)
+        seeded += empty
+    return operator
+
+
+@contextmanager
+def _global_generators(seed: int, seeded: list[str]) -> Iterator[None]:
+    """Seed the generators that an operator without a seed parameter draws from, then put them back."""
+    import numpy as np
+
+    numpy, torch = np.random, sys.modules.get("torch")
+    generators = {
+        "global NumPy generator": (numpy.get_state, numpy.set_state, numpy.seed, numpy.random),
+        "global Python generator": (random.getstate, random.setstate, random.seed, random.random),
+    }
+    if torch is not None:
+        generators["global PyTorch generator"] = (torch.get_rng_state, torch.set_rng_state, torch.manual_seed, lambda: float(torch.rand(1)))
+    before, first = {}, {}
+    for name, (read, _, start, draw) in generators.items():
+        before[name] = read()
+        start(seed)
+        first[name] = draw()
+        start(seed)
+    try:
+        yield
+    finally:
+        for name, (_, write, _, draw) in generators.items():
+            if draw() != first[name]:
+                seeded.append(name)
+            write(before[name])

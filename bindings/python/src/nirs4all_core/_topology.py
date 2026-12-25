@@ -26,6 +26,7 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "run_pipeline",
     "Predictions",
     "RunResult",
+    "SklearnHost",
     "TuningResult",
     "load_tuning",
     "chart",

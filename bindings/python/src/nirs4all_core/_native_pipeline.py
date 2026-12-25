@@ -35,8 +35,10 @@ class NativePipeline:
         record: Mapping[str, Any],
         cli: str | Path | None = None,
         methods_library_path: str | Path | None = None,
+        host: Any = None,
     ) -> None:
         self._record = deepcopy(dict(record))
+        self._hosts = list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
         self._cli = cli
         self._methods_library_path = methods_library_path
 
@@ -70,6 +72,12 @@ class NativePipeline:
         record = {"model": self.to_dict(), "x": rows, "sample_ids": ids}
         if metadata is not None:
             record["metadata"] = {name: list(metadata[name]) for name in metadata}
+        if self._hosts:
+            from ._native import predict_pipeline_json
+
+            library = _library(methods_library_path or self._methods_library_path)
+            run_id = "run:predict:" + uuid4().hex
+            return dict(json.loads(predict_pipeline_json(json.dumps(record), library, run_id, self._hosts)))
         return _invoke(
             cli or self._cli,
             "pipeline-predict",
@@ -94,6 +102,7 @@ class NativePipeline:
                     "source_id": config["source_id"],
                     "cli": self._cli,
                     "methods_library_path": self._methods_library_path,
+                    "host": self._hosts,
                 }
                 | options
             ),
@@ -124,7 +133,7 @@ class NativePipeline:
 
 def run_pipeline(
     data: Any,
-    pipeline: Mapping[str, Any] | None = None,
+    pipeline: Mapping[str, Any] | Sequence[Any] | None = None,
     *,
     stack: Mapping[str, Any] | None = None,
     operands: Mapping[str, Any] | None = None,
@@ -133,6 +142,7 @@ def run_pipeline(
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
     cli: str | Path | None = None,
+    host: Any = None,
     _retrain_of: Mapping[str, Any] | None = None,
 ) -> NativePipeline:
     """Compile a live-catalog native recipe, execute CV/OOF selection and refit.
@@ -150,22 +160,39 @@ def run_pipeline(
     partition: see ``RunResult``. Other rows outside training are not used: pass
     them to ``predict``. The outcome's ``warnings`` count these rows and name the
     operands that no step reads.
+
+    ``host`` runs the operators that Methods does not have, such as
+    ``SklearnHost()``. A list gives one host for each language: ``python:`` or ``r:``
+    before the name of an operator chooses its host, and a name without a language is of
+    the first one. The pipeline is then a recipe in the DAG-ML DSL, or its list of
+    steps, and can hold classes and objects. The run stays in this process, and
+    the result predicts with the same hosts. An operator whose ``random_state`` is
+    empty receives a seed; the outcome's ``warnings`` give it.
     """
     if (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")
     library = _library(methods_library_path)
+    hosts = list(host) if isinstance(host, (list, tuple)) else [host] if host is not None else []
     request: dict[str, Any] = {"dataset": dataset(data).to_dict()}
     if stack is not None:
         request["stack"] = dict(stack)
     else:
         assert pipeline is not None
-        request["pipeline"] = dict(pipeline)
+        if not isinstance(pipeline, Mapping):
+            pipeline = {"schema": "dag-ml.pipeline-dsl.v1", "dsl": list(pipeline)}
+        request["pipeline"] = dict(pipeline) if not hosts else hosts[0].recipe(pipeline)
     if operands is not None:
         request["operands"] = dict(operands)
     if folds is not None:
         request["folds"] = [dict(fold) for fold in folds]
     if _retrain_of is not None:
         request["retrain_of"] = _retrain_of
+    if hosts:
+        from ._native import run_pipeline_json
+
+        run_id = run_id or "run:pipeline:" + uuid4().hex
+        record = json.loads(run_pipeline_json(json.dumps(request), source_id, library, run_id, hosts))
+        return NativePipeline(record, cli, library, hosts)
     record = _invoke(
         cli,
         "pipeline-run",

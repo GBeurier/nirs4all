@@ -80,6 +80,7 @@ from ._runtime_provider import (
     resolve_r_runtime,
     restore_runtimes,
 )
+from ._sklearn_host import SklearnHost
 from ._topology import (
     CORE_FACADE_EXPORTS,
     EXECUTION_ENGINE_EXPORTS,
@@ -136,6 +137,7 @@ __all__ = [
     "PortableDataset",
     "Predictions",
     "RunResult",
+    "SklearnHost",
     "TuningResult",
     "Upstream",
     "Workflow",

@@ -2832,13 +2832,7 @@ fn host_rows<'py>(
     py: Python<'py>,
     rows: &NumericView,
 ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, usize)> {
-    let values = &rows.x.values;
-    let bytes = pyo3::types::PyByteArray::new_with(py, size_of_val(values.as_slice()), |out| {
-        for (slot, value) in out.chunks_exact_mut(8).zip(values) {
-            slot.copy_from_slice(&value.to_ne_bytes());
-        }
-        Ok(())
-    })?;
+    let bytes = crate::host::number_buffer(py, &rows.x.values)?;
     let view = py.import("builtins")?.getattr("memoryview")?;
     let view = view.call1((bytes,))?.call_method1("cast", ("d",))?;
     Ok((
@@ -2915,35 +2909,38 @@ impl dag_ml_core::RuntimeController for HostOperator {
             })
     }
 }
-/// Execute the public IO-backed workflow without a CLI or a Python node callback.
+/// Execute the public IO-backed workflow without a CLI. `hosts` run the operators that
+/// Methods does not have, one for each language.
 #[pyfunction]
+#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new()))]
 fn run_pipeline_json(
     py: Python<'_>,
     request: &str,
     source_id: &str,
     library: &str,
     run_id: &str,
+    hosts: Vec<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let record = parse_strict_json(request, "pipeline request")?;
-    let output = py
-        .detach(|| {
-            nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
-        })
-        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let output = crate::host::run_with(py, hosts, || {
+        nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
+    })?;
     serialize_json(&output)
 }
 
 #[pyfunction]
+#[pyo3(signature = (request, library, run_id, hosts=Vec::new()))]
 fn predict_pipeline_json(
     py: Python<'_>,
     request: &str,
     library: &str,
     run_id: &str,
+    hosts: Vec<Bound<'_, PyAny>>,
 ) -> PyResult<String> {
     let record = parse_strict_json(request, "pipeline prediction")?;
-    let output = py
-        .detach(|| nirs4all::pipeline_workflow::predict_pipeline(&record, library.as_ref(), run_id))
-        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    let output = crate::host::run_with(py, hosts, || {
+        nirs4all::pipeline_workflow::predict_pipeline(&record, library.as_ref(), run_id)
+    })?;
     serialize_json(&output)
 }
 
