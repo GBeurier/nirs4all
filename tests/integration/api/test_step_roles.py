@@ -1,10 +1,13 @@
 """Classes with several roles: each result is the one of the same recipe in scikit-learn alone."""
 
+import warnings
+
 import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone
+from sklearn.cluster import KMeans
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import StackingRegressor
+from sklearn.ensemble import IsolationForest, StackingRegressor
 from sklearn.feature_selection import RFE
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
@@ -191,3 +194,25 @@ def test_a_transformer_with_a_method_split_runs_in_a_branch(tmp_path):
         features = [np.column_stack([step.transform(X[rows]) for step in blocks]) for rows in (train, held_out)]
         joined[held_out] = Ridge().fit(features[0], Y[train]).predict(features[1])
     assert score == pytest.approx(np.sqrt(np.mean((joined - Y) ** 2)), rel=1e-4)
+
+
+@pytest.mark.parametrize(("steps", "name"), [
+    ([RFE(Ridge()), Ridge()], "RFE"),
+    ([make_pipeline(StandardScaler(), KMeans(3, random_state=0)), {"model": Ridge()}], "Pipeline"),
+    ([RFE(Ridge()), {"_or_": [Ridge(), PLSRegression(2)]}], "RFE"),
+    ([{"preprocessing": RFE(Ridge())}, Ridge()], None),
+    ([make_pipeline(StandardScaler(), PLSRegression(2)), Ridge()], None),
+    ([Ridge(), RFE(Ridge())], None),
+], ids=["selector", "clusters", "before-a-choice", "declared", "two-models", "last"])
+def test_a_step_that_runs_as_a_second_model_gives_one_warning(tmp_path, steps, name):
+    with warnings.catch_warnings(record=True) as given:
+        warnings.simplefilter("always")
+        nirs4all.run([CV, *steps], (X, Y), workspace_path=tmp_path, save_charts=False, verbose=0).close()
+    messages = [str(item.message) for item in given if "runs as a model of its own" in str(item.message)]
+    assert [message.split()[0] for message in messages] == ([name] if name else [])
+    assert all(f"{{'preprocessing': {name}(...)}}" in message for message in messages)
+
+
+def test_an_outlier_detector_of_scikit_learn_names_the_filter_to_use(tmp_path):
+    with pytest.raises(Exception, match="not IsolationForest.*XOutlierFilter"):
+        nirs4all.run([CV, {"exclude": IsolationForest()}, Ridge()], (X, Y), workspace_path=tmp_path, save_charts=False, verbose=0)

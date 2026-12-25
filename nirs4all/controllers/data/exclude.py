@@ -310,6 +310,11 @@ class ExcludeController(OperatorController):
         def resolve(filter_def: Any) -> SampleFilter:
             filter_obj = resolve_sample_filter(filter_def)
             if filter_obj is None:
+                if callable(getattr(filter_def, "fit_predict", None)) and not isinstance(filter_def, type):  # IsolationForest and the other detectors of scikit-learn
+                    raise TypeError(
+                        f"exclude takes a filter of nirs4all, not {type(filter_def).__name__}. For outliers in the spectra, use XOutlierFilter of "
+                        "n4m.roles, with method='isolation_forest', 'lof' or 'mahalanobis'."
+                    )
                 raise TypeError(
                     f"Exclude filter must be a SampleFilter instance, "
                     f"got {type(filter_def).__name__}"

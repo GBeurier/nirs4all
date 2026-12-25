@@ -89,6 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   space of a parameter (`"logg": True`), in `concat_transform`, beside `transformer` in `sample_augmentation`,
   in a nested component (`"param"` in place of `"params"`) and at the root of a recipe (`random_stat`).
   `target_size` and the other options of a balance give one without `balance`.
+- **Recheck a recipe with `RFECV()`, `RFE()`, `KMeans()` or a `Pipeline` that ends with one of them before a model.**
+  It runs as a second model, as in SDK 1.10.0, and the next model gets the data without it. A warning now says so and
+  names `{"preprocessing": RFECV(...)}`, which makes it a step.
+- An outlier detector of scikit-learn in `exclude` is refused with the name of the filter to use, `XOutlierFilter`.
 - **An argument that the text of a recipe cannot hold is refused**, for example
   `RandomForestRegressor(random_state=np.random.RandomState(4))`, a lambda, a set or a `Path`. The message names the class, the argument and what to write: `random_state=4`. The same
   holds for a splitter beside a choice or a range. SDK 1.10.0 stopped too, with an unclear message.

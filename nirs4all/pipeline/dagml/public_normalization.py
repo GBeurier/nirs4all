@@ -7,7 +7,12 @@ must not become a model merely because it also exposes ``predict``.
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
+
+from sklearn.base import ClusterMixin
+from sklearn.feature_selection import SelectorMixin
+from sklearn.pipeline import Pipeline
 
 from nirs4all.operators.models.base import BaseModelOperator
 from nirs4all.operators.models.residual import ResidualModel
@@ -22,7 +27,7 @@ def normalize_model_steps(steps: list[Any]) -> list[Any]:
     explicit transform/model payloads. Branch order and metadata are preserved.
     """
     normalized: list[Any] = []
-    for step in steps:
+    for index, step in enumerate(steps):
         if isinstance(step, list):
             substeps = normalize_model_steps(step)
             if substeps and _is_linear_subpipeline(substeps):
@@ -43,10 +48,28 @@ def normalize_model_steps(steps: list[Any]) -> list[Any]:
             and callable(getattr(step, "fit", None))
             and callable(getattr(step, "predict", None))
         ):
+            _warn_step_counted_as_model(step, steps[index + 1:])
             normalized.append({"model": step})
         else:
             normalized.append(step)
     return normalized
+
+
+def _warn_step_counted_as_model(step: Any, later: list[Any]) -> None:
+    """Say once in a run that RFECV() or KMeans() before a model is a second model, not a step of the first one."""
+    from .native_workspace_projection import RUN_ATTEMPT
+
+    attempt = RUN_ATTEMPT.get()
+    if attempt is None or attempt.get("step_counted_as_model"):
+        return
+    others = [other for item in later for other in (item["_or_"] if isinstance(item, dict) and isinstance(item.get("_or_"), list) else [item])]
+    if (isinstance(step[-1] if isinstance(step, Pipeline) else step, (ClusterMixin, SelectorMixin))
+            and any("model" in other if isinstance(other, dict) else hasattr(other, "predict") for other in others)):
+        attempt["step_counted_as_model"] = True
+        name = type(step).__name__
+        warnings.warn(f"{name} has `predict`, so it runs as a model of its own. The next model gets the data without this step. "
+                      f"To prepare the data of the next model, write {{'preprocessing': {name}(...)}}. To compare two models, write {{'model': {name}(...)}}.",
+                      UserWarning, stacklevel=2)
 
 
 def _is_linear_subpipeline(steps: list[Any]) -> bool:
