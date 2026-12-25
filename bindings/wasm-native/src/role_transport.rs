@@ -199,6 +199,9 @@ impl Estimator {
     pub fn transform(&self, _: &Context, x: MatrixRef) -> Transport<Matrix> {
         matrix(call("transform", &[self.0.clone(), x.into()])?)
     }
+    pub fn inverse_transform(&self, _: &Context, x: MatrixRef) -> Transport<Matrix> {
+        matrix(call("inverse", &[self.0.clone(), x.into()])?)
+    }
     pub fn predict(&self, _: &Context, x: MatrixRef) -> Transport<Matrix> {
         matrix(call("predict", &[self.0.clone(), x.into()])?)
     }

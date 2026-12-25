@@ -153,6 +153,7 @@ export function bindOperations(methods, native, options, inspectState) {
     dispose: (model) => model.dispose(),
     fit: (model, x, { y, ...inputs }) => model.fit(x, y, inputs),
     transform: (model, x) => model.transform(x),
+    inverse: (model, x) => model.inverseTransform(x),
     predict: (model, x) => model.predict(x),
     labels: (model, x) => JSON.stringify(model.predictLabels(x)),
     classes: (model) => JSON.stringify(model.classes()),
