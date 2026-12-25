@@ -37,6 +37,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle.archived_classes import read_recipe
 from nirs4all.pipeline.bundle.loader import BundleLoader as HeldBundleLoader
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
+from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.random_state import default_run_generators
 
@@ -168,7 +169,7 @@ def _bundle_training_spec(source: SourceSpec | BundleLoader, *, opened_source: N
             capability="dagml_full_retrain_training_spec",
         )
 
-    return resolved_path, read_recipe(steps, saved_by), source_sha256, hashlib.sha256(payload_bytes).hexdigest()
+    return resolved_path, read_recipe(decode_constructor_value(steps), saved_by), source_sha256, hashlib.sha256(payload_bytes).hexdigest()
 
 
 

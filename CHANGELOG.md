@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that holds another one**, for example `RandomForestRegressor(random_state=np.random.RandomState(4))`, a set,
   a `Path` or `np.log1p`. The message names the class, the argument and what to write: `random_state=4`. The same
   holds for a splitter beside a choice or a range. SDK 1.10.0 stopped too, with an unclear message.
+- `retrain` accepts a model with number keys in a parameter, such as `class_weight={0: 1, 1: 5}`. The exported
+  file held the keys as text, and scikit-learn stopped, as with SDK 1.10.0. Export such a model again: a file
+  that already exists keeps its text keys.
 - **Recheck a `sample_augmentation` with an entry such as `{"StandardScaler": {}}`**, the
   form of a former page of the guide. SDK 1.10.0 ran it without any augmentation and
   without a message. It is now refused. Write `{"class": "sklearn.preprocessing.StandardScaler"}`.

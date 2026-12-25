@@ -10,8 +10,8 @@ import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.model_selection import GridSearchCV, KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
 
@@ -97,3 +97,15 @@ def test_a_random_state_of_the_splitter_alone_still_runs(tmp_path):
         predicted[test] = Ridge().fit(X[train], Y[train]).predict(X[test])
     with _run([folds, Ridge()], tmp_path) as result:
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((predicted - Y) ** 2)), rel=1e-5)
+
+
+@pytest.mark.parametrize("model", [LogisticRegression(class_weight={0: 1, 1: 40}), make_pipeline(LogisticRegression(class_weight={0: 1, 1: 40})),
+                                   GridSearchCV(LogisticRegression(), {"class_weight": [{0: 1, 1: 40}]})], ids=["alone", "pipeline", "search"])
+def test_a_class_weight_with_number_keys_can_be_trained_again(tmp_path, model):
+    labels = (Y > np.quantile(Y, 0.8)).astype(int)
+    with _run([KFold(3), model], tmp_path, (X, labels)) as result:
+        score, path = result.cv_best_score, result.export(tmp_path / "model.n4a")
+    for again in ("again.n4a", "third.n4a"):
+        with nirs4all.retrain(path, (X, labels), verbose=0, save_charts=False) as trained:
+            assert trained.cv_best_score == score
+            path = trained.export(tmp_path / again)
