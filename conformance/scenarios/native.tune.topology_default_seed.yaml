@@ -1,0 +1,40 @@
+schema: nirs4all.test-scenario.v0
+id: native.tune.topology_default_seed
+title: "A search without a seed uses the seed 0 of every host"
+families: [T04, T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_structural_hpo_preprocessing_chains.py"
+  adaptation: "The data of host.tune.topology, with its two group folds declared, and the Methods scaler and models."
+route: native
+data: data/composition_batches_12x3.record.json
+query: data/composition_batches.query.json
+operations: [fit, export, load, predict]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - _or_: [null, {class: "n4m:preprocessing.scaling.standard_scale"}]
+    - model:
+        _or_:
+          - {class: "n4m:models.regularized.ridge", params: {scale_x: false}}
+          - {class: "n4m:models.pls.pls_regression", params: {scale_x: false, scale_y: false}}
+  tuning:
+    engine: n4m
+    sampler: random
+    n_trials: 24
+    space:
+      model.alpha: [0.125, 8.0]
+      model.n_components: {type: int, low: 1, high: 2}
+# 24 trials miss the best combination of native.tune.topology: another seed gives another winner.
+expect:
+  outcome: run
+  anchor: anchors/native.tune.topology_default_seed.json
+  search: {atol: 1.0e-10}
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

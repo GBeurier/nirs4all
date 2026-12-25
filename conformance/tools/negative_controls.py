@@ -73,6 +73,21 @@ def c_penalty(o):
     outcome(o["fit"])["parameter_patches"][0]["value"] = 16.0
 
 
+def c_trial(index, field, value):
+    def fault(o):
+        outcome(o["fit"])["variant_records"][index][field] = value
+
+    return fault
+
+
+def c_trial_value(o):
+    outcome(o["fit"])["variant_records"][6]["choices"][-1]["params"]["alpha"] = 8.0
+
+
+def c_best_trial(o):
+    outcome(o["fit"])["diagnostics"]["tuning"]["best_trial"] = 14
+
+
 def c_swap_ranked(o):
     ranked = next(iter(outcome(o["fit"])["execution_bundle"]["selections"].values()))["ranked_candidates"]
     ranked[0]["score"], ranked[1]["score"] = ranked[1]["score"], ranked[0]["score"]
@@ -685,6 +700,10 @@ CONTROLS = [
     ("host.transfer.frozen", "First model kept", c_other_replay("first_model_kept"), ["replay.refit_on_every_row"]),
     ("host.transfer.then_full", "Scaler of the first model kept", c_other_replay("transfer_alone"), ["replay.refit_on_every_row"]),
     ("host.tune.topology", "Refit prediction + 1e-4", c_refit_value_single, ["replay.refit_on_every_row"]),
+    ("native.tune.topology", "Another value tried", c_trial_value, ["search.proposals"]),
+    ("native.tune.topology", "Pooled score given for a trial", c_trial(6, "score", 0.4227997006143069), ["search.scores"]),
+    ("native.tune.topology", "Last of three equal trials wins", c_best_trial, ["search.best_trial"]),
+    ("native.tune.topology_pruned", "Pruned trial reported as scored", c_trial(10, "status", "scored"), ["search.scores"]),
     ("native.generator.constraints", "A pair that a constraint removes is ranked", c_removed_pair_ranked, ["selection.ranked_scores"]),
     ("native.generator.grid", "One generated pipeline missing", c_pipeline_not_expanded, ["selection.ranked_scores"]),
     ("native.generator.range_dict", "OOF of a pipeline that was not selected", c_other_pipeline, ["oof.values_by_id"]),

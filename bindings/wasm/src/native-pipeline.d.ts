@@ -9,6 +9,12 @@ export interface DslTrainingRecipe {
   dsl: unknown;
   generation?: { profile: string; seed?: number | null; entropy?: number };
   selection?: { metric: string; objective?: 'minimize' | 'maximize' };
+  /** One search over the pipelines and the numeric parameters `model.<name>` of their models. */
+  tuning?: {
+    engine: 'n4m'; sampler?: string; pruner?: string; seed?: number; metric?: string; direction?: 'minimize' | 'maximize';
+    n_trials?: number;
+    space: Record<`model.${string}`, number[] | { type: 'int' | 'float'; low: number; high: number; step?: number; log?: boolean }>;
+  };
   refit?: true;
 }
 export interface NativeStackRecipe extends BrowserStackRecipe {

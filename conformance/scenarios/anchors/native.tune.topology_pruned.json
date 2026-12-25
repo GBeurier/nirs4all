@@ -1,0 +1,252 @@
+{
+ "provenance": {
+  "kind": "independent-reference",
+  "source": "tools/derive_composition_scenarios.py: scikit-learn, every proposal on the two folds",
+  "numpy": "2.4.6",
+  "scikit_learn": "1.9.1",
+  "shares_component": "the proposals and the pruned trials come from the Methods optimiser, through the Python SDK"
+ },
+ "trials": [
+  {
+   "steps": [
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 1
+   },
+   "status": "scored",
+   "score": 3.7656581753295573
+  },
+  {
+   "steps": [
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.04695572807841643
+   },
+   "status": "scored",
+   "score": 1.9131217221468186
+  },
+  {
+   "steps": [
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.01241938939150163
+   },
+   "status": "scored",
+   "score": 0.7634291008734254
+  },
+  {
+   "steps": [
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 1.339111736424922
+   },
+   "status": "scored",
+   "score": 3.57604604684932
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 2
+   },
+   "status": "scored",
+   "score": 2.27058122973086
+  },
+  {
+   "steps": [
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 2
+   },
+   "status": "scored",
+   "score": 3.7970938537168064
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.03129039481766088
+   },
+   "status": "scored",
+   "score": 0.42176651265732623
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 1
+   },
+   "status": "scored",
+   "score": 3.1194255612088266
+  },
+  {
+   "steps": [
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 1
+   },
+   "status": "scored",
+   "score": 3.7656581753295573
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 1
+   },
+   "status": "scored",
+   "score": 3.1194255612088266
+  },
+  {
+   "steps": [
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.9906098314145054
+   },
+   "status": "pruned"
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.5664854760653474
+   },
+   "status": "scored",
+   "score": 1.0988176512388703
+  },
+  {
+   "steps": [
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.351263096165505
+   },
+   "status": "pruned"
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 1.8848529164997931
+   },
+   "status": "scored",
+   "score": 2.0337209291483127
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.06376508858155266
+   },
+   "status": "scored",
+   "score": 0.38705323524684604
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.08028269527883716
+   },
+   "status": "scored",
+   "score": 0.3800327393524574
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.033108847949917
+   },
+   "status": "scored",
+   "score": 0.4191308896899699
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.022792942161694633
+   },
+   "status": "scored",
+   "score": 0.4351121650684262
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.regularized.ridge"
+   ],
+   "params": {
+    "alpha": 0.04352178477865353
+   },
+   "status": "scored",
+   "score": 0.4055765238901712
+  },
+  {
+   "steps": [
+    "n4m:preprocessing.scaling.standard_scale",
+    "n4m:models.pls.pls_regression"
+   ],
+   "params": {
+    "n_components": 1
+   },
+   "status": "pruned"
+  }
+ ],
+ "best_trial": 15,
+ "selection": {
+  "ranked_scores": [
+   0.39834981857242197
+  ]
+ },
+ "oof": {
+  "r0": -6.2877619434363226,
+  "r1": 0.8818489054663294,
+  "r2": 2.5495133954713562,
+  "r3": 0.8856782838059621,
+  "r4": -0.9889858988054543,
+  "r5": 1.280002656898895,
+  "r6": 3.943711137734178,
+  "r7": 0.02782766058825127,
+  "r8": 1.1204919263012445,
+  "r9": 2.5520612803127087,
+  "r10": -0.3783577711815924,
+  "r11": -2.9957944691071017
+ },
+ "replay": {
+  "sample_ids": [
+   "q2",
+   "q0",
+   "q1"
+  ],
+  "values": [
+   2.886471156160061,
+   -0.25115497594760045,
+   -3.59774172070684
+  ]
+ }
+}

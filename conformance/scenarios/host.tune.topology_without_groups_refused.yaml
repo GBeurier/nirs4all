@@ -36,10 +36,10 @@ expect:
   outcome: {refused: "requires an explicit GroupKFold split with group_by metadata"}
 hosts:
   r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the R SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models, and only with GroupKFold; the search of native.tune.topology accepts every split when the rows have no groups"}
   octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models, and only with GroupKFold; the search of native.tune.topology accepts every split when the rows have no groups"}
   node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models, and only with GroupKFold; the search of native.tune.topology accepts every split when the rows have no groups"}
   rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models, and only with GroupKFold; the search of native.tune.topology accepts every split when the rows have no groups"}

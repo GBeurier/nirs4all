@@ -138,8 +138,6 @@ fn needs_split(request: &TrainingRequest) -> bool {
         .is_some_and(|split| split.controller_id.is_some() && split.fold_set.is_none())
 }
 
-/// PLAN resolves the native splitter once, before request fingerprinting.
-/// The returned controller registry owns the handles used by data operations.
 /// The operands of the dataset, for each data input of the request.
 fn operand_bindings(
     request: &TrainingRequest,
@@ -156,6 +154,8 @@ fn operand_bindings(
         .collect()
 }
 
+/// PLAN resolves the native splitter once, before request fingerprinting.
+/// The returned controller registry owns the handles used by data operations.
 fn prepare_operation(
     request: &mut TrainingRequest,
     provider: &DatasetPackageMethodsProvider,

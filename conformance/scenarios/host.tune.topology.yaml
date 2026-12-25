@@ -42,10 +42,10 @@ expect:
   cross_host: {numeric_atol: 1.0e-6}
 hosts:
   r:
-    pending: {refused: "the R SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the R SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it"}
   octave:
-    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the Octave SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it"}
   node:
-    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the JavaScript SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it"}
   rust:
-    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "The public tune function searches the components and the scaling of one PLS; it takes no topology"}
+    pending: {refused: "the Rust SDK has no public function for this recipe", gap: "Only Python searches scikit-learn models; native.tune.topology is the same search with Methods operators, and every SDK passes it"}

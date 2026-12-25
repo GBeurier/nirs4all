@@ -1,6 +1,6 @@
 schema: nirs4all.test-scenario.v0
 id: native.option.finetune_params_refused
-title: "`finetune_params` in a portable recipe is refused; the search is the operation `tune`"
+title: "`finetune_params` in a portable recipe is refused; `tuning` beside `dsl` is the search of every host"
 families: [T03]
 origin:
   kind: legacy
@@ -17,4 +17,4 @@ recipe:
     - model: {class: "n4m:models.pls.pls_regression", params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}
       finetune_params: {n_trials: 4, sampler: tpe, metric: rmse}
 expect:
-  outcome: {refused: "key `tuning`: the training request carries no tuning search"}
+  outcome: {refused: "key `tuning`: a search inside each training fold is not available here; write `tuning` beside `dsl`"}

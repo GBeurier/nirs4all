@@ -1,0 +1,27 @@
+schema: nirs4all.test-scenario.v0
+id: native.tune.topology_no_folds_refused
+title: "A search on grouped rows without folds is refused"
+families: [T04, T05]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/api/test_structural_hpo_preprocessing_chains.py"
+  adaptation: "The data of host.tune.topology, with its two group folds declared, and the Methods scaler and models."
+route: native
+data: data/composition_batches_12x3.record_no_folds.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - _or_: [null, {class: "n4m:preprocessing.scaling.standard_scale"}]
+    - model:
+        _or_:
+          - {class: "n4m:models.regularized.ridge", params: {scale_x: false}}
+          - {class: "n4m:models.pls.pls_regression", params: {scale_x: false, scale_y: false}}
+  tuning:
+    engine: n4m
+    n_trials: 4
+    space:
+      model.alpha: [0.125, 8.0]
+      model.n_components: {type: int, low: 1, high: 2}
+expect:
+  outcome: {refused: "keeps them together"}

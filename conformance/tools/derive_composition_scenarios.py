@@ -274,6 +274,80 @@ def topology_search(data: Path, anchors: Path) -> None:
     print("topology search", choices[best], sorted(ranks))
 
 
+# The proposals of the Methods optimiser, from runs of the Python SDK 1.11 with the settings of
+# each scenario: the structure (0: ridge, 1: PLS, 2: scaler and ridge, 3: scaler and PLS) and the
+# value of its one parameter, then the pruned trials, and the score that Python gives to the winner:
+# the mean of the folds and the pooled rows. The scores and the predictions are computed here, in
+# double precision. Python reads single-precision spectra, so it agrees to 1e-6 only.
+PROPOSALS = {
+    "native.tune.topology": ([
+        (1, 1), (0, 0.125), (0, 0.125), (0, 8.0), (3, 2), (1, 2), (2, 0.125), (3, 1), (1, 1), (3, 1), (1, 1),
+        (2, 8.0), (0, 8.0), (1, 2), (2, 0.125), (3, 2), (3, 2), (1, 2), (2, 8.0), (1, 2), (2, 0.125),
+        (0, 0.125), (1, 2), (1, 1),
+    ], [], (0.3975127371822504, 0.42279982325042653)),
+    "native.tune.topology_default_seed": ([
+        (0, 8.0), (1, 1), (0, 0.125), (3, 1), (2, 8.0), (3, 1), (3, 2), (1, 2), (1, 2), (3, 2), (0, 8.0),
+        (1, 2), (1, 1), (0, 0.125), (3, 1), (1, 1), (3, 1), (0, 8.0), (0, 8.0), (2, 8.0), (0, 8.0), (1, 1),
+        (0, 0.125), (3, 2),
+    ], [], (2.2705810986994037, 2.282840639970349)),
+    "native.tune.topology_pruned": ([
+        (1, 1), (0, 0.04695572807841643), (0, 0.01241938939150163), (0, 1.339111736424922), (3, 2), (1, 2),
+        (2, 0.03129039481766088), (3, 1), (1, 1), (3, 1), (0, 0.9906098314145054), (2, 0.5664854760653474),
+        (0, 0.351263096165505), (2, 1.8848529164997931), (2, 0.06376508858155266), (2, 0.08028269527883716),
+        (2, 0.033108847949917), (2, 0.022792942161694633), (2, 0.04352178477865353), (3, 1),
+    ], [10, 12, 19], (0.38003265843914236, 0.39834980024675093)),
+}
+
+
+def native_topology_search(data: Path, anchors: Path) -> None:
+    raw, query = (json.loads((data / f"composition_batches{name}.json").read_text()) for name in ("_12x3", ".query"))
+    x, new, batches = np.asarray(raw["x"]), np.asarray(query["x"]), raw["metadata"]["batch"]
+    held = [rows.tolist() for _, rows in GroupKFold(2).split(x, groups=batches)]
+    folds = {IDS[i]: f"fold{k}" for k, rows in enumerate(held) for i in rows}
+    record = json.loads((data / "native_dense_14x3.json").read_text())
+    record["origin_ids"], record["fold_ids"] = IDS, [folds[i] for i in IDS]
+    dataset = record["dataset"]
+    dataset["sample_ids"] = dataset["sources"][0]["sample_ids"] = IDS
+    dataset["sources"][0]["array"] = {"dtype": "float64", "shape": list(x.shape), "values": x.tolist()}
+    dataset["y"] = {"dtype": "float64", "shape": [ROWS], "values": Y.tolist()}
+    dataset["groups"] = {"dtype": "<U2", "shape": [ROWS], "values": batches}
+    dataset["partitions"] = {"dtype": "<U5", "shape": [ROWS], "values": ["train"] * ROWS}
+    write(data / "composition_batches_12x3.record.json", record)
+    write(data / "composition_batches_12x3.record_no_folds.json", {**record, "fold_ids": [None] * ROWS})
+
+    def predictor(structure, value):
+        model = PLSRegression(value, scale=False) if structure % 2 else Ridge(value)
+        steps = [StandardScaler(), model] if structure > 1 else [model]
+        return lambda rows, new: make_pipeline(*steps).fit(x[rows], Y[rows]).predict(new).ravel()
+
+    for name, (proposals, pruned, python) in PROPOSALS.items():
+        runs = [cross_validated(held, predictor(*proposal), x) for proposal in proposals]
+        ranks = [np.mean([rmse([v - Y[IDS.index(i)] for i, v in fold.items()]) for fold in run["folds"].values()]) for run in runs]
+        best = min((i for i in range(len(runs)) if i not in pruned), key=lambda i: ranks[i])
+        assert np.allclose((ranks[best], runs[best]["rmse"]), python, rtol=0, atol=1e-6), name
+        trials = [
+            {
+                "steps": ["n4m:preprocessing.scaling.standard_scale"] * (structure > 1)
+                + ["n4m:models.pls.pls_regression" if structure % 2 else "n4m:models.regularized.ridge"],
+                "params": {"n_components" if structure % 2 else "alpha": value},
+                **({"status": "pruned"} if i in pruned else {"status": "scored", "score": float(ranks[i])}),
+            }
+            for i, (structure, value) in enumerate(proposals)
+        ]
+        write(anchors / f"{name}.json", {
+            "provenance": provenance(
+                "scikit-learn, every proposal on the two folds",
+                shares_component="the proposals and the pruned trials come from the Methods optimiser, through the Python SDK",
+            ),
+            "trials": trials,
+            "best_trial": best,
+            "selection": {"ranked_scores": [runs[best]["rmse"]]},
+            "oof": runs[best]["average"],
+            "replay": {"sample_ids": QUERY_IDS, "values": predictor(*proposals[best])(list(range(ROWS)), new).tolist()},
+        }, 1)
+        print(name, best, proposals[best], ranks[best], runs[best]["rmse"])
+
+
 # ---------------------------------------------------------------- generators, all hosts
 
 
@@ -588,6 +662,7 @@ def main() -> None:
     residual(data, anchors)
     transfer(data, anchors)
     topology_search(data, anchors)
+    native_topology_search(data, anchors)
     generators(root, anchors)
     expanded_recipes(root, anchors)
     absent_source(data, anchors)

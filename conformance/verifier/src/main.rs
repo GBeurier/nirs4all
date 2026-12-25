@@ -341,6 +341,34 @@ fn check_selection(outcome: &Value, anchor: &Value, spec: &Value, checks: &mut C
     }
 }
 
+/// Every trial of a search: its steps, its parameters, its status and its score.
+fn check_search(outcome: &Value, anchor: &Value, spec: &Value, checks: &mut Checks) {
+    let atol = spec["atol"].as_f64().unwrap_or(0.0);
+    let close = |found: &Value, want: &Value, atol: f64| match (number(found), number(want)) {
+        (Some(found), Some(want)) => (found - want).abs() <= atol,
+        (found, want) => found == want,
+    };
+    let trials = outcome["variant_records"].as_array().cloned().unwrap_or_default();
+    let expected = anchor["trials"].as_array().cloned().unwrap_or_default();
+    let count = !expected.is_empty() && trials.len() == expected.len();
+    let first = |same: &dyn Fn(&Value, &Value) -> bool| trials.iter().zip(&expected).position(|(found, want)| !same(found, want));
+    let other = first(&|found, want| {
+        let steps = found["choices"].as_array().cloned().unwrap_or_default();
+        let operators: Vec<&Value> = steps.iter().map(|step| &step["operator"]).collect();
+        let params = steps.last().map_or(&Value::Null, |model| &model["params"]);
+        operators.into_iter().eq(want["steps"].as_array().into_iter().flatten())
+            && want["params"].as_object().is_some_and(|wanted| wanted.iter().all(|(name, value)| close(&params[name], value, 1e-12)))
+    });
+    push(checks, "search.proposals", count && other.is_none(), format!("{} trials, first other trial {other:?}", trials.len()));
+    let other = first(&|found, want| found["status"] == want["status"] && close(&found["score"], &want["score"], atol));
+    push(checks, "search.scores", count && other.is_none(), format!("first other trial {other:?}, atol {atol}"));
+    let summary = &outcome["diagnostics"]["tuning"];
+    let best = &anchor["best_trial"];
+    let score = &expected.get(best.as_u64().unwrap_or(0) as usize).unwrap_or(&Value::Null)["score"];
+    let ok = !best.is_null() && &summary["best_trial"] == best && close(&summary["best_value"], score, atol);
+    push(checks, "search.best_trial", ok, format!("{} {}", summary["best_trial"], summary["best_value"]));
+}
+
 /// Declared label of one row; None when the mask marks it unobserved.
 type Labels = BTreeMap<String, Vec<Option<f64>>>;
 
@@ -983,6 +1011,9 @@ fn check_outcome(outcome: &Value, anchor: &Value, data: &Value, labels: &Labels,
     let wanted = |field: &str| expect.get(field).filter(|v| !v.is_null());
     if let Some(spec) = wanted("selection") {
         check_selection(outcome, anchor, spec, checks);
+    }
+    if let Some(spec) = wanted("search") {
+        check_search(outcome, anchor, spec, checks);
     }
     if let Some(want) = wanted("warnings") {
         push(checks, "outcome.warnings", &outcome["warnings"] == want, format!("{}", outcome["warnings"]));

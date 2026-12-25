@@ -64,10 +64,15 @@ Limits of the shared functions:
 
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
-| Search the parameters of any model | `nirs4all.run` with `finetune_params` or `tuning` | — | — | — |
+| Search the pipelines and the parameters of their models | `nirs4all.run` with `tuning`, `core.run_pipeline` with `tuning` in the recipe | `nirs4all_run_pipeline` with `tuning` in the recipe | `runPipeline` with `tuning` in the recipe | `runPipeline` in Node.js with `tuning` in the recipe |
+| Search the parameters inside each training fold | `nirs4all.run` with `finetune_params` | — | — | — |
 | Native search | `core.tune` | `nirs4all_tune` | `tune` | `tune` in Node.js, `tuneBrowser` in a browser |
 | Resume a study | `core.resume_tuning` | `nirs4all_resume_tuning` | `resumeTuning` | `resume()` of the result |
 | Make a list of parameter combinations | `core.generate` | `nirs4all_generate` | `generate` | `generate` in Node.js |
+
+`tuning` in the recipe takes Methods operators. See
+[Search pipelines and parameters](native_pipeline_contract.md#search-pipelines-and-parameters).
+The search with scikit-learn models and with `optuna` is in Python only.
 
 The native search has a fixed content: a PLS model with one to three components and
 its scaling, at most 256 trials. It is the same in all languages.
