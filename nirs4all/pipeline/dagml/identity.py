@@ -4,8 +4,8 @@ The integer ``sample`` column is an internal storage key. Preserve the declared
 row identity from IO when available. Otherwise mint a content-derived ID.
 The resolver uses the bidirectional map to look up DAG rows by ID.
 
-Wire ids use ``.`` separators: dag-ml-data ids validate as ``[A-Za-z0-9_.-]`` (≤128
-bytes) and **reject** ``:`` (that is dag-ml's graph-id style, not a data id).
+A name is any text of 1 to 128 characters without a control character, as in
+dag-ml-data. It is compared character for character and never changed.
 
 The two grains diverge for augmented rows: an augmented child gets its own
 ``observation_id`` (feature-level, one per stored row) while its ``sample_id`` stays the
@@ -28,13 +28,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
 
-_ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,128}\Z")
+_ID_RE = re.compile(r"(?=.*\S)[^\x00-\x1f\x7f-\x9f]{1,128}")
 
 
 def validate_data_id(wire: str) -> str:
     """Return ``wire`` if it is a legal dag-ml-data id, else raise ``ValueError``."""
-    if not _ID_RE.match(wire):
-        raise ValueError(f"invalid dag-ml-data id {wire!r}: must match {_ID_RE.pattern} (alnum + '_.-', no ':', ≤128 bytes)")
+    if not _ID_RE.fullmatch(wire):
+        raise ValueError(f"invalid name {wire!r}: use a text of 1 to 128 characters, without a control character such as a tab or a line break")
     return wire
 
 
@@ -126,7 +126,7 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
         unique = len(set(names)) == len(names)
         if role == "observation_id" and not unique:
             raise ValueError("Declared observation_id identity must be unique for each observation. Supply a distinct observation_id for repeated samples.")
-        # DAG-ML accepts no name with a space or an accent. The rows then get generated IDs, and the metadata keep the names.
+        # Rows with a name that DAG-ML refuses get generated IDs, and the metadata keep the names.
         if unique and all(isinstance(name, str) and _ID_RE.fullmatch(name) for name in names):
             declared = dict(zip(base, names, strict=False))
     if sample_ids is not None:

@@ -39,7 +39,7 @@ def test_identity_roundtrip_is_stable_and_legal(regression_dataset) -> None:
     assert len(identity.identities) == len(sample_ints)
     for sample_int in sample_ints:
         assert identity.to_int(identity.to_wire(sample_int)) == sample_int
-    # Every wire id is a legal dag-ml-data id (alnum + '_.-', no ':').
+    # Every wire id is a legal dag-ml-data name.
     legal = re.compile(r"^[A-Za-z0-9_.\-]{1,128}\Z")
     for observation_id in identity.observation_ids():
         assert legal.match(observation_id), observation_id

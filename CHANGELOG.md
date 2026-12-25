@@ -629,6 +629,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1.131. Do not compare `cv_best_score` between the two versions. The scores in a
   prediction row count each row: `result.best["test_score"]` is 1.386 here, and
   was 1.131 in 1.10.0.
+- Any text names a sample, a group or an experimental unit: 1 to 128 characters, with
+  spaces, accents, `/`, `|` or `:`, without a tab or a line break. A multimodal dataset
+  with such names was refused. In a table, the rows got generated IDs; predictions now
+  have the names.
 - A multimodal cohort can have the same group in its training and in its test data,
   such as the same plants at a later date. The run was refused. It now gives a warning
   with the number of shared groups, as for a table: the folds keep each group together,

@@ -166,10 +166,17 @@ def test_partial_source_recipe_cannot_hide_independent_fit_or_unweighted_encoder
         controller_manifests(dsl)
 
 
-@pytest.mark.parametrize("unit", ["plant with spaces", "plante_é", "a" * 129])
-def test_general_io_labels_have_clear_native_group_profile_preflight(unit: str) -> None:
+@pytest.mark.parametrize("unit", ["plant with spaces", "plante_é"])
+def test_any_text_names_an_experimental_unit(unit: str) -> None:
     dataset = _dataset(units=[unit, unit, "b", "b"])
-    with pytest.raises(ValueError, match="Group scoring requires ASCII"):
+    contract = experimental_unit_contract(dataset, _Identity(), [0, 1, 2, 3], target_values=dataset.cohort.y, target_names=["a"])
+    assert contract is not None and contract["independent_unit_ids"] == [unit, unit, "b", "b"]
+
+
+@pytest.mark.parametrize("unit", ["a" * 129, "a\tb"])
+def test_a_unit_name_that_dag_ml_refuses_is_refused(unit: str) -> None:
+    dataset = _dataset(units=[unit, unit, "b", "b"])
+    with pytest.raises(ValueError, match="1 to 128 characters"):
         experimental_unit_contract(dataset, _Identity(), [0, 1, 2, 3], target_values=dataset.cohort.y, target_names=["a"])
 
 

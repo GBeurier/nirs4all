@@ -10,12 +10,12 @@ tests/integration/api/test_cv_weight_warm_start.py
 tests/integration/api/test_dagml_chart_projection.py
 tests/integration/api/test_dagml_measured_diagram.py
 tests/integration/api/test_dagml_native_methods_lane.py::test_a_refusal_names_the_row_with_a_value_that_is_not_finite[-inf]
+tests/integration/api/test_dagml_native_methods_lane.py::test_a_refusal_names_the_row_with_a_value_that_is_not_finite[inf]
+tests/integration/api/test_dagml_native_methods_lane.py::test_a_refusal_names_the_row_with_a_value_that_is_not_finite[nan]
 tests/integration/api/test_dagml_native_methods_lane.py::test_matrices_as_bytes_equal_the_json_form_bit_by_bit[joined]
 tests/integration/api/test_dagml_native_methods_lane.py::test_matrices_as_bytes_equal_the_json_form_bit_by_bit[mixed]
 tests/integration/api/test_dagml_native_methods_lane.py::test_matrices_as_bytes_equal_the_json_form_bit_by_bit[native]
 tests/integration/api/test_dagml_native_methods_lane.py::test_matrix_bytes_keep_the_numbers_of_any_layout
-tests/integration/api/test_dagml_native_methods_lane.py::test_a_refusal_names_the_row_with_a_value_that_is_not_finite[inf]
-tests/integration/api/test_dagml_native_methods_lane.py::test_a_refusal_names_the_row_with_a_value_that_is_not_finite[nan]
 tests/integration/api/test_dagml_parent_run.py
 tests/integration/api/test_dagml_session_defaults.py
 tests/integration/api/test_dagml_workspace_chains.py::test_corrupted_workspace_artifact_is_rejected_before_deserialization
@@ -154,6 +154,7 @@ tests/integration/api/test_portable_predictor_archive.py::test_reader_reuses_the
 tests/integration/api/test_public_runner_science.py
 tests/integration/api/test_recipe_forms.py
 tests/integration/api/test_root_table_options.py
+tests/integration/api/test_sample_names.py
 tests/integration/api/test_source_list_inputs.py
 tests/integration/api/test_step_options.py
 tests/integration/api/test_step_roles.py

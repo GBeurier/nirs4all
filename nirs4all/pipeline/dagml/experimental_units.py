@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import copy
 import inspect
-import re
 from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
+
+from .identity import validate_data_id
 
 
 def experimental_unit_metadata(dataset: Any) -> dict[str, dict[int, str]]:
@@ -41,8 +42,8 @@ def experimental_unit_contract(dataset: Any, identity: Any, sample_ints: list[in
         raise ValueError("experimental-unit influence requires exact IO row identities")
     if any(cohort.partitions[row] != "train" for row in sample_ints):
         raise ValueError("experimental-unit descriptor may contain only Train rows")
-    if any(not isinstance(unit, str) or re.fullmatch(r"[A-Za-z0-9_.:\-]{1,128}", unit) is None for unit in units):
-        raise ValueError("experimental-unit Group scoring requires ASCII unit identifiers of at most 128 bytes (letters, digits, '_-.:'), without aliases")
+    for unit in units:
+        validate_data_id(unit)
     values = np.asarray(target_values, dtype=float).reshape(len(sample_ints), -1)
     if values.shape[1] != len(target_names) or not target_names or len(set(target_names)) != len(target_names):
         raise ValueError("experimental-unit target values must align to explicit target names")

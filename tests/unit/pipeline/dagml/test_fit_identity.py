@@ -72,7 +72,7 @@ def test_explicit_sample_ids_can_be_required() -> None:
     ("kwargs", "match"),
     [
         ({"sample_ids": ["same", "same"]}, "unique"),
-        ({"sample_ids": ["bad:id", "ok"]}, "invalid dag-ml-data id"),
+        ({"sample_ids": ["bad\tid", "ok"]}, "invalid name"),
         ({"sample_ids": ["s1"]}, "sample_ids length"),
         ({"groups": ["g1"]}, "groups length"),
         ({"metadata": {"site": ["a"]}}, "metadata column"),
