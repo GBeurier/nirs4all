@@ -63,6 +63,22 @@ the raw spectra, their SNV, and the detrended scaled spectra, side by side:
 `add` or `replace`, with the same result, as in Python. `{"_or_": [A, B, C], "pick": 2}` in
 the place of the list tries every pair of views.
 
+### Several filters in one `exclude`
+
+`exclude` removes training rows, in each fold and before the final model. It never removes
+a row to predict. With several filters, `mode` tells which rows go:
+
+```json
+{"exclude": [
+  {"class": "n4m:filters.y_outlier", "params": {"method": "zscore", "threshold": 3.0}},
+  {"class": "n4m:filters.high_leverage"}
+], "mode": "any"}
+```
+
+`any`, the default, removes the rows that one filter flags, and `all` the rows that every
+filter flags. All the filters learn from the rows that enter the step. Two `exclude` steps
+in a row differ: the second filter learns from the rows that the first one kept.
+
 ### Rows of a filter in their own branch
 
 A branch by filter sends the rows that a filter keeps to one chain of steps, and the

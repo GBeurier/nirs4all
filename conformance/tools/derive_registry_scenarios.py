@@ -164,6 +164,11 @@ def fit_predict(steps, model, x, y, rows, fit, reference):
             keep = outlier_mask(name, params, fx, fy, reference)
             removed.append(kept[~keep].tolist())
             fx, fy, kept = fx[keep], fy[keep], kept[keep]
+        elif name in ("any", "all"):  # every filter learns from the same rows
+            masks = [outlier_mask(*part, fx, fy, reference) for part in params]
+            keep = np.all(masks, axis=0) if name == "any" else np.any(masks, axis=0)
+            removed.append(kept[~keep].tolist())
+            fx, fy, kept = fx[keep], fy[keep], kept[keep]
         elif name == "row_branch":
             fx, qx, kept_rows = row_branch(params, fx, qx, reference)
             removed.append(kept[~kept_rows].tolist())
@@ -340,6 +345,9 @@ def native(out: Path) -> None:
     anchor("native.registry.zip_pairs", [("snv", {})], ("pls", {}), pairs, reg("generators", "generator_zip_paired"))
     drop_y = ("y_outlier", {"method": "zscore", "threshold": 1.5})
     anchor("native.registry.exclude_y", [drop_y, ("snv", {})], pls, [{}], reg("tags_exclude", "exclude_single_y_zscore"))
+    far = ("high_leverage", {"method": "pca", "n_components": 3, "threshold_multiplier": 1.1})
+    for mode in ("any", "all"):
+        anchor(f"native.exclude.{mode}", [(mode, [drop_y, far]), ("snv", {})], pls, [{}], reg("tags_exclude", f"exclude_multi_{mode}_y_and_x"))
     # Spectra that a float32 holds exactly: the Python SDK computes with float32 rows.
     exact = record(x.astype(np.float32).astype(float), y, ids, folds, parts)
     exact_query = {**query, "x": np.asarray(query["x"], dtype=np.float32).astype(float).tolist()}

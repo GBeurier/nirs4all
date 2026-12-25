@@ -61,9 +61,9 @@ use dag_ml_core::runtime::{
     NATIVE_ESTIMATOR_DESCRIPTOR_SCHEMA_VERSION_V1, NATIVE_ESTIMATOR_DESCRIPTOR_TYPE_V1,
 };
 use dag_ml_core::{
-    ArtifactId, ControllerId, DagMlError, LineageId, Phase, PredictionBlock, PredictionLevel,
-    PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RunId, VariantId,
-    ESTIMATOR_METHOD_PARAM,
+    ArtifactId, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId, Phase,
+    PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId, RegressionTargetBlock,
+    Result, RunId, VariantId, COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM,
 };
 
 /// Reserved node parameter carrying explicit, lineage-recorded unsafe opt-ins.
@@ -717,6 +717,9 @@ struct NodeMethod {
     allow_training_rows: bool,
     target_index: Option<usize>,
     declared: FitDeclarations,
+    /// The other filters of an `exclude` step, and how their marks are joined.
+    combined: Vec<NodeMethod>,
+    combined_mode: FilterMode,
 }
 
 impl NodeMethod {
@@ -798,9 +801,20 @@ impl NodeMethod {
             ));
         }
         let declared = FitDeclarations::parse(&info, params)?;
+        let others = match role {
+            N4mRole::SampleFilter => CombinedFilters::of(params)?,
+            _ => None,
+        };
+        let combined_mode = others.as_ref().map(|others| others.mode);
+        let combined = others
+            .iter()
+            .flat_map(|others| &others.filters)
+            .map(|other| Self::from_params(&other.params, node_id, role, catalog, saved))
+            .collect::<Result<Vec<_>>>()?;
         let mut typed = Vec::new();
         for (name, value) in params {
             if name == ESTIMATOR_METHOD_PARAM
+                || (name == COMBINED_FILTERS_PARAM && role == N4mRole::SampleFilter)
                 || name == METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM
                 || name == METHODS_ESTIMATOR_FIT_INPUTS_PARAM
                 || name == "native_target_index"
@@ -834,7 +848,14 @@ impl NodeMethod {
             allow_training_rows,
             target_index,
             declared,
+            combined,
+            combined_mode: combined_mode.unwrap_or_default(),
         })
+    }
+
+    /// The method of the node, then the other filters of an `exclude` step.
+    fn filters(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(&self.combined)
     }
 
     fn estimator(&self, context: &Context) -> Result<Estimator> {
@@ -1664,8 +1685,15 @@ impl MethodsEstimatorController {
             Phase::FitCv | Phase::Refit => {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
-                let estimator = method.fit(&context, &features.fit, &features.layout, task)?;
-                let keep = self.kept_training_rows(task, method, features, &context, &estimator)?;
+                // Every filter learns from the rows that enter the step.
+                let kept = |filter: &NodeMethod| {
+                    let estimator = filter.fit(&context, &features.fit, &features.layout, task)?;
+                    self.kept_training_rows(task, filter, features, &context, &estimator)
+                };
+                let mut keep = kept(method)?;
+                for other in &method.combined {
+                    method.combined_mode.join(&mut keep, &kept(other)?);
+                }
                 if !keep.contains(&true) {
                     return Err(DagMlError::RuntimeValidation(format!(
                         "native Methods sample filter `{}` removed every training row",
@@ -2484,11 +2512,13 @@ impl RuntimeController for MethodsEstimatorController {
         let method = NodeMethod::from_task(task, self.role, &self.shared.catalog)?;
         let features = self.input_features(task, provider)?;
         if features.mixed_targets
-            && (method.declared.sample_weight.is_some()
-                || method.declared.external_parameter.is_some()
-                || method.declared.groups.is_some()
-                || method.declared.fold_ids.is_some()
-                || method.declared.target_domain.is_some())
+            && method.filters().any(|method| {
+                method.declared.sample_weight.is_some()
+                    || method.declared.external_parameter.is_some()
+                    || method.declared.groups.is_some()
+                    || method.declared.fold_ids.is_some()
+                    || method.declared.target_domain.is_some()
+            })
         {
             return Err(DagMlError::RuntimeValidation(
                 "mixed-parent operands need an explicit inheritance policy".into(),
@@ -2585,7 +2615,8 @@ impl RuntimeController for MethodsEstimatorController {
             &self.shared.catalog,
             true,
         )?;
-        Ok(method.supervised())
+        let supervised = method.filters().any(NodeMethod::supervised);
+        Ok(supervised)
     }
 
     fn hydrate_artifact_payload(

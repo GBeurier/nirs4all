@@ -12,6 +12,8 @@
   marks new rows from their spectra. See
   [Rows of a filter in their own branch](docs/native_pipeline_contract.md#rows-of-a-filter-in-their-own-branch)
   for the refusals and for a branch without training rows.
+- A recipe in the DAG-ML DSL accepts several filters in `exclude`, with `mode: any` or `all`.
+  See [Several filters in one `exclude`](docs/native_pipeline_contract.md#several-filters-in-one-exclude).
 - A recipe in the DAG-ML DSL accepts `feature_augmentation`: the next step reads the
   entering columns, then those of each view, with the numbers of the Python SDK. A view of
   `concat_transform` can be `null`, which gives the entering columns. See
