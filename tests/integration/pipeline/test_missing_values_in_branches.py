@@ -1,0 +1,57 @@
+"""One empty or infinite cell must not empty a spectrum without a message. SDK 1.10.0 refused it in the same places."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from n4m import roles
+from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.impute import SimpleImputer
+from sklearn.model_selection import KFold, cross_val_predict
+from sklearn.pipeline import make_pipeline, make_union
+from sklearn.preprocessing import FunctionTransformer
+
+import nirs4all
+
+pytestmark = pytest.mark.sklearn
+
+PLACES: dict[str, Callable[[], list[Any]]] = {
+    "alone": lambda: [roles.SNV()],
+    "feature_augmentation": lambda: [{"feature_augmentation": [roles.SNV()], "action": "extend"}],
+    "concat_transform": lambda: [{"concat_transform": [roles.SNV(), roles.SavitzkyGolay()]}],
+    "branch": lambda: [{"branch": [[roles.SNV()], [FunctionTransformer()]]}, {"merge": "features"}],
+    "sample_augmentation": lambda: [roles.SNV(), {"sample_augmentation": {"transformers": [roles.MultiplicativeNoise()], "count": 1}}],
+}
+
+
+def _model() -> Any:
+    """A model that takes missing values, so that nothing after SNV refuses them."""
+    return HistGradientBoostingRegressor(max_iter=10, min_samples_leaf=3)
+
+
+def _data(value: float) -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(40, 30)).cumsum(axis=1) + 5
+    y = X[:, 3] + rng.normal(scale=0.1, size=40)
+    X[4, 12] = value
+    return X, y
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf])
+@pytest.mark.parametrize("place", PLACES)
+def test_snv_refuses_the_cell(place: str, value: float, tmp_path: Path) -> None:
+    with pytest.raises(Exception, match="1 of .* rows have (missing|infinite) values, and the step 'n4m:preprocessing.scatter.snv' spreads them"):
+        nirs4all.run([KFold(4), *PLACES[place](), _model()], _data(value), workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
+
+
+def test_an_imputer_before_the_branches_gives_the_scores_of_scikit_learn(tmp_path: Path) -> None:
+    X, y = _data(np.nan)
+    snv = FunctionTransformer(lambda values: (values - values.mean(axis=1, keepdims=True)) / values.std(axis=1, keepdims=True))
+    by_hand = make_pipeline(SimpleImputer(), make_union(snv, FunctionTransformer()), _model())
+    held_out = cross_val_predict(by_hand, X.astype(np.float32).astype(float), y, cv=KFold(4))
+    with nirs4all.run([KFold(4), SimpleImputer(), *PLACES["branch"](), _model()], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)

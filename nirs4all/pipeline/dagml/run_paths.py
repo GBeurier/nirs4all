@@ -38,6 +38,7 @@ from .folds import FoldDraws, FoldLocalFolds, _build_folds, _is_repetition_datas
 from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, record_execution_lane, run_cv_refit_lane
+from .node_runner import transform_step
 from .resolver import ordered_fold_children
 from .result import _frames_by_variant, _native_variant_config_map, _project_operator_sweep, _scores_to_run_result
 from .steps import _apply_model_params, _apply_plain_model_params, _assert_supported_operators, _expand_operator_generators, _is_split_step, _model_name, _split_pipeline, _supported_body_steps
@@ -112,7 +113,7 @@ class DuplicationBranchMergeTransformer:
                 if model is not None:
                     raise ValueError("branch transforms after a branch model are unsupported for duplication merge")
                 operator.fit(current, y)
-                current = np.asarray(operator.transform(current))
+                current = transform_step(operator, current)
                 transforms.append(operator)
             elif kind == "model" and self.merge_mode == "all":
                 if model is not None:
@@ -128,7 +129,7 @@ class DuplicationBranchMergeTransformer:
     def _transform_branch_features(self, X: np.ndarray, transforms: list[Any]) -> np.ndarray:
         current = X
         for transform in transforms:
-            current = np.asarray(transform.transform(current))
+            current = transform_step(transform, current)
         return self._as_2d(current)
 
 
@@ -1498,7 +1499,7 @@ def _verify_pre_augmentation_replay(chain: Any | None, spectro: Any, raw_train: 
     else:
         expected = raw_train
         for _, transformer in chain.steps:
-            expected = np.asarray(transformer.transform(expected))
+            expected = transform_step(transformer, expected)
     # Fitting a float32 projection twice can differ by a few ulps near zero even when the
     # production controller and export replay use the same training rows and operator.
     if actual.shape != expected.shape or not np.allclose(actual, expected, rtol=1e-5, atol=1e-5, equal_nan=True):

@@ -242,7 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows as test rows.
 - An n4m step such as `roles.SNV` runs after a step that fills empty cells, such as
   `SimpleImputer`. SDK 1.10.0 refused the data with a message about JSON. Before an imputer,
-  a step that spreads an empty cell over the whole spectrum, such as SNV, is still refused.
+  a step that spreads an empty or infinite cell over the whole spectrum, such as SNV, is still
+  refused, also in a branch.
 - A test partition without targets, such as new samples given as `test_x` without `test_y`,
   no longer stops the run. The model is trained, validated and refitted. The new samples get
   predictions without a score, in the partition `"prediction"`, and a warning says so, as with

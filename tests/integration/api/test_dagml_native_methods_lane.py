@@ -659,7 +659,7 @@ def test_matrix_bytes_keep_the_numbers_of_any_layout(spectra):
 
 @pytest.mark.parametrize(
     ("value", "message"),
-    [(np.nan, "1 of 20 rows have missing values, and the step 'n4m:preprocessing.scatter.snv'"), (np.inf, "X contains NaN or Inf at row 4"), (-np.inf, "X contains NaN or Inf at row 4")],
+    [(np.nan, "1 of 20 rows have missing values, and the step 'n4m:preprocessing.scatter.snv'"), (np.inf, "1 of 20 rows have infinite values, and the step 'n4m:preprocessing.scatter.snv'"), (-np.inf, "1 of 20 rows have infinite values, and the step 'n4m:preprocessing.scatter.snv'")],
     ids=["nan", "inf", "-inf"],
 )
 def test_a_refusal_names_the_row_with_a_value_that_is_not_finite(spectra, monkeypatch, value, message):
