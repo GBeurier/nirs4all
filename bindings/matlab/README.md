@@ -209,6 +209,10 @@ release ZIP, add the folder `nirs4all`. Then set `NIRS4ALL_CORE_CLI` and
 addpath('/path/to/nirs4all-core/bindings/matlab')
 ```
 
+Octave then warns that `load.m` "shadows a built-in function". This has no effect:
+`load` is still the function of Octave, and the package has `nirs4all.load`. To hide
+the message, run `warning('off', 'Octave:shadowed-function')` before `addpath`.
+
 Two parts need another package on the path: `nirs4all.MultimodalPredictor`
 needs the compiled `+n4m` of `nirs4all-methods`, and
 `nirs4all.localImplementationRegistry()` needs the `+dagml` of `dag-ml`.

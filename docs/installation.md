@@ -124,6 +124,10 @@ folder `nirs4all` that it holds to your path:
 addpath('/path/to/nirs4all')
 ```
 
+Octave then warns that `load.m` "shadows a built-in function". This has no effect:
+`load` is still the function of Octave, and the package has `nirs4all.load`. To hide
+the message, run `warning('off', 'Octave:shadowed-function')` before `addpath`.
+
 The public subset is Octave-safe. Set `NIRS4ALL_CORE_CLI` to the
 `nirs4all-core-archive` executable and `N4M_LIBRARY_PATH` to the Methods library.
 Only `nirs4all.MultimodalPredictor` needs the compiled `+n4m` package of
