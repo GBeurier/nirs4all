@@ -2449,6 +2449,7 @@ impl RuntimeController for MethodsEstimatorController {
                 task.node_plan.node_id, prediction_ports
             )));
         }
+        super::residual::refuse_residual_targets(task)?;
         OPERATOR_NS.with(|clock| clock.set(0));
         if self.role == N4mRole::Augmenter {
             let features = self.input_features(task, provider)?;

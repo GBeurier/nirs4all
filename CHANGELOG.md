@@ -126,6 +126,8 @@
   Kennard–Stone, the final model is refitted on the training rows of that fold,
   and a recipe that declares `refit_scope: full_train` is refused. See the
   [native pipeline contract](docs/native_pipeline_contract.md).
+- A Methods model that receives the residual targets of another model, and that cannot
+  learn them, is refused with its name. It learned the observed target without a message.
 - Native pipelines accept `folds`, a list of one or more folds by sample ID, for
   repeated K-folds and shuffle splits. See the
   [native pipeline contract](docs/native_pipeline_contract.md#folds-as-a-list).

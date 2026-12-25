@@ -209,7 +209,7 @@ mod pls_controller {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex;
 
-    use super::super::estimator::call_error;
+    use super::super::{estimator::call_error, residual::refuse_residual_targets};
     use super::*;
     use dag_ml_core::runtime::{
         dense_stacking_matrix, stacking_deliveries, ArtifactBackend, ArtifactRef, HandleKind,
@@ -645,6 +645,7 @@ mod pls_controller {
                     "portable Methods PLS controller only serves model nodes".to_string(),
                 ));
             }
+            refuse_residual_targets(task)?;
             let request = Self::request(task, provider, "x", false)?;
             provider.preflight_numeric_view(&request)?;
             let data = provider.numeric_view(&request)?;
@@ -1095,6 +1096,7 @@ mod pls_controller {
                     "portable Methods Ridge controller only serves model nodes".to_string(),
                 ));
             }
+            refuse_residual_targets(task)?;
             // `merge_model` has prediction ports plus the canonical original-data
             // port.  Ridge uses this view only to attest sample identity and
             // targets; its feature matrix is exclusively the declared OOF inputs.

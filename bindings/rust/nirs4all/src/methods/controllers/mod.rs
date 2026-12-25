@@ -4,5 +4,6 @@ pub mod hpo;
 pub use hpo::*;
 pub mod pls;
 pub use pls::*;
+pub(crate) mod residual;
 pub mod role_pipeline;
 pub use role_pipeline::*;

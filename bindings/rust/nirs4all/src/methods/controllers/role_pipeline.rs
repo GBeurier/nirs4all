@@ -723,6 +723,7 @@ impl RuntimeController for MethodsNativeRegressionController {
         task: &NodeTask,
         provider: &dyn RuntimeDataProvider,
     ) -> Result<NodeResult> {
+        super::residual::refuse_residual_targets(task)?;
         if task.node_plan.controller_id != self.id
             || task.node_plan.controller_version != self.version()
             || task.node_plan.kind != dag_ml_core::graph::NodeKind::Model
