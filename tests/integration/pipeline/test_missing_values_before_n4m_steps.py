@@ -15,7 +15,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer
 
 import nirs4all
-from nirs4all.operators.transforms import StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 pytestmark = pytest.mark.sklearn
 
@@ -78,6 +78,21 @@ def test_an_imputer_can_fill_what_a_filter_leaves_empty(tmp_path: Path) -> None:
     steps = [{"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 5, "polyorder": 2}}, SimpleImputer(), KFold(4), Ridge()]
     with nirs4all.run(steps, (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-5)
+
+
+def test_a_spectrum_that_is_empty_in_the_data_stays_accepted(tmp_path: Path) -> None:
+    """SDK 1.10.0 ran it too: Savitzky-Golay does not empty this spectrum."""
+    from scipy.signal import savgol_filter
+    from sklearn.ensemble import HistGradientBoostingRegressor
+
+    X, y = _data()
+    X = np.nan_to_num(X)
+    smoothed = savgol_filter(X.astype(np.float32).astype(float), 5, 2, axis=1)
+    X[7] = smoothed[7] = np.nan
+    model = HistGradientBoostingRegressor(max_iter=10, min_samples_leaf=3)
+    held_out = cross_val_predict(model, smoothed, y, cv=KFold(4))
+    with nirs4all.run([KFold(4), SavitzkyGolay(window_length=5, polyorder=2), model], (X, y), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y) ** 2)), rel=1e-3)
 
 
 def test_a_model_that_runs_in_n4m_names_the_empty_cells(tmp_path: Path) -> None:

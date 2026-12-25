@@ -181,11 +181,12 @@ def _refuse_spread_values(name: str, X: np.ndarray, transformed: np.ndarray | No
     """Refuse missing or infinite values that an n4m step spreads over a whole spectrum or to complete rows.
 
     A filter with a window, such as Savitzky-Golay, keeps them near their place, and a later imputer can fill them.
+    A spectrum that was empty before the step loses nothing.
     """
     missing = ~np.isfinite(X).all(axis=1)
     if missing.any():
         after = np.ones((len(X), 1), dtype=bool) if transformed is None else ~np.isfinite(transformed)
-        if after.all(axis=1).any() or after[~missing].any():
+        if after[np.isfinite(X).any(axis=1)].all(axis=1).any() or after[~missing].any():
             kind = "missing" if np.isnan(X).any() else "infinite"
             raise ValueError(
                 f"{int(missing.sum())} of {len(X)} rows have {kind} values, and the step {name!r} spreads them over whole spectra. "
