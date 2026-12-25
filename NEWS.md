@@ -1,5 +1,9 @@
 # nirs4all 0.12.0
 
+- `nirs4all_run_pipeline()` accepts a branch `by_metadata`: the rows of each group of a text
+  column of the dataset take their own steps, then one model learns from all rows.
+  `nirs4all_pipeline_predict()` takes the column of the new rows in `metadata`, a data frame
+  or a named list.
 - **Changed results.** `nirs4all_run_pipeline()` and the other functions that
   train in nirs4all Core give the rows to the default folds, to splitters and to
   fits in the order of your dataset. Core sorted the sample IDs as text first,

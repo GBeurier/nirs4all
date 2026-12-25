@@ -93,6 +93,36 @@ test_that("pipeline prediction keeps row identities", {
   expect_equal(values(single), expected[5L], tolerance = 1e-10)
 })
 
+test_that("a branch by metadata predicts from the columns of the new rows", {
+  skip_if_not(core_available, "nirs4all-core-archive")
+  data <- fixture()
+  record <- dataset(data$X, data$y, data$ids, as.list(rep_len(c("f0", "f1", "f2"), 24L)))
+  site <- rep(c("north", "south"), each = 3L, length.out = 24L)
+  record$dataset$metadata <- list(site = as.list(site))
+  fitted <- nirs4all_run_pipeline(record, list(schema = "dag-ml.pipeline-dsl.v1", dsl = list(
+    list(branch = list(by_metadata = "site",
+                       steps = list(list(class = "n4m:preprocessing.scaling.standard_scale")))),
+    list(merge = "features"),
+    list(model = list(class = "n4m:models.regularized.ridge", params = list(alpha = 1, scale_x = FALSE))))))
+
+  # Ridge on the rows that each site scales with its own mean and population sd.
+  Z <- data$X
+  for (name in unique(site)) {
+    own <- site == name
+    Z[own, ] <- scale(Z[own, ], scale = apply(Z[own, ], 2L, stats::sd) * sqrt(11 / 12))
+  }
+  beta <- solve(crossprod(Z) + diag(12L), crossprod(Z, data$y - mean(data$y)))
+  expected <- as.vector(Z %*% beta) + mean(data$y)
+  order <- c(5L, 24L, 1L)
+  X <- data$X[order, ]
+  frame <- data.frame(site = factor(site[order]), plot = c("a", "b", NA))
+  expect_equal(values(nirs4all_pipeline_predict(fitted, X, metadata = frame)), expected[order], tolerance = 1e-10)
+  one <- nirs4all_pipeline_predict(fitted, X[1L, , drop = FALSE], metadata = list(site = site[5L]))
+  expect_equal(values(one), expected[5L], tolerance = 1e-10)
+  expect_error(nirs4all_pipeline_predict(fitted, X), "`site`", fixed = TRUE)
+  expect_error(nirs4all_pipeline_predict(fitted, X, metadata = list(site = 1:3)), "text")
+})
+
 test_that("a role recipe refuses targets named after other rows", {
   skip_if_not(core_available, "nirs4all-core-archive")
   data <- fixture()

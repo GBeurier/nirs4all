@@ -31,7 +31,7 @@ nirs4all_role_operation(request, operation = c("fit", "apply", "select"),
 nirs4all_stack_export_affine(object, methods_library = NULL, cli = object$cli)
 nirs4all_pipeline_predict(object, X, sample_ids = NULL,
  methods_library = NULL,
- cli = object$cli)
+ cli = object$cli, metadata = NULL)
 nirs4all_pipeline_export(object, path)
 nirs4all_pipeline_load(path,
  cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"),
@@ -61,6 +61,7 @@ nirs4all_pipeline_retrain(object, dataset,
 \item{object}{A native pipeline returned by run or load.}
 \item{X}{Numeric sample-by-feature matrix.}
 \item{sample_ids}{Unique sample identities in matrix row order, as strings or integers; an integer of 2^53 or more must be a string. Row names of \code{X} that name other rows are refused.}
+\item{metadata}{Columns of the prediction rows, for a recipe with a branch by metadata: a data frame or a named list, with one text for each row in each column. Factors are read as text. A column that the recipe does not use is not read.}
 \item{path}{Native JSON envelope file. Export refuses overwrite.}
 }
 \details{The transport is nirs4all.native-pipeline.v1 JSON containing a native Package V2. It is separate from .n4a archive transport. Package fingerprints retain exact native JSON bytes. Numerical fitting and cold prediction execute in native Methods and DAG. Dependent origins and groups require declared leakage-safe folds. This API does not promise arbitrary Python model portability.}

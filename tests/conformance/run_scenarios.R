@@ -249,7 +249,8 @@ observe <- function(plan, work) {
   }
   replay <- raw("null")
   if ("predict" %in% plan$operations) {
-    predicted <- nirs4all_pipeline_predict(model, rows(query), unlist(query$sample_ids))
+    predicted <- nirs4all_pipeline_predict(model, rows(query), unlist(query$sample_ids),
+                                           metadata = query$metadata)
     replay <- owner(predicted)
   }
   list(fit = fit, replay = replay, retrain = retrain)

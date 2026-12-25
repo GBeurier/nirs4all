@@ -118,14 +118,18 @@ nirs4all_run_numerical_procedure <- function(request,
 #' Predict from a portable native pipeline without fitting
 nirs4all_pipeline_predict <- function(object, X, sample_ids = NULL,
     methods_library = NULL,
-    cli = object$cli) {
+    cli = object$cli, metadata = NULL) {
   if (is.null(methods_library)) methods_library <- .nirs4all_pipeline_runtime(object)
   stopifnot(inherits(object, "nirs4all_native_pipeline"))
   X <- nirs4all_matrix(X)
   sample_ids <- .nirs4all_prediction_ids(X, sample_ids)
+  # Core refuses a column of numbers: a text label is not written from a rounded value.
+  if (!is.null(metadata)) metadata <- lapply(as.list(metadata), function(column)
+    as.list(if (is.factor(column)) as.character(column) else column))
   payload <- paste0('{"model":', object$native_json, ',"x":',
     jsonlite::toJSON(X, digits = I(17L)), ',"sample_ids":',
-    jsonlite::toJSON(as.list(sample_ids), auto_unbox = TRUE), '}')
+    jsonlite::toJSON(as.list(sample_ids), auto_unbox = TRUE),
+    if (!is.null(metadata)) paste0(',"metadata":', .nirs4all_json(metadata)), '}')
   .nirs4all_workflow_native_call("pipeline-predict", list(methods_library = methods_library,
     run_id = paste0("run:r:predict:", basename(tempfile()))), .nirs4all_pipeline_record(payload), cli)
 }
