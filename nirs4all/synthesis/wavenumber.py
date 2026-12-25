@@ -167,9 +167,9 @@ def wavenumber_to_wavelength(nu_cm: float | np.ndarray) -> float | np.ndarray:
 
     Example:
         >>> wavenumber_to_wavelength(6896)  # 1st overtone O-H
-        1450.26...
+        1450.12...
         >>> wavenumber_to_wavelength(np.array([6896, 5155]))
-        array([1450.26..., 1939.88...])
+        array([1450.12..., 1939.86...])
     """
     nu_cm = np.asarray(nu_cm)
     if np.any(nu_cm <= 0):
@@ -443,7 +443,7 @@ def calculate_overtone_position(
     where χ is the anharmonicity constant (typically 0.01-0.03).
 
     Args:
-        vibration_type_or_frequency: Either a vibration type string (e.g., 'O-H_stretch')
+        vibration_type_or_frequency: Either a vibration type string (e.g., 'O-H_stretch_free')
             from FUNDAMENTAL_VIBRATIONS, or a numeric fundamental frequency in cm⁻¹.
         overtone_order: Order (1 = fundamental, 2 = 1st overtone, 3 = 2nd overtone).
         anharmonicity: Anharmonicity constant χ. If None and vibration_type is a string,
@@ -453,13 +453,13 @@ def calculate_overtone_position(
         OvertoneResult with position and intensity information.
 
     Example:
-        >>> result = calculate_overtone_position("O-H_stretch", 2)  # O-H 1st overtone
+        >>> result = calculate_overtone_position("O-H_stretch_free", 2)  # O-H 1st overtone
         >>> print(f"{result.wavelength_nm:.0f} nm")
-        1442 nm  # (with anharmonicity)
+        1433 nm  # (with anharmonicity)
 
         >>> result = calculate_overtone_position(3400, 2)  # Numeric frequency
         >>> print(f"{result.wavelength_nm:.0f} nm")
-        1503 nm
+        1532 nm
     """
     if overtone_order < 1:
         raise ValueError("Overtone order must be >= 1")
@@ -543,7 +543,7 @@ def calculate_combination_band(
     - Difference bands: ν̃_comb = |ν̃₁ - ν̃₂| (less common)
 
     Args:
-        mode1: First vibration - either a vibration type string (e.g., 'O-H_stretch'),
+        mode1: First vibration - either a vibration type string (e.g., 'O-H_stretch_free'),
             a numeric wavenumber in cm⁻¹, or a list of two modes.
         mode2: Second vibration (same format as mode1). If mode1 is a list,
             this should be None.
@@ -555,12 +555,12 @@ def calculate_combination_band(
 
     Example:
         >>> # O-H stretch + O-H bend combination (water) using strings
-        >>> result = calculate_combination_band("O-H_stretch", "O-H_bend")
+        >>> result = calculate_combination_band("O-H_stretch_free", "O-H_bend")
         >>> print(f"{result.wavelength_nm:.0f} nm")
-        1984 nm
+        1890 nm
 
         >>> # Using a list of modes
-        >>> result = calculate_combination_band(["O-H_stretch", "O-H_bend"])
+        >>> result = calculate_combination_band(["O-H_stretch_free", "O-H_bend"])
 
         >>> # Using numeric values
         >>> result = calculate_combination_band(3400, 1640)
@@ -659,7 +659,7 @@ def apply_hydrogen_bonding_shift(
 
     Example:
         >>> apply_hydrogen_bonding_shift(3650, h_bond_strength=0.5)
-        3467.5  # Red-shifted by hydrogen bonding
+        3431.0  # Red-shifted by hydrogen bonding
     """
     if not is_donor:
         # Acceptors show smaller shifts

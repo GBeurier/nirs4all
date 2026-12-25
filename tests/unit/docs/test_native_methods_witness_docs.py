@@ -114,11 +114,11 @@ def test_installed_methods_evidence_and_r2_release_record_are_published() -> Non
     assert "`nirs4all-io>=0.1.18`" in changelog
     assert "one remaining explicitly ledgered native coverage refusal" in changelog
 
-    assert "Le lot #122 (merge `0f612509`)" in r2_audit
-    assert "À l'instant historique du lot #122" in r2_audit
-    assert "`dag-ml==0.3.19` et `nirs4all-methods==1.0.13`" in r2_audit
-    assert "ne rend pas R2 complet" in r2_audit
-    assert "ne change pas le défaut `legacy`" in r2_audit
+    assert "Batch #122 (merge `0f612509`)" in r2_audit
+    assert "At the historical time of batch #122" in r2_audit
+    assert "`dag-ml==0.3.19` and `nirs4all-methods==1.0.13`" in r2_audit
+    assert "does not make R2 complete" in r2_audit
+    assert "does not change the `legacy` default" in r2_audit
 
 
 def test_r2_audit_links_to_the_available_root_roadmap_without_reclassifying_historical_ids() -> None:
@@ -129,8 +129,8 @@ def test_r2_audit_links_to_the_available_root_roadmap_without_reclassifying_hist
     assert (REPOSITORY_ROOT / "Roadmap.md").is_file()
     assert "[`Roadmap.md`](../../../Roadmap.md)" in r2_audit
     assert "ROADMAP_BACKEND_NATIF_V1.md" not in r2_audit
-    assert "repères historiques de portage" in r2_audit
-    assert "ne désignent pas des sections de cette feuille de route" in r2_audit
+    assert "historical porting markers" in r2_audit
+    assert "do not refer to sections of that roadmap" in r2_audit
 
 
 def test_documented_compatibility_counts_follow_the_packaged_ledger() -> None:

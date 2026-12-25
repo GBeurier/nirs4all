@@ -26,7 +26,7 @@ NIRS4ALL requires Python 3.11 or higher. If you don't have Python installed:
 
 1. **Download Python:**
    - Visit [python.org](https://www.python.org/downloads/)
-   - Download the latest Python 3.x version (3.9+ recommended)
+   - Download the latest Python 3.x version (3.11 or later)
 
 2. **Install Python:**
    - Run the downloaded installer
@@ -154,15 +154,9 @@ pip install tensorflow[and-cuda]
 ```
 
 **Windows GPU Warning:** Starting from TensorFlow 2.11, official GPU support for Windows has been discontinued. For Windows users with NVIDIA GPUs:
-- **TensorFlow 2.10** is the last version with native Windows GPU support
-- Consider using **Windows Subsystem for Linux (WSL2)** for newer TensorFlow versions with GPU
+- TensorFlow 2.10, the last version with native Windows GPU support, has no package for Python 3.11
+- Use **Windows Subsystem for Linux (WSL2)** for newer TensorFlow versions with GPU
 - Alternative: Use **tensorflow-cpu** and leverage other frameworks like PyTorch for GPU acceleration
-
-```bash
-# For Windows with GPU - use TensorFlow 2.10
-pip install "tensorflow-gpu==2.10.*"
-# OR use WSL2 with latest TensorFlow
-```
 
 ### PyTorch GPU Installation
 
@@ -327,7 +321,7 @@ python -m venv fresh_env
 **For Windows users with old CPUs:**
 ```bash
 # If you get "Your CPU supports instructions that this TensorFlow binary was not compiled to use"
-pip install tensorflow-cpu==2.10.0
+pip install "tensorflow-cpu>=2.18"
 ```
 
 #### 5. GPU Not Detected

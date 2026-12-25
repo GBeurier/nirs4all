@@ -130,7 +130,7 @@ from n4m import roles
 roles.OSC(n_components=2)
 
 # External Parameter Orthogonalization
-roles.EPO(differences="design", n_components=3).fit(X_train, D_train)
+roles.EPO(differences="design").fit(X_train, D_train)
 ```
 
 #### 📏 Gap Derivatives
@@ -393,7 +393,7 @@ pipeline = [
 ]
 
 # EPO: Remove influence of external parameters
-epo = roles.EPO(differences="design", n_components=3).fit(X_train, D_train)
+epo = roles.EPO(differences="design").fit(X_train, D_train)
 X_corrected = epo.transform(X_validation)
 ```
 

@@ -1,18 +1,18 @@
-# Fusion tardive avec observations partielles
+# Late fusion with partial observations
 
-Le pipeline public `by_source` apprend un modèle par source, puis un modèle de
-fusion sur les prédictions OOF organisées par DAG-ML. Les sources peuvent conserver
-leurs rangs d'origine : chaque branche contient son encodeur, par exemple
-`TensorPCA` pour une image ou une série de taille fixe.
+The public `by_source` pipeline trains one model per source, then a fusion model
+on the OOF predictions organized by DAG-ML. The sources can keep their original
+ranks: each branch contains its encoder, for example `TensorPCA` for an image or
+a series of fixed size.
 
-Deux politiques restent distinctes :
+Two policies are separate:
 
-- `missing_source_policy="error"` exige toutes les sources pour chaque ligne ;
-  `"zero_with_indicator"` ne prédit une branche que sur ses lignes présentes et
-  ajoute un indicateur de présence à ses prédictions.
-- `target_policy="complete"` exige des cibles complètes ; `"per_target"` apprend
-  chaque cible de régression uniquement sur ses valeurs observées, avec un
-  encodeur refitté dans cette même intersection. Les cibles ne sont pas imputées.
+- `missing_source_policy="error"` requires all sources for each row;
+  `"zero_with_indicator"` predicts a branch only on the rows where its source is
+  present and adds a presence indicator to its predictions.
+- `target_policy="complete"` requires complete targets; `"per_target"` trains
+  each regression target only on its observed values, with an encoder refitted on
+  that same intersection. The targets are not imputed.
 
 ```python
 from sklearn.linear_model import Ridge
@@ -22,8 +22,8 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.operators.models.multimodal import TensorPCA
 
-# cohort est un MultimodalDataset de nirs4all-io : les sources portent leurs
-# sample_ids et presence_mask ; les cibles portent target_names et target_mask.
+# cohort is a MultimodalDataset of nirs4all-io: the sources carry their
+# sample_ids and presence_mask; the targets carry target_names and target_mask.
 pipeline = [
     GroupKFold(3),
     {"branch": {
@@ -46,39 +46,37 @@ prediction = nirs4all.predict(archive, prediction_cohort, engine="dag-ml")
 result.close()
 ```
 
-Sélectionner le run du modèle final pour exporter le stack complet. Le meilleur
-score global peut appartenir à une seule branche ; son `export()` `.n4a` est
-refusé avant écriture, car cette composante ne porte pas le replay autonome des
-sources absentes. L'export ne réentraîne pas et ne remplace pas ce modèle par un
-autre implicitement.
+Select the run of the final model to export the complete stack. The best global
+score can belong to a single branch; its `.n4a` `export()` is refused before
+anything is written, because that component cannot replay missing sources on its
+own. The export does not retrain, and does not silently replace this model with
+another one.
 
-Pour classifier, utiliser une cible unique complète et des classifieurs possédant
-`predict_proba` dans toutes les branches et dans le modèle final. La fusion reçoit
-les **K colonnes** du vocabulaire commun, dans le même ordre, et un indicateur par
-source. Les lignes absentes ne produisent aucune distribution de classe ; les
-zéros du tableau de fusion sont accompagnés de masques distincts. Toutes les
-classes doivent être observées dans chaque véritable scope d'apprentissage.
+For classification, use one complete target and classifiers that have
+`predict_proba` in all branches and in the final model. The fusion receives the
+**K columns** of the common vocabulary, in the same order, and one indicator per
+source. Absent rows produce no class distribution; the zeros of the fusion table
+come with separate masks. All classes must be observed in each real training
+scope.
 
-L'archive Python conserve les ancres des composants réellement refittés : poids,
-schéma IO complet, ordre des sources, politiques, vocabulaire et lignes utilisées
-par cible. Son chargement vérifie séparément les octets joblib et ces ancres. Le
-replay exécute uniquement la phase native `PREDICT`, sans FIT, CV ni HPO. Il s'agit
-d'une archive Python de confiance, avec ses dépendances, et non d'un modèle
-portable Core pour R/WASM.
+The Python archive keeps the anchors of the components that were really refitted:
+weights, complete IO schema, order of the sources, policies, vocabulary and rows
+used per target. Loading it checks the joblib bytes and these anchors separately.
+The replay runs only the native `PREDICT` phase, without FIT, CV or HPO. It is a
+trusted Python archive, with its dependencies, and not a portable Core model for
+R/WASM.
 
-La cohorte de prédiction doit déclarer les mêmes sources, dans le même ordre et
-avec les mêmes schémas. Une source complètement absente se déclare avec son
-`presence_mask` entièrement faux et des buffers de la forme déclarée ; sa branche
-n'est pas appelée. Aucun padding, remappage implicite de vocabulaire ou changement
-silencieux d'ordre n'est effectué. Les groupes et les masques de cibles déterminent
-les vrais scopes d'entraînement ; les données de Test restent une cohorte native
-séparée.
+The prediction cohort must declare the same sources, in the same order and with
+the same schemas. Declare a source that is completely absent with a
+`presence_mask` that is entirely false and buffers of the declared shape; its
+branch is not called. There is no padding, no implicit remapping of the
+vocabulary and no silent change of order. The groups and the target masks
+determine the real training scopes; the Test data stay a separate native cohort.
 
-Ce profil partiel travaille dans l'espace des cibles d'origine. Une étape
-`y_transform` séparée est refusée avant apprentissage ; un
-`TransformedTargetRegressor` interne à un modèle reste inclus dans l'état appris
-capturé. La classification nécessite ses labels complets ; `per_target` concerne
-la régression.
+This partial profile works in the space of the original targets. A separate
+`y_transform` step is refused before training; a `TransformedTargetRegressor`
+inside a model stays part of the captured fitted state. Classification needs
+complete labels; `per_target` applies to regression.
 
-Les petites données utilisées par les tests de cette fonctionnalité sont des
-fixtures déterministes. Aucun générateur multimodal de produit n'est ajouté.
+The small data used by the tests of this feature are deterministic fixtures. No
+multimodal product generator is added.

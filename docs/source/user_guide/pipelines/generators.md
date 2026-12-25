@@ -552,7 +552,7 @@ result.export("best_model.n4a")
 - {doc}`../../reference/generator_keywords` - Complete keyword reference
 - {doc}`/user_guide/pipelines/cache_optimization` - Time and memory of large searches
 - {doc}`../../examples/developer` - Advanced generator examples (D01, D02)
-- [examples/developer/02_generators/](../../examples/developer/02_generators/) - Runnable examples
+- [examples/developer/02_generators/](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/02_generators) - Runnable examples
 
 ```{seealso}
 **Related Examples:**

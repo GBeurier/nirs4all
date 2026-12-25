@@ -187,9 +187,7 @@ name: three_spectral_patterns
 :sync: python
 
 ```python
-from sklearn.decomposition import PCA
-
-pca_step = {'class': PCA, 'params': {'n_components': 3}, 'name': 'three_spectral_patterns'}
+pca_step = {'class': 'sklearn.decomposition.PCA', 'params': {'n_components': 3}, 'name': 'three_spectral_patterns'}
 ```
 :::
 

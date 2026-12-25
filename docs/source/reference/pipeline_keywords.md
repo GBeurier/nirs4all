@@ -1404,7 +1404,7 @@ chain id without surrounding whitespace or NULs; invalid ids fail before
 ```python
 calibrated = nirs4all.calibrate(
     calibration_data={
-        "dataset": spectro_dataset,  # or "calibration_dataset.json"
+        "dataset": spectro_dataset,  # or "calibration_dataset.json" with {"partition": "train"}
         "selector": {"partition": "calibration"},
         "sample_id_column": "Sample_ID",
         "group_column": "Batch",
@@ -1433,13 +1433,18 @@ calibrated = nirs4all.calibrate(
 )
 ```
 
+A dataset file has the partitions `train` and `test` only. In these examples
+`calibration_dataset.json` holds only calibration samples, so `{"partition": "train"}`
+selects all of them. Never give the file of the training here: a calibration on
+samples that the model has learned gives intervals that are too narrow.
+
 Equivalent in-memory predictor replay form:
 
 ```python
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "group_column": "Batch",
         "metadata_columns": ["Site"],
@@ -1458,7 +1463,7 @@ Equivalent saved predictor replay form:
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "predictor_bundle": "model.n4a",
     },
@@ -1474,7 +1479,7 @@ Equivalent previous-result replay form:
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "predictor_result": train_result.best,
         "workspace_path": "workspace",
@@ -1491,7 +1496,7 @@ Equivalent workspace-chain replay form:
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "predictor_chain_id": "chain-abc123",
         "workspace_path": "workspace",
@@ -1556,8 +1561,8 @@ calibrated = nirs4all.calibrate(
 restored = nirs4all.load_calibrated_result("calibrated-result/")
 ```
 
-To persist the same replayed-array result in a nirs4all workspace SQLite store,
-pass `workspace_path`. Provide `workspace_conformal_id` when you want a stable
+To persist the same replayed-array result in a nirs4all workspace, a Core
+project (`catalog.sqlite` and `objects/`), pass `workspace_path`. Provide `workspace_conformal_id` when you want a stable
 identifier; otherwise use `save_workspace_calibrated_result()` and keep the
 returned id. Caller-provided conformal ids must be canonical non-empty strings
 without surrounding whitespace or NULs.
@@ -1593,7 +1598,7 @@ calibrated = nirs4all.calibrate(
 )
 restored = nirs4all.load_calibrated_result("calibrated-result.n4a")
 
-nirs4all.export_calibrated_result(calibrated, "calibrated-result.n4a")
+nirs4all.export_calibrated_result(calibrated, "calibrated-result-copy.n4a")
 ```
 
 To apply a saved calibrator to a new vector of already computed point
@@ -1709,7 +1714,7 @@ a permutation of the same specimens, stop calibration before scoring.
 An array without labels must already follow the selected order.
 
 When observed targets arrive, pass their IDs from the observation table
-alongside the targets. SDK 1.10 checks that order against the prediction
+alongside the targets. The SDK checks that order against the prediction
 cohort. Omitting `sample_ids` uses positional order. The metrics describe
 the observed cohort and provide no new guarantee of future coverage.
 
@@ -1869,9 +1874,9 @@ The
 public replayed-array surface exposes this through `store_path` and
 `load_calibrated_result()`. This is still a local store
 substrate. The workspace-backed surface stores the same verified JSON in the
-`conformal_results` SQLite table via `workspace_path`,
+Core project (`catalog.sqlite` and `objects/`) via `workspace_path`,
 `save_workspace_calibrated_result()`, and
-`load_workspace_calibrated_result()`. The table stores both artifact/result JSON
+`load_workspace_calibrated_result()`. The project stores both artifact/result JSON
 and their fingerprints, so reload verifies the same contracts as filesystem and
 archive forms. `bundle_path` and `export_calibrated_result()` wrap the same
 verified store in a `.n4a` archive for calibrated replayed-array results; they
@@ -2282,7 +2287,7 @@ from n4m import roles
 # Multiple filters with mode
 {"exclude": [
     roles.YOutlierFilter(method="iqr"),
-    roles.XOutlierFilter(method="mahalanobis", threshold=3.0),
+    roles.XOutlierFilter(method="mahalanobis"),
 ], "mode": "any"}
 ```
 
@@ -2334,8 +2339,8 @@ Branches receive disjoint subsets of samples.
 **By source (multi-source datasets):**
 ```python
 {"branch": {"by_source": True, "steps": {
-    "NIR": [roles.SNV(), PLSRegression(10)],
-    "markers": [MinMaxScaler(), Ridge()],
+    "source_0": [roles.SNV(), PLSRegression(10)],
+    "source_1": [MinMaxScaler(), Ridge()],
 }}}
 ```
 
@@ -2353,7 +2358,7 @@ Branches receive disjoint subsets of samples.
 - A `by_metadata` model branch without a merge keeps one line of scores per group in `result.predictions`. `result.cv_best_score` and `result.best_score` cover the held-out rows of all groups, as after `{"merge": "concat"}`.
 - A DAG-ML `by_metadata` model branch followed by `{"merge": "concat"}` can be exported as a `.n4a` bundle. Replaying it requires the same metadata column for every input row, for example `nirs4all.predict(bundle, {"X": X, "metadata": {"site": sites}}, engine="dag-ml")`; unseen partition values raise an error.
 - A named duplication branch can also end the pipeline without a merge. With `engine="dag-ml"`, each branch model is trained and scored independently; prediction rows retain their `branch_name`.
-- For a multi-source dataset, `by_source` model branches can end with `{"merge": "auto"}`. DAG-ML trains each source-local model on that source's features and reports its predictions separately. Source names in `steps` must match the dataset's source names.
+- For a multi-source dataset, `by_source` model branches can end with `{"merge": "auto"}`. DAG-ML trains each source-local model on that source's features and reports its predictions separately. Source names in `steps` must match the dataset's source names: `source_0`, `source_1`, ... in the order of the sources. Your own names need a `MultimodalDataset`.
 
 ---
 
@@ -2569,7 +2574,7 @@ from n4m import roles
 {"feature_augmentation": [roles.SNV(), roles.Detrend()], "action": "extend"}
 
 # Branch with steps
-{"branch": {"by_source": True, "steps": {"NIR": [...], "VIS": [...]}}}
+{"branch": {"by_source": True, "steps": {"source_0": [...], "source_1": [...]}}}
 ```
 
 ---

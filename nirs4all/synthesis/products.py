@@ -822,7 +822,8 @@ class ProductGenerator:
         Example:
             >>> generator = ProductGenerator("milk_variable_fat")
             >>> dataset = generator.generate(n_samples=1000, target="lipid")
-            >>> print(f"Train: {dataset.n_train}, Test: {dataset.n_test}")
+            >>> print(len(dataset.x({"partition": "train"})), len(dataset.x({"partition": "test"})))
+            800 200
         """
         from nirs4all.data.dataset import SpectroDataset
 

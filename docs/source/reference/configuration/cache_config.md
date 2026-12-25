@@ -248,6 +248,6 @@ For parallel execution, use separate `CacheConfig` instances per process.
 ## See Also
 
 - {doc}`/user_guide/pipelines/cache_optimization` - User guide with examples
-- [D03 Cache Performance Example](../../../examples/developer/06_internals/D03_cache_performance.py) - Runnable benchmark
+- [D03 Cache Performance Example](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py) - Runnable benchmark
 - [Architecture Documentation](../../developer/caching.md) - Deep dive into implementation
 - {doc}`/reference/pipeline_syntax` - Generator keywords reference

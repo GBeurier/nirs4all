@@ -1821,8 +1821,8 @@ def expand_aggregate(
     Example:
         >>> # Get fixed composition
         >>> comp = expand_aggregate("wheat_grain")
-        >>> print(comp["protein"])
-        0.12
+        >>> print(round(comp["protein"], 4))
+        0.1212
         >>>
         >>> # Sample with variability for training data
         >>> comp = expand_aggregate("wheat_grain", variability=True, random_state=42)
@@ -1908,7 +1908,7 @@ def list_domains() -> list[str]:
     Example:
         >>> domains = list_domains()
         >>> print(domains)
-        ['agriculture', 'environmental', 'food', 'industrial', 'pharmaceutical']
+        ['agriculture', 'chemistry', 'environmental', 'food', 'industrial', 'pharmaceutical']
     """
     domains = set()
     for agg in AGGREGATE_COMPONENTS.values():

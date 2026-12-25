@@ -2160,7 +2160,6 @@ class SpectroDataset:
                 - metadata_columns: Available metadata columns
 
         Example:
-            >>> dataset = SpectroDataset.load("wheat.n4a")
             >>> meta = dataset.get_dataset_metadata()
             >>> print(meta["n_samples"], meta["y_stats"])
         """

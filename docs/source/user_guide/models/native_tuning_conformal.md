@@ -1156,7 +1156,7 @@ Native calibration in DAG-ML refuses an overlap itself.
 ```python
 calibrated = nirs4all.calibrate(
     calibration_data={
-        "dataset": spectro_dataset,  # or "calibration_dataset.json"
+        "dataset": spectro_dataset,  # or "calibration_dataset.json" with {"partition": "train"}
         "selector": {"partition": "calibration"},
         "sample_id_column": "Sample_ID",
         "group_column": "Batch",
@@ -1211,13 +1211,18 @@ calibrated = nirs4all.calibrate(
 )
 ```
 
+A dataset file has the partitions `train` and `test` only. In these examples
+`calibration_dataset.json` holds only calibration samples, so `{"partition": "train"}`
+selects all of them. Never give the file of the training here: a calibration on
+samples that the model has learned gives intervals that are too narrow.
+
 In-memory predictor replay:
 
 ```python
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "group_column": "Batch",
         "metadata_columns": ["Site"],
@@ -1235,7 +1240,7 @@ Saved predictor replay:
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "predictor_bundle": "model.n4a",
     },
@@ -1251,7 +1256,7 @@ Previous-result replay:
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "predictor_result": train_result.best,
         "workspace_path": "workspace",
@@ -1268,7 +1273,7 @@ Workspace-chain replay:
 calibrated = nirs4all.calibrate(
     calibration_data={
         "dataset": "calibration_dataset.json",
-        "selector": {"partition": "calibration"},
+        "selector": {"partition": "train"},
         "sample_id_column": "Sample_ID",
         "predictor_chain_id": "chain-abc123",
         "workspace_path": "workspace",

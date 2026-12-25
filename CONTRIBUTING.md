@@ -8,7 +8,7 @@ See [Coding agent instructions](AGENT_OPERATIONS.md) for the owner and test work
 
 1. Fork the repository
 2. Clone your fork and create a virtual environment
-3. Install development dependencies: `pip install -e ".[dev,test]"`
+3. Install development dependencies: `pip install -e ".[dev]"`
 4. Run tests: `pytest tests/`
 
 ## Development Guidelines
@@ -34,17 +34,16 @@ See [Coding agent instructions](AGENT_OPERATIONS.md) for the owner and test work
 
 ## Developer Guides
 
-- [Artifacts Developer Guide](docs/explanations/artifacts_developer_guide.md) - Extending the artifacts system
-- [Storage API Reference](docs/api/storage.md) - Artifact storage API
+- [Artifacts Developer Guide](docs/source/developer/artifacts.md) - Extending the artifacts system
+- [Storage API Reference](docs/source/reference/storage.md) - Artifact storage API
 
 ## Extending the Artifacts System
 
 To add new artifact types, serialization formats, or customize the storage:
 
-1. See the [Artifacts Developer Guide](docs/explanations/artifacts_developer_guide.md)
+1. See the [Artifacts Developer Guide](docs/source/developer/artifacts.md)
 2. Follow the patterns in `nirs4all/pipeline/storage/artifacts/`
 3. Add corresponding unit tests in `tests/unit/pipeline/storage/artifacts/`
-4. Update the [Manifest Specification](docs/specifications/manifest.md) if schema changes
 
 ## Cross-repository version constraints
 

@@ -214,7 +214,7 @@ Workspace architecture and directory structure.
 :link: storage
 :link-type: doc
 
-SQLite metadata store, Parquet arrays, artifact storage.
+Core project (`catalog.sqlite` and `objects/`), artifact storage.
 
 +++
 {bdg-secondary}`Storage`

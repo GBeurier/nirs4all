@@ -101,14 +101,16 @@ features before the model:
 
 ```python
 {"branch": {"by_source": True, "steps": {
-    "NIR":     [roles.SNV()],
-    "markers": [MinMaxScaler()],
+    "source_0": [roles.SNV()],
+    "source_1": [MinMaxScaler()],
 }}},
 {"merge": {"sources": "concat"}},
 {"model": Ridge()},
 ```
 
-The names must match the source names of the dataset.
+The names must match the source names of the dataset: `source_0`, `source_1`,
+and so on, in the order of the sources. Your own names need a
+`MultimodalDataset`: see {doc}`/user_guide/pipelines/multi_source`.
 
 ---
 
@@ -210,8 +212,8 @@ one pipeline per model:
 def per_source(model):
     return [
         {"branch": {"by_source": True, "steps": {
-            "NIR":     [roles.SNV()],
-            "markers": [MinMaxScaler()],
+            "source_0": [roles.SNV()],
+            "source_1": [MinMaxScaler()],
         }}},
         {"merge": {"sources": "concat"}},
         ShuffleSplit(n_splits=5, random_state=0),

@@ -108,8 +108,8 @@ Detect outliers based on feature (spectral) patterns.
 ```python
 from n4m import roles
 
-# Mahalanobis distance
-filter_maha = roles.XOutlierFilter(method="mahalanobis", threshold=3.0)
+# Mahalanobis distance. The default threshold follows the number of wavelengths
+filter_maha = roles.XOutlierFilter(method="mahalanobis")
 
 # PCA residual (for high-dimensional spectra)
 filter_pca = roles.XOutlierFilter(method="pca_residual", n_components=10)

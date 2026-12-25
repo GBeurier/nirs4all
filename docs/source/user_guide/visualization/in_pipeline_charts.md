@@ -260,7 +260,10 @@ Visualize the effects of sample augmentation.
 from n4m import roles
 
 pipeline = [
-    {"sample_augmentation": [roles.GaussianNoise(sigma=0.01), roles.WavelengthShift(shift_lo=-2, shift_hi=2)]},
+    {"sample_augmentation": {"transformers": [
+        roles.GaussianNoise(sigma=0.01),
+        roles.WavelengthShift(shift_lo=-2, shift_hi=2),
+    ]}},
     "augment_chart",             # Overlay view
     "augment_details_chart",     # Detailed grid view
     ShuffleSplit(n_splits=3),

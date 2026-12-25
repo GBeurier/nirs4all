@@ -99,8 +99,8 @@ pipeline = [
     {"branch": {
         "by_source": True,
         "steps": {
-            "NIR": [roles.SNV()],
-            "MIR": [roles.MSC()],
+            "source_0": [roles.SNV()],
+            "source_1": [roles.MSC()],
         },
     }},
     {"merge": {"sources": "concat"}},
@@ -109,6 +109,10 @@ pipeline = [
 
 result = nirs4all.run(pipeline, "multi_source_dataset.yaml")
 ```
+
+The sources of a file or of arrays are named `source_0`, `source_1`, and so on,
+in their order. Your own names need a `MultimodalDataset`: see
+{doc}`/user_guide/pipelines/multi_source`.
 
 Portable YAML equivalent: {doc}`/reference/nodes/merge`.
 

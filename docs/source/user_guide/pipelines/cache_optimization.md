@@ -57,4 +57,4 @@ print(f"{variants} variants, {variants * 3} fits")  # 48 variants, 144 fits
 ## See Also
 
 - {doc}`generators` - The generator keywords
-- [D03 Cache Performance Example](../../../examples/developer/06_internals/D03_cache_performance.py) - Measures the time and memory of two identical runs
+- [D03 Cache Performance Example](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py) - Measures the time and memory of two identical runs

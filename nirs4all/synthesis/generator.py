@@ -130,7 +130,7 @@ class SyntheticNIRSGenerator:
         >>> generator = SyntheticNIRSGenerator(random_state=42)
         >>> X, Y, E = generator.generate(n_samples=1000)
         >>> print(X.shape, Y.shape, E.shape)
-        (1000, 751) (1000, 5) (5, 751)
+        (1000, 1076) (1000, 5) (5, 1076)
 
         >>> # With instrument simulation (Phase 2)
         >>> generator = SyntheticNIRSGenerator(
@@ -1325,7 +1325,7 @@ class SyntheticNIRSGenerator:
             >>> generator = SyntheticNIRSGenerator(random_state=42)
             >>> X, Y, E = generator.generate(n_samples=500)
             >>> print(f"Spectra: {X.shape}, Targets: {Y.shape}")
-            Spectra: (500, 751), Targets: (500, 5)
+            Spectra: (500, 1076), Targets: (500, 5)
 
             >>> # With instrument simulation (Phase 2)
             >>> generator = SyntheticNIRSGenerator(
@@ -1701,7 +1701,8 @@ class SyntheticNIRSGenerator:
             ...     n_test=200,
             ...     target_component="protein"
             ... )
-            >>> print(f"Train: {dataset.n_train}, Test: {dataset.n_test}")
+            >>> print(len(dataset.x({"partition": "train"})), len(dataset.x({"partition": "test"})))
+            800 200
         """
         from nirs4all.data import SpectroDataset
 

@@ -285,6 +285,9 @@ test_y: data/Y_test.csv
 task_type: regression
 ```
 
+A pipeline does not use these names. Its branches name the sources `source_0`,
+`source_1`, and so on, in the order of the list.
+
 #### New Variations Format
 
 ```yaml
@@ -422,8 +425,7 @@ per_dataset = result.per_dataset
 
 ```python
 # ❌ NIRSPipeline doesn't train
-pipe = NIRSPipeline(steps=[MinMaxScaler(), PLSRegression(10)])
-pipe.fit(X, y)  # Raises NotImplementedError
+pipe = NIRSPipeline(steps=[MinMaxScaler(), PLSRegression(10)])  # Raises TypeError
 
 # ✅ Train with nirs4all, then wrap
 result = nirs4all.run(pipeline, dataset)

@@ -187,7 +187,7 @@ df = store.query_predictions(dataset_name="wheat")
 summary = df.group_by("model_class").agg([
     pl.col("val_score").min().alias("best_val"),
     pl.col("val_score").mean().alias("avg_val"),
-    pl.count().alias("count"),
+    pl.len().alias("count"),
 ])
 print(summary)
 ```
