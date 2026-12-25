@@ -282,6 +282,7 @@ all_indices = dataset._indexer.x_indices(
 ### Using FilteringReportGenerator
 
 ```python
+import numpy as np
 from n4m import roles
 from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.filters import FilteringReportGenerator
@@ -294,7 +295,7 @@ report = report_gen.create_report(
     filters=[NativeRoleFilter(roles.YOutlierFilter(method="iqr")), NativeRoleFilter(roles.YOutlierFilter(method="zscore"))],
     X=X_train,
     y=y_train,
-    sample_indices=sample_indices,
+    sample_indices=np.arange(len(X_train)),  # The number that the report shows for each row
     mode="any",
     partition="train",
     dry_run=True,  # Don't actually mark samples
