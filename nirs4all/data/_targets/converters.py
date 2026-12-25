@@ -58,9 +58,7 @@ class NumericConverter:
     @staticmethod
     def convert(data: np.ndarray,
                 existing_transformer: TransformerMixin | None = None,
-                *, task_type: TaskType | None = None,
-                numeric_dtype: type[np.float32] | type[np.float64] = np.float32,
-                ) -> tuple[np.ndarray, TransformerMixin]:
+                *, task_type: TaskType | None = None) -> tuple[np.ndarray, TransformerMixin]:
         """
         Convert raw target data to numeric format.
 
@@ -74,7 +72,6 @@ class NumericConverter:
             existing_transformer (TransformerMixin, optional): Reuse existing transformer if provided (for appending data)
             task_type: Explicit task override. Regression preserves numerical values,
                 including integer-like measurements, instead of inferring class labels.
-            numeric_dtype: Storage precision for explicit regression or reuse of a fitted converter.
 
         Returns:
             Tuple[np.ndarray, TransformerMixin]: Tuple of (numeric_data, transformer)
@@ -83,14 +80,14 @@ class NumericConverter:
         - Preserves NaN values in numeric data
         - Detects classification labels (small set of integer-like values)
         - Creates column-wise transformers for mixed data types
-        - Defaults to float32. Typed regression inputs can request float64.
+        - The numbers are always float64.
 
         Examples:
         >>> # Numeric regression data
         >>> data = np.array([1.5, 2.3, 3.1])
         >>> numeric, trans = NumericConverter.convert(data)
         >>> numeric.dtype
-        dtype('float32')
+        dtype('float64')
 
         >>> # Classification labels
         >>> data = np.array([1, 2, 1, 3])
@@ -101,7 +98,7 @@ class NumericConverter:
         # Reuse existing transformer if provided
         if existing_transformer is not None and hasattr(existing_transformer, 'transform'):
             numeric = existing_transformer.transform(data)
-            return numeric.astype(numeric_dtype), existing_transformer
+            return numeric.astype(np.float64), existing_transformer
 
         # Ensure 2D shape
         data = np.asarray(data)
@@ -110,7 +107,7 @@ class NumericConverter:
 
         if task_type == TaskType.REGRESSION:
             try:
-                numeric = data.astype(numeric_dtype)
+                numeric = data.astype(np.float64)
             except (ValueError, TypeError) as exc:
                 raise ValueError("Explicit regression targets must contain numeric values") from exc
             transformer = FunctionTransformer(validate=False)
@@ -154,12 +151,12 @@ class NumericConverter:
             # Re-encode to 0-based consecutive integers
             encoder = FlexibleLabelEncoder()
             encoded = encoder.fit_transform(data_flat)
-            return encoded.reshape(data.shape).astype(np.float32), encoder
+            return encoded.reshape(data.shape), encoder
         else:
             # Identity transformation for regression or already 0-based
             transformer = FunctionTransformer(validate=False)
             transformer.fit(data)
-            return data.astype(np.float32), transformer
+            return data.astype(np.float64), transformer
 
     @staticmethod
     def _handle_mixed_data(data: np.ndarray) -> tuple[np.ndarray, TransformerMixin]:
@@ -172,14 +169,14 @@ class NumericConverter:
         Returns:
             Tuple[np.ndarray, TransformerMixin]: Tuple of (numeric_data, transformer)
         """
-        numeric = np.empty_like(data, dtype=np.float32)
+        numeric = np.empty_like(data, dtype=np.float64)
         column_transformers: dict[int, TransformerMixin | None] = {}
 
         for col in range(data.shape[1]):
             col_data = data[:, col]
 
             if col_data.dtype.kind == "O" and all(isinstance(value, (int, float, np.number)) for value in col_data):
-                numeric[:, col] = col_data.astype(np.float32)
+                numeric[:, col] = col_data.astype(np.float64)
                 column_transformers[col] = None
             elif col_data.dtype.kind in {"U", "S", "O"}:  # String/object types
                 encoder = FlexibleLabelEncoder()
@@ -188,7 +185,7 @@ class NumericConverter:
             else:
                 # Try numeric conversion
                 try:
-                    numeric[:, col] = col_data.astype(np.float32)
+                    numeric[:, col] = col_data.astype(np.float64)
                     column_transformers[col] = None
                 except (ValueError, TypeError):
                     # Fallback to encoding
@@ -246,16 +243,16 @@ class ColumnWiseTransformer(TransformerMixin):
             X (np.ndarray): Data to transform
 
         Returns:
-            np.ndarray: Transformed data as float32
+            np.ndarray: Transformed data as float64
         """
         X = np.asarray(X)
         if X.ndim == 1:
             X = X.reshape(-1, 1)
 
-        result = np.empty_like(X, dtype=np.float32)
+        result = np.empty_like(X, dtype=np.float64)
         for col, transformer in self.column_transformers.items():
             if transformer is None:
-                result[:, col] = X[:, col].astype(np.float32)
+                result[:, col] = X[:, col].astype(np.float64)
             else:
                 # Reshape to 2D for sklearn compatibility
                 col_data = X[:, col:col+1]

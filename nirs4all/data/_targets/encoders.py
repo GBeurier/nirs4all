@@ -83,7 +83,7 @@ class FlexibleLabelEncoder(TransformerMixin):
         y_input = np.asarray(y)
         original_shape = y_input.shape
         y_flat = y_input.ravel()
-        result = np.empty_like(y_flat, dtype=np.float32)
+        result = np.empty_like(y_flat, dtype=np.float64)
 
         next_idx = len(self.classes_)
         unseen_map: dict = {}

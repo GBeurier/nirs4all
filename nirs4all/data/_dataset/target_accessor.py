@@ -150,10 +150,8 @@ class TargetAccessor:
             >>> print(dataset.task_type)
             TaskType.REGRESSION
         """
-        values = np.asarray(y)
         self._block.add_targets(
-            values, preserve_regression_precision=not np.can_cast(values.dtype, np.float32),
-            training_rows=self._indexer.x_indices({"partition": "train"}, include_augmented=False, include_excluded=True),
+            y, training_rows=self._indexer.x_indices({"partition": "train"}, include_augmented=False, include_excluded=True),
         )
 
     def add_processed_targets(self,

@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.types import as_block
 
 
 @contextmanager
@@ -63,10 +64,7 @@ class MultimodalSpectroDataset(SpectroDataset):
             # Fit target conversion only on training rows, while preserving the
             # cohort's storage order. A prediction-only cohort uses no learned
             # target state from here: replay owns its captured label decoder.
-            self._targets.add_targets(
-                targets, fit_indices=train_rows or None,
-                preserve_regression_precision=targets.dtype != np.float32,
-            )
+            self._targets.add_targets(targets, fit_indices=train_rows or None)
         columns: dict[str, Any] = {"sample_id": list(self.sample_ids)}
         if cohort.groups is not None:
             columns["group_id"] = list(cohort.groups)
@@ -131,7 +129,7 @@ class MultimodalSpectroDataset(SpectroDataset):
     def x_rows(self, sample_ints: list[int], layout: Any = "2d", concat_source: bool = True) -> Any:
         if self.is_table:
             return super().x_rows(sample_ints, layout, concat_source)
-        blocks = self.cohort.source_values(sample_ints)
+        blocks = [as_block(values) for values in self.cohort.source_values(sample_ints)]
         if not concat_source:
             return blocks
         if self.n_sources > 1:

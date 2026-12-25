@@ -258,10 +258,7 @@ class Targets:
             # is created; changing just the task label leaves scientifically
             # different targets in the numeric training view.
             raw = self._data["raw"]
-            numeric, transformer = self._converter.convert(
-                self._read_measurements(raw), task_type=task_type,
-                numeric_dtype=np.float32 if np.can_cast(raw.dtype, np.float32) else np.float64,
-            )
+            numeric, transformer = self._converter.convert(self._read_measurements(raw), task_type=task_type)
             if not np.array_equal(numeric, self._data["numeric"], equal_nan=True) or not isinstance(self._processing_chain.get_transformer("numeric"), FunctionTransformer):
                 if self.num_processings > 2:
                     raise ValueError("Set regression task_type before target preprocessing: derived processings already use encoded class targets")
@@ -329,7 +326,7 @@ class Targets:
 
     def add_targets(
         self, targets: np.ndarray | list | tuple, *, fit_indices: list[int] | np.ndarray | None = None,
-        preserve_regression_precision: bool = False, training_rows: np.ndarray | None = None,
+        training_rows: np.ndarray | None = None,
     ) -> None:
         """
         Add target samples. Can be called multiple times to append.
@@ -346,8 +343,6 @@ class Targets:
             training_rows: Rows that number the classes when a later call adds
                 targets. A class that only other rows have comes after them.
                 All rows by default.
-            preserve_regression_precision: Keep typed regression measurements in
-                double precision when converting them for the DAG.
 
         Raises:
             ValueError: If processings beyond 'raw' and 'numeric' exist
@@ -423,15 +418,9 @@ class Targets:
             fit_targets = measured if selected is None else measured[selected]
             detected_task = self._task_type if self._task_type_forced else None
             if detected_task is None and fit_targets.size > 0 and np.issubdtype(fit_targets.dtype, np.number):
-                # Infer from original training precision: float32 storage may
-                # round continuous measurements to apparent integer classes.
+                # The class numbers of the converter could look like another task than the original values.
                 detected_task = detect_task_type(fit_targets)
-            preserve = preserve_regression_precision and detected_task == TaskType.REGRESSION
-            dtype = np.float64 if preserve else np.float32
-            numeric_fit, transformer = self._converter.convert(
-                fit_targets, task_type=detected_task if self._task_type_forced or preserve else None,
-                numeric_dtype=dtype,
-            )
+            numeric_fit, transformer = self._converter.convert(fit_targets, task_type=detected_task if self._task_type_forced else None)
             if detected_task is None and numeric_fit.size > 0:
                 detected_task = detect_task_type(numeric_fit)
             if (detected_task is not None and detected_task.is_classification and targets.dtype.kind in "MO"
@@ -442,7 +431,7 @@ class Targets:
                     for column in range(targets.shape[1]):
                         if not np.isin(targets[:, column], fit_targets[:, column]).all():
                             raise ValueError(f"Classification target column {column} contains labels absent from training; unknown held-out classes are unsupported. For a regression on integer values, declare task_type='regression'")
-                numeric_data, _ = self._converter.convert(measured, existing_transformer=transformer, numeric_dtype=dtype)
+                numeric_data, _ = self._converter.convert(measured, existing_transformer=transformer)
             else:
                 numeric_data = numeric_fit
             # Add "raw" processing (preserves original data types)
@@ -471,12 +460,7 @@ class Targets:
                 isinstance(transformer, ColumnWiseTransformer) and not any(transformer.column_transformers.values())
             )
             measured = self._read_measurements(targets, self.num_samples) if keeps_values and self._task_type == TaskType.REGRESSION else targets
-            numeric_data, _ = self._converter.convert(
-                measured,
-                transformer,
-                numeric_dtype=np.float64 if preserve_regression_precision and self._task_type == TaskType.REGRESSION
-                else self._data["numeric"].dtype.type,
-            )
+            numeric_data, _ = self._converter.convert(measured, transformer)
             self._data["raw"] = np.vstack([self._data["raw"], targets])
             self._data["numeric"] = np.vstack([self._data["numeric"], numeric_data])
 

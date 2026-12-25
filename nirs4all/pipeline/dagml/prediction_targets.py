@@ -133,9 +133,7 @@ def prediction_vocabulary(result: PredictResult) -> dict[str, Any] | None:
 def categorical_scoring_targets(result: PredictResult, raw_targets: Any, validity_mask: Any = None) -> dict[str, Any] | None:
     """Apply only the captured input converter and fitted target transform.
 
-    Targets keep the precision that training gives them, so a value on a bin
-    edge falls in the same bin. Missing or unrepresentable values remain
-    masked; none are turned into a class label.
+    Missing values remain masked; none are turned into a class label.
     This function never fits an encoder or a target transform.
     """
     transformer = getattr(result, "_categorical_scoring_transform", None)
@@ -167,11 +165,7 @@ def categorical_scoring_targets(result: PredictResult, raw_targets: Any, validit
         converter = getattr(transformer, "input_transformer_", None)
         if converter is None:
             converter = FunctionTransformer(validate=False)
-        with np.errstate(over="ignore", invalid="ignore"):
-            numeric, _ = NumericConverter.convert(
-                raw.reshape(-1)[indices].reshape(-1, 1), existing_transformer=converter,
-                numeric_dtype=np.float32 if np.can_cast(raw.dtype, np.float32) else np.float64,
-            )
+        numeric, _ = NumericConverter.convert(raw.reshape(-1)[indices].reshape(-1, 1), existing_transformer=converter)
         numeric = np.asarray(numeric, dtype=float).reshape(-1, 1)
         representable = np.isfinite(numeric[:, 0])
         source_classes = getattr(converter, "classes_", None)
