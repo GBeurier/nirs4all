@@ -186,6 +186,12 @@ def split_invocation_for(identity: IdentityMap, folds: list[tuple[list[int], lis
     }
 
 
+def declare_task(dsl: dict[str, Any], task_type: str | None) -> None:
+    """Tell DAG-ML that a regression predicts quantities: its scores then hold no accuracy or f1."""
+    if task_type == "regression":
+        dsl.setdefault("metadata", {})["prediction_task"] = task_type
+
+
 def needs_dynamic_feature_axis(pipeline: list[Any]) -> bool:
     """A feature selector changes the source axis only after its fit completes."""
 

@@ -1486,6 +1486,9 @@ refused now get a message that says what to write instead.
 - Large searches need more memory at the end of the run, because the test rows of each
   fold are now stored: 3.3 GB for 1,000 variants, against 2.1 GB in SDK 1.10.0. Runs on
   large data are faster (PLS on 10,000 rows of 2,000 bands: 14 s of CPU, against 33 s).
+- The stored reports of a regression (`score_set`) no longer hold `accuracy`,
+  `balanced_accuracy` and `f1`, which had no meaning there. The other scores, the scores of a
+  classifier and the chosen model are the same. Workspaces written before keep them.
 - A default run keeps the fitted model of any pipeline that trains,
   including your own transforms, filters, estimators and Torch modules.
   A metadata branch with one model per partition and no merge keeps its

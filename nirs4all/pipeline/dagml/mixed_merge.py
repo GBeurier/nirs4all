@@ -10,7 +10,7 @@ from nirs4all.api.result import RunResult, _DagmlExportedModel, _DagmlNativeStac
 from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free
 from nirs4all.pipeline.dagml_bridge import _META_MODEL_CONTROLLER_ID, _META_MODEL_REF, _json_safe_params, _qualname, controller_manifests
 
-from .cli_runner import data_bindings_for_nodes, split_invocation_for
+from .cli_runner import data_bindings_for_nodes, declare_task, split_invocation_for
 from .dataset import _dataset_inputs
 from .detect import _DUPLICATION_BRANCH_CONFIG_KEYS, _branch_local_meta_model_step, _duplication_branch_bodies, _generation_kind, _is_augmentation_step
 from .envelope import build_envelope
@@ -215,6 +215,7 @@ def run_mixed_merge(
         # OOF row per base observation and no prediction for a synthetic child.
         terminal, = [binding for binding in dsl["data_bindings"] if binding["node_id"] == target]
         terminal["view_policy"] = {"include_augmented_train": False}
+    declare_task(dsl, task_type)
     outcome = run_cv_refit_bundle_router(
         dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_path, workdir=workdir, dagml_cli=cli,
         venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit,

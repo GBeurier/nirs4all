@@ -29,7 +29,7 @@ from nirs4all.data._predictions.result import _specimen_probabilities
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
-from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl, model_node_id
+from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl, declare_task, model_node_id
 from .detect import PREPARED_ROWS, _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
 from .envelope import attach_test_cohort, build_envelope, build_fold_set, expand_data_branches
 from .errors import ONE_RECIPE_EACH, DagMlUnsupported, _OperatorLoweringUnsupported, _raise_run_failure, _reject_multi_model
@@ -310,6 +310,7 @@ def _run_native_generation(
     dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds), holdout_train=splitter is None)
     if indicators:
         dsl.setdefault("metadata", {})["classification_report"] = indicators
+    declare_task(dsl, task_type)
 
     def run_callback() -> dict[str, Any]:
         import dag_ml
@@ -519,6 +520,7 @@ def _run_native_operator_generation(
         raise _OperatorLoweringUnsupported(f"operator generator lowering unsupported, demoting to Python expand: {exc}") from exc
 
     # --- COMPILE / RUN / RESULT-MAPPING (errors PROPAGATE — never reclassified as a coverage gap) --------
+    declare_task(dsl, task_type)
     # Operator SELECT derives seeded variants; bind that seed into the campaign
     # before compilation so pruning preserves their strict native identities.
     dsl["root_seed"] = random_state if random_state is not None else 0
@@ -614,6 +616,7 @@ def _run_concrete_scores(
     refit: bool = True,
     metric: str = "rmse",
     candidate: _SweepCandidate | None = None,
+    task_type: str | None = None,
 ) -> tuple[dict[str, Any], str, list[dict[str, Any]], Any, list[dict[str, Any]], dict[str, Any]]:
     """Run one concrete (generator-free) pipeline; return ``(scores, model_name, results, identity, refit_artifacts, lane)``.
 
@@ -647,6 +650,7 @@ def _run_concrete_scores(
         )
         if indicators:
             compiled.setdefault("metadata", {})["classification_report"] = indicators
+        declare_task(compiled, task_type)
         compiled["root_seed"] = random_state if random_state is not None else 0
         return compiled
 
@@ -739,7 +743,7 @@ def _run_operator_variants(
         _run_concrete_scores(
             variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", cv_pool, excluded,
             tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric,
-            candidate=candidates[index],
+            candidate=candidates[index], task_type=task_type,
         )
         for index, variant in enumerate(variants)
     ]
@@ -791,7 +795,7 @@ def _run_concrete(
     """
     candidate = _SweepCandidate(grouped=True, defer_refit=False) if grouped else None
     scores, model_name, results, identity, refit_artifacts, lane = _run_concrete_scores(
-        pipeline, spectro, dataset_arg, cli, venv_python, run_dir, cv_pool, excluded, tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric, candidate=candidate,
+        pipeline, spectro, dataset_arg, cli, venv_python, run_dir, cv_pool, excluded, tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric, candidate=candidate, task_type=task_type,
     )
     result = _scores_to_run_result(scores, spectro.name, model_name, metric, task_type, config_name=config_name, results=results, identity=identity, refit_artifacts=refit_artifacts)
     record_execution_lane(result, lane)
@@ -1710,7 +1714,7 @@ def _run_interleaved_augmentation_checkpoints(
             campaigns.append(_run_concrete_scores(
                 candidate, candidate_spectro, dataset_arg, cli, venv_python,
                 candidate_dir, dataset_pickle=str(pickle_path),
-                random_state=random_state, refit=refit, metric=metric,
+                random_state=random_state, refit=refit, metric=metric, task_type=task_type,
             ))
 
     decision = dag_ml.select_candidate(
@@ -2060,6 +2064,8 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     # global path pickles the bare dataset (the resolver discovers dataset-global children from identity).
     pickle_path.write_bytes(pickle.dumps({"dataset": spectro, "fold_children": fold_children, "fold_feature_views": fold_feature_views} if fold_local else spectro))
 
+    declare_task(dsl, task_type)
+
     def run_callback() -> dict[str, Any]:
         return run_cv_refit_bundle(
             dsl=dsl,
@@ -2241,6 +2247,7 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     fanned_dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
     fanned_dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
 
+    declare_task(fanned_dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=fanned_dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, sample_metadata=sample_metadata, dataset_pickle=dataset_pickle, dataset=spectro, fold_children=fold_children, fold_feature_views=fold_feature_views, random_state=random_state, refit=refit
     )
@@ -2555,6 +2562,7 @@ def _run_checkpoint_before_duplication_branch(
         raise DagMlUnsupported("checkpoint branch compilation did not preserve every model producer")
     dsl["data_bindings"] = data_bindings_for_nodes(producer_ids, envelope)
     dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
+    declare_task(dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg,
         workdir=run_dir, dagml_cli=cli, venv_python=venv_python,
@@ -2625,6 +2633,7 @@ def _run_checkpoint_inside_duplication_feature_merge(
     bound_ids = [node["id"] for node in graph["nodes"] if node["kind"] in {"transform", "model"}]
     canonical_dsl["data_bindings"] = data_bindings_for_nodes(bound_ids, envelope)
     canonical_dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
+    declare_task(canonical_dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=canonical_dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg,
         workdir=run_dir, dagml_cli=cli, venv_python=venv_python,
@@ -3058,6 +3067,7 @@ def _run_separation_preproc_concat(
         dsl["split_invocation"]["fold_set"]["sample_groups"] = {
             identity.to_wire(int(sample)): group for sample, group in groups.items()
         }
+    declare_task(dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg,
         workdir=run_dir, dagml_cli=cli, venv_python=venv_python,
@@ -3141,6 +3151,7 @@ def _run_source_concat_merge(
     canonical_dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
     canonical_dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
 
+    declare_task(canonical_dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=canonical_dsl,
         envelope=envelope,
@@ -3244,6 +3255,7 @@ def _run_by_source_branch(pipeline: list[Any], branch_body: list[Any], aggregate
     canonical_dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
     canonical_dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
 
+    declare_task(canonical_dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=canonical_dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state
     )
@@ -3568,6 +3580,7 @@ def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggr
     canonical_dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
     canonical_dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
 
+    declare_task(canonical_dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=canonical_dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state
     )
@@ -4140,6 +4153,7 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
             canonical_dsl, controller_manifests(),
         ).graph.to_dict()
 
+    declare_task(canonical_dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=canonical_dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit
     )

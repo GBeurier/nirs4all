@@ -15,7 +15,7 @@ from nirs4all.pipeline.dagml_bridge import (
     controller_manifests,
 )
 
-from .cli_runner import data_bindings_for_fitted_x_chain, data_bindings_for_nodes, split_invocation_for
+from .cli_runner import data_bindings_for_fitted_x_chain, data_bindings_for_nodes, declare_task, split_invocation_for
 from .envelope import build_envelope
 from .errors import DagMlUnsupported, _raise_run_failure
 from .folds import plan_folds
@@ -311,6 +311,7 @@ def run_residual_model(
         dsl["split_invocation"]["fold_set"]["sample_groups"] = {
             identity.to_wire(int(sample)): group for sample, group in groups.items()
         }
+    declare_task(dsl, task_type)
     outcome = run_cv_refit_bundle(
         dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg,
         workdir=run_dir, dagml_cli=cli, venv_python=venv_python,

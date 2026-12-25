@@ -21,7 +21,7 @@ from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
 
-from .cli_runner import data_bindings_for, data_bindings_for_fitted_x_chain
+from .cli_runner import data_bindings_for, data_bindings_for_fitted_x_chain, declare_task
 from .envelope import attach_test_cohort, build_envelope, expand_data_branches, target_names
 from .errors import DagMlUnavailable, DagMlUnsupported, _reject_multi_model
 from .identity import IdentityMap, mint_identity
@@ -175,6 +175,7 @@ def run_full_train(
             target_values=resolver.resolve_targets([identity.to_wire(sample) for sample in train])["values"],
             target_names=target_names(spectro),
         )
+    declare_task(dsl, task_type)
     manifests = controller_manifests(dsl)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, manifests).graph.to_dict()
     models = [node for node in graph["nodes"] if node["kind"] == "model"]
@@ -367,6 +368,7 @@ def _run_full_train_separation(
         ],
     }
     dsl = expand_data_branches(compat_dsl, envelope)
+    declare_task(dsl, task_type)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
     model_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
     if not model_ids:
@@ -478,6 +480,7 @@ def run_by_source_auto_full_train(
             target_values=resolver.resolve_targets([identity.to_wire(sample) for sample in train])["values"],
             target_names=target_names(spectro),
         )
+    declare_task(dsl, task_type)
     manifests = controller_manifests(dsl)
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, manifests).graph.to_dict()
     compiled_models = {node["id"] for node in graph["nodes"] if node["kind"] == "model"}
