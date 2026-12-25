@@ -105,9 +105,9 @@ def _columns_by_position(steps: list[Any], headers: Any) -> list[Any]:
     from .steps import _is_split_step
 
     first = 1 if steps and _is_split_step(steps[0]) else 0
-    selector = steps[first] if len(steps) > first else None
-    if type(selector) is not ColumnTransformer or not headers:
+    if len(steps) <= first or type(steps[first]) is not ColumnTransformer or not headers:
         return steps
+    selector = steps[first]
     names = [str(header) for header in headers]
 
     def positions(columns: Any) -> Any:
