@@ -25,13 +25,13 @@ PATHS = ("file", "query", "data")
 
 
 def cases() -> list[tuple[Path, dict]]:
-    """Every case of every release, narrowed by the SCENARIOS pattern."""
-    pattern = os.environ.get("SCENARIOS", "*")
+    """Every case of every release, narrowed by the SCENARIOS patterns."""
+    patterns = os.environ.get("SCENARIOS", "*").split()
     found = []
     for expected in sorted(HERE.glob("*/expected.json")):
         for case in json.loads(expected.read_text(encoding="utf-8"))["cases"]:
             case["id"] = f"archive.{expected.parent.name}.{case['name']}"
-            if fnmatch.fnmatch(case["id"], pattern):
+            if any(fnmatch.fnmatch(case["id"], pattern) for pattern in patterns):
                 found.append((expected.parent, case))
     return found
 

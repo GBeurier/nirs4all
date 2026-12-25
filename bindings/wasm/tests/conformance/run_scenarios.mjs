@@ -13,7 +13,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const host = 'node';
+const host = process.env.NIRS4ALL_JS_ROUTE === 'browser' ? 'browser' : 'node';
 if (!process.env.NODE_CLIENT) throw new Error('NODE_CLIENT must name the folder whose node_modules holds nirs4all');
 const modules = join(resolve(process.env.NODE_CLIENT), 'node_modules');
 const entry = join(modules, 'nirs4all', 'src', 'index.js');
@@ -216,6 +216,7 @@ async function observe(plan, recipe, work) {
   const request = plan.route === 'native-stack' ? { stack: recipe } : recipe;
   const options = operands ? { operands } : {};
   if (plan.folds) options.folds = JSON.parse(read(plan.folds)).folds;
+  if (host === 'browser') return browserPipeline(plan, request, options, query);
   let model = await core.runPipeline(JSON.parse(read(plan.data)), request, options);
   const fit = model.toNativeJSON();
   if (plan.operations.includes('export')) {
@@ -233,6 +234,36 @@ async function observe(plan, recipe, work) {
     replay = encode(await model.predict(query.x, { sampleIds: query.sample_ids }));
   }
   return { fit, replay, retrain };
+}
+
+/** The native recipes on the engine compiled to WebAssembly, which a web page uses. */
+async function browserPipeline(plan, request, options, query) {
+  const { parseExact } = await import(pathToFileURL(join(modules, 'nirs4all', 'src', 'methods', 'browser-operations.mjs')).href);
+  const recipe = parseExact(encode(request)), record = file => JSON.parse(read(file));
+  let model = await core.runBrowserPipeline(record(plan.data), {
+    methods, ...options, ...(plan.route === 'native-stack' ? recipe : { pipeline: recipe }),
+  });
+  const fit = model.export();
+  if (plan.operations.includes('export')) model = await core.loadBrowserPipeline(fit);
+  let retrain = 'null';
+  if (plan.operations.includes('retrain')) {
+    const { operands } = options;
+    retrain = (await model.retrain(record(plan.retrain_data), { methods, ...(operands ? { operands } : {}) })).export();
+  }
+  let replay = 'null';
+  if (plan.operations.includes('predict')) replay = encode(await model.predict(queryRecord(record(plan.data), query), { methods }));
+  return { fit, replay, retrain };
+}
+
+/** `predictBrowserPipeline` takes an IO record: the training record with the rows of the query and no labels. */
+function queryRecord(data, { sample_ids: ids, x }) {
+  const repeat = value => ids.map(() => value), { dataset } = data, [source] = dataset.sources;
+  for (const key of ['independent_unit_ids', 'repetition_ids', 'metadata']) delete dataset[key];
+  Object.assign(source, { sample_ids: ids, array: { ...source.array, shape: [ids.length, x[0].length], values: x } });
+  if (source.presence_mask) Object.assign(source.presence_mask, { shape: [ids.length], values: repeat(true) });
+  Object.assign(dataset, { sample_ids: ids, y: null, groups: null,
+    partitions: { dtype: '<U7', shape: [ids.length], values: repeat('predict') } });
+  return Object.assign(data, { origin_ids: ids, fold_ids: repeat(null) });
 }
 
 const output = resolve(process.argv[2]);

@@ -5,7 +5,7 @@
 #
 # The launcher command receives <output-dir> as its last argument. It reads each
 # <output-dir>/<id>/plan.json and writes <output-dir>/<id>/<host>.observation.json.
-# SCENARIOS selects scenarios by a file name pattern (default: every scenario).
+# SCENARIOS selects scenarios by file name patterns separated by spaces (default: every scenario).
 # The files of earlier releases in archives/ run with them, as archive.<version>.<case>;
 # archives/check.py judges those. PYTHON3 selects the interpreter for that script.
 set -euo pipefail
@@ -13,8 +13,11 @@ pack="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 host="$1"; mkdir -p "$2"; out="$(cd -- "$2" && pwd)"; shift 2
 
 ids=()
-for scenario in "$pack"/scenarios/${SCENARIOS:-*}.yaml; do
-    [ ! -e "$scenario" ] || ids+=("$(basename "$scenario" .yaml)")
+read -ra patterns <<< "${SCENARIOS:-*}"
+for pattern in "${patterns[@]}"; do
+    for scenario in "$pack"/scenarios/$pattern.yaml; do
+        [ ! -e "$scenario" ] || ids+=("$(basename "$scenario" .yaml)")
+    done
 done
 saved="$("${PYTHON3:-python3}" "$pack/archives/check.py" plan "$out")"
 [ -n "${ids[*]}$saved" ] || { echo "no scenario matches ${SCENARIOS:-*}" >&2; exit 2; }

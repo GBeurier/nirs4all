@@ -16,5 +16,7 @@ recipe:
 expect:
   outcome:
     pending:
-      refused: "Matrix classification requires one int64 target vector"
+      refused:
+        default: "Matrix classification requires one int64 target vector"
+        browser: "Classification IDs must be exactly representable integers"
       gap: "The native route accepts int64 class vectors only, with `steps` as with the DAG-ML DSL; the class vocabulary for text labels is not reachable from Core run_pipeline"

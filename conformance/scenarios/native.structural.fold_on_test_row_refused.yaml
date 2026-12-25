@@ -20,3 +20,4 @@ expect:
       default: "Only training samples can declare folds"
       python: "Only training samples may declare CV fold_ids"
       node: "Only training samples may declare folds"
+      browser: "Only training samples may declare folds"

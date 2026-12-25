@@ -16,4 +16,4 @@ recipe:
   candidates:
     - {alpha: 1.0}
 expect:
-  outcome: {refused: "X or output shape does not match the fitted estimator"}
+  outcome: {refused: {default: "X or output shape does not match the fitted estimator", browser: "source schema differs from training"}}

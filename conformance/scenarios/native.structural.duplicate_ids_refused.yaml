@@ -20,3 +20,4 @@ expect:
       default: "Duplicate identities"
       python: "source sample_ids contains duplicate sample IDs"
       node: "Nonempty distinct string identities required"
+      browser: "Nonempty distinct string identities required"

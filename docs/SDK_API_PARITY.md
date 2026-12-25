@@ -104,6 +104,7 @@ the modified data.
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
 | SHAP values of a pipeline | `nirs4all.explain` | — | — | — |
+| Linear SHAP values from the coefficients of a model (`diagnostics.explain.linear_shap`) | `nirs4all.explain` | `nirs4all_run_numerical_procedure` | `runNumericalProcedure` | `runBrowserNumericalProcedure` |
 
 The JavaScript package `@nirs4all/methods` has explanation functions for its own
 models. They are not connected to the `nirs4all` package.

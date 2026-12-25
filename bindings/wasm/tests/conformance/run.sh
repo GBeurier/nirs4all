@@ -4,6 +4,7 @@
 #   run.sh [<output-dir>]
 #
 # NIRS4ALL_CONFORMANCE locates the scenario pack (default: the conformance/ folder of this checkout).
+# NIRS4ALL_JS_ROUTE=browser runs the native recipes on the WebAssembly engine instead of the Core program.
 # NODE selects Node 22, NODE_CLIENT the folder whose node_modules holds the packages.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,4 +13,9 @@ if [ ! -f "$pack/run_host.sh" ]; then
     echo "SKIP: no shared scenario pack at $pack; set NIRS4ALL_CONFORMANCE to nirs4all-core/conformance"
     exit 0
 fi
-exec bash "$pack/run_host.sh" node "${1:-$(mktemp -d)}" "${NODE:-node}" "$here/run_scenarios.mjs"
+host=node
+if [ "${NIRS4ALL_JS_ROUTE:-}" = browser ]; then
+    host=browser   # the other routes are the same functions in both hosts
+    export SCENARIOS="${SCENARIOS:-native.cl* native.[!cmt]*}"
+fi
+exec bash "$pack/run_host.sh" "$host" "${1:-$(mktemp -d)}" "${NODE:-node}" "$here/run_scenarios.mjs"

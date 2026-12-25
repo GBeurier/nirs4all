@@ -20,3 +20,4 @@ expect:
       default: "Array scalar incompatible with dtype"
       python: "values must contain numbers for dtype float64"
       node: "Numeric dtype mismatch"
+      browser: "Numeric dtype mismatch"

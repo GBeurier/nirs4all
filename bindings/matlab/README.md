@@ -371,5 +371,6 @@ For a typed chart, set `N4M_EXPECTED_LIBRARY_SHA256` and call
 The operation can carry keyed targets, paired data, independent references
 and recorded draws. An explicit draw scope must match the ordered fit IDs.
 Use `nirs4all.runNumericalProcedure(request)` for dedicated analyses.
-Both functions return the exact JSON as a second output. See
-`tests/catalog_native.m` for executable examples.
+Both functions return the exact JSON as a second output. A list of one value is
+written as a cell: `struct('intercept', {{1}})`. See `tests/catalog_native.m` (charts)
+and `tests/numerical_procedure.m` for executable examples.

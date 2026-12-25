@@ -553,8 +553,12 @@ fn negative_controls(case: Case) -> Result<()> {
 
 fn main() -> Result<()> {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
-    // Cargo gives its test filters to every test program: only a folder is an output directory.
+    // Cargo gives its test filters to every test program: only a folder or an absolute path is an
+    // output directory. A missing folder is created: a skip would look like a battery that passed.
     let output = arguments.first().map(PathBuf::from);
+    if let Some(path) = output.as_ref().filter(|path| path.is_absolute()) {
+        std::fs::create_dir_all(path)?;
+    }
     let Some(output) = output.filter(|path| path.is_dir()) else {
         println!("SKIP: no output directory; see conformance/batteries/README.md");
         return Ok(());

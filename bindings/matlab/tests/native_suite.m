@@ -5,7 +5,8 @@ directory = tempname(); mkdir(directory);
 cleanup = onCleanup(@() rmdir(directory, 's')); %#ok<NASGU>
 names = {'procedure_charts_native', 'catalog_native', 'native_sdk', 'native_runtime', 'workflow_native', ...
     'tuning_native', 'result_view', 'workspace_sdk', 'workspace_experiment', 'masked_predictions', ...
-    'conformal_sdk', 'workspace_score_summaries', 'workspace_retained_inputs', 'multimodal_content_sdk', 'page_examples'};
+    'conformal_sdk', 'workspace_score_summaries', 'workspace_retained_inputs', 'multimodal_content_sdk', 'page_examples', ...
+    'numerical_procedure', 'json_exact', 'pipeline_document', 'portable_count_refusal', 'portable_owner_contract'};
 % Inputs that some tests read from an environment variable. A variable that is
 % already set keeps its value.
 provide('NIRS4ALL_TUNING_DATASET', @() fullfile(here, 'fixtures', 'workflow_dense.json'));
@@ -15,9 +16,10 @@ provide('NIRS4ALL_BLOCK5_FIXTURE', @() calibrationFiles(directory));
 if exist(fullfile(getenv('NIRS4ALL_BLOCK5_FIXTURE'), 'shared-robustness.json'), 'file') == 2
     names{end+1} = 'conformal_native';
 end
-% These two read files written by the Rust tests of Core.
+% These three read files of the Rust tests of Core.
 opaque = fullfile(here, '..', '..', 'rust', 'nirs4all', 'tests', 'parity', 'fixtures', 'n4a_host_opaque_v1');
 if exist(opaque, 'dir') == 7, provide('NIRS4ALL_N4A_HOST_FIXTURE_DIR', @() opaque); end
+if exist(fileparts(opaque), 'dir') == 7, names{end+1} = 'smoke'; end
 if ~isempty(getenv('NIRS4ALL_N4A_HOST_FIXTURE_DIR')), names{end+1} = 'n4a_exchange'; end
 if ~isempty(getenv('NIRS4ALL_N4A_FIXTURE_DIR')), names{end+1} = 'n4a_canonical'; end
 failed = names(~cellfun(@(name) execute(@() run(fullfile(here, [name '.m'])), name), names));
