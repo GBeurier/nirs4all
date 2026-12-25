@@ -1112,6 +1112,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   a mean merge.
 - `_grid_`, `_cartesian_`, `_or_` between models, and choices in the `params` of a
   model, after `sample_augmentation`.
+- `{"_or_": [n4m.roles.PLSRegression(3), n4m.roles.Ridge()]}` as the last step, without
+  `model`.
 - `_or_` before a PyTorch network with `train_params`. The network keeps its
   layers and its initial weights for each choice.
 - `by_source` with one model per source: no merge, one list of steps for every

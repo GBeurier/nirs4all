@@ -221,3 +221,15 @@ def test_a_scikit_learn_model_without_a_splitter_refuses_a_declared_column():
     x, y = _data()
     with pytest.raises(ValueError, match="fit_inputs requires a Methods node"):
         nirs4all.run([_weighted(Ridge())], {"X": x, "y": y, "metadata": {"w": np.arange(1.0, 61)}}, verbose=0, save_charts=False)
+
+
+@pytest.mark.parametrize("second", [roles.Ridge(alpha=1.0), Ridge(alpha=1.0)], ids=["n4m", "scikit-learn"])
+def test_a_choice_of_models_written_alone_is_a_choice_of_models(second):
+    """A PLS of Methods is also a transform, and DAG-ML refused the choice."""
+    x, y = _data()
+    choices = [roles.PLSRegression(n_components=2), second]
+    scores = []
+    for step in ({"_or_": choices}, {"_or_": [{"model": model} for model in choices]}):
+        with nirs4all.run([KFold(3), step], {"X": x, "y": y}, verbose=0, save_charts=False) as result:
+            scores.append({row["model_name"]: row["val_score"] for row in result.predictions.top(20) if row["fold_id"] == "avg"})
+    assert set(scores[0]) == {"PLSRegression", "Ridge"} and scores[0] == scores[1]

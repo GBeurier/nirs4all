@@ -372,6 +372,8 @@ def _is_flat_single_operator_generator(pipeline: list[Any]) -> bool:
     this returns ``False``.
     """
     from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS, has_nested_generator_keywords
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+    from nirs4all.pipeline.dagml.steps import _has_model
     from nirs4all.pipeline.dagml_bridge import _INERT_GENERATOR_ANNOTATION_KEYS, _is_bare_operator_choice, _is_multistep_operator_choice, _operator_choice_operators
 
     generator_steps = [step for step in pipeline if isinstance(step, dict) and GENERATION_KEYWORDS & set(step)]
@@ -400,6 +402,12 @@ def _is_flat_single_operator_generator(pipeline: list[Any]) -> bool:
     # Python expand path DROPS), so it forces the Python path — excluded explicitly here (slice-D scope is
     # concrete bare ops only).
     if not (isinstance(choices, list) and bool(choices) and all((choice is not None and _is_bare_operator_choice(choice)) or _is_multistep_operator_choice(choice) for choice in choices)):
+        return False
+    # A PLS of Methods is a model or a transform, and a bare choice does not say which one to DAG-ML. With no model
+    # after it, it is the model, as when it is written alone.
+    if any(_methods_descriptor(choice) is not None and hasattr(choice, "predict") for choice in choices) and not any(
+        _has_model(step) for step in pipeline[[step is generator for step in pipeline].index(True) + 1:]
+    ):
         return False
     # Every LEAF operator must be a genuinely routable X-transform (same gate as the other native paths) — a
     # non-routable / non-reconstructible choice would otherwise slip into native
