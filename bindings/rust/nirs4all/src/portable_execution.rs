@@ -90,7 +90,7 @@ fn record(
 ) -> Result<(Value, String, Value, BTreeMap<String, Value>), String> {
     if value.get("schema").is_some() && classification {
         return Err(format!(
-            "{} refuses record-backed datasets until Core carries IO y_categorical class labels",
+            "{} refuses record-backed datasets; train on the record with a native pipeline",
             crate::methods_contracts::PORTABLE_CLASSIFICATION_PROFILE
         ));
     }
@@ -576,7 +576,7 @@ pub fn run(value: &Value, library: &Path) -> Result<Value, String> {
     let dataset = request.dataset.as_ref().ok_or("run requires dataset")?;
     if feature_graph && classification && dataset.get("schema").is_some() {
         return Err(format!(
-            "{} refuses record-backed datasets until Core carries IO y_categorical class labels",
+            "{} refuses record-backed datasets; train on the record with a native pipeline",
             crate::methods_contracts::PORTABLE_FEATURE_CLASSIFICATION_PROFILE
         ));
     }
