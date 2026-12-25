@@ -130,7 +130,10 @@ fn refingerprint(docs: &mut Docs) {
         rename(docs, old, new);
     }
     let outcome = docs[&result].clone();
-    let new = tcv1(&outcome, &["outcome_fingerprint", "node_timings"]);
+    let new = tcv1(
+        &outcome,
+        &["outcome_fingerprint", "node_timings", "variant_records"],
+    );
     rename(docs, &outcome["outcome_fingerprint"], new);
     let new = tcv1(&docs[&model], &["package_fingerprint"]);
     docs.get_mut(&model).unwrap()["package_fingerprint"] = json!(new);
