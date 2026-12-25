@@ -15,6 +15,7 @@ pub mod archive_command;
 mod archive_storage;
 mod archive_view;
 mod capability_profiles_data;
+pub mod charts;
 pub mod conformal;
 pub mod conformal_json;
 mod durability;

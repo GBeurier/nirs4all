@@ -26,6 +26,7 @@ from ._capabilities import (
     execution_profiles,
     runtime_surfaces,
 )
+from ._charts import chart, draw_chart
 from ._conformal import (
     CalibratedWorkflow,
     calibrate,
@@ -138,12 +139,14 @@ __all__ = [
     "bind_training_runtimes",
     "calibrate",
     "capability_manifest",
+    "chart",
     "conformal_metrics",
     "core_facade_exports",
     "dag_ml",
     "dag_ml_data",
     "dataset",
     "datasets",
+    "draw_chart",
     "execution_engine_exports",
     "execution_profiles",
     "export",

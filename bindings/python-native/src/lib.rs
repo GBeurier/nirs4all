@@ -1184,6 +1184,12 @@ fn publish_directory_noreplace(source: &str, target: &str) -> PyResult<()> {
         .map_err(PyValueError::new_err)
 }
 
+/// A chart request or description as `description` or `svg`.
+#[pyfunction]
+fn chart_json(input: &str, format: &str) -> PyResult<String> {
+    nirs4all::charts::chart_json(input, format).map_err(PyValueError::new_err)
+}
+
 /// Shared Rust dispatcher used when no external CLI was requested.
 #[pyfunction]
 fn execute_archive_command(args: Vec<String>) -> PyResult<()> {
@@ -1741,6 +1747,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     onnx_linear::register(module)?;
     #[cfg(all(target_os = "linux", target_endian = "little"))]
     shared_signal::register(module)?;
+    module.add_function(wrap_pyfunction!(chart_json, module)?)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
     module.add_function(wrap_pyfunction!(project_training_predictions_json, module)?)?;
     module.add_function(wrap_pyfunction!(

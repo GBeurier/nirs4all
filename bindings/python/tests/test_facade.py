@@ -47,6 +47,8 @@ class FacadeImportSurfaceTests(unittest.TestCase):
             "robustness",
             "CalibratedWorkflow",
             "calibrate",
+            "chart",
+            "draw_chart",
             "predict_calibrated",
             "conformal_metrics",
             "classification_diagnostics",

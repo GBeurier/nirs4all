@@ -91,6 +91,7 @@ fn options(
             | "runtime-resolve-python"
             | "runtime-prepare-python"
             | "runtime-prepare-r"
+            | "chart"
             | "experiment-open"
             | "experiment-save"
             | "publish-directory"
@@ -140,6 +141,7 @@ fn options(
         "runtime-bind-training" => &["input", "output", "training-request"],
         "runtime-inventory" => &["input", "output"],
         "workspace" => &["workspace", "input", "output", "methods-library"],
+        "chart" => &["input", "output", "format"],
         "experiment-open" => &["input", "output"],
         "experiment-save" => &["input", "destination", "archive", "output"],
         "publish-directory" => &["input", "destination", "output"],
@@ -1012,6 +1014,17 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
         )
         .map_err(|error| format!("experiment publication refused: {error}"))?;
         return emit_json(values, &serde_json::to_value(experiment.native)?);
+    }
+    if command == "chart" {
+        let format = values.get("format").map(|_| text_option(values, "format"));
+        let chart = crate::charts::chart_json(
+            &read_json_transport(Path::new(required(values, "input")?))?,
+            format.transpose()?.unwrap_or("description"),
+        )?;
+        return match values.get("output") {
+            Some(path) => write_new(Path::new(path), chart.as_bytes()),
+            None => Ok(std::io::stdout().write_all(chart.as_bytes())?),
+        };
     }
     if command == "experiment-open" {
         let experiment =

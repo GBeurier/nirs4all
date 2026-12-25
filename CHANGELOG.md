@@ -2,6 +2,10 @@
 
 ## [0.11.0] - Unreleased
 
+- Core describes and draws charts of a dataset: `spectra` and `folds`.
+  A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can
+  draw it with its own library. By default Core draws it as SVG with kuva. Use the command
+  `chart`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in Python.
 - A classification target may hold text: `"y": {"dtype": "<U6", "values": ["low", "high"]}`.
   The class numbers follow the names of the training rows in code point order. The model
   file keeps the names in `class_labels` of its output binding. A prediction adds `labels`,
