@@ -1,22 +1,30 @@
 schema: nirs4all.test-scenario.v0
 id: native.classification.text_classes
-title: "Text class labels"
+title: "Classes given by name"
 families: [T07]
 origin:
   kind: legacy
   ref: "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified"
 route: native
 data: data/native_spectra_text_classes.json
-operations: [fit]
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
 recipe:
   schema: dag-ml.pipeline-dsl.v1
   dsl:
     - {class: "n4m:preprocessing.scatter.snv"}
     - {model: {class: "n4m:models.classification.pls_logistic", params: {n_components: 3}}}
+# The names sort as high, low, medium; the first rows are medium, high, low.
 expect:
-  outcome:
-    pending:
-      refused:
-        default: "Matrix classification requires one int64 target vector"
-        browser: "Classification IDs must be exactly representable integers"
-      gap: "The native route accepts int64 class vectors only, with `steps` as with the DAG-ML DSL; the class vocabulary for text labels is not reachable from Core run_pipeline"
+  outcome: run
+  anchor: anchors/native.classification.text_classes.json
+  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  scores: {kind: classification, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-12, probabilities: 1.0e-09}
+  probabilities: {atol: 1.0e-09}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

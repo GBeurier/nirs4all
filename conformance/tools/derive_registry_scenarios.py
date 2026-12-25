@@ -615,10 +615,98 @@ def classification(data, anchors, x, y, ids, folds, parts, query):
         },
     }
     write(anchors / "native.classification.pls_logistic.json", anchor, 1)
-    text = copy.deepcopy(rec)
-    text["dataset"]["y"] = {"dtype": "<U6", "shape": [40], "values": [{3: "medium", 7: "high", 11: "low"}[int(c)] for c in codes]}
-    write(data / "native_spectra_text_classes.json", text)
+    text_classes(data, anchors, x, y, ids, folds, parts, query, codes)
     selector_labels(data, anchors, x, rec, held, train, ids, query)
+
+
+def named(rec, codes, names):
+    """The record with a name for each class number."""
+    out = copy.deepcopy(rec)
+    values = np.array(names, dtype=object)[codes].tolist()
+    width = max(map(len, np.ravel(np.array(values, dtype=object))))
+    out["dataset"]["y"] = {"dtype": f"<U{width}", "shape": list(np.shape(codes)), "values": values}
+    return out
+
+
+def text_classes(data, anchors, x, y, ids, folds, parts, query, codes):
+    """Classes given by name. The number of a class is the place of its name in the
+    sorted names of the training rows; `names` below is written in that order by hand."""
+    train = [i for i in range(40) if parts[i] == "train"]
+    qx = np.asarray(query["x"], dtype=float)
+    first = "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified"
+
+    def snv(fit, rows):
+        return transform("snv", {}, fit, rows, True)
+
+    def scale(fit, rows):
+        return transform("scale", {}, fit, rows, True)
+
+    def logistic(a, b, c):
+        model = roles.PLSLogistic(n_components=3).fit(a, b)
+        assert list(model.classes_) == [0, 1, 2]
+        return np.asarray(model.predict(c), dtype=float), np.asarray(model.predict_proba(c))
+
+    def anchor(name, codes, names, steps, model, *, masked=(), extra=None, file=None, shares=None):
+        codes = np.asarray(codes)
+        rec = named(record(x, codes, ids, folds, parts, names=("grade",), task="classification", dtype="int64"), codes, names)
+        for row, text in (extra or {}).items():
+            rec["dataset"]["y"]["values"][row] = text
+        if masked:
+            rec["dataset"]["target_mask"] = {"dtype": "bool", "shape": [40], "values": [i not in masked for i in range(40)]}
+        seen = [i for i in train if i not in masked]
+        assert names == sorted(names) and set(codes[seen]) == set(range(len(names)))
+        appearance = list(dict.fromkeys(rec["dataset"]["y"]["values"][i] for i in seen))
+        assert appearance != names, "the order of appearance must not be the expected order"
+        if file:
+            write(data / file, rec)
+        runs = []
+        for step in steps:
+            def predict(rows, new, step=step):
+                rows = [i for i in rows if i in seen]
+                return model(step(x[rows], x[rows]), codes[rows], step(x[rows], new))
+
+            oof, proba = {}, {}
+            for valid in declared(rec, ids, train):
+                labels, chances = predict([i for i in train if i not in valid], x[valid])
+                oof.update({ids[i]: float(v) for i, v in zip(valid, labels, strict=True)})
+                if chances is not None:
+                    proba.update({ids[i]: v.tolist() for i, v in zip(valid, chances, strict=True)})
+            scores = class_scores(codes[seen], [oof[ids[i]] for i in seen])
+            labels, chances = predict(train, qx)
+            replay = {"sample_ids": query["sample_ids"], "values": labels.tolist()}
+            if chances is not None:
+                replay["probabilities"] = dict(zip(query["sample_ids"], chances.tolist(), strict=True))
+            runs.append((scores, oof, proba, replay))
+        order = sorted(range(len(runs)), key=lambda i: -runs[i][0]["balanced_accuracy"])
+        ranked = [runs[i][0]["balanced_accuracy"] for i in order]
+        assert len(set(ranked)) == len(ranked)
+        scores, oof, proba, replay = runs[order[0]]
+        method = "owner-composition" if shares else "NumPy preprocessing and PLS-LDA on the scikit-learn PLSSVD and StandardScaler"
+        write(anchors / f"{name}.json", {
+            "provenance": provenance(method, first, shares, sklearn_scores=scores),
+            "names": names, "selection": {"ranked_scores": ranked}, "selected_pipeline": order[0],
+            "oof": oof, **({"probabilities": proba} if proba else {}), "replay": replay,
+        }, 1)
+        return rec
+
+    # The grades 11 < 3 < 7 are low, medium and high; the names sort as high, low, medium.
+    grades = {7: 0, 11: 1, 3: 2}
+    name = "native.classification.text_classes"
+    anchor(name, [grades[int(c)] for c in codes], ["high", "low", "medium"], [snv], logistic,
+           file="native_spectra_text_classes.json", shares="n4m PLSLogistic gives the labels and probabilities")
+    level = np.digitize(y, np.quantile(y[train], [0.25, 0.5, 0.75]))
+    cereals = np.array([1, 0, 3, 2])[level]
+    names = ["Avoine", "bl\u00e9", "orge", "\u00e9peautre"]
+    rec = anchor(f"{name}.accents", cereals, names, [snv], pls_lda, file="native_spectra_text_classes.accents.json")
+    anchor(f"{name}.candidates", cereals, names, [snv, scale], pls_lda)
+    three = np.digitize(y, np.quantile(y[train], [0.3, 0.65]))
+    anchor(f"{name}.numbers", np.array([0, 2, 1])[three], ["1", "10", "2"], [snv], pls_lda, file="native_spectra_text_classes.numbers.json")
+    # Row 5 is a test row. Row 6 is a training row without a label: its text is not a class.
+    anchor(f"{name}.test_only", cereals, names, [snv], pls_lda, masked=(6,), extra={5: "Aaa", 6: "Abc"}, file="native_spectra_text_classes.test_only.json")
+    rec["dataset"]["y"]["values"][train[3]] = ""
+    write(data / "native_spectra_text_classes.empty.json", rec)
+    rec["dataset"]["y"] = {"dtype": "bool", "shape": [40], "values": [bool(c % 2) for c in cereals]}
+    write(data / "native_spectra_text_classes.bool.json", rec)
 
 
 def selector_labels(data, anchors, x, rec, held, train, ids, query):
@@ -938,6 +1026,16 @@ def multimodal(out: Path, core: Path) -> None:
     classes["dataset"]["y"].update(dtype="int64", values=np.where(mask, codes, 999).tolist())
     write(data / "ragged_12.classes.json", classes)
     write(anchors / "native.multimodal.pls_lda.json", multimodal_anchor(classes, query, [{}], origin("classification.py"), estimator=pls_lda), 1)
+
+    # The same rows with names: 0 and 1 are absent and present, and 3, 7, 11 sort as high, low, medium.
+    grades = np.column_stack([codes[:, 0], np.array([1, 2, 0])[np.searchsorted([3, 7, 11], codes[:, 1])]])
+    renamed = copy.deepcopy(classes)
+    renamed["dataset"]["y"]["values"] = np.where(mask, grades, 999).tolist()
+    write(anchors / "native.multimodal.text_classes.json", multimodal_anchor(renamed, query, [{}], origin("classification.py (classes by name)"), estimator=pls_lda), 1)
+    values = [[["absent", "present"][a], ["high", "low", "medium"][b]] for a, b in grades]
+    values = [[v if s else "unknown" for v, s in zip(*pair, strict=True)] for pair in zip(values, mask, strict=True)]
+    renamed["dataset"]["y"].update(dtype="<U7", values=values)
+    write(data / "ragged_12.text_classes.json", renamed)
 
     def logistic(z, y, q):
         model = roles.PLSLogistic(n_components=1).fit(z, y)

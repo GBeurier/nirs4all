@@ -412,6 +412,41 @@ fn check_fold_searches(outcome: &Value, anchor: &Value, spec: &Value, checks: &m
     }
 }
 
+/// The names of the classes of one target, and how many of them the training rows have.
+/// The names of the observed training rows come first, then the others, each part in
+/// code point order. Empty when the classes are numbers.
+fn class_names(data: &Value, target: Option<usize>) -> (Vec<String>, usize) {
+    let ds = &data["dataset"];
+    let cell = |values: &Value, row: usize| match &values[row] {
+        Value::Array(cells) => cells.get(target.unwrap_or(0)).cloned().unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    let (mut trained, mut others) = (BTreeSet::new(), BTreeSet::new());
+    for (row, part) in strings(&ds["partitions"]["values"]).iter().enumerate() {
+        if let (Value::String(name), true) = (cell(&ds["y"]["values"], row), cell(&ds["target_mask"]["values"], row) != false) {
+            if part == "train" { trained.insert(name) } else { others.insert(name) };
+        }
+    }
+    let count = trained.len();
+    (trained.iter().chain(others.difference(&trained)).cloned().collect(), count)
+}
+
+/// A model of named classes keeps the training names, and a prediction gives them back.
+fn check_names(outcome: &Value, replay: &Value, data: &Value, target: Option<usize>, checks: &mut Checks) {
+    let (mut names, count) = class_names(data, target);
+    names.truncate(count);
+    if names.is_empty() {
+        return;
+    }
+    let stored = &outcome["outputs"][0]["binding"]["class_labels"];
+    push(checks, "names.model", *stored == json!([names]), format!("{stored}"));
+    let columns = &replay["class_labels"];
+    push(checks, "names.replay_columns", *columns == json!(names), format!("{columns}"));
+    let numbers = numbers(&replay["outputs"][0]["predictions"][0]["values"]);
+    let want: Vec<Option<&String>> = numbers.iter().map(|n| names.get(n.unwrap_or(f64::MAX) as usize)).collect();
+    push(checks, "names.replay_labels", !want.is_empty() && replay["labels"] == json!(want), format!("{}", replay["labels"]));
+}
+
 /// Declared label of one row; None when the mask marks it unobserved.
 type Labels = BTreeMap<String, Vec<Option<f64>>>;
 
@@ -419,6 +454,11 @@ type Labels = BTreeMap<String, Vec<Option<f64>>>;
 fn labels(data: &Value, target: Option<usize>) -> Labels {
     let ds = &data["dataset"];
     let row = |value: &Value| -> Vec<Value> { value.as_array().cloned().unwrap_or_else(|| vec![value.clone()]) };
+    let (names, _) = class_names(data, target);
+    let class = |value: &Value| match value.as_str() {
+        Some(name) => names.iter().position(|other| other == name).map(|place| place as f64),
+        None => number(value),
+    };
     strings(&ds["sample_ids"])
         .into_iter()
         .enumerate()
@@ -429,7 +469,7 @@ fn labels(data: &Value, target: Option<usize>) -> Labels {
                 .iter()
                 .enumerate()
                 .filter(|(t, _)| target.is_none_or(|want| want == *t))
-                .map(|(t, v)| if mask.get(t) == Some(&Value::Bool(false)) { None } else { number(v) })
+                .map(|(t, v)| if mask.get(t) == Some(&Value::Bool(false)) { None } else { class(v) })
                 .collect();
             (id, cells)
         })
@@ -1110,6 +1150,7 @@ fn check_multimodal(observation: &Value, scenario: &Value, scenario_path: &Path,
             let entry = replays.get(index).unwrap_or(&empty);
             push(&mut own, "replay.target", entry["target_name"] == name.as_str(), format!("{}", entry["target_name"]));
             check_replay(&entry["replay"], anchor, &vocabulary(&labels(data, Some(index)), &partition(data)), spec, &mut own);
+            check_names(training_outcome(model), &entry["replay"], data, Some(index), &mut own);
         }
         if let Some(spec) = expect.get("retrain") {
             let retrain_data = relative(scenario_path, &scenario["retrain_data"]).map(|p| read_json(&p)).unwrap_or(Value::Null);
@@ -1199,6 +1240,7 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             check_outcome(outcome, &anchor, &data, &labels(&data, None), expect, checks);
             if expect.get("replay").is_some() {
                 check_replay(&observation["replay"], &anchor, &vocabulary(&labels(&data, None), &partition(&data)), &expect["replay"], checks);
+                check_names(outcome, &observation["replay"], &data, None, checks);
             }
             if expect.get("retrain").is_some() {
                 check_retrain(&observation["fit"], &observation["retrain"], &data, &input(&scenario["retrain_data"]), &expect["retrain"], checks);

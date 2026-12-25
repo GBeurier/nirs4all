@@ -314,6 +314,21 @@ def c_replay_columns(o):
     o["replay"]["classification_probabilities"][0]["class_labels"].reverse()
 
 
+def c_names(order):
+    """The class names of the model and of the answer in another order, the numbers kept."""
+    def apply(o):
+        names = outcome(o["fit"])["outputs"][0]["binding"]["class_labels"]
+        names[0] = [names[0][i] for i in order]
+        o["replay"]["class_labels"] = names[0]
+        values = o["replay"]["outputs"][0]["predictions"][0]["values"]
+        o["replay"]["labels"] = [names[0][int(v[0])] for v in values]
+    return apply
+
+
+def c_test_name(o):
+    o["replay"]["class_labels"].insert(0, "Aaa")
+
+
 def c_replay_rows(o):
     values = o["replay"]["classification_probabilities"][0]["values"]
     values[0], values[1] = values[1], values[0]
@@ -663,6 +678,11 @@ CONTROLS = [
     ("native.classification.pls_logistic", "Class labels of the probability columns reversed", c_probability_columns, ["probabilities.class_labels", "probabilities.argmax_is_label"]),
     ("native.classification.pls_logistic", "Probability columns reversed under the same labels", c_probability_swap, ["probabilities.argmax_is_label", "probabilities.values_by_id"]),
     ("native.classification.pls_logistic", "Class labels of the replayed columns reversed", c_replay_columns, ["replay.probabilities.class_labels", "replay.probabilities.argmax_is_label"]),
+    ("native.classification.text_classes", "Class names in order of appearance", c_names([2, 0, 1]), ["names.model", "names.replay_columns", "names.replay_labels"]),
+    ("native.classification.text_classes", "Two class names exchanged", c_names([0, 2, 1]), ["names.model", "names.replay_columns"]),
+    ("native.classification.text_classes", "Probability columns reversed under the same names", c_probability_swap, ["probabilities.argmax_is_label", "probabilities.values_by_id"]),
+    ("native.classification.text_classes.numbers", "Class names in the order of their numbers", c_names([0, 2, 1]), ["names.model"]),
+    ("native.classification.text_classes.test_only", "Name of a test row among the classes", c_test_name, ["names.replay_columns"]),
     ("native.classification.pls_logistic", "Two replayed probability rows exchanged", c_replay_rows, ["replay.probabilities.argmax_is_label", "replay.probabilities.values_by_id"]),
     ("native.classification.pls_logistic", "Replay without probabilities", c_replay_probabilities_missing, ["replay.probabilities.simplex", "replay.probabilities.values_by_id"]),
     ("native.classification.pls_logistic", "Probability + 1e-6", c_probability_value, ["probabilities.simplex", "probabilities.values_by_id"]),

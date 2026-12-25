@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: native.classification.text_classes.bool_refused
+title: "A class given as true or false is refused"
+families: [T07]
+origin:
+  kind: new
+  ref: "classes given by name"
+route: native
+data: data/native_spectra_text_classes.bool.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  dsl:
+    - {class: "n4m:preprocessing.scatter.snv"}
+    - {model: {class: "n4m:models.classification.pls_lda", params: {n_components: 1, solver: simpls}}}
+expect:
+  outcome: {refused: "Class labels are text or int64. Write true/false as text, or as 0 and 1"}
