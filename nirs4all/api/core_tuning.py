@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -132,23 +132,49 @@ class Tuning:
 
 
 class SourcesTuning(Tuning):
-    """A search on a dataset with several sources. It keeps the splitter of the recipe, and searches in its model."""
+    """A search on a dataset with several sources. It keeps the steps and the splitter of the recipe."""
 
     def __init__(self, pipeline: Any, data: MultimodalDataset, tuning: Any) -> None:
         from .core_run import steps_of
 
-        self._options = _options(tuning, READ - {"score_data", "winner"})
+        read = READ - {"score_data", "winner"}
+        if isinstance(tuning, Mapping) and (other := sorted(set(tuning) - read)):
+            raise UnsupportedRecipe(f"Core does not take the option `{other[0]}` of `tuning` for several sources.")
+        self._options = _options(tuning, read)
         self._data, self.steps, self._winner_score = data, steps_of(pipeline), None
+        if any(isinstance(step, Mapping) and "finetune_params" in step for step in self.steps):
+            raise UnsupportedRecipe("Core runs one search: write `tuning`, or `finetune_params` in the recipe.")
+        if any(isinstance(step, Mapping) and step.get("merge") == "predictions" for step in self.steps):
+            raise UnsupportedRecipe("Core searches a recipe with one model. Write `finetune_params` on a model of a branch, or search one `MultimodalRegressor`.")
+        self._names = set(_step_names(self.steps))
+        last = self.steps[-1]
+        model = last.get("model") if isinstance(last, Mapping) else last
+        self._inside = model.get_params() if hasattr(model, "get_params") and not isinstance(model, type) else {}
 
     def path(self, name: str) -> str:
-        """A parameter of the model in the recipe language."""
-        return "model." + name.strip().replace(".", "__")
+        """A parameter of a step with a name, or of the last model: `model__alpha` can be inside it, as in a `MultimodalRegressor`."""
+        written = name.strip().replace(".", "__")
+        head, _, inner = written.partition("__")
+        if head in self._names:
+            return f"{head}.{inner}" if inner else head
+        return f"model.{written if written in self._inside else written.removeprefix('model__')}"
 
     def record(self) -> dict[str, Any]:
         """The dataset, and the file of the trials."""
         from .core_run import item_of
 
         return item_of(self._data, "") | self._trials()
+
+
+def _step_names(value: Any) -> Iterator[str]:
+    """The names that the user gave to steps, in branches too."""
+    if isinstance(value, Mapping):
+        if isinstance(value.get("name"), str):
+            yield value["name"]
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _step_names(item)
 
 
 def _options(tuning: Any, read: Collection[str]) -> dict[str, Any]:

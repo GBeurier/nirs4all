@@ -25,7 +25,7 @@ from nirs4all.api.core_run import RunResult, UnsupportedRecipe, run_on_core
 from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
 
 ROWS, TRAIN = 32, 24
-FOLDS = list(GroupKFold(3).split(np.zeros(TRAIN), groups=np.arange(TRAIN) // 2))
+FOLDS = list(GroupKFold(3).split(np.zeros(TRAIN), groups=[f"plant-{row // 2}" for row in range(TRAIN)]))
 FORMS = {"nir": "signal_1d", "image": "rgb_image", "series": "series_mv", "metadata": "tabular_mixed"}
 AXES = {
     "nir": {"axis_units": {"wavelength": "nm"}, "axis_coordinates": {"wavelength": np.linspace(900, 1700, 6)}},
@@ -53,14 +53,17 @@ NEW["metadata"][1, 1] = "a word that the training rows do not have"
 
 
 def _sources(blocks: dict[str, np.ndarray], ids: list[str], masks: dict[str, np.ndarray] | None = None) -> dict[str, TensorSource]:
-    return {name: TensorSource(blocks[name], ids, representation_id=form, presence_mask=(masks or {}).get(name), **AXES.get(name, {})) for name, form in FORMS.items()}
+    absent = {name: blocks[name].copy() for name in masks or {}}
+    for name, values in absent.items():
+        values[~masks[name]] = np.nan
+    return {name: TensorSource({**blocks, **absent}[name], ids, representation_id=form, presence_mask=(masks or {}).get(name), **AXES.get(name, {})) for name, form in FORMS.items()}
 
 
 def _cohort(masks: dict[str, np.ndarray] | None = None) -> MultimodalDataset:
     ids = [f"s{row:02d}" for row in range(ROWS)]
     return MultimodalDataset(
         _sources(BLOCKS, ids, masks), sample_ids=ids, y=Y, groups=[f"plant-{row // 2}" for row in range(ROWS)],
-        partitions=["train"] * TRAIN + ["test"] * (ROWS - TRAIN), name="fusion", source_alignment="left" if masks else "exact",
+        partitions=["train"] * TRAIN + ["test"] * (ROWS - TRAIN), name="fusion", source_alignment="left" if masks else "strict",
     )
 
 
@@ -108,16 +111,18 @@ def _by_hand(train: np.ndarray, blocks: dict[str, np.ndarray], *, alpha: float =
     return np.asarray(model.predict(joined(blocks, masks if blocks is BLOCKS else None)))
 
 
-def _rmsecv(**options: Any) -> float:
-    held = np.empty(TRAIN)
+def _rmsecv(*, by_fold: bool = False, **options: Any) -> float:
+    errors = np.empty(TRAIN)
     for train, rows in FOLDS:
-        held[rows] = _by_hand(train, BLOCKS, **options)[rows]
-    return float(np.sqrt(np.mean((held - Y[:TRAIN]) ** 2)))
+        errors[rows] = (_by_hand(train, BLOCKS, **options)[rows] - Y[rows]) ** 2
+    if by_fold:
+        return float(np.mean([np.sqrt(errors[rows].mean()) for _, rows in FOLDS]))
+    return float(np.sqrt(errors.mean()))
 
 
 def _run(model: Any, data: Any, path: Path, **options: Any) -> Any:
-    step = model if isinstance(model, dict) else {"model": model}
-    result = nirs4all.run([GroupKFold(3), step], data, workspace_path=path, random_state=0, verbose=0, save_charts=False, **options)
+    steps = model if isinstance(model, list) else [model if isinstance(model, dict) else {"model": model}]
+    result = nirs4all.run([GroupKFold(3), *steps], data, workspace_path=path, random_state=0, verbose=0, save_charts=False, **options)
     assert isinstance(result, RunResult)
     return result
 
@@ -141,22 +146,27 @@ def test_a_model_reads_each_source_in_its_form(tmp_path: Path) -> None:
     np.testing.assert_allclose(json.loads(answer.stdout.strip().splitlines()[-1]), expected, rtol=1e-9)
 
 
-def test_a_sample_can_lack_an_image(tmp_path: Path) -> None:
+@pytest.mark.parametrize("form", ["model", "steps"])
+def test_a_sample_can_lack_an_image(form: str, tmp_path: Path) -> None:
     """The encoder learns from the images that exist. Without the setting, the run stops and counts the samples."""
     masks = {"image": np.arange(ROWS) % 5 != 1}
-    with pytest.raises(Exception, match=r"image.*7 of 32|7 of 32.*image"):
+    with pytest.raises(Exception, match="image.*no row for 7 sample"):
         _run(_model(), _cohort(masks), tmp_path / "refused")
+    model, weight = _model(missing_source_policy="zero_with_indicator"), 0.7
+    steps = [{"model": model}]
+    if form == "steps":
+        lanes = {name: [encoder] for name, encoder in model.transformers.items()}
+        steps, weight = [{"branch": {"by_source": True, "missing_source_policy": "zero_with_indicator", "steps": lanes}}, {"merge": "features"}, {"model": Ridge(alpha=0.2)}], 1.0
     with pytest.warns(UserWarning, match="image"):
-        result = _run(_model(missing_source_policy="zero_with_indicator"), _cohort(masks), tmp_path / "workspace")
-    masks = {"image": masks["image"]}
-    assert result.cv_best_score == pytest.approx(_rmsecv(masks=masks), rel=1e-9)
-    np.testing.assert_allclose(_held(result), _by_hand(np.arange(TRAIN), BLOCKS, masks=masks)[TRAIN:], rtol=1e-9)
+        result = _run(steps, _cohort(masks), tmp_path / "workspace")
+    assert result.cv_best_score == pytest.approx(_rmsecv(masks=masks, weight=weight), rel=1e-9)
+    np.testing.assert_allclose(_held(result), _by_hand(np.arange(TRAIN), BLOCKS, masks=masks, weight=weight)[TRAIN:], rtol=1e-9)
 
 
 @pytest.mark.parametrize("form", ["grid", "finetune", "tuning"])
 def test_a_search_names_the_parameters_inside_the_fusion(form: str, tmp_path: Path) -> None:
     space = {"model__alpha": [0.01, 100.0], "transformers__image__n_components": [1, 2], "source_weights__image": [0.0, 2.0]}
-    scores = {(alpha, size, weight): _rmsecv(alpha=alpha, size=size, weight=weight) for alpha in (0.01, 100.0) for size in (1, 2) for weight in (0.0, 2.0)}
+    scores = {(alpha, size, weight): _rmsecv(by_fold=form == "tuning", alpha=alpha, size=size, weight=weight) for alpha in (0.01, 100.0) for size in (1, 2) for weight in (0.0, 2.0)}
     best = min(scores, key=scores.__getitem__)
     step: dict[str, Any] = {"model": _model()}
     options: dict[str, Any] = {}
@@ -169,8 +179,20 @@ def test_a_search_names_the_parameters_inside_the_fusion(form: str, tmp_path: Pa
     result = _run(step, _cohort(), tmp_path / "workspace", **options)
     if form == "tuning":
         assert tuple(result.tuning_best_params[name] for name in space) == best
-        assert result.tuning_best_value == pytest.approx(scores[best], rel=1e-9)
+        assert result.tuning_best_value == pytest.approx(scores[best], rel=1e-9)  # The mean of the scores of the folds.
     np.testing.assert_allclose(_held(result), _by_hand(np.arange(TRAIN), BLOCKS, alpha=best[0], size=best[1], weight=best[2])[TRAIN:], rtol=1e-9)
+
+
+def test_a_search_names_a_step_of_a_source(tmp_path: Path) -> None:
+    lanes: dict[str, Any] = {name: [encoder] for name, encoder in _model().transformers.items()}
+    lanes["image"] = [{"name": "pixels", "transform": TensorPCA(random_state=0)}]
+    space = {"pixels__n_components": [1, 2], "alpha": [0.01, 100.0]}
+    steps = [{"branch": {"by_source": True, "steps": lanes}}, {"merge": "features"}, {"model": Ridge()}]
+    result = _run(steps, _cohort(), tmp_path / "workspace", tuning={"space": space, "sampler": "grid", "metric": "rmse"})
+    scores = {(size, alpha): _rmsecv(by_fold=True, size=size, alpha=alpha, weight=1.0) for size in (1, 2) for alpha in (0.01, 100.0)}
+    best = min(scores, key=scores.__getitem__)
+    assert result.tuning_best_params == dict(zip(space, best, strict=True))
+    assert result.tuning_best_value == pytest.approx(scores[best], rel=1e-9)
 
 
 def test_the_rows_of_a_provider_train_as_the_same_dataset(tmp_path: Path) -> None:

@@ -198,7 +198,7 @@ def test_what_has_no_right_score_is_refused(dataset: Any, steps: list[Any], mess
 
 def test_a_model_refuses_other_wavelengths(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(3), {"model": Ridge()}], _spectra(), verbose=0, workspace_path=tmp_path)
-    with pytest.raises(ValueError, match="other bands than the training data"):
+    with pytest.raises(ValueError, match="the coordinates of the source `only` differ"):
         nirs4all.predict(result, _spectra(shift=400))
 
 

@@ -364,8 +364,13 @@ score aggregation with partial targets is outside these profiles.
 ## Encode, fuse and tune
 
 `MultimodalRegressor(transformers={source_name: transformer, ...}, model=...)`
-clones and fits each source transformer on the current training fold. For
-example, use `StandardScaler` for spectra, `TensorPCA` for raw fixed-shape image
+clones and fits each source transformer on the current training fold. Nirs4all
+Core runs these recipes: spectra, images, series of one length and tables with
+words, absent samples, and a search with `tuning`, `_grid_` or
+`finetune_params`. The former Python engine still runs the rest: series with
+different lengths, `target_policy="per_target"` with partial targets,
+`backend="methods"`, views that a provider makes for each fold, and one search
+over all the models of a late fusion. For example, use `StandardScaler` for spectra, `TensorPCA` for raw fixed-shape image
 or series tensors, and `ColumnTransformer` for mixed metadata.
 
 - `fusion="early"` concatenates the resulting numeric encodings.

@@ -43,10 +43,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     seed for each fit.
   - The rows have `dataset`, `variant_id`, `model_id`, `branch_name`,
     `preprocessings`, `n_samples` and `n_features`. They have no `chain_id`.
-  - Core takes several sources, a `MultimodalDataset` of numeric tables, the
-    folds and the repetitions of a dataset, `val` rows, rows without a
-    target, every form of `refit`, `results_path`, and the chart steps on the
-    data. `save_charts=True` writes them in `charts/` of the workspace.
+  - Core takes several sources, a `MultimodalDataset`, the folds and the
+    repetitions of a dataset, `val` rows, rows without a target, every form of
+    `refit`, `results_path`, and the chart steps on the data.
+    `save_charts=True` writes them in `charts/` of the workspace.
+  - A source of a `MultimodalDataset` can be an image, a series of one length
+    or a table with words. A `MultimodalRegressor` gets each source by its
+    name, and `tuning`, `_grid_` and `finetune_params` search its parameters,
+    as `transformers__image__n_components`. A sample can lack a source with
+    `missing_source_policy="zero_with_indicator"`; the run says how many do.
+    A `DataProvider` makes its rows once. The `.n4a` file keeps these models.
+  - In a dataset of several sources, `tuning` names a step by its own `name`:
+    `{"name": "encoder", "transform": TensorPCA(2)}` and
+    `encoder__n_components`.
   - `val` rows without a splitter choose the model, and `cv_best_score` is
     their score, also for one model. The final model does not learn them.
   - A class that does not exist, or that refuses its parameters, stops the

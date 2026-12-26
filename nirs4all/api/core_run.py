@@ -106,6 +106,9 @@ def run_on_core(
         pipelines = [search.steps]
     host = PythonHost()
     written = [steps_of(pipeline) for pipeline in pipelines]
+    for data in datasets:
+        if isinstance(data, MultimodalDataset):
+            _refuse_sources(data, written)
     drawn = [chart_steps(steps) if charts else [] for steps in written]
     recipes = [recipe_of(pipeline, host, name=name, random_state=random_state, refit=refit) for pipeline in pipelines]
     if search is not None:
@@ -319,6 +322,27 @@ def item_of(data: Any, recipe: str, splits: Collection[bool] = (False,)) -> dict
     return item
 
 
+def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -> None:
+    """Refuse what recipes ask of named sources and Core does not do yet."""
+    observed = data.target_mask
+    if observed is not None and observed.ndim == 2 and np.any(observed.any(axis=1) != observed.all(axis=1)):
+        raise UnsupportedRecipe("Core trains one model on all the targets, and some samples have a part of them only: run each target apart.")
+    for steps in recipes:
+        if (data.groups is not None or data.independent_unit_ids is not None) and not _contains_split_step(steps):
+            raise UnsupportedRecipe("The samples have groups: give a splitter that keeps each group in one fold, as `GroupKFold`.")
+        for step, after in zip(steps, [*steps[1:], {}], strict=True):
+            step = step if isinstance(step, Mapping) else {"model": step}
+            if getattr(step.get("model"), "backend", None) == "methods":
+                raise UnsupportedRecipe("Core runs the steps of Methods itself: write them in a branch by source, and not `backend='methods'`.")
+            branch, merge = step.get("branch"), after if isinstance(after, Mapping) else {}
+            if not isinstance(branch, Mapping) or not branch.get("by_source"):
+                continue
+            if not {"merge", "merge_sources"} & set(merge):
+                raise UnsupportedRecipe("A branch by source needs a merge after it.")
+            if merge.get("merge") == "predictions" and branch.get("missing_source_policy") == "zero_with_indicator":
+                raise UnsupportedRecipe("Core has no prediction of a model for a sample without its source: join the features of the sources, with one model after them.")
+
+
 def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
     """The record of a dataset of IO, which already has names, sources and identities."""
     if getattr(data, "_generated_view_store", None) is not None:
@@ -328,7 +352,10 @@ def _multimodal(data: MultimodalDataset) -> dict[str, Any]:
             raise UnsupportedRecipe(f"Core trains on sources with the same shape for each sample, and the series of the source `{name}` have different lengths.")
         if source.values.dtype.kind in "fiu":
             finite(source.values[np.asarray(source.presence_mask)])
-    return dict(io_dataset(data).to_dict())
+    record = dict(io_dataset(data).to_dict())
+    if data.y is not None and data.y.dtype.kind in "UO" and data.task_type is None:
+        record["dataset"]["task_type"] = "classification"
+    return record
 
 
 def materialized(data: Any) -> SpectroDataset:
