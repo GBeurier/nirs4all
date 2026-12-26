@@ -85,10 +85,9 @@ class Tuning:
         groups = [part[3] for part in self._parts.values()]
         built = io_dataset(
             {"spectra": finite(np.concatenate([np.asarray(part[0], dtype=float) for part in self._parts.values()]))},
-            y=y, sample_ids=[name for part in ids.values() for name in part], partitions=partitions, name="dataset",
+            **y, sample_ids=[name for part in ids.values() for name in part], partitions=partitions, name="dataset",
             groups=None if any(group is None for group in groups) else [str(name) for group in groups for name in group],
             task_type="classification" if self._classifier else "regression",
-            target_names=["y"] if y.ndim == 1 else [f"y{column}" for column in range(y.shape[1])],
             representations={"spectra": "tabular_numeric"},
         )
         record: dict[str, Any] = {"dataset": dict(built.to_dict())}
