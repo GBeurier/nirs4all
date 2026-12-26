@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::methods::FINAL_MODEL_OF_FOLD;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
+    branch_name, joins_models, ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, NodeSpec,
     PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
     RegressionMetricReport, SampleRelationSet, ScoreReportKey, TrainingOutcome, VariantId,
     GROUP_MODELS_METADATA_KEY, UNPREDICTED_ROWS,
@@ -350,17 +350,18 @@ pub(crate) fn widths(widths: Vec<crate::methods::ModelWidth>) -> Value {
     found
 }
 
-/// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
-/// of a generator is no branch.
-pub(crate) fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
-    let group = metadata.get("dsl_branch_selector");
-    let group = group.and_then(|selector| selector["metadata"].as_object());
-    let group = group.filter(|columns| columns.len() == 1);
-    let group = group.and_then(|columns| columns.values().next().filter(|name| name.is_string()));
-    let choice = metadata.get("dsl_generator_choice");
-    let branch = metadata.get("dsl_branch");
-    let named = group.or(branch.filter(|name| Some(*name) != choice));
-    named.cloned().unwrap_or_default()
+/// The part of each fold in a `w_avg`, by variant, node and partition.
+fn fold_weights(given: &Value, selected: &str) -> Result<Value, String> {
+    let given: Vec<dag_ml_core::FoldWeights> =
+        serde_json::from_value(given.clone()).map_err(|e| e.to_string())?;
+    let mut found = json!({});
+    for own in given {
+        let role = role(&own.partition).ok_or("the weights of other rows")?;
+        let weights = own.weights.iter();
+        let weights = weights.map(|(fold, weight)| (shown_name(fold.as_str()), json!(weight)));
+        found[selected][own.producer_node.as_str()][role] = Value::Object(weights.collect());
+    }
+    Ok(found)
 }
 
 /// The name of a merge that ends a recipe: `mean of PLS, Ridge`, or `Ridge by site` for one
@@ -385,23 +386,28 @@ fn join_name(node: &NodeSpec, models: &[String]) -> String {
     }
 }
 
+/// Name, operator, parameters and seed of a step or of a model. `None` for a join, which has no
+/// operator.
+pub(crate) fn described(node: &NodeSpec, seed: &Value) -> Option<Value> {
+    let reference = match &node.operator {
+        Some(Value::String(name)) => name.clone(),
+        Some(Value::Object(fields)) => fields.get("class")?.as_str()?.to_owned(),
+        _ => return None,
+    };
+    let given = node.metadata.get("dsl_name").and_then(Value::as_str);
+    let short = reference.rsplit(['.', ':']).next().map(str::to_owned);
+    let name = given.map(str::to_owned).or(short);
+    let params = node.params.iter();
+    let params = params.filter(|(_, value)| **value != crate::methods::host::not_given());
+    let params = params.collect::<BTreeMap<_, _>>();
+    Some(json!({"name": name, "operator": reference, "params": params, "seed": seed}))
+}
+
 /// The models of the run: name, operator, parameters and the steps before each one.
 fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String, Value> {
     let operator = |node: &NodeId| {
         let node = graph.nodes.iter().find(|other| other.id == *node)?;
-        let seed = &seeds[node.id.as_str()];
-        let reference = match &node.operator {
-            Some(Value::String(name)) => name.clone(),
-            Some(Value::Object(fields)) => fields.get("class")?.as_str()?.to_owned(),
-            _ => return None,
-        };
-        let given = node.metadata.get("dsl_name").and_then(Value::as_str);
-        let short = reference.rsplit(['.', ':']).next().map(str::to_owned);
-        let name = given.map(str::to_owned).or(short);
-        let params = node.params.iter();
-        let params = params.filter(|(_, value)| **value != crate::methods::host::not_given());
-        let params = params.collect::<BTreeMap<_, _>>();
-        Some(json!({"name": name, "operator": reference, "params": params, "seed": seed}))
+        described(node, &seeds[node.id.as_str()])
     };
     let mut found = Map::new();
     for key in reports.keys() {
@@ -429,7 +435,7 @@ fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String
         }
         model["steps"] = steps.filter_map(operator).collect();
         model["preprocessings"] = json!(text);
-        model["branch"] = own.map_or(Value::Null, |own| branch_name(&own.metadata));
+        model["branch"] = json!(own.and_then(|own| branch_name(&own.metadata)));
         // The model of a group trains and is exported with those of the other groups.
         let joins = |node: &&NodeSpec| node.metadata.contains_key(GROUP_MODELS_METADATA_KEY);
         let after = graph.edges.iter().filter(|e| e.source.node_id == *node);
@@ -511,12 +517,20 @@ pub(crate) fn run_results(
     }
     notices.extend(facts.notices.iter().cloned());
     let recipe = metadata.get(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY);
-    let scored = recipe.and_then(|recipe| recipe["tuning"]["score_sample_ids"].as_array());
-    if let Some(rows) = scored {
-        let rows = rows.len();
-        notices.push(format!(
-            "{rows} rows scored the trials of the search; the final model does not learn from them"
-        ));
+    for (listed, did) in [
+        ("score_sample_ids", "scored the trials of the search"),
+        (
+            "calibration_sample_ids",
+            "calibrated the intervals of each trial",
+        ),
+    ] {
+        let rows = recipe.and_then(|recipe| recipe["tuning"][listed].as_array());
+        if let Some(rows) = rows {
+            let rows = rows.len();
+            notices.push(format!(
+                "{rows} rows {did}; the final model does not learn from them"
+            ));
+        }
     }
     let models = models(facts.graph, &reports, &random_state["steps"]);
     let metric = score_set.selection_metric.clone();
@@ -658,6 +672,9 @@ pub(crate) fn run_results(
     let split = outcome.effective_plan.campaign.split_invocation.as_ref();
     if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain) {
         manifest["run"][HELD_OUT] = json!(true);
+    }
+    if let Some(weights) = outcome.diagnostics.get(dag_ml_core::FOLD_WEIGHTS) {
+        manifest["run"][dag_ml_core::FOLD_WEIGHTS] = fold_weights(weights, selected.as_str())?;
     }
     if let Some(models) = outcome.diagnostics.get(FINAL_MODEL_OF_FOLD) {
         manifest["run"][FINAL_MODEL_OF_FOLD] = models.clone();

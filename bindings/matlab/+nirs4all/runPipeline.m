@@ -3,7 +3,9 @@ function model = runPipeline(dataset, recipe, varargin)
 %   'folds' lists the folds: a struct array with fold_id, train_sample_ids and
 %   validation_sample_ids (cell arrays of sample IDs).
 %   'scoreData' is a dataset with the rows that score the trials of 'tuning': no model
-%   learns from them. 'testData' is a dataset with test rows.
+%   learns from them. 'calibrationData' is a dataset with the rows that calibrate the
+%   intervals of each trial, for a metric as conformal_mean_width: they train and score
+%   nothing. 'testData' is a dataset with test rows.
 %   'searchCheckpoint' names a file that keeps the finished trials of 'tuning'. A
 %   run that finds this file continues its search.
 %   'nJobs' is the number of workers of the cross-validation, and -1 is one for each

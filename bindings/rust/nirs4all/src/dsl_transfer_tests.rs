@@ -56,7 +56,11 @@ fn the_steps_that_align_the_instruments_take_the_place_of_the_search() {
     );
     assert_eq!(predict(&record), predict(&written));
     let notices = |run: &Value| run["results"]["manifest"]["run"]["notices"].to_string();
-    assert!(notices(&record).contains("of the 6 test rows, without any target"));
+    let told = "`auto_transfer_preproc` chose `snv` from the spectra of the training rows and of the 6 test rows, without any target";
+    assert!(notices(&record).contains(told));
+    // The model of the result shows the chosen step.
+    let shown = record["results"]["manifest"].to_string();
+    assert!(shown.contains(r#""preprocessings":"snv""#), "{shown}");
     assert!(!notices(&written).contains("auto_transfer_preproc"));
     let choice = choice(&record);
     assert_eq!(

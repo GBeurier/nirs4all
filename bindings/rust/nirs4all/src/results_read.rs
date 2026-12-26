@@ -8,21 +8,24 @@ use dag_ml_core::{describe_score_metric, MetricObjective};
 use dag_ml_results::{AggregationUnits, NativePredictionRow, NativeResultsView, RowReduction};
 use nirs4all_io_core::public_dataset::metadata_text;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
 use crate::run_result::{shown_name, HELD_OUT, REFIT, TARGET_CLASS_NAMES};
 use dag_ml_core::UNPREDICTED_ROWS;
 
+#[path = "results_compare.rs"]
+mod results_compare;
+use results_compare::{Comparison, Summary};
+
 /// The fields of a row whose size grows with its samples.
-pub(crate) const ARRAYS: [&str; 8] = [
+pub(crate) const ARRAYS: [&str; 7] = [
     "sample_indices",
     "sample_ids",
     "y_true",
     "y_true_mask",
     "y_pred",
     "y_proba",
-    "weights",
     "independent_units",
 ];
 /// Names that a row must have; an absent one accepts every row.
@@ -100,6 +103,11 @@ enum Request {
     },
     /// The best row of each model name, with the one of its refitted model.
     Models,
+    /// One answer for each pair of rows: their scores on the samples that both predict.
+    Compare(Comparison),
+    /// The mean and the spread of the scores of each branch, or of the rows with one value of
+    /// other fields.
+    Summary(Summary),
     /// One answer: `warnings`, and in `notices` what Core set because the recipe did not and
     /// what limits the ranking of `best`. A text that several runs give appears once.
     Notes,
@@ -108,7 +116,7 @@ enum Request {
 }
 
 /// One prediction for the rows of each sample, made from the stored predictions.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BySample {
     /// The metadata column that names the sample of each row. Without it, the repetitions
@@ -240,7 +248,7 @@ pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String>
 }
 
 /// Answer one request on a result, or on a list of results: `query`, `top`, `best`,
-/// `report`, `models`, `notes` or `validate`.
+/// `report`, `models`, `compare`, `summary`, `notes` or `validate`.
 pub fn read_results(results: &Value, request: &Value) -> Result<Vec<Value>, String> {
     ResultsReader::new(results)?.read(request)
 }
@@ -289,6 +297,8 @@ impl ResultsReader {
             Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
             Request::Report { naming } => report(views, naming),
             Request::Models => models(views),
+            Request::Compare(rows) => rows.read(views),
+            Request::Summary(groups) => groups.read(views),
             Request::Notes => Ok(vec![notes(views)]),
             Request::Validate => Ok(vec![validate(views)]),
         }
@@ -475,6 +485,10 @@ fn shown(
     fields.insert("n_features".into(), width(view, row));
     fields.insert("n_samples".into(), json!(row.y_pred_shape.first()));
     fields.insert("run_id".into(), view.manifest["run_id"].clone());
+    let weights = &view.manifest["run"][dag_ml_core::FOLD_WEIGHTS][row.variant_id.as_str()];
+    let weights = &weights[node(row).unwrap_or_default()][row.partition.as_str()];
+    let weights = (row.source_fold() == "w_avg").then(|| weights.clone());
+    fields.insert("weights".into(), weights.unwrap_or_default());
     let recipe = view.manifest["run"]["pipeline"].clone();
     fields.insert("pipeline".into(), recipe);
     let axis = view.classification_axis(row);

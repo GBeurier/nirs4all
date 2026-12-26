@@ -16,6 +16,7 @@ from typing import Any
 
 __all__ = [
     "count_combinations",
+    "describe_variants",
     "expand_spec",
     "expand_spec_iter",
     "expand_spec_with_choices",
@@ -60,6 +61,29 @@ def expand_spec_iter(node: Any, seed: int | None = None, sample_size: int | None
     """Yield the variants one by one, or ``sample_size`` of them drawn at random."""
     for value, _ in _Projection().variants(node, seed, sample=sample_size):
         yield value
+
+
+def describe_variants(node: Any, seed: int | None = None, *, sample_size: int | None = None) -> dict[str, Any]:
+    """Say in words what the variants of a recipe are, without a run.
+
+    ``first`` has the steps of the first variant, and ``variants`` has one list of texts for each
+    variant: what it changes from the first one, as ``step 2 (Ridge): alpha 10, was 1``. The recipe
+    expands as in a run.
+
+    Args:
+        node: The recipe. An object shows its own text, and a class its name.
+        seed: The seed of the draws.
+        sample_size: The number of variants to draw at random. Without it, all of them.
+    """
+    from ._native import RecipeExpansion
+
+    projection = _Projection()
+    request = {"template": projection.shown(projection.encode(node)), "recipe": True, "changes": True, "seed": seed, "sample": sample_size}
+    expansion = RecipeExpansion(_json(request))
+    page = json.loads(expansion.page_json(0, expansion.total_count))
+    for text in expansion.warnings:
+        warnings.warn(text, UserWarning, stacklevel=2)
+    return {"first": page["first"], "variants": [variant["changes"] for variant in page["variants"]]}
 
 
 def count_combinations(node: Any, *, recipe: bool = False, keep: Callable[[Any], bool] | None = None) -> int:
@@ -188,6 +212,22 @@ class _Projection:
                 raise ValueError("Top-level '_or_' choices in a mixed dict must be dicts, not opaque Python objects")
             return self.objects[value[_SLOT]]
         return {self.objects[int(key[len(_KEY):])] if key.startswith(_KEY) else key: self.restore(item) for key, item in value.items()}
+
+    def shown(self, value: Any) -> Any:
+        """The text of each object in place of the object, for a reader."""
+        def one(index: int) -> Any:
+            held = _scalar(self.objects[index])
+            if _is_json(held):
+                return held
+            return held.__name__ if hasattr(held, "__name__") else " ".join(str(held).split())
+
+        if isinstance(value, list):
+            return [self.shown(item) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if _SLOT in value:
+            return one(value[_SLOT])
+        return {str(one(int(key[len(_KEY):]))) if key.startswith(_KEY) else key: self.shown(item) for key, item in value.items()}
 
     def variants(
         self, node: Any, seed: int | None, *, recipe: bool = False, sample: int | None = None,

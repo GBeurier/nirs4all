@@ -109,6 +109,19 @@ fn chain(candidate: &Value) -> Vec<Value> {
     }
 }
 
+/// A chain with the names that the results show. An empty chain reads the spectra as they are.
+fn chain_text(chain: &[Value]) -> String {
+    let names = chain.iter().map(|step| {
+        let class = step["class"].as_str().unwrap_or_default();
+        class.rsplit(['.', ':']).next().unwrap_or_default()
+    });
+    let names = names.collect::<Vec<_>>().join(">");
+    match names.is_empty() {
+        true => "no step".to_owned(),
+        false => format!("`{names}`"),
+    }
+}
+
 fn candidates(given: &Value) -> Result<Vec<Vec<Value>>, String> {
     let given = match given {
         Value::Array(items) => items.clone(),
@@ -157,6 +170,8 @@ fn rows(record: &Value, source: &Value, partition: &str) -> Result<NumericMatrix
 pub(super) struct Choice {
     /// The steps to write in the recipe.
     pub steps: Vec<Value>,
+    /// The chosen chains for a reader: `snv>detrend`, `msc`, no step.
+    pub chosen: String,
     /// What was compared, for the metadata of the run.
     pub record: Value,
     pub warnings: Vec<String>,
@@ -262,6 +277,8 @@ pub(super) fn choose(
     let chosen = chosen
         .map(|ranked| written(&ranked.steps))
         .collect::<Vec<_>>();
+    let texts = chosen.iter().map(|chain| chain_text(chain));
+    let texts = texts.collect::<Vec<_>>().join(", ");
     let new = match chosen.as_slice() {
         [steps] => steps.clone(),
         _ if options.merge => vec![json!({"branch": chosen}), json!({"merge": "features"})],
@@ -282,6 +299,7 @@ pub(super) fn choose(
     });
     Ok(Choice {
         steps: new,
+        chosen: texts,
         record,
         warnings,
     })
@@ -311,6 +329,7 @@ pub fn transfer_choice(request: &Value, library: &Path) -> Result<Value, String>
         steps,
         mut record,
         warnings,
+        ..
     } = choose(&asked, &request["dataset"], source_id, library)?;
     record["pipeline"] = json!(steps);
     record["warnings"] = json!(warnings);

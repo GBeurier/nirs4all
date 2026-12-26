@@ -517,7 +517,11 @@ fn check_oof(outcome: &Value, anchor: &Value, labels: &Labels, part: &Partition,
     let predictions = &block["predictions"];
     let ids = unit_list(&predictions["unit_ids"]);
     let covered: BTreeSet<String> = ids.iter().cloned().collect();
-    push(checks, "oof.covers_training_population", covered == part.scored(), format!("{} rows", ids.len()));
+    // With one model for each group, no fold may predict some rows: the scenario counts them.
+    let scored = part.scored();
+    let lost = spec["unpredicted_rows"].as_u64().unwrap_or(0) as usize;
+    let covers = covered.is_subset(&scored) && covered.len() + lost == scored.len();
+    push(checks, "oof.covers_training_population", covers, format!("{} rows", ids.len()));
     let expected = anchor["oof"].as_object().cloned().unwrap_or_default();
     let worst = worst_by_id(&ids, &predictions["values"], &expected);
     push(checks, "oof.values_by_id", worst.is_some_and(|w| w <= atol), format!("max abs {worst:?}, atol {atol}"));

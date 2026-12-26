@@ -183,7 +183,8 @@ fn a_run_says_its_random_state_who_set_it_and_the_seed_of_each_step() {
     let steps = json!([{"sample_augmentation": {"transformers": [noise], "count": 1}},
         {"model": {"class": RIDGE, "params": {"alpha": 0.1}}}]);
     let given = json!({"root_seed": 17, "pipeline": steps});
-    for (dsl, seed, set_by, notices) in [(steps, 91, "core", 1), (given, 17, "user", 0)] {
+    // One notice counts the copies, and one gives the random state that Core has set.
+    for (dsl, seed, set_by, notices) in [(steps, 91, "core", 2), (given, 17, "user", 1)] {
         let record = run(dsl, &data());
         let state = &record["results"]["manifest"]["run"];
         assert_eq!(state["random_state"]["seed"], seed);
@@ -241,7 +242,7 @@ fn the_steps_of_a_row_show_what_is_parallel() {
         ),
         (
             json!([views(json!([snv, [msc, detrend]]), "replace"), scale, ridge]),
-            "[passthrough | [snv | msc>detrend]>standard_scale]",
+            "[snv | msc>detrend]>standard_scale",
         ),
         (
             json!([{"concat_transform": [snv, [msc, detrend]]}, scale, ridge]),

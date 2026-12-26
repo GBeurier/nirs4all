@@ -45,7 +45,8 @@ classdef NativePipeline
             p = inputParser;
             addParameter(p, 'operands', []);
             addParameter(p, 'predictionNames', {});
-            addParameter(p, 'scoreData', []); addParameter(p, 'testData', []);
+            addParameter(p, 'scoreData', []); addParameter(p, 'calibrationData', []);
+            addParameter(p, 'testData', []);
             addParameter(p, 'searchCheckpoint', '');
             addParameter(p, 'nJobs', []); addParameter(p, 'checkpoint', '');
             addParameter(p, 'workspace', '');
@@ -74,6 +75,9 @@ classdef NativePipeline
             end
             if ~isempty(options.scoreData)
                 record = [record ',"score_data":' nirs4all.datasetJSON(options.scoreData)];
+            end
+            if ~isempty(options.calibrationData)
+                record = [record ',"calibration_data":' nirs4all.datasetJSON(options.calibrationData)];
             end
             if ~isempty(options.testData)
                 record = [record ',"test_data":' nirs4all.datasetJSON(options.testData)];

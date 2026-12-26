@@ -7,11 +7,11 @@ use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 use crate::bridge::n4a_owner_native::{
-    predict_rows, recipe_archive, recipe_record, retrain_request, ModelFile,
+    predict_rows, recipe_archive, recipe_record, retrain_request, transform_rows, ModelFile,
 };
 use crate::n4a::{open_owned_n4a_bytes, N4aMemoryBudget, OwnedN4a};
 use crate::pipeline_workflow::dsl_sources::training_columns;
-use crate::pipeline_workflow::{run_pipeline, trained_on};
+use crate::pipeline_workflow::{run_pipeline, trained_on, transform_pipeline};
 use crate::{conformal, pipeline_robustness, pipeline_uncertainty, read_run};
 
 /// `[answer, archive]`: the JSON answer of `command`, and the `.n4a` file that it makes. A
@@ -83,6 +83,10 @@ fn execute(
             let archive = archive.ok_or("model-predict reads the bytes of a file")?;
             predict_rows(&archive, &input, library, run).map_err(text)?
         }
+        "pipeline-transform" => match archive {
+            Some(archive) => transform_rows(&archive, input, library, run).map_err(text)?,
+            None => transform_pipeline(&input, library, run)?,
+        },
         "model-retrain" => {
             let made = retrain_request(archive.as_ref(), &input, library, run).map_err(text)?;
             let answer = json!({"warnings": made.warnings}).to_string();

@@ -75,6 +75,7 @@ test('public V1 WASM surface exports expected names', () => {
       'pipelineModel',
       'pipelineSave',
       'pipelineExplain',
+      'pipelineTransform',
       'loadModel',
       'transfer',
       'trainedOn',

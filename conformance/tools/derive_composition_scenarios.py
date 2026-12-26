@@ -559,15 +559,15 @@ def generators(root: Path, anchors: Path) -> None:
     anchor("native.views.feature_augmentation", [[lambda: Branches([], [Snv], [StandardScaler, Detrend])]], 0, text)
     pairs = [[lambda pair=pair: Branches([], *([step] for step in pair))] for pair in itertools.combinations([Snv, Detrend, StandardScaler], 2)]
     anchor("native.views.feature_augmentation_choice", pairs, 0, text)
-    # A second `feature_augmentation`, then SNV on each view alone. The three actions give these views.
+    # A second `feature_augmentation`, then SNV on each view alone. `add` keeps the earlier views, `extend` adds one, `replace` drops them.
     raw, scaled, flat = [], [StandardScaler], [Detrend]
     sloped = [[*view, FirstDerivative] for view in (raw, scaled, flat)]
     actions = [
         [[*view, Snv] for view in (raw, scaled, flat, *sloped)],
         [[*view, Snv] for view in (raw, scaled, flat, sloped[0])],
-        [raw, scaled, flat, *([*view, Snv] for view in sloped)],
+        [[*view, Snv] for view in sloped],
     ]
-    anchor("native.views.steps_on_each_view", [[lambda views=views: Branches(*views)] for views in actions], 2, text)
+    anchor("native.views.steps_on_each_view", [[lambda views=views: Branches(*views)] for views in actions], 1, text)
     anchor("native.views.concat_transform", [[StandardScaler, lambda: Branches([Snv, Detrend], [FirstDerivative])]], 0, text)
     # `scale_x: true` of the Methods Ridge is a scaler before the model.
     anchor("native.generator.or_preprocessing", [[Snv, StandardScaler], [StandardScaler, StandardScaler]], 1, "NumPy SNV, scikit-learn StandardScaler and Ridge on each choice")
