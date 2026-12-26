@@ -780,6 +780,39 @@ repetition alone, as sources.
   repetitions have different targets, and gives the largest distance.
 - A prediction takes `dataset`, with one row for each repetition and the column of the sample.
 
+### Independent units
+
+`independent_unit_ids` of the dataset names the experimental unit of each row, for example
+one plant with one to seven scans. Each unit then counts once, without another setting:
+
+- In a fit, the n rows of a unit that enter this fit weigh 1/n each. Every step that learns
+  from the rows gets these weights as its `sample_weight`.
+- A cut of the target in `y_processing` learns its points from one target for each unit.
+- A score takes the mean prediction of each unit first, or the majority class, and then one
+  error for each unit. This holds for the folds, their averages, the test rows, the
+  selection and the search.
+- A unit is on one side of each fold and of the test. All its rows have one target value.
+
+A step that learns from the rows and takes no weights is refused by its name, because a unit
+of seven rows would count seven times. Choose one of these:
+
+| Choice | Effect |
+| --- | --- |
+| A method that takes weights, such as `n4m:models.regularized.weighted_pls` | Each unit counts once |
+| One row for each unit, made before the run as the mean of its rows | Each unit counts once, with any method |
+| `rep_to_sources` or `rep_to_pp` | One row for each unit, with its repetitions side by side |
+| `aggregate` | Every row counts in the fits and in the selection. The scores by unit are added |
+| The units in `groups`, and no `independent_unit_ids` | Every row counts, and the folds keep the rows of a unit together |
+
+Steps that learn nothing from the rows, such as SNV or a derivative, need no weights. When
+only the test rows repeat a unit, the fits have nothing to weigh, and every method runs.
+
+`results` keeps one prediction for each row. The manifest has `independent_units` with the
+unit of each row, and a reader shows the scores by unit. `balance` and an augmentation that
+mixes targets are refused with units, and so is a second `sample_weight`.
+
+### Scores by sample
+
 To train on the rows as they are and read the scores by sample, give `aggregate` beside
 `dataset` and `pipeline`: `{"column": "specimen", "method": "mean", "exclude_outliers": false}`.
 `method` is `mean`, `median` or `vote`. `results` then has a second row for each scored row,

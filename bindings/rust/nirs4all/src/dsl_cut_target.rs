@@ -45,11 +45,13 @@ impl<'a> Cut<'a> {
     }
 
     /// The points of the cut: one list for every target column, or one list for each. The rows
-    /// of `left_out` and the test rows teach nothing. The text names learned points.
+    /// of `left_out` and the test rows teach nothing. With `units_once`, an independent unit
+    /// teaches its target once, whatever its rows. The text names learned points.
     pub(super) fn points(
         &self,
         record: &Value,
         left_out: &BTreeMap<String, String>,
+        units_once: bool,
     ) -> Result<(Vec<Vec<f64>>, Option<String>), String> {
         let Some(method) = self.learns else {
             let edges = self.params.get("edges").cloned().unwrap_or_default();
@@ -68,6 +70,8 @@ impl<'a> Cut<'a> {
         };
         let trains = ids.enumerate().filter(trains).collect::<Vec<_>>();
         let (rows, masks) = (&data["y"]["values"], &data["target_mask"]["values"]);
+        let units = data["independent_unit_ids"].as_array();
+        let units = units.filter(|_| units_once);
         let width = rows[0].as_array().map_or(1, Vec::len);
         let (mut points, mut told) = (Vec::new(), Vec::new());
         for column in 0..width {
@@ -75,8 +79,23 @@ impl<'a> Cut<'a> {
             let known = trains
                 .iter()
                 .filter(|(row, _)| cell(&masks[*row]) != Value::Bool(false));
-            let known = known.filter_map(|(row, _)| cell(&rows[*row]).as_f64());
-            let known = known.collect::<Vec<_>>();
+            let known = known.filter_map(|(row, _)| Some((*row, cell(&rows[*row]).as_f64()?)));
+            let mut taught = BTreeMap::new();
+            let mut values = Vec::new();
+            for (row, value) in known {
+                let unit = units.and_then(|units| units[row].as_str());
+                match unit.and_then(|unit| taught.insert(unit, value)) {
+                    None => values.push(value),
+                    Some(other) if other == value => {}
+                    Some(_) => {
+                        return Err(format!(
+                            "the rows of the independent unit `{}` have two targets, and a unit counts once: give them one",
+                            unit.unwrap_or_default()
+                        ))
+                    }
+                }
+            }
+            let known = values;
             if known.is_empty() {
                 return Err("`y_processing` cuts the target, and no training row has one".into());
             }
@@ -89,8 +108,9 @@ impl<'a> Cut<'a> {
             let name = name.map_or(String::new(), |name| format!(" of `{name}`"));
             let words = learned.iter().map(f64::to_string).collect::<Vec<_>>();
             told.push(format!(
-                "`y_processing` learned the points of its cut{name} once, from the {} training rows, before the folds: {}",
+                "`y_processing` learned the points of its cut{name} once, from the {} training {}, before the folds: {}",
                 known.len(),
+                if units.is_some() { "units" } else { "rows" },
                 words.join(", ")
             ));
             points.push(learned);

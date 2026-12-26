@@ -245,7 +245,12 @@ impl ResultsReader {
             Some(results) => results.iter().map(results_view).collect(),
             None => results_view(results).map(|view| vec![view]),
         };
-        views.map(Self)
+        let mut views = views?;
+        for view in &mut views {
+            // The score by unit selected the model, so it is the score that a reader sees.
+            view.show_unit_scores().map_err(|e| e.to_string())?;
+        }
+        Ok(Self(views))
     }
 
     /// See [`read_results`].

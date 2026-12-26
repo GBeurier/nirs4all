@@ -32,6 +32,7 @@ mod validation_rows;
 
 const RIDGE: &str = "n4m:models.regularized.ridge";
 const PLS: &str = "n4m:models.pls.pls_regression";
+const WEIGHTED_PLS: &str = "n4m:models.regularized.weighted_pls";
 const SNV: &str = "n4m:preprocessing.scatter.snv";
 const SCALE: &str = "n4m:preprocessing.scaling.standard_scale";
 const SAVGOL: &str = "n4m:preprocessing.derivatives.savitzky_golay";
@@ -627,19 +628,26 @@ fn the_guards_of_the_other_routes_hold() {
     units["dataset"]["independent_unit_ids"] = json!(unit);
     units["dataset"]["repetition_ids"] =
         json!((0..12).map(|i| format!("r{i}")).collect::<Vec<_>>());
+    units["dataset"]["y"]["values"][1] = units["dataset"]["y"]["values"][0].clone();
+    let weighted = json!([{"model": {"class": WEIGHTED_PLS, "params": {"n_components": 2}}}]);
     refused(
-        ridge.clone(),
+        weighted.clone(),
         &units,
         json!({}),
         "unit cannot cross partitions or folds",
     );
     let mut no_folds = units.clone();
     no_folds["fold_ids"] = json!(vec![Value::Null; 12]);
-    refused(ridge.clone(), &no_folds, json!({}), "keeps them together");
+    refused(
+        weighted.clone(),
+        &no_folds,
+        json!({}),
+        "keeps them together",
+    );
     units["fold_ids"] = json!((0..12)
         .map(|i| format!("f{}", i.max(1) % 3))
         .collect::<Vec<_>>());
-    run(ridge, &units).unwrap();
+    run(weighted, &units).unwrap();
 }
 
 #[test]
@@ -687,17 +695,27 @@ fn listed(held: &[&[usize]], outside: &[usize]) -> Value {
 
 /// The same scaled ridge through `steps` and through a DSL recipe.
 fn run_listed(folds: &Value, data: &Value) -> [Result<Value, RunError>; 2] {
-    let steps = json!({
+    // The rows of an independent unit need a model that takes weights.
+    let units = data["dataset"]["independent_unit_ids"].is_array();
+    let mut steps = json!({
         "steps": [
             {"method_id": "preprocessing.scaling.standard_scale", "role": "transformer"},
             {"method_id": "models.regularized.ridge", "role": "regressor", "params": {"scale_x": false}},
         ],
         "candidates": [{"alpha": 0.25}, {"alpha": 4.0}],
     });
-    let dsl = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
+    let mut dsl = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": [
         {"class": SCALE},
         {"model": {"class": RIDGE, "params": {"scale_x": false, "alpha": {"_or_": [0.25, 4.0]}}}},
     ]});
+    if units {
+        steps = json!({
+            "steps": [{"method_id": "models.regularized.weighted_pls", "role": "regressor"}],
+            "candidates": [{"n_components": 1}, {"n_components": 2}],
+        });
+        let params = json!({"n_components": {"_or_": [1, 2]}});
+        dsl["dsl"] = json!([{"model": {"class": WEIGHTED_PLS, "params": params}}]);
+    }
     [steps, dsl].map(|pipeline| {
         run_pipeline(
             &json!({"dataset": data, "pipeline": pipeline, "folds": folds}),
@@ -894,6 +912,7 @@ fn listed_folds_that_break_a_rule_are_refused() {
     let mut units = clean.clone();
     units["dataset"]["independent_unit_ids"] = pairs("u");
     units["dataset"]["repetition_ids"] = (0..12).map(|i| format!("r{i}")).collect();
+    units["dataset"]["y"]["values"][4] = units["dataset"]["y"]["values"][0].clone();
     let mut origins = clean.clone();
     origins["origin_ids"] = pairs("o");
     for (data, label) in [(groups, "group"), (units, "unit"), (origins, "origin")] {

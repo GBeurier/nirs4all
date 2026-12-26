@@ -2,6 +2,11 @@
 
 ## [0.11.0] - Unreleased
 
+- `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
+  n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
+  the mean prediction of each unit. Before, a unit with seven rows counted seven times without
+  a word. A step that learns from the rows and takes no weights is refused by its name, with
+  what to do instead: see "Independent units" in `docs/native_pipeline_contract.md`.
 - A dataset record can keep rows for the validation, with the partition `val`. Without a splitter
   they are one holdout, which the final model does not learn from. A splitter in the recipe wins
   over them and over the folds of the dataset, which was refused, and a warning gives the number of

@@ -191,7 +191,10 @@ fn no_copy_comes_from_a_row_outside_the_fit() {
     }
     let dsl = json!([{"class": SNV}, copies(json!({"count": 3, "selection": "all"})), ridge()]);
     for (data, test) in [(data(), 0), (groups, 0), (units, 0), (tested.clone(), 2)] {
-        let record = run(dsl.clone(), &data).unwrap();
+        // The Ridge takes no weights: with units, `aggregate` lets it learn from every row.
+        let units = data["dataset"]["independent_unit_ids"].is_array();
+        let extra = units.then(|| json!({"aggregate": {}}));
+        let record = run_with(dsl.clone(), &data, extra.unwrap_or(json!({}))).unwrap();
         let (steps, models) = made(&record);
         let training = training(&record);
         assert_eq!(training["refit"].len(), 12 - test);

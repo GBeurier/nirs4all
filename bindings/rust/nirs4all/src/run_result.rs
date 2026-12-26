@@ -11,7 +11,7 @@ use dag_ml_core::{
 };
 use dag_ml_results::{
     NativePredictionRow, NativeResultsView, ScoreLink, ScoreLinks, ScorePurpose,
-    SCORE_LINKS_SCHEMA, SCORE_LINKS_V2_SCHEMA,
+    SCORE_LINKS_SCHEMA, SCORE_LINKS_V2_SCHEMA, SCORE_LINKS_V3_SCHEMA,
 };
 use serde_json::{json, Map, Value};
 
@@ -621,11 +621,31 @@ pub(crate) fn run_results(
         // The rows hold class numbers. These are the target values that they stand for.
         manifest["run"]["class_values"] = json!(classes.values);
     }
-    Ok(NativeResultsView {
+    let policy = &outcome.effective_plan.campaign.aggregation_policy;
+    if policy.grouping_key.is_some() {
+        // One table names the independent unit of each row, and DAG-ML adds the
+        // predictions by unit to the rows of the results.
+        let ids = rows.iter().flat_map(|row| row.sample_ids.iter().flatten());
+        let ids = ids.map(String::as_str).collect::<BTreeSet<_>>();
+        let known = facts.rows.records.iter();
+        let units = known.filter(|row| ids.contains(row.sample_id.as_str()));
+        let units = units.map(|row| {
+            (
+                row.sample_id.as_str(),
+                &row.metadata[dag_ml_core::INDEPENDENT_UNIT_KEY],
+            )
+        });
+        let units = units.collect::<BTreeMap<_, _>>();
+        manifest["independent_units"] = json!({"policy": policy, "unit_by_sample": units});
+        manifest["score_links"] = json!(SCORE_LINKS_V3_SCHEMA);
+    }
+    let mut view = NativeResultsView {
         manifest,
         score_set: scores,
         predictions: rows,
-    })
+    };
+    view.attach_independent_units().map_err(|e| e.to_string())?;
+    Ok(view)
 }
 
 /// The searches of the run, with their optimiser, their trials and their winner: that of

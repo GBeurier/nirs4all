@@ -407,6 +407,59 @@ def kennard_stone(x, n_train):
     return sorted(int(i) for i in chosen)
 
 
+def weighted_pls(fit, y, rows, weight, components, reference):
+    """PLS1 on rows that weigh `weight`: the ordinary one on centered rows times the root of the weight."""
+    if not reference:
+        model = roles.WeightedPLS(n_components=components, center_x=True, center_y=True, scale_x=False, scale_y=False)
+        return np.asarray(model.fit(fit, y, sample_weight=weight).predict(rows)).ravel()
+    xc, yc, root = np.average(fit, axis=0, weights=weight), np.average(y, weights=weight), np.sqrt(weight)
+    z, t = (fit - xc) * root[:, None], (y - yc) * root
+    directions, loadings, slopes = [], [], []
+    for _ in range(components):
+        w = z.T @ t / np.linalg.norm(z.T @ t)
+        s = z @ w
+        p, q = z.T @ s / (s @ s), t @ s / (s @ s)
+        z, t = z - np.outer(s, p), t - s * q
+        directions, loadings, slopes = [*directions, w], [*loadings, p], [*slopes, q]
+    w, p = np.array(directions).T, np.array(loadings).T
+    return yc + (rows - xc) @ (w @ np.linalg.solve(p.T @ w, np.array(slopes)))
+
+
+def units_count_once(record, query, unit):
+    """The n rows of a unit weigh 1/n in each fit, and a score takes the mean prediction of each unit."""
+    ids, x, y, train = parse(record)
+    held, unit, qx = declared(record, ids, train), np.array(unit), np.asarray(query["x"], dtype=float)
+    snv = lambda rows: (rows - rows.mean(1, keepdims=True)) / rows.std(1, ddof=1, keepdims=True)
+    share = np.array([1 / np.sum(unit[train] == name) for name in unit])
+    runs = {}
+    for reference in (False, True):
+        for equal in (False, True):
+            for components in (1, 2, 3):
+                fit = lambda pool, rows: weighted_pls(snv(x[pool]), y[pool], snv(rows), np.ones(len(pool)) if equal else share[pool], components, reference)
+                oof = np.full(len(y), np.nan)
+                for valid in held:
+                    oof[valid] = fit([i for i in train if i not in valid], x[valid])
+                errors = [oof[unit == name].mean() - y[unit == name][0] for name in sorted(set(unit[train]))]
+                by_row = float(np.sqrt(np.mean((oof[train] - y[train]) ** 2)))
+                runs[reference, equal, components] = float(np.sqrt(np.mean(np.square(errors)))), by_row, oof[train], fit(train, qx)
+    own = {n: runs[False, False, n] for n in (1, 2, 3)}
+    best = min(own, key=lambda n: own[n][0])
+    checks = {
+        "reference": "NumPy weighted PLS1",
+        "max_abs_oof": max(max_abs(own[n][2], runs[True, False, n][2]) for n in own),
+        "max_abs_replay": max(max_abs(own[n][3], runs[True, False, n][3]) for n in own),
+        "equal_weights_shift": max_abs(own[best][2], runs[False, True, best][2]),
+        "rmse_by_row": own[best][1],
+    }
+    assert max(checks["max_abs_oof"], checks["max_abs_replay"]) < BOUND, checks
+    return {
+        "provenance": provenance("owner-composition", "weights 1/n and one mean prediction for each unit", **checks),
+        "selection": {"ranked_scores": sorted(score for score, *_ in own.values()), "selected_patch": {"n_components": best}},
+        "oof": {ids[i]: float(value) for i, value in zip(train, own[best][2], strict=True)},
+        "replay": {"sample_ids": query["sample_ids"], "values": own[best][3].tolist()},
+    }
+
+
 def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls, ridge):
     train = [i for i in range(40) if parts[i] == "train"]
     # Retained Test rows: absurd spectra and labels must not move any result.
@@ -458,9 +511,17 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     held = [valid for _, valid in roles.SPXYGroupFold(n_splits=3).split(x[train], y[train], groups=np.arange(len(train)))]
     assert any(len({pair[train[k]] for k in valid}) * 2 > len(valid) for valid in held), "the splitter keeps every pair"
     safe = copy.deepcopy(by_unit)
-    safe["fold_ids"] = [None if i not in train else "abc"[int(pair[i][1:]) * 5 % 3] for i in range(40)]
+    # Units of one to four rows in turn, each with one label: the label of its first row.
+    size = lambda rows: [name for k in range(len(rows)) for name in [k] * (k % 4 + 1)][: len(rows)]
+    cohorts = {"u": train, "t": [i for i in range(40) if i not in train]}
+    unit = {i: f"{prefix}{k:02}" for prefix, rows in cohorts.items() for i, k in zip(rows, size(rows), strict=True)}
+    unit = [unit[i] for i in range(40)]
+    label = [safe["dataset"]["y"]["values"][unit.index(name)] for name in unit]
+    safe["dataset"]["y"]["values"] = label
+    safe["dataset"].update(independent_unit_ids=unit, repetition_ids=[f"r{unit[:i].count(unit[i]) + 1}" for i in range(40)])
+    safe["fold_ids"] = [None if i not in train else "abc"[int(unit[i][1:]) % 3] for i in range(40)]
     write(data / "native_spectra_hidden_units_folds.json", safe)
-    anchor("native.groups.hidden_units_declared_folds", [("msc", {})], ridge, [{}], "dag-ml SampleRelationSet::split_blocks", rec=safe)
+    write(anchors / "native.groups.hidden_units_declared_folds.json", units_count_once(safe, query, unit))
     crossed = copy.deepcopy(by_unit)
     crossed["fold_ids"] = folds
     write(data / "native_spectra_unit_across_folds.json", crossed)
