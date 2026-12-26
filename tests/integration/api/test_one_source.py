@@ -187,7 +187,7 @@ def _two_sources() -> MultimodalDataset:
     (_words, [{"branch": {"by_source": True, "steps": {"other": [_encoder()]}}}, CONCAT], "source names must exactly match"),
     (_absent, [], "no values for 1 samples, for example 'plot 04/a'"),
     (_absent, [_lane(StandardScaler()), CONCAT], "no values for 1 samples, for example 'plot 04/a'"),
-    (lambda: _cohort("signal_1d"), [roles.Resampler(target_wavelengths=[1010.0, 1200.0])], "requires fit input axis"),
+    (lambda: _cohort("signal_1d"), [roles.Resampler(target_wavelengths=[1010.0, 1200.0])], "needs the wavelengths of the spectra"),
     (_two_sources, [], "raw multimodal sources require a source-aware model"),
     (_two_sources, [StandardScaler()], "raw multimodal sources require a source-aware model"),
 ])
