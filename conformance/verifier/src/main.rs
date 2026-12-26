@@ -729,6 +729,31 @@ fn check_replay(replay: &Value, anchor: &Value, classes: &[f64], spec: &Value, c
 
 /// Worst absolute difference of values keyed by sample ID; None if an ID or value is
 /// missing or repeated, or if there is nothing to compare.
+/// Every workspace of the scenario, whichever language wrote it: one finished run with its
+/// dates, the scores and the predictions of the run of this host, and the recipe as it was given.
+fn check_workspaces(outcome: &Value, read: &Value, host: &str, recipe: &Value, spec: &Value, checks: &mut Checks) {
+    let atol = spec["atol"].as_f64().unwrap_or(0.0);
+    let own = &read[host];
+    push(checks, "workspace.own", own.is_object(), format!("workspaces of {:?}", read.as_object().map(|all| all.keys().collect::<Vec<_>>())));
+    for (writer, found) in read.as_object().into_iter().flatten() {
+        let catalog = &found["catalog"];
+        let runs = catalog["runs"].as_array().map_or(0, Vec::len);
+        push(checks, &format!("workspace.{writer}.runs"), runs == 1 && catalog.get("failed_runs").is_none(), format!("{runs} finished runs"));
+        let run = &found["results"]["manifest"]["run"];
+        let dates = [&run["started_at"], &run["completed_at"]].map(|date| date.as_str().unwrap_or(""));
+        push(checks, &format!("workspace.{writer}.dates"), !dates[0].is_empty() && dates[0] <= dates[1], format!("{dates:?}"));
+        let mut same = |name: &str, wanted: &Value, value: &Value| {
+            let mut diffs = Vec::new();
+            equal(wanted, value, atol, "", &mut diffs);
+            diffs.truncate(4);
+            push(checks, &format!("workspace.{writer}.{name}"), diffs.is_empty() && !value.is_null(), format!("{diffs:?}"));
+        };
+        same("scores", &outcome["score_set"]["reports"], &found["results"]["score_set"]["reports"]);
+        same("predictions", &own["results"]["predictions"], &found["results"]["predictions"]);
+        same("recipe", recipe, &found["recipe"]["pipeline"]);
+    }
+}
+
 fn worst_by_id(ids: &[String], values: &Value, expected: &Map<String, Value>) -> Option<f64> {
     let unique: BTreeSet<&String> = ids.iter().collect();
     let values = values.as_array()?;
@@ -1342,6 +1367,10 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             if expect.get("replay").is_some() {
                 check_replay(&observation["replay"], &anchor, &vocabulary(&labels(&data, None), &partition(&data)), &expect["replay"], checks);
                 check_names(outcome, &observation["replay"], &data, None, checks);
+            }
+            if expect.get("workspace").is_some() {
+                let host = observation["host"].as_str().unwrap_or("");
+                check_workspaces(outcome, &observation["replay"], host, &scenario["recipe"], &expect["workspace"], checks);
             }
             if expect.get("retrain").is_some() {
                 check_retrain(&observation["fit"], &observation["retrain"], &data, &input(&scenario["retrain_data"]), &expect["retrain"], checks);

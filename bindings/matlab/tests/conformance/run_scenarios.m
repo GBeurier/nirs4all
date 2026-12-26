@@ -319,8 +319,22 @@ if ~any(strcmp(plan.route, {'native', 'native-stack'})), error('unknown route %s
 folds = {};
 if ~isempty(optional(plan, 'folds')), folds = {'folds', jsondecode(fileread(plan.folds)).folds}; end
 % The Octave API detects a stack recipe from its content.
+shared = any(strcmp(plan.operations, 'workspace'));
+own = fullfile(work, [host '.workspace']);
+if shared, options = [options {'workspace', own}]; end
 model = nirs4all.runPipeline(data_text, recipe, options{:}, folds{:});
 fit = model.nativeJson;
+if shared
+    nirs4all.nativeWorkspace(own, 'save_recipe', ['{"name":"save_recipe","recipe_id":"shared","pipeline":' recipe '}']);
+    found = glob(fullfile(work, '*.workspace'));
+    parts = cell(1, numel(found));
+    for i = 1:numel(found)
+        [~, writer] = fileparts(found{i});
+        parts{i} = [jsonencode(writer) ':' read_workspace(found{i})];
+    end
+    replay = ['{' strjoin(parts, ',') '}'];
+    return
+end
 if any(strcmp(plan.operations, 'export'))
     archive = fullfile(work, [host '.model.json']);
     model.export(archive);
@@ -338,6 +352,17 @@ elseif any(strcmp(plan.operations, 'predict'))
     if isfield(query, 'metadata'), metadata = {'metadata', query.metadata}; end
     [~, replay] = model.predict(query.x, 'sampleIds', query.sample_ids, metadata{:});
 end
+end
+
+function text = read_workspace(folder)
+% What a workspace holds, whichever language wrote it: its catalog, its run and its recipe.
+[list, catalog] = nirs4all.nativeWorkspace(folder, 'list', struct(), 'readOnly', true);
+run = list.result.runs;
+if iscell(run), run = run{1}; end
+[~, results] = nirs4all.nativeWorkspace(folder, 'query', struct('run_id', run(1).run_id), 'readOnly', true);
+[~, recipe] = nirs4all.nativeWorkspace(folder, 'read_recipe', struct('recipe_id', 'shared'), 'readOnly', true);
+text = ['{"catalog":' raw_member(catalog, 'result') ',"results":' raw_member(results, 'result') ...
+    ',"recipe":' raw_member(recipe, 'result') '}'];
 end
 
 host = 'octave';
