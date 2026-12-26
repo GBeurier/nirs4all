@@ -32,8 +32,6 @@ class ResidualModel(BaseEstimator):
         name: The name of the model in the results.
     """
 
-    _webapp_meta = {"category": "meta", "tier": "advanced", "tags": ["residual", "combination", "hybrid", "ensemble"]}
-
     def __init__(
         self, base: Any, learner: Any, lam: float = 1.0, gate: Any = "auto", rli_threshold: float = 0.0,
         train_params: dict[str, Any] | None = None, name: str | None = None,
