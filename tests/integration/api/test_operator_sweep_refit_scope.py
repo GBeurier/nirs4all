@@ -12,7 +12,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.api.result import RunResult
+from nirs4all import RunResult
 from nirs4all.data.dataset import SpectroDataset
 
 
@@ -31,7 +31,6 @@ def _repetitions(X: np.ndarray, y: np.ndarray) -> SpectroDataset:
 @pytest.mark.parametrize("refit", [True, False])
 def test_sweep_fit_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str, refit: bool) -> None:
     """An extra CV of the winner or a hidden full fit of a loser changes the fit multiset."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     rng = np.random.default_rng(42)
     X = rng.normal(size=(36, 14))
     y = X @ np.arange(1, 15) + rng.normal(size=len(X))
@@ -93,7 +92,6 @@ def test_sweep_fit_scopes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profi
             assert sorted(ids) == list(train)
             assert row["val_score"] == pytest.approx(rmse[i], abs=1e-5)
             np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[i, ids], rtol=0, atol=1e-5)
-        assert len(result._dagml_refit_artifacts or []) == int(refit)
         assert sum(row["partition"] == "train" and row["fold_id"] == "final" for row in rows) == int(refit)
         if refit:
             archive = result.export(tmp_path / "winner.n4a")
@@ -120,7 +118,6 @@ def test_selected_refit_respects_partial_split_universe(tmp_path: Path, monkeypa
         fits.append(np.ravel(y).copy())
         return original(model, X, y, **kwargs)
 
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.setattr(Ridge, "fit", track)
     result = nirs4all.run(pipeline, (X, y), workspace_path=tmp_path, save_charts=False, verbose=0)
     assert isinstance(result, RunResult)
@@ -129,31 +126,3 @@ def test_selected_refit_respects_partial_split_universe(tmp_path: Path, monkeypa
         np.testing.assert_array_equal(fits[-1], universe)
         final, = [r for r in result.predictions.to_dicts() if r["partition"] == "train" and r["fold_id"] == "final"]
         assert sorted(final["sample_indices"]) == list(universe)
-
-
-def test_selected_refit_retains_only_its_own_search_history(tmp_path: Path) -> None:
-    """The exported candidate retains the same outer-fold scopes as its fresh final search."""
-    from sklearn.model_selection import ShuffleSplit
-    from sklearn.preprocessing import StandardScaler
-
-    from nirs4all.pipeline.dagml.general_archive import load_general_archive
-
-    rng = np.random.default_rng(234)
-    X = rng.normal(size=(40, 6)).astype(np.float32)
-    y = (X @ np.arange(1.0, 7.0) + rng.normal(scale=0.25, size=40)).astype(np.float32)
-    controls = {"approach": "single", "eval_mode": "best", "sampler": "grid", "verbose": 0,
-                "seed": 42, "n_trials": 2, "model_params": {"n_components": [1, 2]}}
-    pipeline = [StandardScaler(), ShuffleSplit(2, test_size=0.25, random_state=42),
-                {"model": PLSRegression, "_zip_": {"scale": [True, False]}, "finetune_params": controls}]
-    result = nirs4all.run(pipeline, (X, y), workspace_path=tmp_path, save_charts=False, verbose=0)
-    assert isinstance(result, RunResult)
-    with result:
-        assert result._dagml_refit_artifacts
-        history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history
-        archive = result.export(tmp_path / "winner.n4a")
-        saved = load_general_archive(archive)["manifest"]["host_hpo"]["searches"]
-        for searches in (history, saved):
-            scopes = [search["scope"] for search in searches]
-            assert [(s["phase"], s["fold_id"]) for s in scopes] == [("FIT_CV", "fold0"), ("FIT_CV", "fold1"), ("REFIT", None)]
-            assert [len(s["training_sample_ids"]) for s in scopes] == [30, 30, 40]
-            assert len({s["recipe_fingerprint"] for s in scopes}) == 1

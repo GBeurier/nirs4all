@@ -20,10 +20,10 @@ def _run(tmp_path: Any, *steps: Any) -> tuple[set[str], np.ndarray]:
     rng = np.random.default_rng(7)
     x = rng.normal(size=(48, 8))
     y = x[:, 0] - 2 * x[:, 3] + 0.1 * rng.normal(size=48)
-    result = nirs4all.run([KFold(3), *steps], (x, y, {"train": 36}), engine="dag-ml", workspace_path=tmp_path,
+    result = nirs4all.run([KFold(3), *steps], (x, y, {"train": 36}), workspace_path=tmp_path,
                           save_artifacts=False, save_charts=False, verbose=0)
     try:
-        rows = result.predictions.filter_predictions(load_arrays=True)
+        rows = result.predictions.filter_predictions()
         names = {row["model_name"] for row in rows}
         assert set(result.get_models()) == names
         return names, np.sort(np.concatenate([np.ravel(row["y_pred"]) for row in rows if row["partition"] == "test"]))

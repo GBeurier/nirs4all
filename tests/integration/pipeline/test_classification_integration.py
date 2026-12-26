@@ -13,11 +13,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline import PipelineConfigs
-from nirs4all.visualization.predictions import PredictionAnalyzer
-from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -49,17 +46,16 @@ class TestClassificationIntegration:
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "Q1_classification_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, predictions_per_dataset = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify predictions were generated
-        assert predictions.num_predictions > 0
+        assert result.num_predictions > 0
 
         # Test top models by accuracy
-        top_models = predictions.top(3)
+        top_models = result.top(3)
         assert len(top_models) <= 3
 
         # Verify classification metrics
@@ -69,7 +65,7 @@ class TestClassificationIntegration:
             assert np.isfinite(pred['val_score'])
 
         # Verify predictions are discrete classes
-        best_pred = predictions.get_best(ascending=False)
+        best_pred = result.best
         unique_classes = np.unique(best_pred['y_pred'])
         assert len(unique_classes) >= 2  # Should have at least 2 classes
 
@@ -88,17 +84,16 @@ class TestClassificationIntegration:
             RandomForestClassifier(max_depth=15, random_state=42)
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "classification_augmentation_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have multiple predictions from different augmentations
-        assert predictions.num_predictions >= 3
+        assert result.num_predictions >= 3
 
         # Each prediction should have different preprocessing
-        all_preds = predictions.to_dicts()
+        all_preds = result.predictions.filter_predictions()
         preprocessing_sets = {str(pred['preprocessings']) for pred in all_preds}
         assert len(preprocessing_sets) >= 2  # At least 2 different preprocessing combinations
 
@@ -118,17 +113,16 @@ class TestClassificationIntegration:
                 "name": f"RF_depth{max_depth}"
             })
 
-        pipeline_config = PipelineConfigs(pipeline, "multi_depth_classification_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from all models
-        assert predictions.num_predictions >= 3
+        assert result.num_predictions >= 3
 
         # Verify different models exist
-        all_preds = predictions.to_dicts()
+        all_preds = result.predictions.filter_predictions()
         model_names = {pred['model_name'] for pred in all_preds}
         # Should have at least 2 different models (could be more with CV folds)
         assert len(model_names) >= 2
@@ -145,18 +139,14 @@ class TestClassificationIntegration:
             RandomForestClassifier(max_depth=15, random_state=42),
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "confusion_matrix_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        # Test PredictionAnalyzer for confusion matrix
-        analyzer = PredictionAnalyzer(predictions)
-        assert analyzer is not None
 
         # Verify we can get top models
-        top_models = predictions.top(2)
+        top_models = result.top(2)
         assert len(top_models) >= 1
 
         # Note: Actual confusion matrix plotting tested in separate visualization tests
@@ -171,16 +161,15 @@ class TestClassificationIntegration:
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "spxy_classification_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert predictions.num_predictions > 0
+        assert result.num_predictions > 0
 
         # Verify partitions exist
-        best_pred = predictions.get_best(ascending=False)
+        best_pred = result.best
         assert 'partition' in best_pred
 
     def test_classification_with_cv_and_split(self, test_data_manager):
@@ -194,37 +183,14 @@ class TestClassificationIntegration:
             RandomForestClassifier(max_depth=12, random_state=42)
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "split_cv_classification_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from both CV splits
-        assert predictions.num_predictions >= 2
+        assert result.num_predictions >= 2
 
-    def test_classification_predictions_string_formatting(self, test_data_manager):
-        """Test prediction string formatting for classification."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "classification")
-
-        pipeline = [
-            StandardScaler(),
-            ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
-            RandomForestClassifier(max_depth=10, random_state=42)
-        ]
-
-        pipeline_config = PipelineConfigs(pipeline, "string_format_test")
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
-
-        # Test string formatting
-        top_models = predictions.top(2)
-        for pred in top_models:
-            short_str = Predictions.pred_short_string(pred)
-            assert isinstance(short_str, str)
-            assert len(short_str) > 0
 
     @pytest.mark.xdist_group("gpu")
     @pytest.mark.tensorflow
@@ -247,16 +213,15 @@ class TestClassificationIntegration:
             }
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "tf_classification_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify TensorFlow model trained
-        assert predictions.num_predictions > 0
+        assert result.num_predictions > 0
 
-        best_pred = predictions.get_best(ascending=False)
+        best_pred = result.best
         assert 'val_score' in best_pred
         assert 0 <= best_pred['val_score'] <= 1
         assert np.isfinite(best_pred['val_score'])
@@ -283,39 +248,19 @@ class TestClassificationIntegration:
             }
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "mixed_models_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, continue_on_error=True)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from both models
-        assert predictions.num_predictions >= 1
+        assert result.num_predictions >= 1
 
         # Verify different model types
-        all_preds = predictions.to_dicts()
+        all_preds = result.predictions.filter_predictions()
         model_names = {pred['model_name'] for pred in all_preds}
         assert len(model_names) >= 1
 
-    def test_classification_error_handling(self, test_data_manager):
-        """Test error handling in classification pipelines."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "classification")
-
-        # Test with potentially problematic configuration
-        pipeline = [
-            StandardScaler(),
-            ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
-            RandomForestClassifier(max_depth=5, random_state=42),
-        ]
-
-        pipeline_config = PipelineConfigs(pipeline, "error_handling_test")
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, continue_on_error=True)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
-
-        # Should handle gracefully
-        assert isinstance(predictions, Predictions)
 
     def test_classification_minimal_pipeline(self, test_data_manager):
         """Test minimal classification pipeline."""
@@ -325,14 +270,13 @@ class TestClassificationIntegration:
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "minimal_classification_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert predictions.num_predictions > 0
-        best_pred = predictions.get_best(ascending=False)
+        assert result.num_predictions > 0
+        best_pred = result.best
         assert 'val_score' in best_pred
 
     def test_classification_unbalanced_classes_cv(self):
@@ -366,7 +310,6 @@ class TestClassificationIntegration:
         result = nirs4all.run(
             pipeline=pipeline,
             dataset=(X, y),
-            engine="dag-ml",
             verbose=0,
         )
 

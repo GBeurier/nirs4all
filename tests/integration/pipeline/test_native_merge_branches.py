@@ -33,13 +33,12 @@ def _merge_dataset(*, historical_per_branch: bool = False) -> tuple[SpectroDatas
     return dataset, ids
 
 
-
 def _assert_fold_predictions(rows, expected, ids, y) -> None:
     assert len(rows) == len(expected)
     assert {str(row["fold_id"]) for row in rows} == set(expected)
     for row in rows:
         evaluated, values = expected[str(row["fold_id"])]
-        actual_ids = row["metadata"]["physical_sample_id"]
+        actual_ids = row["sample_ids"]
         assert len(actual_ids) == len(evaluated)
         assert set(actual_ids) == set(ids[evaluated])
         by_id = {sample_id: index for index, sample_id in enumerate(actual_ids)}
@@ -76,7 +75,7 @@ def test_feature_merge_preserves_each_branch_width_order_and_fold_identity(
     partitions = [*splitter.split(x[:80]), (np.arange(80), np.arange(80, 100))]
     expected = {}
     fitted_rows = {}
-    for fold, (fitting, evaluated) in zip(("0", "1", "2", "final"), partitions, strict=True):
+    for fold, (fitting, evaluated) in zip(("fold0", "fold1", "fold2", "final"), partitions, strict=True):
         matrix, values = oracle(fitting, evaluated)
         expected[fold] = (evaluated, values)
         fitted_rows[frozenset(y[fitting])] = (y[fitting], matrix)
@@ -96,11 +95,10 @@ def test_feature_merge_preserves_each_branch_width_order_and_fold_identity(
     monkeypatch.setattr(Ridge, "fit", observe)
     branch_spec = dict(zip(names, branches(), strict=True)) if named else branches()
     pipeline = [splitter, {"branch": branch_spec}, {"merge": "features"}, {"model": Ridge(alpha=1.0)}]
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", refit=True, save_artifacts=False,
+    with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        assert result.execution_engine == "dag-ml"
         rows = [row for row in result.predictions.to_dicts()
-                if (row["partition"], str(row["fold_id"])) in {("val", "0"), ("val", "1"), ("val", "2"), ("test", "final")}]
+                if (row["partition"], str(row["fold_id"])) in {("val", "fold0"), ("val", "fold1"), ("val", "fold2"), ("test", "final")}]
         assert {row["n_features"] for row in rows} == {sum(widths)}
         _assert_fold_predictions(rows, expected, ids, y)
     assert seen == set(fitted_rows)
@@ -143,16 +141,15 @@ def test_mixed_best_selection_pairs_oof_predictions_and_features_by_identity(tmp
         assert np.min(np.delete(errors, winner)) - errors[winner] > 1e-5
         features = make_pipeline(roles.MSC(), PCA(n_components=15)).fit(x[train])
         model = Ridge(alpha=1.0).fit(np.column_stack([inner_points[winner], features.transform(x[ids_order])]), y[ids_order])
-        expected[str(fold)] = (validation, model.predict(
+        expected[f"fold{fold}"] = (validation, model.predict(
             np.column_stack([base(components[winner], train, validation), features.transform(x[validation])])
         ))
 
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", refit=True, save_artifacts=False,
+    with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        assert result.execution_engine == "dag-ml"
         rows = [row for row in result.predictions.to_dicts() if row["partition"] == "val" and str(row["fold_id"]) in expected]
         _assert_fold_predictions(rows, expected, ids, y)
-        measured = [sample for row in rows for sample in row["metadata"]["physical_sample_id"]]
+        measured = [sample for row in rows for sample in row["sample_ids"]]
         assert len(measured) == len(set(measured)) == 80
         assert set(measured) == set(ids[:80])
 
@@ -209,9 +206,9 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
     base_expected = {producer: {} for producer, *_ in expected_producers}
     for fold, (train, validation) in enumerate(splitter.split(x[:80])):
         base, terminal = oracle(train, x[validation])
-        expected[str(fold)] = (validation, terminal)
+        expected[f"fold{fold}"] = (validation, terminal)
         for column, (producer, *_) in enumerate(expected_producers):
-            base_expected[producer][str(fold)] = (validation, base[:, column])
+            base_expected[producer][f"fold{fold}"] = (validation, base[:, column])
     fresh = np.random.default_rng(16).standard_normal((7, x.shape[1])).astype(x.dtype)
     fresh_ids = ["q-19", "q-2", "q-07", "q-0", "q-28", "q-3", "q-11"]
     fresh_bases, fresh_terminal = oracle(np.arange(80), fresh)
@@ -221,16 +218,15 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
     )
 
     def producer(row):
-        return row["result_metadata"]["dagml_projection"]["producer_node"]
+        return "merge:stack" if row["model_name"].startswith("MetaModel") else row["model_id"]
 
     archives = {}
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", refit=True, save_artifacts=False,
+    with nirs4all.run(pipeline, dataset, refit=True, save_artifacts=False,
                       workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        assert result.execution_engine == "dag-ml"
         predictions = result.predictions.to_dicts()
         rows = [row for row in predictions if row["partition"] == "val" and str(row["fold_id"]) in expected]
         declaration = list(dict.fromkeys(
-            (producer(row), row["branch_id"], row["branch_name"], row["model_name"])
+            (producer(row), row["branch_name"], row["model_name"])
             for row in rows if producer(row) != "merge:stack"
         ))
         assert declaration == expected_producers
@@ -247,6 +243,6 @@ def test_per_branch_best_and_mean_share_oof_rows_without_filling_unmeasured_samp
     for model_type in (roles.SNV, roles.MSC, PLSRegression, Ridge, LinearRegression):
         monkeypatch.setattr(model_type, "fit", no_training)
     for node, points in zip([*base_expected, "merge:stack"], [*fresh_bases.T, fresh_terminal], strict=True):
-        replay = nirs4all.predict(archives[node], fresh, sample_ids=fresh_ids, verbose=0)
+        replay = nirs4all.predict(archives[node], fresh, sample_ids=fresh_ids)
         assert replay.sample_ids == fresh_ids
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), points, rtol=1e-6, atol=1e-6)

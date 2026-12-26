@@ -14,10 +14,8 @@ from sklearn.linear_model import ElasticNet
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
-from nirs4all.visualization.predictions import PredictionAnalyzer
-from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -53,45 +51,22 @@ class TestMultisourceIntegration:
             ElasticNet(alpha=0.1, l1_ratio=0.5, random_state=42),
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multi_source_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify predictions for multiple sources
-        assert predictions.num_predictions > 0
+        assert result.num_predictions > 0
 
         # Test top models
-        top_models = predictions.top(n=3, rank_metric='rmse', display_metrics=['rmse'])
+        top_models = result.top(n=3, rank_metric='rmse')
         assert len(top_models) >= 1
 
         for pred in top_models:
             assert 'rmse' in pred
             assert np.isfinite(pred['rmse'])
 
-    def test_multi_source_with_heatmap_analysis(self, test_data_manager):
-        """Test multi-source regression with analyzer heatmap."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
-
-        pipeline = [
-            MinMaxScaler(),
-            {"y_processing": MinMaxScaler()},
-            {"feature_augmentation": [Gaussian, roles.SNV]},
-            ShuffleSplit(n_splits=2, random_state=42),
-            {"model": PLSRegression(n_components=5), "name": "PLS_5"},
-            ElasticNet(alpha=0.1, random_state=42),
-        ]
-
-        pipeline_config = PipelineConfigs(pipeline, "multi_source_heatmap_test")
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
-
-        # Test PredictionAnalyzer creation
-        analyzer = PredictionAnalyzer(predictions)
-        assert analyzer is not None
 
     def test_multi_source_model_reuse(self, test_data_manager):
         """Test model reuse with multi-source data."""
@@ -104,23 +79,21 @@ class TestMultisourceIntegration:
             {"model": PLSRegression(n_components=8), "name": "PLS_8"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multi_source_reuse_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get best model
-        best_prediction = predictions.top(n=1, rank_partition="test")[0]
+        best_prediction = result.top(n=1, rank_partition="test")[0]
         model_id = best_prediction['id']
 
         print(f"Best model ID for multi-source: {model_id}")
 
         # Test prediction reuse (on same data for simplicity)
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(dataset_folder)
 
-        pred_result, _ = predictor.predict(best_prediction, prediction_dataset, verbose=0)
+        pred_result = nirs4all.predict(best_prediction, prediction_dataset)
 
         # Verify predictions
         assert pred_result is not None
@@ -139,16 +112,15 @@ class TestMultisourceIntegration:
             {"model": ElasticNet(alpha=0.1, random_state=42)},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multi_source_models_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have predictions from all models
-        assert predictions.num_predictions >= 3
+        assert result.num_predictions >= 3
 
         # Verify different models
-        all_preds = predictions.to_dicts()
+        all_preds = result.predictions.filter_predictions()
         model_names = {pred['model_name'] for pred in all_preds}
         assert len(model_names) >= 2

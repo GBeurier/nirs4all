@@ -10,7 +10,6 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier
 
 import nirs4all
-from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeFusionModel
 from nirs4all.data import SpectroDataset
 
 TRAIN = 90
@@ -51,16 +50,6 @@ def test_mean_merge_of_classifiers_is_refused(labels, by_source, tmp_path):
     branch = {"by_source": True, "steps": [LogisticRegression()]} if by_source else [[model] for model in _models()]
     with pytest.raises(Exception, match="VotingClassifier"):
         _run([KFold(3), {"branch": branch}, {"merge": "mean"}], dataset, tmp_path)
-
-
-def test_a_saved_mean_of_classifiers_no_longer_predicts():
-    """SDK 1.10.0 returned 5.0 for the classes 3 and 7 from such an archive."""
-    _, X, _, y = _cohort([3, 7])
-    members = [_DagmlExportedModel(model.fit(X[:TRAIN], y[:TRAIN]), None) for model in _models()[:2]]
-    saved = _DagmlNativeFusionModel.__new__(_DagmlNativeFusionModel)
-    saved.__setstate__({"members": members})
-    with pytest.raises(ValueError, match="average.* class numbers"):
-        saved.predict(X[TRAIN:])
 
 
 class _RegressorWithClasses(BaseEstimator, RegressorMixin):

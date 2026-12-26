@@ -36,10 +36,10 @@ def test_every_variant_has_its_own_out_of_fold_score(form: str, components: tupl
         for count in components:
             for fold, (fit, validation) in enumerate(splitter.split(x)):
                 model = make_pipeline(scaler(), PLSRegression(count)).fit(x[fit], y[fit])
-                expected.append((str(fold), np.sqrt(np.mean((y[validation] - np.ravel(model.predict(x[validation]))) ** 2))))
-    with nirs4all.run(steps, (x, y), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=False)
-    observed = [(str(row["fold_id"]), row["val_score"]) for row in rows if str(row["fold_id"]).isdigit()]
-    assert len({row["chain_id"] for row in rows}) == len(SCALERS) * len(components)
+                expected.append((f"fold{fold}", np.sqrt(np.mean((y[validation] - np.ravel(model.predict(x[validation]))) ** 2))))
+    with nirs4all.run(steps, (x, y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions(partition="val")
+    observed = [(str(row["fold_id"]), row["val_score"]) for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
+    assert len({row["variant_id"] for row in rows}) == len(SCALERS) * len(components)
     assert [fold for fold, _ in sorted(observed)] == [fold for fold, _ in sorted(expected)]
     np.testing.assert_allclose([score for _, score in sorted(observed)], [score for _, score in sorted(expected)], rtol=1e-4)

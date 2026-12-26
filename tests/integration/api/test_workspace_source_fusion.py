@@ -4,14 +4,13 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from nirs4all_core import open_workspace
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
-from nirs4all.workspace.store import WorkspaceStore
+from nirs4all.workspace import open_workspace
+from tests._core_reads import predict_stored
 
 
 @pytest.fixture
@@ -59,22 +58,18 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
     recipe = [splitter, {"branch": branch}, {"merge": "mean"}]
     ids = [f"leaf.{index}" for index in test[::-1]]
     request = {"X": concatenated[test[::-1]], "sample_ids": ids}
-    with nirs4all.run(recipe, dataset, engine="dag-ml", workspace_path=path, save_artifacts=True, save_charts=False, verbose=0) as result:
+    with nirs4all.run(recipe, dataset, workspace_path=path, save_artifacts=True, save_charts=False, verbose=0) as result:
         expected_cv = np.sqrt(np.mean(np.square(oof - truth[train])))
         assert result.cv_best_score == pytest.approx(expected_cv, abs=1e-5)
         assert result.best_rmse == pytest.approx(np.sqrt(np.mean(np.square(heldout - truth[test]))), abs=1e-5)
         selected = result.final
         with patch("joblib.load", side_effect=AssertionError("live prediction loaded a model")):
-            live = nirs4all.predict(selected, request, verbose=0)
+            live = nirs4all.predict(selected, request)
         assert list(live.sample_ids) == ids
         np.testing.assert_allclose(np.ravel(live.y_pred), heldout[::-1], atol=1e-5, rtol=0)
 
-    with pytest.raises(ValueError, match="trust_host_state"):
-        nirs4all.predict({"chain_id": selected["chain_id"], "workspace_path": path}, request, verbose=0)
-    cold = nirs4all.predict(selected, request, trust_host_state=True, verbose=0)
-    assert list(cold.sample_ids) == ids
-    assert cold.metadata["training_performed"] is False
-    np.testing.assert_array_equal(live.y_pred, cold.y_pred)
+    cold = predict_stored(path, selected["run_id"], request["X"])
+    np.testing.assert_allclose(np.ravel(live.y_pred), np.ravel(cold.y_pred), rtol=1e-12)
 
     with open_workspace(path) as workspace:
         (run,) = workspace.runs()
@@ -82,7 +77,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
     (final,) = (
         row for row in rows
         if row["partition"] == "test" and row["fold_id"] == "final"
-        and row["score_links"]["test"]["report"]["producer_node"] == "merge:fusion"
+        and row["model_name"].startswith("merge:")
     )
     assert final["sample_indices"] == test.tolist()
     assert len(set(final["sample_ids"])) == len(test)
@@ -91,7 +86,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
     (validation,) = (
         row for row in rows
         if row["partition"] == "val" and row["fold_id"] == "avg"
-        and row["score_links"]["val"]["report"]["producer_node"] == "merge:fusion"
+        and row["model_name"].startswith("merge:")
     )
     order = validation["sample_indices"]
     assert sorted(order) == train.tolist()
@@ -107,7 +102,7 @@ def test_fusion_without_test_uses_measured_training_points_and_validation_select
     recipe = [KFold(3), {"branch": [[Ridge(alpha=alpha)] for alpha in alphas]}, {"merge": "mean"}]
     fitted = np.mean([Ridge(alpha=alpha).fit(x, truth).predict(x) for alpha in alphas], axis=0)
     path = tmp_path / "train"
-    with nirs4all.run(recipe, (x, truth), engine="dag-ml", workspace_path=path, save_charts=False, verbose=0) as result:
+    with nirs4all.run(recipe, (x, truth), workspace_path=path, save_charts=False, verbose=0) as result:
         assert result.final["partition"] == "train"
         assert result.final["val_score"] == pytest.approx(result.cv_best_score)
         assert result.final["train_score"] != pytest.approx(result.cv_best_score)
@@ -115,25 +110,29 @@ def test_fusion_without_test_uses_measured_training_points_and_validation_select
         (run,) = workspace.runs()
         rows = workspace.query_predictions(run["run_id"])
     assert not any(row["partition"] == "test" for row in rows)
-    (final,) = (row for row in rows if row["fold_id"] == "final")
-    assert final["score_links"]["train"]["report"]["producer_node"] == "merge:fusion"
+    (final,) = (row for row in rows if row["fold_id"] == "final" and row["model_name"].startswith("merge:"))
     order = final["sample_indices"]
     assert sorted(order) == list(range(len(x)))
     np.testing.assert_array_equal(final["y_true"], truth[order])
     np.testing.assert_allclose(final["y_pred"], fitted[order], atol=1e-5, rtol=0)
-    replay = nirs4all.predict(data=x, chain_id=run["run_id"], workspace_path=path, trust_host_state=True, verbose=0)
+    replay = predict_stored(path, run["run_id"], x)
     np.testing.assert_allclose(np.ravel(replay.y_pred), fitted, atol=1e-5, rtol=0)
 
 
 def test_typed_source_fusion_reorders_an_inference_cohort_by_sensor_and_sample_identity(tmp_path):
     from nirs4all_io import MultimodalDataset, TensorSource
 
-    from tests.integration.api.test_attested_by_source_packages import _data
-
-    cohort = _data("regression")
+    rng = np.random.default_rng(409)
+    latent = rng.normal(size=(84, 3))
+    names = [f"sample.{index}" for index in range(84)]
+    cohort = MultimodalDataset(
+        {f"sensor{index}": TensorSource(latent + index / 9 + rng.normal(scale=0.04, size=latent.shape), names, representation_id="tabular_numeric") for index in range(2)},
+        sample_ids=names, y=latent @ [2, -0.7, 0.4], target_names=["y"], task_type="regression",
+        groups=[f"group-{index // 6}" for index in range(84)], partitions=["train"] * 72 + ["test"] * 12, name="sensors",
+    )
     recipe = [GroupKFold(3), {"branch": {"by_source": True, "steps": [Ridge(alpha=1.7)]}}, {"merge": "mean"}]
     path = tmp_path / "typed"
-    with nirs4all.run(recipe, cohort, engine="dag-ml", workspace_path=path, save_charts=False, verbose=0) as result:
+    with nirs4all.run(recipe, cohort, workspace_path=path, save_charts=False, verbose=0) as result:
         selected = result.final
         assert selected["partition"] == "test"
     rows = [80, 74, 76]
@@ -146,63 +145,6 @@ def test_typed_source_fusion_reorders_an_inference_cohort_by_sensor_and_sample_i
         Ridge(alpha=1.7).fit(source.values[:72], cohort.y[:72]).predict(source.values[rows]).ravel()
         for source in cohort.sources.values()
     ], axis=0)
-    replay = nirs4all.predict(selected, request, trust_host_state=True, verbose=0)
+    replay = nirs4all.predict(selected, request)
     assert list(replay.sample_ids) == ids
-    assert replay.metadata["training_performed"] is False
     np.testing.assert_allclose(np.ravel(replay.y_pred), expected, atol=1e-13, rtol=0)
-
-
-def test_workspace_keeps_unsplit_source_models_separate_and_unranked(tmp_path, source_cohort):
-    dataset, sources, truth = source_cohort
-    train, test = np.arange(36), np.arange(36, 44)
-    path = tmp_path / "workspace"
-    alphas = {"source_0": 0.3, "source_1": 4.0}
-    ids = [f"leaf.{index}" for index in test]
-    request = {
-        "sample_ids": ids,
-        "sources": {name: {"sample_ids": ids[::-1], "values": features[test[::-1]]}
-                    for name, features in zip(alphas, sources, strict=True)},
-    }
-    recipe = [
-        {"branch": {"by_source": True, "steps": {
-            name: [Ridge(alpha=alpha)] for name, alpha in alphas.items()
-        }}},
-        {"merge": "auto"},
-    ]
-    with pytest.warns(NoSplitEvaluationWarning, match="No splitter provided"), nirs4all.run(
-        recipe, dataset, engine="dag-ml", workspace_path=path, save_artifacts=True, save_charts=False, verbose=0,
-    ) as result:
-        assert np.isnan(result.cv_best_score)
-        assert not result.final
-        assert not result.best and np.isnan(result.best_rmse)
-        assert not result.predictions.top(1, score_scope="refit")
-        rows = [row for row in result.predictions.to_dicts() if row["partition"] == "test"]
-        selected, = (row for row in rows if row["branch_name"] == "source_1")
-        with patch("joblib.load", side_effect=AssertionError("live prediction loaded a model")):
-            live = nirs4all.predict(selected, request, verbose=0)
-
-    with pytest.raises(ValueError, match="trust_host_state"):
-        nirs4all.predict({"chain_id": selected["chain_id"], "workspace_path": path}, request, verbose=0)
-
-    with WorkspaceStore.open_readonly(path) as store:
-        summaries = {row["branch_name"]: row for row in store.query_chain_summaries().to_dicts()}
-        assert set(summaries) == set(alphas)
-        for (name, alpha), features in zip(alphas.items(), sources, strict=True):
-            chain = summaries[name]
-            assert chain["selection_val_score"] is None
-            (test_row,) = store.get_chain_predictions(chain["chain_id"], partition="test", fold_id="final").to_dicts()
-            row = store.get_prediction(test_row["prediction_id"], load_arrays=True)
-            np.testing.assert_array_equal(row["sample_indices"], test)
-            expected = Ridge(alpha=alpha).fit(features[train], truth[train]).predict(features[test])
-            np.testing.assert_array_equal(row["y_true"], truth[test])
-            np.testing.assert_allclose(row["y_pred"], expected, rtol=0, atol=1e-5)
-            assert chain["output_binding_id"] == f"output:{name}"
-            replay = nirs4all.predict(data=request, chain_id=chain["chain_id"], workspace_path=path,
-                                      trust_host_state=True, verbose=0)
-            np.testing.assert_allclose(replay.y_pred, expected, rtol=0, atol=1e-5)
-            assert list(replay.sample_ids) == ids
-            assert replay.metadata["execution_profile"] == "initial_full_refit_package_replay"
-            assert replay.metadata["training_performed"] is False
-            if name == "source_1":
-                assert list(live.sample_ids) == ids
-                np.testing.assert_array_equal(live.y_pred, replay.y_pred)

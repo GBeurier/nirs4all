@@ -49,7 +49,7 @@ def test_validation_rows_measure_a_single_model(tmp_path: Path, data, steps, cv)
     with _run(tmp_path, [*steps, Ridge()], data) as result:
         assert result.cv_best_score == pytest.approx(cv, abs=1e-5, nan_ok=True)
         assert [result.best_rmse, result.final_score] == pytest.approx([PUBLISHED_VAL] * 2, abs=1e-5)
-        row, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
     np.testing.assert_allclose(np.ravel(row["y_true"]), Y[VAL], rtol=1e-6)
 
 
@@ -70,7 +70,7 @@ def test_validation_rows_that_choose_give_no_test_score(tmp_path: Path, pipeline
     assert min(errors, key=errors.get) == 1.0
     with _run(tmp_path, pipeline, MEASURED) as result:
         assert result.cv_best_score == pytest.approx(PUBLISHED_VAL, abs=1e-5)
-        assert result.final_score is None
+        assert np.isnan(result.final_score)
         assert not result.predictions.filter_predictions(partition="test")
         archive = result.export(tmp_path / "winner.n4a")
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), Ridge().fit(X[TRAIN], Y[TRAIN]).predict(X[TEST]), atol=1e-5)
@@ -81,7 +81,7 @@ def test_a_splitter_leaves_the_validation_rows_out_with_a_warning(tmp_path: Path
         result = _run(tmp_path, [KFold(3), Ridge()], TESTED)
     with result:
         assert [result.cv_best_score, result.final_score] == pytest.approx([PUBLISHED_CV, PUBLISHED_TEST], abs=1e-5)
-        rows = result.predictions.filter_predictions(load_arrays=True)
+        rows = result.predictions.filter_predictions()
     assert {len(np.ravel(row["y_true"])) for row in rows if row["partition"] == "test"} == {12}
     for row in rows:
         assert not np.isin(np.round(np.ravel(row["y_true"]), 5), np.round(Y[VAL], 5)).any()

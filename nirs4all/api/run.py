@@ -53,7 +53,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         session: A session, whose options apply unless they are given here.
         **options: More options.
 
-            - ``verbose``: 0 prints warnings only, 1 the progress (default), 2 and 3 more.
+            - ``verbose``: 0 prints warnings only, 1 what Core reports of the run too (default), and 2 the details.
             - ``save_artifacts``: keep the scores, the predictions and the models in the workspace (default: True).
             - ``workspace_path``: the folder of the workspace. By default the active one, see :mod:`nirs4all.workspace`.
             - ``save_charts``: draw the chart steps of the recipe, in ``charts/`` of the workspace (default: True).

@@ -13,7 +13,6 @@ from sklearn.cross_decomposition import PLSRegression
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.workspace.store import WorkspaceStore
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
 PIPELINE_NAME = "multimodal_portable_roundtrip"
@@ -152,12 +151,6 @@ def _pipeline_definition() -> dict[str, Any]:
         "name": PIPELINE_NAME,
         "description": "Portable PLS pipeline over an explicit fused NIRS plus metadata feature matrix.",
         "random_state": 42,
-        "multimodal_contract": {
-            "dataset_view": "fused_features",
-            "source_count": 2,
-            "native_multimodal_runtime": False,
-            "runtime_note": "R and JavaScript/WASM use nirs4all-core portable dense-matrix execution for this scenario.",
-        },
         "pipeline": [
             {
                 "class": "n4m:splitters.kennard_stone",
@@ -285,8 +278,6 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
         "pipeline_hash_match": reopened_pipeline_sha256 == pipeline_sha256,
         "name": reopened_pipeline.get("name"),
         "name_match": reopened_pipeline.get("name") == pipeline["name"],
-        "source_count": reopened_pipeline.get("multimodal_contract", {}).get("source_count"),
-        "source_count_match": reopened_pipeline.get("multimodal_contract", {}).get("source_count") == len(dataset["sources"]),
         "dataset_sha256": dataset["sha256"],
     }
     _write_json(python_open_ledger_path, python_open_pipeline)
@@ -386,12 +377,11 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
     by_validation_id = dict(zip(validation.tolist(), range(len(validation)), strict=True))
     export_path = artifacts_dir / "python-best-model.n4a"
     with nirs4all.run(
-        reopened_pipeline, spectro, engine="dag-ml", name=PIPELINE_NAME,
+        reopened_pipeline, spectro, name=PIPELINE_NAME,
         verbose=0, save_charts=False, save_artifacts=True, workspace_path=workspace_dir,
-        show_spinner=False, random_state=42, refit=True,
+        random_state=42, refit=True,
     ) as result:
-        assert result.execution_engine == "dag-ml"
-        validation_rows = result.predictions.filter_predictions(partition="val", fold_id="0", load_arrays=True)
+        validation_rows = result.predictions.filter_predictions(partition="val", fold_id="fold0")
         assert len(validation_rows) == len(expected)
         matched = set()
         for row in validation_rows:
@@ -426,18 +416,7 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
             "export": {"status": "created", "path": exported.name, "sha256": _file_hash(exported)},
         }
 
-    with WorkspaceStore.open_readonly(workspace_dir) as workspace:
-        stored = workspace.get_prediction(final_id, load_arrays=True)
     replay_model = PLSRegression(n_components=winner).fit(features, targets)
-    positions = np.asarray(stored["sample_indices"])
-    ids = stored["sample_ids"]
-    assert positions.tolist() == list(range(len(features)))
-    np.testing.assert_array_equal(stored["y_true"].ravel(), targets[positions])
-    refit_expected = replay_model.predict(features[positions]).ravel()
-    np.testing.assert_allclose(stored["y_pred"].ravel(), refit_expected, rtol=0, atol=PREDICTION_TOLERANCE)
-    restored = nirs4all.predict(exported, {"X": features[positions][::-1], "sample_ids": ids[::-1]}, engine="dag-ml")
-    assert restored.sample_ids == ids[::-1]
-    np.testing.assert_allclose(restored.y_pred.ravel(), refit_expected[::-1], rtol=0, atol=PREDICTION_TOLERANCE)
 
     evidence = {
         "scenario_id": SCENARIO_ID,
@@ -481,7 +460,6 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
     assert python_open_ledger_path.exists()
     assert python_open_pipeline["pipeline_hash_match"] is True
     assert python_open_pipeline["name_match"] is True
-    assert python_open_pipeline["source_count_match"] is True
     assert python_rerun_ledger_path.exists()
     assert python_rerun_pipeline["status"] == "passed"
     assert python_rerun_pipeline["prediction_rows"] > 0

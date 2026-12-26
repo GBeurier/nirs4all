@@ -1,23 +1,17 @@
-"""Verify SPXY geometry, fold-only fit, and cold replay in Core projects."""
+"""SPXY chooses on the spectra as they are at its place in the recipe, and each fit has the training rows only."""
 
 from __future__ import annotations
 
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 from n4m.model_selection.splitters import SPXY as ProceduralSPXY
 from n4m.roles import SNV, SPXY
-from nirs4all_core import native_workspace
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.pipeline.dagml.dataset import _materialize_dataset
-from nirs4all.pipeline.dagml.identity import mint_identity
 
 
 def _spxy_reference(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -38,15 +32,10 @@ def _spxy_reference(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarra
 
 @pytest.mark.parametrize("procedural", [False, True], ids=["role", "procedural"])
 @pytest.mark.parametrize("position", ["before-scaler", "after-scaler", "between-snv-and-scaler"])
-def test_host_workspace_spxy_split_position(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: str, procedural: bool) -> None:
-    """Keep calibration design separate from learning and replay from the committed state."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    project = tmp_path / "source"
-    created = native_workspace(project, "create", project_id="split-placement")
+def test_spxy_chooses_at_its_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: str, procedural: bool) -> None:
     x = np.random.default_rng(42).standard_normal((29, 7)).astype(np.float32)
     y = x[:, 0] + x[:, 3] ** 2
     dataset = (x, y, {"train": 24})
-    row_ids = mint_identity(_materialize_dataset(dataset)).observation_ids()
     calibration, test = np.arange(24), np.arange(24, 29)
 
     split = ProceduralSPXY(test_size=0.3) if procedural else SPXY(test_size=0.3)
@@ -88,61 +77,21 @@ def test_host_workspace_spxy_split_position(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(PLSRegression, "fit", track_fit)
     result = nirs4all.run(
-        [*steps, PLSRegression(2)], dataset, engine="dag-ml",
-        workspace_path=project, save_artifacts=True, save_charts=False, verbose=0,
+        [*steps, PLSRegression(2)], dataset,
+        workspace_path=tmp_path / "project", save_charts=False, verbose=0,
     )
     assert isinstance(result, nirs4all.RunResult)
     with result:
-        metadata, = result.per_dataset.values()
-        assert metadata["workspace_id"] == created["workspace_id"]
-        assert metadata["workspace_revision"] == 1
-        run_id = metadata["run_id"]
-
-    (cv_x, cv_y), (refit_x, refit_y) = fitted_cohorts
-    np.testing.assert_array_equal(cv_y, y[train])
-    np.testing.assert_allclose(cv_x, fold_x, atol=1e-6)
-    np.testing.assert_array_equal(refit_y, y[calibration])
-    np.testing.assert_allclose(refit_x, calibration_scaled, atol=1e-6)
-
-    restored = tmp_path / "restored"
-    native_workspace(project, "backup", destination=str(restored))
-    shutil.rmtree(project)
-    query = native_workspace(restored, "query", run_id=run_id, read_only=True)["result"]
-    variant = query["manifest"]["selected_variant_id"]
-    assert variant == "variant:base"
-    producer = query["manifest"]["host_refit"]["requirement"]["node"]
-
-    def check_rows(partition: str, fold: str, indices: np.ndarray) -> list[float]:
-        (row,) = [row for row in query["predictions"] if (row["partition"], row["fold_id"]) == (partition, fold)]
-        assert row["variant_id"] == variant
-        assert row["sample_indices"] == indices.tolist()
-        assert row["sample_ids"] == [row_ids[i] for i in indices]
-        np.testing.assert_array_equal(row["y_true"], y[indices])
-        return list(row["y_pred"])
-
-    check_rows("train", "0", train)
-    np.testing.assert_allclose(check_rows("val", "0", valid), expected_validation, atol=1e-6)
-    np.testing.assert_allclose(check_rows("test", "final", test), expected_test, atol=1e-6)
-    assert {report["producer_node"] for report in query["score_set"]["reports"]} == {producer}
+        (cv_x, cv_y), (refit_x, refit_y) = fitted_cohorts
+        np.testing.assert_array_equal(cv_y, y[train])
+        np.testing.assert_allclose(cv_x, fold_x, atol=1e-6)
+        np.testing.assert_array_equal(refit_y, y[calibration])
+        np.testing.assert_allclose(refit_x, calibration_scaled, atol=1e-6)
+        (row,) = result.predictions.filter_predictions(partition="val", fold_id="fold0")
+        np.testing.assert_array_equal(np.sort(row["sample_indices"]), valid)
+        order = np.argsort(row["sample_indices"])
+        np.testing.assert_allclose(np.ravel(row["y_pred"])[order], np.ravel(expected_validation), atol=1e-6)
+        archive = result.export(tmp_path / "model.n4a")
 
     order = np.array([3, 0, 4, 1, 2])
-    np.save(tmp_path / "x.npy", x[test[order]])
-    script = """
-import sys
-from unittest.mock import patch
-import numpy as np
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.preprocessing import StandardScaler
-import nirs4all
-
-def forbidden(*args, **kwargs):
-    raise AssertionError("fit or run during cold prediction")
-
-with patch.object(PLSRegression, "fit", forbidden), patch.object(StandardScaler, "fit", forbidden), patch.object(nirs4all, "run", forbidden):
-    result = nirs4all.predict(chain_id=sys.argv[1], workspace_path="restored", data=np.load("x.npy"),
-                              engine="dag-ml", trust_host_state=True)
-np.save("prediction.npy", result.y_pred)
-"""
-    subprocess.run([sys.executable, "-B", "-c", script, run_id], cwd=tmp_path, check=True, timeout=120)
-    np.testing.assert_allclose(np.load(tmp_path / "prediction.npy").ravel(), expected_test[order], atol=1e-6)
-    assert native_workspace(restored, "list", read_only=True)["revision"] == 1
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[test[order]]).y_pred), np.ravel(expected_test)[order], atol=1e-6)

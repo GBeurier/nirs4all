@@ -5,16 +5,13 @@ imported lazily — on first use, not at package import. This keeps cold-import 
 for pure-inference users. The check runs in a subprocess because, within the test
 process, another test may already have imported matplotlib/shap, which would make a
 plain ``'matplotlib' in sys.modules`` assertion order-dependent and flaky.
-
-optuna intentionally stays eager (it is light enough and broadly used), so it is not
-asserted against here.
 """
 import os
 import subprocess
 import sys
 
 # Heavy modules that must NOT be pulled in by a bare ``import nirs4all``.
-LAZY_HEAVY_MODULES = ("matplotlib", "matplotlib.pyplot", "shap", "numba", "llvmlite")
+LAZY_HEAVY_MODULES = ("optuna", "torch", "tensorflow", "jax", "matplotlib", "matplotlib.pyplot", "shap", "numba", "llvmlite")
 
 
 def test_import_nirs4all_does_not_eagerly_load_matplotlib_or_shap() -> None:

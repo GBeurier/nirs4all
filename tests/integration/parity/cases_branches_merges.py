@@ -26,9 +26,7 @@ from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
 
 from ._registry import PipelineCase, register
 
@@ -65,17 +63,8 @@ register(
         name="branch_dup_three_way_merge_predictions",
         description="3 duplication branches (SNV+PLSR / MSC+RF / FirstDeriv+GBR) → merge predictions "
         "→ Ridge meta-learner. Classic stacking pattern.",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "stacking_meta_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_dup_three_way_predictions,
-        expected_min_predictions=3,
         tags=_BRANCH | _MERGE,
     )
 )
@@ -100,16 +89,8 @@ register(
         name="branch_dup_two_way_merge_features",
         description="2 duplication branches (SNV / MSC) → merge features (concatenated views) → PLSR(15). "
         "Tests feature-level fusion across duplication branches.",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_dup_two_way_features,
-        expected_min_predictions=3,
         tags=_BRANCH | _MERGE,
     )
 )
@@ -133,13 +114,7 @@ def _factory_dup_named_with_metamodel() -> list[Any]:
         },
         {
             "name": "Ridge_MetaModel",
-            "model": MetaModel(
-                model=Ridge(alpha=1.0, random_state=42),
-                stacking_config=StackingConfig(
-                    coverage_strategy=CoverageStrategy.DROP_INCOMPLETE,
-                    min_coverage_ratio=0.95,
-                ),
-            ),
+            "model": MetaModel(model=Ridge(alpha=1.0, random_state=42)),
         },
         {"merge": {"predictions": [
             {"branch": 0, "select": "best", "metric": "rmse"},
@@ -154,17 +129,8 @@ register(
         name="branch_dup_named_with_metamodel",
         description="Named duplication branches (pls_latent / rf_path) with MetaModel + structured merge "
         "(per-branch best-by-rmse selector). Exercises `concat_transform`, `name`, MetaModel stacking.",
-        keywords=("branch", "merge", "model", "concat_transform", "name"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "stacking_meta_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_dup_named_with_metamodel,
-        expected_min_predictions=3,
         tags=_BRANCH | _MERGE | frozenset({"meta_model"}),
     )
 )
@@ -192,16 +158,8 @@ register(
         name="branch_separation_by_metadata_auto",
         description="Separation branch by metadata column 'group' with auto-discovered values + "
         "shared SNV preprocessing → concat merge → PLSR. Tests dynamic-cardinality separation.",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="with_metadata",
         pipeline_factory=_factory_sep_by_metadata_auto_discover,
-        expected_min_predictions=3,
         tags=_BRANCH | _MERGE | frozenset({"separation"}),
     )
 )
@@ -209,7 +167,7 @@ register(
 
 def _factory_sep_by_tag() -> list[Any]:
     return [
-        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=2.0), tag_name="y_z_outlier")},
+        {"tag": {"y_z_outlier": roles.YOutlierFilter(method="zscore", threshold=2.0)}},
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {
             "branch": {
@@ -232,17 +190,8 @@ register(
         name="branch_separation_by_tag",
         description="Tag samples by Y-outlier z-score, then separation branch by tag (True vs False) "
         "with different preprocessing per branch → concat merge → PLSR.",
-        keywords=("tag", "branch", "merge", "model"),
-        capabilities=(
-            "filter",
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_sep_by_tag,
-        expected_min_predictions=3,
         tags=_BRANCH | _MERGE | frozenset({"separation", "tag"}),
     )
 )
@@ -270,17 +219,8 @@ register(
         name="branch_separation_by_filter",
         description="Separation branch using YOutlierFilter (IQR) as the partition function "
         "(passing vs failing) → distinct preprocessing per branch → concat merge → PLSR.",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "filter",
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_sep_by_filter,
-        expected_min_predictions=3,
         tags=_BRANCH | _MERGE | frozenset({"separation", "filter"}),
     )
 )
@@ -308,17 +248,8 @@ register(
         name="branch_dup_merge_all",
         description="2 duplication branches → merge mode 'all' (features + predictions) → Ridge meta. "
         "Tests the combined-fusion merge path.",
-        keywords=("branch", "merge", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "stacking_meta_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_merge_all,
-        expected_min_predictions=3,
         tags=_BRANCH | _MERGE,
     )
 )

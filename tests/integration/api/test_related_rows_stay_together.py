@@ -16,8 +16,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline.dagml.rt import RtError
 
 RNG = np.random.default_rng(11)
 
@@ -40,8 +38,8 @@ def _validation_rows(result: Any) -> dict[tuple[str, str], tuple[int, ...]]:
     """Validation rows of each fold, by candidate."""
     return {
         (row["config_name"], str(row["fold_id"])): tuple(sorted(int(i) for i in row["sample_indices"]))
-        for row in result.predictions.filter_predictions(partition="val", load_arrays=True)
-        if str(row["fold_id"]).isdigit()
+        for row in result.predictions.filter_predictions(partition="val")
+        if str(row["fold_id"]).removeprefix("fold").isdigit()
     }
 
 
@@ -66,21 +64,6 @@ def test_rows_without_a_group_label_stay_together_with_a_warning(values: list[An
         assert all((row ^ 1) in fold for row in fold if row not in unlabelled)
 
 
-def test_a_run_with_missing_numeric_repetitions_is_stored(tmp_path) -> None:
-    """The workspace returns the rows and scores of the live result, as in SDK 1.10.0."""
-    labels = [float("nan") if i < 12 else float(i // 3) for i in range(30)]
-    dataset = _dataset(24, {"sample": labels}, repetition="sample")
-    dataset.set_aggregate("sample")
-    with pytest.warns(UserWarning, match="12 of 24 training rows have no label in 'sample'"):
-        result = nirs4all.run([KFold(3, shuffle=True, random_state=2), Ridge()], dataset, workspace_path=tmp_path, verbose=0, save_charts=False)
-    stored = Predictions.from_workspace(tmp_path)
-
-    def scores(predictions: Predictions) -> list[tuple[Any, ...]]:
-        return sorted((str(row["fold_id"]), row["partition"], repr(row["val_score"]), repr(row["test_score"])) for row in predictions.to_dicts())
-
-    assert scores(stored) == scores(result.predictions)
-
-
 def _run(pipeline: list[Any], dataset: SpectroDataset, **options: Any) -> Any:
     return nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False, **options)
 
@@ -102,7 +85,7 @@ def test_a_site_may_be_in_training_and_test_but_not_on_both_sides_of_a_fold() ->
 def test_a_repetition_shared_with_the_test_partition_is_refused() -> None:
     samples = [f"s{i // 2}" for i in range(24)] + ["s0", "s90", "s91", "s92", "s93", "s94"]
     sites = ["ABC"[(i // 2) % 3] for i in range(30)]
-    with pytest.raises(ValueError, match="same sample in train and test"):
+    with pytest.raises(ValueError, match="cannot cross partitions"):
         _run([{"split": GroupKFold(3), "group_by": "site"}, Ridge()], _dataset(24, {"sample": samples, "site": sites}, repetition="sample"))
 
 
@@ -212,7 +195,7 @@ def test_tuning_selects_the_parameter_that_grouped_validation_selects() -> None:
     best = min(grouped, key=grouped.__getitem__)
     assert best > 3
     expected = KNeighborsRegressor(best).fit(X[:120], y[:120]).predict(X[120:])
-    final = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
+    final = result.predictions.filter_predictions(partition="test", fold_id="final")[0]
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=1e-6)
 
 
@@ -226,14 +209,14 @@ def test_each_target_is_aggregated_per_sample(method: str) -> None:
     dataset.set_aggregate("sample")
     dataset.set_aggregate_method(method)
     result = _run([KFold(3), LinearRegression()], dataset)
-    row, = result.predictions.filter_predictions(partition="test", fold_id="final_agg", load_arrays=True)
+    row, = result.predictions.filter_predictions(partition="test", fold_id="final_agg")
     reduce = getattr(np, method)
     predicted = LinearRegression().fit(X[:36], y[:36]).predict(X[36:]).reshape(4, 3, 2)
     expected, observed = reduce(predicted, axis=1), reduce(y[36:].reshape(4, 3, 2), axis=1)
     np.testing.assert_allclose(row["y_pred"], expected, atol=1e-5)
     np.testing.assert_allclose(row["y_true"], observed, atol=1e-6)
     # The multi-target RMSE is the mean of the target RMSEs, as for the rows that are not aggregated.
-    raw, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    raw, = result.predictions.filter_predictions(partition="test", fold_id="final")
     for scored, prediction, truth in ((row, expected, observed), (raw, predicted.reshape(12, 2), y[36:])):
         assert scored["test_score"] == pytest.approx(np.sqrt(np.mean((prediction - truth) ** 2, axis=0)).mean(), rel=1e-4)
 
@@ -258,11 +241,11 @@ def test_a_model_that_keeps_its_rows_is_refused_in_a_branch_before_the_run() -> 
     from n4m import roles
 
     pipeline = [KFold(3), {"branch": [[{"model": roles.KernelPLS(n_components=2)}], [Ridge()]]}, {"merge": "predictions"}, Ridge()]
-    with pytest.raises(RtError, match="KernelPLS cannot be fitted in a pipeline with a branch"):
+    with pytest.raises(ValueError, match="kernel retains training rows"):
         _run(pipeline, _dataset(24, {"sample": list(range(30))}))
 
 
-def test_tuned_parameters_are_reported_for_the_final_model_only() -> None:
+def test_the_last_search_gives_the_parameters_of_the_final_model() -> None:
     """The reported alpha reproduces the final predictions."""
     X = RNG.normal(size=(78, 20))
     y = X[:, 0] + 0.8 * RNG.normal(size=78)
@@ -271,7 +254,7 @@ def test_tuned_parameters_are_reported_for_the_final_model_only() -> None:
         [KFold(3), {"model": Ridge(), "finetune_params": {"n_trials": 4, "sampler": "grid", "model_params": {"alpha": choices}}}],
         _dataset(60, {"sample": list(range(78))}, X=X, y=y),
     )
-    final, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
-    assert set(final["best_params"]) == {"alpha"}
-    np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(**final["best_params"]).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)
-    assert {str(row["fold_id"]) for row in result.predictions.to_dicts() if row["best_params"]} == {"final"}
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    params = result.searches[-1]["params"]
+    assert set(params) == {"alpha"}
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), Ridge(**params).fit(X[:60], y[:60]).predict(X[60:]), atol=1e-5)

@@ -16,21 +16,12 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import SpectroDataset
 
-from ._dagml_cli import dagml_cli_path
-
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_resampler_before_sample_augmentation_replays_with_source_axis(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
+    tmp_path,
 ) -> None:
     """The pre-augmentation replay fits Resampler on the source grid, including export."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
 
     rng = np.random.default_rng(56)
     x = rng.normal(size=(20, 12))
@@ -50,28 +41,21 @@ def test_resampler_before_sample_augmentation_replays_with_source_axis(
         {"model": Ridge()},
     ]
     historical_cv, historical_rmse = 0.8621521898085764, 0.3162686437267967
-    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
-    archive = native.export(tmp_path / f"resampler_before_augmentation_{mechanism}.n4a")
+    archive = native.export(tmp_path / "resampler_before_augmentation.n4a")
     assert np.asarray(nirs4all.predict(archive, x[16:]).y_pred).shape == (4,)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("action", ["extend", "add", "replace"])
 @pytest.mark.parametrize("unit", ["nm", "cm-1"])
 def test_feature_augmentation_resampler_receives_axis_and_replays(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, action: str, unit: str,
+    tmp_path, action: str, unit: str,
 ) -> None:
     """A configured Resampler inside feature augmentation uses the source grid in both engines."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
 
     rng = np.random.default_rng(56)
     x = rng.normal(size=(20, 12))
@@ -94,28 +78,21 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
     ]
     # The measured references agree for all six unit/action combinations.
     historical_cv, historical_rmse = 0.8605944564485651, 0.40322010190066443
-    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
-    archive = native.export(tmp_path / f"feature_augmentation_resampler_{action}_{mechanism}.n4a")
+    archive = native.export(tmp_path / f"feature_augmentation_resampler_{action}.n4a")
     assert np.asarray(nirs4all.predict(archive, x[16:]).y_pred).shape == (4,)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("width_step", ["crop", "resample"])
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
 def test_width_change_before_optional_selector_uses_legacy_index_axis(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, width_step: str, selector: str,
+    tmp_path, width_step: str, selector: str,
 ) -> None:
     """Both mechanisms keep the legacy-successful fit and fitted replay."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
 
     x = np.random.default_rng(2).normal(size=(18, 12))
     y = x[:, 2] - x[:, 5]
@@ -138,26 +115,19 @@ def test_width_change_before_optional_selector_uses_legacy_index_axis(
         ("mcuve", "crop"): 0.14055984365142188,
         ("mcuve", "resample"): 1.4684249842975559,
     }[selector, width_step]
-    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
     assert np.isfinite(native.cv_best_score)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
-    archive = native.export(tmp_path / f"{width_step}_{selector}_{mechanism}.n4a")
+    archive = native.export(tmp_path / f"{width_step}_{selector}.n4a")
     assert np.asarray(nirs4all.predict(archive, x[14:]).y_pred).shape == (4,)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
+    tmp_path,
 ) -> None:
     """The input crop precedes interpolation and never crops output columns."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     rng = np.random.default_rng(54)
     x = rng.normal(size=(18, 12))
     y = x[:, 2] - x[:, 5]
@@ -176,24 +146,17 @@ def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
     assert direct.transform(x).shape == (18, len(targets))
     pipeline = [operator, KFold(2), {"model": Ridge()}]
     historical_cv, historical_rmse = 0.9102532331015843, 2.1673985736703894
-    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
-    archive = native.export(tmp_path / f"cropped_resampler_{mechanism}.n4a")
+    archive = native.export(tmp_path / "cropped_resampler.n4a")
     assert np.asarray(nirs4all.predict(archive, x[14:]).y_pred).shape == (4,)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_each_source_drops_invalidated_wavelengths_independently(tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
+def test_each_source_drops_invalidated_wavelengths_independently(tmp_path) -> None:
     """A mixed source-width crop keeps each selector's own index space."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     rng = np.random.default_rng(53)
     left = rng.normal(size=(18, 20))
     right = rng.normal(size=(18, 16))
@@ -212,8 +175,8 @@ def test_each_source_drops_invalidated_wavelengths_independently(tmp_path, monke
 
     pipeline = [roles.CropTransformer(start=2, end=14), roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 0.3015077659862509
-    native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset(), workspace_path=tmp_path / "run", save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
-    archive = native.export(tmp_path / f"multisource_{mechanism}.n4a")
+    archive = native.export(tmp_path / "multisource.n4a")
     assert np.asarray(nirs4all.predict(archive, np.hstack([left[14:], right[14:]])).y_pred).shape == (4,)
     native.close()

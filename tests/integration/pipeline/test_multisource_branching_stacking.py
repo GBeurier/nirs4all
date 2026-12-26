@@ -18,9 +18,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 
@@ -50,21 +49,20 @@ class TestMultisourceBranching:
             PLSRegression(n_components=5),
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_branching_test")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify predictions for each branch
-        assert predictions.num_predictions > 0, "No predictions generated"
+        assert result.num_predictions > 0, "No predictions generated"
 
         # Check branch names
-        branch_names = predictions.get_unique_values('branch_name')
+        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
         assert len(branch_names) >= 2, f"Expected 2 branches, got {branch_names}"
 
         # Verify each branch has valid predictions
-        for pred in predictions.to_dicts():
+        for pred in result.predictions.filter_predictions():
             # Check for valid val_score or test_score (these are the top-level score fields)
             has_valid_score = np.isfinite(pred.get('val_score', np.nan)) or np.isfinite(pred.get('test_score', np.nan))
             assert has_valid_score, f"Invalid score for {pred.get('branch_name')}"
@@ -84,14 +82,13 @@ class TestMultisourceBranching:
             PLSRegression(n_components=5),
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_named_branching")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Verify all named branches exist
-        branch_names = predictions.get_unique_values('branch_name')
+        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
         assert "snv" in branch_names, f"Missing 'snv' branch: {branch_names}"
         assert "savgol" in branch_names, f"Missing 'savgol' branch: {branch_names}"
         assert "deriv" in branch_names, f"Missing 'deriv' branch: {branch_names}"
@@ -112,14 +109,13 @@ class TestMultisourceBranching:
             {"model": PLSRegression(n_components=5), "name": "PLS_5"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_branching_reload")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get best model from train partition to have sample indices
-        train_preds = [p for p in predictions.to_dicts() if p['partition'] == 'train']
+        train_preds = [p for p in result.predictions.filter_predictions() if p['partition'] == 'train']
         best_prediction = sorted(train_preds, key=lambda x: x.get('val_score', float('inf')))[0]
         model_id = best_prediction['id']
 
@@ -131,10 +127,9 @@ class TestMultisourceBranching:
         print(f"Model ID: {model_id}")
 
         # Test reload and predict
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         prediction_dataset = DatasetConfigs(dataset_folder)
 
-        reloaded_preds, _ = predictor.predict(model_id, prediction_dataset, verbose=0)
+        reloaded_preds = nirs4all.predict(model_id, prediction_dataset)
 
         # Compare predictions for the SAME samples (reloaded is in sample order)
         reloaded_for_samples = reloaded_preds[sample_indices].flatten()
@@ -182,16 +177,15 @@ class TestMultisourceStacking:
             {"model": stacking, "name": "Stacking"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_sklearn_stacking")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        assert predictions.num_predictions > 0, "No stacking predictions"
+        assert result.num_predictions > 0, "No stacking predictions"
 
         # Verify stacking model worked
-        stacking_preds = [p for p in predictions.to_dicts() if 'Stacking' in p['model_name']]
+        stacking_preds = [p for p in result.predictions.filter_predictions() if 'Stacking' in p['model_name']]
         assert len(stacking_preds) > 0, "Stacking model not found in predictions"
 
     def test_sklearn_stacking_multisource_reload(self, test_data_manager):
@@ -217,14 +211,13 @@ class TestMultisourceStacking:
             {"model": stacking, "name": "Stacking"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_stacking_reload")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Get stacking model (train partition to get predictions with sample_indices)
-        stacking_preds = [p for p in predictions.to_dicts()
+        stacking_preds = [p for p in result.predictions.filter_predictions()
                          if 'Stacking' in p['model_name'] and p['partition'] == 'train']
         stacking_pred = stacking_preds[0]
         model_id = stacking_pred['id']
@@ -234,8 +227,7 @@ class TestMultisourceStacking:
         original_preds = np.array(stacking_pred['y_pred'][:10]).flatten()
 
         # Reload and predict
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        reloaded_preds, _ = predictor.predict(model_id, DatasetConfigs(dataset_folder), verbose=0)
+        reloaded_preds = nirs4all.predict(model_id, DatasetConfigs(dataset_folder))
 
         # Compare predictions for the SAME samples (reloaded is in sample order)
         reloaded_for_samples = reloaded_preds[sample_indices].flatten()
@@ -282,14 +274,13 @@ class TestMultisourceBranchingStacking:
             {"model": stacking, "name": "Stacking"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_branch_stacking")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have stacking predictions for each branch
-        all_preds = predictions.to_dicts()
+        all_preds = result.predictions.filter_predictions()
         branch_names = {p.get('branch_name') for p in all_preds}
 
         assert "snv" in branch_names, f"Missing snv branch: {branch_names}"
@@ -316,20 +307,19 @@ class TestMultisourceBranchingStacking:
             }},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_in_branch_models")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
-        branch_names = predictions.get_unique_values('branch_name')
+        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
         assert "snv_pls" in branch_names
         assert "savgol_pls" in branch_names
         assert "deriv_rf" in branch_names
 
         # Each branch should have predictions
         for branch in ["snv_pls", "savgol_pls", "deriv_rf"]:
-            branch_preds = predictions.filter_predictions(branch_name=branch)
+            branch_preds = result.predictions.filter_predictions(branch_name=branch)
             assert len(branch_preds) > 0, f"No predictions for {branch}"
 
 class TestMultisourceMetaModel:
@@ -361,14 +351,13 @@ class TestMultisourceMetaModel:
             {"model": MetaModel(model=Ridge(alpha=1.0)), "name": "MetaStacking"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_metamodel")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # Should have MetaModel predictions
-        meta_preds = [p for p in predictions.to_dicts() if 'Meta' in p['model_name']]
+        meta_preds = [p for p in result.predictions.filter_predictions() if 'Meta' in p['model_name']]
         assert len(meta_preds) > 0, "MetaModel predictions not found"
 
     def test_metamodel_with_branches_multisource(self, test_data_manager):
@@ -392,14 +381,13 @@ class TestMultisourceMetaModel:
             {"model": MetaModel(model=Ridge(alpha=1.0)), "name": "MetaStacking"},
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "multisource_metamodel_branches")
+        pipeline_config = pipeline
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        result = nirs4all.run(pipeline_config, dataset_config, verbose=0)
 
         # MetaModel should work per branch
-        branch_names = predictions.get_unique_values('branch_name')
+        branch_names = {row['branch_name'] for row in result.predictions.filter_predictions()}
         assert len(branch_names) >= 2, f"Expected branches, got {branch_names}"
 
 if __name__ == "__main__":

@@ -23,7 +23,6 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardSca
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs
 
 
 class Holder(TransformerMixin, BaseEstimator):
@@ -142,7 +141,7 @@ def test_an_object_or_a_function_as_an_argument_is_used(tmp_path, steps, place):
     fitted = X
     for step in before:
         fitted = step.fit_transform(fitted)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X[:4], verbose=0).y_pred), copy.deepcopy(model).fit(fitted, Y).predict(fitted[:4]), rtol=1e-4)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(path, X[:4]).y_pred), copy.deepcopy(model).fit(fitted, Y).predict(fitted[:4]), rtol=1e-4)
 
 
 def test_a_search_tries_the_objects_that_it_names(tmp_path):
@@ -195,17 +194,6 @@ def _network(outputs=1, activation=None, **compiled):
     return made
 
 
-def _trained(network, y=Y, **train_params):
-    """Predictions of a network after the training of one fold."""
-    import keras
-
-    from nirs4all.pipeline.dagml.framework_estimator import DagMLFrameworkEstimator, framework_model_params
-
-    task = {"task_type": "multiclass_classification", "num_classes": 3} if y.dtype.kind == "i" else {}
-    keras.utils.set_random_seed(5)
-    return DagMLFrameworkEstimator(**framework_model_params(network), **task, **{"epochs": 5, "batch_size": 8, **train_params}).fit(X, y).model_.predict(X, verbose=0)
-
-
 @pytest.mark.tensorflow
 def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
     keras = pytest.importorskip("keras")
@@ -226,76 +214,6 @@ def test_a_compiled_keras_network_keeps_its_optimizer_and_loss(tmp_path):
     by_hand = float(np.sqrt(np.mean((predicted - Y) ** 2)))
     # The run shuffles the rows of an epoch with its own seed.
     assert score(compiled()) == pytest.approx(by_hand, rel=0.05)
-
-
-@pytest.mark.tensorflow
-def test_the_settings_of_a_run_replace_only_those_that_they_name():
-    keras = pytest.importorskip("keras")
-
-    def compiled(rate=0.05):
-        return _network(optimizer=keras.optimizers.SGD(rate, momentum=0.5), loss="mae", metrics=["mse"])
-
-    schedule = keras.optimizers.schedules.ExponentialDecay(0.05, 20, 0.5)
-    sgd = keras.optimizers.SGD
-    for network, named, same in [
-        (compiled(), {}, {"compile_params": {"optimizer": sgd(0.05, momentum=0.5), "loss": "mae"}}),
-        (compiled(schedule), {}, {"compile_params": {"optimizer": sgd(schedule, momentum=0.5), "loss": "mae"}}),
-        (compiled(schedule), {"lr": 0.02}, {"compile_params": {"optimizer": sgd(0.02, momentum=0.5), "loss": "mae"}}),
-        (compiled(), {"loss": keras.losses.Huber(0.3)}, {"compile_params": {"optimizer": sgd(0.05, momentum=0.5), "loss": keras.losses.Huber(0.3)}}),
-        (_network(optimizer="sgd", loss=keras.losses.Huber(0.3)), {}, {"compile_params": {"optimizer": "sgd", "loss": keras.losses.Huber(0.3)}}),
-        (compiled(), {"optimizer": "Adam"}, {"loss": "mae"}),
-        (compiled(), {"compile_params": {"loss": "mse"}}, {"compile_params": {"optimizer": sgd(0.05, momentum=0.5), "loss": "mse"}}),
-        (compiled(), {"optimizer": "adam", "loss": "mse"}, {}),
-    ]:
-        np.testing.assert_array_equal(_trained(network, **named), _trained(_network(), **same))
-
-
-@pytest.mark.tensorflow
-def test_a_compiled_classifier_learns_from_class_numbers():
-    keras = pytest.importorskip("keras")
-    labels = np.digitize(Y, np.quantile(Y, [1 / 3, 2 / 3])).astype(int)
-    expected = _trained(_network(3, "softmax"), labels, optimizer="sgd", lr=0.05)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", UserWarning)
-        for loss, metrics in (("categorical_crossentropy", [keras.metrics.AUC()]), ("sparse_categorical_crossentropy", None)):
-            network = _network(3, "softmax", optimizer=keras.optimizers.SGD(0.05), loss=loss, metrics=metrics)
-            np.testing.assert_array_equal(_trained(network, labels), expected)
-    network = _network(3, "softmax", optimizer=keras.optimizers.SGD(0.05), loss=keras.losses.CategoricalCrossentropy(label_smoothing=0.2))
-    with pytest.warns(UserWarning, match="trained with 'sparse_categorical_crossentropy'"):
-        np.testing.assert_array_equal(_trained(network, labels), expected)
-
-
-def _said(steps):
-    """The warnings about the keys of a recipe."""
-    from nirs4all.pipeline.config.step_options import warn_unused_step_keys
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        warn_unused_step_keys(steps)
-    return " ".join(str(warning.message) for warning in caught)
-
-
-@pytest.mark.parametrize(("key", "step"), [
-    ("steps", {"model": PLSRegression(), "n_components": {"_range_": {"from": 1, "to": 5, "steps": 2}}}),
-    ("logg", {"model": Ridge(), "finetune_params": {"n_trials": 3, "model_params": {"alpha": {"type": "float", "min": 0.1, "max": 9.0, "logg": True}}}}),
-    ("operation", {"concat_transform": {"operations": [StandardScaler()], "operation": 1}}),
-    ("target_size", {"sample_augmentation": {"transformers": [StandardScaler()], "target_size": 40}}),
-    ("probability", {"sample_augmentation": {"transformers": [{"transformer": StandardScaler(), "probability": 0.1}]}}),
-    ("param", {"class": "sklearn.pipeline.Pipeline", "params": {"steps": [["a", {"class": "sklearn.decomposition.PCA", "param": {"n_components": 2}}]]}}),
-    ("param", {"instance": "sklearn.linear_model.Ridge", "param": {"alpha": 2}}),
-])
-def test_an_unknown_key_of_a_value_gives_a_warning(key, step):
-    assert repr(key) in _said([step])
-
-
-def test_the_known_keys_of_a_value_give_no_warning():
-    space = {"alpha": {"type": "float", "min": 0.1, "max": 9.0, "log": True}, "tol": ("float", 1e-5, 1e-3), "solver": {"type": "categorical", "choices": ["svd"]}}
-    assert _said([
-        {"sample_augmentation": {"transformers": [{"transformer": StandardScaler(), "variation_scope": "batch"}], "balance": "y", "target_size": 40}},
-        {"concat_transform": {"operations": [StandardScaler(), MinMaxScaler()]}},
-        {"model": Ridge(), "alpha": {"_log_range_": {"from": 1, "to": 9, "num": 2}}},
-        {"model": Ridge(), "finetune_params": {"n_trials": 3, "model_params": space}},
-    ]) == ""
 
 
 def test_an_unknown_key_at_the_root_of_a_recipe_gives_a_warning(tmp_path):
@@ -368,7 +286,7 @@ def test_an_argument_passed_to_the_parent_class_is_used(tmp_path, step, place):
     with _run([KFold(3), *recipe], tmp_path) as result:
         assert result.cv_best_score == pytest.approx(_by_hand(step, Ridge()), rel=1e-5)
         path = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(nirs4all.predict(path, X[:4], verbose=0).y_pred.ravel(), Ridge().fit(X**3, Y).predict(X[:4] ** 3), rtol=1e-4)
+    np.testing.assert_allclose(nirs4all.predict(path, X[:4]).y_pred.ravel(), Ridge().fit(X**3, Y).predict(X[:4] ** 3), rtol=1e-4)
 
 
 @pytest.mark.parametrize("recipe", [[Renamed(3.0), Ridge()], [make_pipeline(Renamed(3.0), Ridge())]], ids=["alone", "pipeline"])
@@ -382,7 +300,7 @@ def test_the_training_settings_of_a_search_keep_number_keys(tmp_path):
     search = {"n_trials": 1, "sampler": "grid", "model_params": {"C": [0.3]}, "train_params": {"class_weight": {0: 1, 1: 40}}}
     with _run([KFold(3), {"model": LogisticRegression(), "finetune_params": search}], tmp_path, (X, labels)) as result:
         score = result.cv_best_score
-        assert result.tuning_result.trials[0].params == {"C": 0.3, "class_weight.0": 1, "class_weight.1": 40}
+        assert result.searches[0]["trials"][0]["params"] == {"C": 0.3, "class_weight.0": 1, "class_weight.1": 40}
     with _run([KFold(3), LogisticRegression(C=0.3)], tmp_path, (X, labels)) as result:  # These settings serve the search only.
         assert score == result.cv_best_score
 
@@ -394,7 +312,7 @@ def test_a_date_with_a_time_is_refused_as_a_class_and_its_text_is_used(tmp_path,
         _run([KFold(3), LogisticRegression()], tmp_path, (X, days))
     with _run([KFold(3), LogisticRegression()], tmp_path, (X, days.astype(str))) as result:
         path = result.export(tmp_path / "model.n4a")
-    assert nirs4all.predict(path, X, verbose=0).y_pred.ravel().tolist() == LogisticRegression().fit(X, days.astype(str)).predict(X).tolist()
+    assert nirs4all.predict(path, X).y_pred.ravel().tolist() == LogisticRegression().fit(X, days.astype(str)).predict(X).tolist()
 
 
 def test_several_final_models_of_pipeline_configs_name_the_list_form(tmp_path):
@@ -402,5 +320,5 @@ def test_several_final_models_of_pipeline_configs_name_the_list_form(tmp_path):
 
     recipe = [KFold(3), {"_or_": [roles.SNV(), StandardScaler()]}, Ridge()]
     with pytest.raises(Exception, match="give the list of steps to run"):
-        nirs4all.run(PipelineConfigs(recipe), (X, Y), refit={"top_k": 2}, verbose=0, save_charts=False, workspace_path=tmp_path / "a")
+        nirs4all.run(recipe, (X, Y), refit={"top_k": 2}, verbose=0, save_charts=False, workspace_path=tmp_path / "a")
     nirs4all.run(recipe, (X, Y), refit={"top_k": 2}, verbose=0, save_charts=False, workspace_path=tmp_path / "b").close()

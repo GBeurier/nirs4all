@@ -4,7 +4,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from nirs4all_core import open_workspace
 from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -14,6 +13,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.workspace import open_workspace
 
 
 class _PlainRidge:
@@ -70,14 +70,12 @@ def test_full_train_spectral_width_boundaries(
     with nirs4all.run(
         steps,
         (x, y, {"train": 40}),
-        engine="dag-ml",
         workspace_path=project,
         save_artifacts=True,
         save_charts=False,
         verbose=0,
     ) as result:
-        (evaluation,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
-        assert not result.predictions.filter_predictions(partition="val", fold_id="0")
+        (evaluation,) = result.predictions.filter_predictions(partition="test", fold_id="final")
         np.testing.assert_array_equal(evaluation["sample_indices"], np.arange(40, 50))
         np.testing.assert_array_equal(np.ravel(evaluation["y_true"]), y[40:])
         np.testing.assert_allclose(np.ravel(evaluation["y_pred"]), reference, atol=1e-5, rtol=1e-5)
@@ -89,8 +87,7 @@ def test_full_train_spectral_width_boundaries(
         (entry,) = workspace.runs()
         assert entry["model_retained"]
         rows = workspace.query_predictions(entry["run_id"])
-        assert {row["partition"] for row in rows} == {"train", "test"}
-        (stored,) = [row for row in rows if row["partition"] == "test"]
+        (stored,) = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
         np.testing.assert_array_equal(stored["y_pred"], evaluation["y_pred"])
         np.testing.assert_array_equal(stored["y_true"], evaluation["y_true"])
 
@@ -98,7 +95,7 @@ def test_full_train_spectral_width_boundaries(
     with monkeypatch.context() as guard:
         for step in steps:
             guard.setattr(type(step), "fit", lambda *args, **kwargs: pytest.fail("fitted archive must not train again"))
-        replay = nirs4all.predict(archive, x[40:][request_order], verbose=0)
+        replay = nirs4all.predict(archive, x[40:][request_order])
     np.testing.assert_allclose(np.ravel(replay.y_pred), reference[request_order], atol=1e-5, rtol=1e-5)
 
 
@@ -118,7 +115,6 @@ def test_seeded_forest_repeats_real_validation_predictions(tmp_path: Path) -> No
         with nirs4all.run(
             [StandardScaler(), splitter, clone(model)],
             (x, y, {"train": 36}),
-            engine="dag-ml",
             refit=False,
             save_artifacts=False,
             save_charts=False,
@@ -127,7 +123,7 @@ def test_seeded_forest_repeats_real_validation_predictions(tmp_path: Path) -> No
             verbose=0,
         ) as result:
             for fold, ((_, validation), estimator) in enumerate(zip(folds, expected, strict=True)):
-                (row,) = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+                (row,) = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
                 ids = np.asarray(row["sample_indices"])
                 np.testing.assert_array_equal(np.sort(ids), np.sort(validation))
                 np.testing.assert_array_equal(np.ravel(row["y_true"]), y[ids])

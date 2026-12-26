@@ -17,33 +17,7 @@ import pytest
 from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-from nirs4all.pipeline.steps.parser import ParsedStep, StepType
-from tests._legacy_splitters import CrossValidatorController
 
-
-def make_step_info(operator, step=None):
-    """Helper to create ParsedStep for testing."""
-    if step is None:
-        step = {}
-    return ParsedStep(
-        operator=operator,
-        keyword="",
-        step_type=StepType.DIRECT,
-        original_step=step,
-        metadata={}
-    )
-
-@pytest.fixture
-def mock_runtime_context():
-    """Mock RuntimeContext (minimal implementation for split controller)."""
-    from unittest.mock import Mock
-    runtime_ctx = RuntimeContext()
-    runtime_ctx.operation_count = 0
-    runtime_ctx.step_number = 1
-    runtime_ctx.substep_number = 0
-    runtime_ctx.saver = Mock()
-    return runtime_ctx
 
 class TestDatasetAugmentationAPI:
     """Test dataset augmentation API integration."""
@@ -118,133 +92,6 @@ class TestDatasetAugmentationAPI:
         base_only = dataset.x({}, layout="2d", concat_source=True, include_augmented=False)
         assert base_only.shape[0] == 3
 
-class TestLeakPreventionIntegration:
-    """Test leak prevention in complete pipelines."""
-
-    def test_cv_split_excludes_augmented_samples(self, mock_runtime_context):
-        """Verify CV splits only use base samples."""
-        dataset = SpectroDataset("test")
-
-        # Create dataset
-        np.random.seed(42)
-        x_data = np.random.randn(20, 5)
-        y_data = np.array([0] * 10 + [1] * 10)
-        dataset.add_samples(x_data, {})
-        dataset.add_targets(y_data)
-
-        # Augment: 3 per sample
-        aug_data = np.random.randn(60, 5)  # 20 * 3
-        dataset.augment_samples(
-            data=aug_data,
-            processings=["raw"],
-            augmentation_id="aug1",
-            count=3
-        )
-
-        # Total: 20 base + 60 augmented = 80
-        assert dataset.x({}, layout="2d", concat_source=True).shape[0] == 80
-
-        # Perform CV split - should only use base samples
-        split_controller = CrossValidatorController()
-        splitter = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-
-        split_controller.execute(
-            step_info=make_step_info(splitter),
-            dataset=dataset,
-            context=ExecutionContext(),
-            runtime_context=mock_runtime_context
-        )
-
-        # Verify all indices in all folds are < 20 (base samples only)
-        folds = dataset.folds
-        assert len(folds) == 5
-
-        for train_idx, val_idx in folds:
-            assert all(idx < 20 for idx in train_idx)
-            assert all(idx < 20 for idx in val_idx)
-            assert len(train_idx) == 16
-            assert len(val_idx) == 4
-
-    def test_kfold_with_augmented_samples(self, mock_runtime_context):
-        """Test KFold splitting with augmented samples."""
-        dataset = SpectroDataset("test")
-
-        x_data = np.random.randn(10, 3)
-        y_data = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
-        dataset.add_samples(x_data, {})
-        dataset.add_targets(y_data)
-
-        # Augment
-        aug_data = np.random.randn(20, 3)  # 10 * 2
-        dataset.augment_samples(
-            data=aug_data,
-            processings=["raw"],
-            augmentation_id="aug1",
-            count=2
-        )
-
-        # Split
-        split_controller = CrossValidatorController()
-        splitter = KFold(n_splits=2, shuffle=False)
-
-        split_controller.execute(
-            step_info=make_step_info(splitter),
-            dataset=dataset,
-            context=ExecutionContext(),
-            runtime_context=mock_runtime_context
-        )
-
-        folds = dataset.folds
-        assert len(folds) == 2
-
-        for train_idx, val_idx in folds:
-            # All indices should be from base samples
-            assert all(idx < 10 for idx in train_idx)
-            assert all(idx < 10 for idx in val_idx)
-
-    def test_group_kfold_with_augmented_samples(self, mock_runtime_context):
-        """Test GroupKFold splitting with augmented samples."""
-        dataset = SpectroDataset("test")
-
-        x_data = np.random.randn(12, 3)
-        y_data = np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2])
-        groups = np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2])
-        dataset.add_samples(x_data, {})
-        dataset.add_targets(y_data)
-        dataset.add_metadata(groups.reshape(-1, 1), headers=["group"])
-
-        # Augment
-        aug_data = np.random.randn(12, 3)  # 12 * 1
-        dataset.augment_samples(
-            data=aug_data,
-            processings=["raw"],
-            augmentation_id="aug1",
-            count=1
-        )
-
-        # Total: 12 base + 12 augmented = 24
-        assert dataset.x({}, layout="2d", concat_source=True).shape[0] == 24
-
-        # Split by groups
-        split_controller = CrossValidatorController()
-        splitter = GroupKFold(n_splits=3)
-
-        split_controller.execute(
-            step_info=make_step_info(splitter, {"group": "group"}),
-            dataset=dataset,
-            context=ExecutionContext(),
-            runtime_context=mock_runtime_context
-        )
-
-        folds = dataset.folds
-        assert len(folds) == 3
-
-        for train_idx, val_idx in folds:
-            # All indices from base samples only
-            assert all(idx < 12 for idx in train_idx)
-            assert all(idx < 12 for idx in val_idx)
-            # Each fold should have one group (4 samples)
-            assert len(val_idx) == 4
 
 class TestMultiRoundAugmentation:
     """Test multiple rounds of augmentation."""
@@ -403,32 +250,6 @@ class TestEdgeCases:
         # Total: 4 base + 2 augmented = 6
         assert dataset.x({}, layout="2d", concat_source=True).shape[0] == 6
 
-    def test_split_with_no_augmentation(self, mock_runtime_context):
-        """Test that splits work normally when no augmentation present."""
-        dataset = SpectroDataset("test")
-
-        x_data = np.random.randn(10, 3)
-        y_data = np.array([0, 0, 0, 0, 0, 1, 1, 1, 1, 1])
-        dataset.add_samples(x_data, {})
-        dataset.add_targets(y_data)
-
-        # Split without any augmentation
-        split_controller = CrossValidatorController()
-        splitter = StratifiedKFold(n_splits=2, shuffle=False)
-
-        split_controller.execute(
-            step_info=make_step_info(splitter),
-            dataset=dataset,
-            context=ExecutionContext(),
-            runtime_context=mock_runtime_context
-        )
-
-        folds = dataset.folds
-        assert len(folds) == 2
-
-        for train_idx, val_idx in folds:
-            assert len(train_idx) == 5
-            assert len(val_idx) == 5
 
     def test_empty_selector_augments_all_base_samples(self):
         """Test that augment_samples with no selector augments all base samples."""

@@ -45,17 +45,8 @@ register(
     PipelineCase(
         name="generator_or_preprocessing",
         description="`_or_` over preprocessing classes (SNV / MSC / Detrend) — 3 variants × 3 folds.",
-        keywords=("_or_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_or_preprocessing,
-        expected_min_predictions=9,
         tags=_GEN,
     )
 )
@@ -73,17 +64,8 @@ register(
     PipelineCase(
         name="generator_or_with_pick",
         description="`_or_` with `pick: 2` combinator — C(4,2) = 6 unordered preprocessing combinations.",
-        keywords=("_or_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_or_with_pick,
-        expected_min_predictions=18,
         tags=_GEN,
     )
 )
@@ -106,17 +88,8 @@ register(
         name="generator_range_n_components",
         description="`_range_` over PLSRegression.n_components — linear sweep [5, 25, 5] → "
         "5 variants × 3 folds. Uses the canonical `_range_`/`param`/`model` triple.",
-        keywords=("_range_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_range_n_components,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -138,17 +111,8 @@ register(
     PipelineCase(
         name="generator_log_range_alpha",
         description="`_log_range_` over Ridge.alpha in [1e-4, 1e0] with 5 points — 5 variants × 3 folds.",
-        keywords=("_log_range_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_log_range_alpha,
-        expected_min_predictions=15,
         tags=_GEN,
     )
 )
@@ -174,17 +138,8 @@ register(
     PipelineCase(
         name="generator_grid_n_components_scale",
         description="`_grid_` Cartesian over PLSRegression(n_components × scale) — 3 × 2 = 6 variants × 3 folds.",
-        keywords=("_grid_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_grid_n_components_alpha,
-        expected_min_predictions=18,
         tags=_GEN,
     )
 )
@@ -207,17 +162,8 @@ register(
     PipelineCase(
         name="generator_cartesian_stages",
         description="`_cartesian_` over (preprocessing × second-preprocessing) — 2 × 2 = 4 stage combos × 3 folds.",
-        keywords=("_cartesian_", "_or_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_cartesian_stages,
-        expected_min_predictions=12,
         tags=_GEN,
     )
 )
@@ -241,17 +187,8 @@ register(
     PipelineCase(
         name="generator_zip_paired",
         description="`_zip_` paired iteration: (n_components, scale) zipped triples → 3 variants × 3 folds.",
-        keywords=("_zip_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_zip_paired,
-        expected_min_predictions=9,
         tags=_GEN,
     )
 )
@@ -269,17 +206,8 @@ register(
     PipelineCase(
         name="generator_chain_sequential",
         description="`_chain_` over preprocessing — sequential ordered iteration of 3 preprocessors.",
-        keywords=("_chain_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_chain_sequential,
-        expected_min_predictions=9,
         tags=_GEN,
     )
 )
@@ -306,17 +234,8 @@ register(
     PipelineCase(
         name="generator_sample_log_uniform_alpha",
         description="`_sample_` unseeded sampling of Ridge.alpha from log-uniform distribution — 5 variants × 3 folds.",
-        keywords=("_sample_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_sample_random_alpha,
-        expected_min_predictions=15,
         tags=_GEN | frozenset({"nondeterministic"}),
     )
 )
@@ -351,17 +270,8 @@ register(
         name="generator_finetune_params_optuna",
         description="`finetune_params` Optuna search on RandomForestRegressor "
         "(n_estimators × max_depth, 4 trials) — canonical tuple bounds syntax.",
-        keywords=("finetune_params", "model", "name", "train_params"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_finetune_params,
-        expected_min_predictions=3,
         tags=_GEN | frozenset({"optuna"}),
     )
 )

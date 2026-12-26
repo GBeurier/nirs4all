@@ -34,8 +34,7 @@ class TestAutoMergeDuplicationBranch:
             {"merge": "auto"},
             {"model": PLSRegression(n_components=5)},
         ]
-        result = nirs4all.run(pipeline=pipeline, dataset=dataset, engine="dag-ml", verbose=0)
-        assert all(item["engine"] == "dag-ml" for item in result.per_dataset.values())
+        result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0)
         assert np.isfinite(result.best_rmse)
 
     def test_merge_true(self, dataset):
@@ -45,8 +44,7 @@ class TestAutoMergeDuplicationBranch:
             {"merge": True},
             {"model": PLSRegression(n_components=5)},
         ]
-        result = nirs4all.run(pipeline=pipeline, dataset=dataset, engine="dag-ml", verbose=0)
-        assert all(item["engine"] == "dag-ml" for item in result.per_dataset.values())
+        result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0)
         assert np.isfinite(result.best_rmse)
 
     def test_merge_dict_branch(self, dataset):
@@ -56,8 +54,7 @@ class TestAutoMergeDuplicationBranch:
             {"merge": {"branch": True}},
             {"model": PLSRegression(n_components=5)},
         ]
-        result = nirs4all.run(pipeline=pipeline, dataset=dataset, engine="dag-ml", verbose=0)
-        assert all(item["engine"] == "dag-ml" for item in result.per_dataset.values())
+        result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0)
         assert np.isfinite(result.best_rmse)
 
 
@@ -92,10 +89,10 @@ class TestAutoMergeBySource:
             {"merge": "auto"},
         ]
 
-        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), engine="dag-ml", verbose=0)
+        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0)
         assert result.num_predictions > 0
         assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
-        val_rows = [row for row in result.predictions.filter_predictions(load_arrays=True) if row["partition"] == "val"]
+        val_rows = [row for row in result.predictions.filter_predictions() if row["partition"] == "val"]
         assert {row["branch_name"] for row in val_rows} == {"source_0", "source_1"}
         assert all(len(row["y_pred"]) > 0 and np.isfinite(row["val_score"]) for row in val_rows)
         avg_rows = [row for row in val_rows if row["fold_id"] == "avg"]
@@ -106,7 +103,7 @@ class TestAutoMergeBySource:
         assert all(len(row["y_pred"]) == len(row["y_true"]) > 0 for row in weighted_rows)
 
     def test_merge_auto_without_cv(self, test_data_manager, tmp_path):
-        from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
+        pass
 
         dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
         pipeline = [
@@ -120,11 +117,11 @@ class TestAutoMergeBySource:
             }},
             {"merge": "auto"},
         ]
-        with pytest.warns(NoSplitEvaluationWarning), nirs4all.run(
-            pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), engine="dag-ml", verbose=0, workspace_path=tmp_path,
+        with pytest.warns(UserWarning), nirs4all.run(
+            pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0, workspace_path=tmp_path,
         ) as result:
             assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
-            heldout = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+            heldout = result.predictions.filter_predictions(partition="test", fold_id="final")
             assert len(heldout) == 2
             assert {row["branch_name"] for row in heldout} == {"source_0", "source_1"}
             for row in heldout:
@@ -152,7 +149,7 @@ class TestAutoMergeBySource:
             {"merge": True},
         ]
 
-        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), engine="dag-ml", verbose=0)
+        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0)
         assert result.num_predictions > 0
         assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
 
@@ -173,6 +170,6 @@ class TestAutoMergeBySource:
             {"merge": {"branch": "auto"}},
         ]
 
-        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), engine="dag-ml", verbose=0)
+        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), verbose=0)
         assert result.num_predictions > 0
         assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}

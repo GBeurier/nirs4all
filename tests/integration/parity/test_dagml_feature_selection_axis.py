@@ -14,8 +14,6 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import SpectroDataset
 
-from ._dagml_cli import dagml_cli_path
-
 pytestmark = pytest.mark.parity
 
 
@@ -43,14 +41,7 @@ def _dataset(multi_source):
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
-@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
-def test_selection_then_resampling_preserves_source_axis(tmp_path, monkeypatch, selector, in_process):
-    if not in_process:
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
+def test_selection_then_resampling_preserves_source_axis(tmp_path, selector):
     dataset, held_out, targets = _dataset(False)
     selection = (
         roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
@@ -58,7 +49,7 @@ def test_selection_then_resampling_preserves_source_axis(tmp_path, monkeypatch, 
     )
     pipeline = [selection, roles.Resampler(target_wavelengths=targets), KFold(2), {"model": Ridge()}]
     historical_rmse = {"cars": 0.7288987121519366, "mcuve": 2.4700611350953237}[selector]
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     # Legacy selects once before CV; DAG-ML selects independently inside each
     # fold. The held-out refit uses the same full training rows in both paths.
     assert np.isfinite(native.cv_best_score)
@@ -67,14 +58,7 @@ def test_selection_then_resampling_preserves_source_axis(tmp_path, monkeypatch, 
     assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (6,)
 
 
-@pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
-def test_selection_then_resampling_uses_each_source_axis(tmp_path, monkeypatch, in_process):
-    if not in_process:
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
+def test_selection_then_resampling_uses_each_source_axis(tmp_path):
     dataset, held_out, targets = _dataset(True)
     pipeline = [
         roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1),
@@ -83,15 +67,14 @@ def test_selection_then_resampling_uses_each_source_axis(tmp_path, monkeypatch, 
         {"model": Ridge()},
     ]
     historical_rmse = 1.4241379556427356
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert np.isfinite(native.cv_best_score)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "selected_source_axes.n4a")
     assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (6,)
 
 
-def test_selection_then_resampling_without_cv_keeps_fitted_axis(tmp_path, monkeypatch):
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+def test_selection_then_resampling_without_cv_keeps_fitted_axis(tmp_path):
     dataset, held_out, targets = _dataset(False)
     pipeline = [
         roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1),
@@ -99,14 +82,13 @@ def test_selection_then_resampling_without_cv_keeps_fitted_axis(tmp_path, monkey
         {"model": Ridge()},
     ]
     historical_rmse = 0.7288987121519366
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "full_train_selected_axis.n4a")
     assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (6,)
 
 
-def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path, monkeypatch):
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path):
     rng = np.random.default_rng(44)
     first = rng.normal(size=(30, 20))
     second = rng.normal(size=(30, 16))
@@ -121,14 +103,13 @@ def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path, monkeyp
     dataset.add_targets(y)
     pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 1.0359908284403625
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / "mixed_selected_axes.n4a")
     assert np.asarray(nirs4all.predict(archive, np.hstack([first[24:], second[24:]])).y_pred).shape == (6,)
 
 
-def test_selection_with_invalid_numeric_headers_uses_indices(monkeypatch):
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+def test_selection_with_invalid_numeric_headers_uses_indices():
     rng = np.random.default_rng(44)
     x = rng.normal(size=(30, 20))
     y = 3 * x[:, 2] - x[:, 9] + rng.normal(size=30) * 0.1
@@ -139,19 +120,12 @@ def test_selection_with_invalid_numeric_headers_uses_indices(monkeypatch):
     dataset.add_targets(y)
     pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     historical_rmse = 0.10762992565417263
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
 
 
 @pytest.mark.parametrize("sequence", ["cars_mcuve", "mcuve_cars", "cars_resampler_mcuve"])
-@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
-def test_multisource_selector_chains_preserve_refit_axis(tmp_path, monkeypatch, sequence, in_process):
-    if not in_process:
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
+def test_multisource_selector_chains_preserve_refit_axis(tmp_path, sequence):
     dataset, held_out, targets = _dataset(True)
     cars = roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
     mcuve = roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
@@ -166,22 +140,15 @@ def test_multisource_selector_chains_preserve_refit_axis(tmp_path, monkeypatch, 
         "mcuve_cars": 0.7663766324447894,
         "cars_resampler_mcuve": 1.4225263675599122,
     }[sequence]
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert np.isfinite(native.cv_best_score)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
-    archive = native.export(tmp_path / f"{sequence}_{in_process}.n4a")
+    archive = native.export(tmp_path / f"{sequence}.n4a")
     assert np.asarray(nirs4all.predict(archive, held_out).y_pred).shape == (6,)
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
-@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
-def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, monkeypatch, selector, in_process):
-    if not in_process:
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
+def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, selector):
     dataset, held_out, _ = _dataset(False)
     selection = (
         roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
@@ -194,21 +161,14 @@ def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, m
         {"model": Ridge()},
     ]
     historical_rmse = {"cars": 0.23900562152027274, "mcuve": 0.2812192555683813}[selector]
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     replay = nirs4all.predict(native.export(tmp_path / f"augmented_{selector}.n4a"), held_out)
     assert np.asarray(replay.y_pred).shape == (6,)
 
 
 @pytest.mark.parametrize("selector", ["cars", "mcuve"])
-@pytest.mark.parametrize("in_process", [True], ids=["pyo3"])
-def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, monkeypatch, selector, in_process):
-    if not in_process:
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
+def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, selector):
     dataset, held_out, targets = _dataset(False)
     selection = (
         roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
@@ -222,7 +182,7 @@ def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, monkeyp
         {"model": Ridge()},
     ]
     historical_rmse = {"cars": 0.4682349395254639, "mcuve": 2.5598768438577264}[selector]
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
+    native = nirs4all.run(pipeline, dataset, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     replay = nirs4all.predict(native.export(tmp_path / f"augmented_selected_{selector}.n4a"), held_out)
     assert np.asarray(replay.y_pred).shape == (6,)

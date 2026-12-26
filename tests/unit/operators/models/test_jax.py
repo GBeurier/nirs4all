@@ -1,12 +1,12 @@
 import numpy as np
 import pytest
 
-from nirs4all.utils.backend import JAX_AVAILABLE
+from nirs4all.utils import is_available
 
 
 @pytest.mark.jax
 @pytest.mark.xdist_group("gpu")
-@pytest.mark.skipif(not JAX_AVAILABLE, reason="JAX not available")
+@pytest.mark.skipif(not is_available('jax'), reason="JAX not available")
 class TestJaxModels:
     def test_mlp_regressor(self):
         import jax

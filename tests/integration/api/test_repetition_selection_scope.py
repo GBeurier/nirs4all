@@ -11,15 +11,13 @@ from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import Normalizer, StandardScaler
 
 import nirs4all
-from nirs4all.api.result import RunResult
+from nirs4all import RunResult
 from nirs4all.data import SpectroDataset
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
 
 @pytest.mark.parametrize("refit", [True, False])
 def test_grouped_selection_uses_oof_and_refits_only_the_winner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refit: bool) -> None:
     """Track actual fit populations by observation, including both visits of each specimen."""
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     rng = np.random.default_rng(2)
     specimens = np.r_[np.tile(np.arange(12), 2), np.tile(np.arange(12, 15), 2)]
     groups = np.array([f"p{i:02}" for i in specimens])
@@ -35,8 +33,6 @@ def test_grouped_selection_uses_oof_and_refits_only_the_winner(tmp_path: Path, m
 
     alphas = {"light": 0.1, "strong": 100.0}
     pipeline = [GroupKFold(3), {"_or_": [{"name": name, "model": Ridge(alpha)} for name, alpha in alphas.items()]}]
-    configs = dict(zip(alphas, PipelineConfigs(pipeline).names, strict=True))
-    assert len(set(configs.values())) == 2
     folds = list(GroupKFold(3).split(X[train], y[train], groups[train]))
     expected = []
     oof = {}
@@ -68,25 +64,21 @@ def test_grouped_selection_uses_oof_and_refits_only_the_winner(tmp_path: Path, m
     with result:
         assert Counter(observed[:len(expected)]) == Counter(expected)
         assert observed[len(expected):] == ([(alphas["strong"], tuple(train))] if refit else [])
-        decision = result._dagml_selection_decision
-        assert decision is not None and decision["evaluation_scope"] == "oof"
-        assert decision["selected_candidate_id"] == "1"
-        assert [item["candidate_id"] for item in decision["ranked_candidates"]] == ["1", "0"]
         assert result.cv_best_score == pytest.approx(rmse["strong"], abs=1e-6)
         rows = result.predictions.to_dicts()
         variants = {}
         for name in alphas:
             cv = [row for row in rows if row["model_name"] == name and row["fold_id"] != "final"]
-            assert {row["config_name"] for row in cv} == {configs[name]}
-            variants[name], = {row["result_metadata"]["dagml_projection"]["variant_id"] for row in cv}
+            variants[name], = {row["variant_id"] for row in cv}
             for fold, (fit, valid) in enumerate(folds):
                 for part, indices in (("train", fit), ("val", valid)):
-                    row, = [r for r in cv if r["fold_id"] == str(fold) and r["partition"] == part]
-                    assert sorted(row["sample_indices"]) == list(indices)
+                    found = [r for r in cv if r["fold_id"] == f"fold{fold}" and r["partition"] == part]
+                    assert len(found) == (part == "val" or name == "strong")  # only the chosen model has training rows
+                    for row in found:
+                        assert sorted(row["sample_indices"]) == list(indices)
             avg, = [row for row in cv if row["fold_id"] == "avg" and row["partition"] == "val"]
             ids = avg["sample_indices"]
             assert sorted(ids) == list(train)
-            np.testing.assert_array_equal(avg["metadata"]["specimen"], groups[ids])
             np.testing.assert_allclose(np.ravel(avg["y_pred"]), oof[name][ids], rtol=0, atol=1e-6)
             assert avg["val_score"] == pytest.approx(rmse[name], abs=1e-6)
         assert variants["light"] != variants["strong"]
@@ -94,8 +86,7 @@ def test_grouped_selection_uses_oof_and_refits_only_the_winner(tmp_path: Path, m
         assert sorted(row["partition"] for row in final) == (["test", "train"] if refit else [])
         for row in final:
             assert row["model_name"] == "strong"
-            assert row["config_name"] == configs["strong"] + "_refit"
-            assert row["result_metadata"]["dagml_projection"]["variant_id"] == variants["strong"]
+            assert row["variant_id"] == variants["strong"]
             ids = row["sample_indices"]
             assert sorted(ids) == list(train if row["partition"] == "train" else test)
             np.testing.assert_allclose(np.ravel(row["y_pred"]), full["strong"][ids], rtol=0, atol=1e-6)
@@ -110,5 +101,5 @@ def test_several_final_models_of_a_choice_of_views_keep_the_best_one_with_a_warn
     data.set_repetition("specimen")
     views = {"feature_augmentation": {"_or_": [StandardScaler(), Normalizer()]}, "action": "add"}
     with pytest.warns(UserWarning, match="refit top_k=2: with repetitions, this recipe keeps the best final model only"):
-        result = nirs4all.run([GroupKFold(3), views, Ridge()], data, refit={"top_k": 2, "ranking": "rmsecv"}, save_artifacts=False, save_charts=False, verbose=0)
+        result = nirs4all.run([GroupKFold(3), views, Ridge()], data, refit={"top_k": 2}, save_artifacts=False, save_charts=False, verbose=0)
     assert len(result.models) == 1

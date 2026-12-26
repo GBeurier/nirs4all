@@ -56,7 +56,6 @@ def test_example_runs_on_dagml_engine(example: str) -> None:
     assert script.exists(), f"canonical example missing: {script}"
 
     env = dict(os.environ)
-    env["N4A_ENGINE"] = "dag-ml"
     env["MPLBACKEND"] = "Agg"  # headless: no interactive backend in CI
     env["PYTHONIOENCODING"] = "utf-8"
     pythonpath = [str(_PROJECT_ROOT)]

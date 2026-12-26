@@ -13,11 +13,11 @@ pytestmark = pytest.mark.sklearn
 
 
 @pytest.mark.parametrize(("step", "name"), [(PLSRegression(2), "PLSRegression"), ({"model": PLSRegression(2), "name": "moisture"}, "moisture")])
-def test_a_selected_row_and_a_chain_give_the_name_of_the_model(tmp_path: Path, step, name: str) -> None:
+def test_a_row_and_a_file_give_the_name_of_the_model(tmp_path: Path, step, name: str) -> None:
     x = np.random.default_rng(8).normal(size=(40, 6)).astype(np.float32)
     y = x[:, 0] * 2 - x[:, 3]
     with nirs4all.run([KFold(3), step], (x, y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         best = result.best
-        for source in (best, {"chain_id": best["chain_id"], "workspace_path": tmp_path}):
+        for source in (best, result.export(tmp_path / "model.n4a")):
             assert nirs4all.predict(source, x[:5]).model_name == name
-            assert nirs4all.explain(source, x[:5], verbose=0, plots_visible=False).model_name == name
+            assert nirs4all.explain(source, x[:5], verbose=0).model_name == name

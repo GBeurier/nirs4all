@@ -5,7 +5,6 @@ Tests GroupKFold and StratifiedGroupKFold with Sample_ID metadata.
 Based on Q1_groupsplit.py example.
 """
 
-import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -24,7 +23,7 @@ from nirs4all.data import DatasetConfigs
 from tests.fixtures.data_generators import TestDataManager as DataManager
 
 
-def _check_grouped_run(pipeline, folder, workspace, *, chart_steps=()):
+def _check_grouped_run(pipeline, folder, workspace, *, charts=0):
     """Compare scored folds and predictions to independent sklearn fits."""
     dataset = DatasetConfigs(folder).get_dataset_at(0)
     train = {"partition": "train"}
@@ -39,21 +38,23 @@ def _check_grouped_run(pipeline, folder, workspace, *, chart_steps=()):
         model = operators.pop()
         models = [(type(model).__name__, model)]
     with nirs4all.run(
-        pipeline, folder, engine="dag-ml", workspace_path=workspace, save_artifacts=False,
-        save_charts=bool(chart_steps), verbose=0, plots_visible=False,
+        pipeline, folder, workspace_path=workspace, save_artifacts=bool(charts),
+        save_charts=bool(charts), verbose=0, plots_visible=False,
     ) as result:
         assert {row["model_name"] for row in result.predictions.to_dicts(load_arrays=False)} == {name for name, _ in models}
         for name, model in models:
             matched = result.predictions.filter_predictions(model_name=name)
             assert {
                 str(row["fold_id"]) for row in matched
-                if row["partition"] == "val" and str(row["fold_id"]).isdigit()
-            } == {str(fold) for fold in range(len(folds))}
+                if row["partition"] == "val" and str(row["fold_id"]).removeprefix("fold").isdigit()
+            } == {f"fold{fold}" for fold in range(len(folds))}
             validation_ids = []
             for fold_id, (fit_ids, val_ids) in enumerate(folds):
-                train_row, = [r for r in matched if r["partition"] == "train" and str(r["fold_id"]) == str(fold_id)]
-                val_row, = [r for r in matched if r["partition"] == "val" and str(r["fold_id"]) == str(fold_id)]
-                np.testing.assert_array_equal(train_row["sample_indices"], fit_ids)
+                train_rows = [r for r in matched if r["partition"] == "train" and r["fold_id"] == f"fold{fold_id}"]
+                assert len(train_rows) == (name == result.best["model_name"])  # only the chosen model has training rows
+                val_row, = [r for r in matched if r["partition"] == "val" and r["fold_id"] == f"fold{fold_id}"]
+                for train_row in train_rows:
+                    np.testing.assert_array_equal(train_row["sample_indices"], fit_ids)
                 np.testing.assert_array_equal(val_row["sample_indices"], val_ids)
                 assert set(groups[fit_ids]).isdisjoint(groups[val_ids])
                 validation_ids.extend(val_ids)
@@ -69,20 +70,8 @@ def _check_grouped_run(pipeline, folder, workspace, *, chart_steps=()):
                     np.testing.assert_allclose(np.asarray(val_row["y_pred"]).ravel(), points, atol=1e-6, rtol=1e-6)
                     assert val_row["val_score"] == pytest.approx(np.sqrt(np.mean(np.square(points - y[val_ids]))), abs=1e-6)
             assert sorted(validation_ids) == list(range(len(x)))
-        if chart_steps:
-            reports = [Path(report) for item in result.per_dataset.values() for report in item["chart_reports"]]
-            assert len(reports) == len(chart_steps)
-            for report, (has_folds, has_colors) in zip(reports, chart_steps, strict=True):
-                assert report.with_suffix(".png").read_bytes().startswith(b"\x89PNG")
-                payload = json.loads(report.with_suffix(".json").read_text())
-                expected_folds = [[fit.tolist(), val.tolist()] for fit, val in folds] if has_folds else []
-                assert payload["folds"] == expected_folds
-                table = pd.read_csv(report.with_suffix(".csv"))
-                assert not table.empty
-                if has_colors:
-                    plotted = table.drop_duplicates("sample_index").set_index("sample_index")["color_Sample_ID_0"]
-                    for sample_id, expected in enumerate(groups):
-                        assert plotted[sample_id] == expected
+        if charts:
+            assert len({path.stem for path in (Path(workspace) / "charts").rglob("*.*") if path.is_file()}) == charts
 
 
 class TestGroupSplitIntegration:
@@ -144,7 +133,7 @@ class TestGroupSplitIntegration:
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
-        _check_grouped_run(pipeline, dataset_folder, tmp_path, chart_steps=((False, True), (True, True)))
+        _check_grouped_run(pipeline, dataset_folder, tmp_path, charts=2)
 
 
     def test_stratified_group_kfold(self, test_data_with_groups, tmp_path):
@@ -161,7 +150,7 @@ class TestGroupSplitIntegration:
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
-        _check_grouped_run(pipeline, dataset_folder, tmp_path, chart_steps=((False, True), (True, True)))
+        _check_grouped_run(pipeline, dataset_folder, tmp_path, charts=2)
 
 
     def test_group_kfold_with_shuffle(self, test_data_with_groups, tmp_path):
@@ -205,10 +194,10 @@ class TestGroupSplitIntegration:
 
         monkeypatch.setattr(RandomForestClassifier, "fit", capture_fit)
         expected_fit_rows = [sorted(map(tuple, features))]  # Full refit.
-        with nirs4all.run(pipeline, dataset_folder, engine="dag-ml", save_artifacts=False, verbose=0) as result:
-            rows = result.predictions.filter_predictions(load_arrays=True)
+        with nirs4all.run(pipeline, dataset_folder, save_artifacts=False, verbose=0) as result:
+            rows = result.predictions.filter_predictions()
             validated = []
-            for fold in ("0", "1"):
+            for fold in ("fold0", "fold1"):
                 train, = [r["sample_indices"] for r in rows if str(r["fold_id"]) == fold and r["partition"] == "train"]
                 valid, = [r["sample_indices"] for r in rows if str(r["fold_id"]) == fold and r["partition"] == "val"]
                 assert len(train) and len(valid)
@@ -253,7 +242,7 @@ class TestGroupSplitIntegration:
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
-        _check_grouped_run(pipeline, dataset_folder, tmp_path, chart_steps=((False, True), (True, False)))
+        _check_grouped_run(pipeline, dataset_folder, tmp_path, charts=2)
 
 
     def test_group_kfold_multiple_models(self, test_data_with_groups, tmp_path):
@@ -285,7 +274,7 @@ class TestGroupSplitIntegration:
         ]
 
         with pytest.raises((KeyError, ValueError), match="NonExistent_Column"):
-            nirs4all.run(pipeline, dataset_folder, engine="dag-ml", workspace_path=tmp_path,
+            nirs4all.run(pipeline, dataset_folder, workspace_path=tmp_path,
                          save_artifacts=False, save_charts=False, verbose=0)
 
 

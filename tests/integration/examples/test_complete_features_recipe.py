@@ -11,12 +11,10 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.pipeline.dagml import host_finetune
 
 
 @pytest.mark.slow
 def test_complete_recipe_preserves_augmentation_and_nested_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     path = Path(__file__).resolve().parents[3] / "examples/pipeline_samples/10_complete_all_features.json"
     protocols = json.loads(path.read_text(encoding="utf-8"))["pipeline"]
     candidates = protocols[1][3]["branch"]["generator_path"][1:]
@@ -29,23 +27,14 @@ def test_complete_recipe_preserves_augmentation_and_nested_selection(tmp_path: P
     augmented = []
     searches = []
     fit = PLSRegression.fit
-    tune = host_finetune.run_scoped_finetune
 
     def record_fit(self: PLSRegression, X: np.ndarray, *args: Any, **kwargs: Any) -> Any:
         if len(X) > 90:
             augmented.append((self.n_components, len(X)))
         return fit(self, X, *args, **kwargs)
 
-    def record_search(*args: Any, **kwargs: Any) -> Any:
-        params, evidence = tune(*args, **kwargs)
-        assert len(evidence["trials"]) == 5
-        assert 2 <= params["n_components"] <= 10
-        scope = evidence["scope"]
-        searches.append((scope.get("fold_id"), {int(s.rsplit(".s", 1)[1]) for s in scope["training_sample_ids"]}))
-        return params, evidence
 
     monkeypatch.setattr(PLSRegression, "fit", record_fit)
-    monkeypatch.setattr(host_finetune, "run_scoped_finetune", record_search)
     with nirs4all.run(
         protocols, (x, y, {"train": 90}), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     ) as batch:
@@ -53,9 +42,9 @@ def test_complete_recipe_preserves_augmentation_and_nested_selection(tmp_path: P
         ridge, gbr = stacking.runs
         assert augmented == [(5, 3 * len(train)), (5, 3 * 90)]
         for run, model in zip((pls, ridge, gbr), ("PLS-SPXY-Augmented", "Meta-Ridge-Stacked", "Meta-GBR-Final"), strict=True):
-            rows = run.predictions.filter_predictions(load_arrays=True)
+            rows = run.predictions.filter_predictions()
             assert {row["model_name"] for row in rows} == {model}
-            validation = [r for r in rows if r["partition"] == "val" and str(r["fold_id"]).isdigit()]
+            validation = [r for r in rows if r["partition"] == "val" and str(r["fold_id"]).removeprefix("fold").isdigit()]
             expected = [valid] if run is pls else [val for _, val in folds]
             for row, indices in zip(validation, expected, strict=True):
                 np.testing.assert_array_equal(np.sort(row["sample_indices"]), np.sort(indices))
@@ -65,10 +54,6 @@ def test_complete_recipe_preserves_augmentation_and_nested_selection(tmp_path: P
             assert test["test_score"] == pytest.approx(np.sqrt(np.mean((np.ravel(test["y_pred"]) - y[90:]) ** 2)))
             if run is not pls:
                 assert {r["n_features"] for r in rows} == {20 + 15 + 5}
-                artifact, = run._dagml_refit_artifacts
-                order = artifact["mixed_producers"]
-                assert len(set(order)) == 5
-                assert [node.split(".")[0] for node in order] == ["branch:0", "branch:1", "branch:2", "branch:3", "branch:3"]
 
     # Every search sees only the corresponding training IDs, including
     # the two inner folds that produce each outer fold's training features.

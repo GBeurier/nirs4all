@@ -276,39 +276,16 @@ def pipeline(case: dict[str, Any], data: Fixture, *, sources: bool = True) -> li
     return [declared, {"model": token, **extra}]
 
 
-def survival_recipe(case: dict[str, Any]) -> dict[str, Any]:
-    """One survival model as a Core recipe."""
-    return {"steps": [{"method_id": case["node"], "role": case["role"], "params": case["parameters"]}], "candidates": [{}]}
-
-
-def survival_record(data: Fixture) -> dict[str, Any]:
-    """The training rows of a (time, event) fixture as a Core dataset record."""
-    ids, x, y = [data.ids[row] for row in data.train], data.x[data.train], data.y[data.train]
-    source = {
-        "name": "spectra", "sample_ids": ids, "representation_id": "tabular_numeric", "axes": ["sample", "feature"],
-        "feature_names": [f"x{j}" for j in range(x.shape[1])], "axis_units": {}, "axis_coordinates": {},
-        "array": {"dtype": "float64", "shape": list(x.shape), "values": x.tolist()},
-    }
-    dataset = {
-        "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "battery", "task_type": "regression",
-        "sample_ids": ids, "sources": [source], "target_names": ["time", "event"],
-        "y": {"dtype": "float64", "shape": list(y.shape), "values": y.tolist()}, "groups": None,
-        "partitions": {"dtype": "<U7", "shape": [len(ids)], "values": ["train"] * len(ids)},
-    }
-    folds = [f"fold.{data.fold[row]}" for row in range(len(ids))]
-    return {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": ids, "fold_ids": folds, "dataset": dataset}
-
-
 def run(steps: list[Any], stored: Any) -> Any:
     """Train in memory: only the exported archive can carry the predictor."""
     import nirs4all
 
-    return nirs4all.run(steps, stored, engine="dag-ml", verbose=0, save_charts=False, save_artifacts=False)
+    return nirs4all.run(steps, stored, verbose=0, save_charts=False, save_artifacts=False)
 
 
 def pipeline_outcome(result: Any, data: Fixture, output: str = "predict") -> Outcome:
     """Validation and held-out predictions, joined by stored sample identity."""
-    rows = [row for row in result.predictions.filter_predictions(load_arrays=True) if row["fold_id"] not in ("avg", "w_avg")]
+    rows = [row for row in result.predictions.filter_predictions() if row["fold_id"] not in ("avg", "w_avg")]
     stored = np.concatenate([data.train, data.test])
 
     def values(row: dict[str, Any]) -> dict[str, Any]:
@@ -324,7 +301,7 @@ def pipeline_outcome(result: Any, data: Fixture, output: str = "predict") -> Out
             return by_id(data, rows, classes[np.asarray(row["y_pred"], dtype=int)])
         return by_id(data, rows, row["y_pred"])
 
-    folds = {int(row["fold_id"]): values(row) for row in rows if row["partition"] == "val"}
+    folds = {int(row["fold_id"].removeprefix("fold")): values(row) for row in rows if row["partition"] == "val"}
     (final,) = [row for row in rows if row["fold_id"] == "final" and row["partition"] == "test"]
     return Outcome(folds=[folds[k] for k in sorted(folds)], held_out=values(final))
 

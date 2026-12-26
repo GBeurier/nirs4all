@@ -24,15 +24,15 @@ def config(tmp_path):
 @pytest.mark.parametrize("key", ["group_by", "groupby"])
 def test_group_by_combines_predictions_and_no_spectra(config, key) -> None:
     with pytest.warns(UserWarning, match=f"The dataset key '{key}' is read as 'aggregate'.*'split': <splitter>, 'group_by': 'batch'"):
-        dataset = DatasetConfigs({**config, key: "batch"})
+        dataset = DatasetConfigs({**config, "task_type": "regression", key: "batch"})
     result = nirs4all.run([KFold(3), DummyRegressor()], dataset, verbose=0, refit=False, save_artifacts=False, save_charts=False)
     rows = {str(row["fold_id"]): (row["n_samples"], row["val_score"]) for row in result.predictions.filter_predictions(partition="val")}
 
     # Each fold holds one batch, with the means 1, 11 and 21. The other batches predict 16, 11 and 6.
-    assert sorted(rows[f"{fold}_agg"][1] for fold in range(3)) == pytest.approx([0.0, 15.0, 15.0], abs=1e-9)
+    assert sorted(rows[f"fold{fold}_agg"][1] for fold in range(3)) == pytest.approx([0.0, 15.0, 15.0], abs=1e-9)
     # Per spectrum, the errors are 16 and 14, 1 and 1, 14 and 16: no spectrum was averaged.
-    assert sorted(rows[str(fold)][1] for fold in range(3)) == pytest.approx([1.0, 226**0.5, 226**0.5])
-    assert [rows[str(fold)][0] for fold in range(3)] == [2, 2, 2]
+    assert sorted(rows[f"fold{fold}"][1] for fold in range(3)) == pytest.approx([1.0, 226**0.5, 226**0.5])
+    assert [rows[f"fold{fold}"][0] for fold in range(3)] == [2, 2, 2]
 
 
 @pytest.mark.parametrize("extra", [{"group_by": ["batch", "sample"]}, {"aggregate": "sample", "group_by": "batch"}])

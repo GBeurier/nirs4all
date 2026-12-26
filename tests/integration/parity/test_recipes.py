@@ -1,0 +1,99 @@
+"""Every registered recipe runs, and its final predictions are those that nirs4all 1.10 measured.
+
+`fixtures/historical_dual_observations.json` holds what 1.10 predicted on the test rows. Core computes with numbers of
+64 bits and 1.10 used 32, so the points agree within `CLOSE`, and not to the last digit.
+"""
+
+import json
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from n4m import roles
+
+import nirs4all
+from nirs4all.data import DatasetConfigs
+
+from ._datasets import dataset_path
+from ._registry import PipelineCase, all_cases, by_tag, get
+
+pytestmark = [pytest.mark.parity, pytest.mark.slow]
+
+#: The target of the regressions goes from 0 to 140.
+CLOSE = 0.1
+#: Recipes whose numbers changed on purpose, with the reason.
+CHANGED = {
+    "baseline_savgol_rf_kfold": "a forest splits other values with numbers of 64 bits; Core equals scikit-learn",
+    "baseline_detrend_firstderiv_gbr": "the trees split other values with numbers of 64 bits; Core equals scikit-learn",
+    "concat_transform_pca_svd_plsr": "1.10 fitted PCA and SVD with other rows than those of the model; Core equals scikit-learn",
+    "sample_augmentation_gaussian": "the noise comes from the generator of Methods",
+    "sample_augmentation_chained": "the noise comes from the generator of Methods",
+    "sample_augmentation_after_savgol": "the noise comes from the generator of Methods",
+    "generator_sample_log_uniform_alpha": "1.10 drew the parameters without a seed",
+}
+
+
+@cache
+def _measured() -> dict[str, Any]:
+    source = Path(__file__).with_name("fixtures") / "historical_dual_observations.json"
+    cases: dict[str, Any] = json.loads(source.read_text(encoding="utf-8"))["cases"]
+    return cases
+
+
+def _run(case: PipelineCase, **options: Any) -> nirs4all.RunResult:
+    return nirs4all.run(case.pipeline, DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs), save_charts=False, verbose=0, **options)
+
+
+def _points(row: dict[str, Any]) -> dict[int, float]:
+    return dict(zip(np.asarray(row["sample_indices"]).tolist(), np.asarray(row["y_pred"], float).ravel(), strict=True))
+
+
+@pytest.mark.parametrize("case", all_cases(), ids=lambda case: case.name)
+def test_a_recipe_runs_and_predicts_as_before(case: PipelineCase) -> None:
+    result = _run(case, save_artifacts=False)
+    assert np.isfinite(result.cv_best_score if result.cv_best else result.final_score)
+    rows = [row for row in _measured().get(case.name, {}).get("final_rows", []) if row["partition"] == "test" and "sample_indices" in row]
+    winner = _measured().get(case.name, {}).get("direct_live_winner")
+    if winner:
+        rows = [row for row in rows if (row["config_name"], row["model_name"]) == (winner["config_name"], winner["model_name"])]
+    if len(rows) != 1 or case.name in CHANGED:
+        return
+    (now,) = (row for row in result.filter(partition="test", fold_id="final") if row["model_id"] == result.final["model_id"])
+    if case.task == "classification":  # 1.10 numbered the classes, and Core keeps their names.
+        assert now["scores"]["test"]["accuracy"] == pytest.approx(rows[0]["final_test_metrics"]["accuracy"], abs=0.01)
+        return
+    assert now["model_name"] == rows[0]["model_name"]
+    before, after = _points(rows[0]), _points(now)
+    assert before.keys() == after.keys()
+    np.testing.assert_allclose([after[row] for row in before], list(before.values()), rtol=0, atol=CLOSE)
+
+
+@pytest.mark.parametrize("case", by_tag("round_trip"), ids=lambda case: case.name)
+def test_the_file_of_a_recipe_predicts_as_its_result(case: PipelineCase, tmp_path: Path) -> None:
+    result = _run(case, workspace_path=tmp_path / "workspace")
+    data = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
+    from_file = nirs4all.predict(result.export(tmp_path / "model.n4a"), data).values
+    np.testing.assert_allclose(from_file, nirs4all.predict(result, data).values, rtol=1e-12)
+
+
+def test_a_file_trains_again_from_zero(tmp_path: Path) -> None:
+    (case,) = by_tag("retrain")
+    data = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
+    result = _run(case, workspace_path=tmp_path / "workspace")
+    again = nirs4all.retrain(result.export(tmp_path / "model.n4a"), data)
+    assert again.cv_best_score == pytest.approx(result.cv_best_score, rel=1e-12)
+    np.testing.assert_allclose(nirs4all.predict(again, data).values, nirs4all.predict(result, data).values, rtol=1e-9)
+
+
+@pytest.mark.parametrize("name", ["branch_separation_by_tag", "branch_separation_by_filter"])
+def test_a_filter_on_the_target_does_not_choose_the_model_of_new_rows(name: str) -> None:
+    """The branch of a new row would depend on the value to predict. One chain for both branches needs no choice."""
+    case = get(name)
+    data = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
+    with pytest.raises(ValueError, match="YOutlierFilter"):
+        nirs4all.run(case.pipeline, data, save_charts=False, verbose=0)
+    recipe = case.pipeline
+    next(step["branch"] for step in recipe if isinstance(step, dict) and "branch" in step)["steps"] = [roles.SNV()]
+    assert nirs4all.run(recipe, data, save_charts=False, verbose=0).num_predictions > 0

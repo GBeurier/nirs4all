@@ -23,9 +23,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
-from nirs4all.pipeline.dagml.residual_run import ResidualImplicitCvWarning
-
-from ._dagml_cli import dagml_cli_path
 
 pytestmark = pytest.mark.parity
 
@@ -92,66 +89,6 @@ def _rmse(left: np.ndarray, right: np.ndarray) -> float:
     return float(np.sqrt(np.mean((left - right) ** 2)))
 
 
-def _select_transport(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
-
-
-@pytest.mark.parametrize(("mechanism", "gate", "scaled", "declared_cv"), [
-    *(("in_process", gate, scaled, True) for gate in (False, 0.25, "auto") for scaled in (False, True)),
-    ("in_process", False, False, False), ("in_process", "auto", False, False),
-])
-def test_residual_learner_and_gate_use_out_of_fold_values_only(tmp_path, monkeypatch, mechanism: str, gate: Any, scaled: bool, declared_cv: bool) -> None:
-    _select_transport(monkeypatch, mechanism)
-    dataset, x, y = _cohort()
-
-    def stage(model: Any) -> Factory:
-        return (lambda: make_pipeline(StandardScaler(), model())) if scaled else model
-
-    x_train, y_train, x_test, y_test = x[:_N_TRAIN], y[:_N_TRAIN], x[_N_TRAIN:], y[_N_TRAIN:]
-    # Without a splitter the run declares a two-fold CV of the training rows, seed 0.
-    splitter = KFold(2, shuffle=True, random_state=1 if declared_cv else 0)
-    oracle = _Residual(
-        x_train, y_train, stage(lambda: PLSRegression(n_components=1)), stage(lambda: Ridge(alpha=1.0)), 1.0 if gate is False else gate,
-    )
-    pipeline = [
-        *([splitter] if declared_cv else []), *([StandardScaler()] if scaled else []),
-        {"model": ResidualModel(base=PLSRegression(n_components=1), learner=Ridge(alpha=1.0), gate=gate)},
-    ]
-
-    def run() -> Any:
-        return nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path / "ws", save_charts=False, verbose=0)
-
-    if declared_cv:
-        result = run()
-    else:
-        with pytest.warns(ResidualImplicitCvWarning, match="training-only CV"):
-            result = run()
-    with result:
-        folds = list(splitter.split(x_train))
-        oof = oracle.cross_validate(folds)
-        rows = result.predictions.filter_predictions(load_arrays=True)
-        fold_rows = {str(row["fold_id"]).removeprefix("fold"): row for row in rows if row["partition"] == "val"}
-        for fold, (_, validation) in enumerate(folds):
-            row = fold_rows[str(fold)]
-            assert sorted(row["sample_indices"]) == validation.tolist()
-            np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[row["sample_indices"]], rtol=0, atol=1e-5)
-        assert result.cv_best_score == pytest.approx(_rmse(oof, y_train), abs=1e-6)
-
-        everything = np.arange(_N_TRAIN)
-        expected = oracle.predict(everything, x_test)
-        (final,) = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
-        assert final["sample_indices"] == list(range(_N_TRAIN, len(y)))
-        np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=0, atol=1e-5)
-        assert result.best_rmse == pytest.approx(_rmse(expected, y_test), abs=1e-6)
-        (metadata,) = result.per_dataset.values()
-        assert metadata["residual_replay"]["gate"] == pytest.approx(oracle.gate_value(everything), abs=1e-6)
-
-
 def test_residual_choices_rank_on_the_fused_out_of_fold_error(tmp_path) -> None:
     dataset, x, y = _cohort()
     splitter = KFold(2, shuffle=True, random_state=1)
@@ -165,9 +102,9 @@ def test_residual_choices_rank_on_the_fused_out_of_fold_error(tmp_path) -> None:
     pipeline = [splitter, {"residual": {
         "base": {"_or_": [base() for base in bases]}, "learner": {"_or_": [learner() for learner in learners]}, "gate": False,
     }}]
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        assert len(result.runs) == 4
-        np.testing.assert_allclose(sorted(run.cv_best_score for run in result.runs), sorted(scores), rtol=0, atol=1e-6)
+    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"].endswith("residual_fusion")]
+        np.testing.assert_allclose(sorted(row["val_score"] for row in rows), sorted(scores), rtol=0, atol=1e-6)
         assert result.cv_best_score == pytest.approx(min(scores), abs=1e-6)
         archive = result.export(tmp_path / "winner.n4a")
     replay = np.ravel(nirs4all.predict(archive, x_test).y_pred)

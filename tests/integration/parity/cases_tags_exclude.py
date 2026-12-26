@@ -19,8 +19,6 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
-from nirs4all.operators.filters.native import NativeRoleFilter
-
 from ._registry import PipelineCase, register
 
 _TAG_EX = frozenset({"tag_exclude", "slow"})
@@ -28,7 +26,7 @@ _TAG_EX = frozenset({"tag_exclude", "slow"})
 
 def _factory_tag_only() -> list[Any]:
     return [
-        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.5), tag_name="y_iqr_outlier")},
+        {"tag": {"y_iqr_outlier": roles.YOutlierFilter(method="iqr", threshold=2.5)}},
         roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -40,17 +38,8 @@ register(
         name="tag_only_no_removal",
         description="Tag samples with `y_iqr_outlier` via YOutlierFilter (no removal), train PLSR on all rows. "
         "Tag persists in metadata for downstream analysis.",
-        keywords=("tag", "model"),
-        capabilities=(
-            "filter",
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_tag_only,
-        expected_min_predictions=3,
         tags=_TAG_EX,
     )
 )
@@ -69,17 +58,8 @@ register(
     PipelineCase(
         name="exclude_single_y_zscore",
         description="Exclude outliers per Y z-score (single filter, default mode) → SNV → PLSR.",
-        keywords=("exclude", "model"),
-        capabilities=(
-            "filter",
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_exclude_single,
-        expected_min_predictions=3,
         tags=_TAG_EX,
     )
 )
@@ -107,17 +87,8 @@ register(
         name="exclude_multi_any_y_and_x",
         description="Exclude samples flagged by EITHER Y zscore OR X Mahalanobis outlier filter (union, mode='any'). "
         "Exercises the multi-filter union path.",
-        keywords=("exclude", "model"),
-        capabilities=(
-            "filter",
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_exclude_multi_any,
-        expected_min_predictions=3,
         tags=_TAG_EX,
     )
 )
@@ -143,17 +114,8 @@ register(
         name="exclude_multi_all_y_and_x",
         description="Exclude samples flagged by BOTH Y zscore AND X Mahalanobis (intersection, mode='all'). "
         "Stricter exclusion: only consensus outliers are removed.",
-        keywords=("exclude", "model"),
-        capabilities=(
-            "filter",
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_exclude_multi_all,
-        expected_min_predictions=3,
         tags=_TAG_EX,
     )
 )
@@ -161,7 +123,7 @@ register(
 
 def _factory_tag_then_exclude() -> list[Any]:
     return [
-        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.0), tag_name="y_iqr_outlier")},
+        {"tag": {"y_iqr_outlier": roles.YOutlierFilter(method="iqr", threshold=2.0)}},
         {"exclude": [roles.YOutlierFilter(method="zscore", threshold=4.0)]},
         roles.SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
@@ -174,17 +136,8 @@ register(
         name="tag_then_exclude_combo",
         description="Tag moderate outliers (kept), exclude extreme outliers (removed). "
         "Tests independence of tag and exclude operations.",
-        keywords=("tag", "exclude", "model"),
-        capabilities=(
-            "filter",
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_tag_then_exclude,
-        expected_min_predictions=3,
         tags=_TAG_EX,
     )
 )
@@ -204,16 +157,8 @@ register(
         name="preprocessing_explicit_keyword",
         description="Two `{'preprocessing': ...}` explicit keyword steps before model — verifies that the "
         "preprocessing keyword is honored even when transformer instances are present without it.",
-        keywords=("preprocessing", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_preprocessing_explicit,
-        expected_min_predictions=3,
         tags=frozenset({"keywords", "fast"}),
     )
 )
@@ -232,16 +177,8 @@ register(
         name="preprocessing_fit_on_all",
         description="`fit_on_all: True` forces preprocessing to fit on train + val + test together "
         "(leakage-aware semantics — must be reproduced verbatim by the bridge).",
-        keywords=("preprocessing", "fit_on_all", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_fit_on_all,
-        expected_min_predictions=3,
         tags=frozenset({"keywords", "fast", "leakage_aware"}),
     )
 )
@@ -260,16 +197,8 @@ register(
         name="preprocessing_force_layout_2d",
         description="`force_layout: '2d'` pins the input tensor shape going into the preprocessor. "
         "Exercises the layout-coercion path.",
-        keywords=("preprocessing", "force_layout", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_force_layout,
-        expected_min_predictions=3,
         tags=frozenset({"keywords", "fast"}),
     )
 )

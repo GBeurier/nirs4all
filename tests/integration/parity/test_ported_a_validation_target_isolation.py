@@ -60,17 +60,18 @@ def test_validation_targets_never_reach_their_own_fold(tmp_path, recipe: str) ->
 
     def fold_predictions(targets: np.ndarray, label: str) -> dict[str, dict[int, float]]:
         with nirs4all.run(
-            _RECIPES[recipe], (x, targets), engine="dag-ml", workspace_path=tmp_path / label,
+            _RECIPES[recipe], (x, targets), workspace_path=tmp_path / label,
             save_artifacts=False, save_charts=False, verbose=0,
         ) as result:
-            rows = [row for row in result.predictions.filter_predictions(partition="val", load_arrays=True) if str(row["fold_id"]).removeprefix("fold").isdigit()]
-        points = {str(row["fold_id"]).removeprefix("fold"): dict(zip(row["sample_indices"], np.ravel(row["y_pred"]).tolist(), strict=True)) for row in rows if row["branch_id"] is None}
-        assert points.keys() == {"0", "1", "2"}
+            last = result.cv_best["model_id"]
+            rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in {"fold0", "fold1", "fold2"}]
+        points = {row["fold_id"]: dict(zip(row["sample_indices"], np.ravel(row["y_pred"]).tolist(), strict=True)) for row in rows if row["model_id"] == last}
+        assert points.keys() == {"fold0", "fold1", "fold2"}
         return points
 
     before, after = fold_predictions(y, "before"), fold_predictions(altered, "after")
-    assert sorted(before["0"]) == changed_rows.tolist()
-    np.testing.assert_allclose([after["0"][row] for row in before["0"]], list(before["0"].values()), rtol=0, atol=1e-9)
+    assert sorted(before["fold0"]) == changed_rows.tolist()
+    np.testing.assert_allclose([after["fold0"][row] for row in before["fold0"]], list(before["fold0"].values()), rtol=0, atol=1e-9)
     # The altered rows train the other folds, so their predictions must move.
-    for fold in ("1", "2"):
+    for fold in ("fold1", "fold2"):
         assert max(abs(after[fold][row] - value) for row, value in before[fold].items()) > 1

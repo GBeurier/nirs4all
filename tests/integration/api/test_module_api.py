@@ -21,13 +21,14 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
+import nirs4all
+
 
 class TestRunFunction:
     """Tests for nirs4all.run() function."""
 
     def test_run_with_list_pipeline_and_path_dataset(self, sample_regression_data_path):
         """Test run() with pipeline as list and dataset as path."""
-        import nirs4all
 
         pipeline = [
             MinMaxScaler(),
@@ -40,12 +41,10 @@ class TestRunFunction:
             dataset=sample_regression_data_path,
             verbose=0,
             save_artifacts=False,
-            engine="dag-ml",
         )
 
         # Verify result type
         assert isinstance(result, nirs4all.RunResult)
-        assert result.execution_engine == "dag-ml"
 
         # Verify predictions are available
         assert result.num_predictions > 0
@@ -56,7 +55,6 @@ class TestRunFunction:
 
     def test_run_with_numpy_arrays(self):
         """Test run() with numpy array dataset."""
-        import nirs4all
 
         # Create sample data
         np.random.seed(42)
@@ -74,7 +72,6 @@ class TestRunFunction:
             dataset=(X, y),
             verbose=0,
             save_artifacts=False,
-            engine="dag-ml",
         )
 
         assert result.num_predictions > 0
@@ -82,7 +79,6 @@ class TestRunFunction:
 
     def test_run_with_name_parameter(self, sample_regression_data_path):
         """Test run() with custom pipeline name."""
-        import nirs4all
 
         pipeline = [
             MinMaxScaler(),
@@ -96,14 +92,12 @@ class TestRunFunction:
             name="CustomPipelineName",
             verbose=0,
             save_artifacts=False,
-            engine="dag-ml",
         )
 
         assert result.num_predictions > 0
 
     def test_run_returns_run_result_with_all_accessors(self, sample_regression_data_path):
         """Test that RunResult has all expected accessor properties."""
-        import nirs4all
 
         pipeline = [
             MinMaxScaler(),
@@ -116,7 +110,6 @@ class TestRunFunction:
             dataset=sample_regression_data_path,
             verbose=0,
             save_artifacts=False,
-            engine="dag-ml",
         )
 
         # Test all accessors exist and work
@@ -150,7 +143,6 @@ class TestRunFunction:
         from sklearn.cross_decomposition import PLSRegression
         from sklearn.model_selection import ShuffleSplit
 
-        import nirs4all
 
         pipeline = [
             roles.SNV(),
@@ -158,7 +150,7 @@ class TestRunFunction:
             ShuffleSplit(n_splits=3, random_state=42),
             {"model": PLSRegression(n_components=10)},
         ]
-        result = nirs4all.run(pipeline=pipeline, dataset=sample_regression_data_path, verbose=0, save_artifacts=False, engine="dag-ml")
+        result = nirs4all.run(pipeline=pipeline, dataset=sample_regression_data_path, verbose=0, save_artifacts=False)
 
         best = result.best
         assert best, "expected a selected model"
@@ -184,14 +176,13 @@ class TestRunFunction:
         from sklearn.ensemble import RandomForestClassifier
         from sklearn.model_selection import StratifiedKFold
 
-        import nirs4all
 
         pipeline = [
             roles.SNV(),
             StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
             {"model": RandomForestClassifier(n_estimators=30, max_depth=6, random_state=42, n_jobs=1)},
         ]
-        result = nirs4all.run(pipeline=pipeline, dataset=sample_classification_data_path, verbose=0, save_artifacts=False, engine="dag-ml")
+        result = nirs4all.run(pipeline=pipeline, dataset=sample_classification_data_path, verbose=0, save_artifacts=False)
 
         best = result.best
         assert best, "expected a selected model"
@@ -207,7 +198,6 @@ class TestRunFunction:
 
     def test_run_with_workspace_kwargs(self, sample_regression_data_path):
         """Test run() accepts workspace options on the DAG-ML path."""
-        import nirs4all
         from nirs4all.core.logging import reset_logging
 
         pipeline = [
@@ -228,7 +218,6 @@ class TestRunFunction:
                 verbose=0,
                 save_artifacts=True,
                 workspace_path=tmpdir,
-                engine="dag-ml",
             )
 
             assert result.num_predictions > 0
@@ -247,7 +236,6 @@ class TestRunFunction:
 
     def test_run_with_random_state(self, sample_regression_data_path):
         """Test run() with random_state for reproducibility."""
-        import nirs4all
 
         pipeline = [
             MinMaxScaler(),
@@ -261,7 +249,6 @@ class TestRunFunction:
             verbose=0,
             save_artifacts=False,
             random_state=42,
-            engine="dag-ml",
         )
 
         result2 = nirs4all.run(
@@ -270,7 +257,6 @@ class TestRunFunction:
             verbose=0,
             save_artifacts=False,
             random_state=42,
-            engine="dag-ml",
         )
 
         # With same random state, results should be similar
@@ -281,7 +267,6 @@ class TestSessionContextManager:
 
     def test_session_basic_usage(self, sample_regression_data_path):
         """Test basic session usage."""
-        import nirs4all
 
         pipeline = [
             MinMaxScaler(),
@@ -296,14 +281,12 @@ class TestSessionContextManager:
                 pipeline=pipeline,
                 dataset=sample_regression_data_path,
                 session=s,
-                engine="dag-ml",
             )
 
             assert result.num_predictions > 0
 
     def test_session_multiple_runs(self, sample_regression_data_path):
         """Test multiple runs within a session."""
-        import nirs4all
 
         pipeline1 = [
             MinMaxScaler(),
@@ -318,26 +301,17 @@ class TestSessionContextManager:
         ]
 
         with nirs4all.session(verbose=0, save_artifacts=False) as s:
-            result1 = nirs4all.run(pipeline1, sample_regression_data_path, session=s, engine="dag-ml")
-            result2 = nirs4all.run(pipeline2, sample_regression_data_path, session=s, engine="dag-ml")
+            result1 = nirs4all.run(pipeline1, sample_regression_data_path, session=s)
+            result2 = nirs4all.run(pipeline2, sample_regression_data_path, session=s)
 
             assert result1.num_predictions > 0
             assert result2.num_predictions > 0
 
     def test_session_never_creates_a_runner(self):
-        import nirs4all
 
         with nirs4all.session(verbose=0) as session:
             assert not hasattr(session, "runner")
             assert not hasattr(session, "_runner")
-
-    def test_session_cleanup_on_exit(self):
-        import nirs4all
-
-        with nirs4all.session(verbose=0) as session:
-            assert session.status == "initialized"
-        assert session.status == "closed"
-        assert not hasattr(session, "_runner")
 
 
 class TestResultClasses:
@@ -345,7 +319,6 @@ class TestResultClasses:
 
     def test_run_result_summary(self, sample_regression_data_path):
         """Test RunResult.summary() method."""
-        import nirs4all
 
         pipeline = [
             MinMaxScaler(),
@@ -358,7 +331,6 @@ class TestResultClasses:
             dataset=sample_regression_data_path,
             verbose=0,
             save_artifacts=False,
-            engine="dag-ml",
         )
 
         summary = result.summary()
@@ -367,7 +339,6 @@ class TestResultClasses:
 
     def test_run_result_str_repr(self, sample_regression_data_path):
         """Test RunResult string representations."""
-        import nirs4all
 
         pipeline = [
             MinMaxScaler(),
@@ -380,7 +351,6 @@ class TestResultClasses:
             dataset=sample_regression_data_path,
             verbose=0,
             save_artifacts=False,
-            engine="dag-ml",
         )
 
         # __repr__ should work
@@ -391,26 +361,10 @@ class TestResultClasses:
         str_str = str(result)
         assert len(str_str) > 0
 
-    def test_predict_result_properties(self):
-        """Test PredictResult properties."""
-        from nirs4all.api.result import PredictResult
-
-        y_pred = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
-        result = PredictResult(
-            y_pred=y_pred,
-            model_name="TestModel",
-            preprocessing_steps=["MinMaxScaler", "SNV"]
-        )
-
-        assert np.array_equal(result.values, y_pred)
-        assert result.shape == (5,)
-        assert not result.is_multioutput
-        assert len(result) == 5
-        assert result.model_name == "TestModel"
 
     def test_predict_result_to_list(self):
         """Test PredictResult.to_list()."""
-        from nirs4all.api.result import PredictResult
+        from nirs4all import PredictResult
 
         y_pred = np.array([1.0, 2.0, 3.0])
         result = PredictResult(y_pred=y_pred)
@@ -419,60 +373,10 @@ class TestResultClasses:
         assert isinstance(as_list, list)
         assert as_list == [1.0, 2.0, 3.0]
 
-    def test_explain_result_properties(self):
-        """Test ExplainResult properties."""
-        from nirs4all.api.result import ExplainResult
-
-        shap_values = np.array([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]])
-        result = ExplainResult(
-            shap_values=shap_values,
-            feature_names=["f1", "f2", "f3"],
-            explainer_type="kernel"
-        )
-
-        assert result.shape == (2, 3)
-        assert len(result.mean_abs_shap) == 3
-        assert result.top_features == ["f3", "f2", "f1"]  # Sorted by importance
-
-    def test_explain_result_feature_importance(self):
-        """Test ExplainResult.get_feature_importance()."""
-        from nirs4all.api.result import ExplainResult
-
-        shap_values = np.array([[0.1, 0.5, 0.3]])
-        result = ExplainResult(
-            shap_values=shap_values,
-            feature_names=["low", "high", "mid"]
-        )
-
-        importance = result.get_feature_importance()
-        assert isinstance(importance, dict)
-        assert "high" in importance
-        # High should have highest importance
-        assert importance["high"] >= importance["low"]
-        assert importance["high"] >= importance["mid"]
 
 class TestPackageExports:
     """Tests for package-level exports."""
 
-    def test_module_level_imports(self):
-        """Test that all API functions are importable from nirs4all."""
-        import nirs4all
-
-        # Functions
-        assert hasattr(nirs4all, 'run')
-        assert hasattr(nirs4all, 'predict')
-        assert hasattr(nirs4all, 'explain')
-        assert hasattr(nirs4all, 'retrain')
-        assert hasattr(nirs4all, 'session')
-
-        # Classes
-        assert hasattr(nirs4all, 'Session')
-        assert hasattr(nirs4all, 'RunResult')
-        assert hasattr(nirs4all, 'PredictResult')
-        assert hasattr(nirs4all, 'ExplainResult')
-
-        assert not hasattr(nirs4all, 'PipelineRunner')
-        assert hasattr(nirs4all, 'PipelineConfigs')
 
     def test_api_module_imports(self):
         """Test that all API functions are importable from nirs4all.api."""

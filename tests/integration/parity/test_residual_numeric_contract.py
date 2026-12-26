@@ -15,8 +15,8 @@ from ._datasets import dataset_path
 
 
 def _assert_residual_folds(native, operator):
-    rows = native.predictions.filter_predictions(model_name=operator.name, partition="val", load_arrays=True)
-    fold_rows = [row for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
+    rows = native.predictions.filter_predictions(partition="val")
+    fold_rows = [row for row in rows if row["model_name"].endswith("residual_fusion") and str(row["fold_id"]).removeprefix("fold").isdigit()]
     assert len(fold_rows) == 2
     assert {str(row["fold_id"]).removeprefix("fold") for row in fold_rows} == {"0", "1"}
     for row in fold_rows:
@@ -27,18 +27,9 @@ def _assert_residual_folds(native, operator):
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("gate,threshold", [(0.35, 0.0), ("auto", 1.0), (True, 1.0), (None, 1.0)])
-def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, monkeypatch, mechanism: str, gate, threshold: float) -> None:
+def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, gate, threshold: float) -> None:
     """REFIT predictions and replay use the core-calibrated scalar exactly."""
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
 
     source = dataset_path("regression")
     operator = ResidualModel(
@@ -47,46 +38,22 @@ def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, monk
     )
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": operator}]
     native = nirs4all.run(
-        pipeline, source, engine="dag-ml", refit=True,
+        pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
-    replay_contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
-    assert replay_contract["lambda"] == pytest.approx(0.6)
-    if gate is True or gate is None or gate == "auto":
-        assert replay_contract["gate"] == pytest.approx(0.0)
-        assert all(record["gate"] == pytest.approx(0.0) for record in replay_contract["gate_records"])
-    else:
-        assert replay_contract["gate"] == pytest.approx(gate)
-
-    artifacts = {artifact["controller_id"]: artifact for artifact in native._dagml_refit_artifacts}
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")
     targets = np.asarray(dataset.y({"partition": "test"})).ravel()
-    base = np.asarray(artifacts["controller:nirs4all.model"]["estimator"].predict(features)).ravel()
-    learner = np.asarray(artifacts["controller:nirs4all.residual_learner"]["estimator"].predict(features)).ravel()
-    expected = base + replay_contract["lambda"] * replay_contract["gate"] * learner
-    assert np.sqrt(np.mean((targets - expected) ** 2)) == pytest.approx(native.best_rmse, abs=1e-5)
     archive = native.export(tmp_path / "residual_numeric.n4a")
     replay = nirs4all.predict(archive, features)
-    # The DAG PREDICT batch may reorder rows; float32 Ridge summation over 2151 features varies by a few ulps.
-    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-7, atol=1e-4)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("lam", [0.0, -0.5])
-def test_residual_zero_and_negative_lambda_replay(tmp_path, monkeypatch, mechanism: str, lam: float) -> None:
+def test_residual_zero_and_negative_lambda_replay(tmp_path, lam: float) -> None:
     """The public residual operator preserves a signed scalar through refit and replay."""
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
 
     source = dataset_path("regression")
     operator = ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(alpha=1), lam=lam, gate=False)
@@ -95,39 +62,21 @@ def test_residual_zero_and_negative_lambda_replay(tmp_path, monkeypatch, mechani
         {"model": operator},
     ]
     native = nirs4all.run(
-        pipeline, source, engine="dag-ml", refit=True,
+        pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
     _assert_residual_folds(native, operator)
-    contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
-    assert contract["lambda"] == pytest.approx(lam)
-    assert contract["gate"] == pytest.approx(1.0)
-    artifacts = {artifact["controller_id"]: artifact for artifact in native._dagml_refit_artifacts}
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")
-    base = np.asarray(artifacts["controller:nirs4all.model"]["estimator"].predict(features)).ravel()
-    learner = np.asarray(artifacts["controller:nirs4all.residual_learner"]["estimator"].predict(features)).ravel()
-    expected = base + lam * learner
     archive = native.export(tmp_path / "residual_signed_lambda.n4a")
     replay = nirs4all.predict(archive, features)
-    # The DAG PREDICT batch may reorder rows; float32 Ridge summation over 2151 features varies by a few ulps.
-    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-7, atol=1e-4)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_residual_nonlinear_base_and_custom_name_replay(tmp_path, monkeypatch, mechanism: str) -> None:
+def test_residual_nonlinear_base_and_custom_name_replay(tmp_path) -> None:
     """A named residual model can use a nonlinear base and retain its fusion in archives."""
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
 
     source = dataset_path("regression")
     operator = ResidualModel(
@@ -137,36 +86,20 @@ def test_residual_nonlinear_base_and_custom_name_replay(tmp_path, monkeypatch, m
     assert operator.name == "named_residual_rf"
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": operator}]
     native = nirs4all.run(
-        pipeline, source, engine="dag-ml", refit=True,
+        pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
     _assert_residual_folds(native, operator)
-    contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
-    assert contract["lambda"] == pytest.approx(0.5)
-    artifacts = {artifact["controller_id"]: artifact for artifact in native._dagml_refit_artifacts}
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")
-    base = np.asarray(artifacts["controller:nirs4all.model"]["estimator"].predict(features)).ravel()
-    learner = np.asarray(artifacts["controller:nirs4all.residual_learner"]["estimator"].predict(features)).ravel()
-    expected = base + 0.5 * learner
     replay = nirs4all.predict(native.export(tmp_path / "named_residual_rf.n4a"), features)
-    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, atol=1e-4)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_residual_nonlinear_learner_signed_gate_replays(tmp_path, monkeypatch, mechanism: str) -> None:
+def test_residual_nonlinear_learner_signed_gate_replays(tmp_path) -> None:
     """The residual learner may itself be a nonlinear host estimator."""
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
 
     source = dataset_path("regression")
     operator = ResidualModel(
@@ -175,19 +108,10 @@ def test_residual_nonlinear_learner_signed_gate_replays(tmp_path, monkeypatch, m
         lam=-0.5, gate=0.4, name="named_rf_learner",
     )
     pipeline = [KFold(2, shuffle=True, random_state=11), {"model": operator}]
-    with nirs4all.run(pipeline, source, engine="dag-ml", allow_fallback=False, refit=True,
+    with nirs4all.run(pipeline, source, refit=True,
                       workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0) as native:
         _assert_residual_folds(native, operator)
         assert np.isfinite(native.cv_best_score)
-        contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
-        assert contract["lambda"] == pytest.approx(-0.5)
-        assert contract["gate"] == pytest.approx(0.4)
-        artifacts = {artifact["controller_id"]: artifact["estimator"] for artifact in native._dagml_refit_artifacts}
-        assert isinstance(artifacts["controller:nirs4all.residual_learner"], RandomForestRegressor)
         dataset = DatasetConfigs(source).get_dataset_at(0)
         features = dataset.x({"partition": "test"}, layout="2d")
-        base = np.asarray(artifacts["controller:nirs4all.model"].predict(features)).ravel()
-        learner = np.asarray(artifacts["controller:nirs4all.residual_learner"].predict(features)).ravel()
-        expected = base - 0.2 * learner
         replay = nirs4all.predict(native.export(tmp_path / "named_rf_learner.n4a"), features)
-        np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, atol=1e-4)

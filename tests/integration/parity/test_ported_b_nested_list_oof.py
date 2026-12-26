@@ -18,8 +18,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 
-from ._dagml_cli import dagml_cli_path
-
 pytestmark = [pytest.mark.parity]
 
 _CV = KFold(2)
@@ -37,16 +35,9 @@ _RECIPES: dict[str, tuple[list[Any], list[Any]]] = {
 }
 
 
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("recipe", list(_RECIPES))
-def test_nested_list_fits_inside_each_fold_and_replays_the_best_model(tmp_path, monkeypatch, mechanism: str, recipe: str) -> None:
+def test_nested_list_fits_inside_each_fold_and_replays_the_best_model(tmp_path, recipe: str) -> None:
     """Transforms learn on fold training rows, and the lowest OOF error chooses the refit."""
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
     rng = np.random.default_rng(123)
     # Unequal column scales make a transform learned on the wrong rows visible.
     x = rng.normal(size=(18, 8)) * np.arange(1, 9)
@@ -60,10 +51,10 @@ def test_nested_list_fits_inside_each_fold_and_replays_the_best_model(tmp_path, 
             values[validation] = clone(estimator).fit(x[train], y[train]).predict(x[validation])
     errors = [np.sqrt(np.mean((y - values) ** 2)) for values in oof]
 
-    with nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+    with nirs4all.run(pipeline, (x, y), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions(partition="val")
         for fold, (_, validation) in enumerate(folds):
-            shown = [row for row in rows if str(row["fold_id"]) == str(fold)]
+            shown = [row for row in rows if str(row["fold_id"]) == f"fold{fold}"]
             assert len(shown) == len(estimators)
             assert all(sorted(row["sample_indices"]) == sorted(validation) for row in shown)
             gaps = np.asarray([[np.abs(np.ravel(row["y_pred"]) - values[row["sample_indices"]]).max() for values in oof] for row in shown])

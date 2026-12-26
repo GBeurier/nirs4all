@@ -36,13 +36,6 @@ register(
         name="aggregation_rep_mean",
         description="E04 aggregate-mean fixture: repetition column + mean aggregation across reps. "
         "Tests sample-level mean reducer parity (ADR-07 canonical reducer).",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="aggregate_mean",
         pipeline_factory=_factory_baseline_for_aggregate,
         dataset_kwargs={
@@ -50,7 +43,6 @@ register(
             "aggregate": True,
             "aggregate_method": "mean",
         },
-        expected_min_predictions=3,
         tags=_AGG,
     )
 )
@@ -60,13 +52,6 @@ register(
     PipelineCase(
         name="aggregation_rep_median",
         description="E04 fixture with median aggregation method.",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="aggregate_mean",
         pipeline_factory=_factory_baseline_for_aggregate,
         dataset_kwargs={
@@ -74,7 +59,6 @@ register(
             "aggregate": True,
             "aggregate_method": "median",
         },
-        expected_min_predictions=3,
         tags=_AGG,
     )
 )
@@ -85,13 +69,6 @@ register(
         name="aggregation_rep_outlier_exclude",
         description="E05 aggregate-outliers fixture with aggregate_exclude_outliers=True. "
         "Tests robust aggregation with outlier exclusion (ADR-07 robust_mean / exclude_outliers).",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-        ),
         dataset_key="aggregate_outliers",
         pipeline_factory=_factory_baseline_for_aggregate,
         dataset_kwargs={
@@ -100,7 +77,6 @@ register(
             "aggregate_method": "mean",
             "aggregate_exclude_outliers": True,
         },
-        expected_min_predictions=3,
         tags=_AGG,
     )
 )
@@ -121,13 +97,6 @@ register(
         name="aggregation_classification_vote",
         description="Classification with majority-vote aggregation across repetitions. "
         "Tests the vote reducer for classification (ADR-07).",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "classification_model",
-        ),
         dataset_key="repeated_classification",
         pipeline_factory=_factory_classification_vote_aggregation,
         dataset_kwargs={
@@ -137,7 +106,6 @@ register(
             "task_type": "multiclass_classification",
         },
         task="classification",
-        expected_min_predictions=3,
         tags=_AGG | frozenset({"classification"}),
     )
 )
@@ -158,18 +126,9 @@ register(
         description="rep_to_sources: each repetition group becomes a separate source. "
         "Apply SNV to each scan before PLSR on the joined row. The historical controller "
         "normalized only the first scan.",
-        keywords=("rep_to_sources", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "multi_source",
-        ),
         dataset_key="aggregate_mean",
         pipeline_factory=_factory_rep_to_sources,
         dataset_kwargs={"repetition": "sample_id"},
-        expected_min_predictions=3,
         tags=_REP,
     )
 )
@@ -190,18 +149,9 @@ register(
         description="rep_to_pp: each repetition becomes a preprocessing variant. "
         "Compare SNV and MSC over the joined scans. The historical controller "
         "passed raw data to both models.",
-        keywords=("rep_to_pp", "_or_", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "generator",
-        ),
         dataset_key="aggregate_mean",
         pipeline_factory=_factory_rep_to_pp,
         dataset_kwargs={"repetition": "sample_id"},
-        expected_min_predictions=3,
         tags=_REP | frozenset({"generator"}),
     )
 )

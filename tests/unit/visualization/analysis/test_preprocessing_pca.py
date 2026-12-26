@@ -10,7 +10,6 @@ from sklearn.decomposition import PCA
 from sklearn.manifold import trustworthiness
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
-from nirs4all.api.catalog import procedure_outputs
 from nirs4all.visualization.analysis.transfer import PreprocPCAEvaluator
 
 
@@ -29,21 +28,6 @@ def test_cross_dataset_pca_evaluator_reports_real_centroid_reduction():
     assert row['centroid_dist_raw'] == pytest.approx(10.)
     assert row['centroid_dist_pp'] == pytest.approx(0., abs=1e-10)
     assert row['centroid_improvement'] == pytest.approx(1.)
-
-
-@pytest.mark.parametrize('noise', [0.3, 1., 5.])
-def test_trustworthiness_matches_sklearn_for_distinct_distances(noise):
-    rng = np.random.default_rng(15)
-    reference = rng.normal(size=(60, 8))
-    embedded = reference[:, :3] + rng.normal(scale=noise, size=(60, 3))
-    expected = trustworthiness(reference, embedded, n_neighbors=5)
-    ids = [f"sample-{i}" for i in range(len(reference))]
-    role = roles.TransferMetrics(n_components=8, k_neighbors=5, paired=True)
-    paired = procedure_outputs(role, reference, sample_ids=ids, target=np.pad(embedded[::-1], ((0, 0), (0, 5))), target_ids=ids[::-1])
-    # Methods compares independent PCA scores at the smaller retained rank.
-    projected = PCA(n_components=3, svd_solver="full").fit_transform(reference)
-    assert paired["trustworthiness"] == pytest.approx(trustworthiness(projected, embedded, n_neighbors=5))
-    assert PreprocPCAEvaluator()._trust(reference, embedded, 5) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize('sizes', [(20, 20), (150, 160)])

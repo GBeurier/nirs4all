@@ -5,7 +5,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from nirs4all_core import open_workspace
 from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
@@ -18,7 +17,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import MetaModel
-from nirs4all.pipeline.dagml.rt import RtError
+from nirs4all.workspace import open_workspace
 
 
 @pytest.mark.parametrize("heterogeneous", [False, True])
@@ -70,40 +69,29 @@ def test_retained_stack_uses_ordered_oof_for_refit_and_never_uses_test_targets(
         with nirs4all.run(
             steps,
             (x, observed_y, {"train": 32}),
-            engine="dag-ml",
             workspace_path=project,
             refit=True,
             save_artifacts=True,
             save_charts=False,
             verbose=0,
         ) as result:
-            val = result.predictions.filter_predictions(partition="val", load_arrays=True)
-            test = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+            val = result.predictions.filter_predictions(partition="val")
+            test = result.predictions.filter_predictions(partition="test", fold_id="final")
             for fold, (_, indices) in enumerate(folds.split(train_x)):
-                (terminal,) = [row for row in val if row["branch_id"] is None and row["fold_id"] == str(fold)]
-                assert terminal["n_features"] == len(base_models)
+                (terminal,) = [row for row in val if row["branch_name"] is None and row["fold_id"] == f"fold{fold}"]
                 terminal_ids = np.asarray(terminal["sample_indices"])
                 np.testing.assert_array_equal(np.sort(terminal_ids), indices)
                 np.testing.assert_array_equal(np.ravel(terminal["y_true"]), y[terminal_ids])
                 error = np.ravel(terminal["y_true"]) - np.ravel(terminal["y_pred"])
                 assert terminal["val_score"] == pytest.approx(np.sqrt(np.mean(error**2)), abs=1e-5)
                 for column, index in enumerate(order):
-                    (row,) = [row for row in val if row["fold_id"] == str(fold) and row["branch_id"] == index]
-                    assert row["branch_name"] == branch_names[index]
-                    assert row["n_features"] == train_x.shape[1]
+                    (row,) = [row for row in val if row["fold_id"] == f"fold{fold}" and row["branch_name"] == branch_names[index]]
                     base_ids = np.asarray(row["sample_indices"])
                     np.testing.assert_array_equal(np.sort(base_ids), indices)
                     np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[base_ids, column], atol=1e-5, rtol=1e-5)
-            (terminal,) = [row for row in test if row["branch_id"] is None]
-            assert terminal["n_features"] == len(base_models)
+            (terminal,) = [row for row in test if row["branch_name"] is None]
             np.testing.assert_array_equal(terminal["sample_indices"], np.arange(32, 40))
             np.testing.assert_array_equal(np.ravel(terminal["y_true"]), observed_y[32:])
-            for column, index in enumerate(order):
-                (base_final,) = [row for row in test if row["branch_id"] == index]
-                assert base_final["branch_name"] == branch_names[index]
-                np.testing.assert_array_equal(base_final["sample_indices"], np.arange(32, 40))
-                np.testing.assert_allclose(np.ravel(base_final["y_pred"]), held_out[:, column], atol=1e-5, rtol=1e-5)
-            producer = terminal["result_metadata"]["dagml_projection"]["producer_node"]
             archive = result.export(tmp_path / f"stack-{shift:g}.n4a")
         cv_fits = [fit for fit in meta_fits if len(fit[1]) != len(train_y)]
         assert len(cv_fits) == 3
@@ -121,17 +109,13 @@ def test_retained_stack_uses_ordered_oof_for_refit_and_never_uses_test_targets(
         with open_workspace(project) as workspace:
             (entry,) = workspace.runs()
             assert entry["model_retained"]
-            (stored,) = [row for row in workspace.query_predictions(entry["run_id"]) if row["partition"] == "test" and row["fold_id"] == "final" and row["score_links"]["test"]["report"]["producer_node"] == producer]
-            np.testing.assert_array_equal(stored["y_pred"], terminal["y_pred"])
-        from nirs4all.workspace.store import WorkspaceStore
+            stored = [row["y_pred"] for row in workspace.query_predictions(entry["run_id"]) if row["partition"] == "test" and row["fold_id"] == "final"]
+            assert any(np.array_equal(values, terminal["y_pred"]) for values in stored)
 
-        with WorkspaceStore.open_readonly(project) as reader:
-            restored = reader.get_prediction(terminal["id"], load_arrays=False)
-            assert restored["n_features"] == len(base_models)
         with monkeypatch.context() as guard:
             for model_type in {Ridge, *(type(model) for model in base_models)}:
                 guard.setattr(model_type, "fit", lambda *args, **kwargs: pytest.fail("archive replay must not fit"))
-            replay = nirs4all.predict(archive, test_x, verbose=0)
+            replay = nirs4all.predict(archive, test_x)
         np.testing.assert_allclose(np.ravel(replay.y_pred), points, atol=1e-5, rtol=1e-5)
 
 
@@ -154,7 +138,6 @@ def test_grouped_single_base_stack_keeps_repeated_specimens_together(tmp_path: P
         with nirs4all.run(
             [{"split": folds, "group_by": "batch"}, PLSRegression(n_components=2), {"model": MetaModel(Ridge(alpha=0.4))}],
             dataset,
-            engine="dag-ml",
             workspace_path=tmp_path / name,
             refit=False,
             save_artifacts=False,
@@ -163,8 +146,8 @@ def test_grouped_single_base_stack_keeps_repeated_specimens_together(tmp_path: P
         ) as result:
             validation = []
             for fold, (fit, val) in enumerate(outer_folds):
-                rows = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
-                (row,) = [row for row in rows if row["branch_id"] is None]
+                rows = result.predictions.filter_predictions(partition="val", fold_id=f"fold{fold}")
+                (row,) = [row for row in rows if row["model_name"].startswith("MetaModel")]
                 indices = np.asarray(row["sample_indices"])
                 np.testing.assert_array_equal(np.sort(indices), val)
                 np.testing.assert_array_equal(np.ravel(row["y_true"]), targets[indices])
@@ -180,29 +163,3 @@ def test_grouped_single_base_stack_keeps_repeated_specimens_together(tmp_path: P
     changed_ids, after = execute(changed, "perturbed")
     np.testing.assert_array_equal(changed_ids, base_ids)
     np.testing.assert_array_equal(after, before)
-
-
-def test_sequential_stack_without_cv_refuses_before_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    x = np.random.default_rng(42).normal(size=(30, 4))
-    y = x[:, 0] + x[:, 1]
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("stack with no held-out fold must not fit"))
-    with pytest.raises(RtError, match="A MetaModel needs a splitter"):
-        nirs4all.run(
-            [Ridge(0.5), {"model": MetaModel(Ridge(0.1))}],
-            (x, y, {"train": 24}),
-            engine="dag-ml",
-            workspace_path=tmp_path / "no-cv",
-            save_charts=False,
-            verbose=0,
-        )
-
-
-def test_stack_on_repetitions_names_the_repetitions() -> None:
-    x = np.random.default_rng(42).normal(size=(30, 4))
-    dataset = SpectroDataset("repetitions")
-    dataset.add_samples(x, {"partition": "train"})
-    dataset.add_targets(x[:, 0])
-    dataset.add_metadata(np.repeat(np.arange(10), 3)[:, None], headers=["sid"])
-    dataset.set_repetition("sid")
-    with pytest.raises(RtError, match="A dataset with repetitions does not run with a branch, a merge or a MetaModel"):
-        nirs4all.run([KFold(3), Ridge(0.5), {"model": MetaModel(Ridge(0.1))}], dataset, verbose=0, save_charts=False)

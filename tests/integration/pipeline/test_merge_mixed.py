@@ -23,20 +23,12 @@ from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
+import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 
 # Mark all tests in this module as sklearn-only (no deep learning dependencies)
 pytestmark = pytest.mark.sklearn
 
-def _make_runner(tmp_path) -> PipelineRunner:
-    """Create an xdist-safe PipelineRunner with isolated workspace."""
-    return PipelineRunner(
-        workspace_path=tmp_path / "workspace",
-        verbose=0,
-        save_artifacts=False,
-    )
 
 def create_test_dataset(n_samples: int = 100, n_features: int = 50, seed: int = 42) -> SpectroDataset:
     """Create a synthetic dataset for integration testing.
@@ -79,14 +71,10 @@ class TestMixedFeaturesPredictions:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_pred0_feat1"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_mixed_features_branch0_predictions_branch1(self, tmp_path):
         """Test merging features from branch 0, predictions from branch 1."""
@@ -105,14 +93,10 @@ class TestMixedFeaturesPredictions:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_feat0_pred1"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_mixed_three_branches(self, tmp_path):
         """Test mixed merge with 3 branches: predictions from 0, features from 1 and 2."""
@@ -132,14 +116,10 @@ class TestMixedFeaturesPredictions:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_3branch"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_mixed_multiple_predictions_single_features(self, tmp_path):
         """Test mixed merge with predictions from multiple branches, features from one."""
@@ -159,14 +139,10 @@ class TestMixedFeaturesPredictions:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_multi_pred"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMixedWithPerBranchConfig:
     """Test mixed merge combined with per-branch prediction configuration."""
@@ -193,14 +169,10 @@ class TestMixedWithPerBranchConfig:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_best_selection"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_mixed_with_aggregation(self, tmp_path):
         """Test mixed merge with mean aggregation for predictions."""
@@ -223,14 +195,10 @@ class TestMixedWithPerBranchConfig:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_aggregation"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestAsymmetricBranches:
     """Test asymmetric branch scenarios (models in some, not others)."""
@@ -249,18 +217,12 @@ class TestAsymmetricBranches:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
 
         # Should raise an error about missing predictions with resolution suggestion
-        with pytest.raises(RuntimeError) as exc_info:
-            runner.run(
-                PipelineConfigs(pipeline, "test_asymmetric_error"),
-                dataset
-            )
+        with pytest.raises(ValueError) as exc_info:
+            nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        # Check that error message contains helpful information
-        error_msg = str(exc_info.value)
-        assert "MERGE-E010" in error_msg or "MERGE-E011" in error_msg
+        assert "has no model" in str(exc_info.value)
 
     def test_asymmetric_resolved_with_mixed_merge(self, tmp_path):
         """Test that asymmetric branches work correctly with mixed merge."""
@@ -279,14 +241,10 @@ class TestAsymmetricBranches:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_asymmetric_resolved"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestDifferentFeatureDimensions:
     """Test branches with different output feature dimensions.
@@ -315,14 +273,10 @@ class TestDifferentFeatureDimensions:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_diff_pca_dims"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_different_dims_without_shape_mismatch_config(self, tmp_path):
         """Test that different dimensions work without any on_shape_mismatch config.
@@ -342,14 +296,10 @@ class TestDifferentFeatureDimensions:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_allow_shape_mismatch"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestDifferentModelCounts:
     """Test branches with different numbers of models."""
@@ -376,14 +326,10 @@ class TestDifferentModelCounts:
             {"model": LinearRegression()}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_asymmetric_model_counts"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_asymmetric_model_counts_with_aggregation(self, tmp_path):
         """Test different aggregation strategies for branches with different model counts."""
@@ -412,14 +358,10 @@ class TestDifferentModelCounts:
             {"model": LinearRegression()}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_asymmetric_counts_agg"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMixedWithIncludeOriginal:
     """Test mixed merge with include_original flag."""
@@ -442,14 +384,10 @@ class TestMixedWithIncludeOriginal:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_with_original"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestComplexAsymmetricScenarios:
     """Test complex real-world asymmetric scenarios."""
@@ -486,14 +424,10 @@ class TestComplexAsymmetricScenarios:
             {"model": Ridge(alpha=0.5)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_spectral_plus_features"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_ensemble_path_vs_feature_path(self, tmp_path):
         """Test scenario: ensemble models vs feature engineering.
@@ -526,14 +460,10 @@ class TestComplexAsymmetricScenarios:
             {"model": LinearRegression()}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_ensemble_vs_features"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMixedMergeOnMissing:
     """Test on_missing handling with mixed merge."""
@@ -556,14 +486,10 @@ class TestMixedMergeOnMissing:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = _make_runner(tmp_path)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_on_missing_skip"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
         # Should complete (branch 1 predictions skipped)
-        assert predictions is not None
+        assert result is not None
 
     def test_mixed_on_missing_warn(self, tmp_path):
         """Test that on_missing='warn' logs warnings with mixed merge."""
@@ -582,18 +508,10 @@ class TestMixedMergeOnMissing:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(
-            workspace_path=tmp_path / "workspace",
-            verbose=1,
-            save_artifacts=False,
-        )
 
         with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
-            predictions, per_dataset = runner.run(
-                PipelineConfigs(pipeline, "test_mixed_on_missing_warn"),
-                dataset
-            )
+            result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
         # Should complete with warning
-        assert predictions is not None
+        assert result is not None

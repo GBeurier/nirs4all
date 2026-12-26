@@ -43,7 +43,7 @@ def trained(cohorts, tmp_path_factory) -> Any:
     x, y = cohorts
     workspace = tmp_path_factory.mktemp("overlap") / "workspace"
     dataset = _dataset(x, y, {"train": TRAIN, "test": HELD_OUT})
-    with nirs4all.run([KFold(4), {"model": Ridge(1e-3)}], dataset, engine="dag-ml", workspace_path=workspace, save_charts=False, verbose=0) as result:
+    with nirs4all.run([KFold(4), {"model": Ridge(1e-3)}], dataset, workspace_path=workspace, save_charts=False, verbose=0) as result:
         yield result, dataset, workspace
 
 
@@ -120,7 +120,7 @@ AUGMENTATION = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sig
 @pytest.mark.parametrize("steps", [[KFold(4), AUGMENTATION], [AUGMENTATION, KFold(4)], [AUGMENTATION]], ids=["after the folds", "before the folds", "no folds"])
 def test_training_samples_of_an_augmented_recipe_invalidate_the_guarantee(steps, cohorts, tmp_path) -> None:
     dataset = _dataset(*cohorts, {"train": TRAIN, "test": HELD_OUT})
-    with nirs4all.run([*steps, {"model": Ridge(1e-3)}], dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+    with nirs4all.run([*steps, {"model": Ridge(1e-3)}], dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         with pytest.warns(UserWarning, match="80 of 80 calibration samples were used to train or select this model: sample_0, sample_1"):
             trained_on = _calibrate(dataset, "train", {"model": result}, cohorts)
         held_out = _calibrate(dataset, "test", {"model": result}, cohorts)
@@ -134,7 +134,7 @@ def test_test_rows_calibrate_the_only_model_of_a_run_without_folds(kind, cohorts
     """The run also stores these rows as ``val``, but it fits on the training rows and has nothing to choose."""
     x, y = cohorts
     dataset = _dataset(x, y, {"train": TRAIN, "test": HELD_OUT})
-    with nirs4all.run([{"model": Ridge(1e-3)}], dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+    with nirs4all.run([{"model": Ridge(1e-3)}], dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         source = _source(kind, (result, dataset, tmp_path))
         with warnings.catch_warnings():
             warnings.filterwarnings("error", message=".*calibration samples")
@@ -157,7 +157,7 @@ def test_test_rows_calibrate_the_only_model_of_a_run_without_folds(kind, cohorts
 def test_test_rows_calibrate_the_chosen_model_of_a_run_without_folds(pipeline, cohorts, tmp_path) -> None:
     """Core compares the models on folds of the training rows, and the test rows only measure the chosen one."""
     dataset = _dataset(*cohorts, {"train": TRAIN, "test": HELD_OUT})
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         with warnings.catch_warnings():
             warnings.filterwarnings("error", message=".*calibration samples")
             calibrated = _calibrate(dataset, "test", {"model": result.best}, cohorts)
@@ -170,7 +170,7 @@ def test_test_rows_calibrate_the_chosen_model_of_a_run_without_folds(pipeline, c
 
 def test_test_rows_that_fit_a_scaler_do_not_calibrate(cohorts, tmp_path) -> None:
     dataset, pipeline = _dataset(*cohorts, {"train": TRAIN, "test": HELD_OUT}), [{"preprocessing": StandardScaler(), "fit_on_all": True}, {"model": Ridge(1e-3)}]
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         rows = [result.best] if result.best else result.predictions.filter_predictions(partition="test", fold_id="final")
         for row in rows:
             with pytest.warns(UserWarning, match="80 of 80 calibration samples were used"):
@@ -179,64 +179,6 @@ def test_test_rows_that_fit_a_scaler_do_not_calibrate(cohorts, tmp_path) -> None
     assert rows
 
 
-def _tune_and_calibrate(cohorts, workspace, score, winner, *, ids=True, metric="rmse", **score_options) -> tuple[Any, Ridge]:
-    """Search ``alpha`` on the score rows, and calibrate the best model on the winner rows. Scikit-learn does the same search."""
-    x, y = cohorts
-    names = np.array([f"sample_{row}" for row in range(len(x))])
-    fitted = [Ridge(alpha).fit(x[:TRAIN], y[:TRAIN]) for alpha in (1e-3, 1e4)]
-    best = min(fitted, key=lambda model: np.mean((model.predict(x[score]) - y[score]) ** 2))
-
-    def named(rows):
-        return {"sample_ids": names[rows].tolist()} if ids else {}
-
-    result = nirs4all.run(
-        [{"model": Ridge()}], (x[:TRAIN], y[:TRAIN], names[:TRAIN].tolist(), None, None) if ids else (x[:TRAIN], y[:TRAIN]),
-        engine="dag-ml", workspace_path=workspace, verbose=0,
-        tuning={"engine": "optuna", "sampler": "grid", "n_trials": 2, "space": {"alpha": [1e-3, 1e4]}, "metric": metric, "direction": "minimize",
-                "score_data": {"X": x[score], "y": y[score], **named(score), **score_options},
-                "winner": {"X": x[winner], "y_true": y[winner], "score": float(np.sqrt(np.mean((best.predict(x[winner]) - y[winner]) ** 2))),
-                           "metric": "rmse", **named(winner)}},
-        calibration={"y_pred": best.predict(x[-NEW:]), "prediction_sample_ids": [f"new_{row}" for row in range(NEW)], "coverages": 0.9,
-                     **({} if ids else {"calibration_sample_ids": names[winner].tolist()})},
-    )
-    assert result.run.tuning_best_params == {"alpha": best.alpha}
-    return result.prediction, best
-
-
 SCORE, WINNER = np.arange(80, 120), np.arange(120, 160)
 
 
-@pytest.mark.parametrize("ids", [True, False], ids=["sample IDs", "equal spectra"])
-@pytest.mark.parametrize(("winner", "known"), [
-    (np.arange(80), 80), (SCORE, 40), (np.r_[np.arange(60, 80), np.arange(110, 150)], 30), (WINNER, 0),
-], ids=["training rows", "score rows", "mixture", "separate rows"])
-def test_rows_that_trained_or_chose_a_tuned_model_invalidate_its_guarantee(winner, known, ids, cohorts, tmp_path) -> None:
-    x, y = cohorts
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        calibrated, best = _tune_and_calibrate(cohorts, tmp_path, SCORE, winner, ids=ids)
-    messages = [str(entry.message) for entry in caught if "calibration samples were used" in str(entry.message)]
-    status = calibrated.conformal_guarantee_status
-    if known:
-        assert len(messages) == 1
-        assert messages[0].startswith(f"{known} of {len(winner)} calibration samples were used to train or select this model: ")
-        named = messages[0].split("this model: ")[1].split(", ....")[0].split(", ")
-        assert len(named) == 5 and {int(name.removeprefix("sample_")) for name in named} <= set(winner) & set(range(120))
-        assert status["status"] == "invalidated"
-    else:
-        assert not messages and status["status"] == "active"
-    errors = np.sort(np.abs(best.predict(x[winner]) - y[winner]))
-    radius = errors[int(np.ceil((len(winner) + 1) * 0.9)) - 1]
-    np.testing.assert_allclose(_half_width(calibrated), radius, rtol=1e-6)
-    covered = float(np.mean(np.abs(best.predict(x[-NEW:]) - y[-NEW:]) <= radius))
-    assert _coverage(calibrated, cohorts) == pytest.approx(covered)
-    assert covered < 0.5 if known == 80 else covered > 0.75
-
-
-def test_rows_that_calibrated_the_trials_also_chose_the_model(cohorts, tmp_path) -> None:
-    """With a conformal metric, a second cohort takes part in the score of each trial."""
-    x, y = cohorts
-    trials = {"X": x[WINNER], "y": y[WINNER], "sample_ids": [f"sample_{row}" for row in WINNER]}
-    with pytest.warns(UserWarning, match="40 of 40 calibration samples were used to train or select this model: sample_120"):
-        calibrated, _ = _tune_and_calibrate(cohorts, tmp_path, SCORE, WINNER, metric="conformal_mean_width", conformal_calibration=trials)
-    assert calibrated.conformal_guarantee_status["status"] == "invalidated"

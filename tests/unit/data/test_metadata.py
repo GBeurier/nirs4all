@@ -446,4 +446,3 @@ class TestMetadataLoading:
         assert 'quality' in dataset.metadata_columns
         quality_values = dataset.metadata_column('quality')
         assert len(quality_values) == 15
-

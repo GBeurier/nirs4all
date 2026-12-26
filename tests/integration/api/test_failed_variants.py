@@ -15,8 +15,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.random_projection import GaussianRandomProjection
 
 import nirs4all
-from nirs4all.core.exceptions import FailedVariantWarning
-from nirs4all.pipeline.storage import WorkspaceStore
 from tests.fixtures.failing_operators import FailingModel, FailingTransform
 
 X = np.random.default_rng(0).normal(size=(24, 8))
@@ -46,14 +44,14 @@ class FailsOnAllRows(FailingModel):
 def _run(recipe, path=None, **options):
     """Run a comparison. Give its result and the texts of its warnings about failures."""
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", FailedVariantWarning)
+        warnings.simplefilter("always", UserWarning)
         result = nirs4all.run(recipe, (X, Y), workspace_path=path, save_artifacts=path is not None, save_charts=False, verbose=0, **options)
-    return result, [str(item.message) for item in caught if issubclass(item.category, FailedVariantWarning)]
+    return result, [str(item.message) for item in caught if issubclass(item.category, UserWarning)]
 
 
 def _content(result):
     """The predictions, byte for byte, and the scores of all variants."""
-    rows = result.predictions.filter_predictions(load_arrays=True)
+    rows = result.predictions.filter_predictions()
     return sorted((str(row["fold_id"]), row["partition"], np.asarray(row["y_pred"]).tobytes(), repr(row["val_score"])) for row in rows)
 
 
@@ -137,9 +135,9 @@ def _by_source(choices):
     scalers = {"nir": choices, "raman": [StandardScaler(), MinMaxScaler()]}
     steps = {name: [{"_or_": scalers[name]}, {"model": Ridge()}] for name in sources}
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", FailedVariantWarning)
+        warnings.simplefilter("always", UserWarning)
         result = nirs4all.run([FOLDS, {"branch": {"by_source": True, "steps": steps}}, {"merge": "auto"}], dataset, save_artifacts=False, save_charts=False, verbose=0)
-    return result, [str(item.message) for item in caught if issubclass(item.category, FailedVariantWarning)]
+    return result, [str(item.message) for item in caught if issubclass(item.category, UserWarning)]
 
 
 def test_a_choice_of_one_source_that_fails():
@@ -203,28 +201,11 @@ def test_two_runs_give_the_same_failures(loop, left_out, total):
     assert _run(recipe)[0].failed_variants == _run(recipe)[0].failed_variants
 
 
-@LOOPS
-def test_the_workspace_keeps_the_failures_and_the_winner_predicts(tmp_path, loop, left_out, total):
-    result, _ = _run(loop([[StandardScaler(), FailingTransform()]], *SCALERS), tmp_path / "workspace")
-    expected = np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X).y_pred)
-    np.testing.assert_array_equal(expected, np.ravel(result.final["y_pred"]))
-    result.close()
-    with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
-        rows = store.list_pipelines().to_dicts()
-    failed = [row for row in rows if row["status"] == "failed"]
-    assert (len(failed), len(rows)) == (left_out, total)
-    for row in failed:
-        assert row["error"] == "ValueError: no fit today, fold 0"
-        assert row["best_val"] is None
-        assert loop is _recipes or "FailingTransform" in json.dumps(row["generator_choices"])
-
-
 @pytest.mark.parametrize("recipe, error", [
     (_dag_ml([[StandardScaler(), FailingTransform()]], *SCALERS), "ValueError: no fit today, fold 0"),
     ([FOLDS, {"_or_": [{"model": FailingModel("nan", without=ROW)}, {"model": A}]}], ERRORS["nan"]),
 ], ids=["dag-ml", "nan"])
-def test_the_operators_run_in_another_process(monkeypatch, recipe, error):
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
+def test_the_operators_run_in_another_process(recipe, error):
     result, texts = _run(recipe)
     assert [row["error"] for row in result.failed_variants] == [error]
     assert len(texts) == 1

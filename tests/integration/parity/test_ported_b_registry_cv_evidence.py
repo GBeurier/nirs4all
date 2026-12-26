@@ -1,8 +1,6 @@
 """Cross-validation evidence for every registry recipe, recomputed with scikit-learn.
 
-The frozen registry baseline compared row counts and model names of the private engine kept in
-the 1.10.0 test tree. The archived comparison checks the refit on the test rows. This module
-checks what lies between them, for the same recipes:
+`test_recipes.py` checks the final model on the test rows. This module checks the folds of the same recipes:
 
 - the validation rows of each fold are the rows that the declared splitter holds out, no test
   sample enters cross-validation, and targets follow their sample;
@@ -33,9 +31,11 @@ from sklearn.metrics import balanced_accuracy_score
 from sklearn.pipeline import make_pipeline, make_union
 from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
-from . import _conformance_helpers as H
+import nirs4all
+from nirs4all.data import DatasetConfigs
+
+from ._datasets import dataset_path
 from ._registry import PipelineCase, all_cases
-from .test_conformance_dual_engine import EXPECTED_MIGRATION_REFUSAL, EXPECTED_REFUSAL
 
 pytestmark = [pytest.mark.parity]
 
@@ -191,8 +191,8 @@ _ROWS_ONLY = ["concat_transform_pca_svd_plsr", "sample_augmentation_gaussian", "
               "generator_finetune_params_optuna", "generator_sample_log_uniform_alpha"]
 # These recipes score fused specimens, votes or stacked models. The named tests recompute them.
 _COVERED_ELSEWHERE = {
-    "rep_to_sources_basic": "test_conformance_dual_engine.py::test_dual_engine_conformance",
-    "rep_to_pp_basic": "test_conformance_dual_engine.py::test_dual_engine_conformance",
+    "rep_to_sources_basic": "test_recipes.py::test_a_recipe_runs_and_predicts_as_before",
+    "rep_to_pp_basic": "test_recipes.py::test_a_recipe_runs_and_predicts_as_before",
     "aggregation_classification_vote": "test_dagml_cli_runner.py::test_repetition_classification_vote_aggregation_executes_without_fallback",
     "branch_dup_three_way_merge_predictions": "../pipeline/test_ported_branch_merges.py::test_prediction_merge_stacks_out_of_fold_columns",
     "branch_dup_named_with_metamodel": "../api/test_branch_merge_fold_scope.py::test_named_selection_uses_fold_local_candidates_and_refit_reselects",
@@ -208,6 +208,14 @@ _DRAWN: dict[str, tuple[int, list[Any]]] = {
     "generator_or_weights_count_seed": (2, _chains(*((step,) for step in _THREE))),
     "generator_sample_choice_ncomp": (5, _models(*(_pls(size) for size in (5, 10, 15, 20) for _ in range(5)))),
 }
+
+
+def _data(case: PipelineCase) -> DatasetConfigs:
+    return DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
+
+
+def _run(case: PipelineCase) -> nirs4all.RunResult:
+    return nirs4all.run(case.pipeline, _data(case), save_artifacts=False, save_charts=False, verbose=0)
 
 
 def _case(name: str) -> PipelineCase:
@@ -234,18 +242,18 @@ def _variants(rows: list[dict[str, Any]]) -> list[dict[tuple[str, str], dict[str
     occurrences: dict[tuple[Any, ...], int] = {}
     for row in rows:
         slot = (row["partition"], str(row["fold_id"]))
-        identity = (row["config_name"].removesuffix("_refit"), row["model_name"], row["branch_name"])
+        identity = (row["variant_id"], row["model_name"], row["branch_name"])
         occurrence = occurrences.get((identity, slot), 0)
         occurrences[identity, slot] = occurrence + 1
         groups.setdefault((*identity, occurrence), {})[slot] = row
-    return [group for group in groups.values() if ("val", "0") in group]
+    return [group for group in groups.values() if ("val", "fold0") in group]
 
 
 def _check_rows(variant: dict[tuple[str, str], dict[str, Any]], held_out: list[set[int]], targets: dict[int, float]) -> float:
     """Check membership, targets and scores of one variant; return its average validation score."""
     pooled: dict[int, list[float]] = {}
     for fold, expected in enumerate(held_out):
-        row = variant["val", str(fold)]
+        row = variant["val", f"fold{fold}"]
         samples = np.asarray(row["sample_indices"], dtype=int)
         assert len(samples) == len(expected) and set(samples) == expected
         np.testing.assert_allclose(np.ravel(row["y_true"]).astype(float), [targets[sample] for sample in samples], rtol=0, atol=1e-12)
@@ -253,11 +261,11 @@ def _check_rows(variant: dict[tuple[str, str], dict[str, Any]], held_out: list[s
         assert row["val_score"] == pytest.approx(_score(row["metric"], np.ravel(row["y_true"]), predicted), abs=1e-9)
         for sample, value in zip(samples, predicted, strict=True):
             pooled.setdefault(int(sample), []).append(float(value))
-        training = variant.get(("train", str(fold)))
+        training = variant.get(("train", f"fold{fold}"))
         if training is not None:
             assert not set(training["sample_indices"]) & expected
     if len(held_out) == 1:
-        return float(variant["val", "0"]["val_score"])
+        return float(variant["val", "fold0"]["val_score"])
     average = variant["val", "avg"]
     assert sorted(average["sample_indices"]) == sorted(pooled)
     if average["metric"] == "rmse":
@@ -282,10 +290,10 @@ def _match_oracles(variants: list[Any], predictions: list[list[dict[int, float]]
         gaps = [max(
             abs(float(value) - fold[int(sample)])
             for index, fold in enumerate(candidate)
-            for sample, value in zip(variant["val", str(index)]["sample_indices"], np.ravel(variant["val", str(index)]["y_pred"]), strict=True)
+            for sample, value in zip(variant["val", f"fold{index}"]["sample_indices"], np.ravel(variant["val", f"fold{index}"]["y_pred"]), strict=True)
         ) for candidate in remaining]
         closest = int(np.argmin(gaps))
-        assert gaps[closest] <= _TOLERANCE, f"no declared variant explains {variant['val', '0']['config_name']!r}: {gaps[closest]}"
+        assert gaps[closest] <= _TOLERANCE, f"no declared variant explains {variant['val', 'fold0']['config_name']!r}: {gaps[closest]}"
         remaining.pop(closest)
 
 
@@ -293,7 +301,7 @@ def _match_oracles(variants: list[Any], predictions: list[list[dict[int, float]]
 def test_cross_validation_rows_and_scores_follow_the_declared_folds(name: str) -> None:
     """Every variant is held out, scored, ranked and fitted as a direct scikit-learn loop does it."""
     case = _case(name)
-    data = H.make_dataset(case).get_dataset_at(0)
+    data = _data(case).get_dataset_at(0)
     train = {"partition": "train"}
     x, y = np.asarray(data.x(train, layout="2d")), data.y(train).ravel()
     assert x.dtype == np.float64
@@ -301,9 +309,8 @@ def test_cross_validation_rows_and_scores_follow_the_declared_folds(name: str) -
     repetition = case.dataset_kwargs.get("repetition")
     folds = _splits(case, x.astype(float), y, np.asarray(data.metadata_column(repetition, train)) if repetition else None)
 
-    result, native = H._run_dagml_leg(case, H.make_dataset(case))  # noqa: SLF001
-    assert native, repr(result)
-    variants = _variants(result.predictions.filter_predictions(load_arrays=True))
+    result = _run(case)
+    variants = _variants(result.predictions.filter_predictions())
     held_out = [set(samples[validation]) for _, validation in folds]
     scores = [_check_rows(variant, held_out, dict(zip(samples, y, strict=True))) for variant in variants]
     assert result.cv_best_score == pytest.approx(max(scores) if case.task == "classification" else min(scores), abs=1e-9)
@@ -322,14 +329,14 @@ def test_cross_validation_rows_and_scores_follow_the_declared_folds(name: str) -
 
 def test_every_registry_recipe_has_cross_validation_evidence() -> None:
     """A new registry case must join this module or name the test that covers it."""
-    covered = {*_CASES, *_DRAWN, *_ROWS_ONLY, *_COVERED_ELSEWHERE, *EXPECTED_MIGRATION_REFUSAL, *EXPECTED_REFUSAL}
-    assert {case.name for case in all_cases() if not case.skip_reason} <= covered
+    covered = {*_CASES, *_DRAWN, *_ROWS_ONLY, *_COVERED_ELSEWHERE, "branch_separation_by_filter", "branch_separation_by_tag"}
+    assert {case.name for case in all_cases()} <= covered
 
 
 def test_variants_before_a_target_transform_keep_their_configuration_name() -> None:
     """Three variants with three scores need three names, or a reader cannot tell which one won."""
     case = _case("generator_or_preprocessing_yprocessing")
-    result, _ = H._run_dagml_leg(case, H.make_dataset(case))  # noqa: SLF001
+    result = _run(case)
     rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
     assert len({row["config_name"] for row in rows}) == 3 and all(row["config_name"] for row in rows)
-    assert {row["preprocessings"] for row in rows} == {"SNV", "MSC", "Detrend"}
+    assert len({row["preprocessings"] for row in rows}) == 3

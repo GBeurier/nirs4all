@@ -25,7 +25,7 @@ def test_explanation_figures_are_saved_and_shown_only_on_request(visible: bool, 
 
     x = np.random.default_rng(7).normal(size=(30, 40))
     y = x[:, 3] - 2 * x[:, 20]
-    with nirs4all.run([MinMaxScaler(), PLSRegression(3)], (x, y), engine="dag-ml", workspace_path=tmp_path / "project", save_charts=False, verbose=0) as result:
+    with nirs4all.run([MinMaxScaler(), PLSRegression(3)], (x, y), workspace_path=tmp_path / "project", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
     shown: list[Any] = []
     # Without a screen no figure is ever shown, which would hide a wrong call.

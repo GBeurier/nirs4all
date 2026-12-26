@@ -7,8 +7,8 @@ from sklearn.cross_decomposition import PLSRegression
 import nirs4all
 
 PLS = "sklearn.cross_decomposition.PLSRegression"
-CLASS = "'{}' cannot be imported. Check the names of the module and of the class"
-PARAMETER = "n_componentz.*'n_components'"
+CLASS = '"{}".* is not a Methods operator'
+PARAMETER = "unexpected keyword argument 'n_componentz'"
 
 
 @pytest.mark.parametrize("step, message", [

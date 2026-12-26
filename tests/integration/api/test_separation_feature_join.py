@@ -16,22 +16,12 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import ResidualModel
+from tests._core_reads import score_set
 
 
 @pytest.mark.sklearn
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("keyed", [False, True], ids=["shared", "per-site"])
-def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keyed: bool, mechanism: str) -> None:
-    if mechanism == "subprocess" and sys.platform == "win32":
-        pytest.skip("the adapter launcher of dag-ml-cli is a shell script")
-    if mechanism == "subprocess":
-        from tests.integration.parity._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
+def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keyed: bool) -> None:
 
     X = np.random.default_rng(59).normal(size=(30, 5)).astype(np.float32)
     X[:, 0] = np.arange(len(X))
@@ -64,17 +54,15 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
         fits.append((scaler.with_std, tuple(sorted(X[:, 0]))))
         return fit(scaler, X, *args, **kwargs)
 
-    if mechanism == "in_process":
-        monkeypatch.setattr(StandardScaler, "fit", observe_fit)
+    monkeypatch.setattr(StandardScaler, "fit", observe_fit)
     steps = {"east": [StandardScaler()], "west": [StandardScaler(with_std=False)]} if keyed else [StandardScaler()]
     pipeline = [splitter, {"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}, {"model": Ridge()}]
     archive = tmp_path / "joined.n4a"
-    result = nirs4all.run(pipeline, data, engine="dag-ml", refit=True, workspace_path=tmp_path / "workspace", verbose=0)
+    result = nirs4all.run(pipeline, data, refit=True, workspace_path=tmp_path / "workspace", verbose=0)
     assert isinstance(result, nirs4all.RunResult)
     with result:
-        if mechanism == "in_process":
-            scopes = [ids for ids, _ in folds] + [train]
-            assert Counter(fits) == Counter((std, tuple(sorted(ids[sites[ids] == site]))) for ids in scopes for site, std in with_std.items())
+        scopes = [ids for ids, _ in folds] + [train]
+        assert Counter(fits) == Counter((std, tuple(sorted(ids[sites[ids] == site]))) for ids in scopes for site, std in with_std.items())
         rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
         held_out: dict[int, list[float]] = defaultdict(list)
 
@@ -86,8 +74,8 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
             np.testing.assert_allclose(np.ravel(row["y_pred"]), expected[ids], rtol=1e-5, atol=1e-5)
 
         for i, (fit_ids, val_ids) in enumerate(folds):
-            check_row(str(i), "train", fit_ids, reference[i])
-            check_row(str(i), "val", val_ids, reference[i])
+            check_row(f"fold{i}", "train", fit_ids, reference[i])
+            check_row(f"fold{i}", "val", val_ids, reference[i])
             for sample in val_ids:
                 held_out[sample].append(reference[i][sample])
         pooled = np.full(len(X), np.nan)
@@ -97,13 +85,7 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
         check_row("avg", "val", validation, pooled)
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((pooled[validation] - y[validation]) ** 2)), abs=1e-5)
         check_row("final", "test", test, refit)
-        assert result._dagml_score_set
-        assert result._dagml_refit_artifacts and len(result._dagml_refit_artifacts) == 1
-        branches = result._dagml_refit_artifacts[0]["estimator"].chain.branches
-        assert len(branches) == 2
-        for selector, chain in branches:
-            own = train[sites[train] == selector["metadata"]["site"]]
-            np.testing.assert_allclose(chain.steps[0].mean_, X[own].mean(axis=0, dtype=np.float64))
+        assert score_set(result)
         result.export(archive)
 
     def forbid_fit(*args: Any, **kwargs: Any) -> None:
@@ -116,7 +98,7 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
     np.testing.assert_allclose(np.ravel(replay.y_pred), refit[reverse], rtol=1e-5, atol=1e-5)
     with pytest.raises((ValueError, RuntimeError), match="metadata|site"):
         nirs4all.predict(archive, X[reverse])
-    with pytest.raises((ValueError, DagMlRuntimeError), match="no branch|unknown.*site"):
+    with pytest.raises((ValueError, DagMlRuntimeError), match="branch by metadata `site` has no group"):
         nirs4all.predict(archive, {"X": X[reverse], "metadata": {"site": ["unknown", *sites[reverse[1:]]]}})
 
 
@@ -160,8 +142,7 @@ def test_split_design_uses_metadata_chain_only_before_split(tmp_path: Path, afte
     result = nirs4all.run([*pipeline, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, refit=False)
     assert isinstance(result, nirs4all.RunResult)
     with result:
-        assert not result._dagml_refit_artifacts
-        row, = result.predictions.filter_predictions(fold_id="0", partition="val", load_arrays=True)
+        row, = result.predictions.filter_predictions(fold_id="fold0", partition="val")
         ids = row["sample_indices"]
         np.testing.assert_array_equal(sorted(ids), sorted(val))
         np.testing.assert_allclose(np.ravel(row["y_pred"])[np.argsort(ids)], expected[np.argsort(val)], rtol=2e-5, atol=2e-5)
@@ -185,7 +166,7 @@ def test_single_training_site_keeps_its_replay_contract(tmp_path: Path) -> None:
     reference = Ridge().fit(scaler.transform(X[:20]), y[:20]).predict(scaler.transform(X[20:]))
     replay = nirs4all.predict(archive, {"X": X[20:], "metadata": {"site": ["east"] * 4}})
     np.testing.assert_allclose(np.ravel(replay.y_pred), reference, atol=1e-5)
-    with pytest.raises((ValueError, DagMlRuntimeError), match="no branch|unknown.*site"):
+    with pytest.raises((ValueError, DagMlRuntimeError), match="branch by metadata `site` has no group"):
         nirs4all.predict(archive, {"X": X[20:], "metadata": {"site": ["west"] * 4}})
 
 
@@ -276,5 +257,5 @@ def test_sites_with_different_feature_counts_are_never_joined(tmp_path: Path, mo
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
     steps = {"east": [SelectKBest(f_regression, k=2)], "west": [SelectKBest(f_regression, k=3)]}
     pipeline = [KFold(3), {"branch": {"by_metadata": "site", "steps": steps}}, {"merge": "concat"}, {"model": Ridge()}]
-    with pytest.raises((ValueError, DagMlRuntimeError), match="branches produced different feature widths"):
+    with pytest.raises((ValueError, DagMlRuntimeError), match="cannot put the rows together"):
         nirs4all.run(pipeline, data, workspace_path=tmp_path, save_charts=False, verbose=0)

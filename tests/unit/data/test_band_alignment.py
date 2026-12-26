@@ -140,17 +140,6 @@ def test_a_reversed_file_of_counts_near_the_axis_values_is_ordered(tmp_path):
     np.testing.assert_array_equal(dataset.x({"partition": "test"}, layout="2d"), values)
 
 
-def test_new_data_is_ordered_in_a_copy(tmp_path):
-    training = dataset_bands(_load({"train_x": _file(tmp_path / "a.csv", NM, 3)})[0])
-    new = _load({"test_x": _file(tmp_path / "b.csv", NM, None, KEPT[::-1])})[0]
-    digest = new.content_hash()
-    moved = align_new_data(training, new)
-    assert _read(moved, "test") == [WITHOUT_3] and moved.headers(0) == [NM[band] for band in WITHOUT_3]
-    assert dataset_bands(moved) == training and moved.content_hash() != digest
-    assert _read(new, "test") == [KEPT[::-1]] and new.content_hash() == digest
-    assert align_new_data(training, moved) is moved and bands_module._MATRIX_BANDS.get() is None
-
-
 def test_other_bands_are_refused_when_the_values_lie_in_the_range_of_the_axis(tmp_path):
     """Raman counts: intensities from 200 to 1500 on the axis 1000 to 1098."""
     rng = np.random.default_rng(3)

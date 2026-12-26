@@ -95,5 +95,5 @@ def test_keys_that_no_run_reads_are_named_and_the_others_are_kept():
 def test_a_split_by_a_missing_column_is_refused_before_training(monkeypatch, splitter):
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
 
-    with pytest.raises(ValueError, match=r"'batch' not found\. Available: \['groups'\]"):
+    with pytest.raises(ValueError, match=r"no column `batch`; it has: `groups`"):
         _run({"split": splitter, "group_by": "batch"}, FORMS["dict"](LABELS))

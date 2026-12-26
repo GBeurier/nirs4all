@@ -3,13 +3,8 @@ name: Methods installed package ABI
 'on':
   pull_request:
     paths:
-    - nirs4all/api/native_*.py
-    - nirs4all/api/run.py
-    - nirs4all/pipeline/dagml/**
+    - nirs4all/api/**
     - tests/unit/operators/methods/**
-    - tests/unit/api/test_native_witness.py
-    - tests/unit/pipeline/dagml/test_terminal_predict_lowerer.py
-    - tests/integration/api/test_native_methods_witness.py
     - pyproject.toml
     - .github/workflows/methods-installed.yml
   workflow_dispatch:

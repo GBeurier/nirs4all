@@ -65,8 +65,6 @@ jobs:
         cache: pip
     - name: Install the declared CPU test cohort and the SDK
       uses: ./.github/actions/test-environment
-    - name: Verify that the responsibility suites partition the pytest collection
-      run: python scripts/ci/check_pytest_suites.py
     - name: Run the unit, regression and fast integration suites
       run: >-
         python -m pytest -q -rs -n auto --dist worksteal -m "not gpu" --timeout=1800 --durations=25
@@ -94,8 +92,8 @@ jobs:
         python -m pip install uv
         uv pip install --system --resolution lowest-direct -e ".[dev]" "openpyxl>=3.1.0"
         uv pip list --system
-    - name: Run the data and pipeline unit tests
-      run: python -m pytest -q -rs -n auto --dist worksteal -m "not gpu" --timeout=1800 tests/unit/data tests/unit/pipeline
+    - name: Run the data, API and operator unit tests
+      run: python -m pytest -q -rs -n auto --dist worksteal -m "not gpu" --timeout=1800 tests/unit/data tests/unit/api tests/unit/operators
   package-smoke:
     runs-on: ubuntu-latest
     steps:

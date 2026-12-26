@@ -26,10 +26,9 @@ def test_a_loaded_session_retrains_and_uses_the_new_model(tmp_path, monkeypatch,
         result = session.retrain((X, -5 * y), mode=mode, verbose=0)
         new = session.predict(X).y_pred.ravel()
         saved = session.save("second.n4a")
-        assert session.history[-1]["dataset"] == "in-memory"
-        assert session.status == "trained"
+        assert session.is_trained
 
     assert np.corrcoef(old, new)[0, 1] < -0.9
-    np.testing.assert_allclose(new, nirs4all.predict(result.best, X).y_pred.ravel())
+    np.testing.assert_allclose(new, nirs4all.predict(result.best if mode == "full" else result, X).y_pred.ravel())
     np.testing.assert_allclose(new, nirs4all.predict(saved, X).y_pred.ravel())
     assert path.read_bytes() == before

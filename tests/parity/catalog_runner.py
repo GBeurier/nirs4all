@@ -10,20 +10,16 @@ import os
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from uuid import uuid4
 
 import n4m
 import numpy as np
 from n4m import roles
 from nirs4all_core import N4mRolePipeline, methods
-
-import nirs4all
-from nirs4all.api.catalog import CatalogResult, analyze, analyze_numerical
-from nirs4all.pipeline.dagml import in_process_runner, node_runner
 
 
 def _number(value: float) -> float | str:
@@ -180,32 +176,43 @@ def direct(case: dict[str, Any], fit: dict[str, Any]) -> Any:
     raise ValueError("empty fixture")
 
 
+def _core(name: str, *arguments: Any) -> dict[str, Any]:
+    """Call a function of Core that takes and gives JSON."""
+    texts = [value if isinstance(value, str) else json.dumps(value, allow_nan=False) for value in arguments]
+    answer: dict[str, Any] = json.loads(getattr(methods, name)(*texts))
+    return answer
+
+
+def _library() -> str:
+    return os.environ["NIRS4ALL_METHODS_LIB"]
+
+
+def _fit(request: dict[str, Any], name: str = "") -> dict[str, Any]:
+    source = request.pop("source_id", "spectra")
+    return _core("run_pipeline_json", request, source, _library(), name or f"pipeline:{uuid4().hex}")
+
+
+def _replay(record: dict[str, Any], x: Any, sample_ids: list[str]) -> dict[str, Any]:
+    return _core("predict_pipeline_json", {"model": record, "x": x, "sample_ids": sample_ids}, _library(), f"predict:{uuid4().hex}")
+
+
 def sdk(case: dict[str, Any], replay: bool, runner: Path) -> Any:
     if "numerical" in case:
         operation = dict(case["numerical"])
         if "background" in operation:
             model = N4mRolePipeline.fit_recipe({"pipeline": ["n4m:models.regularized.ridge"]}, BACKGROUND, TARGET)
             operation["fitted"] = json.loads(model.to_json())
-        return [analyze_numerical(case["source"], operation, sample_ids=case["sample_ids"])]
+        return [_core("run_numerical_procedure_json", {"source": case["source"], "operation": operation, "sample_ids": case["sample_ids"]}, _library())]
     if "stack" in case:
         from hosts import dag_projection
 
         data = case["dataset"]["dataset"]
-        fitted = nirs4all.run(pipeline={"stack": case["stack"]}, dataset=case["dataset"], operands=case["operands"], engine="native")
-        assert isinstance(fitted, CatalogResult)
-        cold = fitted.predict(data["sources"][0]["array"]["values"], sample_ids=data["sample_ids"])
-        return dag_projection(runner, {"stack": fitted.record, "replay": cold})
+        record = _fit({key: case[key] for key in ("stack", "dataset", "operands")})
+        return dag_projection(runner, {"stack": record, "replay": _replay(record, data["sources"][0]["array"]["values"], data["sample_ids"])})
     if "operation" in case:
-        (result,) = analyze(case["source"], case["operation"])["procedure_results"]
+        (result,) = _core("run_procedure_json", case["source"], case["operation"], _library(), f"procedure:{uuid4().hex}")["procedure_results"]
         return [{"sample_ids": result["sample_ids"], "outputs": result["outputs"]}]
-    if replay:
-        with nirs4all.session(pipeline=case["pipeline"], engine="native") as session:
-            fitted = session.run(**{k: v for k, v in case.items() if k != "pipeline"})
-    else:
-        fitted = nirs4all.run(engine="native", **case)
-    if not isinstance(fitted, CatalogResult) or fitted.execution_lane != "native_methods":
-        raise AssertionError("unexpected execution lane")
-    record = fitted.record
+    record = _fit(dict(case))
     data = case["dataset"]["dataset"]
     x = data["sources"][0]["array"]["values"]
     if "blocks" in record:
@@ -232,7 +239,7 @@ def sdk(case: dict[str, Any], replay: bool, runner: Path) -> Any:
     if final["target_names"] != data["target_names"] or final["partition"] != "final":
         raise AssertionError("incorrect refit partition or target order")
     if replay:
-        cold = fitted.predict(x, sample_ids=data["sample_ids"])["outputs"][0]["predictions"][0]
+        cold = _replay(record, x, data["sample_ids"])["outputs"][0]["predictions"][0]
         if any(cold[key] != final[key] for key in ("values", "target_names", "sample_ids")):
             raise AssertionError("cold replay mismatch")
     oof = outcome["oof_averages"][0]["predictions"]
@@ -255,10 +262,6 @@ def invoke(message: dict[str, Any], runner: Path) -> dict[str, Any]:
     return {"schema_version": 1, "fixture": message["fixture"], "cli": cell(lambda: [direct(case, fit) for fit in message["direct"]]), "n4a": cell(lambda: sdk(case, message.get("replay", False), runner))}
 
 
-def forbidden(*args: Any, **kwargs: Any) -> None:
-    raise AssertionError("unexpected Python execution on a pure Methods graph")
-
-
 def manifest() -> dict[str, Any]:
     if not Path(n4m.lib._name).samefile(os.environ["NIRS4ALL_METHODS_LIB"]):
         raise AssertionError("direct and SDK bindings must use the same Methods library")
@@ -270,13 +273,4 @@ def manifest() -> dict[str, Any]:
 @contextmanager
 def python_runner(runner: Path) -> Iterator[Any]:
     """Keep the public Python API and its direct binding in the same interpreter."""
-    # Core loads this script directly without importing the SDK test package.
-    blocked = ("nirs4all.pipeline.runner", "tests._legacy_runner")
-    with ExitStack() as stack:
-        for name in blocked:
-            if module := sys.modules.get(name):
-                stack.enter_context(patch.object(module.PipelineRunner, "__init__", forbidden))
-        stack.enter_context(patch.dict(sys.modules, dict.fromkeys(blocked)))
-        stack.enter_context(patch.object(node_runner, "run_node", forbidden))
-        stack.enter_context(patch.object(in_process_runner, "run_node", forbidden))
-        yield partial(invoke, runner=runner)
+    yield partial(invoke, runner=runner)

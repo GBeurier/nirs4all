@@ -24,25 +24,16 @@ def cv_holdout_reference():
 
 
 def _reference_rows(reference):
-    return {(row["fold_id"], row["partition"]): row for row in reference["rows"]}
+    return {(f"fold{row['fold_id']}" if row["fold_id"].isdigit() else row["fold_id"], row["partition"]): row for row in reference["rows"]}
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 def test_single_fold_file_with_existing_test_keeps_validation_and_test(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, cv_holdout_reference,
+    tmp_path, cv_holdout_reference,
 ) -> None:
     """A pre-existing test partition prevents one file fold becoming a holdout."""
     import nirs4all
 
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     rng = np.random.default_rng(4)
     x = rng.normal(size=(30, 6))
     y = x[:, 0] - 0.2 * x[:, 1]
@@ -50,14 +41,14 @@ def test_single_fold_file_with_existing_test_keeps_validation_and_test(
     fold_file.write_text(json.dumps([{"train": list(range(12, 24)), "val": list(range(12))}]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge()]
     reference = cv_holdout_reference["single_fold"]
-    native = nirs4all.run(pipeline, (x, y, {"train": 24}), engine="dag-ml", allow_fallback=False, refit=False,
-                          workspace_path=tmp_path / mechanism, save_artifacts=False, save_charts=False, verbose=0)
+    native = nirs4all.run(pipeline, (x, y, {"train": 24}), refit=False,
+                          workspace_path=tmp_path / "run", save_artifacts=False, save_charts=False, verbose=0)
     try:
         assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
         assert native.best_rmse == pytest.approx(reference["best_rmse"], abs=1e-5)
-        expected_partitions = {("0", "train"), ("0", "val"), ("0", "test")}
+        expected_partitions = {("fold0", "train"), ("fold0", "val"), ("fold0", "test")}
         reference_rows = _reference_rows(reference)
-        native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
+        native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
         assert reference_rows.keys() == native_rows.keys() == expected_partitions
         for key in expected_partitions:
             assert list(native_rows[key]["sample_indices"]) == reference_rows[key]["sample_indices"]
@@ -68,20 +59,11 @@ def test_single_fold_file_with_existing_test_keeps_validation_and_test(
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("fold_format", ["json", "yaml", "csv", "txt"])
-def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, mechanism: str, fold_format: str, cv_holdout_reference) -> None:
+def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, fold_format: str, cv_holdout_reference) -> None:
     """Every legacy fold-file format must produce the same native fold/test contract."""
     import nirs4all
 
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     rng = np.random.default_rng(238)
     X = rng.normal(size=(30, 6))
     y = X[:, 0] - 0.4 * X[:, 1] + rng.normal(scale=0.02, size=30)
@@ -98,15 +80,14 @@ def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, m
     fold_file.write_text(contents, encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge(alpha=0.5)]
     reference = cv_holdout_reference["formats"]
-    native = nirs4all.run(pipeline, (X, y, {"train": 24}), engine="dag-ml", allow_fallback=False,
+    native = nirs4all.run(pipeline, (X, y, {"train": 24}),
                           refit=False, save_artifacts=False, save_charts=False, verbose=0,
                           workspace_path=tmp_path / "native")
     try:
-        assert native.execution_engine == "dag-ml"
         assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
         reference_rows = _reference_rows(reference)
-        native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
-        for key in (("0", "val"), ("1", "val"), ("0", "test"), ("1", "test")):
+        native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
+        for key in (("fold0", "val"), ("fold1", "val"), ("fold0", "test"), ("fold1", "test")):
             assert key in reference_rows and key in native_rows
             assert list(native_rows[key]["sample_indices"]) == reference_rows[key]["sample_indices"]
             np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
@@ -116,19 +97,10 @@ def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkeypatch, mechanism: str, cv_holdout_reference) -> None:
+def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, cv_holdout_reference) -> None:
     """A stale sample ID in a fold file does not change the valid folds."""
     import nirs4all
 
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     rng = np.random.default_rng(42)
     x = rng.normal(size=(20, 6))
     y = x[:, 0] - x[:, 1]
@@ -141,16 +113,15 @@ def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkey
     pipeline = [{"split": str(fold_file)}, Ridge()]
     reference = cv_holdout_reference["unknown_id"]
     native = nirs4all.run(
-        pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
-        workspace_path=tmp_path / mechanism, save_artifacts=False, save_charts=False, verbose=0,
+        pipeline, (x, y), refit=False,
+        workspace_path=tmp_path / "run", save_artifacts=False, save_charts=False, verbose=0,
     )
     try:
-        assert native.execution_engine == "dag-ml"
         assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
         reference_rows = _reference_rows(reference)
         native_rows = {
             (row["fold_id"], row["partition"]): row
-            for row in native.predictions.filter_predictions(load_arrays=True)
+            for row in native.predictions.filter_predictions()
         }
         assert reference_rows.keys() == native_rows.keys()
         for key, row in reference_rows.items():
@@ -170,20 +141,11 @@ def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkey
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("preprocessing", [False, True])
-def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeypatch, mechanism: str, preprocessing: bool, cv_holdout_reference) -> None:
+def test_single_fold_file_augments_only_its_training_partition(tmp_path, preprocessing: bool, cv_holdout_reference) -> None:
     """A file-defined holdout remains outside augmentation and model fitting."""
     import nirs4all
 
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     rng = np.random.default_rng(20)
     X = rng.normal(size=(36, 8))
     X[:18] += 8.0  # Make leakage from the holdout visible in a fitted scaler.
@@ -197,12 +159,11 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeyp
         {"split": str(fold_file)}, Ridge(alpha=0.5),
     ]
     reference = cv_holdout_reference["augmentation"]
-    native = nirs4all.run(pipeline, (X, y), engine="dag-ml", allow_fallback=False, refit=False,
+    native = nirs4all.run(pipeline, (X, y), refit=False,
                           save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "native")
     try:
-        assert native.execution_engine == "dag-ml"
         assert reference["test_folds"]
-        test = native.predictions.filter_predictions(partition="test", load_arrays=True)
+        test = native.predictions.filter_predictions(partition="test")
         assert len(test) == 1
         if preprocessing:
             scaler = StandardScaler().fit(X[18:])
@@ -217,31 +178,19 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeyp
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("refit", [False, True])
-def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str, refit: bool, cv_holdout_reference) -> None:
+def test_cv_test_fold_and_ensemble_parity(tmp_path, refit: bool, cv_holdout_reference) -> None:
     import nirs4all
 
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     pipeline = [KFold(2, shuffle=True, random_state=0), Ridge(alpha=0.5)]
     source = dataset_path("regression")
     reference = cv_holdout_reference["ensemble"]
-    native = nirs4all.run(pipeline, source, engine="dag-ml", refit=refit, save_artifacts=False,
+    native = nirs4all.run(pipeline, source, refit=refit, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
-    assert native.execution_engine == "dag-ml"
-    if not refit:
-        assert native._dagml_refit_artifacts == []  # noqa: SLF001
     assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
     reference_rows = _reference_rows(reference)
-    native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
-    for key in (("0", "test"), ("1", "test"), ("avg", "test"), ("w_avg", "test")):
+    native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
+    for key in (("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")):
         assert key in native_rows and key in reference_rows
         assert list(native_rows[key]["sample_indices"]) == list(range(*reference["held_out_range"]))
         assert native_rows[key]["test_score"] == pytest.approx(reference_rows[key]["test_score"], abs=1e-5)
@@ -254,20 +203,11 @@ def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str,
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("preprocessing", [False, True])
-def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path, monkeypatch, mechanism: str, preprocessing: bool, cv_holdout_reference) -> None:
+def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path, preprocessing: bool, cv_holdout_reference) -> None:
     import nirs4all
     from nirs4all.data import DatasetConfigs
 
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     ids = list(map(int, dataset.index_column("sample", {"partition": "train"})))
     midpoint = len(ids) // 2
@@ -278,16 +218,15 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
     ]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, *([StandardScaler()] if preprocessing else []), Ridge(alpha=0.5)]
     reference = cv_holdout_reference["file_scores_scaled" if preprocessing else "file_scores_raw"]
-    native = nirs4all.run(pipeline, dataset, engine="dag-ml", refit=False, save_artifacts=False,
+    native = nirs4all.run(pipeline, dataset, refit=False, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
-    assert native.execution_engine == "dag-ml"
     if not preprocessing:
         assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
     reference_tests = _reference_rows(reference) if not preprocessing else {
         (fold, "test"): None for fold in reference["test_folds"]
     }
-    native_tests = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
-    for key in (("0", "test"), ("1", "test"), ("avg", "test"), ("w_avg", "test")):
+    native_tests = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions()}
+    for key in (("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")):
         assert key in native_tests and key in reference_tests
         if not preprocessing:
             assert native_tests[key]["test_score"] == pytest.approx(reference_tests[key]["test_score"], abs=1e-5)
@@ -305,25 +244,16 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
             estimator.fit(x_train[fit_rows], y_train[fit_rows])
             val_rmse = np.sqrt(np.mean((estimator.predict(x_train[val_rows]) - y_train[val_rows]) ** 2))
             test_rmse = np.sqrt(np.mean((estimator.predict(x_test) - y_test) ** 2))
-            assert native_tests[(str(fold), "val")]["val_score"] == pytest.approx(val_rmse, abs=1e-5)
-            assert native_tests[(str(fold), "test")]["test_score"] == pytest.approx(test_rmse, abs=1e-5)
+            assert native_tests[(f"fold{fold}", "val")]["val_score"] == pytest.approx(val_rmse, abs=1e-5)
+            assert native_tests[(f"fold{fold}", "test")]["test_score"] == pytest.approx(test_rmse, abs=1e-5)
     native.close()
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_augmentation_before_fold_file_preserves_test_cohort(tmp_path, monkeypatch, mechanism: str) -> None:
+def test_augmentation_before_fold_file_preserves_test_cohort(tmp_path) -> None:
     import nirs4all
     from nirs4all.data import DatasetConfigs
 
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     source = dataset_path("regression")
     dataset = DatasetConfigs(source).get_dataset_at(0)
     ids = list(map(int, dataset.index_column("sample", {"partition": "train"})))
@@ -338,11 +268,10 @@ def test_augmentation_before_fold_file_preserves_test_cohort(tmp_path, monkeypat
                                  "count": 1, "selection": "all", "random_state": 42}},
         {"split": str(fold_file)}, Ridge(alpha=0.5),
     ]
-    result = nirs4all.run(pipeline, source, engine="dag-ml", refit=False, save_artifacts=False,
+    result = nirs4all.run(pipeline, source, refit=False, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
-    assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
-    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions(load_arrays=True)}
-    assert {("0", "test"), ("1", "test"), ("avg", "test"), ("w_avg", "test")} <= rows.keys()
-    assert all(np.isfinite(rows[key]["test_score"]) for key in (("0", "test"), ("1", "test"), ("avg", "test"), ("w_avg", "test")))
+    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions()}
+    assert {("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")} <= rows.keys()
+    assert all(np.isfinite(rows[key]["test_score"]) for key in (("fold0", "test"), ("fold1", "test"), ("avg", "test"), ("w_avg", "test")))
     result.close()

@@ -17,9 +17,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import ShuffleSplit
 
+import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 
 # Mark all tests in this module as sklearn-only (no deep learning dependencies)
 pytestmark = pytest.mark.sklearn
@@ -63,14 +62,10 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_select_all"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_select_best_model(self, tmp_path):
         """Test selecting only the best model per branch."""
@@ -98,14 +93,10 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_select_best"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_select_top_k_models(self, tmp_path):
         """Test selecting top K models per branch."""
@@ -129,14 +120,10 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_select_top_k"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_select_top_k_exceeds_available(self, tmp_path):
         """Test that top_k > available models returns all available."""
@@ -159,14 +146,10 @@ class TestModelSelectionStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_select_top_k_exceeds"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestAggregationStrategies:
     """Test prediction aggregation strategies (separate, mean, weighted_mean, proba_mean)."""
@@ -196,14 +179,10 @@ class TestAggregationStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_aggregate_separate"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_aggregate_mean(self, tmp_path):
         """Test mean aggregation (average predictions from multiple models)."""
@@ -228,14 +207,10 @@ class TestAggregationStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_aggregate_mean"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_aggregate_weighted_mean(self, tmp_path):
         """Test weighted mean aggregation based on validation scores."""
@@ -260,14 +235,10 @@ class TestAggregationStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_aggregate_weighted_mean"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMixedStrategies:
     """Test mixed selection and aggregation strategies across branches."""
@@ -301,14 +272,10 @@ class TestMixedStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_mixed_strategies"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_top_k_with_mean_aggregation(self, tmp_path):
         """Test selecting top-K models then averaging them."""
@@ -334,14 +301,10 @@ class TestMixedStrategies:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_top_k_mean"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestModelRankingMetrics:
     """Test model ranking by different validation metrics."""
@@ -367,14 +330,10 @@ class TestModelRankingMetrics:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_rank_rmse"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_rank_by_mae(self, tmp_path):
         """Test ranking models by MAE (lower is better)."""
@@ -397,14 +356,10 @@ class TestModelRankingMetrics:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_rank_mae"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_rank_by_r2(self, tmp_path):
         """Test ranking models by R2 (higher is better)."""
@@ -427,14 +382,10 @@ class TestModelRankingMetrics:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_rank_r2"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestEdgeCases:
     """Test edge cases and error handling."""
@@ -459,14 +410,10 @@ class TestEdgeCases:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_single_model"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_many_folds_with_aggregation(self, tmp_path):
         """Test aggregation with many CV folds."""
@@ -489,14 +436,10 @@ class TestEdgeCases:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_many_folds"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
     def test_legacy_syntax_still_works(self, tmp_path):
         """Test that legacy syntax (without per-branch config) still works."""
@@ -515,11 +458,7 @@ class TestEdgeCases:
             {"model": LinearRegression()}
         ]
 
-        runner = PipelineRunner(workspace_path=tmp_path / "workspace", verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_legacy_syntax"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0

@@ -64,10 +64,10 @@ def test_each_fold_selects_and_resamples_on_its_own_training_rows(tmp_path, name
     assert len(selections) > 1, "the folds must keep different wavelengths for this check to mean anything"
 
     pipeline = [_selector(name), roles.Resampler(target_wavelengths=_TARGETS), KFold(3), {"model": Ridge()}]
-    with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(load_arrays=True)
+    with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions()
         for fold, (_, validation) in enumerate(folds):
-            (row,) = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == str(fold)]
+            (row,) = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == f"fold{fold}"]
             assert sorted(row["sample_indices"]) == validation.tolist()
             np.testing.assert_allclose(np.ravel(row["y_pred"]), oof[row["sample_indices"]], rtol=1e-4, atol=1e-4)
         score, leaked_score = (float(np.sqrt(np.mean((points - y_train) ** 2))) for points in (oof, leaked))

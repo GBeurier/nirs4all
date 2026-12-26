@@ -158,7 +158,7 @@ def test_a_recipe_can_be_a_tuple_or_a_pipeline(tmp_path, recipe):
     with run(recipe, Y, tmp_path) as result:
         archive = result.export(tmp_path / "model.n4a")
     expected = make_pipeline(StandardScaler(), Ridge()).fit(X, Y).predict(X)
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X, verbose=0).y_pred), expected, atol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X).y_pred), expected, atol=1e-5)
 
 
 def test_the_last_model_of_a_stack_can_have_an_attribute_steps(tmp_path):
@@ -172,7 +172,7 @@ def test_a_classifier_is_scored_as_a_classifier_and_returns_its_classes(tmp_path
     with run([CV, model], TEXT, tmp_path) as result:
         assert result.cv_best_score == pytest.approx(balanced_accuracy_score(TEXT, out_of_fold(model, TEXT)))
         archive = result.export(tmp_path / "model.n4a")
-    assert np.ravel(nirs4all.predict(archive, X, verbose=0).y_pred).tolist() == clone(model).fit(X, TEXT).predict(X).tolist()
+    assert np.ravel(nirs4all.predict(archive, X).y_pred).tolist() == clone(model).fit(X, TEXT).predict(X).tolist()
 
 
 def test_the_estimator_inside_an_own_class_does_not_give_the_task(tmp_path):
@@ -214,5 +214,5 @@ def test_a_step_that_runs_as_a_second_model_gives_one_warning(tmp_path, steps, n
 
 
 def test_an_outlier_detector_of_scikit_learn_names_the_filter_to_use(tmp_path):
-    with pytest.raises(Exception, match="not IsolationForest.*XOutlierFilter"):
+    with pytest.raises(Exception, match="IsolationForest cannot be used as a Exclude step"):
         nirs4all.run([CV, {"exclude": IsolationForest()}, Ridge()], (X, Y), workspace_path=tmp_path, save_charts=False, verbose=0)

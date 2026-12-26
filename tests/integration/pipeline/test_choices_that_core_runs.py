@@ -102,8 +102,7 @@ def test_the_error_of_the_folds_chooses_the_candidate(case: str, tmp_path: Path)
 
     result = nirs4all.run([{"split": splitter}, *recipe], (x_train, y_train), workspace_path=tmp_path / "workspace", verbose=0, save_charts=False, plots_visible=False)
 
-    label = "avg" if len(folds) > 1 else None
-    found = [row for row in result.predictions.filter_predictions(partition="val") if label is None or row["fold_id"] == label]
+    found = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] == "avg"]
     np.testing.assert_allclose(sorted(row["val_score"] for row in found), sorted(errors), rtol=1e-9)
     assert result.cv_best_score == pytest.approx(errors[best], rel=1e-9)
     (chosen,) = [row for row in found if row["config_name"] == result.cv_best["config_name"]]
@@ -113,5 +112,5 @@ def test_the_error_of_the_folds_chooses_the_candidate(case: str, tmp_path: Path)
 
     final = clone(candidates[best]).fit(x_train, y_train).predict(x[TRAIN:])
     archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:], verbose=0).y_pred), np.ravel(final), rtol=1e-9)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[TRAIN:]).y_pred), np.ravel(final), rtol=1e-9)
     result.close()

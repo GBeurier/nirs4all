@@ -20,7 +20,6 @@ import nirs4all_core
 import numpy as np
 
 import nirs4all
-from nirs4all.pipeline.config.component_serialization import deserialize_component
 
 HOST = "python"
 
@@ -38,7 +37,7 @@ def host_run(plan: dict, work: Path) -> dict:
     the options of the two calls, and "retrain" can be a list for several retrains in a row.
     A form that only this SDK has needs no other code here.
     """
-    recipe = deserialize_component(plan["recipe"])
+    recipe = plan["recipe"]
     data = json.loads(Path(plan["data"]).read_text())
     pipeline, folds = recipe["pipeline"], json.loads(Path(plan["folds"]).read_text())["folds"]
     if not any(isinstance(step, dict) and "split" in step for step in pipeline):
@@ -82,11 +81,11 @@ def fold_step(folds: list, ids: list, work: Path) -> dict:
 
 def cross_validation(result, folds: list, ids: list) -> dict:
     """The stored out-of-fold rows of the selected configuration."""
-    selected = result.cv_best["config_name"]
+    selected = result.cv_best["variant_id"]
     scored = {
         row["fold_id"]: row
         for row in result.predictions.filter_predictions()
-        if row["partition"] == "val" and row["config_name"] == selected
+        if row["partition"] == "val" and row["variant_id"] == selected
     }
 
     def block(row: dict) -> dict:
@@ -96,7 +95,7 @@ def cross_validation(result, folds: list, ids: list) -> dict:
         }
 
     return {
-        "folds": [{"fold_id": fold["fold_id"], **block(scored[str(index)])} for index, fold in enumerate(folds)],
+        "folds": [{"fold_id": fold["fold_id"], **block(scored[f"fold{index}"])} for index, fold in enumerate(folds)],
         "average": block(scored["avg"]),
         "rmse": float(scored["avg"]["val_score"]),
     }
@@ -104,7 +103,7 @@ def cross_validation(result, folds: list, ids: list) -> dict:
 
 def predict(archive: Path, plan: dict) -> dict:
     query = json.loads(Path(plan["query"]).read_text())
-    predicted = nirs4all.predict(str(archive), np.asarray(query["x"], dtype=float), verbose=0)
+    predicted = nirs4all.predict(str(archive), np.asarray(query["x"], dtype=float))
     return {"sample_ids": query["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
 
 
@@ -207,19 +206,15 @@ def saved_host(file: Path, query: Path, data: Path | None, work: Path, plan: dic
     def matrix(rows: dict):
         return [np.asarray(source) for source in rows["sources"]] if "sources" in rows else np.asarray(rows["x"])
 
-    rows, in_workspace = json.loads(query.read_text()), plan["kind"] == "workspace"
-    inputs, trusted = {"X": matrix(rows)}, {"trust_host_state": True} if in_workspace else {}
+    rows = json.loads(query.read_text())
+    if plan["kind"] == "workspace":
+        with nirs4all_core.open_workspace(file) as workspace:
+            file = workspace.export_model(plan["run_id"], work / f"{HOST}.stored.n4a")
     if data is not None:
         new = json.loads(data.read_text())
         training = {"X": matrix(new), "y": np.asarray(new["y"]), **({"metadata": new["metadata"]} if "metadata" in new else {})}
-        source = {"chain_id": plan["run_id"], "workspace_path": file} if in_workspace else str(file)
-        result = nirs4all.retrain(source, training, mode="full", verbose=0, save_charts=False, plots_visible=False, **trusted)
-        archive = result.export(work / f"{HOST}.retrained.n4a")
-        predicted = nirs4all.predict(str(archive), inputs, verbose=0)
-    elif in_workspace:
-        predicted = nirs4all.predict(chain_id=plan["run_id"], workspace_path=file, data=inputs, verbose=0, **trusted)
-    else:
-        predicted = nirs4all.predict(str(file), inputs, verbose=0)
+        file = nirs4all.retrain(file, training, mode="full").export(work / f"{HOST}.retrained.n4a")
+    predicted = nirs4all.predict(file, {"X": matrix(rows)})
     return {"sample_ids": rows["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
 
 

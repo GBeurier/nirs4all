@@ -11,8 +11,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-
-from ._dagml_cli import dagml_cli_path
+from tests._core_reads import score_set
 
 pytestmark = pytest.mark.parity
 
@@ -75,32 +74,18 @@ def _oracle(features: np.ndarray, targets: np.ndarray, groups: np.ndarray) -> tu
     return cv_score, test_score, len(pool)
 
 
-@pytest.mark.parametrize("mechanism", ["inprocess"])
 @pytest.mark.parametrize("keep_in_oof", [False, True])
 def test_exclude_then_metadata_branch_matches_per_group_oracle(
-    mechanism: str, keep_in_oof: bool, monkeypatch: pytest.MonkeyPatch,
+    keep_in_oof: bool,
 ) -> None:
-    cli = dagml_cli_path()
-    if mechanism == "cli" and not cli.exists():
-        pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "cli" else "1")
-    if mechanism == "cli":
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
 
     dataset, features, targets, groups = _case()
     expected_cv, expected_test, expected_oof_rows = _oracle(features, targets, groups)
-    if mechanism == "inprocess" and not keep_in_oof:
-        # SDK 1.10.0 selected the lower group-local validation RMSE
-        # (A: 1.0057163063302554; B: 3.643283013208433) among 34 prediction
-        # entries. The reassembled OOF comparison uses all 96 rows.
-        assert 1.0057163063302554 < expected_cv
-
-    native = nirs4all.run(_pipeline(keep_in_oof=keep_in_oof), dataset, engine="dag-ml", save_artifacts=False, verbose=0)
-    assert native.execution_engine == "dag-ml"
+    native = nirs4all.run(_pipeline(keep_in_oof=keep_in_oof), dataset, save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(expected_cv, abs=1e-5)
     assert native.best_rmse == pytest.approx(expected_test, abs=1e-5)
     averages = [
-        report for report in native._dagml_score_set["reports"]  # noqa: SLF001 - native score evidence
+        report for report in score_set(native)["reports"]  # noqa: SLF001 - native score evidence
         if report["producer_node"] == "merge:concat" and report["partition"] == "validation" and report["fold_id"] == "avg"
     ]
     assert len(averages) == 1

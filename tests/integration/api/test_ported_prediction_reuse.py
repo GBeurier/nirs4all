@@ -24,7 +24,6 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline.dagml.rt import RtError
 
 pytestmark = pytest.mark.sklearn
 
@@ -70,9 +69,9 @@ def trained(request: pytest.FixtureRequest, cohort: dict[str, np.ndarray], tmp_p
     steps, _, _ = RECIPES[request.param]
     folder = tmp_path_factory.mktemp("trained")
     with nirs4all.run([*steps, ShuffleSplit(2, test_size=0.25, random_state=42), PLSRegression(5)], (cohort["x"], cohort["y"], {"train": TRAIN}),
-                      engine="dag-ml", workspace_path=folder, save_charts=False, verbose=0) as result:
-        row, archive = result.best, result.export(folder / "model.n4a")
-    yield {"name": request.param, "row": row, "archive": archive, "workspace": folder, "model": _fit(request.param, cohort["x"][:TRAIN], cohort["y"][:TRAIN])}
+                      workspace_path=folder, save_charts=False, verbose=0) as result:
+        archive = result.export(folder / "model.n4a")
+        yield {"name": request.param, "row": result.best, "archive": archive, "model": _fit(request.param, cohort["x"][:TRAIN], cohort["y"][:TRAIN])}
 
 
 def _data_forms(unseen: np.ndarray, folder: Path) -> dict[str, Any]:
@@ -81,17 +80,15 @@ def _data_forms(unseen: np.ndarray, folder: Path) -> dict[str, Any]:
     return {"array": unseen, "X": {"X": unseen}, "test_x": {"test_x": unseen}, "file": {"test_x": str(path)}, "config": DatasetConfigs({"test_x": str(path)})}
 
 
-def test_row_chain_and_bundle_predict_unseen_data_without_fitting(trained: dict[str, Any], cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
+def test_row_and_bundle_predict_unseen_data_without_fitting(trained: dict[str, Any], cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
     unseen = cohort["unseen"]
     expected = trained["model"].predict(unseen)
-    host = {"workspace_path": trained["workspace"], "trust_host_state": True}
     with patch.object(PLSRegression, "fit", side_effect=AssertionError("replay fitted the model")), \
             patch.object(MinMaxScaler, "fit", side_effect=AssertionError("replay fitted a scaler")):
         for data in _data_forms(unseen, tmp_path).values():
-            _same(nirs4all.predict(trained["row"], data, **host), expected)
+            _same(nirs4all.predict(trained["row"], data), expected)
             _same(nirs4all.predict(trained["archive"], data), expected)
-        _same(nirs4all.predict(chain_id=trained["row"]["chain_id"], data=unseen, **host), expected)
-        repeated = [np.asarray(nirs4all.predict(trained["row"], unseen, **host).y_pred) for _ in range(2)]
+        repeated = [np.asarray(nirs4all.predict(trained["row"], unseen).y_pred) for _ in range(2)]
         np.testing.assert_array_equal(*repeated)
 
 
@@ -99,9 +96,8 @@ def test_row_chain_and_bundle_predict_unseen_data_without_fitting(trained: dict[
 def test_full_retraining_refits_every_step_on_the_new_data(
     source: str, trained: dict[str, Any], cohort: dict[str, np.ndarray], tmp_path: Path,
 ) -> None:
-    options = {"trust_host_state": True} if source == "row" else {}
     later = cohort["later_x"], cohort["later_y"]
-    with nirs4all.retrain(trained[source], later, mode="full", engine="dag-ml", verbose=0, save_charts=False, **options) as result:
+    with nirs4all.retrain(trained[source], later, mode="full", verbose=0, save_charts=False) as result:
         archive = result.export(tmp_path / "full.n4a")
     _same(nirs4all.predict(archive, cohort["unseen"]), _fit(trained["name"], *later).predict(cohort["unseen"]))
 
@@ -111,11 +107,9 @@ def test_full_retraining_refits_every_step_on_the_new_data(
 def test_transfer_keeps_the_fitted_preprocessing_and_refits_only_the_model(
     source: str, new_model: Any, trained: dict[str, Any], cohort: dict[str, np.ndarray], tmp_path: Path,
 ) -> None:
-    options: dict[str, Any] = {"trust_host_state": True} if source == "row" else {}
-    if new_model is not None:
-        options["new_model"] = clone(new_model)
+    options = {} if new_model is None else {"new_model": clone(new_model)}
     x, y = cohort["later_x"], cohort["later_y"]
-    with nirs4all.retrain(trained[source], (x, y), mode="transfer", engine="dag-ml", verbose=0, save_charts=False, **options) as result:
+    with nirs4all.retrain(trained[source], (x, y), mode="transfer", verbose=0, save_charts=False, **options) as result:
         archive = result.export(tmp_path / "transfer.n4a")
     scaled = RECIPES[trained["name"]][2]
     fitted = trained["model"].regressor_ if scaled else trained["model"]
@@ -126,22 +120,22 @@ def test_transfer_keeps_the_fitted_preprocessing_and_refits_only_the_model(
 
 
 @pytest.mark.parametrize("options, reason", [
-    ({"mode": "finetune", "epochs": 5}, "cannot continue an existing artifact"), ({"mode": "full", "step_modes": []}, "step_modes"),
+    ({"mode": "finetune", "epochs": 5}, "epochs"), ({"mode": "full", "step_modes": []}, "step_modes"),
 ], ids=["continue-a-model-without-epochs", "per-step-modes"])
 def test_unsupported_retraining_is_refused_before_any_fit(options: dict[str, Any], reason: str, trained: dict[str, Any], cohort: dict[str, np.ndarray]) -> None:
-    with patch.object(PLSRegression, "fit", side_effect=AssertionError("a refused request fitted a model")), pytest.raises(RtError, match=reason):
-        nirs4all.retrain(trained["archive"], (cohort["later_x"], cohort["later_y"]), engine="dag-ml", verbose=0, **options)
+    with patch.object(PLSRegression, "fit", side_effect=AssertionError("a refused request fitted a model")), pytest.raises(ValueError, match=reason):
+        nirs4all.retrain(trained["archive"], (cohort["later_x"], cohort["later_y"]), verbose=0, **options)
 
 
 def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
     """Fold models are not stored: the final model of the same configuration answers for a fold row, with a warning."""
     folds = RepeatedKFold(n_splits=2, n_repeats=1, random_state=42)
     steps: list[Any] = [MinMaxScaler(), SCALED_TARGET, folds, *({"model": PLSRegression(count), "name": f"PLS_{count}"} for count in (5, 8))]
-    with nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(load_arrays=True)
+    result = nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), workspace_path=tmp_path, save_charts=False, verbose=0)
+    rows = result.predictions.filter_predictions()
 
     def replay(row: dict[str, Any]) -> Any:
-        return nirs4all.predict(row, cohort["unseen"], workspace_path=tmp_path, trust_host_state=True)
+        return nirs4all.predict(row, cohort["unseen"])
 
     final = {row["model_name"]: row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"}
     assert set(final) == {"PLS_5", "PLS_8"}
@@ -149,6 +143,6 @@ def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], t
         model = TransformedTargetRegressor(make_pipeline(MinMaxScaler(), PLSRegression(count)), transformer=MinMaxScaler())
         _same(replay(final[f"PLS_{count}"]), model.fit(cohort["x"][:TRAIN], cohort["y"][:TRAIN]).predict(cohort["unseen"]))
     for row in rows:
-        if str(row["fold_id"]) in ("0", "1"):
+        if str(row["fold_id"]) in ("fold0", "fold1"):
             with pytest.warns(UserWarning, match="comes from cross-validation"):
                 _same(replay(row), np.ravel(replay(final[row["model_name"]]).y_pred))

@@ -16,11 +16,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.api.result import RunResult
+from nirs4all import RunResult
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline.dagml.errors import DagMlUnsupported
-from nirs4all.pipeline.dagml.folds import _build_folds
-from nirs4all.pipeline.dagml.steps import _split_pipeline
 
 from ._datasets import dataset_path
 
@@ -53,44 +50,13 @@ def test_kennard_stone_respects_snv_position(tmp_path: Path, snv_first: bool) ->
         workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
     assert isinstance(result, RunResult)
-    training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "0"]
-    validation, = result.predictions.filter_predictions(partition="val")
+    training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "fold0"]
+    validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
     np.testing.assert_array_equal(training["sample_indices"], ids[train])
     np.testing.assert_array_equal(validation["sample_indices"], ids[valid])
     np.testing.assert_array_equal(validation["y_true"], y[valid])
     np.testing.assert_allclose(validation["y_pred"], expected, atol=1e-5, rtol=0)
     assert result.cv_best_score == pytest.approx(rmse, abs=1e-6)
-
-
-def test_kennard_stone_ordered_prefix_never_fits_the_pool(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Compare both orders of two Methods roles against direct row-wise SDK transforms."""
-    data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    ids = np.asarray(data.index_column("sample", {"partition": "train"}))[::-2]
-    x = np.asarray(data.x_rows(ids.tolist(), layout="2d"), dtype=np.float64)
-    sg = roles.SavitzkyGolay(window_length=9, polyorder=3, deriv=1, delta=0.5, mode="interp")
-    role_snv = roles.SNV(ddof=1)
-    role_sg = roles.SavitzkyGolay(window_length=9, polyorder=3, deriv=1, delta=0.5, mode="interp")
-
-    snv_first = clone(sg).fit_transform(roles.SNV(ddof=1).fit_transform(x))
-    sg_first = roles.SNV(ddof=1).fit_transform(clone(sg).fit_transform(x))
-
-    def forbid_fit(*args: object, **kwargs: object) -> None:
-        pytest.fail("A distance transform fitted the unsplit cohort")
-
-    for cls in (roles.SNV, roles.SavitzkyGolay):
-        monkeypatch.setattr(cls, "fit", forbid_fit)
-    validations = []
-    for prefix, features in (
-        ([role_snv, role_sg], snv_first),
-        ([role_sg, role_snv], sg_first),
-    ):
-        ((train, valid),) = roles.KennardStone(test_size=0.3).split(features)
-        steps, split = _split_pipeline([*prefix, {"split": KennardStone(test_size=0.3)}])
-        assert steps == prefix
-        folds = _build_folds(split, data, ids.tolist(), set())
-        assert folds == [(ids[train].tolist(), ids[valid].tolist())]
-        validations.append(set(folds[0][1]))
-    assert validations[0] != validations[1]
 
 
 def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> None:
@@ -117,107 +83,12 @@ def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> No
     )
     assert not hasattr(scaler, "mean_")
     assert isinstance(result, RunResult)
-    training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "0"]
-    validation, = result.predictions.filter_predictions(partition="val")
+    training, = [row for row in result.predictions.filter_predictions(partition="train") if row["fold_id"] == "fold0"]
+    validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
     np.testing.assert_array_equal(training["sample_indices"], ids[train])
     np.testing.assert_array_equal(validation["sample_indices"], ids[valid])
     np.testing.assert_allclose(validation["y_pred"], expected, atol=1e-5, rtol=0)
 
-
-@pytest.mark.parametrize(
-    "source, step",
-    [
-        ("regression", SelectKBest(k=3)),
-        ("regression", roles.SNV(zero_spread="nan")),
-        ("multi_distinct", roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp")),
-    ],
-)
-def test_kennard_stone_never_silently_discards_a_prefix(source: str, step: object) -> None:
-    data = DatasetConfigs(dataset_path(source)).get_dataset_at(0)
-    ids = list(data.index_column("sample", {"partition": "train"}))
-    _, split = _split_pipeline([step, roles.SNV(), roles.KennardStone(test_size=0.3)])
-    with pytest.raises(DagMlUnsupported, match="Split distances|before the split"):
-        _build_folds(split, data, ids, set())
-
-
-@pytest.mark.parametrize("step", [roles.MSC, roles.SNV, StandardScaler])
-def test_a_class_before_the_splitter_counts_as_its_instance(step: type) -> None:
-    data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    ids = list(data.index_column("sample", {"partition": "train"}))
-    by_class, by_instance = (
-        _build_folds(_split_pipeline([given, roles.KennardStone(test_size=0.3)])[1], data, ids, set()) for given in (step, step())
-    )
-    assert by_class == by_instance
-
-
-@pytest.mark.parametrize("splitter", [
-    roles.SPXY(), roles.SPXYFold(n_splits=3), roles.SPXYGroupFold(n_splits=3),
-    roles.KMeans(seed=42), roles.SPlitSplitter(seed=42),
-])
-def test_methods_splitters_receive_the_representation_at_the_splitter(splitter: roles.NativeSplitter) -> None:
-    """Compare every train and validation ID with direct calls in both orders."""
-    from nirs4all.data import SpectroDataset
-
-    rng = np.random.default_rng(413)
-    x = (rng.normal(size=(60, 8)) * np.arange(1.0, 9.0)).astype(np.float32)
-    y = (x @ np.arange(1.0, 9.0) + rng.normal(size=60)).astype(np.float32)
-    groups = np.repeat(np.arange(30), 2)
-    data = SpectroDataset("split-order")
-    data.add_samples(x, indexes={"partition": "train"})
-    data.add_targets(y)
-    data.add_metadata(groups.reshape(-1, 1), headers=["subject"])
-    inputs = splitter.input_requirements()
-    kwargs = {"y": y} if inputs["y"] == "required" else {}
-    step: object = splitter
-    if inputs["groups"] == "required":
-        kwargs["groups"] = groups
-        step = {"split": splitter, "group_by": "subject"}
-    snv = roles.SNV()
-    results = []
-    for pipeline, features in (([step, snv], x), ([snv, step], roles.SNV().fit_transform(x))):
-        _, split = _split_pipeline(pipeline)
-        folds = _build_folds(split, data, list(range(len(x))), set())
-        assert folds == [(train.tolist(), valid.tolist()) for train, valid in splitter.split(features, **kwargs)]
-        results.append([set(valid) for _, valid in folds])
-    assert results[0] != results[1]
-
-
-def test_custom_splitter_receives_only_its_declared_prefix() -> None:
-    """An extension can inspect X without inheriting a particular splitter base class."""
-    data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    ids = list(data.index_column("sample", {"partition": "train"}))[::3]
-    x = data.x_rows(ids, layout="2d")
-    expected = MinMaxScaler().fit_transform(x)
-    assert not np.array_equal(expected, x)
-
-    class Probe:
-        def split(self, X: np.ndarray, y: np.ndarray | None = None):
-            np.testing.assert_array_equal(X, expected)
-            yield np.arange(len(X) - 2), np.arange(len(X) - 2, len(X))
-
-    _, split = _split_pipeline([MinMaxScaler(copy=False), Probe(), roles.SNV()])
-    assert _build_folds(split, data, ids, set()) == [(ids[:-2], ids[-2:])]
-    np.testing.assert_array_equal(data.x_rows(ids, layout="2d"), x)
-
-
-def test_repeated_splitter_object_observes_each_checkpoint_geometry() -> None:
-    """Checkpoints sharing a splitter share its fold only for the same coordinates."""
-    from nirs4all.pipeline.dagml.sequential_models import sequential_model_pipelines, share_model_folds
-
-    data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    ids = np.asarray(data.index_column("sample", {"partition": "train"}))
-    x = data.x_rows(ids.tolist(), layout="2d")
-    ks = roles.KennardStone(test_size=0.3)
-    snv = roles.SNV()
-    children = sequential_model_pipelines([ks, Ridge(), {"preprocessing": snv}, "chart_2d", ks, Ridge(), Ridge(alpha=2)])
-    assert children is not None
-    first, second, third = share_model_folds(children, data)
-    assert second[-2] is third[-2]
-    ((_, raw),) = ks.split(x)
-    ((_, normalized),) = ks.split(roles.SNV().fit_transform(x))
-    assert set(raw) != set(normalized)
-    np.testing.assert_array_equal(first[0].folds[0][1], ids[raw])
-    np.testing.assert_array_equal(second[-2].folds[0][1], ids[normalized])
 
 @pytest.mark.parametrize("before", [False, True])
 def test_pca_split_geometry_preserves_fold_local_components(tmp_path: Path, before: bool) -> None:
@@ -234,7 +105,7 @@ def test_pca_split_geometry_preserves_fold_local_components(tmp_path: Path, befo
     prefix = [pca, ks] if before else [ks, pca]
     result = nirs4all.run([*prefix, Ridge()], (x, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
     assert not hasattr(pca, "components_")
-    row, = result.predictions.filter_predictions(partition="val")
+    row, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
     np.testing.assert_array_equal(row["sample_indices"], validation)
     np.testing.assert_allclose(row["y_pred"], expected, atol=1e-5, rtol=0)
 
@@ -259,7 +130,7 @@ def test_split_design_excludes_augmentation_children_without_moving_preprocessin
     result = nirs4all.run(
         [*prefix, Ridge()], (x, y, {"train": 40}), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
-    row, = result.predictions.filter_predictions(partition="val")
+    row, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
     np.testing.assert_array_equal(row["sample_indices"], validation)
     heldout = result.predictions.filter_predictions(partition="test")
     assert heldout
@@ -294,8 +165,8 @@ def test_train_only_repetition_design_uses_exact_preceding_transforms(tmp_path: 
         result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / str(position), save_charts=False, verbose=0)
         assert isinstance(result, RunResult)
         with result:
-            training, = result.predictions.filter_predictions(partition="train", fold_id="0")
-            validation, = result.predictions.filter_predictions(partition="val", fold_id="0")
+            training, = result.predictions.filter_predictions(partition="train", fold_id="fold0")
+            validation, = result.predictions.filter_predictions(partition="val", fold_id="fold0")
             train, valid = np.asarray(training["sample_indices"]), np.asarray(validation["sample_indices"])
             np.testing.assert_array_equal(np.sort(valid), np.flatnonzero(np.isin(unit, held)))
             np.testing.assert_array_equal(np.sort(train), np.flatnonzero(~np.isin(unit, held)))
@@ -317,7 +188,7 @@ def test_choices_before_a_distance_splitter_with_several_models(tmp_path: Path) 
         workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
     assert isinstance(result, RunResult)
-    rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("0", "1", "2")]
+    rows = [row for row in result.predictions.filter_predictions(partition="val", fold_id="fold0") if row["fold_id"] in ("fold0", "fold1", "fold2")]
     assert len(rows) == 12
     for choice in choices:
         for fold, (train, valid) in enumerate(splitter.split(clone(choice).fit_transform(x), y)):
@@ -325,6 +196,6 @@ def test_choices_before_a_distance_splitter_with_several_models(tmp_path: Path) 
                 expected = make_pipeline(clone(choice), clone(model)).fit(x[train], y[train]).predict(x[valid])
                 same = [
                     row for row in rows
-                    if row["fold_id"] == str(fold) and list(row["sample_indices"]) == list(valid) and np.allclose(np.ravel(row["y_pred"]), expected, atol=1e-5)
+                    if row["fold_id"] == f"fold{fold}" and list(row["sample_indices"]) == list(valid) and np.allclose(np.ravel(row["y_pred"]), expected, atol=1e-5)
                 ]
                 assert len(same) == 1, (choice, model, fold)

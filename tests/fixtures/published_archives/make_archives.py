@@ -115,7 +115,7 @@ def example_exports(folder: Path, expected: dict) -> None:
             archive = folder / f"{name}.n4a"
             result = nirs4all.run(steps, data, workspace_path=Path(root) / name, random_state=17, verbose=0, save_charts=False, **options)
             result.export(archive)
-            expected[f"{name}/y_pred"] = np.asarray(nirs4all.predict(archive, rows, verbose=0).y_pred)
+            expected[f"{name}/y_pred"] = np.asarray(nirs4all.predict(archive, rows).y_pred)
 
 
 def retrain_exports(folder: Path, expected: dict) -> None:
@@ -129,10 +129,10 @@ def retrain_exports(folder: Path, expected: dict) -> None:
         source = first.export(Path(root) / "first.n4a")
         nirs4all.retrain(source, (x + 4, x[:, 1]), mode="transfer", verbose=0, save_charts=False).export(folder / "transferred.n4a")
         again = nirs4all.retrain(folder / "transferred.n4a", RETRAIN_DATA, verbose=0, save_charts=False).export(Path(root) / "again.n4a")
-        expected["transferred/y_pred"] = np.asarray(nirs4all.predict(folder / "transferred.n4a", rows, verbose=0).y_pred)
-        expected["transferred/retrained"] = np.asarray(nirs4all.predict(again, rows, verbose=0).y_pred)
+        expected["transferred/y_pred"] = np.asarray(nirs4all.predict(folder / "transferred.n4a", rows).y_pred)
+        expected["transferred/retrained"] = np.asarray(nirs4all.predict(again, rows).y_pred)
         again = nirs4all.retrain(folder / "branches_without_merge.n4a", RETRAIN_DATA, verbose=0, save_charts=False).export(Path(root) / "branch.n4a")
-        expected["branches_without_merge/retrained"] = np.asarray(nirs4all.predict(again, rows, verbose=0).y_pred)
+        expected["branches_without_merge/retrained"] = np.asarray(nirs4all.predict(again, rows).y_pred)
 
 
 def tuned_pls(**options):  # noqa: ANN003, ANN201
@@ -168,7 +168,7 @@ def defaults_exports(folder: Path, expected: dict) -> None:
             with nirs4all.retrain(folder / f"{name}.n4a", WIDE_RETRAIN_DATA, verbose=0, save_charts=False) as result:
                 expected[f"{name}/rmsecv"] = np.asarray(result.cv_best_score)
                 again = result.export(Path(root) / "again.n4a")
-            expected[f"{name}/retrained"] = np.asarray(nirs4all.predict(again, wide_spectra(2)[:NEW], verbose=0).y_pred)
+            expected[f"{name}/retrained"] = np.asarray(nirs4all.predict(again, wide_spectra(2)[:NEW]).y_pred)
 
 
 def new_rows(options: dict) -> dict | np.ndarray:
@@ -194,7 +194,7 @@ def main(folder: Path, mode: str) -> None:
         archive, rows = folder / f"{name}.n4a", new_rows(options)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workspace:
             nirs4all.run(steps, dataset(**options), workspace_path=workspace, verbose=0, save_charts=False).export(archive)
-        values = nirs4all.predict(archive, rows, verbose=0).y_pred
+        values = nirs4all.predict(archive, rows).y_pred
         expected[f"{name}/y_pred"] = np.asarray(values).astype(str) if np.asarray(values).dtype == object else np.asarray(values)
     np.savez_compressed(known, **expected)
 

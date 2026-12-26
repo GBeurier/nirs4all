@@ -42,7 +42,7 @@ def exported(pipeline: list[Any], x: np.ndarray, y: np.ndarray, tmp_path: Path) 
 
 
 def check(path: Path, new: np.ndarray, expected: np.ndarray, classes: np.ndarray, atol: float) -> None:
-    result = nirs4all.predict(path, new, verbose=0)
+    result = nirs4all.predict(path, new)
     assert result.class_names == classes.tolist()
     np.testing.assert_allclose(result.y_proba, expected, rtol=0, atol=atol)
     np.testing.assert_array_equal(np.ravel(result.y_pred), classes[expected.argmax(axis=1)])
@@ -195,7 +195,7 @@ def test_probabilities_that_only_some_models_give(two_classes: Any, tmp_path: Pa
         result = nirs4all.run([KFold(3), model], {"train_x": x, "train_y": y, "test_x": new, "test_y": truth}, verbose=0, save_charts=False, workspace_path=tmp_path)
     texts = [str(item.message) for item in given if "probabilities of _Some are left out" in str(item.message)]
     assert len(texts) == bool(invalid) and all(place in text and "sum to one" in text for text in texts)
-    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions(load_arrays=True)}
+    rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.filter_predictions()}
     average = rows["avg", "test"]
     without = {key for key, row in rows.items() if row.get("y_proba") is None or not np.size(row["y_proba"])}
     if invalid.endswith("fold"):
@@ -208,7 +208,7 @@ def test_probabilities_that_only_some_models_give(two_classes: Any, tmp_path: Pa
         np.testing.assert_array_equal(np.ravel(average["y_pred"]), mean.argmax(axis=1))
         assert average["test_score"] == pytest.approx(0.6917, abs=5e-5)
     assert result.best_score == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
-    predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), new, verbose=0)
+    predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), new)
     assert (predicted.y_proba is None) == (invalid == "final")
 
 
@@ -217,7 +217,7 @@ def test_a_model_without_folds_keeps_no_part_of_its_probabilities(two_classes: A
     with pytest.warns(UserWarning, match="probabilities of _Some are left out: in the final model"):
         result = nirs4all.run([_Some(rows=60, size=40)], {"train_x": x, "train_y": y, "test_x": new, "test_y": truth}, verbose=0, save_charts=False, workspace_path=tmp_path)
     assert result.best_score == pytest.approx(balanced_accuracy_score(truth, KNeighborsClassifier(3).fit(x, y).predict(new)))
-    assert not any(np.size(row["y_proba"]) for row in result.predictions.filter_predictions(load_arrays=True) if row.get("y_proba") is not None)
+    assert not any(np.size(row["y_proba"]) for row in result.predictions.filter_predictions() if row.get("y_proba") is not None)
 
 
 def test_another_value_of_a_choice_does_not_remove_the_probabilities(two_classes: Any, tmp_path: Path) -> None:
@@ -226,7 +226,7 @@ def test_another_value_of_a_choice_does_not_remove_the_probabilities(two_classes
     with pytest.warns(UserWarning, match="probabilities of _Some are left out: in fold 0") as given:
         result = nirs4all.run(steps, (x, y), verbose=0, save_charts=False, workspace_path=tmp_path)
     assert sum("are left out" in str(item.message) for item in given) == 1
-    (final,) = result.predictions.filter_predictions(fold_id="final", partition="train", load_arrays=True)
+    (final,) = result.predictions.filter_predictions(fold_id="final", partition="train")
     np.testing.assert_allclose(final["y_proba"], KNeighborsClassifier(7).fit(x, y).predict_proba(x), rtol=0, atol=1e-12)
 
 
@@ -234,6 +234,6 @@ def test_another_value_of_a_choice_does_not_remove_the_probabilities(two_classes
 def test_other_models_return_no_probabilities(spectra: Any, tmp_path: Path, model: Any) -> None:
     x, y, new = spectra
     target = y if isinstance(model, LinearSVC) else x[:, 0]
-    result = nirs4all.predict(exported([KFold(3), {"model": model}], x, target, tmp_path), new, verbose=0)
+    result = nirs4all.predict(exported([KFold(3), {"model": model}], x, target, tmp_path), new)
     assert result.y_proba is None and result.class_names is None
     assert not [name for name in result.to_dataframe() if name.startswith("y_proba")]

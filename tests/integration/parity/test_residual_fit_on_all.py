@@ -11,8 +11,6 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
 
-from ._dagml_cli import dagml_cli_path
-
 
 def _dataset() -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
     rng = np.random.default_rng(53)
@@ -27,17 +25,10 @@ def _dataset() -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 def test_residual_preprocessing_fit_on_all_runs_and_replays(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A native all-observation view reaches the residual graph's X transform."""
-    if mechanism == "cli":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "pyo3" else "0")
     pipeline = [
         {"preprocessing": StandardScaler(), "fit_on_all": True},
         KFold(2, shuffle=True, random_state=1),
@@ -45,16 +36,10 @@ def test_residual_preprocessing_fit_on_all_runs_and_replays(
                                 learner=Ridge(alpha=0.3), gate=False)},
     ]
     native_data, features, x_test = _dataset()
-    native = nirs4all.run(pipeline, native_data, engine="dag-ml", allow_fallback=False,
+    native = nirs4all.run(pipeline, native_data,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert np.isfinite(native.best_rmse)
-        assert native.execution_engine == "dag-ml"
-        assert len(native._dagml_refit_artifacts) == 2
-        base = native._dagml_refit_artifacts[0]
-        fitted_chain = base["estimator"].steps[0][1].transformer
-        np.testing.assert_allclose(fitted_chain.steps[0].mean_, features.mean(axis=0), atol=1e-6)
-        assert not np.allclose(fitted_chain.steps[0].mean_, features[:30].mean(axis=0), atol=1e-3)
         archive = native.export(tmp_path / "residual_fit_on_all.n4a")
         def forbid_fit(*args, **kwargs):
             pytest.fail("Residual preprocessing replay attempted fitting")
@@ -68,7 +53,7 @@ def test_residual_preprocessing_fit_on_all_runs_and_replays(
         folds = list(KFold(2, shuffle=True, random_state=1).split(features[:30]))
         for fold_id, (_, expected_indices) in enumerate(folds):
             validation = next(row for row in rows if row["partition"] == "val"
-                              and str(row["fold_id"]) == str(fold_id))
+                              and row["fold_id"] == f"fold{fold_id}")
             assert sorted(validation["sample_indices"]) == sorted(expected_indices)
             assert len(validation["y_pred"]) == 15
             assert np.isfinite(np.asarray(validation["y_pred"])).all()

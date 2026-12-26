@@ -56,7 +56,7 @@ def _final_row(x: np.ndarray, y: np.ndarray, first: dict[str, Any], second: dict
         {"model": last},
     ]
     with nirs4all.run(pipeline, dataset, random_state=0, workspace_path=path, save_charts=False, verbose=0) as result:
-        return result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[-1]
+        return result.predictions.filter_predictions(partition="test", fold_id="final")[-1]
 
 
 def _fold_scores(x: np.ndarray, y: np.ndarray) -> np.ndarray:

@@ -15,17 +15,8 @@ from ._datasets import dataset_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("gate", [False, "auto"])
-def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path, monkeypatch, mechanism: str, gate) -> None:
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
+def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path, gate) -> None:
     source = dataset_path("regression")
     pipeline = [
         KFold(2, shuffle=True, random_state=1),
@@ -38,14 +29,11 @@ def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path
                                 rli_threshold=1.0 if gate == "auto" else 0.0)},
     ]
     native = nirs4all.run(
-        pipeline, source, engine="dag-ml", refit=True,
+        pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
     assert np.isfinite(native.best_rmse)
-    if gate == "auto":
-        replay_contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
-        assert replay_contract["gate"] == pytest.approx(0.0)
     archive = native.export(tmp_path / "residual_prediction_features.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
     features = dataset.x({"partition": "test"}, layout="2d")
@@ -57,16 +45,7 @@ def test_residual_after_prediction_feature_join_is_oof_safe_and_replays(tmp_path
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_residual_prediction_feature_join_without_splitter_uses_training_only_oof(tmp_path, monkeypatch, mechanism: str) -> None:
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
+def test_residual_prediction_feature_join_without_splitter_uses_training_only_oof(tmp_path) -> None:
     source = dataset_path("regression")
     pipeline = [
         {"branch": [
@@ -77,18 +56,15 @@ def test_residual_prediction_feature_join_without_splitter_uses_training_only_oo
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
     native = nirs4all.run(
-        pipeline, source, engine="dag-ml", refit=True,
+        pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False,
         save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
     assert np.isfinite(native.best_rmse)
     dataset = DatasetConfigs(source).get_dataset_at(0)
-    replay_contract = native.per_dataset[dataset.name]["residual_replay"]
-    assert replay_contract["implicit_training_cv"] is True
-    assert len(set(replay_contract["feature_producer_nodes"])) == 2
-    val_rows = native.predictions.filter_predictions(partition="val", load_arrays=True)
-    fold_rows = [row for row in val_rows if str(row["fold_id"]).isdigit()]
+    val_rows = native.predictions.filter_predictions(partition="val")
+    fold_rows = [row for row in val_rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
     assert len(fold_rows) == 2
     left, right = (set(row["sample_indices"]) for row in fold_rows)
     train = set(dataset.index_column("sample", {"partition": "train"}))

@@ -46,7 +46,7 @@ def test_a_branch_per_site_runs_with_one_site(tmp_path: Path) -> None:
     with _run(steps, _table({"site": ["A"] * N}), tmp_path) as result:
         assert result.cv_best_score == pytest.approx(_rmse(cross_val_predict(Ridge(), X, Y, cv=KFold(3))), rel=1e-4)
         file = result.export(tmp_path / "model.n4a")
-    predicted = nirs4all.predict(file, {"X": NEW, "metadata": {"site": np.array(["A"] * len(NEW))}}, verbose=0).y_pred
+    predicted = nirs4all.predict(file, {"X": NEW, "metadata": {"site": np.array(["A"] * len(NEW))}}).y_pred
     np.testing.assert_allclose(np.ravel(predicted), Ridge().fit(X, Y).predict(NEW), rtol=1e-3)
 
 
@@ -58,20 +58,20 @@ def test_classes_in_an_object_array(tmp_path: Path, names: list[Any]) -> None:
     with _run([KFold(3), RandomForestClassifier(20, random_state=0)], (X, classes), tmp_path) as result:
         file = result.export(tmp_path / "model.n4a")
     expected = np.unique(classes)[RandomForestClassifier(20, random_state=0).fit(X, codes).predict(NEW)]
-    assert np.ravel(nirs4all.predict(file, NEW, verbose=0).y_pred).tolist() == expected.tolist()
+    assert np.ravel(nirs4all.predict(file, NEW).y_pred).tolist() == expected.tolist()
 
 
 def test_a_classifier_that_saw_one_class_predicts_it(tmp_path: Path) -> None:
     with _run([KFold(3), RandomForestClassifier(5, random_state=0)], (X, np.full(N, 3)), tmp_path) as result:
         file = result.export(tmp_path / "model.n4a")
-    assert np.ravel(nirs4all.predict(file, NEW, verbose=0).y_pred).tolist() == [3.0] * len(NEW)
+    assert np.ravel(nirs4all.predict(file, NEW).y_pred).tolist() == [3.0] * len(NEW)
 
 
 def test_sites_that_are_dates_are_found_again_in_predict(tmp_path: Path) -> None:
     days = np.array(["2024-01-01", "2024-01-02"], dtype="datetime64[ns]")
     with _run([KFold(3), {"branch": {"by_metadata": "site", "steps": [Ridge()]}}], _table({"site": days[np.arange(N) % 2]}), tmp_path) as result:
         file = result.export(tmp_path / "model.n4a")
-    predicted = np.ravel(nirs4all.predict(file, {"X": NEW, "metadata": {"site": days[np.arange(len(NEW)) % 2]}}, verbose=0).y_pred)
+    predicted = np.ravel(nirs4all.predict(file, {"X": NEW, "metadata": {"site": days[np.arange(len(NEW)) % 2]}}).y_pred)
     for site in (0, 1):
         expected = Ridge().fit(X[site::2], Y[site::2]).predict(NEW[site::2])
         np.testing.assert_allclose(predicted[site::2], expected, rtol=1e-3)
@@ -98,7 +98,7 @@ def test_two_group_columns_with_missing_cells_keep_the_unnamed_rows_together(tmp
         warnings.simplefilter("ignore")
         result = _run(steps, _table({"block": first, "tray": second}), tmp_path)
     with result:
-        rows = [row for row in result.predictions.filter_predictions(partition="val", load_arrays=True) if str(row["fold_id"]).isdigit()]
+        rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]).removeprefix("fold").isdigit()]
         folds = [set(np.asarray(row["sample_indices"], dtype=int).tolist()) for row in rows]
     assert sorted(row for fold in folds for row in fold) == list(range(N))
     for tray in "abc":
@@ -113,8 +113,8 @@ def test_scores_per_sample_with_a_missing_name(tmp_path: Path) -> None:
         warnings.simplefilter("ignore")
         result = _run([KFold(3), Ridge()], _table({"sample": samples}, repetition="sample"), tmp_path)
     with result:
-        plain = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)}
-        rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if str(row["fold_id"]).isdigit()]
+        plain = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val")}
+        rows = [row for row in result.top(10, by_repetition="sample", score_scope="folds") if str(row["fold_id"]).removeprefix("fold").isdigit()]
         assert len(rows) == 3
         for row in rows:
             held_out = np.asarray(plain[row["fold_id"]]["sample_indices"], dtype=int)

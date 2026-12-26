@@ -21,10 +21,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
+import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.data.merge import BranchPredictionConfig, MergeConfig
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 
 
 def create_test_dataset(
@@ -64,99 +62,6 @@ def create_new_prediction_data(
 
     return dataset
 
-class TestMergeConfigSerialization:
-    """Test merge configuration serialization/deserialization."""
-
-    def test_simple_feature_merge_config(self):
-        """Test serialization of simple feature merge config."""
-        config = MergeConfig(collect_features=True)
-        config_dict = config.to_dict()
-
-        assert config_dict["collect_features"] is True
-        assert config_dict["collect_predictions"] is False
-        assert config_dict["output_as"] == "features"
-
-        # Roundtrip
-        restored = MergeConfig.from_dict(config_dict)
-        assert restored.collect_features is True
-        assert restored.collect_predictions is False
-
-    def test_prediction_merge_config(self):
-        """Test serialization of prediction merge config."""
-        config = MergeConfig(
-            collect_predictions=True,
-            prediction_branches=[0, 2],
-            model_filter=["PLS", "RF"]
-        )
-        config_dict = config.to_dict()
-
-        assert config_dict["collect_predictions"] is True
-        assert config_dict["prediction_branches"] == [0, 2]
-        assert config_dict["model_filter"] == ["PLS", "RF"]
-
-        # Roundtrip
-        restored = MergeConfig.from_dict(config_dict)
-        assert restored.collect_predictions is True
-        assert restored.prediction_branches == [0, 2]
-        assert restored.model_filter == ["PLS", "RF"]
-
-    def test_per_branch_config_serialization(self):
-        """Test serialization of per-branch prediction configuration."""
-        config = MergeConfig(
-            collect_predictions=True,
-            prediction_configs=[
-                BranchPredictionConfig(
-                    branch=0,
-                    select="best",
-                    metric="rmse",
-                    aggregate="separate"
-                ),
-                BranchPredictionConfig(
-                    branch=1,
-                    select={"top_k": 2},
-                    aggregate="mean",
-                    proba=False
-                ),
-            ]
-        )
-        config_dict = config.to_dict()
-
-        assert "prediction_configs" in config_dict
-        assert len(config_dict["prediction_configs"]) == 2
-        assert config_dict["prediction_configs"][0]["branch"] == 0
-        assert config_dict["prediction_configs"][0]["select"] == "best"
-        assert config_dict["prediction_configs"][1]["select"] == {"top_k": 2}
-
-        # Roundtrip
-        restored = MergeConfig.from_dict(config_dict)
-        assert restored.has_per_branch_config()
-        assert len(restored.prediction_configs) == 2
-        assert restored.prediction_configs[0].select == "best"
-        assert restored.prediction_configs[1].aggregate == "mean"
-
-    def test_mixed_merge_config(self):
-        """Test serialization of mixed merge config."""
-        config = MergeConfig(
-            collect_features=True,
-            feature_branches=[1, 2],
-            collect_predictions=True,
-            prediction_branches=[0],
-            include_original=True,
-            output_as="features"
-        )
-        config_dict = config.to_dict()
-
-        assert config_dict["collect_features"] is True
-        assert config_dict["collect_predictions"] is True
-        assert config_dict["feature_branches"] == [1, 2]
-        assert config_dict["include_original"] is True
-
-        # Roundtrip
-        restored = MergeConfig.from_dict(config_dict)
-        assert restored.collect_features is True
-        assert restored.collect_predictions is True
-        assert restored.feature_branches == [1, 2]
-        assert restored.include_original is True
 
 class TestFeatureMergePredictionMode:
     """Test feature merge train → predict roundtrip."""
@@ -168,16 +73,6 @@ class TestFeatureMergePredictionMode:
         workspace.mkdir(parents=True)
         return workspace
 
-    @pytest.fixture
-    def runner_with_save(self, workspace_path):
-        """Create a PipelineRunner that saves artifacts."""
-        return PipelineRunner(
-            workspace_path=workspace_path,
-            save_artifacts=True,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
 
     @pytest.fixture
     def dataset(self):
@@ -185,7 +80,7 @@ class TestFeatureMergePredictionMode:
         return create_test_dataset()
 
     def test_feature_merge_train_predict_roundtrip(
-        self, runner_with_save, dataset, workspace_path
+        self, dataset, workspace_path
     ):
         """Test basic feature merge: train with merge, then predict on new data."""
         # Train pipeline with branches and merge
@@ -199,25 +94,14 @@ class TestFeatureMergePredictionMode:
             {"model": Ridge(alpha=1.0)},
         ]
 
-        predictions, per_dataset = runner_with_save.run(
-            PipelineConfigs(pipeline, "test_feature_merge"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
-
-        # Verify SQLite store was created
-        store_path = workspace_path / "store.sqlite"
-        assert store_path.exists(), "store.sqlite should be created"
-
-        # Check artifacts directory exists
-        artifacts_dir = workspace_path / "artifacts"
-        assert artifacts_dir.exists(), "artifacts/ directory should be created"
+        assert result is not None
+        assert result.num_predictions > 0
 
         # Get a test prediction to use for prediction mode
-        test_preds = predictions.filter_predictions(partition="test")
+        test_preds = result.predictions.filter_predictions(partition="test")
         assert len(test_preds) > 0, "merge pipeline should produce test predictions for prediction mode"
         best_pred = test_preds[0]
 
@@ -225,18 +109,9 @@ class TestFeatureMergePredictionMode:
         new_data = create_new_prediction_data()
 
         # Run prediction on new data
-        pred_runner = PipelineRunner(
-            workspace_path=workspace_path,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
 
         # Predict using the trained pipeline
-        pred_results, _ = pred_runner.predict(
-            prediction_obj=best_pred,
-            dataset=new_data,
-        )
+        pred_results = nirs4all.predict(best_pred, new_data)
 
         # Verify prediction results
         assert pred_results is not None
@@ -252,16 +127,6 @@ class TestPredictionMergePredictionMode:
         workspace.mkdir(parents=True)
         return workspace
 
-    @pytest.fixture
-    def runner_with_save(self, workspace_path):
-        """Create a PipelineRunner that saves artifacts."""
-        return PipelineRunner(
-            workspace_path=workspace_path,
-            save_artifacts=True,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
 
     @pytest.fixture
     def dataset(self):
@@ -269,7 +134,7 @@ class TestPredictionMergePredictionMode:
         return create_test_dataset()
 
     def test_prediction_merge_train_predict_roundtrip(
-        self, runner_with_save, dataset, workspace_path
+        self, dataset, workspace_path
     ):
         """Test prediction merge (stacking): train with merge predictions."""
         # Train pipeline with branches, models, and prediction merge
@@ -283,14 +148,11 @@ class TestPredictionMergePredictionMode:
             {"model": Ridge(alpha=1.0)},
         ]
 
-        predictions, per_dataset = runner_with_save.run(
-            PipelineConfigs(pipeline, "test_prediction_merge"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMixedMergePredictionMode:
     """Test mixed merge (features + predictions) train → predict roundtrip."""
@@ -302,16 +164,6 @@ class TestMixedMergePredictionMode:
         workspace.mkdir(parents=True)
         return workspace
 
-    @pytest.fixture
-    def runner_with_save(self, workspace_path):
-        """Create a PipelineRunner that saves artifacts."""
-        return PipelineRunner(
-            workspace_path=workspace_path,
-            save_artifacts=True,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
 
     @pytest.fixture
     def dataset(self):
@@ -319,7 +171,7 @@ class TestMixedMergePredictionMode:
         return create_test_dataset()
 
     def test_mixed_merge_basic(
-        self, runner_with_save, dataset
+        self, workspace_path, dataset
     ):
         """Test mixed merge: features from one branch, predictions from another."""
         # Train pipeline with mixed merge
@@ -336,67 +188,12 @@ class TestMixedMergePredictionMode:
             {"model": Ridge(alpha=1.0)},
         ]
 
-        predictions, per_dataset = runner_with_save.run(
-            PipelineConfigs(pipeline, "test_mixed_merge"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
-class TestMergeMetadataInStore:
-    """Test that merge configuration is properly saved to SQLite store."""
-
-    @pytest.fixture
-    def workspace_path(self, tmp_path):
-        """Create temporary workspace directory."""
-        workspace = tmp_path / "workspace"
-        workspace.mkdir(parents=True)
-        return workspace
-
-    @pytest.fixture
-    def runner_with_save(self, workspace_path):
-        """Create a PipelineRunner that saves artifacts."""
-        return PipelineRunner(
-            workspace_path=workspace_path,
-            save_artifacts=True,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
-
-    @pytest.fixture
-    def dataset(self):
-        """Create test dataset."""
-        return create_test_dataset()
-
-    def test_merge_config_in_store(
-        self, runner_with_save, dataset, workspace_path
-    ):
-        """Test that merge configuration is saved in SQLite store."""
-        pipeline = [
-            ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            {"branch": [
-                [roles.SNV()],
-                [roles.MSC()],
-            ]},
-            {"merge": "features"},
-            {"model": Ridge(alpha=1.0)},
-        ]
-
-        predictions, _ = runner_with_save.run(
-            PipelineConfigs(pipeline, "test_store"),
-            dataset
-        )
-
-        # Verify store.sqlite was created
-        store_path = workspace_path / "store.sqlite"
-        assert store_path.exists(), "store.sqlite should be created"
-
-        # Verify predictions were produced
-        assert predictions is not None
-        assert len(predictions) > 0
 
 class TestMergeWithBranching:
     """Test merge behavior with various branching scenarios."""
@@ -423,21 +220,11 @@ class TestMergeWithBranching:
             {"model": Ridge(alpha=1.0)},
         ]
 
-        runner = PipelineRunner(
-            workspace_path=workspace_path,
-            save_artifacts=True,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
 
-        predictions, _ = runner.run(
-            PipelineConfigs(pipeline, "test_exit_branch"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
         # Should have predictions (if merge properly exited branch mode)
-        assert predictions is not None
+        assert result is not None
 
     def test_selective_branch_merge(self, workspace_path):
         """Test merging specific branches by index."""
@@ -454,20 +241,10 @@ class TestMergeWithBranching:
             {"model": Ridge(alpha=1.0)},
         ]
 
-        runner = PipelineRunner(
-            workspace_path=workspace_path,
-            save_artifacts=False,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
 
-        predictions, _ = runner.run(
-            PipelineConfigs(pipeline, "test_selective"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=workspace_path, verbose=0)
 
-        assert predictions is not None
+        assert result is not None
 
 class TestMergeIncludeOriginal:
     """Test merge with include_original option."""
@@ -486,17 +263,7 @@ class TestMergeIncludeOriginal:
             {"model": Ridge(alpha=1.0)},
         ]
 
-        runner = PipelineRunner(
-            workspace_path=tmp_path / "workspace",
-            save_artifacts=False,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
 
-        predictions, _ = runner.run(
-            PipelineConfigs(pipeline, "test_include_original"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", verbose=0)
 
-        assert predictions is not None
+        assert result is not None

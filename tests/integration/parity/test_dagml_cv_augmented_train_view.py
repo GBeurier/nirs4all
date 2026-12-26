@@ -10,21 +10,13 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 
-from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
 from ._float32_targets import assert_float64_targets
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["pyo3"])
-def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanism, monkeypatch, cv_training_reference):
+def test_cv_train_predictions_include_only_fitted_augmentation_children(cv_training_reference):
     """Train is the fitted augmented cohort; validation and train_pool remain base-grain."""
-    if mechanism == "cli":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "pyo3" else "0")
 
     pipeline = [
         {"sample_augmentation": {
@@ -37,14 +29,13 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
     ]
     path = dataset_path("regression")
     reference = cv_training_reference["augmentation"]
-    native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
-    assert native.execution_engine == "dag-ml"
+    native = nirs4all.run(pipeline, path, save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-8)
     assert native.best_rmse == pytest.approx(reference["best_rmse"], abs=1e-8)
 
     native_rows = native.predictions.filter_predictions()
     base_pool_count = sum(len(next(row for row in native_rows if row["partition"] == "val"
-                                   and str(row["fold_id"]) == str(fold_id))["y_pred"])
+                                   and row["fold_id"] == f"fold{fold_id}")["y_pred"])
                           for fold_id in range(3))
     from nirs4all.data.config import DatasetConfigs
 
@@ -54,10 +45,10 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
     assert base_pool_count == len(y)
     for fold_id, (train, validation) in enumerate(KFold(3, shuffle=True, random_state=42).split(X)):
         native_train = next(row for row in native_rows if row["partition"] == "train"
-                            and str(row["fold_id"]) == str(fold_id))
+                            and row["fold_id"] == f"fold{fold_id}")
         reference_train = reference["train"][str(fold_id)]
         native_val = next(row for row in native_rows if row["partition"] == "val"
-                          and str(row["fold_id"]) == str(fold_id))
+                          and row["fold_id"] == f"fold{fold_id}")
         assert len(native_train["y_pred"]) == len(reference_train["y_pred"])
         assert len(native_val["y_pred"]) == len(validation)
         filt = roles.YOutlierFilter(method="iqr", threshold=1.0).fit(X[train], y[train])
@@ -67,7 +58,7 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
         np.testing.assert_allclose(np.asarray(native_train["y_pred"]).ravel(),
                                    np.asarray(reference_train["y_pred"]).ravel(), atol=1e-8)
         pool = next((row for row in native_rows if row["partition"] == "train_pool"
-                     and str(row["fold_id"]) == str(fold_id)), None)
+                     and row["fold_id"] == f"fold{fold_id}"), None)
         if pool is not None:
             assert len(pool["y_pred"]) == base_pool_count
     assert_float64_targets(native, path)

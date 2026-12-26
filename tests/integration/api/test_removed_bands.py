@@ -67,11 +67,10 @@ def _model(trained, source):
     result, archive = trained
     return {
         "archive": {"model": archive}, "row": {"model": result.best},
-        "chain": {"chain_id": result.best["chain_id"], "workspace_path": Path(archive).parent / "workspace"},
     }[source]
 
 
-@pytest.mark.parametrize("source", ["archive", "row", "chain"])
+@pytest.mark.parametrize("source", ["archive", "row"])
 def test_predict(trained, tmp_path, source):
     model = _model(trained, source)
     held = SpectroDataset("held")
@@ -95,9 +94,9 @@ def test_session_and_explain(trained, tmp_path):
         with pytest.raises(ValueError, match=REFUSED):
             session.predict(_data(tmp_path, "test", NEW, gap="1100"))
     # The attributions of a linear model are coefficient times centred value, band by band.
-    explained = nirs4all.explain(trained[1], _data(tmp_path, "test", NEW[BANDS[::-1]]), n_samples=8, verbose=0, visualizations=[])
+    explained = nirs4all.explain(trained[1], _data(tmp_path, "test", NEW[BANDS[::-1]]), n_samples=8, verbose=0)
     assert list(explained.feature_names) == KEPT
-    np.testing.assert_allclose(explained.shap_values, (NEW - NEW.mean())[KEPT].to_numpy() * COEFFICIENTS[[0, 1, 2, 4]], atol=0.05)
+    np.testing.assert_allclose(explained.values, (NEW - NEW.mean())[KEPT].to_numpy() * COEFFICIENTS[[0, 1, 2, 4]], atol=0.05)
     with pytest.raises(ValueError, match=OTHER):
         nirs4all.explain(trained[1], _data(tmp_path, "test", RENAMED), n_samples=4, verbose=0)
 
@@ -119,14 +118,14 @@ def test_transfer_reads_the_bands_of_the_frozen_preprocessing(trained, tmp_path,
     scaler = StandardScaler().fit(TRAIN[KEPT].to_numpy())
     expected = LinearRegression().fit(scaler.transform(NEW[KEPT].to_numpy()), NEW_Y).predict(scaler.transform(TRAIN[KEPT].to_numpy()))
     for frame in (NEW, NEW[BANDS[::-1]]):
-        with nirs4all.retrain(trained[1], _data(tmp_path, "train", frame, NEW_Y), mode="transfer", engine="dag-ml") as result:
+        with nirs4all.retrain(trained[1], _data(tmp_path, "train", frame, NEW_Y), mode="transfer") as result:
             archive = str(result.export(tmp_path / "transferred.n4a"))
         np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, _data(tmp_path, "test", TRAIN)).y_pred), expected, atol=1e-2)
     other = _data(tmp_path, "train", NEW, NEW_Y, "1100")
     with pytest.raises(ValueError, match=REFUSED):
-        nirs4all.retrain(trained[1], other, mode="transfer", engine="dag-ml")
+        nirs4all.retrain(trained[1], other, mode="transfer")
     # A full retraining fits every step again, so it may use other bands.
-    nirs4all.retrain(trained[1], other, mode="full", engine="dag-ml").close()
+    nirs4all.retrain(trained[1], other, mode="full").close()
 
 
 def test_tuning_score_data(tmp_path):
@@ -135,30 +134,13 @@ def test_tuning_score_data(tmp_path):
     def tune(name, frame, gap=None):
         (tmp_path / name).mkdir()
         fit, score = ({"dataset": _data(tmp_path / name, *cohort), "selector": {"partition": cohort[0]}} for cohort in (("train", TRAIN, TRAIN_Y, "1300"), ("test", frame, NEW_Y, gap)))
-        return nirs4all.run([{"model": Ridge()}], fit, engine="dag-ml", verbose=0, tuning={
+        return nirs4all.run([{"model": Ridge()}], fit, verbose=0, tuning={
             "engine": "optuna", "space": {"alpha": [1e-6, 1.0]}, "sampler": "grid", "n_trials": 2, "metric": "rmse", "direction": "minimize", "score_data": score,
         }).tuning_best_value
 
     assert tune("reversed", NEW[BANDS[::-1]]) == pytest.approx(np.sqrt(np.mean((_expected(Ridge(alpha=1e-6)) - NEW_Y) ** 2)), abs=1e-3)
     with pytest.raises(ValueError, match=REFUSED):
         tune("other", NEW, "1100")
-
-
-def test_an_archive_without_recorded_bands_reads_by_position_with_a_warning(trained, tmp_path, monkeypatch):
-    """Archives of nirs4all 1.10.0 hold no training bands."""
-    from nirs4all.pipeline.dagml import general_archive
-
-    load = general_archive.load_general_archive
-
-    def load_earlier(*args, **kwargs):
-        loaded = load(*args, **kwargs)
-        assert loaded["manifest"]["training_bands"] == [{"names": KEPT, "kept": [0, 1, 2, 4], "width": 5, "unit": None, "sample": False}]
-        return {**loaded, "manifest": {key: value for key, value in loaded["manifest"].items() if key != "training_bands"}}
-
-    monkeypatch.setattr(general_archive, "load_general_archive", load_earlier)
-    with pytest.warns(UserWarning, match="bands of the training data are not recorded"):
-        predicted = nirs4all.predict(trained[1], _data(tmp_path, "test", NEW, gap="1300"))
-    np.testing.assert_allclose(np.ravel(predicted.y_pred), _expected(), atol=1e-3)
 
 
 def test_a_model_of_one_source_checks_that_source_only(tmp_path):
@@ -168,8 +150,8 @@ def test_a_model_of_one_source_checks_that_source_only(tmp_path):
     dataset = {**_data(tmp_path, "train", TRAIN, TRAIN_Y), "train_x": [_file(tmp_path / "a.csv", TRAIN), _file(tmp_path / "b.csv", second, "2300")]}
     pipeline = [KFold(3), {"branch": {"by_source": True, "steps": {"source_0": [{"model": LinearRegression()}], "source_1": [{"model": Ridge(1e-3)}]}}}, {"merge": "auto"}]
     with nirs4all.run(pipeline, dataset, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        rows = [row for row in result.predictions.filter_predictions(load_arrays=True) if row["fold_id"] == "final"]
-        archives = [str(result.export(tmp_path / f"{source}.n4a", source=next(row for row in rows if row["branch_id"] == source))) for source in (0, 1)]
+        rows = [row for row in result.predictions.filter_predictions() if row["fold_id"] == "final"]
+        archives = [str(result.export(tmp_path / f"{source}.n4a", source=next(row for row in rows if row["branch_name"] == f"source_{source}"))) for source in (0, 1)]
     kept = [band for band in names if band != "2300"]
     expected = [LinearRegression().fit(TRAIN, TRAIN_Y).predict(NEW), Ridge(1e-3).fit(second[kept], TRAIN_Y).predict(second_new[kept])]
 

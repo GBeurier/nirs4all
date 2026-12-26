@@ -16,22 +16,16 @@ from sklearn.model_selection import StratifiedKFold
 
 import nirs4all
 
-dag_ml = pytest.importorskip("dag_ml")
 torch = pytest.importorskip("torch")
-from nirs4all.pipeline.dagml.framework_estimator import DagMLFrameworkEstimator  # noqa: E402
-from nirs4all.pipeline.dagml.target_capture import captured_target_transform  # noqa: E402
 
 pytestmark = pytest.mark.torch
 TRAIN, EPOCHS, RATE = 60, 40, 0.2
 NEW_PROCESS = """
 import json, sys
 import numpy as np, nirs4all
-archive, workspace, chain, data = sys.argv[1:]
-new, answers = np.load(data), []
-for source in ({"model": archive}, {"chain_id": chain, "workspace_path": workspace, "trust_host_state": True}):
-    result = nirs4all.predict(data=new, **source)
-    answers.append({"labels": np.ravel(result.y_pred).tolist(), "names": list(result.class_names), "probabilities": result.y_proba.tolist()})
-print("ANSWER" + json.dumps(answers))
+result = nirs4all.predict(sys.argv[1], np.load(sys.argv[2]))
+answer = ({"labels": np.ravel(result.y_pred).tolist(), "names": list(result.class_names), "probabilities": result.y_proba.tolist()})
+print("ANSWER" + json.dumps(answer))
 """
 
 
@@ -68,7 +62,7 @@ def _own_probabilities(network, X, codes, rows):
 def _run(tmp_path, network, X, y, **controls):
     step = {"model": network, "train_params": {"epochs": EPOCHS, "batch_size": 256, "optimizer": "SGD", "lr": RATE, **controls}}
     return nirs4all.run([StratifiedKFold(3, shuffle=True, random_state=0), step], (X, y, {"train": TRAIN}), verbose=0, save_charts=False,
-                        gpu_devices=[], workspace_path=tmp_path / "workspace")
+                        workspace_path=tmp_path / "workspace")
 
 
 @pytest.mark.parametrize("labels", [[1, 3, 5], ["pear", "apple", "fig"]], ids=["numbers", "text"])
@@ -79,16 +73,15 @@ def test_a_network_predicts_the_labels_of_the_user_in_a_new_process(tmp_path, la
     own = _own_probabilities(_network(3), X, np.searchsorted(names, y), new)
     result = _run(tmp_path, _network(3), X, y, loss="CrossEntropyLoss")
     archive = result.export(tmp_path / "model.n4a")
-    chain = result.final["chain_id"]
     result.close()
     np.save(tmp_path / "new.npy", new)
-    child = subprocess.run([sys.executable, "-c", NEW_PROCESS, str(archive), str(tmp_path / "workspace"), chain, str(tmp_path / "new.npy")],
+    child = subprocess.run([sys.executable, "-c", NEW_PROCESS, str(archive), str(tmp_path / "new.npy")],
                            cwd=tmp_path, capture_output=True, text=True, timeout=120)
     assert child.returncode == 0, child.stderr
-    for answer in json.loads(child.stdout.split("ANSWER")[1]):
-        assert answer["labels"] == names[own.argmax(axis=1)].tolist()
-        assert answer["names"] == names.tolist()
-        np.testing.assert_allclose(answer["probabilities"], own, atol=1e-5)
+    answer = json.loads(child.stdout.split("ANSWER")[1])
+    assert answer["labels"] == names[own.argmax(axis=1)].tolist()
+    assert answer["names"] == names.tolist()
+    np.testing.assert_allclose(answer["probabilities"], own, atol=1e-5)
 
 
 @pytest.mark.parametrize(("outputs", "last"), [(3, []), (3, [torch.nn.Softmax(dim=1)]), (1, []), (1, [torch.nn.Sigmoid()])],
@@ -123,7 +116,7 @@ def test_one_output_for_three_classes_fits_the_class_number_with_a_warning(tmp_p
     with pytest.warns(UserWarning, match="MSELoss fits every output"), _run(tmp_path, _network(1), X, np.array([1, 3, 5])[codes], **loss) as result:
         assert result.final["test_score"] == pytest.approx(balanced_accuracy_score(codes[TRAIN:], own))
         assert not np.signbit(result.final["y_pred"]).any()  # The class is 0, not -0.
-        assert np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TRAIN:], verbose=0).y_pred).tolist() == np.array([1, 3, 5])[own.astype(int)].tolist()
+        assert np.ravel(nirs4all.predict(result.export(tmp_path / "model.n4a"), X[TRAIN:]).y_pred).tolist() == np.array([1, 3, 5])[own.astype(int)].tolist()
 
 
 def test_a_loss_for_measured_values_warns_and_fewer_outputs_than_classes_are_refused(tmp_path):
@@ -132,7 +125,7 @@ def test_a_loss_for_measured_values_warns_and_fewer_outputs_than_classes_are_ref
         warnings.simplefilter("always")
         _run(tmp_path, _network(3), X, codes, loss="MSELoss").close()
     assert any("MSELoss fits every output" in str(item.message) and "'CrossEntropyLoss'" in str(item.message) for item in caught)
-    with pytest.raises(ValueError, match=r"^The network gives outputs of shape \(40, 2\) .* the training rows have 3 classes. Give it one output per class, with the loss 'CrossEntropyLoss'"):
+    with pytest.raises(ValueError, match=r"The network gives outputs of shape \(40, 2\) .* the training rows have 3 classes. Give it one output per class, with the loss 'CrossEntropyLoss'"):
         _run(tmp_path, _network(2), X, codes)
 
 
@@ -141,26 +134,5 @@ def test_a_loss_for_measured_values_warns_and_fewer_outputs_than_classes_are_ref
 def test_one_output_with_the_cross_entropy_is_refused_in_one_sentence(tmp_path, classes, advice, splitter):
     X, codes, _ = _rows(classes)
     steps = [StratifiedKFold(3)] * splitter + [{"model": _network(1), "train_params": {"epochs": 1, "loss": "CrossEntropyLoss"}}]
-    with pytest.raises(ValueError, match=rf"^CrossEntropyLoss needs one output per class\. .* have {classes} classes\. Give it one output per class{advice}"):
-        nirs4all.run(steps, (X, codes), verbose=0, save_charts=False, gpu_devices=[], workspace_path=tmp_path)
-
-
-def test_tensorflow_and_jax_classifiers_share_the_rule(monkeypatch):
-    """Neither package runs here: only the choice of the loss and of the label decoder."""
-    from nirs4all.controllers.models.tensorflow import config
-    from nirs4all.core.task_type import TaskType
-
-    class Labels:
-        def inverse_transform(self, codes):
-            return np.array(["apple", "fig", "pear"])[np.ravel(codes).astype(int)]
-
-    for framework in ("tensorflow", "jax"):
-        classifier = DagMLFrameworkEstimator(framework, task_type="multiclass_classification", num_classes=3)
-        assert captured_target_transform(None, Labels(), classifier).inverse_transform([[2], [0]]).tolist() == ["pear", "apple"]
-        assert captured_target_transform(None, Labels(), DagMLFrameworkEstimator(framework, task_type="regression")) is None
-
-    monkeypatch.setattr(config, "require_backend", lambda *args, **kwargs: None)
-    monkeypatch.setattr(config, "TF_AVAILABLE", False)
-    for task, loss in ((TaskType.MULTICLASS_CLASSIFICATION, "sparse_categorical_crossentropy"), (TaskType.REGRESSION, "mse")):
-        assert config.TensorFlowCompilationConfig.prepare({"compile": {"optimizer": "sgd"}}, task)["loss"] == loss
-        assert config.TensorFlowCompilationConfig.prepare({"compile": {"loss": "mae"}}, task)["loss"] == "mae"
+    with pytest.raises(ValueError, match=rf"CrossEntropyLoss needs one output per class\. .* have {classes} classes\. Give it one output per class{advice}"):
+        nirs4all.run(steps, (X, codes), verbose=0, save_charts=False, workspace_path=tmp_path)

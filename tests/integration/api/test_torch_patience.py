@@ -12,7 +12,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 
 torch = pytest.importorskip("torch")
-from nirs4all.pipeline.dagml.rt import UnsupportedShapeError  # noqa: E402
+  # noqa: E402
 from nirs4all.utils.backend import framework  # noqa: E402
 
 pytestmark = pytest.mark.torch
@@ -111,5 +111,5 @@ def test_choices_before_a_network_keep_its_layers_and_weights(tmp_path):
     final = run([{"_or_": [MinMaxScaler(), StandardScaler()]}, model], "scalers").final
     expected = line.predict(StandardScaler().fit(X[:30]).transform(X[final["sample_indices"]]))
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, atol=1e-5)
-    with pytest.raises(UnsupportedShapeError, match="Networks do not run as choices. Give one recipe"):
+    with pytest.raises(ValueError, match="Networks do not run as choices. Give one recipe"):
         run([{"_or_": [model, {**model, "model": copy.deepcopy(network)}]}], "networks")

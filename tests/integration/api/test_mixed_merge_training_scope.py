@@ -28,12 +28,12 @@ def test_mixed_merge_predictions_do_not_depend_on_outer_validation_targets(tmp_p
 
     def fold_predictions(targets: np.ndarray, workspace: Path) -> np.ndarray:
         result = nirs4all.run(
-            pipeline, (x, targets), engine="dag-ml", refit=False, save_artifacts=False, save_charts=False,
+            pipeline, (x, targets), refit=False, save_artifacts=False, save_charts=False,
             workspace_path=workspace, verbose=0,
         )
         try:
-            row, = result.predictions.filter_predictions(partition="val", fold_id="2", load_arrays=True)
-            assert row["result_metadata"]["dagml_projection"]["producer_node"] == "model:mixed"
+            last = result.cv_best["model_id"]
+            row, = [row for row in result.predictions.filter_predictions(partition="val", fold_id="fold2") if row["model_id"] == last]
             assert row["n_features"] == 3  # One selected prediction and two fitted PCA features.
             np.testing.assert_array_equal(row["sample_indices"], validation)
             np.testing.assert_array_equal(row["y_true"], targets[validation])

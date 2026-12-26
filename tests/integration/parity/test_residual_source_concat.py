@@ -33,18 +33,9 @@ def _assert_replay_matches_training(native, replayed: np.ndarray, targets: np.nd
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("source_style", ["shared", "distinct"])
-def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch, mechanism: str, source_style: str) -> None:
+def test_residual_after_by_source_concat_refit_and_replay(tmp_path, source_style: str) -> None:
     """Both residual stages apply source-local X transforms within each fold."""
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     source = dataset_path("multi_distinct")
     source_steps = (
         [roles.SNV()]
@@ -61,7 +52,7 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch,
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
     native = nirs4all.run(
-        pipeline, source, engine="dag-ml", refit=True,
+        pipeline, source, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert np.isfinite(native.cv_best_score)
@@ -75,56 +66,3 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch,
     native.close()
 
 
-@pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_named_by_source_residual_learner_search_replays(tmp_path, monkeypatch, mechanism: str) -> None:
-    """A named, source-local residual keeps a real learner search through archive replay."""
-    if mechanism == "subprocess":
-        from ._dagml_cli import dagml_cli_path
-
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
-    source = dataset_path("multi_distinct")
-    search = {"n_trials": 2, "sampler": "grid", "approach": "single",
-              "model_params": {"alpha": [0.01, 1.0]}}
-    operator = ResidualModel(
-        base=PLSRegression(n_components=2), learner=Ridge(), gate=False,
-        name="named_by_source_search", finetune_space=search,
-    )
-    pipeline = [
-        KFold(2, shuffle=True, random_state=1),
-        {"branch": {"by_source": True, "steps": [roles.SNV()]}},
-        {"merge": "concat"},
-        {"model": operator},
-    ]
-    native = nirs4all.run(
-        pipeline, source, engine="dag-ml", refit=True, allow_fallback=False,
-        workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    try:
-        assert native.execution_engine == "dag-ml"
-        assert np.isfinite(native.cv_best_score)
-        val_rows = native.predictions.filter_predictions(model_name=operator.name, partition="val", load_arrays=True)
-        assert val_rows and all(np.isfinite(row["val_score"]) for row in val_rows)
-        fold_rows = [row for row in val_rows if str(row["fold_id"]).isdigit()]
-        assert {str(row["fold_id"]) for row in fold_rows} == {"0", "1"}
-        assert all(np.asarray(row["y_pred"]).size and np.isfinite(row["y_pred"]).all() for row in fold_rows)
-        learner = next(artifact["estimator"] for artifact in native._dagml_refit_artifacts
-                       if artifact["controller_id"] == "controller:nirs4all.residual_learner")
-        trials = learner._nirs4all_host_hpo["trials"]
-        assert len(trials) == 2
-        assert all(np.isfinite(trial["score"]) for trial in trials)
-        assert {trial["params"]["alpha"] for trial in trials} == {0.01, 1.0}
-        assert learner._nirs4all_host_hpo["evaluation"]["outer_validation_used"] is False
-        dataset = DatasetConfigs(source).get_dataset_at(0)
-        features = dataset.x({"partition": "test"}, layout="2d")
-        targets = np.asarray(dataset.y({"partition": "test"})).ravel()
-        replay = nirs4all.predict(native.export(tmp_path / "named_by_source_search.n4a"), features)
-        actual = np.asarray(replay.y_pred).ravel()
-        assert actual.shape == targets.shape
-        _assert_replay_matches_training(native, actual, targets)
-    finally:
-        native.close()

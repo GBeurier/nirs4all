@@ -24,6 +24,6 @@ def test_rows_report_the_width_seen_by_the_model(steps: list[Any], expected: dic
     rng = np.random.default_rng(42)
     x = rng.normal(size=(48, 5))
     y = x @ np.arange(1.0, 6.0) + rng.normal(scale=0.1, size=48)
-    with nirs4all.run([*splitter, *steps], (x, y, {"train": 36}), engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
-        rows = result.predictions.filter_predictions(load_arrays=False)
+    with nirs4all.run([*splitter, *steps], (x, y, {"train": 36}), save_artifacts=False, save_charts=False, verbose=0) as result:
+        rows = result.predictions.filter_predictions()
     assert {(row["model_name"], row["n_features"]) for row in rows} == set(expected.items())

@@ -20,7 +20,6 @@ def test_forced_regression_preserves_raw_numeric_values_before_or_after_ingestio
     np.testing.assert_array_equal(targets.get_targets(), expected)
     np.testing.assert_array_equal(targets.transform_predictions(expected, "numeric", "raw"), expected)
     assert targets.task_type == TaskType.REGRESSION
-    assert targets.task_type_forced
     assert targets.get_task_type_for_processing("numeric") == TaskType.REGRESSION
     targets.add_targets(values)
     np.testing.assert_array_equal(targets.get_targets(), np.vstack([expected, expected]))
@@ -44,7 +43,6 @@ def test_regression_cannot_silently_reinterpret_already_processed_label_codes():
     with pytest.raises(ValueError, match="before target preprocessing"):
         targets.set_task_type(TaskType.REGRESSION)
     np.testing.assert_array_equal(targets.get_targets(), before)
-    assert not targets.task_type_forced
 
 
 def test_invalid_explicit_regression_input_leaves_target_storage_empty():

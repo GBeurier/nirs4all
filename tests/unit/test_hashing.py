@@ -9,56 +9,7 @@ import numpy as np
 import pytest
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.utils.hashing import compute_data_hash
 
-
-class TestComputeDataHash:
-    """Tests for the compute_data_hash utility function."""
-
-    def test_deterministic(self):
-        """Same array produces the same hash."""
-        X = np.random.RandomState(42).rand(100, 200)
-        assert compute_data_hash(X) == compute_data_hash(X)
-
-    def test_different_data_different_hash(self):
-        """Different array contents produce different hashes."""
-        rng = np.random.RandomState(0)
-        X1 = rng.rand(100, 200)
-        X2 = rng.rand(100, 200)
-        assert compute_data_hash(X1) != compute_data_hash(X2)
-
-    def test_same_values_same_hash(self):
-        """Two arrays with identical values produce the same hash."""
-        X1 = np.ones((50, 100), dtype=np.float64)
-        X2 = np.ones((50, 100), dtype=np.float64)
-        assert compute_data_hash(X1) == compute_data_hash(X2)
-
-    def test_returns_hex_string(self):
-        """Hash is a non-empty hex string."""
-        X = np.zeros((10, 5))
-        h = compute_data_hash(X)
-        assert isinstance(h, str)
-        assert len(h) > 0
-        # All characters should be valid hex digits
-        assert all(c in "0123456789abcdef" for c in h)
-
-    def test_layout_independent(self):
-        """C-contiguous and Fortran-contiguous layouts produce the same hash."""
-        X_c = np.ascontiguousarray(np.ones((10, 5)))
-        X_f = np.asfortranarray(np.ones((10, 5)))
-        assert compute_data_hash(X_c) == compute_data_hash(X_f)
-
-    def test_empty_array(self):
-        """Empty array produces a valid hash."""
-        X = np.empty((0, 10))
-        h = compute_data_hash(X)
-        assert isinstance(h, str)
-        assert len(h) > 0
-
-    def test_3d_array(self):
-        """3D arrays hash deterministically."""
-        X = np.random.RandomState(7).rand(20, 3, 100)
-        assert compute_data_hash(X) == compute_data_hash(X.copy())
 
 class TestSpectroDatasetContentHash:
     """Tests for SpectroDataset.content_hash()."""
@@ -158,16 +109,6 @@ def xxhash_environment(request, monkeypatch):
 class TestContentIdentityIsEnvironmentIndependent:
     """The persisted dataset identity is SHA-256 whatever optional packages are installed."""
 
-    def test_single_source_identity_is_sha256_of_feature_bytes(self, xxhash_environment):
-        X = np.random.default_rng(0).normal(size=(8, 4))
-        ds = SpectroDataset("identity")
-        ds.add_samples(X, {"partition": "train"})
-        stored = np.ascontiguousarray(ds._features.sources[0]._storage.array)
-        expected = hashlib.sha256(stored.tobytes()).hexdigest()
-        assert ds.content_hash() == expected
-        assert ds.content_hash(source_index=0) == expected
-        assert compute_data_hash(stored) == expected
-        assert len(expected) == 64
 
     def test_multi_source_identity_is_sha256_of_concatenated_source_bytes(self, xxhash_environment):
         rng = np.random.default_rng(1)

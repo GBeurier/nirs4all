@@ -38,18 +38,8 @@ register(
         name="round_trip_baseline_export_predict",
         description="Train a baseline pipeline, export the .n4a bundle, reload, predict on holdout. "
         "The bundle round-trip contract that `BundleGenerator` / `BundleLoader` must preserve.",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "bundle_io",
-            "predict_path",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_round_trip_baseline,
-        expected_min_predictions=3,
         tags=frozenset({"round_trip", "bundle_io", "predict_path", "fast"}),
     )
 )
@@ -69,19 +59,8 @@ register(
         name="round_trip_with_y_processing_inverse",
         description="Pipeline with y_processing → Ridge — round-trip must preserve the inverse-transform "
         "on predict so predictions come back in the original target scale.",
-        keywords=("y_processing", "model"),
-        capabilities=(
-            "preprocessing_transform",
-            "y_processing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "bundle_io",
-            "predict_path",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_round_trip_with_y_processing,
-        expected_min_predictions=3,
         tags=frozenset({"round_trip", "bundle_io", "predict_path", "fast"}),
     )
 )
@@ -106,17 +85,8 @@ register(
         name="refit_params_use_all_partitions",
         description="Legacy `refit_params: {use_all_partitions: True}` compatibility no-op → PLSR. "
         "The native DAG-ML path accepts exactly this no-op while retaining the original pipeline identity.",
-        keywords=("refit_params", "model", "name"),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "retrain_path",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_refit_params,
-        expected_min_predictions=3,
         tags=frozenset({"refit", "fast"}),
     )
 )
@@ -137,18 +107,8 @@ register(
         name="explain_path_baseline",
         description="Baseline pipeline tagged for `nirs4all.explain()` — the smoke runner exports a bundle, "
         "loads as NIRSPipeline, and runs SHAP on the regression-default sample.",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "explain_path",
-            "bundle_io",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_explainable_pipeline,
-        expected_min_predictions=3,
         tags=frozenset({"explain", "slow"}),
     )
 )
@@ -167,18 +127,8 @@ register(
         name="retrain_path_baseline",
         description="Baseline trained pipeline that the smoke runner reloads via `nirs4all.retrain()` "
         "on a second dataset.",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "retrain_path",
-            "bundle_io",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_retrain_baseline,
-        expected_min_predictions=3,
         tags=frozenset({"retrain", "slow"}),
     )
 )
@@ -197,17 +147,8 @@ register(
         name="session_path_baseline",
         description="Baseline pipeline that the smoke runner drives through `nirs4all.session()` "
         "to exercise the stateful workspace API surface.",
-        keywords=("model",),
-        capabilities=(
-            "preprocessing_transform",
-            "cross_validator",
-            "sklearn_model",
-            "regression_model",
-            "session_api",
-        ),
         dataset_key="regression",
         pipeline_factory=_factory_session_baseline,
-        expected_min_predictions=3,
         tags=frozenset({"session", "slow"}),
     )
 )

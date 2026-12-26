@@ -54,7 +54,7 @@ def test_float32_probabilities_equal_scikit_learn(splitter, tmp_path):
     X, classes, expected = _spectra()
     with nirs4all.run([splitter, {"model": SinglePrecisionNB()}], _dataset(X, classes), verbose=0, save_charts=False,
                       random_state=0, workspace_path=tmp_path / "run") as result:
-        row = next(item for item in result.predictions.filter_predictions(partition="test", load_arrays=True)
+        row = next(item for item in result.predictions.filter_predictions(partition="test")
                    if str(item["fold_id"]) == "final")
         np.testing.assert_allclose(row["y_proba"], expected, rtol=0, atol=1e-12)
         np.testing.assert_array_equal(np.ravel(row["y_pred"]), expected.argmax(axis=1))

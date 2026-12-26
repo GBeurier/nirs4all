@@ -15,7 +15,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
-from nirs4all.pipeline.dagml.envelope import resolve_source_names
+from tests._core_reads import predict_stored
 
 pytestmark = pytest.mark.sklearn
 
@@ -56,7 +56,7 @@ def _dataset(folder: Path, seed: int) -> DatasetConfigs:
 
 def _rows(result: Any) -> list[Any]:
     keys = ("config_name", "branch_name", "partition", "fold_id", "val_score", "y_pred")
-    return [[np.asarray(row[key]).tolist() if key == "y_pred" else row.get(key) for key in keys] for row in result.predictions.filter_predictions(load_arrays=True)]
+    return [[np.asarray(row[key]).tolist() if key == "y_pred" else row.get(key) for key in keys] for row in result.predictions.filter_predictions()]
 
 
 @pytest.mark.parametrize("recipe", RECIPES)
@@ -67,10 +67,10 @@ def test_ids_and_positions_give_the_same_run_file_and_workspace(recipe: str, tmp
     for names in (POSITIONS, IDS):
         workspace, archive = tmp_path / names[0], tmp_path / f"{names[0]}.n4a"
         with nirs4all.run(RECIPES[recipe](names), data, workspace_path=workspace, save_charts=False, verbose=0) as result:
-            rows, selected = _rows(result), {"chain_id": result.final["chain_id"], "workspace_path": workspace}
+            rows, run_id = _rows(result), result.final["run_id"]
             result.export(archive)
-        reopened = nirs4all.predict(selected, new, trust_host_state=True, verbose=0).y_pred
-        from_file = nirs4all.predict(archive, new, verbose=0).y_pred
+        reopened = predict_stored(workspace, run_id, new).y_pred
+        from_file = nirs4all.predict(archive, new).y_pred
         np.testing.assert_array_equal(reopened, from_file)
         with nirs4all.retrain(archive, new, save_charts=False, verbose=0) as retrained:
             assert not np.array_equal(_rows(retrained)[0][-1], rows[0][-1])
@@ -83,13 +83,3 @@ def test_ids_and_positions_give_the_same_run_file_and_workspace(recipe: str, tmp
 def test_a_wrong_name_is_refused_with_the_accepted_names(names: tuple[str, str], tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"nir \(or source_0\), snp \(or source_1\)"):
         nirs4all.run(RECIPES["stacked"](names), _dataset(tmp_path / "data", 0), workspace_path=tmp_path / "workspace", verbose=0)
-
-
-def test_an_id_that_looks_like_a_position() -> None:
-    dataset = SpectroDataset("two")
-    dataset.add_samples([np.zeros((3, 2)), np.zeros((3, 4))], {"partition": "train"})
-    dataset.source_ids = ["source_1", "source_2"]
-    named = resolve_source_names([_by_source(["source_1", "source_2"], [1], [2])], dataset)
-    assert named == [_by_source(POSITIONS, [1], [2])]
-    recipe = [_by_source(["source_1", "source_0"], [2], [1]), {"rep_to_sources": "plant"}, {"merge_sources": {"sources": ["source_0", "source_5"]}}]
-    assert resolve_source_names(recipe, dataset) is recipe

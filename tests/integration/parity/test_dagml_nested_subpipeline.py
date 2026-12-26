@@ -14,21 +14,12 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 
-from ._dagml_cli import dagml_cli_path
-
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize("splitter_inside", [False, True])
-def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monkeypatch, mechanism: str, wrapped: bool, splitter_inside: bool) -> None:
+def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, wrapped: bool, splitter_inside: bool) -> None:
     """A grouping list preserves transform order but adds no fitting scope."""
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
 
     rng = np.random.default_rng(123)
     x = rng.normal(size=(18, 8))
@@ -45,10 +36,9 @@ def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monke
     predictions = []
     for shape, pipeline in (("nested", nested), ("flat", flat)):
         native = nirs4all.run(
-            pipeline, (x, y), engine="dag-ml", allow_fallback=False,
+            pipeline, (x, y),
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
         )
-        assert native.execution_engine == "dag-ml"
         dag_scores.append(native.cv_best_score)
         archive = native.export(tmp_path / f"{shape}.n4a")
         predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).y_pred))
@@ -61,16 +51,9 @@ def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monke
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
 @pytest.mark.parametrize("mixed", [False, True])
-def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatch, mechanism: str, mixed: bool) -> None:
+def test_nested_model_choices_preserve_selection_and_replay(tmp_path, mixed: bool) -> None:
     """Legacy compares grouped models just as it compares consecutive models."""
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
 
     rng = np.random.default_rng(124)
     x = rng.normal(size=(20, 8))
@@ -83,10 +66,9 @@ def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatc
     predictions = []
     for shape, pipeline in (("nested", nested), ("flat", flat)):
         native = nirs4all.run(
-            pipeline, (x, y), engine="dag-ml", allow_fallback=False,
+            pipeline, (x, y),
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
         )
-        assert native.execution_engine == "dag-ml"
         dag_scores.append(native.cv_best_score)
         archive = native.export(tmp_path / f"{shape}.n4a")
         predictions.append(np.asarray(nirs4all.predict(archive, x[:4]).y_pred))
@@ -99,15 +81,8 @@ def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatc
 
 
 @pytest.mark.parity
-@pytest.mark.parametrize("mechanism", ["in_process"])
-def test_nested_model_training_controls_stay_on_selected_model(tmp_path, monkeypatch, mechanism: str) -> None:
+def test_nested_model_training_controls_stay_on_selected_model(tmp_path) -> None:
     """CV overrides choose Ridge; refit overrides survive archive replay."""
-    if mechanism == "subprocess":
-        cli = dagml_cli_path()
-        if not cli.exists():
-            pytest.skip(f"dag-ml-cli binary not built at {cli}")
-        monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
-    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
 
     rng = np.random.default_rng(125)
     x = rng.normal(size=(18, 8))
@@ -119,7 +94,7 @@ def test_nested_model_training_controls_stay_on_selected_model(tmp_path, monkeyp
     dag_scores = []
     for shape, pipeline in (("grouped", grouped), ("flat", flat)):
         native = nirs4all.run(
-            pipeline, (x, y), engine="dag-ml", allow_fallback=False,
+            pipeline, (x, y),
             workspace_path=tmp_path / f"dag-{shape}", save_charts=False, verbose=0,
         )
         assert native.best["model_name"] == "Ridge"

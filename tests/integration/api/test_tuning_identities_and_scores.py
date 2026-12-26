@@ -49,13 +49,13 @@ def _tune(model: Any, path: str, values: list[float], workspace: Path, data: Any
         "metric": "rmse", "direction": "minimize", "score_data": {"X": X[SCORE], "y": Y[SCORE]},
     }
     if winner:
-        tuning["winner"] = {"X": X[HELD_OUT], "metric": "rmse", **winner}
-    return nirs4all.run(model, data, engine="dag-ml", workspace_path=workspace, tuning=tuning, verbose=0)
+        tuning["winner"] = {"X": X[HELD_OUT], **winner}
+    return nirs4all.run(model, data, workspace_path=workspace, tuning=tuning, verbose=0)
 
 
 def _trial_scores(result: Any) -> dict[float, float]:
     """Score of each value of the one searched parameter. The grid sampler visits the values in its own order."""
-    return {next(iter(trial.params.values())): trial.value for trial in result.tuning_result.trials}
+    return {next(iter(trial["params"].values())): trial["score"] for trial in result.searches[0]["trials"]}
 
 
 def _rmse(truth: np.ndarray, prediction: np.ndarray) -> float:
@@ -115,7 +115,7 @@ def test_scored_identities_do_not_reach_a_scikit_learn_model(model: Any, path: s
     scores = [_rmse(Y[SCORE], estimator.predict(X[SCORE])) for estimator in fitted]
     scored = {"X": X[SCORE], "y": Y[SCORE], "sample_ids": [f"scored-{index}" for index in range(8)]}
 
-    result = nirs4all.run([{"model": model}], (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None), engine="dag-ml", workspace_path=tmp_path, verbose=0, tuning={
+    result = nirs4all.run([{"model": model}], (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None), workspace_path=tmp_path, verbose=0, tuning={
         "engine": "optuna", "sampler": "grid", "n_trials": 2, "space": {path: values}, "metric": "rmse", "direction": "minimize", "score_data": scored,
     })
     assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
@@ -145,7 +145,7 @@ def _calibrated_radius(predictor: Any) -> float:
 def test_training_identities_reach_a_model_that_names_them(tmp_path: Path) -> None:
     _IdentityRidge.received.clear()
     result = _tune([StandardScaler(), {"model": _IdentityRidge()}], "model.alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None))
-    assert [trial.state for trial in result.tuning_result.trials] == ["COMPLETE"]
+    assert [trial["status"] for trial in result.searches[0]["trials"]] == ["scored"]
     assert [list(received) for received in _IdentityRidge.received] == [SAMPLES, SAMPLES]
 
 
@@ -156,9 +156,9 @@ def _held_out_predictions(alpha: float) -> np.ndarray:
 def test_winner_score_is_the_metric_of_the_winner_predictions(tmp_path: Path) -> None:
     computed = _rmse(Y[HELD_OUT], _held_out_predictions(0.5))
     assert abs(computed - 0.3) > 0.05
-    with pytest.warns(UserWarning, match="winner score 0.3 is not the rmse"):
+    with pytest.warns(UserWarning, match="`winner` gives the score 0.3"):
         result = _tune([{"model": Ridge()}], "alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN]), y_true=Y[HELD_OUT], score=0.3)
-    [row] = result.filter(fold_id="final")
+    [row] = result.filter(fold_id="final", partition="test")
     np.testing.assert_allclose(np.ravel(row["y_pred"]), _held_out_predictions(0.5), rtol=1e-9)
     assert result.best_score == pytest.approx(computed, rel=1e-9)
     assert row["scores"]["test"]["rmse"] == pytest.approx(computed, rel=1e-9)
@@ -176,6 +176,6 @@ def test_search_without_a_completed_trial_says_so(tmp_path: Path) -> None:
     with pytest.warns(UserWarning, match=r"None of the 2 tuning trials completed.*alpha"):
         result = _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path / "search", (X[TRAIN], Y[TRAIN]))
     assert result.tuning_best_params == {}
-    assert {trial.state for trial in result.tuning_result.trials} == {"FAIL"}
+    assert {trial["status"] for trial in result.searches[0]["trials"]} == {"failed"}
     with pytest.raises(ValueError, match="None of the 2 tuning trials completed"):
         _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path / "winner", (X[TRAIN], Y[TRAIN]), y_true=Y[HELD_OUT], score=0.3)

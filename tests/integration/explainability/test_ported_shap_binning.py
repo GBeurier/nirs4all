@@ -28,7 +28,7 @@ def explained(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, np.ndarra
     x = rng.normal(size=(40, 60)) + 3
     y = 2 * x[:, 4] - x[:, 31] + 0.5 * x[:, 45]
     folder = tmp_path_factory.mktemp("shap")
-    with nirs4all.run([MinMaxScaler(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(6)], (x, y), engine="dag-ml", workspace_path=folder, save_charts=False, verbose=0) as result:
+    with nirs4all.run([MinMaxScaler(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(6)], (x, y), workspace_path=folder, save_charts=False, verbose=0) as result:
         archive = result.export(folder / "model.n4a")
     model = make_pipeline(MinMaxScaler(), roles.SavitzkyGolay(window_length=11, polyorder=3, mode="interp"), PLSRegression(6)).fit(x, y)
     # An affine model gives its slopes by finite differences, whatever its preprocessing.

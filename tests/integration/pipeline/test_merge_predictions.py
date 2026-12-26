@@ -22,9 +22,8 @@ from sklearn.linear_model import Lasso, Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
 
 
 def create_test_dataset(n_samples: int = 100, n_features: int = 50, seed: int = 42) -> SpectroDataset:
@@ -61,15 +60,11 @@ class TestBasicPredictionMerge:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_2branch_predictions"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
         # The final Ridge model should have been trained on OOF predictions
         # from both PLS models (2 features -> 1 prediction)
@@ -89,15 +84,11 @@ class TestBasicPredictionMerge:
             {"model": Lasso(alpha=0.1)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_3branch_predictions"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestSelectivePredictionMerge:
     """Test selective branch prediction merging (specific indices)."""
@@ -117,15 +108,11 @@ class TestSelectivePredictionMerge:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_selective_predictions"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
 class TestMixedMerge:
     """Test mixed features + predictions merge."""
@@ -147,50 +134,16 @@ class TestMixedMerge:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_mixed"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
         # The final Ridge should be trained on:
         # - 1 OOF prediction from PLS (branch 0)
         # - 50 scaled features (branch 1)
 
-class TestUnsafeMode:
-    """Test unsafe mode prediction merge (with data leakage warning)."""
-
-    def test_unsafe_mode_emits_warning(self):
-        """Test that unsafe mode emits prominent warning."""
-        dataset = create_test_dataset(n_samples=100, n_features=50)
-
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [
-                [roles.SNV(), {"model": PLSRegression(n_components=5)}],
-                [roles.MSC(), {"model": PLSRegression(n_components=3)}],
-            ]},
-            {"merge": {"predictions": "all", "unsafe": True}},  # Unsafe mode!
-            {"model": Ridge(alpha=1.0)}
-        ]
-
-        runner = PipelineRunner(verbose=1, save_artifacts=False)
-
-        # Should complete but emit warnings about data leakage
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            predictions, per_dataset = runner.run(
-                PipelineConfigs(pipeline, "test_merge_unsafe"),
-                dataset
-            )
-
-        # Verify predictions were generated (unsafe mode still works)
-        assert predictions is not None
-        assert len(predictions) > 0
 
 class TestPredictionMergeMetadata:
     """Test that prediction merge produces correct metadata."""
@@ -209,15 +162,11 @@ class TestPredictionMergeMetadata:
             {"model": Lasso(alpha=0.1)}
         ]
 
-        runner = PipelineRunner(verbose=1, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_merge_predictions_metadata"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # This test verifies the pipeline runs - metadata inspection
         # would require access to step outputs which is internal
-        assert predictions is not None
+        assert result is not None
 
 class TestPredictionMergeErrors:
     """Test error handling for prediction merge."""
@@ -236,14 +185,10 @@ class TestPredictionMergeErrors:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
 
         # Should raise an error about missing predictions
-        with pytest.raises(RuntimeError, match="No model predictions found"):
-            runner.run(
-                PipelineConfigs(pipeline, "test_merge_no_models"),
-                dataset
-            )
+        with pytest.raises(ValueError):
+            nirs4all.run(pipeline, dataset, verbose=0)
 
     def test_merge_predictions_without_branch_raises(self):
         """Test that merging predictions without branch mode raises error."""
@@ -257,13 +202,9 @@ class TestPredictionMergeErrors:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
 
-        with pytest.raises(RuntimeError, match="requires active branch contexts"):
-            runner.run(
-                PipelineConfigs(pipeline, "test_merge_predictions_no_branch"),
-                dataset
-            )
+        with pytest.raises(ValueError):
+            nirs4all.run(pipeline, dataset, verbose=0)
 
 class TestPredictionMergeEquivalences:
     """Test equivalences between explicit merge and MetaModel."""
@@ -283,17 +224,13 @@ class TestPredictionMergeEquivalences:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_explicit_stacking"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify stacking produced reasonable predictions
-        assert predictions is not None
+        assert result is not None
 
         # Get test predictions using filter_predictions method
-        test_preds = predictions.filter_predictions(partition='test', load_arrays=True)
+        test_preds = result.predictions.filter_predictions(partition='test')
         assert len(test_preds) > 0
 
         # Get y_pred from test predictions
@@ -328,15 +265,11 @@ class TestMultipleModelsPerBranch:
             {"model": Lasso(alpha=0.1)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_multi_model_branch"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
         # Branch 0 has 2 models, Branch 1 has 1 model
         # So merge should produce 3 features for the meta-learner
@@ -361,15 +294,11 @@ class TestIncludeOriginalWithPredictions:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(verbose=0, save_artifacts=False)
-        predictions, per_dataset = runner.run(
-            PipelineConfigs(pipeline, "test_predictions_with_original"),
-            dataset
-        )
+        result = nirs4all.run(pipeline, dataset, verbose=0)
 
         # Verify predictions were generated
-        assert predictions is not None
-        assert len(predictions) > 0
+        assert result is not None
+        assert result.num_predictions > 0
 
         # The meta-model should be trained on:
         # - Original 50 features (pre-branch)

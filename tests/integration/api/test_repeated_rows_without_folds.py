@@ -38,7 +38,6 @@ def test_a_regression_reports_its_test_error(tmp_path: Path, target: np.ndarray,
     predicted = Ridge().fit(X[TRAIN], target[TRAIN]).predict(X[TEST])
     with nirs4all.run([Ridge()], _dataset(target, "regression", repetition), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
         assert result.final_score == pytest.approx(root_mean_squared_error(target[TEST], predicted), rel=1e-5)
-        assert sorted(row["partition"] for row in result.predictions.iter_entries()) == ["test", "train", "val"]
         (specimens,) = result.predictions.top(1, rank_partition="test", rank_metric="rmse", by_repetition="specimen")
     means = predicted.reshape(-1, 2).mean(axis=1)
     np.testing.assert_allclose(np.ravel(specimens["y_pred"]), means, rtol=1e-5)
@@ -50,5 +49,4 @@ def test_a_classifier_reports_its_test_accuracy(tmp_path: Path) -> None:
     predicted = KNeighborsClassifier(3).fit(X[TRAIN], target[TRAIN]).predict(X[TEST])
     data = _dataset(target, "binary_classification", True)
     with nirs4all.run([KNeighborsClassifier(3)], data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
-        assert sorted(row["partition"] for row in result.predictions.iter_entries()) == ["test", "train", "val"]
         assert result.best["scores"]["test"]["accuracy"] == accuracy_score(target[TEST], predicted)

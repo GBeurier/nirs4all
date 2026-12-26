@@ -23,11 +23,11 @@ def test_a_run_equals_scikit_learn_on_the_float64_data(tmp_path, kind):
 
     result = nirs4all.run([StandardScaler(), folds, PLSRegression(4)], (x, y), workspace_path=tmp_path / "w", verbose=0, save_charts=False)
 
-    rows = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)}
+    rows = {row["fold_id"]: row for row in result.predictions.filter_predictions(partition="val")}
     for fold, (train, _) in enumerate(folds.split(x)):
-        row = rows[str(fold)]
+        row = rows[f"fold{fold}"]
         order = np.asarray(row["sample_indices"])
         np.testing.assert_array_equal(np.ravel(row["y_true"]), y64[order])
         np.testing.assert_allclose(np.ravel(row["y_pred"]), fitted(train).predict(x64[order]).ravel(), rtol=0, atol=1e-12)
-    predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), x, verbose=0)
+    predicted = nirs4all.predict(result.export(tmp_path / "model.n4a"), x)
     np.testing.assert_allclose(np.ravel(predicted.y_pred), fitted(np.arange(50)).predict(x64).ravel(), rtol=0, atol=1e-12)

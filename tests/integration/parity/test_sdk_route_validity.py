@@ -63,7 +63,7 @@ def _observe(result: Any) -> list[dict[str, Any]]:
     """Copy the public prediction rows into plain, mutable records."""
     # Models inside a branch, or before a merge, are additional outputs. Only the final model has no branch name.
     rows = []
-    outputs = [run.predictions.filter_predictions(load_arrays=True) for run in getattr(result, "runs", None) or [result]]
+    outputs = [run.predictions.filter_predictions() for run in getattr(result, "runs", None) or [result]]
     for row in (row for output in outputs for row in output if not row.get("branch_name")):
         index = np.asarray(row["sample_indices"], dtype=int)
         if not len(index):  # structural tuning reports its train and test averages as scores only
@@ -88,7 +88,7 @@ def _variants(rows: list[dict[str, Any]], folds: int) -> list[dict[tuple[str, st
         if key in groups[-1]:
             groups.append({})
         groups[-1][key] = row
-    assert all(sum(p == "val" and f.isdigit() for p, f in group) == folds for group in groups)
+    assert all(sum(p == "val" and f.removeprefix("fold").isdigit() for p, f in group) == folds for group in groups)
     return groups
 
 
@@ -138,7 +138,7 @@ def _errors(
         if abs(reported["scores"]["val"] - totals[choice]) > tol * 10:
             bad.add("oof score")
         for number, (train, held) in enumerate(folds):
-            fold = str(number)
+            fold = f"fold{number}"
             same(group["val", fold], held, models[number], "validation")
             if abs(group["val", fold]["scores"]["val"] - scores[number]) > tol * 10:
                 bad.add("fold score")
@@ -225,7 +225,7 @@ def _early_fusion(case: dict[str, Any], alpha: float) -> Fit:
 
 
 def _options(workspace: Path) -> dict[str, Any]:
-    return {"engine": "dag-ml", "verbose": 0, "save_charts": False, "random_state": 5, "workspace_path": workspace}
+    return {"verbose": 0, "save_charts": False, "random_state": 5, "workspace_path": workspace}
 
 
 def _run_early(case: dict[str, Any], values: list[float], workspace: Path, order: Rows | None = None) -> Any:
@@ -339,14 +339,14 @@ def _run_multimodal_tuning(case: dict[str, Any], workspace: Path, order: Rows | 
 def _tuned_fusion(case: dict[str, Any], result: Any, rows: list[dict[str, Any]]) -> list[Fit]:
     """Recompute every trial: its value is the mean of the fold scores, and the lowest one wins."""
     folds, _ = _group_folds(case)
-    trials = result.tuning_result.trials
+    trials = result.searches[0]["trials"]
     for trial in trials:
-        fit = _early_fusion(case, trial.params["model.alpha"])
+        fit = _early_fusion(case, trial["params"]["model.alpha"])
         scores = [_score("regression", case["y"][held], fit(train)(held)) for train, held in folds]
-        np.testing.assert_allclose(trial.value, np.mean(scores), rtol=1e-8)
-    best = min(trials, key=lambda trial: trial.value)
+        np.testing.assert_allclose(trial["score"], np.mean(scores), rtol=1e-8)
+    best = min(trials, key=lambda trial: trial["score"])
     assert result.tuning_best_params == best.params and result.tuning_best_value == best.value
-    return [_early_fusion(case, best.params["model.alpha"])]
+    return [_early_fusion(case, best["params"]["model.alpha"])]
 
 
 def _run_structural(case: dict[str, Any], workspace: Path, order: Rows | None = None, single: bool = False) -> Any:
@@ -377,14 +377,14 @@ def _structural_winner(case: dict[str, Any], result: Any, rows: list[dict[str, A
     """Each trial value must equal one of the two recipes allowed by its active parameter."""
     folds, _ = _group_folds(case, "cba")
     recipes = []
-    for trial in result.tuning_result.trials:
+    for trial in result.searches[0]["trials"]:
         assert len(trial.params) == 1
         options = [_recipe(case, trial.params, scaled) for scaled in (False, True)]
         values = [np.mean([_score("regression", case["y"][held], fit(train)(held)) for train, held in folds]) for fit in options]
-        nearest = int(np.argmin(np.abs(np.array(values) - trial.value)))
-        np.testing.assert_allclose(trial.value, values[nearest], rtol=1e-6)
+        nearest = int(np.argmin(np.abs(np.array(values) - trial["score"])))
+        np.testing.assert_allclose(trial["score"], values[nearest], rtol=1e-6)
         recipes.append(options[nearest])
-    values = [trial.value for trial in result.tuning_result.trials]
+    values = [trial["score"] for trial in result.searches[0]["trials"]]
     assert result.tuning_best_value == min(values)
     return [recipes[int(np.argmin(values))]]
 
@@ -499,7 +499,7 @@ def _sampled(case: dict[str, Any], result: Any, rows: list[dict[str, Any]]) -> l
     folds, _ = _group_folds(case)
     fits = []
     for group in _variants(rows, len(folds)):
-        row = group["val", "0"]
+        row = group["val", "fold0"]
 
         def gap(log_alpha: float, row: dict[str, Any] = row) -> float:
             return float(np.sum((_ridge(case, 10.0**log_alpha)(folds[0][0])(row["index"]) - row["values"]) ** 2))
@@ -579,16 +579,16 @@ def test_rows_outside_a_fit_never_change_it(name: str, tmp_path: Path) -> None:
     alone = _observe(route.run(case, tmp_path / "single", single=True)) if searches else reference
     altered = _observe(route.run(_with_extremes(case, folds[0][1]), tmp_path / "validation", single=True))
     first, second = ({(row["partition"], row["fold"]): row["values"] for row in rows} for rows in (alone, altered))
-    if ("test", "0") in first:
+    if ("test", "fold0") in first:
         for part in ("train", "test"):
-            np.testing.assert_array_equal(first[part, "0"], second[part, "0"])
+            np.testing.assert_array_equal(first[part, "fold0"], second[part, "fold0"])
         # The other folds train on the altered rows, so their models must change.
-        assert any(not np.allclose(first[part, fold], second[part, fold]) for part in ("train", "test") for fold in ("1", "2"))
+        assert any(not np.allclose(first[part, fold], second[part, fold]) for part in ("train", "test") for fold in ("fold1", "fold2"))
     else:  # a late fusion reports its fold models on validation rows only: alter the targets of fold 0 alone
         targets = {**case, "y": _with_extremes(case, folds[0][1])["y"]}
         third = {(row["partition"], row["fold"]): row["values"] for row in _observe(route.run(targets, tmp_path / "targets"))}
-        np.testing.assert_array_equal(first["val", "0"], third["val", "0"])
-        assert any(not np.allclose(first["val", fold], third["val", fold]) for fold in ("1", "2"))
+        np.testing.assert_array_equal(first["val", "fold0"], third["val", "fold0"])
+        assert any(not np.allclose(first["val", fold], third["val", fold]) for fold in ("fold1", "fold2"))
 
 
 @pytest.mark.parametrize("name", [name for name in ROUTES if not name.startswith("torch")])
@@ -735,11 +735,11 @@ def test_conformal_groups_joint_targets_order_and_overlap() -> None:
 
 def _explicit_tuning(pipeline: list[Any], data: tuple[Any, ...], x: np.ndarray, y: np.ndarray, workspace: Path) -> Any:
     return nirs4all.run(
-        pipeline, data, engine="dag-ml", workspace_path=workspace,
+        pipeline, data, workspace_path=workspace,
         tuning={
             "engine": "n4m", "sampler": "random", "seed": 1, "n_trials": 6, "metric": "rmse", "direction": "minimize",
             "space": {"model.alpha": [0.01, 1.0, 100.0]}, "score_data": {"X": x[14:20], "y": y[14:20], "sample_ids": _names("score", 6)},
-            "winner": {"X": x[20:], "y_true": y[20:], "score": 0.0, "metric": "rmse", "sample_ids": _names("new", len(x) - 20)},
+            "winner": {"X": x[20:], "y_true": y[20:], "score": 0.0, "sample_ids": _names("new", len(x) - 20)},
         },
     )
 
@@ -758,14 +758,14 @@ def test_tuning_on_explicit_arrays_scores_the_declared_cohort(tmp_path: Path) ->
     def predict(alpha: float, rows: slice) -> np.ndarray:
         return Ridge(alpha).fit(scaler.transform(x[:14]), y[:14]).predict(scaler.transform(x[rows]))
 
-    trials = result.tuning_result.trials
-    assert len({trial.params["model.alpha"] for trial in trials}) > 1
+    trials = result.searches[0]["trials"]
+    assert len({trial["params"]["model.alpha"] for trial in trials}) > 1
     for trial in trials:
-        np.testing.assert_allclose(trial.value, np.sqrt(np.mean((predict(trial.params["model.alpha"], slice(14, 20)) - y[14:20]) ** 2)), rtol=1e-10)
-    best = min(trials, key=lambda trial: trial.value)
-    assert result.tuning_best_value == best.value and result.tuning_best_params == best.params
-    (row,) = result.predictions.filter_predictions(load_arrays=True)
-    np.testing.assert_allclose(np.ravel(row["y_pred"]), predict(best.params["model.alpha"], slice(20, None)), rtol=1e-10)
+        np.testing.assert_allclose(trial["score"], np.sqrt(np.mean((predict(trial["params"]["model.alpha"], slice(14, 20)) - y[14:20]) ** 2)), rtol=1e-10)
+    best = min(trials, key=lambda trial: trial["score"])
+    assert result.tuning_best_value == best["score"] and result.tuning_best_params == best["params"]
+    (row,) = result.predictions.filter_predictions()
+    np.testing.assert_allclose(np.ravel(row["y_pred"]), predict(best["params"]["model.alpha"], slice(20, None)), rtol=1e-10)
 
 
 # The oracle itself ----------------------------------------------------------
@@ -789,11 +789,11 @@ def test_oracle_detects_deliberate_errors(name: str, tmp_path: Path) -> None:
         row["values"][[0, 1]] = row["values"][[1, 0]]
 
     def in_sample(data: list[dict[str, Any]]) -> None:
-        row, final = find(data, "val", "0"), find(data, "train", "final")
+        row, final = find(data, "val", "fold0"), find(data, "train", "final")
         row["values"][0] = final["values"][final["index"] == row["index"][0]][0]
 
     def other_fold(data: list[dict[str, Any]]) -> None:
-        find(data, "test", "0")["values"] = find(data, "test", "1")["values"].copy()
+        find(data, "test", "fold0")["values"] = find(data, "test", "fold1")["values"].copy()
 
     def reverse_variants(data: list[dict[str, Any]]) -> None:
         held = [row for row in data if row["partition"] == "val"]
@@ -803,16 +803,16 @@ def test_oracle_detects_deliberate_errors(name: str, tmp_path: Path) -> None:
             row["values"] = value
 
     alterations: dict[str, tuple[Callable[[list[dict[str, Any]]], Any], str]] = {
-        "two validation rows exchanged": (lambda data: swap(find(data, "val", "0")), "validation"),
+        "two validation rows exchanged": (lambda data: swap(find(data, "val", "fold0")), "validation"),
         "two out-of-fold rows exchanged": (lambda data: swap(find(data, "val", "avg")), "oof"),
         "in-sample value used as validation": (in_sample, "validation"),
         "wrong fold model": (other_fold, "test"),
-        "one tiny change": (lambda data: find(data, "val", "1")["values"].__iadd__(1e-6), "validation"),
-        "wrong sample identity": (lambda data: find(data, "val", "0")["index"].__setitem__(0, find(data, "val", "1")["index"][0]), "validation rows"),
+        "one tiny change": (lambda data: find(data, "val", "fold1")["values"].__iadd__(1e-6), "validation"),
+        "wrong sample identity": (lambda data: find(data, "val", "fold0")["index"].__setitem__(0, find(data, "val", "fold1")["index"][0]), "validation rows"),
         "score off by 1e-5": (lambda data: find(data, "val", "avg")["scores"].__setitem__("val", find(data, "val", "avg")["scores"]["val"] + 1e-5), "oof score"),
-        "fold model instead of the refit": (lambda data: find(data, "test", "final").__setitem__("values", find(data, "test", "0")["values"][np.argsort(find(data, "test", "0")["index"])]), "refit test"),
-        "wrong target": (lambda data: find(data, "val", "0")["truth"].__iadd__(1), "validation targets"),
-        "average without one fold": (lambda data: find(data, "test", "avg").__setitem__("values", find(data, "test", "0")["values"].copy()), "test average"),
+        "fold model instead of the refit": (lambda data: find(data, "test", "final").__setitem__("values", find(data, "test", "fold0")["values"][np.argsort(find(data, "test", "fold0")["index"])]), "refit test"),
+        "wrong target": (lambda data: find(data, "val", "fold0")["truth"].__iadd__(1), "validation targets"),
+        "average without one fold": (lambda data: find(data, "test", "avg").__setitem__("values", find(data, "test", "fold0")["values"].copy()), "test average"),
         "losing variant selected": (reverse_variants, "winner"),
         "variant missing": (lambda data: data.__delitem__(slice(-5, None)), "variants"),
     }

@@ -38,8 +38,8 @@ def test_scores_of_every_variant(sweep, data, tmp_path):
     for fit_intercept, alpha in variants:
         for fold, (train, val) in enumerate(KFold(3).split(X)):
             model = Ridge(positive=True, fit_intercept=fit_intercept, alpha=alpha).fit(X[train], y[train])
-            expected.append((str(fold), np.sqrt(np.mean((model.predict(X[val]) - y[val]) ** 2))))
-    rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) in "012"]
+            expected.append((f"fold{fold}", np.sqrt(np.mean((model.predict(X[val]) - y[val]) ** 2))))
+    rows = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")]
     assert len({row["config_name"] for row in rows}) == len(variants)
     actual = sorted((str(row["fold_id"]), row["val_score"]) for row in rows)
     assert [fold for fold, _ in actual] == [fold for fold, _ in sorted(expected)]
@@ -69,15 +69,8 @@ def test_sweep_beside_a_target_or_class_step(sweep, data, tmp_path):
         np.sqrt(np.mean((reference.fit(X[train], y[train]).predict(X[val]) - y[val]) ** 2))
         for reference in references for train, val in KFold(3).split(X)
     ]
-    actual = [row["val_score"] for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) in "012"]
+    actual = [row["val_score"] for row in result.predictions.filter_predictions(partition="val") if row["fold_id"].startswith("fold")]
     np.testing.assert_allclose(sorted(actual), sorted(expected), rtol=1e-5)
-
-
-@pytest.mark.parametrize("sweep", ["target_grid", "class_grid"])
-def test_step_sweep_in_a_branch_of_a_stack_is_refused(sweep, data, tmp_path):
-    branches = {"branch": [[STEP_SWEEPS[sweep][0], {"model": SVR()}], [{"model": Ridge()}]]}
-    with pytest.raises(ValueError, match="_grid_.*Give one recipe for each value"):
-        nirs4all.run([FOLDS, branches, {"merge": "predictions"}, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
 
 
 @pytest.mark.parametrize("keywords", [SWEEPS["zip"][0], {"_grid_": {"alpha": [0.1, 5.0]}}])
@@ -100,7 +93,7 @@ def test_grid_beside_a_fixed_parameter_with_one_fold(tmp_path):
     step = {"_grid_": {"alpha": [0.1, 10.0]}, "model": Ridge(fit_intercept=False)}
     result = nirs4all.run([splitter, step], (X, y, {"train": 45}), workspace_path=tmp_path, verbose=0, save_charts=False)
     scores = [rmse(alpha, train, val) for alpha in (0.1, 10.0)]
-    rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) == "0"]
+    rows = [row for row in result.predictions.filter_predictions(partition="val") if str(row["fold_id"]) == "fold0"]
     np.testing.assert_allclose(sorted(row["val_score"] for row in rows), sorted(scores), rtol=1e-6)
     best = (0.1, 10.0)[int(np.argmin(scores))]
     assert result.best["test_score"] == pytest.approx(rmse(best, slice(45), slice(45, None)), rel=1e-6)

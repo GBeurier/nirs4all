@@ -69,7 +69,7 @@ def _run(steps: list[Any], blocks: list[np.ndarray], path: Path, **options: Any)
 def _validation(result: Any) -> np.ndarray:
     """The validation prediction of each training row."""
     rows = np.full(N, np.nan)
-    for entry in result.predictions.filter_predictions(partition="val", load_arrays=True):
+    for entry in result.predictions.filter_predictions(partition="val"):
         if str(entry["fold_id"]).removeprefix("fold").isdigit():
             rows[np.asarray(entry["sample_indices"], int)] = np.ravel(entry["y_pred"])
     return rows
@@ -77,7 +77,7 @@ def _validation(result: Any) -> np.ndarray:
 
 def _final(result: Any) -> np.ndarray:
     """The predictions of the final model for the test rows."""
-    (entry,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    (entry,) = result.predictions.filter_predictions(partition="test", fold_id="final")
     return np.ravel(entry["y_pred"])
 
 
@@ -129,14 +129,11 @@ def test_a_step_reads_each_source_alone(shape: str, tmp_path: Path) -> None:
         np.testing.assert_allclose(_validation(result), expected, rtol=1e-7)
         final, model = _by_hand(chains, after, blocks, TRAIN, HELD)
         np.testing.assert_allclose(_final(result), final, rtol=1e-7)
-        estimator = result._dagml_refit_artifacts[0]["estimator"]
-        fitted = getattr(estimator, "_model", estimator)
-        np.testing.assert_allclose(np.ravel(getattr(fitted, "steps", [(None, fitted)])[-1][1].coef_), model.coef_, rtol=1e-5, atol=1e-8)
         archive = result.export(tmp_path / "model.n4a")
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, np.hstack(blocks)[HELD], verbose=0).y_pred), final, rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, np.hstack(blocks)[HELD]).y_pred), final, rtol=1e-5)
     held = SpectroDataset("new")
     held.add_samples([block[HELD] for block in blocks], {"partition": "test"})
-    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, held, verbose=0).y_pred), final, rtol=1e-5)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, held).y_pred), final, rtol=1e-5)
 
 
 def test_models_in_branches_read_their_own_steps_of_each_source(tmp_path: Path) -> None:
@@ -258,7 +255,7 @@ def test_an_archive_is_retrained_source_by_source(tmp_path: Path) -> None:
     def predicted(mode: str) -> np.ndarray:
         with nirs4all.retrain(archive, fresh, mode=mode, verbose=0, save_charts=False) as again:
             path = again.export(tmp_path / f"{mode}.n4a")
-        return np.ravel(nirs4all.predict(path, probe, verbose=0).y_pred)
+        return np.ravel(nirs4all.predict(path, probe).y_pred)
 
     chain = [MinMaxScaler(), _pca()]
     learned = [make_pipeline(*map(clone, chain)).fit(block) for block in more]
@@ -282,14 +279,3 @@ def test_a_step_after_rep_to_sources_reads_each_scan(tmp_path: Path) -> None:
     steps = [{"rep_to_sources": {"column": "Sample_ID", "expected_reps": 3}}, KFold(4), roles.SNV(), Ridge()]
     with nirs4all.run(steps, dataset, verbose=0, save_charts=False, workspace_path=tmp_path) as result:
         assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((expected - y) ** 2)), rel=1e-6)
-
-
-def test_the_workspace_and_the_diagram_show_the_steps_of_the_recipe(tmp_path: Path) -> None:
-    from nirs4all.pipeline.dagml.diagram_trace import capture_dag_trace
-
-    branch = {"branch": [[MinMaxScaler(), _pca(), Ridge()], [Ridge()]]}
-    with capture_dag_trace() as trace, _run([branch, {"merge": "predictions"}, Ridge()], [A, B], tmp_path / "stack"):
-        assert trace.shapes["branch:0.node:0", "fit"] == ((N, 10), (N, 10))
-        assert trace.shapes["branch:0.node:1", "fit"] == ((N, 10), (N, 4))
-    with _run([MinMaxScaler(), _pca(), Ridge()], [A, B], tmp_path / "plain") as result:
-        assert "SourceSteps" not in str(result.best["preprocessings"])

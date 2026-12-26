@@ -4,9 +4,8 @@ name: Shared conformance
 'on':
   pull_request:
     paths:
-    - nirs4all/pipeline/dagml/**
-    - nirs4all/api/run.py
-    - nirs4all/api/predict.py
+    - nirs4all/api/**
+    - nirs4all/hosts/**
     - tests/conformance/**
     - tests/batteries/**
     - .github/workflows/conformance.yml
@@ -56,7 +55,6 @@ jobs:
         {
           echo "NIRS4ALL_CORE_CLI=$RUNNER_TEMP/native/bin/nirs4all-core-archive"
           echo "NIRS4ALL_DAGML_CLI=$RUNNER_TEMP/native/bin/dag-ml-cli"
-          echo "N4A_DAGML_CLI=$RUNNER_TEMP/native/bin/dag-ml-cli"
           echo "N4M_LIBRARY_PATH=$library"
         } >> "$GITHUB_ENV"
     - name: Run the shared scenarios

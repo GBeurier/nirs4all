@@ -13,7 +13,7 @@ from sklearn.preprocessing import KBinsDiscretizer
 
 import nirs4all
 
-pytestmark = [pytest.mark.sklearn, pytest.mark.filterwarnings("ignore::nirs4all.pipeline.dagml.full_train.NoSplitEvaluationWarning")]
+pytestmark = [pytest.mark.sklearn, pytest.mark.filterwarnings("ignore::UserWarning")]
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(60, 8))
@@ -47,7 +47,7 @@ def test_stored_classes_and_probabilities_match_a_direct_fit(tmp_path: Path, cas
         [{"y_processing": discretizer()}, LogisticRegression()], data, workspace_path=workspace,
         save_artifacts=save_artifacts, save_charts=False, verbose=0,
     ) as result:
-        row, = result.predictions.filter_predictions(partition="test", load_arrays=True)
+        row, = result.predictions.filter_predictions(partition="test")
         np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[test])
         np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[test]))
         np.testing.assert_allclose(row["y_proba"], probabilities, atol=1e-5)
@@ -67,9 +67,9 @@ def test_declared_edges_apply_to_the_measured_values(tmp_path: Path, integers: b
         [{"y_processing": roles.RangeDiscretizer(edges=edges)}, KFold(3), LogisticRegression()], data,
         workspace_path=tmp_path / "workspace", refit=save_artifacts, save_artifacts=save_artifacts, save_charts=False, verbose=0,
     ) as result:
-        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        rows = result.predictions.filter_predictions(partition="val")
         for fold, (train, validation) in enumerate(KFold(3).split(X[:48])):
-            row, = [row for row in rows if str(row["fold_id"]) == str(fold)]
+            row, = [row for row in rows if str(row["fold_id"]) == f"fold{fold}"]
             reference = LogisticRegression().fit(X[train], classes[train])
             np.testing.assert_array_equal(np.ravel(row["y_true"]), classes[validation])
             np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[validation]))
