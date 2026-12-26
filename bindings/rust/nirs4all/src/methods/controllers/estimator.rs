@@ -24,6 +24,12 @@
 //! attest class probabilities on the report-only CV surfaces when their method
 //! defines them.
 
+#[path = "balance.rs"]
+mod balance;
+#[path = "failed_rows.rs"]
+mod failed_rows;
+#[path = "group_split.rs"]
+mod group_split;
 #[path = "hosted.rs"]
 mod hosted;
 #[path = "projection.rs"]
@@ -37,6 +43,8 @@ mod stacked;
 #[path = "target.rs"]
 mod target;
 use crate::methods::{FitDeclarations, MethodsDatasetOperands};
+pub(crate) use balance::interval_between;
+use group_split::GroupRows;
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
 use hosted::{Fitted, HostNode};
 use projection::Layout;
@@ -365,6 +373,7 @@ pub fn register_host_feature_store(
         row_labels: OnceLock::new(),
         node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
+        failed_rows: Mutex::default(),
     });
     for role in METHODS_ESTIMATOR_EXECUTABLE_ROLES {
         registry.register(Box::new(MethodsEstimatorController {
@@ -733,6 +742,8 @@ struct SharedState {
     augmentations: Vec<SampleAugmentation>,
     /// Fits of each branch that had no row of their own, for the warnings.
     borrowed_fits: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// Test rows that a step cannot compute.
+    failed_rows: Mutex<crate::methods_contracts::FailedRows>,
 }
 
 struct MethodsRunLease {
@@ -790,14 +801,16 @@ impl NodeMethod {
             !matches!(task.phase, Phase::FitCv | Phase::Refit),
         )
         .and_then(|mut method| {
-            let scope = HostTask {
-                node_id: task.node_plan.node_id.to_string(),
-                phase: task.phase.as_str().into(),
-                variant_id: task.variant_id.as_ref().map(ToString::to_string),
-                fold_id: task.fold_id.as_ref().map(ToString::to_string),
-                seed: task.seed,
-            };
-            method.host = HostNode::new(&method.info, &task.node_plan.params, scope)?;
+            let params = &task.node_plan.params;
+            method.host = HostNode::new(&method.info, params, HostTask::of(task, role))?;
+            if !method.combined.is_empty() {
+                let others = CombinedFilters::of(params)?.into_iter();
+                let others = others.flat_map(|others| others.filters);
+                for (filter, other) in method.combined.iter_mut().zip(others) {
+                    filter.host =
+                        HostNode::new(&filter.info, &other.params, HostTask::of(task, role))?;
+                }
+            }
             Ok(method)
         })
     }
@@ -1301,11 +1314,14 @@ struct StepAugmenter {
     mixes: bool,
     /// A copy depends on the other rows of the run.
     together: bool,
+    /// The step of an operator of a host, and its parameters.
+    host: Option<(HostTask, BTreeMap<String, serde_json::Value>)>,
 }
 
 impl StepAugmenter {
     fn from_params(
         params: &BTreeMap<String, serde_json::Value>,
+        task: &NodeTask,
         catalog: &NativeCatalog,
         append: bool,
         invalid: &impl Fn(String) -> DagMlError,
@@ -1322,10 +1338,24 @@ impl StepAugmenter {
             .method(method_id)
             .map_err(|error| invalid(format!("names an unknown method: {error}")))?
             .under(params);
-        if info.kind.as_deref() != Some("procedure") || !info.roles.contains(&N4mRole::Augmenter) {
+        let kinds = [Some("procedure"), Some(HOST_METHOD_KIND)];
+        if !kinds.contains(&info.kind.as_deref()) || !info.roles.contains(&N4mRole::Augmenter) {
             return Err(invalid(format!(
                 "method `{method_id}` is not an augmenter procedure"
             )));
+        }
+        if info.kind.as_deref() == Some(HOST_METHOD_KIND) {
+            let mut params = params.clone();
+            params.remove(SAMPLE_AUGMENTATION_PARAM);
+            return Ok(Self {
+                declared: FitDeclarations::parse(&info, &params)?,
+                info,
+                typed: Vec::new(),
+                mixes: false,
+                // Core does not know if it reads the other rows.
+                together: true,
+                host: Some((HostTask::of(task, N4mRole::Augmenter), params)),
+            });
         }
         // A target-mixing augmenter (Mixup) mixes `y` too: only appended
         // rows can carry those targets, with their native parent lineage.
@@ -1378,7 +1408,45 @@ impl StepAugmenter {
             typed,
             mixes,
             together,
+            host: None,
         })
+    }
+
+    /// The copies that an operator of a host makes of `rows`: it learns from the first
+    /// `originals` rows of the fit.
+    fn run_host(
+        &self,
+        seed: u64,
+        features: &FeatureSet,
+        rows: &NumericView,
+        originals: usize,
+    ) -> Result<Option<NumericMatrix>> {
+        let Some((task, params)) = &self.host else {
+            return Ok(None);
+        };
+        let task = HostTask {
+            seed: Some(seed),
+            ..task.clone()
+        };
+        // The seed that the user wrote is already the start of this one. Every language
+        // takes a seed of 31 bits.
+        let seed = seed % (1 << 31);
+        let mut params = params.clone();
+        for name in ["seed", "random_state"] {
+            if self.info.param(name).is_some() {
+                params.insert(name.into(), seed.into());
+            }
+        }
+        let node = HostNode::new(&self.info, &params, task)?;
+        let node = node.expect("the operator is of a host");
+        let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
+        let layout = &features.layout;
+        let fitted = node.fit(layout.host_rows(&self.info, &self.declared, &every, None)?)?;
+        // A host has no context of Methods.
+        let context = Context::new().map_err(|error| native_error("context_create", error))?;
+        let copies = fitted.transform(&context, &rows.x, &rows.sample_ids)?;
+        copies.validate("copies of a host augmenter")?;
+        Ok(Some(copies))
     }
 
     /// `seed` takes the place of the one that is written.
@@ -1838,7 +1906,9 @@ impl MethodsEstimatorController {
             },
             fit,
             validation: features.validation.as_ref().map(apply).transpose()?,
-            test: features.test.as_ref().map(apply).transpose()?,
+            test: (features.test.as_ref())
+                .map(|rows| self.shared.on_test_rows(task, rows, apply))
+                .transpose()?,
             fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
             mixed_targets: features.mixed_targets,
             rows: features.rows.after_transform(),
@@ -1854,7 +1924,7 @@ impl MethodsEstimatorController {
         method: &NodeMethod,
         features: &FeatureSet,
         context: &Context,
-        estimator: &Estimator,
+        estimator: &Fitted,
     ) -> Result<Vec<bool>> {
         // Masked placeholder targets are never observations. As in
         // `fit`, a required target restricts judgement to observed
@@ -1870,10 +1940,7 @@ impl MethodsEstimatorController {
             let y = with_y
                 .then(|| features.layout.targets(&method.info, rows))
                 .flatten();
-            let y = y.as_deref().map(matrix).transpose()?;
-            let x = matrix(&rows.x)?;
-            operator_clock(|| estimator.apply_mask(context, x, y))
-                .map_err(|error| operator_error("apply_mask", error))
+            estimator.mask(context, rows, y.as_deref())
         };
         match partial {
             Some(masks) if y_required => {
@@ -1910,7 +1977,7 @@ impl MethodsEstimatorController {
                 // Every filter learns from the rows that enter the step.
                 let kept = |filter: &NodeMethod| {
                     let estimator = filter.fit(&context, &features.fit, &features.layout, task)?;
-                    self.kept_training_rows(task, filter, features, &context, estimator.native()?)
+                    self.kept_training_rows(task, filter, features, &context, &estimator)
                 };
                 let mut keep = kept(method)?;
                 for other in &method.combined {
@@ -2027,7 +2094,7 @@ impl MethodsEstimatorController {
         let every = std::iter::once(params).chain(others.map(|other| &other.params));
         let catalog = &self.shared.catalog;
         let augmenters = every
-            .map(|params| StepAugmenter::from_params(params, catalog, append, &invalid))
+            .map(|params| StepAugmenter::from_params(params, task, catalog, append, &invalid))
             .collect::<Result<Vec<_>>>()?;
         // It is alone in its step.
         let mixes = augmenters.iter().any(|augmenter| augmenter.mixes);
@@ -2053,7 +2120,7 @@ impl MethodsEstimatorController {
                 let originals = fit.sample_ids.iter().take_while(own).count();
                 let runs = match &step {
                     Some(step) => {
-                        let labels = self.shared.balance_labels(step, fit, originals)?;
+                        let labels = self.shared.balance_rows(&context, step, fit, originals)?;
                         let together = augmenters.iter().map(|one| one.together);
                         let together = together.collect::<Vec<_>>();
                         step.runs(params, &fit.sample_ids[..originals], &labels, &together)?
@@ -2071,45 +2138,41 @@ impl MethodsEstimatorController {
                 for run in &runs {
                     let augmenter = &augmenters[run.augmenter];
                     let seed = step.as_ref().map(|_| run.seed);
-                    if sources.len() > 1 {
-                        let mut parts = Vec::with_capacity(sources.len());
-                        for source in &sources {
-                            let rows = pick_rows(&source.fit, &run.origins);
-                            let result =
-                                augmenter.run(&context, seed, source, &rows, task, &invalid)?;
-                            let x = result.double_matrix("X").map(owned);
-                            let x =
-                                x.map_err(|error| native_error("augmentation_result", error))?;
-                            if x.rows != rows.x.rows || x.cols != rows.x.cols {
-                                return Err(invalid("returned another shape than its rows".into()));
+                    let mut parts = Vec::with_capacity(sources.len());
+                    let mut made = None;
+                    for source in &sources {
+                        let rows = pick_rows(&source.fit, &run.origins);
+                        let x = match augmenter.run_host(run.seed, source, &rows, originals)? {
+                            Some(x) => x,
+                            None => {
+                                let result =
+                                    augmenter.run(&context, seed, source, &rows, task, &invalid)?;
+                                let x = result.double_matrix("X").map(owned);
+                                made = Some(result);
+                                x.map_err(|error| native_error("augmentation_result", error))?
                             }
-                            parts.push(x);
+                        };
+                        if (x.rows, x.cols) != (rows.x.rows, rows.x.cols) {
+                            return Err(invalid(format!(
+                                "returned a {}x{} matrix for {}x{} fit rows; augmentation generates one row per fit row",
+                                x.rows, x.cols, rows.x.rows, rows.x.cols
+                            )));
                         }
-                        for row in 0..run.origins.len() {
-                            for x in &parts {
-                                values.extend(&x.values[row * x.cols..(row + 1) * x.cols]);
-                            }
+                        parts.push(x);
+                    }
+                    for row in 0..run.origins.len() {
+                        for x in &parts {
+                            values.extend(&x.values[row * x.cols..(row + 1) * x.cols]);
                         }
-                        continue;
                     }
-                    let rows = pick_rows(&sources[0].fit, &run.origins);
-                    let result =
-                        augmenter.run(&context, seed, &sources[0], &rows, task, &invalid)?;
-                    let entry = |name: &str| {
-                        result
-                            .double_matrix(name)
-                            .map(owned)
-                            .map_err(|error| native_error("augmentation_result", error))
-                    };
-                    let x = entry("X")?;
-                    if x.rows != rows.x.rows || x.cols != rows.x.cols {
-                        return Err(invalid(format!(
-                        "returned a {}x{} matrix for {}x{} fit rows; augmentation generates one row per fit row",
-                        x.rows, x.cols, rows.x.rows, rows.x.cols
-                    )));
-                    }
-                    values.extend(x.values);
-                    if let Some(mixing) = &mut mixing {
+                    if let (Some(mixing), Some(result)) = (&mut mixing, &made) {
+                        let rows = pick_rows(fit, &run.origins);
+                        let entry = |name: &str| {
+                            result
+                                .double_matrix(name)
+                                .map(owned)
+                                .map_err(|error| native_error("augmentation_result", error))
+                        };
                         let y = entry("Y")?;
                         let partners = result
                             .int64_vector("partner_indices")
@@ -2420,16 +2483,17 @@ impl MethodsEstimatorController {
             .prediction_names
             .as_ref()
             .unwrap_or(&rows.target_names);
-        let values = if self.role == N4mRole::Classifier {
-            if rows.target_names.len() != 1 {
-                return Err(DagMlError::RuntimeValidation(format!(
-                    "native Methods classifier `{node_id}` predicts one label column, not {} targets",
-                    rows.target_names.len()
-                )));
+        let predict = |rows: &NumericView| -> Result<Vec<Vec<f64>>> {
+            if self.role == N4mRole::Classifier {
+                if rows.target_names.len() != 1 {
+                    return Err(DagMlError::RuntimeValidation(format!(
+                        "native Methods classifier `{node_id}` predicts one label column, not {} targets",
+                        rows.target_names.len()
+                    )));
+                }
+                let labels = estimator.predict_labels(context, rows)?;
+                return Ok(labels.into_iter().map(|label| vec![label]).collect());
             }
-            let labels = estimator.predict_labels(context, rows)?;
-            labels.into_iter().map(|label| vec![label]).collect()
-        } else {
             let predicted = estimator.predict(context, rows)?;
             if predicted.cols != names.len() {
                 return Err(DagMlError::RuntimeValidation(format!(
@@ -2439,11 +2503,24 @@ impl MethodsEstimatorController {
                 )));
             }
             let predicted = target.original_unit(context, predicted)?;
-            predicted
+            Ok(predicted
                 .values
                 .chunks(predicted.cols)
                 .map(<[f64]>::to_vec)
-                .collect::<Vec<_>>()
+                .collect())
+        };
+        // A model that also fails on the rows before the test rows is a failed variant.
+        let finite = |values: &[Vec<f64>]| values.iter().flatten().all(|value| value.is_finite());
+        let sound = scores.predictions.iter().all(|block| finite(&block.values));
+        let values = if partition == PredictionPartition::Test && sound {
+            self.shared.on_test_rows(task, rows, |rows| {
+                let values = predict(rows)?;
+                let text = "the prediction is not a finite number";
+                let error = || DagMlError::RuntimeValidation(text.into());
+                finite(&values).then_some(values).ok_or_else(error)
+            })?
+        } else {
+            predict(rows)?
         };
         let fold_id = (task.phase == Phase::FitCv)
             .then(|| task.fold_id.clone())
@@ -2487,7 +2564,14 @@ impl MethodsEstimatorController {
                 method.info.method_id
             )));
         }
-        if let Some(targets) = targets {
+        let masks = rows.y_validity_masks.as_deref();
+        let unscored = partition == PredictionPartition::Test
+            && masks.is_some_and(|masks| {
+                (0..rows.target_names.len()).any(|column| !masks.iter().any(|row| row[column]))
+            });
+        if unscored {
+            // No test row has a value of this target: they have predictions and no score.
+        } else if let Some(targets) = targets {
             scores.regression_targets.push(RegressionTargetBlock {
                 validity_masks: rows.y_validity_masks.clone(),
                 level: PredictionLevel::Sample,
@@ -2582,21 +2666,18 @@ impl RuntimeController for MethodsEstimatorController {
         // Grouped relations are split by group or not at all.
         // IO can represent independent samples as singleton groups. They
         // impose no extra constraint on a sample-level splitter.
-        let groups = task.group_codes.as_deref().filter(|codes| {
-            method.uses("groups") || codes.iter().collect::<BTreeSet<_>>().len() != codes.len()
-        });
-        match (groups, method.uses("groups")) {
-            (Some(_), false) => {
-                return refuse("declares no groups input but the training relations carry groups")
-            }
-            (None, _)
-                if declared.groups.is_none()
-                    && method.inputs.get("groups").is_some_and(|v| v == "required") =>
-            {
-                return refuse("requires groups but the training relations carry none")
-            }
-            _ => {}
+        let codes = task.group_codes.as_deref();
+        let grouped = |codes: &&[i64]| codes.iter().collect::<BTreeSet<_>>().len() != codes.len();
+        if codes.filter(grouped).is_none()
+            && declared.groups.is_none()
+            && method.inputs.get("groups").is_some_and(|v| v == "required")
+        {
+            return refuse(
+                "requires groups, and no group of the training rows has two of them: name their \
+                 metadata column with `group_by` beside `split`",
+            );
         }
+        let groups = codes.filter(|codes| method.uses("groups") || grouped(codes));
         let binding = &task.data_binding;
         let request = dag_ml_core::NumericViewRequest {
             node_id: binding.node_id.clone(),
@@ -2631,17 +2712,35 @@ impl RuntimeController for MethodsEstimatorController {
         {
             return refuse("received target-missing samples; declare their fold set instead");
         }
+        let shared_out = groups.filter(|_| !method.uses("groups")).map(|codes| {
+            let classes = self.shared.operands.values();
+            GroupRows::of(
+                rows,
+                codes,
+                classes.into_iter().any(|own| !own.classes.is_empty()),
+            )
+        });
+        let groups = groups.filter(|_| shared_out.is_none());
+        let rows = shared_out.as_ref().map_or(rows, |groups| &groups.rows);
+        let answer = |folds: Vec<dag_ml_core::SplitFoldIndices>| {
+            let folds = match &shared_out {
+                Some(groups) => groups.folds(folds)?,
+                None => folds,
+            };
+            Ok(dag_ml_core::SplitControllerResult {
+                schema: dag_ml_core::SPLIT_CONTROLLER_RESULT_SCHEMA.to_string(),
+                folds,
+            })
+        };
         let scope = HostTask {
             node_id: task.split_id.clone(),
             phase: Phase::Plan.as_str().into(),
+            role: Some(N4mRole::Splitter.as_str()),
             ..HostTask::default()
         };
         if let Some(host) = HostNode::new(&method, &task.params, scope)? {
             let layout = self.shared.layout(binding, rows)?;
-            return Ok(dag_ml_core::SplitControllerResult {
-                schema: dag_ml_core::SPLIT_CONTROLLER_RESULT_SCHEMA.to_string(),
-                folds: host.split(layout.host_rows(&method, &declared, rows, groups)?)?,
-            });
+            return answer(host.split(layout.host_rows(&method, &declared, rows, groups)?)?);
         }
         let context = Context::new().map_err(|e| native_error("context_create", e))?;
         let mut params = task.params.clone();
@@ -2679,18 +2778,13 @@ impl RuntimeController for MethodsEstimatorController {
                 })
                 .collect()
         };
-        Ok(dag_ml_core::SplitControllerResult {
-            schema: dag_ml_core::SPLIT_CONTROLLER_RESULT_SCHEMA.to_string(),
-            folds: folds
-                .into_iter()
-                .map(|fold| {
-                    Ok(dag_ml_core::SplitFoldIndices {
-                        train: indices(fold.train)?,
-                        validation: indices(fold.test)?,
-                    })
-                })
-                .collect::<Result<_>>()?,
-        })
+        let folds = folds.into_iter().map(|fold| {
+            Ok(dag_ml_core::SplitFoldIndices {
+                train: indices(fold.train)?,
+                validation: indices(fold.test)?,
+            })
+        });
+        answer(folds.collect::<Result<_>>()?)
     }
 
     fn retain_run_resources(
@@ -3057,6 +3151,7 @@ mod tests {
             row_labels: OnceLock::new(),
             node_sources: NodeSources::default(),
             borrowed_fits: Mutex::default(),
+            failed_rows: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
         let second_run = RunId::new("run:second").unwrap();
@@ -3875,31 +3970,20 @@ mod tests {
             splitter.invoke_split(&seeded, &provider).unwrap(),
             splitter.invoke_split(&seeded, &provider).unwrap()
         );
-        // Grouped relations reach only a group-aware splitter.
+        // No splitter separates a group, whether it reads the groups or not.
         let groups = (0..n as i64).map(|i| i / 3).collect::<Vec<_>>();
-        assert!(splitter
-            .invoke_split(
-                &split_task(
-                    json!({"method_id": "splitters.kennard_stone", "test_size": 0.25}),
-                    n,
-                    Some(groups.clone()),
-                ),
-                &provider
-            )
-            .is_err());
-        let grouped = split_task(
+        for params in [
+            json!({"method_id": "splitters.kennard_stone", "test_size": 0.25}),
             json!({"method_id": "splitters.spxy_g_fold", "n_splits": 3}),
-            n,
-            Some(groups.clone()),
-        );
-        let result = splitter.invoke_split(&grouped, &provider).unwrap();
-        for fold in &result.folds {
-            let train = fold
-                .train
-                .iter()
-                .map(|i| groups[*i])
-                .collect::<BTreeSet<_>>();
-            assert!(fold.validation.iter().all(|i| !train.contains(&groups[*i])));
+        ] {
+            let grouped = split_task(params, n, Some(groups.clone()));
+            let result = splitter.invoke_split(&grouped, &provider).unwrap();
+            for fold in &result.folds {
+                let train = fold.train.iter().map(|i| groups[*i]);
+                let train = train.collect::<BTreeSet<_>>();
+                assert!(fold.validation.iter().all(|i| !train.contains(&groups[*i])));
+                assert_eq!(fold.train.len() + fold.validation.len(), n);
+            }
         }
     }
 
@@ -7768,12 +7852,6 @@ impl RuntimeController for MethodsFeatureJoinController {
             true => None,
             false => row_branch::join_rows(&branches)?,
         };
-        // One chain is a whole branch only when it holds the rows of one group.
-        if rows.is_none() && branches.len() < 2 {
-            return Err(DagMlError::RuntimeValidation(
-                "feature join requires at least two branches".into(),
-            ));
-        }
         let column_counts = match &rows {
             Some(joined) => vec![joined.fit.x.cols; branches.len()],
             None => branches.iter().map(|b| b.fit.x.cols).collect(),

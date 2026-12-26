@@ -183,27 +183,6 @@ fn row_labels(
 }
 
 impl SharedState {
-    /// The value of the `balance` column for the first `count` rows; none without `balance`.
-    pub(super) fn balance_labels(
-        &self,
-        step: &SampleAugmentation,
-        rows: &NumericView,
-        count: usize,
-    ) -> Result<Vec<String>> {
-        let Some(column) = &step.balance else {
-            return Ok(Vec::new());
-        };
-        if let ("y", Some(y)) = (column.as_str(), &rows.y) {
-            return Ok(y.values[..count].iter().map(f64::to_string).collect());
-        }
-        let labels = self.row_labels.get().and_then(|labels| labels.get(column));
-        let label = |id| labels.and_then(|labels| labels.get(id)).cloned();
-        let labels = rows.sample_ids[..count].iter().map(label);
-        labels.collect::<Option<_>>().ok_or_else(|| {
-            DagMlError::RuntimeValidation(format!("`balance: {column}` has a row without a text"))
-        })
-    }
-
     /// Whether the node is in a chain that takes some of the rows.
     pub(super) fn takes_rows(&self, task: &NodeTask) -> bool {
         self.row_branch(task).is_some()
@@ -390,12 +369,7 @@ impl MethodsEstimatorController {
             phase => return Err(unsupported_phase(task, phase)),
         };
         if let Some(estimator) = &estimator {
-            let estimator = estimator.native()?;
-            let mark = |rows: &NumericView| {
-                let x = matrix(&rows.x)?;
-                operator_clock(|| estimator.apply_mask(&context, x, None))
-                    .map_err(|error| operator_error("apply_mask", error))
-            };
+            let mark = |rows: &NumericView| estimator.mask(&context, rows, None);
             let fit = match marks_new_rows {
                 true => mark(&features.fit)?,
                 false => self.kept_training_rows(task, method, features, &context, estimator)?,
@@ -407,7 +381,12 @@ impl MethodsEstimatorController {
             if marks_new_rows {
                 marks.extend(features.fit.sample_ids.iter().cloned().zip(fit));
                 for rows in features.views().into_iter().skip(1).flatten() {
-                    marks.extend(rows.sample_ids.iter().cloned().zip(mark(rows)?));
+                    let test = features.test.as_ref();
+                    let kept = match test.filter(|test| std::ptr::eq(*test, rows)) {
+                        Some(test) => self.shared.on_test_rows(task, test, mark)?,
+                        None => mark(rows)?,
+                    };
+                    marks.extend(rows.sample_ids.iter().cloned().zip(kept));
                 }
             }
         }

@@ -61,7 +61,8 @@ fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
         "dataset": data,
         "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl},
     });
-    run_pipeline(&record, "", &library(), "sources-test")
+    let run = run_pipeline(&record, "", &library(), "sources-test");
+    run.map_err(String::from)
 }
 
 fn ask(record: &Value, data: &Value) -> Result<Value, String> {
@@ -271,7 +272,10 @@ fn a_source_that_cannot_be_joined_is_refused() {
     let recipe = json!({"steps": [{"method_id": "models.regularized.ridge", "role": "regressor"}], "candidates": [{}]});
     let error = json!({"dataset": two(), "pipeline": recipe});
     let error = run_pipeline(&error, "", &library(), "sources").unwrap_err();
-    assert!(error.contains("name it with `source_id`"), "{error}");
+    assert!(
+        error.to_string().contains("name it with `source_id`"),
+        "{error}"
+    );
 }
 
 #[test]

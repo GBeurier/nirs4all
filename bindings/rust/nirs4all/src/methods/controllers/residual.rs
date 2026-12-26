@@ -47,18 +47,8 @@ pub(crate) fn admit_stacked_models(
     Ok(())
 }
 
-/// Let the native regressor learn residuals, and declare the fusion.
-pub(crate) fn admit_residual_models(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
-    admit_stacked_models(controllers, N4mRole::Regressor)?;
-    admit_prediction_join(controllers)
-}
-
-/// Declare the join of predictions, once.
+/// Declare the join of predictions.
 pub(crate) fn admit_prediction_join(controllers: &mut Vec<ControllerManifest>) -> Result<()> {
-    let mut declared = controllers.iter();
-    if declared.any(|manifest| manifest.operator_kind == NodeKind::PredictionJoin) {
-        return Ok(());
-    }
     let mut fusion = HostControllerSpec::new(
         METHODS_RESIDUAL_FUSION_CONTROLLER,
         "1.0.0",
@@ -94,7 +84,7 @@ impl RuntimeController for ResidualFusion {
 
 /// The input of a node: the learner of a residual model also reads its base, so
 /// DAG-ML names its features `x_original`.
-pub(super) fn feature_port(task: &NodeTask) -> &'static str {
+pub(crate) fn feature_port(task: &NodeTask) -> &'static str {
     let bindings = &task.node_plan.data_bindings;
     if bindings
         .iter()

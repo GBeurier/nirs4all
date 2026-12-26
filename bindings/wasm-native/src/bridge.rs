@@ -43,7 +43,7 @@ mod portable_execution;
 #[path = "../../rust/nirs4all/src/methods/replay.rs"]
 mod replay;
 #[path = "../../rust/nirs4all/src/methods/controllers/residual.rs"]
-mod residual;
+pub(crate) mod residual;
 #[path = "../../rust/nirs4all/src/methods/controllers/role_pipeline.rs"]
 mod role_pipeline;
 pub(crate) use native_methods_replay::MethodsArchiveMatrixPredictRequest;
@@ -57,8 +57,8 @@ pub(crate) use crate::n4a_owner_portable::io_package_provider::DatasetPackageMet
 pub(crate) use nirs4all_io_dagml::DatasetPackage;
 pub(crate) mod io_training {
     pub(crate) use super::{
-        training::execute_dataset_package_methods_training, DatasetPackage,
-        DatasetPackageMethodsProvider,
+        training::{execute_dataset_package_methods_training, execute_ranked_training},
+        DatasetPackage, DatasetPackageMethodsProvider,
     };
 }
 pub(crate) mod methods {
@@ -69,9 +69,9 @@ pub(crate) mod methods {
         facets, host,
         pls::*,
         replay::*,
+        residual,
         residual::{
-            admit_prediction_join, admit_residual_models, admit_stacked_models,
-            METHODS_RESIDUAL_FUSION_CONTROLLER,
+            admit_prediction_join, admit_stacked_models, METHODS_RESIDUAL_FUSION_CONTROLLER,
         },
         role_pipeline::*,
     };

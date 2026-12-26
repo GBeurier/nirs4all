@@ -84,6 +84,7 @@ pub use results_read::read_results;
 pub mod robustness;
 pub mod robustness_json;
 mod run_result;
+pub mod runs;
 #[cfg(test)]
 mod test_fixture;
 pub mod tuning;

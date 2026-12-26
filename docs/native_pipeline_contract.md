@@ -33,12 +33,23 @@ Core adds these rules:
 - An operator of Methods is written `n4m:<method_id>`. An operator of another library
   needs a [host](#operators-of-a-host-language); without one it is refused.
 - A splitter is written `{"split": {"class": "n4m:splitters.kennard_stone",
-  "params": {"test_size": 0.25}}}`, before every other step.
+  "params": {"test_size": 0.25}}}`, before every other step: it receives the raw spectra.
+  The splitters of scikit-learn read no spectra, so they can come after other steps.
 - With a splitter that gives one fold, the final model is refitted on the training
   rows of that fold. `refit_scope: full_train` in `split_invocation` is refused
   with such a splitter. It is accepted with several folds, where it is the default.
-- `fit_inputs` and `allow_training_rows_in_artifact` go in the `params` of the
-  operator. An operand that no step reads is refused.
+- `fit_inputs` goes beside the operator or in its `params`, and
+  `allow_training_rows_in_artifact` in its `params`. `{"fit_inputs": {"sample_weight":
+  "weight"}}` reads the metadata column `weight`. An operand that no step reads is refused.
+- `{"split": ..., "group_by": "batch"}` keeps the rows of each batch in one part of every
+  fold, with every splitter. Several columns give one group for each combination of their
+  values. A splitter that reads no groups receives one row for each group: the mean
+  spectrum, and the mean target or the most frequent class. Example: Kennard-Stone with
+  `test_size: 0.25` on 12 batches holds out 3 batches. A row without a value in the column
+  is refused.
+- `train_params` beside a model changes the parameters of every fit, and `refit_params`
+  those of the final fit only. Example: `"refit_params": {"max_iter": 5000}`.
+- A method that requires `axis` reads the axis of the dataset when `fit_inputs` has none.
 - Every generated pipeline ends in a model for the task of the dataset. The
   dataset has one source.
 - Variant `i` of the outcome is generated pipeline `i`. A tied score goes to the
@@ -100,8 +111,10 @@ This recipe adds two copies of each row, each from one of the two augmenters:
 | `count` | Copies of each row, 1 by default |
 | `selection` | `random`, the default, draws the augmenter of each copy. `all` takes them in turn: with `count: 2`, each row gets one copy of each |
 | `random_state` | Seed of the step. Without it, the seed of the recipe, or 91 |
-| `balance` | `y`, for classes, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
+| `balance` | `y`, for classes or for intervals of a numeric target, or a text column of `metadata`. The small groups get copies, up to the size of the largest one in the fit; `count` is not read |
 | `target_size`, `max_factor`, `ref_percentage` | One of them, with `balance`: the rows of each group, the largest growth of a group, or a part of the largest group |
+| `bins`, `binning_strategy` | With `balance: y` and a numeric target: the number of intervals, 10 by default, of `equal_width` or by `quantile`. Methods computes them from the training rows of each fit |
+| `bin_balancing` | `sample`, the default, shares the copies of an interval between its rows. `value` shares them between its distinct targets first |
 
 Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B with
 `balance: y`.
@@ -114,7 +127,9 @@ Example: a fit with 7 rows of class A and 5 of class B gets 2 copies of class B 
 - A second step copies the original rows, not the copies of the first one.
 - An augmenter that reads several rows together, such as Mixup or a noise with
   `variation_scope: batch`, follows their order.
-- Refused before any fit: `balance: y` for a regression, a balance column without a text for
+- An operator of a host library, such as a scikit-learn transformer, learns from the
+  original rows of the fit and then changes a copy of them, once for each number of copy.
+- Refused before any fit: `balance: y` with several targets, a balance column without a text for
   each row, a mixing augmenter such as Mixup beside another one or with `balance`, a filter
   after the copies, and a branch, a list of views or a model for each group after the copies.
   Write the step after the merge.
@@ -297,16 +312,15 @@ A number or a boolean is read as its text: `2` and `2.0` are the group `2`.
 
 ### One model for each group
 
-A model at the end of the steps gives one model to each group. The merge then ends the
-recipe, and joins the predictions:
+A model at the end of the steps gives one model to each group, and the branch ends the
+recipe. The predictions are joined; `{"merge": "concat"}` after the branch says the same:
 
 ```json
 [
   {"branch": {"by_metadata": "site", "steps": [
     {"class": "n4m:preprocessing.scaling.standard_scale"},
     {"model": {"class": "n4m:models.regularized.ridge", "params": {"alpha": 1.0}}}
-  ]}},
-  {"merge": "concat"}
+  ]}}
 ]
 ```
 
@@ -320,9 +334,45 @@ recipe, and joins the predictions:
 - A fold without a training row of a group is refused before any fit, with the names of
   the group and of the fold: no model could predict these rows. Use folds that keep each
   group in training, or put one model after the merge.
-- Refused: a classification target, `steps` as an object, several models in the branch, a
-  choice or a search of parameters in it, another model before it, and a training
-  augmentation before it.
+- For classes, a group whose training rows miss a class gives it the probability zero.
+- `steps` can be an object with one list for each group, each with its own model.
+- Refused: several models for one group, a choice or a search of parameters in the branch,
+  another model before it, and a training augmentation before it.
+
+### Stacks and final models
+
+A merge of predictions gives a model the predictions of earlier models. For each training row
+they come from models that did not see the row:
+
+```json
+[
+  {"branch": {
+    "snv": [{"class": "n4m:preprocessing.scatter.snv"},
+            {"model": "n4m:models.pls.pls_regression", "name": "PLS"},
+            {"model": "n4m:models.regularized.ridge", "name": "Ridge"}],
+    "msc": [{"class": "n4m:preprocessing.scatter.msc"}, {"model": "n4m:models.pls.pls_regression"}]
+  }},
+  {"merge": {"predictions": [{"branch": "snv", "select": "best"}, {"branch": "msc"}]}},
+  {"model": "n4m:models.regularized.ridge"}
+]
+```
+
+| Merge | What the next model reads |
+| --- | --- |
+| `"predictions"` | Every model of the branches, or every model before the merge without a branch |
+| `{"predictions": [...]}` | The entries, in their order. `select` is `all`, `best`, `{"top_k": 2}` or a list of names; `aggregate: mean` gives one column. An entry without `branch` names models of the whole recipe |
+| `"all"` | The features of the branches, then the predictions |
+| `"predictions"` with `include_original: true` | The features that enter the branch, then the predictions |
+| `"mean"`, as the last step | No model: the result is the mean, or the class with the highest mean probability |
+
+- `best` and `top_k` rank the models on the inner folds of each fit, by RMSE or balanced
+  accuracy, or by the `metric` of the entry. No validation or test row takes part.
+- Classifiers always give their probabilities, never class numbers, which have no order.
+- A model that no later step reads is a final model. `[PLS, Ridge]` has two, and each one has
+  its own scores and rank. The best one is refitted, and is the model of the run.
+- A model of the branch that the merge does not read is not trained, and a notice names it.
+- Refused: a step between the merge and the model, a mean weighted over all branches, a stack
+  that reads a residual model, and `finetune_params` with several final models.
 
 ### Classes given by name
 
@@ -395,8 +445,15 @@ calibration of the model.
 - In a residual model, the base learns the transformed target. The learner fits differences
   in the original unit, without the step.
 
-Refused before any fit: a step without inverse, a classification target, and a step that no
-model follows.
+- One step without an inverse runs: `{"class":
+  "n4m:preprocessing.resampling.range_discretizer", "params": {"edges": [10, 12]}}` cuts the
+  target into classes at the points of the recipe, and the run is a classification. The
+  classes are the numbers 0, 1 and 2, and a target of exactly 10 is in class 1. It is the
+  only step on the target, before every model.
+
+Refused before any fit: another step without inverse, a classification target, and a step
+that no model follows. A classifier after `kbins_discretizer` is refused too: its intervals
+are learned from the rows, so a class would have another meaning in each fold.
 
 The model node stores the fitted steps beside its own state, as artifacts named
 `<node>:<variant>:target:<number>:refit`. A model never predicts without one of them, and a
@@ -437,6 +494,51 @@ predictions of the run. `n4a-retrain` runs the recipe again on the new rows, wit
 folds and its selection. `--mode transfer` keeps the fitted steps before the model: see
 [native n4a actions](n4a_native_actions.md).
 
+## Several recipes and several datasets
+
+One request runs each recipe on each dataset. It has `datasets` and `pipelines` in place of
+`dataset` and `pipeline`, and goes to the same function (`run_pipeline`) and the same command
+(`pipeline-run`):
+
+```json
+{
+  "datasets": [{"dataset": {"schema": "nirs4all.dataset.v1"}}, {"dataset": {"schema": "nirs4all.dataset.v1"}}],
+  "pipelines": [{"schema": "dag-ml.pipeline-dsl.v1", "dsl": {"id": "ridge", "pipeline": []}}]
+}
+```
+
+An item of `datasets` can also have `folds` and `operands`. The answer is
+`{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...]}`: the complete record of
+each pair, the recipes of the first dataset first. The run IDs are the one of the request with
+`.1`, `.2` and so on. The first pair that fails stops the request, and its error names the pair:
+`pipelines[1] on datasets[0]: ...`. Give two datasets two names, and each recipe an `id`: the
+rows of the results show them as `dataset` and `pipeline`.
+
+`results-read` accepts the `results` of one run, or the list of those of several runs:
+
+| Request | Answer |
+| --- | --- |
+| `{"name": "query", "filters": {}}` | The rows that have every given value |
+| `{"name": "top", "n": 5}` | The best rows by the validation score |
+| `{"name": "best"}` | `final`, the refitted model that cross-validation selected over all the runs, and `cv`, the best model in cross-validation |
+| `{"name": "report"}` | The table of the models |
+
+The test scores take no part in `best`. Runs with different selection metrics have no common
+ranking: give `metric`, or the `dataset` to rank.
+
+In Python:
+
+```python
+from nirs4all_core import RunResult, run_pipelines
+
+result = RunResult(run_pipelines([{"dataset": wheat}, {"dataset": barley}], [ridge, pls]))
+result.best_rmse
+result.per_dataset["barley"].best_rmse
+```
+
+A recipe that is correct but that this version does not run has a refusal of its own kind:
+`RunError::unsupported` in Rust, `UnsupportedRecipe` in Python.
+
 ## Operators of a host language
 
 A recipe takes a transform, a regressor, a classifier, a splitter or a step on the target
@@ -457,9 +559,12 @@ model.predict(new_rows)
 ```
 
 In Rust, implement `nirs4all::methods::host::Host` and run inside `with_hosts`. One call
-is one frame: JSON fields (action, operator, parameters, step, phase, variant, fold, seed,
+is one frame: JSON fields (action, operator, parameters, step, role, phase, variant, fold, seed,
 sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes of a model).
 
+- An operator can be a regressor and a classifier, as a neural network: the task of the
+  dataset gives the role of the step. One that reads parameters which it cannot list says
+  `open_params`, and a search may then name any of them.
 - The library checks the parameters. Its error stops the run with the step, the fold and
   the text of the library. Parameters that the data refuse take one variant out of a
   comparison, as with Methods.
@@ -479,7 +584,9 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
 - A new session retrains when the recipe has a text for each operator: a class, and
   parameters made of numbers, text, lists, tuples and other operators. For another object,
   such as `FunctionTransformer(np.tanh)`, pass the recipe again to `run_pipeline`.
-- A filter, an augmentation and `exclude` take Methods operators only.
+- `exclude`, `tag` and `sample_filter` take a filter of the host, and `sample_augmentation`
+  a transformer of the host, whose output for a copy is the copy. A step on the target takes
+  a transformer with an inverse.
 
 ## Several sources
 
@@ -559,6 +666,8 @@ with a DSL recipe. Each fold has the form that DAG-ML uses in a `FoldSet`:
   is computed on these means. A row without a visit has no value and no score.
 - A training row that no fold names is left out of the final model as well. A
   warning of the outcome gives the number of these rows.
+- `{"split": "folds.csv"}` in the recipe reads the folds from a file. The numbers are those
+  of the training rows, from 0. IO reads CSV, JSON and text.
 - One fold is accepted, for example a single shuffle split. Its validation rows
   rank the candidates, and the final model learns every row that the fold names.
 - The result names each fold with its `fold_id`.

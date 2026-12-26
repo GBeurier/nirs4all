@@ -442,7 +442,7 @@ fn a_group_without_its_own_model_is_refused() {
     classes["dataset"]["task_type"] = json!("classification");
     text(
         run(models.clone(), &classes).unwrap_err(),
-        "regression target",
+        "it is not a model for the classification task",
     );
 
     // The filter removes both rows of `B` where they are in training.

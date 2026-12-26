@@ -74,7 +74,7 @@ class SdkComparisonTests(unittest.TestCase):
 
     def test_the_keywords_of_a_scenario_come_from_its_recipe(self):
         rows = {row["id"]: row["keywords"] for row in self.data["scenarios"]}
-        self.assertEqual(rows["native.pending.merge_predictions"], ["branch", "merge", "merge=predictions", "model", "split"])
+        self.assertEqual(rows["native.merge.predictions.nested"], ["branch", "merge", "merge=predictions", "model"])
         self.assertLessEqual({"branch.by_filter", "merge=concat"}, set(rows["native.branch.by_filter"]))
         self.assertIn("exclude.mode=any", rows["native.exclude.any"])
         parameter = {"model": {"class": "a.B", "params": {"count": 3, "tag": 1}}}

@@ -49,6 +49,9 @@ pub struct SourceColumns {
     pub axis: Option<std::sync::Arc<(String, Vec<f64>)>>,
 }
 
+/// Test rows that a step cannot compute, with the reason for each sample.
+pub(crate) type FailedRows = BTreeMap<String, String>;
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FeatureAxis {

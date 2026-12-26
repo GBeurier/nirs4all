@@ -365,10 +365,15 @@ impl Layout {
             .map(|id| {
                 let value = match spec {
                     RowOperand::Values(values) => *self.get(values, id)?,
-                    RowOperand::Metadata(name) => self
-                        .get(self.metadata(name)?, id)?
-                        .as_f64()
-                        .ok_or_else(|| invalid("non-numeric metadata"))?,
+                    RowOperand::Metadata(name) => {
+                        // The columns of a dataset record hold text.
+                        let cell = self.get(self.metadata(name)?, id)?;
+                        let read = |text: &str| text.trim().parse().ok();
+                        let found = cell.as_f64().or_else(|| cell.as_str().and_then(read));
+                        found.ok_or_else(|| {
+                            invalid(format!("metadata `{name}` of sample {id} is not a number"))
+                        })?
+                    }
                     RowOperand::Influence(true) if weight => *self.get(&self.data.influence, id)?,
                     _ => return Err(invalid("incompatible numerical operand")),
                 };
@@ -766,9 +771,20 @@ impl Layout {
                 }
             }
         }
+        // An operator that needs the wavelengths reads those of the source.
+        let of_source = AxisRef::Source {
+            source: true,
+            unit: None,
+        };
+        let known = self.data.axis.is_some() || self.derived_axis.is_some();
+        let needed = method
+            .inputs
+            .get("axis")
+            .is_some_and(|need| need == "required");
         let axis = decl
             .axis
             .as_ref()
+            .or((known && needed).then_some(&of_source))
             .map(|spec| {
                 let (unit, values) = self.axis_values(spec)?;
                 let from_params = |key: &str| {
@@ -886,6 +902,13 @@ impl Layout {
                     _ => false,
                 }
             {
+                if name == "axis" {
+                    return Err(invalid(format!(
+                        "{} needs the wavelengths of the spectra: give them in \
+                         `axis_coordinates` of the source, with their unit in `axis_units`",
+                        method.method_id
+                    )));
+                }
                 return Err(invalid(format!(
                     "{} requires fit input {name}",
                     method.method_id

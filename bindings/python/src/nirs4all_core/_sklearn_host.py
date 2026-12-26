@@ -25,11 +25,18 @@ from itertools import count
 from typing import Any
 from uuid import uuid4
 
+from ._recipe import write_recipe
+
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 
 
 class SklearnHost:
-    """Runs the operators ``python:<module>.<class>`` of one session."""
+    """Runs the operators ``python:<module>.<class>`` of one session.
+
+    The host of another library is a subclass that describes its operators in ``_describe``
+    and makes an unfitted one in ``_make``, with the methods of scikit-learn. Whole numbers
+    in ``y`` are classes: an operator with the two roles learns what the task gives.
+    """
 
     language = "python"
 
@@ -40,16 +47,16 @@ class SklearnHost:
 
     def recipe(self, value: Any) -> Any:
         """Write the classes and the objects of a recipe as references. Core refuses those that have no role."""
-        if isinstance(value, Mapping):
-            return {key: self.recipe(_search(item) if key in ("finetune_params", "tuning") else item) for key, item in value.items()}
-        if isinstance(value, (list, tuple)):
-            return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in value]
-        if hasattr(value, "tolist"):
-            return value.tolist()
+        return write_recipe(value, self.reference)
+
+    def owns(self, operator: Any) -> bool:
+        """Whether this host runs the class or the object `operator`."""
+        return _role(operator) is not None
+
+    def reference(self, value: Any) -> Any:
+        """The name of a class, or of an object with its parameters."""
         if isinstance(value, type):
             return f"python:{self._name(value)}"
-        if value is None or isinstance(value, (str, int, float)):
-            return value
         try:
             return self._operator(value)
         except TypeError:
@@ -106,8 +113,9 @@ class SklearnHost:
             return "{}", None
         if action == "export":
             return "{}", pickle.dumps(fitted)
+        classifies = call["task"]["role"] == "classifier"
         if action == "load":
-            return self._keep(pickle.loads(state or b""), [])
+            return self._keep(pickle.loads(state or b""), [], classifies)
         x = np.frombuffer(x, dtype="=f8").reshape(rows["x"])
         y = None if y is None else np.frombuffer(y, dtype="=f8").reshape(rows["y"])
         y = y[:, 0] if y is not None and y.shape[1] == 1 else y
@@ -119,23 +127,25 @@ class SklearnHost:
                 folds = [{"train": np.asarray(train).tolist(), "validation": np.asarray(test).tolist()} for train, test in splits]
             elif action == "fit":
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
-                y = y.astype(int) if _role(fitted) == "classifier" else y
+                y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
                 fitted.fit(x, *([] if y is None else [y]), **weight)
+            elif action == "mask":
+                block = np.asarray(fitted.get_mask(x, *([] if y is None else [y])), dtype=bool)
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
                 block = getattr(fitted, action)(x)
         if action in ("split", "fit"):
-            return self._keep(fitted, seeded) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
+            return self._keep(fitted, seeded, classifies) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
         block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
         block = block.reshape(len(block), -1)
         return json.dumps({"shape": block.shape, "seeded": seeded}), block.tobytes()
 
-    def _keep(self, fitted: Any, seeded: list[str]) -> tuple[str, None]:
+    def _keep(self, fitted: Any, seeded: list[str], classifies: bool) -> tuple[str, None]:
         handle = next(self._handles)
         self._fitted[handle] = fitted
-        classes = [int(label) for label in fitted.classes_] if _role(fitted) == "classifier" else None
+        classes = [int(label) for label in fitted.classes_] if classifies else None
         return json.dumps({"handle": handle, "classes": classes, "seeded": seeded}), None
 
     def _find(self, name: str) -> Any:
@@ -162,18 +172,23 @@ class SklearnHost:
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
+        capabilities += ["open_params"] if "_BaseComposition" in bases else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         if role == "splitter":
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
+            # Those of scikit-learn only count the rows, so they can come after a transform.
+            inputs |= {"x": "none"} if cls.__module__.startswith("sklearn.model_selection") else {}
         else:
             reads = inspect.signature(cls.fit).parameters
             inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
-            inputs |= {} if role == "transformer" else {"y": "required"}
+            inputs |= {"y": "required"} if role in ("regressor", "classifier") else {}
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
         inside = hasattr(found, "get_params") and not isinstance(found, type)
         params = found.get_params() if inside else _defaults(cls)
         params = [{"name": key, "type": "any", "default": item if _is_json(item) else None} for key, item in params.items()]
-        return {"roles": [role], "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls)}
+        # The recipe says if a transformer changes the rows or makes copies of them.
+        roles = [role, "augmenter"] if role == "transformer" else [role]
+        return {"roles": roles, "capabilities": capabilities, "inputs": inputs, "params": params, "library": _library_of(cls)}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Any:
         """A new unfitted operator. A number keeps its type: ``max_samples=1.0`` is all rows, and 1 is one row."""
@@ -215,22 +230,6 @@ class SklearnHost:
         return {key: self._read(value) for key, value in item.items()}
 
 
-def _search(options: Any) -> Any:
-    """The options of a search, with its ranges written as objects."""
-    if not isinstance(options, Mapping):
-        return options
-    return {key: _ranges(item) if key in ("model_params", "train_params", "space") else item for key, item in options.items()}
-
-
-def _ranges(values: Any) -> Any:
-    """A tuple of two numbers is a range, and JSON has lists only."""
-    if isinstance(values, Mapping):
-        return {key: _ranges(item) for key, item in values.items()}
-    if isinstance(values, tuple) and len(values) == 2 and all(type(item) in (int, float) for item in values):
-        return {"type": "int" if all(type(item) is int for item in values) else "float", "low": values[0], "high": values[1]}
-    return values
-
-
 def _digest(value: Any) -> str:
     """Two objects that differ never have one name, in this session or in another."""
     try:
@@ -253,6 +252,8 @@ def _library_of(cls: type) -> str | None:
 def _role(operator: Any) -> str | None:
     if hasattr(operator, "split") and hasattr(operator, "get_n_splits"):
         return "splitter"
+    if hasattr(operator, "get_mask"):
+        return "sample_filter"
     if not hasattr(operator, "fit") or not (hasattr(operator, "predict") or hasattr(operator, "transform")):
         return None
     if not hasattr(operator, "predict"):

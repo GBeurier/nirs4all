@@ -1,5 +1,6 @@
 """Methods bindings and host controllers, loaded on first use."""
 from types import ModuleType
+from typing import Any
 
 from .._upstreams import require_upstream
 
@@ -7,6 +8,7 @@ __all__ = [
     "MethodsTerminalPredictionReceipt",
     "MethodsTerminalPredictionResult",
     "NativeFoldHpoState",
+    "UnsupportedRecipe",
     "configure_methods_runtime",
     "execute_loaded_methods_portable_refit_replay_v3_json",
     "execute_loaded_methods_predictor_replay_json",
@@ -42,7 +44,7 @@ def module() -> ModuleType:
     return require_upstream("methods")
 
 
-def __getattr__(name: str) -> object:
+def __getattr__(name: str) -> Any:
     if name in __all__:
         from importlib import import_module
 

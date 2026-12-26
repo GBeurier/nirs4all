@@ -1,0 +1,27 @@
+schema: nirs4all.test-scenario.v0
+id: native.ridge.no_refit
+title: "`refit: false`: the scores of the cross-validation, without a final model"
+families: [T07]
+origin:
+  kind: new
+  ref: "native.ridge.candidates, without its final model"
+route: native
+data: data/native_dense_14x3.json
+operations: [fit]
+recipe:
+  schema: dag-ml.pipeline-dsl.v1
+  refit: false
+  dsl:
+    - {class: "n4m:preprocessing.scaling.standard_scale"}
+    - model:
+        class: "n4m:models.regularized.ridge"
+        params: {alpha: {_or_: [0.25, 4.0, 16.0]}, scale_x: true}
+expect:
+  outcome: run
+  anchor: anchors/native.ridge.no_refit.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  fit_scope: declared_folds
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

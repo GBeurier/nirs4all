@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_core::{
-    ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, PredictionLevel,
+    ClassificationProbabilityBlock, FoldId, GraphSpec, NodeId, PredictionBlock, PredictionLevel,
     PredictionPartition, PredictionUnitId, RegressionMetricReport, SampleRelationSet,
     ScoreReportKey, TrainingOutcome, VariantId,
 };
@@ -29,8 +29,14 @@ pub(crate) struct RunFacts<'a> {
     /// Every row of the dataset, in its order.
     pub rows: &'a SampleRelationSet,
     pub feature_count: usize,
+    /// The refits of the pipelines ranked second, third and so on.
+    pub others: &'a [TrainingOutcome],
+    /// Test rows without a prediction, with the reason for each sample.
+    pub failed_rows: &'a BTreeMap<String, String>,
     /// Class names by class number, empty when the numbers are the classes.
     pub class_names: &'a [String],
+    /// The seeds that the operators of a host received. The outcome has it as a warning.
+    pub seed_notice: Option<String>,
 }
 
 struct Arrays<'a> {
@@ -63,10 +69,85 @@ fn fold(key: &ScoreReportKey) -> Option<&str> {
     key.fold_id.as_ref().map(FoldId::as_str)
 }
 
+/// The fold as a row shows it: the name that the user gave, or the number that ends the
+/// name of a generated fold (`fold:split:campaign:0`).
+fn shown_fold(key: &ScoreReportKey) -> &str {
+    let name = fold(key).unwrap_or(REFIT);
+    let generated = name.strip_prefix("fold:");
+    generated.map_or(name, |name| name.rsplit(':').next().unwrap_or(name))
+}
+
 /// The mask of a target that has a hidden value.
 fn hidden(masks: &Option<Vec<Vec<bool>>>) -> Option<&[Vec<bool>]> {
     let masks = masks.as_deref()?;
     masks.concat().contains(&false).then_some(masks)
+}
+
+/// Predictions of one model for test rows that have no target to score.
+struct UnscoredTest<'a> {
+    key: ScoreReportKey,
+    block: &'a PredictionBlock,
+    probabilities: Option<&'a ClassificationProbabilityBlock>,
+    /// The model on its training rows.
+    model: &'a RegressionMetricReport,
+    truth: Vec<Vec<f64>>,
+    observed: Vec<Vec<bool>>,
+}
+
+impl UnscoredTest<'_> {
+    fn arrays(&self) -> Arrays<'_> {
+        let samples = self.block.sample_ids.iter();
+        Arrays {
+            samples: samples.map(|id| id.as_str()).collect(),
+            predicted: &self.block.values,
+            truth: &self.truth,
+            observed: Some(&self.observed),
+            probabilities: self.probabilities,
+        }
+    }
+}
+
+fn unscored_tests<'a>(
+    outcome: &'a TrainingOutcome,
+    others: &'a [TrainingOutcome],
+    reports: &Reports<'a>,
+) -> Vec<UnscoredTest<'a>> {
+    let mut found = Vec::new();
+    for member in std::iter::once(outcome).chain(others) {
+        for block in &member.fold_predictions.1 {
+            let key = |partition| ScoreReportKey {
+                producer_node: block.producer_node.clone(),
+                producer_port: block.producer_port.clone(),
+                variant_id: Some(member.selected_variant_id.clone()),
+                partition,
+                fold_id: block.fold_id.clone(),
+                level: PredictionLevel::Sample,
+            };
+            let trained = match &block.fold_id {
+                Some(_) => PredictionPartition::Train,
+                None => PredictionPartition::Final,
+            };
+            let own = member.fold_predictions.0.iter();
+            let mut probabilities = own.flat_map(|variant| &variant.classification_probabilities);
+            if let Some(model) = reports.get(&key(trained)).copied() {
+                let (rows, width) = (block.sample_ids.len(), model.target_width);
+                found.push(UnscoredTest {
+                    key: key(PredictionPartition::Test),
+                    block,
+                    probabilities: probabilities.find(|p| {
+                        p.producer_node == block.producer_node
+                            && p.partition == block.partition
+                            && p.fold_id == block.fold_id
+                            && p.sample_ids == block.sample_ids
+                    }),
+                    model,
+                    truth: vec![vec![0.0; width]; rows],
+                    observed: vec![vec![false; width]; rows],
+                });
+            }
+        }
+    }
+    found
 }
 
 /// The scored arrays of the run, by the key of their report.
@@ -152,12 +233,14 @@ impl<'a> Classes<'a> {
         for (key, report) in reports {
             let rows = arrays.get(key)?;
             let own_classes = report.target_domain.is_some() || report.target_width != 1;
-            if own_classes || rows.observed.is_some() {
+            if own_classes {
                 return None;
             }
             let test_rows = key.partition == PredictionPartition::Test;
             let labels = if test_rows { &mut test } else { &mut values };
-            labels.extend(rows.truth.iter().flatten().copied());
+            let truth = rows.truth.iter().flatten().enumerate();
+            let seen = |row: usize| rows.observed.is_none_or(|mask| mask[row][0]);
+            labels.extend(truth.filter(|(row, _)| seen(*row)).map(|(_, label)| *label));
             // The average of repeated decisions and the final model can have no distribution.
             let vote = key.partition == PredictionPartition::Validation
                 && fold(key).is_some_and(|fold| AVERAGES.contains(&fold));
@@ -274,7 +357,14 @@ pub(crate) fn run_results(
     let selected = &outcome.selected_variant_id;
     let mut order = Vec::new();
     let mut reports = Reports::new();
-    for report in &outcome.score_set.reports {
+    let mut score_set = outcome.score_set.clone();
+    for other in facts.others {
+        // Every outcome has the validation reports of all the pipelines.
+        let own = other.score_set.reports.iter();
+        let own = own.filter(|report| report.partition != PredictionPartition::Validation);
+        score_set.reports.extend(own.cloned());
+    }
+    for report in &score_set.reports {
         if report.level == PredictionLevel::Sample && role(&report.partition).is_some() {
             let mut key = report.key();
             key.variant_id.get_or_insert_with(|| selected.clone());
@@ -282,11 +372,21 @@ pub(crate) fn run_results(
             reports.insert(key, report);
         }
     }
+    let unscored = unscored_tests(outcome, facts.others, &reports);
+    order.extend(unscored.iter().map(|test| test.key.clone()));
     let mut arrays = scored_arrays(outcome);
+    for other in facts.others {
+        for (key, rows) in scored_arrays(other) {
+            arrays.entry(key).or_insert(rows);
+        }
+    }
     arrays.retain(|key, rows| {
         let report = reports.get(key);
         report.is_some_and(|report| report.row_count == rows.samples.len())
     });
+    for test in &unscored {
+        arrays.insert(test.key.clone(), test.arrays());
+    }
     let classification = facts.task_type == "classification";
     let classes = classification
         .then(|| Classes::of(&reports, &arrays))
@@ -296,14 +396,27 @@ pub(crate) fn run_results(
     let metadata = &outcome.effective_plan.campaign.metadata;
     let random_state = metadata.get(RANDOM_STATE).unwrap_or(&Value::Null);
     let seed = &random_state["seed"];
-    let notices = (random_state["set_by"] == "core")
-        .then(|| format!("the recipe gives no random state; Core set it to {seed}"));
+    // The operators of a host give the seed of each fit: that text replaces the seed of the run.
+    let mut notices = Vec::from_iter(facts.seed_notice.clone());
+    if notices.is_empty() && random_state["set_by"] == "core" {
+        notices.push(format!(
+            "the recipe gives no random state; Core set it to {seed}"
+        ));
+    }
+    let fold_set = outcome.effective_plan.fold_set.as_ref();
+    if fold_set.is_some_and(|folds| folds.id == dag_ml_core::ALTERNATING_SPLIT_ID) {
+        notices.push("the recipe has no splitter; the validation scores come from two folds, which take one training row in two".into());
+    }
     let models = models(facts.graph, &reports, &random_state["steps"]);
-    let metric = outcome.score_set.selection_metric.clone();
+    let metric = score_set.selection_metric.clone();
     let metric = metric.unwrap_or_default();
     let mut rows = Vec::new();
     for key in &order {
-        let report = reports[key];
+        let report = reports.get(key).copied();
+        let report = report.unwrap_or_else(|| {
+            let test = unscored.iter().find(|test| test.key == *key);
+            test.expect("a row without a score").model
+        });
         let name = &models[key.producer_node.as_str()]["name"];
         let context = key.fold_id.is_none().then_some("standalone");
         let mut row = NativePredictionRow {
@@ -312,7 +425,7 @@ pub(crate) fn run_results(
             variant_id: scope(key).2.to_string(),
             model_name: name.as_str().unwrap_or_default().into(),
             partition: role(&key.partition).expect("a kept report").into(),
-            fold_id: fold(key).unwrap_or(REFIT).into(),
+            fold_id: shown_fold(key).into(),
             refit_context: context.unwrap_or_default().into(),
             sample_indices: Vec::new(),
             sample_ids: Some(Vec::new()),
@@ -344,11 +457,15 @@ pub(crate) fn run_results(
             let order = order.collect::<Option<Vec<_>>>();
             let mut order = order.ok_or("a scored sample is not a row of the dataset")?;
             order.sort_unstable();
-            let numbers = |values: &[Vec<f64>]| {
-                let values = order.iter().flat_map(|(_, at)| &values[*at]);
-                let values = values.map(|value| match &classes {
-                    Some(classes) => classes.number(*value),
-                    None => Ok(*value),
+            let numbers = |values: &[Vec<f64>], observed: Option<&[Vec<bool>]>| {
+                let values = order.iter().flat_map(|(_, at)| {
+                    let seen = |column| observed.is_none_or(|mask| mask[*at][column]);
+                    let values = values[*at].iter().enumerate();
+                    values.map(move |(column, value)| seen(column).then_some(*value))
+                });
+                let values = values.map(|value| match (value, &classes) {
+                    (Some(value), Some(classes)) => classes.number(value),
+                    (value, _) => Ok(value.unwrap_or_default()),
                 });
                 values.collect::<Result<Vec<_>, _>>()
             };
@@ -357,8 +474,8 @@ pub(crate) fn run_results(
             let ids = order.iter().map(|(_, at)| rows.samples[*at].to_owned());
             row.sample_ids = Some(ids.collect());
             row.sample_indices = order.iter().map(|(index, _)| *index).collect();
-            row.y_pred = numbers(rows.predicted)?;
-            row.y_true = numbers(rows.truth)?;
+            row.y_pred = numbers(rows.predicted, None)?;
+            row.y_true = numbers(rows.truth, rows.observed)?;
             row.y_true_shape = shape.clone();
             row.y_pred_shape = shape;
             let mask = |mask: &[Vec<bool>]| {
@@ -366,9 +483,6 @@ pub(crate) fn run_results(
                 observed.copied().collect()
             };
             row.y_true_mask = rows.observed.map(mask);
-            for (value, observed) in row.y_true.iter_mut().zip(row.y_true_mask.iter().flatten()) {
-                *value = if *observed { *value } else { 0.0 };
-            }
             if let Some((classes, block)) = classes.as_ref().zip(rows.probabilities) {
                 if classes.soft.contains(&scope(key)) {
                     row.y_proba = classes.columns(block, &order);
@@ -379,12 +493,18 @@ pub(crate) fn run_results(
         link_scores(&mut row, key, &reports);
         rows.push(row);
     }
-    let scores = serde_json::to_value(&outcome.score_set).map_err(|e| e.to_string())?;
+    let scores = serde_json::to_value(&score_set).map_err(|e| e.to_string())?;
     let masked = rows.iter().any(|row| row.y_true_mask.is_some());
     let column = |value: fn(&dag_ml_core::SampleRelation) -> Option<String>| {
         let values = facts.rows.records.iter().map(value).collect::<Vec<_>>();
         values.iter().any(Option::is_some).then_some(values)
     };
+    let trained = std::iter::once(outcome).chain(facts.others);
+    let warnings = trained.clone().flat_map(|member| &member.warnings);
+    let warnings = warnings.filter(|text| !notices.contains(text));
+    let warnings = warnings.collect::<BTreeSet<_>>();
+    let refits = trained.filter(|member| member.refit.requested);
+    let refits = Vec::from_iter(refits.map(|member| &member.selected_variant_id));
     let mut manifest = json!({
         "schema_version": 2, "engine": "dag-ml", "run_id": outcome.run_id,
         "selected_variant_id": selected,
@@ -393,9 +513,10 @@ pub(crate) fn run_results(
         "files": {"score_set": "score_set.json", "predictions": "predictions.parquet"},
         "score_links": if masked { SCORE_LINKS_V2_SCHEMA } else { SCORE_LINKS_SCHEMA },
         "run": {
-            "dataset": facts.dataset, "task_type": facts.task_type, "metric": metric,
-            "feature_count": facts.feature_count, "warnings": outcome.warnings,
-            "random_state": random_state, "notices": Vec::from_iter(notices),
+            "dataset": facts.dataset, "pipeline": facts.graph.id,
+            "task_type": facts.task_type, "metric": metric,
+            "feature_count": facts.feature_count, "warnings": warnings, "refits": refits,
+            "random_state": random_state, "notices": notices,
             "variants": outcome.variant_records, "models": models,
             "node_timings": outcome.node_timings, "searches": searches(outcome),
             "samples": {
@@ -405,6 +526,11 @@ pub(crate) fn run_results(
             },
         },
     });
+    if !facts.failed_rows.is_empty() {
+        let failed = facts.failed_rows.iter();
+        let failed = failed.map(|(id, reason)| json!({"sample_id": id, "reason": reason}));
+        manifest["run"]["test_rows_without_prediction"] = failed.collect();
+    }
     if let Some(classes) = &classes {
         let tested = |key: &ScoreReportKey| key.partition == PredictionPartition::Test;
         let axes = reports.keys().map(|key| (scope(key), key));

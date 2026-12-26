@@ -1,7 +1,7 @@
 //! Charts of results and datasets, in one form that every host can draw.
 //!
 //! [`describe`] turns stored results or a dataset into a [`Chart`]: the numbers, axes, units and
-//! colours of the picture. [`draw_svg`] draws it. A host with its own renderer reads the same
+//! colours of the picture. [`draw_svg`] and [`draw_png`] draw it. A host with its own renderer reads the same
 //! description and computes nothing. Only `charts/draw.rs` knows the drawing library.
 
 use serde::{Deserialize, Serialize};
@@ -18,9 +18,7 @@ mod predictions;
 #[path = "charts/scores.rs"]
 mod scores;
 
-#[cfg(feature = "chart-png")]
-pub use draw::draw_png;
-pub use draw::draw_svg;
+pub use draw::{draw_png, draw_svg};
 
 pub const CHART_SCHEMA: &str = "nirs4all.chart.v1";
 
@@ -139,7 +137,8 @@ pub struct ChartOptions {
     /// Keeps the results of one dataset or one model.
     pub dataset: Option<String>,
     pub model: Option<String>,
-    /// Axes of the heatmap: `dataset`, `model`, `config`, `variant`, `fold` or `partition`.
+    /// Axes of the heatmap: `dataset`, `model`, `steps` (those before the model), `config`,
+    /// `variant`, `fold` or `partition`.
     pub x: Option<String>,
     pub y: Option<String>,
     /// How a cell joins its scores: `mean` (default), `median`, `best` or `worst`.
@@ -182,8 +181,8 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
 }
 
 /// A chart from JSON: a [`ChartRequest`], or a description to draw.
-/// `format` is `description` or `svg`.
-pub fn chart_json(input: &str, format: &str) -> Result<String> {
+/// `format` is `description` (JSON), `svg` or `png`.
+pub fn chart_json(input: &str, format: &str) -> Result<Vec<u8>> {
     let json = |error: serde_json::Error| error.to_string();
     let input: Value = serde_json::from_str(input).map_err(json)?;
     let chart = if input["schema"] == CHART_SCHEMA {
@@ -192,9 +191,12 @@ pub fn chart_json(input: &str, format: &str) -> Result<String> {
         describe(&serde_json::from_value(input).map_err(json)?)?
     };
     match format {
-        "description" => serde_json::to_string(&chart).map_err(json),
-        "svg" => draw_svg(&chart),
-        _ => Err(format!("unknown format `{format}`; use description or svg")),
+        "description" => serde_json::to_vec(&chart).map_err(json),
+        "svg" => draw_svg(&chart).map(String::into_bytes),
+        "png" => draw_png(&chart),
+        _ => Err(format!(
+            "unknown format `{format}`; use description, svg or png"
+        )),
     }
 }
 

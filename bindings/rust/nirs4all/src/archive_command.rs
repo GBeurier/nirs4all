@@ -37,6 +37,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod project;
 mod roles;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -44,10 +46,15 @@ fn options(
     args: impl IntoIterator<Item = OsString>,
 ) -> Result<(String, BTreeMap<String, OsString>)> {
     let mut args = args.into_iter();
-    let command = args
-        .next()
-        .ok_or("expected inspect, read-member, replay-process, replay-methods, dataset-normalize or dataset-u07-sources")?;
-    let command = command.into_string().map_err(|_| "command must be UTF-8")?;
+    let command = args.next().unwrap_or("help".into());
+    let mut command = command.into_string().map_err(|_| "command must be UTF-8")?;
+    if matches!(command.as_str(), "--help" | "-h") {
+        command = "help".into();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(allowed) = project::options(&command) {
+        return named_values(command, allowed, args);
+    }
     if !matches!(
         command.as_str(),
         "inspect"
@@ -123,7 +130,7 @@ fn options(
             | "n4a-predict"
             | "n4a-retrain"
     ) {
-        return Err(format!("unknown archive command: {command}").into());
+        return Err(format!("unknown archive command: {command}; `help` lists them").into());
     }
     let allowed: &[&str] = match command.as_str() {
         "dataset-normalize"
@@ -360,12 +367,22 @@ fn options(
             "process-timeout-ms",
         ],
     };
+    named_values(command, allowed, args)
+}
+
+fn named_values(
+    command: String,
+    allowed: &[&str],
+    mut args: impl Iterator<Item = OsString>,
+) -> Result<(String, BTreeMap<String, OsString>)> {
     let mut values = BTreeMap::new();
     while let Some(key) = args.next() {
         let key = key
             .into_string()
             .map_err(|_| "option names must be UTF-8")?;
-        let key = key.strip_prefix("--").ok_or("expected a named --option")?;
+        let key = key.strip_prefix("--").ok_or_else(|| {
+            format!("expected a named --option, not `{key}`; `help` lists the commands")
+        })?;
         let native_options = matches!(
             command.as_str(),
             "inspect"
@@ -737,6 +754,10 @@ fn check_multimodal_predictor(input: &str) -> Result<()> {
 }
 
 fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if project::options(command).is_some() {
+        return project::execute(command, values);
+    }
     if command == "multimodal-predictor-check" {
         check_multimodal_predictor(&read_json_transport(Path::new(required(values, "input")?))?)?;
         return emit_json(values, &json!({"valid":true}));
@@ -1122,8 +1143,8 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
             format.transpose()?.unwrap_or("description"),
         )?;
         return match values.get("output") {
-            Some(path) => write_new(Path::new(path), chart.as_bytes()),
-            None => Ok(std::io::stdout().write_all(chart.as_bytes())?),
+            Some(path) => write_new(Path::new(path), &chart),
+            None => Ok(std::io::stdout().write_all(&chart)?),
         };
     }
     if command == "experiment-open" {
@@ -1486,15 +1507,19 @@ fn text_option<'a>(values: &'a BTreeMap<String, OsString>, key: &str) -> Result<
 }
 
 fn emit_json(values: &BTreeMap<String, OsString>, value: &Value) -> Result<()> {
-    emit_bytes(values, &serde_json::to_vec_pretty(value)?)
+    let mut text = serde_json::to_vec_pretty(value)?;
+    text.push(b'\n');
+    emit_bytes(values, &text)
 }
 
 fn emit_bytes(values: &BTreeMap<String, OsString>, output: &[u8]) -> Result<()> {
     if let Some(path) = values.get("output") {
         write_new(Path::new(path), output)
     } else {
-        std::io::stdout().write_all(output)?;
-        Ok(())
+        // A host process does not flush the buffer of Rust at its end.
+        let mut stdout = std::io::stdout();
+        stdout.write_all(output)?;
+        Ok(stdout.flush()?)
     }
 }
 

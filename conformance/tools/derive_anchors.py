@@ -149,6 +149,15 @@ def ridge_candidates(data_dir: Path) -> dict:
     }
 
 
+def ridge_no_refit(data_dir: Path) -> dict:
+    """The same folds, scores and choice. The recipe has no final model, and it writes each
+    pipeline in full, so no parameter replaces another."""
+    anchor = ridge_candidates(data_dir)
+    del anchor["replay"], anchor["provenance"]["cross_checks"]["max_abs_replay"]
+    anchor["selection"]["selected_patch"] = {}
+    return anchor
+
+
 def moment_stack(data_dir: Path) -> dict:
     """Keep the catalogue's stored cold predictions, after computing the nested stack.
 
@@ -237,6 +246,7 @@ def branch_features(data_dir: Path) -> dict:
 
 DERIVATIONS = {
     "native.ridge.candidates": ridge_candidates,
+    "native.ridge.no_refit": ridge_no_refit,
     "native.stack.moment_ridge": moment_stack,
     "portable.pls.range_sweep": pls_range,
     "portable.branch.merge_features": branch_features,

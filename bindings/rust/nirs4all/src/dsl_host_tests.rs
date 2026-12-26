@@ -16,8 +16,11 @@ const LINE: &str = "toy:lib.Line";
 const CENTER: &str = "toy:lib.Center";
 
 /// `lib.Center` subtracts the column means, `lib.Line` is a line on the first column,
+/// `lib.Shift` adds its seed to each cell of its copies, `lib.Low` keeps the rows whose
+/// first cell is below the mean, `lib.Root` is a square root and `lib.LowTarget` those whose target is,
 /// `lib.Noise` predicts its seed, `lib.Nearest` is a classifier with the nearest class
-/// mean, `lib.Halves` splits in two, `lib.Broken` refuses.
+/// mean, `lib.Net` is one of these two after its role, `lib.Halves` splits in two,
+/// `lib.Broken` refuses.
 struct Toy {
     language: &'static str,
     /// Version of `toy-lib`; 3 does not read an older state.
@@ -46,19 +49,43 @@ fn operator(name: &str) -> Option<Value> {
             json!(["inverse_transform", "column_aligned"]),
             json!({}),
         ),
+        "lib.Shift" => ("augmenter", json!([]), json!({"y": "optional"})),
+        "lib.Root" => ("transformer", json!([]), json!({})),
+        "lib.Low" => ("sample_filter", json!([]), json!({})),
+        "lib.LowTarget" => ("sample_filter", json!([]), json!({"y": "optional"})),
         "lib.Line" | "lib.Noise" | "lib.Broken" => (
             "regressor",
             json!([]),
             json!({"y": "required", "sample_weight": "optional"}),
         ),
-        "lib.Nearest" => ("classifier", json!([]), json!({"y": "required"})),
-        "lib.Halves" => ("splitter", json!([]), json!({"y": "optional"})),
+        "lib.Nearest" => (
+            "classifier",
+            json!(["predict_proba"]),
+            json!({"y": "required"}),
+        ),
+        "lib.Net" => {
+            return Some(json!({
+                "roles": ["regressor", "classifier"], "capabilities": ["open_params"],
+                "inputs": {"y": "required"},
+            }))
+        }
+        "lib.Halves" => ("splitter", json!([]), json!({"x": "none", "y": "optional"})),
         _ => return None,
     };
     Some(json!({
         "roles": [role], "capabilities": capabilities, "inputs": inputs,
         "params": [{"name": "slope", "type": "any", "default": 1}],
     }))
+}
+
+/// The operator that does the work of a call.
+fn acting<'a>(call: &HostCall<'a>) -> &'a str {
+    match (call.operator, call.task.role) {
+        ("lib.Net", Some("classifier")) => "lib.Nearest",
+        ("lib.Net", Some("regressor")) => "lib.Line",
+        ("lib.Net", role) => panic!("{role:?}"),
+        (operator, _) => operator,
+    }
 }
 
 fn mean(values: impl Iterator<Item = f64> + Clone) -> f64 {
@@ -73,7 +100,11 @@ impl Toy {
     fn fit(&self, call: &HostCall<'_>) -> Result<HostAnswer, HostError> {
         let x = call.rows.x.unwrap();
         let mut answer = HostAnswer::default();
-        let model = match call.operator {
+        let model = match acting(call) {
+            "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
+            "lib.Root" => vec![],
+            "lib.Low" => vec![mean(column(x, 0))],
+            "lib.LowTarget" => vec![mean(call.rows.y.unwrap().values.iter().copied())],
             "lib.Center" => (0..x.cols).map(|col| mean(column(x, col))).collect(),
             "lib.Line" => {
                 let y = &call.rows.y.unwrap().values;
@@ -123,7 +154,15 @@ impl Toy {
             call.rows.x.unwrap(),
             self.models.lock().unwrap()[&call.handle.unwrap()].clone(),
         );
-        let (cols, values) = match (call.operator, call.action) {
+        let low = |v: f64| f64::from(u8::from(v < model[0]));
+        let (cols, values) = match (acting(call), call.action) {
+            ("lib.Shift", _) => (x.cols, x.values.iter().map(|v| v + model[0]).collect()),
+            ("lib.Root", _) => (x.cols, x.values.iter().map(|v| v.sqrt()).collect()),
+            ("lib.Low", _) => (1, column(x, 0).map(low).collect()),
+            ("lib.LowTarget", _) => {
+                let y = call.rows.y.unwrap();
+                (1, y.values.iter().copied().map(low).collect())
+            }
             ("lib.Center", action) => {
                 let sign = f64::from(action == HostAction::InverseTransform) * 2. - 1.;
                 let shift = |(i, v): (usize, &f64)| v + sign * model[i % x.cols];
@@ -199,8 +238,12 @@ impl Host for Toy {
             HostAction::Load => {
                 let values = call.state.unwrap().chunks_exact(8);
                 let model = values.map(|v| f64::from_le_bytes(v.try_into().unwrap()));
+                let model = model.collect::<Vec<_>>();
+                if call.operator == "lib.Nearest" {
+                    answer.classes = Some(model.chunks(2).map(|pair| pair[0] as i64).collect());
+                }
                 let handle = self.calls.lock().unwrap().len() as u64;
-                self.models.lock().unwrap().insert(handle, model.collect());
+                self.models.lock().unwrap().insert(handle, model);
                 answer.handle = Some(handle);
             }
             // A study that goes through the choices of each parameter from the last one.
@@ -311,6 +354,152 @@ fn a_host_step_takes_every_place_of_a_step() {
     }
 }
 
+/// A copy has the seed of its number and learns from the originals of its fit only.
+#[test]
+fn a_host_transform_makes_copies() {
+    let data = data();
+    let steps = |augmenter: Value, count: usize| json!([{"sample_augmentation": {"transformers": [augmenter], "count": count}}, ridge()]);
+    let toy = toy("toy");
+    let record = hosted(&toy, steps(json!("toy:lib.Shift"), 2), &data, json!({})).unwrap();
+    let (fits, copies) = (calls(&toy, "fit"), calls(&toy, "transform"));
+    assert_eq!((fits.len(), copies.len()), (8, 8));
+    let folds = record["training_outcome"]["effective_plan"]["fold_set"]["folds"].clone();
+    let mut seeds = BTreeSet::new();
+    for (fit, copy) in fits.iter().zip(&copies) {
+        let fold = &fit["task"]["fold_id"];
+        let held = folds.as_array().unwrap().iter();
+        let held = held.filter(|one| one["fold_id"] == *fold);
+        let held = held.flat_map(|one| one["validation_sample_ids"].as_array().unwrap());
+        let held = held.collect::<Vec<_>>();
+        for call in [fit, copy] {
+            let ids = call["rows"]["sample_ids"].as_array().unwrap();
+            assert_eq!(ids.len(), 12 - held.len());
+            assert!(held.iter().all(|id| !ids.contains(id)), "{fold}");
+        }
+        assert_eq!(copy["rows"]["y"], Value::Null);
+        seeds.insert(fit["task"]["seed"].as_u64().unwrap());
+    }
+    // The same two seeds in each fold.
+    assert_eq!(seeds.len(), 2);
+    later(&[&toy], &record).unwrap();
+    assert!(record["results"].is_object());
+}
+
+/// The square root of two test rows does not exist. The run ends without them.
+#[test]
+fn a_run_ends_without_the_test_rows_that_a_step_cannot_compute() {
+    use crate::run_result::tests::{numbers, run as scored, stored, TEST};
+    let toy = toy("toy");
+    let dsl = json!(["toy:lib.Root", {"model": {"_or_": [ridge(), {"class": LINE}]}}]);
+    let run = |data: &Value| with_toys(&[&toy], || scored(dsl.clone(), data));
+    let mut data = crate::run_result::tests::data();
+    for row in 0..12 {
+        for cell in 0..7 {
+            let cell = &mut data["dataset"]["sources"][0]["array"]["values"][row][cell];
+            *cell = json!(cell.as_f64().unwrap().abs() + 1.0);
+        }
+    }
+    let without = |rows: &[usize]| {
+        let mut data = data.clone();
+        for row in rows {
+            data["dataset"]["sources"][0]["array"]["values"][*row][0] = json!(-1.0);
+        }
+        run(&data)
+    };
+    let tests = |record: &Value| {
+        let rows = record["results"]["predictions"].as_array().unwrap().iter();
+        let rows = rows.filter(|row| row["partition"] == "test");
+        rows.cloned().collect::<Vec<_>>()
+    };
+    let names = |record: &Value| {
+        let left = &record["results"]["manifest"]["run"]["test_rows_without_prediction"];
+        let left = left.as_array().unwrap().iter();
+        left.map(|row| row["sample_id"].clone()).collect::<Vec<_>>()
+    };
+    let (whole, some) = (without(&[]), without(&[5, 11]));
+    assert_eq!(names(&some), ["s11", "s5"]);
+    let (every, rows) = (tests(&whole), tests(&some));
+    assert_eq!((every.len(), rows.len()), (6, 6));
+    for (all, some) in every.iter().zip(&rows) {
+        assert_eq!(some["fold_id"], all["fold_id"]);
+        assert_eq!(some["sample_indices"], json!([2]));
+        let own = numbers(&some["y_pred"])[0];
+        assert_eq!(numbers(&all["y_pred"])[0], own);
+        let error = (numbers(&some["y_true"])[0] - own).abs();
+        assert!((some["test_score"].as_f64().unwrap() - error).abs() < 1e-12);
+    }
+    let said = warnings(&some).join("\n");
+    assert!(
+        said.contains("2 of 3 test rows have no prediction"),
+        "{said}"
+    );
+    assert!(said.contains("s11 (`"), "{said}");
+    stored(&some["results"]);
+    // No test row is left, and the model is the same.
+    let none = without(&TEST);
+    assert!(tests(&none).is_empty());
+    assert_eq!(names(&none).len(), 3);
+    let value = later(&[&toy], &none).unwrap();
+    assert_eq!(value, later(&[&toy], &whole).unwrap());
+    // A training row has no such way out.
+    let mut bad = data.clone();
+    bad["dataset"]["sources"][0]["array"]["values"][0][0] = json!(-1.0);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&bad)));
+    assert!(refused.is_err());
+}
+
+#[test]
+fn a_host_filter_removes_or_marks_rows() {
+    let data = data();
+    let x = &data["dataset"]["sources"][0]["array"]["values"];
+    let y = &data["dataset"]["y"]["values"];
+    let number = |value: &Value| {
+        let value = value.get(0).unwrap_or(value);
+        value.as_f64().unwrap()
+    };
+    let ids = data["dataset"]["sample_ids"].as_array().unwrap();
+    let row = |id: &Value| ids.iter().position(|one| one == id).unwrap();
+    for (filter, cells) in [("toy:lib.Low", x), ("toy:lib.LowTarget", y)] {
+        let toy = toy("toy");
+        let record = hosted(
+            &toy,
+            json!([{"exclude": filter}, ridge()]),
+            &data,
+            json!({}),
+        );
+        let record = record.unwrap();
+        let mut seen = 0;
+        for node in record["training_outcome"]["lineage"].as_array().unwrap() {
+            let observed = &node["fit_observation"];
+            let Some(removed) = observed["removed_sample_ids"].as_array() else {
+                continue;
+            };
+            let folds = &record["training_outcome"]["effective_plan"]["fold_set"]["folds"];
+            let folds = folds.as_array().unwrap().iter();
+            let held = folds.filter(|fold| fold["fold_id"] == node["fold_id"]);
+            let held = held.flat_map(|fold| fold["validation_sample_ids"].as_array().unwrap());
+            let held = held.collect::<Vec<_>>();
+            let own = ids.iter().filter(|id| !held.contains(id));
+            let own = own
+                .map(|id| (id, number(&cells[row(id)])))
+                .collect::<Vec<_>>();
+            let middle = mean(own.iter().map(|(_, value)| *value));
+            let expected = own.iter().filter(|(_, value)| *value >= middle);
+            let expected = expected.map(|(id, _)| (*id).clone()).collect::<Vec<_>>();
+            assert_eq!(*removed, expected);
+            seen += 1;
+        }
+        assert_eq!(seen, 4);
+    }
+    // The marks of a filter that reads X send new rows to the branches too.
+    let toy = toy("toy");
+    let branches = json!([{"branch": {"by_filter": "toy:lib.Low", "names": ["low", "high"],
+            "steps": {"low": [{"class": SCALE}], "high": [{"class": SNV}]}}},
+        {"merge": "features"}, ridge()]);
+    let record = hosted(&toy, branches, &data, json!({})).unwrap();
+    assert!(later(&[&toy], &record).unwrap().is_finite());
+}
+
 #[test]
 fn a_host_model_takes_every_place_of_a_model() {
     let data = data();
@@ -326,10 +515,11 @@ fn a_host_model_takes_every_place_of_a_model() {
         json!([{"model": {"_or_": [LINE, ridge()]}}]),
         json!([{"_grid_": {"slope": [0.5, 1.0]}, "model": LINE}]),
         json!([{"split": "lib.Halves"}, {"model": LINE}]),
+        json!([SNV, {"split": "lib.Halves"}, {"model": LINE}]),
     ] {
         let toy = toy("toy");
         let mut data = data.clone();
-        if steps[0].get("split").is_some() {
+        if steps.to_string().contains("split") {
             data["fold_ids"] = json!(vec![Value::Null; 12]);
         }
         let record = hosted(&toy, steps.clone(), &data, json!({}))
@@ -462,6 +652,55 @@ fn a_host_classifier_gives_its_classes_and_probabilities() {
     assert!(probabilities.contains("classification_probabilities"));
 }
 
+/// Classes keep their numbers in a stack, a mean and a branch by group of host models.
+#[test]
+fn host_classifiers_take_the_places_of_a_merge() {
+    let (mut data, toy) = (data(), toy("toy"));
+    let classes = (0..12).map(|row| if row % 4 < 2 { 3 } else { 7 });
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["y"] = json!({"dtype": "int64", "shape": [12],
+        "values": classes.collect::<Vec<_>>()});
+    let alone = oof(&hosted(&toy, json!(["lib.Nearest"]), &data, json!({})).unwrap()).clone();
+    let two = json!({"branch": [["lib.Nearest"], ["lib.Nearest"]]});
+    let mean = hosted(&toy, json!([two, {"merge": "mean"}]), &data, json!({})).unwrap();
+    assert_eq!(oof(&mean)[0], alone[0]);
+    let last = "n4m:models.classification.pls_logistic";
+    let last = json!({"model": {"class": last, "params": {"n_components": 1}}});
+    for last in [json!({"model": "lib.Nearest"}), last] {
+        let steps = json!([two, {"merge": "predictions"}, last]);
+        let record = hosted(&toy, steps, &data, json!({})).unwrap();
+        for values in oof(&record)[0].values() {
+            assert!([3., 7.].contains(&values[0]));
+        }
+        let later = later(&[&toy], &record).unwrap();
+        assert!([3., 7.].contains(&later));
+    }
+}
+
+#[test]
+fn the_task_of_the_dataset_gives_the_role_of_a_network() {
+    let (mut data, line) = (data(), toy("toy"));
+    let net = toy("toy");
+    let record = hosted(&net, json!([{"model": "lib.Net"}]), &data, json!({})).unwrap();
+    let expected = hosted(&line, json!([LINE]), &data, json!({})).unwrap();
+    close(&record, &expected);
+    // The loaded model keeps its role.
+    assert_eq!(later(&[&net], &record), later(&[&line], &expected));
+    // The operator lists no parameter, and a search names one.
+    let recipe = json!([{"model": "lib.Net", "finetune_params":
+        {"sampler": "grid", "model_params": {"slope": [0.5, 1.0]}}}]);
+    let record = hosted(&toy("toy"), recipe, &data, json!({})).unwrap();
+    let last = &record["results"]["manifest"]["run"]["searches"][3];
+    assert_eq!(last["params"], json!({"slope": 1.0}));
+
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["y"] = json!({"dtype": "int64", "shape": [12],
+        "values": (0..12).map(|row| if row % 4 < 2 { 3 } else { 7 }).collect::<Vec<_>>()});
+    let record = hosted(&toy("toy"), json!([{"model": "lib.Net"}]), &data, json!({})).unwrap();
+    let expected = hosted(&toy("toy"), json!(["lib.Nearest"]), &data, json!({})).unwrap();
+    close(&record, &expected);
+}
+
 #[test]
 fn a_run_without_a_seed_is_repeated_and_says_the_seed() {
     let data = data();
@@ -484,6 +723,24 @@ fn a_run_without_a_seed_is_repeated_and_says_the_seed() {
         "{notice}"
     );
     assert!(notice.contains("`toy:lib.Noise` received"), "{notice}");
+    let told = &first["results"]["manifest"]["run"];
+    assert_eq!(told["warnings"], json!([]));
+    assert_eq!(told["notices"][0], first["training_outcome"]["warnings"][0]);
+    // The notice and the results give the seed of every fit.
+    let fits = &first["results"]["manifest"]["run"]["random_state"]["fits"];
+    let mut stored = Vec::new();
+    for fit in fits.as_array().unwrap() {
+        let place = match fit["fold_id"].as_str() {
+            Some(fold) => format!("{} for fold `{fold}`", fit["seed"]),
+            None => format!("{} for the refit", fit["seed"]),
+        };
+        assert!(notice.contains(&place), "{notice} lacks {place}");
+        stored.push(fit["seed"].as_u64().unwrap());
+    }
+    assert_eq!(
+        stored.iter().collect::<BTreeSet<_>>(),
+        seeds.iter().collect::<BTreeSet<_>>()
+    );
     assert!(first["training_outcome"].to_string().contains("host_seed"));
 
     let (chosen, other) = run(json!({"pipeline": steps, "root_seed": 7}));

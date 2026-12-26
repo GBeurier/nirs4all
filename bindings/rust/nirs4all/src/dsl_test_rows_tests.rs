@@ -1,0 +1,123 @@
+//! Test rows that have no target.
+use super::*;
+use crate::run_result::tests::{data, numbers, ridges, run, stored, TEST};
+
+/// The dataset without the target of these rows.
+fn without_target(rows: &[usize]) -> Value {
+    without_target_in(data(), rows)
+}
+
+fn without_target_in(mut data: Value, rows: &[usize]) -> Value {
+    let y = data["dataset"]["y"].clone();
+    let shape = &y["shape"];
+    let known = (0..12).map(|row| !rows.contains(&row));
+    let known: Vec<_> = known
+        .map(|known| {
+            if shape.as_array().unwrap().len() == 1 {
+                json!(known)
+            } else {
+                json!([known])
+            }
+        })
+        .collect();
+    data["dataset"]["target_mask"] = json!({"dtype": "bool", "shape": shape, "values": known});
+    for row in rows {
+        data["dataset"]["y"]["values"][*row] = if shape.as_array().unwrap().len() == 1 {
+            Value::Null
+        } else {
+            json!([null])
+        };
+    }
+    data
+}
+
+fn test_rows(record: &Value) -> Vec<Value> {
+    let rows = record["results"]["predictions"].as_array().unwrap().iter();
+    rows.filter(|row| row["partition"] == "test")
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_test_row_without_a_target_is_predicted_and_not_scored() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (all, some) = (run(ridges(), &data()), run(ridges(), &without_target(&[5])));
+    let (all, some_rows) = (test_rows(&all), test_rows(&some));
+    assert_eq!(all.len(), some_rows.len());
+    assert!(!all.is_empty());
+    for (all, some) in all.iter().zip(&some_rows) {
+        assert_eq!(all["fold_id"], some["fold_id"]);
+        assert_eq!(some["sample_indices"], json!(TEST));
+        assert_eq!(some["y_true_mask"], json!([true, false, true]));
+        if some["fold_id"] != "w_avg" {
+            assert_eq!(some["y_pred"], all["y_pred"]);
+        }
+        let (truth, predicted) = (numbers(&all["y_true"]), numbers(&some["y_pred"]));
+        let score = [0, 2].map(|row| (truth[row] - predicted[row]).powi(2));
+        let score = (score.iter().sum::<f64>() / 2.0).sqrt();
+        assert!((some["test_score"].as_f64().unwrap() - score).abs() < 1e-12);
+    }
+    let warnings = some["results"]["manifest"]["run"]["warnings"].to_string();
+    assert!(
+        warnings.contains("1 of 3 test rows have a target without a value"),
+        "{warnings}"
+    );
+    stored(&some["results"]);
+}
+
+/// Two classes, which the first feature separates.
+fn classes(hidden: &[usize]) -> Value {
+    let mut data = data();
+    data["dataset"]["task_type"] = json!("classification");
+    data["dataset"]["y"]["dtype"] = json!("int64");
+    for row in 0..12 {
+        let class = json!(3 + (row / 2) % 2);
+        data["dataset"]["y"]["values"][row] = class;
+    }
+    without_target_in(data, hidden)
+}
+
+#[test]
+fn a_test_row_without_a_class_is_predicted_and_not_scored() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = json!([{"model": {"class": "n4m:models.classification.pls_lda"}}]);
+    let whole = test_rows(&run(model.clone(), &classes(&[])));
+    for hidden in [vec![5], TEST.to_vec()] {
+        let record = run(model.clone(), &classes(&hidden));
+        let rows = test_rows(&record);
+        let last = rows.iter().find(|row| row["fold_id"] == "final").unwrap();
+        let all = whole.iter().find(|row| row["fold_id"] == "final").unwrap();
+        assert_eq!(last["y_pred"], all["y_pred"]);
+        let seen = TEST.map(|row| !hidden.contains(&row));
+        assert_eq!(last["y_true_mask"], json!(seen));
+        assert_eq!(last["test_score"].is_null(), hidden.len() == 3);
+        stored(&record["results"]);
+    }
+}
+
+#[test]
+fn test_rows_without_any_target_are_predicted_without_a_score() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let (all, none) = (
+        run(ridges(), &data()),
+        run(ridges(), &without_target(&TEST)),
+    );
+    let (all, rows) = (test_rows(&all), test_rows(&none));
+    assert_eq!(rows.len(), 4);
+    // Averages weigh and score the folds, so there are none.
+    let models = all
+        .iter()
+        .filter(|row| !["avg", "w_avg"].contains(&row["fold_id"].as_str().unwrap()));
+    for (all, row) in models.zip(&rows) {
+        assert_eq!(row["fold_id"], all["fold_id"]);
+        assert_eq!(row["y_pred"], all["y_pred"]);
+        assert_eq!(row["test_score"], Value::Null);
+    }
+    stored(&none["results"]);
+}

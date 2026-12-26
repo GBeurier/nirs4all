@@ -443,6 +443,105 @@ fn a_choice_in_a_branch_makes_one_stack_for_each_value() {
     assert_near(scores[2], 0.171402247);
 }
 
+/// The values of `conformance/tools/derive_stack_scenarios.py`, computed without this code:
+/// the held-out rows and the new rows of the model with the best score.
+fn assert_anchor(name: &str, dsl: Value, data: &str, query: &str) -> Value {
+    let read = |path: String| -> Value {
+        let path = format!("../../../conformance/scenarios/{path}.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let (data, query) = (read(format!("data/{data}")), read(format!("data/{query}")));
+    let anchor = read(format!("anchors/{name}"));
+    let record = run(dsl, &data).unwrap();
+    let expected: Named = serde_json::from_value(anchor["oof"].clone()).unwrap();
+    let rows = held_out(&record);
+    assert_eq!(rows.len(), expected.len());
+    for (id, value) in &expected {
+        assert_near(rows[id], *value);
+    }
+    let stored =
+        crate::native_pipeline_contract::parse_native_pipeline_record(&record.to_string()).unwrap();
+    let mut request = query;
+    request["model"] = json!(stored);
+    let replay = predict_pipeline(&request, &library(), "anchor-replay").unwrap();
+    let values = replay["outputs"][0]["predictions"][0]["values"].clone();
+    let values: Vec<Vec<f64>> = serde_json::from_value(values).unwrap();
+    let values = values.iter().map(|value| value[0]).collect::<Vec<_>>();
+    let expected: Vec<f64> = serde_json::from_value(anchor["replay"]["values"].clone()).unwrap();
+    assert_rows(&values, &expected);
+    record
+}
+
+const QUERY: &str = "native_spectra_40x28.query";
+
+#[test]
+fn a_final_model_reads_features_and_chosen_models() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut dsl = stack(ridge(0.5));
+    dsl[0]["branch"]["msc"][1] = pls(2);
+    dsl[1]["merge"] = json!("all");
+    let data = "native_spectra_40x28";
+    assert_anchor("native.merge.all", dsl.clone(), data, QUERY);
+    dsl[0]["branch"]["snv"] = json!([{"class": SNV}, pls(1), pls(3)]);
+    dsl[1]["merge"] =
+        json!({"predictions": [{"branch": "snv", "select": "best"}, {"branch": "msc"}]});
+    assert_anchor("native.merge.predictions.selectors", dsl, data, QUERY);
+}
+
+#[test]
+fn each_final_model_of_a_recipe_has_its_rank() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let named = |size: u32, name: &str| {
+        let mut step = pls(size);
+        step["name"] = json!(name);
+        step
+    };
+    let merge = json!({"predictions": [{"select": ["small", "large"]}]});
+    let dsl = json!([{"class": SNV}, named(1, "small"), named(2, "middle"), named(3, "large"),
+        {"merge": merge}, ridge(0.5)]);
+    let name = "native.models.several_finals";
+    let record = assert_anchor(name, dsl, "native_spectra_40x28", QUERY);
+    let variants = &record["training_outcome"]["effective_plan"]["variants"];
+    assert_eq!(variants.as_array().unwrap().len(), 2);
+    let rows = record["results"]["predictions"].as_array().unwrap().iter();
+    let scored = rows.filter(|row| row["fold_id"] == "avg" && row["partition"] == "val");
+    let scored = scored.map(|row| row["model_name"].as_str().unwrap());
+    let scored = scored.collect::<BTreeSet<_>>();
+    assert!(
+        scored.contains("middle") && scored.contains("ridge"),
+        "{scored:?}"
+    );
+}
+
+#[test]
+fn classifiers_give_their_mean_and_one_model_for_each_group() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    for merge in ["proba_mean", "mean"] {
+        let mut dsl = class_stack(classifier(LOGISTIC, 1), Value::Null);
+        dsl.as_array_mut().unwrap().pop();
+        dsl[1]["merge"] = json!(merge);
+        let data = "native_spectra_text_classes";
+        assert_anchor("native.merge.proba_mean", dsl, data, QUERY);
+    }
+    let steps = json!([classifier(LOGISTIC, 1)]);
+    let branch = json!({"branch": {"by_metadata": "site", "steps": steps}});
+    for dsl in [json!([branch]), json!([branch, {"merge": "concat"}])] {
+        assert_anchor(
+            "native.models.by_metadata.classes",
+            dsl,
+            "native_sites_40x28.classes",
+            "native_sites_40x28.query",
+        );
+    }
+}
+
 #[test]
 fn stacks_that_cannot_run_are_refused_before_any_fit() {
     if !crate::methods::test_runtime::available() {
@@ -457,9 +556,6 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
     let mut open = plain.clone();
     open.as_array_mut().unwrap().pop();
     refused(open, "write one model after this merge, or `merge: mean`");
-    let mut all = plain.clone();
-    all[1] = json!({"merge": "all"});
-    refused(all, "`merge: all` does not run yet");
     let mut after = average(json!("mean"));
     after.as_array_mut().unwrap().push(pls(2));
     refused(after, "the mean of the branches ends a recipe");
@@ -479,7 +575,7 @@ fn stacks_that_cannot_run_are_refused_before_any_fit() {
     refused(searched, "finetune_params");
     let mut residual = plain.clone();
     residual[2] = json!({"residual": {"base": pls(1)["model"], "learner": pls(1)["model"]}});
-    refused(residual, "residual");
+    refused(residual, "the final model reads the predictions directly");
 
     let mut one_row = data.clone();
     for row in 0..40 {
@@ -648,7 +744,7 @@ fn a_stack_of_classifiers_gives_the_values_of_scikit_learn() {
     assert_eq!(new_classes(&record, &three).0, names);
     let dsl = class_stack(classifier(LDA, 1), classifier(LOGISTIC, 2));
     let error = run(dsl, &three).unwrap_err();
-    let text = "`models.classification.pls_lda` gives no class probabilities; a stack needs them";
+    let text = "`models.classification.pls_lda` gives no class probabilities; a stack or a mean of classifiers needs them";
     assert!(error.contains(text), "{error}");
 }
 

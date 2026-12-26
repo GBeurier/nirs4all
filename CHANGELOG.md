@@ -5,8 +5,35 @@
 - Core describes and draws charts: `observed_predicted`, `residuals`, `top_models`,
   `confusion_matrix`, `score_heatmap`, `score_distribution`, `spectra`, `folds` and `targets`.
   A description (`nirs4all.chart.v1`) holds the numbers, axes, units and colours, so a host can
-  draw it with its own library. By default Core draws it as SVG with kuva. Use the command
-  `chart`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in Python.
+  draw it with its own library. By default Core draws it as SVG or PNG with kuva. Use the
+  command `chart --format svg`, `nirs4all::charts` in Rust, or `chart` and `draw_chart` in
+  Python. The variants of a sweep and the branches of a pipeline that share the name of their
+  model are shown one by one, with the dataset, steps, configuration or node that tells them
+  apart in their title. A heatmap can have the steps before the model as its axis.
+- One call runs several recipes on several datasets: `{"datasets": [...], "pipelines": [...]}`
+  in place of `dataset` and `pipeline`, in `run_pipeline`, the command `pipeline-run` and every
+  binding. Each pair is a complete run, and `read_results` ranks the rows of all of them. The
+  request `best` gives the refitted model that cross-validation selected over all the runs.
+  In Python, `run_pipelines` returns the runs and `RunResult` accepts them.
+- `run_pipeline` in Rust returns `RunError`: `unsupported` tells a recipe that this version does
+  not run yet from a recipe that is wrong. Python raises `UnsupportedRecipe`, a `ValueError`,
+  for the first kind.
+- A run without a seed takes the default seed of DAG-ML, 91, for the draws of a recipe too.
+  They took 0. `random_state.fits` of the results gives the seed that each operator of the host
+  received in each fold and refit. `notices` of the results names them in one text. A recipe
+  without a splitter gets a notice about its two folds.
+- In `fold_id` of the results, a fold that a splitter made is its number, `0`, `1` and so on.
+  A fold that the user declared keeps its name.
+- A method that requires the axis of the spectra, such as `resampler`, reads the axis of the
+  dataset when `fit_inputs` does not name another one.
+- A splitter of a host that reads no feature, such as those of scikit-learn, can follow other
+  steps of a recipe.
+- `RunResult` in Python reads the results once and has `per_dataset`, `summary`, `validate`,
+  `run_id`, `artifacts_path` and `close`.
+- The command line of all languages is in Core. New commands check a recipe
+  (`recipe-check`) or a dataset (`dataset-check`) before a run, create and read a workspace
+  (`workspace-create`, `-inspect`, `-runs`, `-best`, `-predictions`, `-statistics`,
+  `-records`, `-record`), and `help` lists them. `run_command` starts them in Python.
 - A recipe run returns `results`, in the results format of DAG-ML: one row for each
   variant, model, fold and partition (`train`, `val`, `test`), the averages over folds and
   the refitted model, with samples, targets, predictions, class probabilities and the
@@ -14,7 +41,8 @@
   run; no fit and no selection reads them. `read_results` answers three requests, also
   from the command line and every binding with `results-read`: `query` with filters, `top`
   (by the validation score unless the request names another partition) and `report`, the
-  rows of the report table. In Python, `RunResult` names them.
+  rows of the report table, with the title of each score in `names` (RMSECV, RMSEP, or the
+  words of machine learning with `naming: ml`). In Python, `RunResult` names them.
 - A recipe in the DAG-ML DSL reads every source of the dataset. Each step prepares each source
   alone, with a fit of its own, until a merge of sources, a merge of features or the model
   joins them, in the order of the dataset. `{"branch": {"by_source": ...}}` gives each source
@@ -48,12 +76,47 @@
   the refusal names the operator and its library. Another major version of the library gives
   a warning. In Python: `export("model.n4a")` of a run, `NativePipeline.load(path, host=...)`,
   and `host=` in `predict_n4a_native`, `retrain_n4a_native` and `Workspace.session`.
+- In Python, a step that is an object of `n4m` with `predict` is a model, as in
+  `[KFold(3), PLSRegression(3)]`. `chart` takes a `RunResult`, and
+  the charts of a run show its test rows. A transfer also replaces a
+  last model that is written without the key `model`.
 - `retrain_n4a_native` of Python has `mode` and `new_model`. A transfer also takes the model
   of a recipe run, with the operators of a host: it keeps the transformers and the steps on
   the target of the winner. In Rust, `RetrainMode::Transfer` holds `new_model` as JSON, a
   step in the language of the stored recipe.
+- An operator of a host may be a regressor and a classifier, as a neural network: the task of
+  the dataset chooses, and each call of the host says the `role` of its step. With the
+  capability `open_params`, a search may name a parameter that the operator does not list.
 - `SklearnHost` writes tuples and nested operators in the recipe, so a new session retrains
   `make_pipeline(PCA(2), Ridge())`.
+- `refit: false` ends a recipe run after the cross-validation: `results` holds the scores
+  and predictions of the folds, and the run has no model to predict with or to save.
+  `refit: {"top_k": 3}` refits the three best pipelines. The record holds the other two in
+  `other_refits`; in Python, `run.refits` lists the three.
+- A model step accepts `refit_params`, which change the final fit only, and `train_params`,
+  which change every fit; `train_params` had no effect before. Every step accepts
+  `fit_inputs` beside its operator, and a text there names a metadata column:
+  `"fit_inputs": {"sample_weight": "weight"}`. An operator that needs the wavelengths, such as
+  `n4m:preprocessing.resampling.resampler`, reads those of the spectra without an option.
+- `group_by` beside `split` names one or several metadata columns, and no fold separates a
+  group. Every splitter can be used: one that reads no groups, such as Kennard-Stone or the
+  `KFold` of scikit-learn, receives the mean spectrum and the mean target of each group, or its
+  most frequent class. Such a splitter was refused for data with groups.
+- A splitter of scikit-learn can come after other steps: it reads no spectra, so the folds
+  are the same. A splitter that reads them, such as Kennard-Stone, is written first.
+- `split` accepts a file of folds, such as `{"split": "folds.csv"}`, which IO reads. The
+  numbers are those of the training rows, from 0.
+- `y_processing` accepts `n4m:preprocessing.resampling.range_discretizer`, which cuts a measured
+  target into classes at the points that the recipe gives. The run is then a classification.
+  Intervals that are learned from the rows differ in each fold: they stay refused, with a
+  message that names the operator to use.
+- A splitter can leave training rows out of all its folds: the final model does not learn
+  from them either, as with folds given in a list, and a warning gives their number.
+- A test row without a target is predicted and left out of the test score. Before, one such
+  row removed all the test rows. A test row that a step cannot compute, such as the
+  logarithm of a negative value, does not stop the run any more: it has no prediction, and
+  the scores leave it out. A warning gives the number and the names, and `results` lists
+  the rows and the reasons in `test_rows_without_prediction`.
 
 - A classification target may hold text: `"y": {"dtype": "<U6", "values": ["low", "high"]}`.
   The class numbers follow the names of the training rows in code point order. The model
@@ -101,7 +164,7 @@
   and the archive command has `recipe-expand` and `recipe-keywords`, the words of the
   recipe language with a text for each.
 - A generator that draws at random without a seed uses the `root_seed` of the recipe, or
-  else the seed 0. The training request records the seed, and the run says so in its
+  else the default seed. The training request records the seed, and the run says so in its
   `warnings`. Such a recipe was refused. The `warnings` also name each member of `_mutex_`,
   `_requires_` or `_exclude_` that matches no choice of its generator.
 - Native projects can publish and reopen complete snapshots across hosts.
@@ -158,6 +221,17 @@
   final model learns from the held-out predictions of the folds. Refused before any fit: a
   branch by filter, tag or metadata in the same recipe, and a step between the merge and the
   model.
+- `merge: {"predictions": [...]}` chooses the models that a stack reads: by branch, by name,
+  the best ones on the inner folds, or their mean. `merge: all` and `include_original: true`
+  give the final model the features beside the predictions. See
+  [Stacks and final models](docs/native_pipeline_contract.md#stacks-and-final-models).
+- Several models in one recipe are several final models. Each one has its scores and its rank,
+  and the best one is refitted.
+- A branch `by_metadata` that ends in models needs no merge after it. It accepts
+  classifiers, and one list of steps for each group.
+- `merge: features` accepts a branch with one list.
+- In Python, `MetaModel` and `ResidualModel` of `nirs4all` write their steps in the recipe, and
+  run in Core with the models of scikit-learn.
 - A stack in the DAG-ML DSL accepts classifiers, in every language. The final model learns
   from the class probabilities of the models in the branches, never from class numbers: the
   probability of the second class for two classes, those of all the classes for more. Every
@@ -167,18 +241,24 @@
   that trains without a class.
 - A stack in the DAG-ML DSL can be a model in a branch of another stack.
 - A recipe in the DAG-ML DSL accepts `merge: mean` as its last step, after a `branch` with
-  one regressor in each branch: the prediction is the mean of the models. A mean of
-  classes, `weighted_mean` and `proba_mean` are refused before any fit.
+  one model in each branch: the prediction is the mean of the models, and for classifiers the
+  class with the highest mean probability (`proba_mean` is the same). `weighted_mean` is
+  refused before any fit.
 - A recipe in the DAG-ML DSL accepts `y_processing`, in every language: the model learns the
   transformed target, and every prediction is in the original unit before it is scored.
   Example: with `n4m:preprocessing.scaling.standard_scale`, a PLS with `scale_y: false` and
   two targets of different size gives both the same weight. Needs Methods ABI 2.32. See
   [Steps on the target](docs/native_pipeline_contract.md#steps-on-the-target).
 - `sample_augmentation` in the DAG-ML DSL takes several augmenters, several copies of each
-  row, and a balance on the classes or on a metadata column, in every language. A recipe can
+  row, and a balance on the classes, on intervals of a numeric target or on a metadata
+  column, in every language. A recipe can
   have several steps. The order of the rows does not change a copy. A step with one
   augmenter follows the same rule, so its numbers change. See
   [Copies of training rows](docs/native_pipeline_contract.md#copies-of-training-rows).
+- A transform of a host library can make the copies of `sample_augmentation`, and a filter
+  written in the host language can be used in `exclude`, `tag` and `by_filter`. In Python, a
+  filter is a class with `fit` and `get_mask`. The operators of `n4m.roles` run in Core,
+  without the Python host.
 - A recipe in the DAG-ML DSL accepts several filters in `exclude`, with `mode: any` or `all`.
   See [Several filters in one `exclude`](docs/native_pipeline_contract.md#several-filters-in-one-exclude).
 - A recipe in the DAG-ML DSL accepts `feature_augmentation`: the next step reads the

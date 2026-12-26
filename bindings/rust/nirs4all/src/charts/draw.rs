@@ -15,8 +15,7 @@ pub fn draw_svg(chart: &Chart) -> Result<String> {
     Ok(SvgBackend::new().render_scene(&scene(chart)?))
 }
 
-/// Draw a description as PNG.
-#[cfg(feature = "chart-png")]
+/// Draw a description as PNG, two pixels for each unit of the SVG.
 pub fn draw_png(chart: &Chart) -> Result<Vec<u8>> {
     let png = kuva::PngBackend::new().with_scale(2.0);
     png.render_scene(&scene(chart)?)
@@ -131,6 +130,7 @@ fn draw_panel(panel: &Panel, legend: &[(String, String)], size: (f64, f64)) -> V
         .with_y_axis_max(ys.1)
         .with_title(&panel.title)
         .with_title_size(13)
+        .with_title_wrap((size.0 / 9.0) as usize)
         .with_x_label(label(&panel.x))
         .with_y_label(label(&panel.y))
         .with_width(size.0)

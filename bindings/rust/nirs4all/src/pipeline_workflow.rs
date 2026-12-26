@@ -3,6 +3,12 @@
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
 mod dsl_aggregation;
+#[path = "dsl_cut_target.rs"]
+mod dsl_cut_target;
+#[path = "dsl_fold_file.rs"]
+mod dsl_fold_file;
+#[path = "dsl_groups.rs"]
+mod dsl_groups;
 #[path = "dsl_pipeline.rs"]
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
@@ -32,6 +38,8 @@ pub use crate::n4a_owner_portable::NativePipelineProducerError;
 pub use crate::native_pipeline_contract::{
     validate_pipeline, NativePipelineRecipe, NativePipelineStep,
 };
+
+use crate::runs::RunError;
 
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
 use crate::n4a_owner_portable::io_package_provider::bind_reference_source;
@@ -429,36 +437,45 @@ fn execute_provider_training(
     run_id: &str,
     request: &TrainingRequest,
 ) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
-    execute_described_training(provider, library, run_id, request, Ok)
+    let (training, _) = execute_ranked_training(provider, library, run_id, request, 1)?;
+    let package = predictor_package(&training, format!("package:{run_id}"))?;
+    Ok((training, package))
 }
 
-/// `describe` completes the outcome before it is packaged.
-fn execute_described_training(
+/// The training of the winner, and the refits of the pipelines ranked second to `top_k`-th.
+fn execute_ranked_training(
     provider: &DatasetPackageMethodsProvider,
     library: &Path,
     run_id: &str,
     request: &TrainingRequest,
-    describe: impl FnOnce(TrainingOutcome) -> dag_ml_core::Result<TrainingOutcome>,
-) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
+    top_k: usize,
+) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), String> {
+    let outcome = format!("outcome:{run_id}");
+    let run = dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?;
+    let bundle = dag_ml_core::BundleId::new(format!("bundle:{run_id}"));
+    let ids = (outcome.as_str(), run, bundle.map_err(|e| e.to_string())?);
     let mut artifacts = dag_ml_core::InMemoryArtifactStore::new();
-    let training = crate::io_training::execute_dataset_package_methods_training(
+    crate::io_training::execute_ranked_training(
         provider,
         request,
-        &format!("outcome:{run_id}"),
-        dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?,
-        dag_ml_core::BundleId::new(format!("bundle:{run_id}")).map_err(|e| e.to_string())?,
+        ids,
         library,
         &mut artifacts,
-    )?;
-    let training = describe(training).map_err(|e| e.to_string())?;
-    let package = training
+        top_k,
+    )
+}
+
+fn predictor_package(
+    training: &TrainingOutcome,
+    id: String,
+) -> Result<PortablePredictorPackage, String> {
+    training
         .to_portable_predictor_package(
-            format!("package:{run_id}"),
+            id,
             dag_ml_core::FittedArtifactMode::PortableRequired,
             dag_ml_core::ArtifactLoadMode::NativePortable,
         )
-        .map_err(|e| e.to_string())?;
-    Ok((training, package))
+        .map_err(|e| e.to_string())
 }
 
 /// Train a portable native pipeline with CV/OOF selection or run a fixed
@@ -467,20 +484,33 @@ fn execute_described_training(
 /// The JSON transport is a DAG Package V2, distinct from a Core .n4a archive.
 /// An empty `source_id` is the only source of the dataset; a DSL recipe then reads
 /// every source.
+///
+/// `pipelines` and `datasets` in place of `pipeline` and `dataset` run each recipe on each
+/// dataset, see [`crate::runs`].
 pub fn run_pipeline(
     record: &Value,
     source_id: &str,
     library: &Path,
     run_id: &str,
-) -> Result<Value, String> {
+) -> Result<Value, RunError> {
+    if record.get("pipelines").is_some() {
+        return crate::runs::run_pairs(record, source_id, library, run_id);
+    }
     if record.get("stack").is_some() {
-        return run_stack(record, &named_source(record, source_id)?, library, run_id);
+        return Ok(run_stack(
+            record,
+            &named_source(record, source_id)?,
+            library,
+            run_id,
+        )?);
     }
     if dsl_pipeline::is_dsl_recipe(record) {
         return dsl_pipeline::run_dsl_pipeline(record, source_id, library, run_id);
     }
     let source_id = &named_source(record, source_id)?;
-    run_pipeline_with_contract(record, source_id, library, run_id, None)
+    Ok(run_pipeline_with_contract(
+        record, source_id, library, run_id, None,
+    )?)
 }
 
 /// The source of a recipe that reads one.
@@ -904,12 +934,12 @@ mod operand_tests {
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
         data["dataset"]["sources"][0]["feature_names"] =
             json!(["f0", "f1", "f2", "f3", "f4", "f5", "f6"]);
-        run_pipeline(
+        Ok(run_pipeline(
             &json!({"dataset":data,"operands":operands,"pipeline":{"steps":steps,"candidates":[{}]}}),
             "spectra",
             Path::new(&library),
             "operand-test",
-        )
+        )?)
     }
 
     #[test]

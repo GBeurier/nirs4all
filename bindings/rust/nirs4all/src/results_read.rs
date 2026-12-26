@@ -1,5 +1,6 @@
 //! Read the result of a recipe run or of a stored experiment: rows by filter, a ranking
-//! and the report table. Every binding calls [`read_results`].
+//! and the report table. Every binding calls [`read_results`], or keeps a [`ResultsReader`]
+//! for several questions.
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +23,7 @@ pub(crate) const ARRAYS: [&str; 8] = [
     "independent_units",
 ];
 /// Names that a row must have; an absent one accepts every row.
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Filters {
     dataset: Option<String>,
@@ -57,7 +58,7 @@ impl Filters {
     }
 }
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum RankScope {
     /// One row for each model: its cross-validation average.
@@ -80,7 +81,28 @@ enum Request {
         arrays: bool,
     },
     Top(Ranking),
-    Report {},
+    /// One answer: `final`, the refitted model that cross-validation selected, and `cv`, the
+    /// best model in cross-validation. The test scores take no part.
+    Best {
+        #[serde(default)]
+        filters: Filters,
+        metric: Option<String>,
+    },
+    Report {
+        #[serde(default)]
+        naming: Naming,
+    },
+}
+
+/// The words of the report table.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Naming {
+    /// RMSECV, RMSEP and the other words of chemometrics.
+    #[default]
+    Nirs,
+    /// The words of machine learning.
+    Ml,
 }
 
 /// The best rows. A ranking reads the validation scores; the test scores only when
@@ -136,28 +158,78 @@ pub(crate) fn results_view(results: &Value) -> Result<NativeResultsView, String>
     })
 }
 
-/// Answer one request on a result: `query`, `top` or `report`.
+/// Answer one request on a result, or on a list of results: `query`, `top`, `best` or
+/// `report`.
 pub fn read_results(results: &Value, request: &Value) -> Result<Vec<Value>, String> {
-    let view = results_view(results)?;
-    let request = Request::deserialize(request).map_err(|e| format!("results request: {e}"))?;
-    match request {
-        Request::Query { filters, arrays } => {
-            let rows = view.predictions.iter().filter(|row| filters.matches(row));
-            rows.map(|row| shown(&view, row, arrays)).collect()
+    ResultsReader::new(results)?.read(request)
+}
+
+/// The results of one or several runs, read once for several requests.
+pub struct ResultsReader(Vec<NativeResultsView>);
+
+impl ResultsReader {
+    pub fn new(results: &Value) -> Result<Self, String> {
+        let views = match results.as_array() {
+            Some(results) => results.iter().map(results_view).collect(),
+            None => results_view(results).map(|view| vec![view]),
+        };
+        views.map(Self)
+    }
+
+    /// See [`read_results`].
+    pub fn read(&self, request: &Value) -> Result<Vec<Value>, String> {
+        let views = &self.0;
+        let request = Request::deserialize(request);
+        match request.map_err(|e| format!("results request: {e}"))? {
+            Request::Query { filters, arrays } => {
+                let rows = views.iter().flat_map(|view| {
+                    let rows = view.predictions.iter().map(move |row| (view, row));
+                    rows.filter(|(_, row)| filters.matches(row))
+                });
+                rows.map(|(view, row)| shown(view, row, arrays)).collect()
+            }
+            Request::Top(ranking) => top(views, &ranking),
+            Request::Best { filters, metric } => Ok(vec![best(views, filters, metric)?]),
+            Request::Report { naming } => report(views, naming),
         }
-        Request::Top(ranking) => top(&view, &ranking),
-        Request::Report {} => report(&view),
     }
 }
 
-fn node(row: &NativePredictionRow) -> Option<&str> {
+fn best(
+    views: &[NativeResultsView],
+    filters: Filters,
+    metric: Option<String>,
+) -> Result<Value, String> {
+    let first = |scope: RankScope, partition: &str| {
+        let ranking = Ranking {
+            filters: filters.clone(),
+            n: Some(1),
+            metric: metric.clone(),
+            partition: partition.into(),
+            ascending: None,
+            scope,
+            group_by: Vec::new(),
+            stack_inputs: false,
+            aggregated: false,
+            arrays: true,
+        };
+        Ok::<_, String>(top(views, &ranking)?.into_iter().next())
+    };
+    let cv = first(RankScope::Cv, "val")?;
+    // A run without validation has no score to rank its one model with.
+    let partition = if cv.is_some() { "val" } else { "train" };
+    Ok(json!({"final": first(RankScope::Refit, partition)?, "cv": cv}))
+}
+
+/// The node of the model that gave the row.
+pub(crate) fn node(row: &NativePredictionRow) -> Option<&str> {
     let links = row.score_links.as_ref()?;
     let link = [&links.val, &links.train, &links.test];
     let link = link.into_iter().flatten().next()?;
     Some(link.report.producer_node.as_str())
 }
 
-fn model<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
+pub(crate) fn model<'a>(view: &'a NativeResultsView, row: &NativePredictionRow) -> &'a Value {
     &view.manifest["run"]["models"][node(row).unwrap_or_default()]
 }
 
@@ -182,6 +254,9 @@ fn shown(
     fields.remove("score_links");
     fields.insert("model_id".into(), json!(node(row)));
     fields.insert("steps".into(), model(view, row)["steps"].clone());
+    fields.insert("run_id".into(), view.manifest["run_id"].clone());
+    let recipe = view.manifest["run"]["pipeline"].clone();
+    fields.insert("pipeline".into(), recipe);
     let axis = view.classification_axis(row);
     let names = axis.map(|axis| {
         let held_out = axis["held_out_label_names"].as_array();
@@ -246,33 +321,55 @@ fn candidates(
         .collect()
 }
 
-fn top(view: &NativeResultsView, ranking: &Ranking) -> Result<Vec<Value>, String> {
-    let selection = view.manifest["run"]["metric"].as_str();
+/// The metric that selected the model of a run.
+fn selection_metric(view: &NativeResultsView) -> &str {
+    view.manifest["run"]["metric"].as_str().unwrap_or_default()
+}
+
+fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, String> {
+    let mut rows = Vec::new();
+    for view in views {
+        let own = candidates(view, ranking.scope, ranking.aggregated).into_iter();
+        let own = own.filter(|row| {
+            ranking.filters.matches(row)
+                && (ranking.stack_inputs || model(view, row)["feeds_model"] != true)
+        });
+        rows.extend(own.map(|row| (view, row)));
+    }
+    let metrics: BTreeSet<_> = rows
+        .iter()
+        .map(|(view, _)| selection_metric(view))
+        .collect();
+    if ranking.metric.is_none() && metrics.len() > 1 {
+        return Err(format!(
+            "the runs have different metrics ({}); give `metric`, or the `dataset` to rank",
+            Vec::from_iter(metrics).join(", ")
+        ));
+    }
+    let selection = metrics.first().copied();
     let asked = ranking.metric.as_deref().or(selection).unwrap_or_default();
     let known = describe_score_metric(asked);
     let name = known.map_or(asked, |metric| metric.canonical_name);
     let direction = known.and_then(|metric| metric.objective);
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
     let ascending = ranking
         .ascending
         .or(direction.map(|objective| objective == MetricObjective::Minimize))
         .ok_or_else(|| format!("the metric `{asked}` has no direction; give `ascending`"))?;
     let score = |row: &NativePredictionRow| row.scores.get(&ranking.partition)?.get(name)?.as_f64();
-    let mut rows = candidates(view, ranking.scope, ranking.aggregated);
-    rows.retain(|row| {
-        ranking.filters.matches(row)
-            && (ranking.stack_inputs || model(view, row)["feeds_model"] != true)
-    });
-    if !rows.is_empty() && rows.iter().all(|row| score(row).is_none()) {
+    if rows.iter().all(|(_, row)| score(row).is_none()) {
         return Err(format!(
             "no row has the metric `{asked}` on the partition `{}`",
             ranking.partition
         ));
     }
     // A stable sort keeps the order of the run between equal scores.
-    rows.sort_by(|left, right| compare(ascending, score(left), score(right)));
+    rows.sort_by(|left, right| compare(ascending, score(left.1), score(right.1)));
     let mut seen = BTreeMap::<Vec<String>, usize>::new();
     let mut best = Vec::new();
-    for row in rows {
+    for (view, row) in rows {
         let mut value = shown(view, row, ranking.arrays)?;
         let mut group = Vec::new();
         for field in &ranking.group_by {
@@ -295,8 +392,33 @@ fn top(view: &NativeResultsView, ranking: &Ranking) -> Result<Vec<Value>, String
 }
 
 /// The rows of the report table: one for each model, the best CV score first, with the
-/// partitions of the refitted model and the statistics of their true values.
-fn report(view: &NativeResultsView) -> Result<Vec<Value>, String> {
+/// partitions of the refitted model and the statistics of their true values. The runs of
+/// one metric are together. `names` has the title of each score.
+fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, String> {
+    let mut metrics: Vec<&str> = Vec::new();
+    let mut rows = Vec::new();
+    for view in views {
+        let metric = selection_metric(view);
+        if !metrics.contains(&metric) {
+            metrics.push(metric);
+        }
+        rows.extend(report_rows(view, naming)?);
+    }
+    let minimizes = |metric: &str| {
+        let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
+        objective != Some(MetricObjective::Maximize)
+    };
+    let place = |row: &Value| metrics.iter().position(|metric| row["metric"] == *metric);
+    let score = |row: &Value| row["cv_score"].as_f64();
+    rows.sort_by(|left, right| {
+        let ascending = minimizes(left["metric"].as_str().unwrap_or_default());
+        let scores = compare(ascending, score(left), score(right));
+        place(left).cmp(&place(right)).then(scores)
+    });
+    Ok(rows)
+}
+
+fn report_rows(view: &NativeResultsView, naming: Naming) -> Result<Vec<Value>, String> {
     let summaries = view.linked_score_summaries().map_err(|e| e.to_string())?;
     let mut rows = Vec::new();
     for summary in summaries {
@@ -318,7 +440,9 @@ fn report(view: &NativeResultsView) -> Result<Vec<Value>, String> {
         });
         let mean = summary.cv_scores.get("val");
         rows.push(json!({
-            "dataset": first.dataset, "task_type": summary.task_type, "metric": summary.metric,
+            "dataset": first.dataset, "run_id": view.manifest["run_id"],
+            "pipeline": view.manifest["run"]["pipeline"],
+            "task_type": summary.task_type, "metric": summary.metric,
             "variant_id": summary.variant_id, "model_id": summary.producer_node,
             "model_name": first.model_name, "steps": model(view, first)["steps"],
             "feature_count": view.manifest["run"]["feature_count"],
@@ -327,15 +451,46 @@ fn report(view: &NativeResultsView) -> Result<Vec<Value>, String> {
             "cv_fold_mean": mean.and_then(|scores| scores.get(&summary.metric)),
             "test_score": score(REFIT), "test_average": score("avg"),
             "test_weighted_average": score("w_avg"),
+            "names": names(naming, &summary.metric),
             "partitions": partitions.collect::<Vec<_>>(),
         }));
     }
-    let metric = view.manifest["run"]["metric"].as_str().unwrap_or_default();
-    let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
-    let ascending = objective != Some(MetricObjective::Maximize);
-    let score = |row: &Value| row["cv_score"].as_f64();
-    rows.sort_by(|left, right| compare(ascending, score(left), score(right)));
     Ok(rows)
+}
+
+/// The title of each score of a report row.
+fn names(naming: Naming, metric: &str) -> Value {
+    let label = |prefix: &str| format!("{prefix}_{}", metric_name(metric));
+    match naming {
+        Naming::Nirs if metric == "rmse" => json!({
+            "cv_score": "RMSECV", "cv_fold_mean": "MF_Val", "test_score": "RMSEP",
+            "test_average": "Ens_Test", "test_weighted_average": "W_Ens_Test",
+        }),
+        Naming::Nirs => json!({
+            "cv_score": label("CV"), "cv_fold_mean": label("MF_Val"), "test_score": label("Test"),
+            "test_average": label("Ens_Test"), "test_weighted_average": label("W_Ens_Test"),
+        }),
+        Naming::Ml => json!({
+            "cv_score": "CV_Score", "cv_fold_mean": "MF_CV", "test_score": "Test_Score",
+            "test_average": "Ens_Test_Score", "test_weighted_average": "W_Ens_Test_Score",
+        }),
+    }
+}
+
+/// `balanced_accuracy` is `BalAcc` and `f1_macro` is `F1Macro`.
+fn metric_name(metric: &str) -> String {
+    match metric {
+        "balanced_accuracy" => "BalAcc".into(),
+        "roc_auc" => "ROC_AUC".into(),
+        "mse" | "mae" | "r2" | "sep" | "rpd" => metric.to_uppercase(),
+        _ => {
+            let words = metric.split('_').map(|word| {
+                let (first, rest) = word.split_at(word.chars().next().map_or(0, char::len_utf8));
+                first.to_uppercase() + rest
+            });
+            words.collect()
+        }
+    }
 }
 
 /// Description of the observed true values. `sd` is the population value.

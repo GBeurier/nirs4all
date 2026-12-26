@@ -21,12 +21,23 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
         "package",
     ];
     if record.as_object().is_none_or(|o| {
-        o.len() != keys.len() + usize::from(dsl && o.contains_key("results"))
-            || keys.iter().any(|k| !o.contains_key(*k))
+        let more = ["results", "other_refits"];
+        let more = more.iter().filter(|key| dsl && o.contains_key(**key));
+        o.len() != keys.len() + more.count() || keys.iter().any(|k| !o.contains_key(*k))
     }) || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")
         || record["schema_version"] != 1
     {
         return Err("unsupported native pipeline envelope, or one of a later version".into());
+    }
+    if record["package"].is_null() {
+        return Err(
+            "this run has no fitted model: its recipe has `refit: false`. Run the recipe with \
+             `refit: true` to predict with it or to save it"
+                .into(),
+        );
+    }
+    for other in record["other_refits"].as_array().into_iter().flatten() {
+        validate_pipeline(other)?;
     }
     let package = dag_ml_core::PortablePredictorPackage::from_json(
         &serde_json::to_string(&record["package"]).map_err(|e| e.to_string())?,

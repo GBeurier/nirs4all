@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use super::*;
 use crate::methods::host::{
     host_session, Host, HostAction, HostAnswer, HostCall, HostError, HostRows, HostSession,
-    HostTask, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
+    HostTask, ReceivedSeed, HOST_ESTIMATOR_ARTIFACT_KIND, HOST_METHOD_KIND, HOST_SEED_PARAM,
 };
 
 /// Whether an artifact holds the state of an estimator, native or of a host.
@@ -18,6 +18,19 @@ pub(crate) fn fitted_method_id(artifact: &ArtifactRef) -> Option<&str> {
     match &artifact.native_estimator_descriptor {
         Some(descriptor) => Some(&descriptor.method_id),
         None => artifact.plugin.as_deref(),
+    }
+}
+
+impl HostTask {
+    pub(super) fn of(task: &NodeTask, role: N4mRole) -> Self {
+        Self {
+            node_id: task.node_plan.node_id.to_string(),
+            phase: task.phase.as_str().into(),
+            variant_id: task.variant_id.as_ref().map(ToString::to_string),
+            fold_id: task.fold_id.as_ref().map(ToString::to_string),
+            role: Some(role.as_str()),
+            seed: task.seed,
+        }
     }
 }
 
@@ -47,6 +60,7 @@ impl HostNode {
             METHODS_ESTIMATOR_FIT_INPUTS_PARAM,
             METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM,
             "native_target_index",
+            COMBINED_FILTERS_PARAM,
         ] {
             params.remove(reserved);
         }
@@ -110,7 +124,14 @@ impl HostNode {
         if let Some(seed) = self.task.seed.filter(|_| !answer.seeded.is_empty()) {
             self.seeded.store(true, Ordering::SeqCst);
             let session = &self.session;
-            session.note_seed(node_id, id, &answer.seeded, seed);
+            session.note_seed(ReceivedSeed {
+                step: node_id.clone(),
+                variant_id: self.task.variant_id.clone(),
+                fold_id: fold_id.clone(),
+                operator: id.clone(),
+                received: answer.seeded.clone(),
+                seed,
+            });
         }
         Ok(answer)
     }
@@ -234,6 +255,42 @@ impl Fitted {
             }
             Self::Host(state) => state.required(HostAction::Transform, x, sample_ids),
         }
+    }
+
+    /// The rows that a filter keeps.
+    pub(super) fn mask(
+        &self,
+        context: &Context,
+        rows: &NumericView,
+        y: Option<&NumericMatrix>,
+    ) -> Result<Vec<bool>> {
+        let (x, sample_ids) = (&rows.x, &rows.sample_ids[..]);
+        let state = match self {
+            Self::Native(estimator) => {
+                let (x, y) = (matrix(x)?, y.map(matrix).transpose()?);
+                return operator_clock(|| estimator.apply_mask(context, x, y))
+                    .map_err(|error| operator_error("apply_mask", error));
+            }
+            Self::Host(state) => state,
+        };
+        let rows = HostRows {
+            x: Some(x),
+            y,
+            sample_ids,
+            ..HostRows::default()
+        };
+        let answer = state
+            .node
+            .call(HostAction::Mask, Some(state.handle), rows, None)?;
+        let mask = state.node.answered(HostAction::Mask, answer.values)?;
+        if mask.values.len() != x.rows || mask.values.iter().any(|v| *v != 0.0 && *v != 1.0) {
+            let id = &state.node.info.method_id;
+            return Err(DagMlError::RuntimeValidation(format!(
+                "`{id}` must return one true or false for each of the {} rows",
+                x.rows
+            )));
+        }
+        Ok(mask.values.iter().map(|keep| *keep == 1.0).collect())
     }
 
     pub(super) fn inverse_transform(

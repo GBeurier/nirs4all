@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
@@ -53,6 +54,21 @@ def _invoke(cli: str | Path | None, operation: str, record: Any, *, hosts: Seque
         if not isinstance(result, dict):
             raise TypeError("Native workflow returned a non-object result")
         return result
+
+
+def run_command(args: Sequence[str]) -> int:
+    """Run one command of Core, for example ``["workspace-runs", "--workspace", "results"]``.
+
+    The result goes to the standard output, or to the file of ``--output``. Returns the exit status.
+    """
+    from ._native import execute_archive_command
+
+    try:
+        execute_archive_command(list(args), [])
+    except RuntimeError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _freeze(value: Any) -> Any:

@@ -58,7 +58,8 @@ fn by_hand(scans: usize) -> Value {
 fn fit(dsl: Value, data: &Value) -> Result<Value, String> {
     let recipe = json!({"schema": "dag-ml.pipeline-dsl.v1", "dsl": dsl});
     let record = json!({"dataset": data, "pipeline": recipe});
-    run_pipeline(&record, "", &library(), "repetition-test")
+    let run = run_pipeline(&record, "", &library(), "repetition-test");
+    run.map_err(String::from)
 }
 
 fn ask(record: &Value, data: &Value) -> Result<Value, String> {
@@ -240,6 +241,31 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         let score = by_sample["scores"][partition]["rmse"].as_f64().unwrap();
         assert!((score - rmse).abs() < 1e-12, "{score} {rmse}");
     }
+    // The scans of a leaf on both sides of a split make its score too good.
+    let told = |data: &Value| {
+        let record = run(json!({"column": "leaf"}), data).unwrap();
+        let warnings = record["training_outcome"]["warnings"].as_array().unwrap();
+        let mut told = warnings.iter().filter_map(Value::as_str);
+        told.find(|text| text.contains("units of `leaf`"))
+            .map(String::from)
+    };
+    assert_eq!(told(&data), None);
+    let mut divided = data.clone();
+    divided["fold_ids"][0] = data["fold_ids"][1].clone();
+    divided["fold_ids"][1] = data["fold_ids"][0].clone();
+    let text = told(&divided).unwrap();
+    assert!(
+        text.starts_with("2 of 10 units") && text.contains("validation rows"),
+        "{text}"
+    );
+    let mut divided = data.clone();
+    divided["dataset"]["partitions"]["values"][10] = json!("train");
+    divided["fold_ids"][10] = data["fold_ids"][0].clone();
+    let text = told(&divided).unwrap();
+    assert!(
+        text.starts_with("1 of 2 units") && text.contains("test rows"),
+        "{text}"
+    );
     let best = |request: Value| crate::read_results(results, &request).unwrap();
     let top = best(json!({"name": "top"}));
     assert_eq!((top.len(), &top[0]["fold_id"]), (1, &json!("avg")));
@@ -251,7 +277,7 @@ fn the_scores_by_sample_stand_beside_those_by_row() {
         let mut data = data.clone();
         data["dataset"]["metadata"]["note"] = json!(vec![Value::Null; 36]);
         let error = run(aggregate, &data).unwrap_err();
-        assert!(error.contains(text), "{error}");
+        assert!(error.to_string().contains(text), "{error}");
     };
     refused(
         json!({"column": "tree"}),
