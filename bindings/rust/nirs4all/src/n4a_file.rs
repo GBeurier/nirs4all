@@ -350,6 +350,11 @@ impl N4aMemberSource for Vec<u8> {
         Ok(Box::new(self.as_slice()))
     }
 }
+impl N4aMemberSource for dag_ml_core::StateBytes {
+    fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+        Ok(Box::new(&**self))
+    }
+}
 impl N4aMemberSource for &Path {
     fn open(&self) -> io::Result<Box<dyn Read + '_>> {
         Ok(Box::new(File::open(self)?))

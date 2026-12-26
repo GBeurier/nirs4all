@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from . import _states
 from ._dataset import dataset
 from ._native_pipeline import _library
 from ._workflow import _invoke
@@ -23,7 +24,7 @@ class NativeMultimodal:
         cli: str | Path | None = None,
         methods_library_path: str | Path | None = None,
     ):
-        self._record = deepcopy(dict(record))
+        self._record = _states.read(deepcopy(dict(record)))
         self._cli = cli
         self._methods_library_path = methods_library_path
 
@@ -39,7 +40,8 @@ class NativeMultimodal:
         ]
 
     def to_dict(self) -> dict[str, Any]:
-        return deepcopy(self._record)
+        """The record of the run, which `json` can write: its fitted states are base64."""
+        return _states.complete(self._record)
 
     def predict(
         self,
@@ -51,7 +53,7 @@ class NativeMultimodal:
         return _invoke(
             cli or self._cli,
             "native-multimodal-predict",
-            {"model": self.to_dict(), "dataset": dataset(data).to_dict()},
+            {"model": self._record, "dataset": dataset(data).to_dict()},
             methods_library=_library(
                 methods_library_path or self._methods_library_path
             ),
@@ -63,7 +65,7 @@ class NativeMultimodal:
         _invoke(
             self._cli,
             "native-multimodal-export",
-            self.to_dict(),
+            self._record,
             destination=path.resolve(),
         )
         return path
@@ -81,7 +83,7 @@ class NativeMultimodal:
         record = _invoke(
             cli,
             "native-multimodal-retrain",
-            {"model": self.to_dict(), "dataset": dataset(data).to_dict()},
+            {"model": self._record, "dataset": dataset(data).to_dict()},
             methods_library=library,
             run_id=run_id or "run:multimodal:" + uuid4().hex,
         )

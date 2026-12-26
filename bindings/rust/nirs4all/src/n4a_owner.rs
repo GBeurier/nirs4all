@@ -14,6 +14,7 @@ use dag_ml_core::artifact_facets::{
     FacetLinkValidation, FacetModelStateInspection, FacetRefusal, FacetResult, FacetStateMember,
     FacetValidationContext,
 };
+use dag_ml_core::{StateBytes, StatesBeside};
 
 use crate::n4a::{N4aError, N4aMemberBytes, N4aMemoryBudget, N4aStorage};
 use crate::n4a_physical::{try_copy, Ledger};
@@ -70,6 +71,7 @@ pub fn inspect_n4a_semantics<C: N4aMemberBytes>(
         context,
         reports,
         opaque_link_ids,
+        ..
     } = owner_snapshot(container, container.metadata().memory_budget())?;
     // No IO validator is fabricated: dataset_of/evaluates/residual_of retain
     // the owner's unverified verdicts, and absent evidence is never filtered.
@@ -156,6 +158,8 @@ pub(crate) struct OwnerSnapshot {
     pub(crate) context: FacetValidationContext<'static>,
     pub(crate) reports: Vec<ArtifactSemanticInspection>,
     pub(crate) opaque_link_ids: Vec<String>,
+    /// The fitted states of the models, by their member.
+    pub(crate) states: BTreeMap<String, StateBytes>,
 }
 
 /// Invocation-local complete owner context shared by inspection and native
@@ -173,7 +177,6 @@ pub(crate) fn owner_snapshot<C: N4aMemberBytes>(
         .map_err(|error| FacetRefusal::InvalidStructure {
             detail: error.to_string(),
         })?;
-    let retained = ledger.used();
     // Only neutral transport descriptors cross serde here, never owner payloads.
     // Preserve EVERY endpoint, including foreign and unresolved artifacts.
     let artifacts: Vec<ArtifactFacet> = manifest
@@ -218,6 +221,15 @@ pub(crate) fn owner_snapshot<C: N4aMemberBytes>(
     }
     graph.validate_structure()?;
 
+    // The roots of the facets leave their states to these members.
+    let mut states = BTreeMap::new();
+    let mut beside = StatesBeside::new();
+    for (artifact, path) in graph.state_member_paths() {
+        let bytes = read_member(container, &artifact.id, path, &mut ledger)?;
+        beside.insert(bytes.sha256().to_owned(), bytes.clone());
+        states.insert(path.clone(), bytes);
+    }
+    let retained = ledger.used();
     let mut context = FacetValidationContext::default();
     let mut reports = Vec::with_capacity(graph.artifacts.len());
     for artifact in &graph.artifacts {
@@ -240,30 +252,19 @@ pub(crate) fn owner_snapshot<C: N4aMemberBytes>(
                         .charge(bytes.len() as u64)
                         .map_err(|error| read_refusal(&artifact.id, error))?;
                 }
-                if let Some(proof) = crate::methods_contracts::validate_methods_facet_bytes(
+                if let Some(proof) = crate::methods_contracts::validate_methods_facet_beside(
                     &artifact.content_type,
                     &root,
+                    &beside,
                 )? {
                     // DAG requires owned maps. Copy only this facet's exact members,
-                    // transiently; no archive clone or idle-handle proof cache.
+                    // transiently; the states are shared.
                     let members = member_paths
                         .iter()
                         .map(|path| {
-                            let location = metadata.member_location(path).ok_or_else(|| {
-                                FacetRefusal::UnresolvedOwnerContent {
-                                    artifact_id: artifact.id.clone(),
-                                }
-                            })?;
-                            ledger
-                                .charge(location.byte_length)
-                                .map_err(|error| read_refusal(&artifact.id, error))?;
-                            let member = container
-                                .member_bytes(path)
-                                .map_err(|error| read_refusal(&artifact.id, error))?;
-                            let bytes = match member {
-                                Cow::Borrowed(bytes) => try_copy(bytes)
-                                    .map_err(|error| read_refusal(&artifact.id, error))?,
-                                Cow::Owned(bytes) => bytes,
+                            let bytes = match states.get(path) {
+                                Some(state) => state.clone(),
+                                None => read_member(container, &artifact.id, path, &mut ledger)?,
                             };
                             Ok((path.clone(), bytes))
                         })
@@ -300,5 +301,26 @@ pub(crate) fn owner_snapshot<C: N4aMemberBytes>(
         context,
         reports,
         opaque_link_ids,
+        states,
     })
+}
+
+fn read_member<C: N4aMemberBytes>(
+    container: &C,
+    artifact_id: &str,
+    path: &str,
+    ledger: &mut Ledger,
+) -> FacetResult<StateBytes> {
+    let location = container.metadata().member_location(path);
+    let location = location.ok_or_else(|| FacetRefusal::UnresolvedOwnerContent {
+        artifact_id: artifact_id.into(),
+    })?;
+    let mut read = || {
+        ledger.charge(location.byte_length)?;
+        Ok(match container.member_bytes(path)? {
+            Cow::Borrowed(bytes) => try_copy(bytes)?.into(),
+            Cow::Owned(bytes) => bytes.into(),
+        })
+    };
+    read().map_err(|error| read_refusal(artifact_id, error))
 }

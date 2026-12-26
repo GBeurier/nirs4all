@@ -107,7 +107,7 @@ class SklearnHost:
         names = params if estimator else defaults
         params = {key: self._text(params[key]) for key in names if key not in defaults or params[key] is not defaults[key]}
         name = self._name(cls, role or _role(value))
-        if estimator and _lost(self._make(name, params), value):
+        if _lost(self._make(name, params), value):
             raise TypeError(f"the parameters of {cls.__qualname__} do not hold all its settings")
         return {"class": f"python:{name}", "params": params}
 
@@ -149,6 +149,7 @@ class SklearnHost:
                 made = self._make(name, call["params"])
                 if hasattr(made, "_parameter_constraints"):
                     made._validate_params()
+                described = described and {**described, "inner_folds": _inner_folds(made)}
                 if getattr(made, "reads_metadata_only", False):
                     described = {**described, "inputs": {"x": "none", "y": "none", "metadata": "required"}}
             return json.dumps({"operator": described}), None
@@ -159,12 +160,12 @@ class SklearnHost:
             return "{}", pickle.dumps(fitted)
         classifies = call["task"]["role"] == "classifier"
         if action == "load":
-            return self._keep(pickle.loads(state or b""), [], classifies)
+            return json.dumps(self._keep(pickle.loads(state or b""), [], classifies)), None
         x = np.frombuffer(x, dtype="=f8").reshape(rows["x"])
         x, masks = _sources(x, rows.get("sources") or [], getattr(self._find(name) if fitted is None else fitted, "reads_sources", False))
         y = None if y is None else np.frombuffer(y, dtype="=f8").reshape(rows["y"])
         y = y[:, 0] if y is not None and y.shape[1] == 1 else y
-        seed, seeded = call["task"]["seed"], []
+        seed, seeded, block = call["task"]["seed"], [], None
         with _global_generators(seed, seeded):
             if action == "split":
                 groups = [] if rows["groups"] is None else [rows["groups"]]
@@ -180,7 +181,12 @@ class SklearnHost:
                     known["wavelengths"] = fitted._wavelengths = nm  # `transform` reads them from the object, also in a later session.
                 # Core sends the rows that watch a training to an operator with `watched_training`.
                 watch = {} if rows.get("watch") is None else {"watch": np.asarray(rows["watch"], dtype=int)}
-                fitted.fit(x, *([] if y is None else [y]), **weight, **known, **masks, **watch)
+                given = {**weight, **known, **masks, **watch, **_named(fitted, action, rows)}
+                if call["task"]["role"] == "transformer" and _has_own_fit_transform(fitted):
+                    block = fitted.fit_transform(x, *([] if y is None else [y]), **given)
+                    block = block[0] if isinstance(block, tuple) else block  # A PLS adds the scores of the target.
+                else:
+                    fitted.fit(x, *([] if y is None else [y]), **given)
             elif action == "mask":
                 known = {column: np.asarray(cells) for column, cells in rows["metadata"].items()}
                 known = {"metadata": known} if "metadata" in inspect.signature(fitted.get_mask).parameters else {}
@@ -188,18 +194,21 @@ class SklearnHost:
             elif action == "predict_proba" and not hasattr(fitted, action):
                 return "{}", None
             else:
-                block = getattr(fitted, action)(x, **masks)
-        if action in ("split", "fit"):
-            return self._keep(fitted, seeded, classifies) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
+                block = getattr(fitted, action)(x, **masks, **_named(fitted, action, rows))
+        if action == "split":
+            return json.dumps({"folds": folds, "seeded": seeded}), None
+        kept = self._keep(fitted, seeded, classifies) if action == "fit" else {"seeded": seeded}
+        if block is None:
+            return json.dumps(kept), None
         block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
         block = block.reshape(len(block), -1)
-        return json.dumps({"shape": block.shape, "seeded": seeded}), block.tobytes()
+        return json.dumps({**kept, "shape": block.shape}), block.tobytes()
 
     def _continued(self, made: Any, state: bytes) -> Any:
         """The operator `made`, whose fit starts from the weights of a fitted model."""
         return pickle.loads(state).set_params(**{**made.get_params(deep=False), "warm_start": True})
 
-    def _keep(self, fitted: Any, seeded: list[str], classifies: bool) -> tuple[str, None]:
+    def _keep(self, fitted: Any, seeded: list[str], classifies: bool) -> dict[str, Any]:
         import numpy as np
 
         handle = next(self._handles)
@@ -209,7 +218,7 @@ class SklearnHost:
         several = known is None or any(np.ndim(label) for label in known)
         classes = None if several else [int(label) for label in known]
         points = [[float(point) for point in edges[1:-1]] for edges in getattr(fitted, "bin_edges_", ())]
-        return json.dumps({"handle": handle, "classes": classes, "seeded": seeded, "result": points or None}), None
+        return {"handle": handle, "classes": classes, "seeded": seeded, "result": points or None}
 
     def _find(self, name: str) -> Any:
         """The object or the class of a reference, or None."""
@@ -235,7 +244,7 @@ class SklearnHost:
             return None
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
-        capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
+        capabilities = ["column_aligned"] if bases & {"OneToOneFeatureMixin", "SpectraTransformerMixin"} else []
         capabilities += ["open_params"] if "_BaseComposition" in bases else []
         capabilities += ["open_params", "reads_sources"] if getattr(cls, "reads_sources", False) else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
@@ -253,10 +262,14 @@ class SklearnHost:
             inputs |= {"x": "none"} if cls.__module__.startswith("sklearn.model_selection") else {}
         else:
             reads = inspect.signature(cls.fit).parameters
-            inputs = {name: "optional" for name in ("y", "sample_weight") if name in reads}
+            inputs = {name: "optional" for name in ("y", "sample_weight", "groups") if name in reads}
             if getattr(found, "takes_sample_weights", True) is False:  # An object that holds a part without weights.
                 inputs.pop("sample_weight", None)
+            # A fit such as `fit(self, features, labels)` takes the target under another name.
+            after = list(reads.values())[2:3]
+            inputs |= {"y": "optional"} if after and after[0].kind is after[0].POSITIONAL_OR_KEYWORD and after[0].default is after[0].empty else {}
             inputs |= {"y": "required"} if role in ("regressor", "classifier", "model") else {}
+            inputs |= {"groups": "optional"} if _splits_by_group(found) else {}
             if role == "sample_filter" and (y := inspect.signature(cls.get_mask).parameters.get("y")):
                 inputs["y"] = "required" if y.default is y.empty else "optional"
         # An object has the parameters of the objects inside it, as `ridge__alpha` in a Pipeline.
@@ -382,18 +395,73 @@ def _role(operator: Any) -> str | None:
         return "sample_filter"
     if not hasattr(operator, "fit") or not (hasattr(operator, "predict") or hasattr(operator, "transform")):
         return None
-    if not hasattr(operator, "predict"):
-        return "transformer"
     from sklearn.base import is_classifier, is_regressor
 
     cls = operator if isinstance(operator, type) else type(operator)
+    # A stack has a `transform`, and its `predict` exists after its fit only: its base class says what it learns.
+    bases = {base.__name__ for base in cls.__mro__}
+    if not hasattr(operator, "predict") and not (hasattr(cls, "predict") and bases & {"ClassifierMixin", "RegressorMixin"}):
+        return "transformer"
     # An object without a base class of scikit-learn has no tags, and scikit-learn stops on it.
     says = cls is not operator and (hasattr(operator, "__sklearn_tags__") or hasattr(operator, "_estimator_type"))
     for role, declares in (("classifier", is_classifier), ("regressor", is_regressor)):
-        known = any(base.__name__ == f"{role.capitalize()}Mixin" for base in cls.__mro__) or getattr(cls, "_estimator_type", None) == role
+        known = f"{role.capitalize()}Mixin" in bases or getattr(cls, "_estimator_type", None) == role
         if known or (says and declares(operator)):
             return role
     return "model"
+
+
+def _reads_groups(splitter: Any) -> bool:
+    return any(base.__name__ == "GroupsConsumerMixin" for base in type(splitter).__mro__)
+
+
+def _splits_by_group(operator: Any) -> bool:
+    """Whether a search keeps the groups together in its own folds, as ``GridSearchCV(cv=GroupKFold(3))``."""
+    return "BaseSearchCV" in {base.__name__ for base in type(operator).__mro__} and _reads_groups(getattr(operator, "cv", None))
+
+
+def _groups(operator: Any, rows: Mapping[str, Any]) -> Any:
+    """The group of each training row, for a model that keeps them together."""
+    import numpy as np
+
+    groups = np.asarray(rows.get("groups") or [])
+    if len(np.unique(groups)) == len(groups):
+        raise ValueError(f"the folds inside {type(operator).__name__} keep the groups together, and no group of the training rows has two of them: give the groups to the dataset, or another `cv`")
+    return groups
+
+
+def _named(operator: Any, action: str, rows: Mapping[str, Any]) -> dict[str, Any]:
+    """The names of the samples and, in a fit, the groups, when the call has an argument for them. A `Pipeline` predicts with its last step."""
+    import numpy as np
+
+    while action.startswith("predict") and hasattr(operator, "steps"):
+        operator = operator.steps[-1][1]
+    takes = inspect.signature(getattr(operator, action)).parameters
+    given = {"sample_ids": rows["sample_ids"]} if "sample_ids" in takes else {}
+    if action == "fit" and _splits_by_group(operator):
+        given["groups"] = _groups(operator, rows)
+    elif action == "fit" and "groups" in takes and rows["groups"] is not None:
+        given["groups"] = np.asarray(rows["groups"])
+    return given
+
+
+def _inner_folds(operator: Any) -> list[str]:
+    """The estimators of scikit-learn in this operator that share out the rows of a fit with a `cv` that reads no groups."""
+    params, names = operator.get_params() if hasattr(operator, "get_params") else {}, set()
+    for name, value in params.items():
+        outer, _, last = name.rpartition("__")
+        owner = params.get(outer) if outer else operator
+        if last == "cv" and type(owner).__module__.startswith("sklearn.") and not isinstance(value, str):
+            if not _reads_groups(value):
+                names.add(type(owner).__name__)
+    return sorted(names)
+
+
+def _has_own_fit_transform(operator: Any) -> bool:
+    """Whether the class writes its `fit_transform`, which can give the rows of the fit another form than `transform`."""
+    from sklearn.base import TransformerMixin
+
+    return getattr(type(operator), "fit_transform", TransformerMixin.fit_transform) is not TransformerMixin.fit_transform
 
 
 def _is_stateless(found: Any) -> bool:
@@ -471,7 +539,7 @@ def _is_json(value: Any) -> bool:
     if isinstance(value, Enum):  # A whole number for `json`, and the operator can compare it by identity
         return False
     try:
-        return bool(json.loads(json.dumps(value)) == value)
+        return bool(json.loads(json.dumps(value, allow_nan=False)) == value)
     except (TypeError, ValueError):
         return False
 

@@ -317,11 +317,11 @@ def run(root, env):
             "stacking:heldout",
         ).read_bytes()
     )
-    for key in ("raw_artifact_payloads", "scores"):
-        assert (
-            cli_record["package"]["execution_bundle"][key]
-            == changed["package"]["execution_bundle"][key]
-        )
+    assert cli_record["states"] == changed["states"]
+    assert (
+        cli_record["package"]["execution_bundle"]["scores"]
+        == changed["package"]["execution_bundle"]["scores"]
+    )
     assert (
         cli_record["training_outcome"]["oof_averages"]
         == changed["training_outcome"]["oof_averages"]

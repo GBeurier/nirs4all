@@ -29,6 +29,7 @@ use nirs4all::methods::{
     MethodsPortableRefitReplayInputV3,
 };
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedBytes;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde::Serialize;
@@ -2924,7 +2925,7 @@ fn fill_matrices(
     let sources =
         datasets.filter_map(|item| item.pointer_mut("/dataset/dataset/sources")?.as_array_mut());
     for source in sources.flatten() {
-        let array = &mut source["array"];
+        let array = &source["array"];
         let Some(number) = array["values"]["matrix"].as_u64() else {
             continue;
         };
@@ -2938,16 +2939,18 @@ fn fill_matrices(
                 "a matrix differs from the shape or the type of its source",
             ));
         }
+        let (rows, columns) = (*rows, *columns);
         let cells = matrix.to_vec(py)?;
-        let number =
-            |cell: &f64| serde_json::Number::from_f64(*cell).map(serde_json::Value::Number);
-        let row = |at: usize| {
-            let cells = cells[at * columns..(at + 1) * columns].iter();
-            cells.map(number).collect::<Option<serde_json::Value>>()
-        };
-        let values = (0..*rows).map(row).collect::<Option<serde_json::Value>>();
-        array["values"] =
-            values.ok_or_else(|| invalid("a matrix has a cell that is not finite"))?;
+        let infinite = cells.iter().filter(|cell| cell.is_infinite()).count();
+        if infinite > 0 {
+            let name = &source["name"];
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "the source {name} has {infinite} infinite value(s): replace them, or write NaN where a value is missing"
+            )));
+        }
+        // NaN is a missing value, which is null in a record.
+        let row = |at: usize| serde_json::json!(cells[at * columns..(at + 1) * columns]);
+        source["array"]["values"] = (0..rows).map(row).collect();
     }
     Ok(())
 }
@@ -2956,11 +2959,13 @@ fn fill_matrices(
 /// Methods does not have, one for each language. `progress` receives each finished task, and
 /// `trials` the finished trials of `tuning` after each new one.
 /// `matrices` are the sources whose `values` are `{"matrix": number}`, as rows of float64.
+/// `states` are the fitted states of the records in the request, whose text has `null` for
+/// each one. The answer is the JSON of the result, with the states that its records name.
 #[pyfunction]
-#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None, matrices=Vec::new(), trials=None))]
+#[pyo3(signature = (request, source_id, library, run_id, hosts=Vec::new(), progress=None, matrices=Vec::new(), trials=None, states=Vec::new()))]
 #[allow(clippy::too_many_arguments)]
-fn run_pipeline_json(
-    py: Python<'_>,
+fn run_pipeline_json<'py>(
+    py: Python<'py>,
     request: &str,
     source_id: &str,
     library: &str,
@@ -2969,13 +2974,16 @@ fn run_pipeline_json(
     progress: Option<Py<PyAny>>,
     matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
     trials: Option<Py<PyAny>>,
-) -> PyResult<String> {
+    states: Vec<PyBackedBytes>,
+) -> PyResult<crate::host::Answer<'py>> {
     let mut record = parse_strict_json(request, "pipeline request")?;
     fill_matrices(py, &mut record, &matrices)?;
-    let output = crate::host::run_watched(py, hosts, progress, trials, || {
-        nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
-    })?;
-    serialize_json(&output)
+    crate::host::beside(py, states, || {
+        let output = crate::host::run_watched(py, hosts, progress, trials, || {
+            nirs4all::pipeline_workflow::run_pipeline(&record, source_id, library.as_ref(), run_id)
+        })?;
+        serialize_json(&output)
+    })
 }
 
 /// The results of one or several runs. It answers the requests of `results-read`.
@@ -3001,9 +3009,9 @@ impl ResultsReader {
 }
 
 /// Predict new rows with a stored pipeline. Its `x` is a list of rows, or `{"matrix": number}`
-/// for one of `matrices`, as rows of float64.
+/// for one of `matrices`, as rows of float64. `states` are as for `run_pipeline_json`.
 #[pyfunction]
-#[pyo3(signature = (request, library, run_id, hosts=Vec::new(), matrices=Vec::new()))]
+#[pyo3(signature = (request, library, run_id, hosts=Vec::new(), matrices=Vec::new(), states=Vec::new()))]
 fn predict_pipeline_json(
     py: Python<'_>,
     request: &str,
@@ -3011,6 +3019,7 @@ fn predict_pipeline_json(
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
     matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
+    states: Vec<PyBackedBytes>,
 ) -> PyResult<String> {
     let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
     let record: serde_json::Value = parse_strict_json(request, "pipeline prediction")?;
@@ -3024,33 +3033,40 @@ fn predict_pipeline_json(
         let values = matrix.to_vec(py)?;
         given = Some(dag_ml_core::NumericMatrix { values, rows, cols });
     }
-    let output = crate::host::run_with(py, hosts, || {
-        use nirs4all::pipeline_workflow::{predict_pipeline, predict_pipeline_matrix};
-        Ok(match given {
-            Some(x) => predict_pipeline_matrix(&record, x, library.as_ref(), run_id)?,
-            None => predict_pipeline(&record, library.as_ref(), run_id)?,
-        })
+    let (answer, _) = crate::host::beside(py, states, || {
+        let output = crate::host::run_with(py, hosts, || {
+            use nirs4all::pipeline_workflow::{predict_pipeline, predict_pipeline_matrix};
+            Ok(match given {
+                Some(x) => predict_pipeline_matrix(&record, x, library.as_ref(), run_id)?,
+                None => predict_pipeline(&record, library.as_ref(), run_id)?,
+            })
+        })?;
+        serialize_json(&output)
     })?;
-    serialize_json(&output)
+    Ok(answer)
 }
 
 /// Explain the predictions of a stored pipeline, whose operators can belong to `hosts`.
+/// `states` are as for `run_pipeline_json`.
 #[pyfunction]
-#[pyo3(signature = (request, library, run_id, hosts=Vec::new()))]
+#[pyo3(signature = (request, library, run_id, hosts=Vec::new(), states=Vec::new()))]
 fn explain_pipeline_json(
     py: Python<'_>,
     request: &str,
     library: &str,
     run_id: &str,
     hosts: Vec<Bound<'_, PyAny>>,
+    states: Vec<PyBackedBytes>,
 ) -> PyResult<String> {
     let record = parse_strict_json(request, "pipeline explanation")?;
-    let output = crate::host::run_with(py, hosts, || {
-        let answer =
-            nirs4all::pipeline_workflow::explain_pipeline(&record, library.as_ref(), run_id);
-        Ok(answer?)
+    let (answer, _) = crate::host::beside(py, states, || {
+        let output = crate::host::run_with(py, hosts, || {
+            use nirs4all::pipeline_workflow::explain_pipeline;
+            Ok(explain_pipeline(&record, library.as_ref(), run_id)?)
+        })?;
+        serialize_json(&output)
     })?;
-    serialize_json(&output)
+    Ok(answer)
 }
 
 /// Gather the requested population in Core before invoking the structured operation.

@@ -803,7 +803,7 @@ fn inspect_package_native_predictors(
                 .execution_bundle
                 .raw_artifact_payloads
                 .get(&artifact.id)
-                .map(Vec::as_slice)
+                .map(|bytes| &**bytes)
                 != Some(bytes)
         {
             return Err(replay_error(

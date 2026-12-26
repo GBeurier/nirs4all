@@ -224,7 +224,7 @@ fn rows(record: &Value, source: &Value, partition: &str) -> Result<NumericMatrix
         .flatten()
         .enumerate();
     let kept = values
-        .filter(|(row, _)| is(*row))
+        .filter(|(row, _)| is(*row) && record["copy_of"][*row].is_null())
         .map(|(_, row)| row.clone());
     let kept: Vec<Vec<f64>> = serde_json::from_value(kept.collect()).map_err(|_| {
         format!("`{STEP}` needs spectra with the same columns in every row and no empty cell")

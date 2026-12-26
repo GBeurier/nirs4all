@@ -859,6 +859,7 @@ impl Layout {
         split_groups: Option<&[i64]>,
         call: impl FnOnce(&FitInputs<'_>) -> Result<T>,
     ) -> Result<T> {
+        refuse_missing(method, self, &rows.x)?;
         for target in [&decl.labels, &decl.y].into_iter().flatten() {
             if rows.target_names.as_slice() != std::slice::from_ref(&target.target) {
                 return Err(invalid(

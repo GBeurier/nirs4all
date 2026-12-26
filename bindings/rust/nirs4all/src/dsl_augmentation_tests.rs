@@ -667,3 +667,20 @@ fn a_transformer_makes_copies() {
     }
     assert_ne!(oof(&record), oof(&run(json!([ridge()]), &data).unwrap()));
 }
+
+/// Any transformer that can learn from the target alone gives no target: it can balance, and
+/// stand beside another augmenter. The numbers are those of its rows, as scikit-learn has them.
+#[test]
+fn a_transformer_that_reads_the_target_makes_copies_that_balance() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let learned = "n4m:aom_pop.aom_preprocessing";
+    for transformers in [json!([learned]), json!([SNV]), json!([learned, SNV])] {
+        let step = json!({"sample_augmentation": {"transformers": transformers, "balance": "y"}});
+        let record = run(json!([step, lda()]), &classes()).unwrap();
+        let (steps, models) = made(&record);
+        // Seven rows of a class and five of the other: two copies in the refit.
+        assert_eq!((steps["refit"][0].len(), models["refit"]), (2, 14.0));
+    }
+}

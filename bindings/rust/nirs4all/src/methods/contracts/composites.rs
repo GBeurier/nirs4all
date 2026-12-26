@@ -2,10 +2,10 @@
 use super::role_payload;
 use dag_ml_core::artifact_facets::*;
 use dag_ml_core::facet_refusal::error;
-use dag_ml_core::ExecutionPlan;
+use dag_ml_core::{ExecutionPlan, StateBytes, StatesBeside};
 pub(super) fn validate_record_composite(
     record: &dag_ml_core::RefitArtifactRecord,
-    bytes: Option<&Vec<u8>>,
+    bytes: Option<&StateBytes>,
     plan: &ExecutionPlan,
 ) -> FacetResult<()> {
     let needs_wrapper = matches!(
@@ -38,7 +38,16 @@ pub fn validate_methods_facet_bytes(
     content_type: &FacetContentType,
     bytes: &[u8],
 ) -> FacetResult<Option<ValidatedOwnerArtifact>> {
-    let Some(proof) = validate_owner_facet_bytes(content_type, bytes)? else {
+    validate_methods_facet_beside(content_type, bytes, &StatesBeside::new())
+}
+
+/// [`validate_methods_facet_bytes`] of a content whose fitted states are other members.
+pub fn validate_methods_facet_beside(
+    content_type: &FacetContentType,
+    bytes: &[u8],
+    states: &StatesBeside,
+) -> FacetResult<Option<ValidatedOwnerArtifact>> {
+    let Some(proof) = validate_owner_facet_beside(content_type, bytes, states)? else {
         return Ok(None);
     };
     let model = if let Some(outcome) = proof.training_outcome() {
@@ -120,7 +129,8 @@ mod wrapper_limits_tests {
         }
         bytes.extend_from_slice(b"0]}");
         bind_bytes(&mut record, &bytes);
-        let error = validate_record_composite(&record, Some(&bytes), &plan).unwrap_err();
+        let error =
+            validate_record_composite(&record, Some(&bytes.clone().into()), &plan).unwrap_err();
         assert!(error
             .to_string()
             .contains("unknown field `oversized_probe`"));
@@ -134,11 +144,11 @@ mod wrapper_limits_tests {
         saved["feature_names"][0] = json!("f".repeat(4097));
         let bytes = serde_json::to_vec(&saved).unwrap();
         bind_bytes(&mut record, &bytes);
-        validate_record_composite(&record, Some(&bytes), &plan).unwrap();
+        validate_record_composite(&record, Some(&bytes.clone().into()), &plan).unwrap();
         saved["feature_names"][1] = saved["feature_names"][0].clone();
         let bytes = serde_json::to_vec(&saved).unwrap();
         bind_bytes(&mut record, &bytes);
-        assert!(validate_record_composite(&record, Some(&bytes), &plan).is_err());
+        assert!(validate_record_composite(&record, Some(&bytes.clone().into()), &plan).is_err());
     }
 
     #[test]
@@ -158,7 +168,8 @@ mod wrapper_limits_tests {
             }
             let bytes = serde_json::to_vec(&saved).unwrap();
             bind_bytes(&mut record, &bytes);
-            let error = validate_record_composite(&record, Some(&bytes), &plan).unwrap_err();
+            let error =
+                validate_record_composite(&record, Some(&bytes.clone().into()), &plan).unwrap_err();
             assert!(error.to_string().contains(
                 "native PLS RAW recipe differs from the validated effective REFIT phase"
             ));
@@ -177,7 +188,8 @@ mod wrapper_limits_tests {
         ] {
             let bytes = invalid.into_bytes();
             bind_bytes(&mut record, &bytes);
-            let error = validate_record_composite(&record, Some(&bytes), &plan).unwrap_err();
+            let error =
+                validate_record_composite(&record, Some(&bytes.clone().into()), &plan).unwrap_err();
             assert!(error.to_string().contains("outside strict TCV1"));
         }
         for mutation in ["state_count", "prefix", "id", "empty_names"] {
@@ -191,7 +203,9 @@ mod wrapper_limits_tests {
             }
             let bytes = serde_json::to_vec(&saved).unwrap();
             bind_bytes(&mut record, &bytes);
-            assert!(validate_record_composite(&record, Some(&bytes), &plan).is_err());
+            assert!(
+                validate_record_composite(&record, Some(&bytes.clone().into()), &plan).is_err()
+            );
         }
     }
 
@@ -203,8 +217,8 @@ mod wrapper_limits_tests {
         bytes.extend_from_slice(RAW);
         bytes.resize(128 * 1024 * 1024 + 1, b' ');
         bind_bytes(&mut record, &bytes);
-        validate_record_composite(&record, Some(&bytes), &plan).unwrap();
+        validate_record_composite(&record, Some(&bytes.clone().into()), &plan).unwrap();
         record.artifact.size_bytes = Some(bytes.len() as u64 - 1);
-        assert!(validate_record_composite(&record, Some(&bytes), &plan).is_err());
+        assert!(validate_record_composite(&record, Some(&bytes.clone().into()), &plan).is_err());
     }
 }

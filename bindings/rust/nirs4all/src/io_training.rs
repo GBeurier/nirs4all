@@ -823,8 +823,8 @@ mod tests {
         assert_eq!(presentation.sample_ids.len(), 2);
         assert_eq!(presentation.interval_block.intervals.len(), 1);
 
-        let package_json =
-            std::str::from_utf8(archive.portable_predictor_package().unwrap()).unwrap();
+        let package_json = archive.portable_predictor_package().unwrap();
+        let package_json = std::str::from_utf8(&package_json).unwrap();
         let package = dag_ml_core::PortablePredictorPackage::from_json(package_json).unwrap();
         let descriptors = package
             .execution_bundle

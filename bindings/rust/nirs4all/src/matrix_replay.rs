@@ -102,7 +102,7 @@ pub(crate) fn compose_methods_archive_matrix_predict(
         )));
     }
     let x = matrix_from_rows(input.x, "Archive V2 matrix prediction X")?;
-    x.validate("Archive V2 matrix prediction X")
+    x.validate_features("Archive V2 matrix prediction X")
         .map_err(|error| replay_error(format!("DAG-ML rejected prediction X: {error}")))?;
     let rows = MatrixRows {
         sample_ids: input.sample_ids,

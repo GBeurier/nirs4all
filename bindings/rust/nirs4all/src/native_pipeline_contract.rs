@@ -1,5 +1,8 @@
 //! Pure product recipe/envelope contracts, reusable in CPU and WASM bindings.
+use dag_ml_core::{PortablePredictorPackage, TrainingOutcome};
 use serde_json::Value;
+
+use crate::run_states::RUN_RECORD_VERSION;
 
 pub use crate::methods_contracts::{NativePipelineRecipe, NativePipelineStep};
 
@@ -10,9 +13,18 @@ pub(crate) mod dsl;
 pub const DSL_PIPELINE_SCHEMA: &str = "nirs4all.native-pipeline.v2";
 
 /// Validate the product envelope and its signed upstream package/outcome closure.
-pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredictorPackage, String> {
+pub fn validate_pipeline(record: &Value) -> Result<PortablePredictorPackage, String> {
+    validate_run(record).map(|(_, package)| package)
+}
+
+/// [`validate_pipeline`], with the outcome of the training.
+pub(crate) fn validate_run(
+    record: &Value,
+) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
     let stack = record["schema"] == "nirs4all.native-stack.v1";
     let dsl = record["schema"] == DSL_PIPELINE_SCHEMA;
+    // Release 1.10 wrote version 1, without `states`, and had no recipe in the DSL.
+    let former = !dsl && record["schema_version"] == 1;
     let keys = [
         "schema",
         "schema_version",
@@ -23,9 +35,11 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
     if record.as_object().is_none_or(|o| {
         let more = ["results", "other_refits", "charts"];
         let more = more.iter().filter(|key| dsl && o.contains_key(**key));
-        o.len() != keys.len() + more.count() || keys.iter().any(|k| !o.contains_key(*k))
+        let count = keys.len() + usize::from(!former) + more.count();
+        let states = former || o.get("states").is_some_and(Value::is_object);
+        o.len() != count || !states || keys.iter().any(|k| !o.contains_key(*k))
     }) || (!stack && !dsl && record["schema"] != "nirs4all.native-pipeline.v1")
-        || record["schema_version"] != 1
+        || !former && record["schema_version"] != RUN_RECORD_VERSION
     {
         return Err("unsupported native pipeline envelope, or one of a later version".into());
     }
@@ -39,15 +53,20 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
     for other in record["other_refits"].as_array().into_iter().flatten() {
         validate_pipeline(other)?;
     }
-    let package = dag_ml_core::PortablePredictorPackage::from_json(
-        &serde_json::to_string(&record["package"]).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    let outcome = dag_ml_core::TrainingOutcome::from_json(
-        &serde_json::to_string(&record["training_outcome"]).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    crate::methods_contracts::validate_methods_training_controls(&outcome)
+    let (outcome, package) = crate::run_states::trained(record)?;
+    validate_parts(record, &outcome, &package)?;
+    Ok((outcome, package))
+}
+
+/// The rules of a record whose outcome and package DAG-ML has read.
+pub(crate) fn validate_parts(
+    record: &Value,
+    outcome: &TrainingOutcome,
+    package: &PortablePredictorPackage,
+) -> Result<(), String> {
+    let stack = record["schema"] == "nirs4all.native-stack.v1";
+    let dsl = record["schema"] == DSL_PIPELINE_SCHEMA;
+    crate::methods_contracts::validate_methods_training_controls(outcome)
         .map_err(|e| e.to_string())?;
     if package.training_outcome != outcome.to_reference().map_err(|e| e.to_string())?
         || package.execution_bundle != outcome.execution_bundle
@@ -57,8 +76,7 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
     }
     let config = &record["config"];
     if dsl {
-        dsl::validate(config, &package)?;
-        return Ok(package);
+        return dsl::validate(config, package);
     }
     if stack {
         let campaign = &package.template.campaign;
@@ -106,7 +124,7 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
                 return Err("stack base differs from fitted graph".into());
             }
         }
-        return Ok(package);
+        return Ok(());
     }
     let recipe: NativePipelineRecipe =
         serde_json::from_value(config["pipeline"].clone()).map_err(|e| e.to_string())?;
@@ -149,7 +167,7 @@ pub fn validate_pipeline(record: &Value) -> Result<dag_ml_core::PortablePredicto
     {
         return Err("native pipeline accepts only native N4ME estimator states".into());
     }
-    Ok(package)
+    Ok(())
 }
 
 /// Native parse/validation preserves uint64 values before any host presentation.

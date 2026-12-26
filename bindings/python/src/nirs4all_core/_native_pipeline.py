@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from . import _states
 from ._dataset import dataset as _dataset
 from ._workflow import _invoke
 
@@ -23,6 +24,16 @@ def _library(value: str | Path | None) -> str:
     if value is None:
         raise ValueError("methods_library_path or N4M_LIBRARY_PATH is required")
     return str(Path(value).resolve())
+
+
+def _cells(x: Any) -> Any:
+    """The rows of a matrix for JSON, where null is a missing value."""
+    if not hasattr(x, "tolist"):
+        return x
+    if x.dtype.kind == "f" and (missing := x != x).any():
+        x = x.astype(object)
+        x[missing] = None
+    return x.tolist()
 
 
 def _warned(replay: dict[str, Any]) -> dict[str, Any]:
@@ -51,7 +62,7 @@ class NativePipeline:
         methods_library_path: str | Path | None = None,
         host: Any = None,
     ) -> None:
-        self._record = deepcopy(dict(record))
+        self._record = _states.read(deepcopy(dict(record)))
         self._hosts = _hosts(host)
         self._cli = cli
         self._methods_library_path = methods_library_path
@@ -80,7 +91,8 @@ class NativePipeline:
         return [NativePipeline(record, self._cli, self._methods_library_path, self._hosts) for record in records]
 
     def to_dict(self) -> dict[str, Any]:
-        return deepcopy(self._record)
+        """The record of the run, which `json` can write: its fitted states are base64."""
+        return _states.complete(self._record)
 
     def predict(
         self,
@@ -102,8 +114,8 @@ class NativePipeline:
             record["x"] = {"matrix": 0}
             matrix = x if x.dtype == "float64" else x.astype("float64")
             return self._ask("predict", record, methods_library_path, cli, [matrix])
-        if hasattr(x, "tolist"):
-            record["x"] = x.tolist()
+        if x is not None:
+            record["x"] = _cells(x)
         return self._ask("predict", record, methods_library_path, cli)
 
     def explain(
@@ -127,8 +139,7 @@ class NativePipeline:
         ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``seed``, ``output`` and
         ``feature_names``.
         """
-        rows = x.tolist() if hasattr(x, "tolist") else x
-        record = self._rows(rows, dataset, sample_ids, metadata) | {"options": options}
+        record = self._rows(_cells(x), dataset, sample_ids, metadata) | {"options": options}
         return self._ask("explain", record, methods_library_path, cli)
 
     def _rows(self, x: Any, dataset: Any, sample_ids: Any, metadata: Mapping[str, Sequence[str]] | None) -> dict[str, Any]:
@@ -169,7 +180,9 @@ class NativePipeline:
 
             ask = getattr(_native, f"{what}_pipeline_json")
             beside = [list(matrices)] if matrices else []
-            return _warned(json.loads(ask(json.dumps(record), library, run_id, self._hosts, *beside)))
+            states: list[bytes] = []
+            text = _states.dumps(record, states)
+            return _warned(json.loads(ask(text, library, run_id, self._hosts, *beside, states=states)))
         return _warned(
             _invoke(cli or self._cli, f"pipeline-{what}", record, methods_library=library, run_id=run_id)
         )
@@ -187,7 +200,7 @@ class NativePipeline:
             data,
             config.get("pipeline"),
             stack=config.get("stack"),
-            _retrain_of=self.outcome if former else None,
+            _retrain_of=self._record if former else None,
             **(
                 {
                     "source_id": config["source_id"],
@@ -208,7 +221,7 @@ class NativePipeline:
         """
         path = Path(path)
         command = "pipeline-archive" if path.suffix == ".n4a" else "pipeline-export"
-        _invoke(self._cli, command, self.to_dict(), destination=path.resolve())
+        _invoke(self._cli, command, self._record, destination=path.resolve())
         return path
 
     @classmethod
@@ -235,6 +248,18 @@ class NativePipeline:
         return cls(_invoke(cli, "pipeline-load", record), cli, methods_library_path, host)
 
 
+class PipelineRuns(list[NativePipeline]):
+    """The runs of several recipes, those of the first dataset first.
+
+    `failed` has the recipes whose operator failed in cross-validation: `pipeline` and
+    `dataset`, their places in the call, `error`, the error of the operator with its fold, and
+    `message`, which names the step. `warnings` says it to the user.
+    """
+
+    failed: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+
 def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
@@ -249,11 +274,12 @@ def run_pipelines(
     results_path: str | Path | None = None,
     progress: Callable[[dict[str, Any]], object] | None = None,
     trials: Callable[[dict[str, Any]], object] | None = None,
-) -> list[NativePipeline]:
+) -> PipelineRuns:
     """Run each recipe on each dataset, in this process. `RunResult` ranks them together.
 
     An item of ``datasets`` has a ``dataset``, and optional ``operands`` and ``folds``, as
     `run_pipeline` takes them. The answer has the runs of the first dataset first.
+    A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
     ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     ``results_path`` names a folder that gets one experiment for each run, with its scores, its
@@ -280,9 +306,12 @@ def run_pipelines(
         matrices.append(value)
         return {"matrix": len(matrices) - 1}
 
-    text = json.dumps(request, default=named)
-    record = json.loads(run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices, trials))
-    return [NativePipeline._of(run, library, hosts) for run in record["runs"]]
+    text = _states.dumps(request, default=named)
+    answer, states = run_pipeline_json(text, source_id, library, run_id, hosts, progress, matrices, trials)
+    record = _states.read(json.loads(answer), states)
+    runs = PipelineRuns(NativePipeline._of(run, library, hosts) for run in record["runs"])
+    runs.failed, runs.warnings = record["failed"], record["warnings"]
+    return runs
 
 
 def _hosts(host: Any) -> list[Any]:
@@ -414,7 +443,10 @@ def run_pipeline(
         from ._native import run_pipeline_json
 
         run_id = run_id or "run:pipeline:" + uuid4().hex
-        record = json.loads(run_pipeline_json(json.dumps(request), source_id or "", library, run_id, hosts, progress, [], trials))
+        states: list[bytes] = []
+        text = _states.dumps(request, states)
+        answer, made = run_pipeline_json(text, source_id or "", library, run_id, hosts, progress, [], trials, states)
+        record = _states.read(json.loads(answer), made)
         return NativePipeline._of(record, library, hosts, cli)
     record = _invoke(
         cli,

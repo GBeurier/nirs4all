@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import os
+from base64 import b64decode
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +37,7 @@ def hydrate_message(capture: dict) -> dict:
     package = capture["package"]
     record = package["execution_bundle"]["refit_artifacts"][0]
     return {"operation": "hydrate", "request": {"artifact": copy.deepcopy(record["artifact"]), "controller_id": record["controller_id"], "node_id": record["node_id"], "params_fingerprint": record["params_fingerprint"]},
-            "payload": copy.deepcopy(package["execution_bundle"]["raw_artifact_payloads"][record["artifact"]["id"]])}
+            "payload": list(b64decode(package["execution_bundle"]["raw_artifact_payloads"][record["artifact"]["id"]]))}
 
 
 def resign(message: dict, wrapper: dict) -> None:

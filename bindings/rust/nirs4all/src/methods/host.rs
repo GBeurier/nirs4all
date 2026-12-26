@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dag_ml_core::runtime::NumericMatrix;
-use dag_ml_core::{DagMlError, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices};
+use dag_ml_core::{
+    DagMlError, NodeKind, RefitArtifactRecord, SampleId, SplitFoldIndices, StateBytes,
+};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
@@ -49,6 +51,9 @@ pub enum HostAction {
     Describe,
     /// Answers `handle`, and `classes` for a classifier. With a `state`, only for an operator
     /// with the capability `warm_start`: the fit starts from the weights of this fitted model.
+    /// A transformer that gives the rows of its own fit another form than `Transform`, as one
+    /// that learns from the target and leaves each row out of its own code, also answers these
+    /// rows as a block.
     Fit,
     Transform,
     InverseTransform,
@@ -171,13 +176,13 @@ pub struct HostAnswer {
     pub values: Option<NumericMatrix>,
     /// Block of bytes.
     #[serde(skip)]
-    pub state: Vec<u8>,
+    pub state: Option<StateBytes>,
 }
 
 impl HostAnswer {
     /// Read one answer frame: its JSON fields and its block, little-endian binary64 for a
     /// matrix.
-    pub fn from_frame(fields: &str, block: &[u8]) -> Result<Self, HostError> {
+    pub fn from_frame(fields: &str, block: StateBytes) -> Result<Self, HostError> {
         let invalid = |message: String| HostError {
             message: format!("invalid answer of the host: {message}"),
             refused: false,
@@ -192,7 +197,7 @@ impl HostAnswer {
                 answer.values = Some(NumericMatrix { rows, cols, values });
             }
             Some(shape) => return Err(invalid(format!("{} bytes for {shape:?}", block.len()))),
-            None => answer.state = block.to_vec(),
+            None => answer.state = Some(block),
         }
         Ok(answer)
     }
@@ -233,6 +238,10 @@ pub struct HostOperator {
     /// of a script. A checkpoint goes on only with the same code.
     #[serde(default)]
     pub code: Option<String>,
+    /// For the operator of a step: the names of its parts that share out the rows of a fit by
+    /// themselves and read no groups, as a search with its own `cv`.
+    #[serde(default)]
+    pub inner_folds: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -416,6 +425,7 @@ pub(crate) fn operator_params(params: &BTreeMap<String, Value>) -> BTreeMap<Stri
         crate::methods::NEAREST_CLASS,
         dag_ml_core::COMBINED_FILTERS_PARAM,
         dag_ml_core::SPLIT_STEPS_PARAM,
+        dag_ml_core::FILL_MISSING_PARAM,
     ] {
         params.remove(reserved);
     }

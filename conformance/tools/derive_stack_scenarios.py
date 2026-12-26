@@ -142,10 +142,12 @@ class Stack:
     """The final model learns from what the branches say of rows that they did not see.
 
     `features` are steps whose output the final model also reads, before the predictions. With
-    `best`, it reads the branch model with the smallest error on the inner folds, then the rest."""
+    `best`, it reads the branch model with the smallest error on the inner folds, then the rest.
+    `new` is what the refitted stack reads for new rows: the branch models of the folds
+    (`mean`, `weighted_mean` by the inverse of their errors, or `best_fold`), or the refitted ones."""
 
-    def __init__(self, branches, final, features=(), best=0):
-        self.branches, self.final, self.features, self.best = branches, final, features, best
+    def __init__(self, branches, final, features=(), best=0, new=None):
+        self.branches, self.final, self.features, self.best, self.new = branches, final, features, best, new
 
 
 class Mean:
@@ -208,7 +210,8 @@ class Case:
         held = {}
         for fit, out in folds or inner(rows):
             held.update(zip(out, table(fit, self.x[out]), strict=True))
-        held, predicted = np.array([held[row] for row in rows]), table(rows, new, folds)
+        held = np.array([held[row] for row in rows])
+        predicted = self.by_fold(model, new, inner, folds) if folds and model.new else table(rows, new, folds)
         if model.best:
             errors = np.square(held[:, : model.best] - self.y[rows, None]).sum(0)
             keep = [int(errors.argmin()), *range(model.best, held.shape[1])]
@@ -218,6 +221,16 @@ class Case:
         new = np.hstack([*(step.transform(new) for step in steps), predicted])
         final = clone(model.final).fit(held, self.y[rows])
         return final.predict_proba(new) if self.text else final.predict(new).reshape(len(new), 1)
+
+    def by_fold(self, stack, new, inner, folds):
+        """What the branch models of the folds say of `new`, one column for each branch."""
+        columns = []
+        for branch in stack.branches:
+            said = [self.output(branch, fit, np.vstack([new, self.x[out]]), inner)[:, 0] for fit, out in folds]
+            errors = np.array([np.sqrt(np.mean((one[len(new):] - self.y[out]) ** 2)) for one, (_, out) in zip(said, folds, strict=True)])
+            weights = {"mean": np.ones(len(folds)), "weighted_mean": 1 / errors, "best_fold": errors == errors.min()}[stack.new]
+            columns.append(np.average([one[: len(new)] for one in said], axis=0, weights=weights))
+        return np.column_stack(columns)
 
     def scikit_learn(self, stack, new):
         """A refit of one level on the declared folds."""
@@ -338,6 +351,14 @@ def main() -> None:
            {"predictions_only": Stack(ends, Ridge(0.5)), "features_before_the_branch": one_level})
     anchor(out / "anchors" / "native.merge.predictions.selectors.json", spectra, query, Stack(three, Ridge(0.5), best=2),
            Stack(three, Ridge(0.5)), {"every_model": Stack(three, Ridge(0.5)), "first_model": Stack(three[::2], Ridge(0.5))})
+    # The same models: only the values of the new rows change.
+    for new, branches, features in [("mean", ends, [Snv(), Msc()]), ("weighted_mean", three, []), ("best_fold", [inside, three[2]], [])]:
+        stacks = [Stack(branches, Ridge(0.5), features, new=rule) for rule in (new, None)]
+        case, asked = Case(spectra), np.array(query["x"])
+        (held, replay), (same, refitted) = (case.run(stack, asked) for stack in stacks)
+        assert np.array_equal(held, same) and np.abs(replay - refitted).max() > MARGIN, new
+        write_anchor(out / "anchors" / f"native.stack.new_rows.{new}.json", case, query, [case.score(held)], held, replay, {})
+        print("    new rows", new, replay[:, 0], "refitted", refitted[:, 0])
     small, middle, large = (make_pipeline(Snv(), pls(n)) for n in (1, 2, 3))
     plain_anchor(out / "anchors" / "native.models.several_finals.json", spectra, query, [middle, Stack([small, large], Ridge(0.5))])
     votes = [make_pipeline(Snv(), logistic(1)), make_pipeline(Msc(), logistic(2))]

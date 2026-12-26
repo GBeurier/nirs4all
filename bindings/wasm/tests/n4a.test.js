@@ -90,7 +90,7 @@ test('archives of 1.10 retrain as 1.10', async t => {
   const x = { data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length };
   const check = (label, outcome, numbers) => {
     const [state] = Object.values(outcome.execution_bundle.raw_artifact_payloads);
-    const model = methods.NativeEstimator.fromN4me(Uint8Array.from(state));
+    const model = methods.NativeEstimator.fromN4me(Buffer.from(state, 'base64'));
     const { data } = model.decisionFunction ? model.decisionFunction(x) : model.predict(x);
     const difference = Math.max(...numbers.map((value, i) => Math.abs(value - data[i])));
     model.dispose();

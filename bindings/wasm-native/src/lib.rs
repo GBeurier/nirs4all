@@ -36,6 +36,8 @@ mod native_pipeline_contract;
 #[path = "../../rust/nirs4all/src/conformal_json.rs"]
 mod public_conformal;
 mod public_generation;
+#[path = "../../rust/nirs4all/src/run_states.rs"]
+mod run_states;
 #[cfg(target_arch = "wasm32")]
 use public_generation::generation;
 #[path = "../../rust/nirs4all/src/result_projection.rs"]
@@ -229,11 +231,8 @@ pub fn robustness_methods_points_json(
 pub fn validate_portable_archive_v2(bytes: &[u8]) -> Result<String, JsValue> {
     let archive = n4a_native_package::load_native_package_bytes(bytes, None, memory(None))
         .map_err(refusal)?;
-    Ok(
-        std::str::from_utf8(archive.portable_predictor_package().map_err(refusal)?)
-            .map_err(refusal)?
-            .to_owned(),
-    )
+    let package = archive.portable_predictor_package().map_err(refusal)?;
+    String::from_utf8(package.into_owned()).map_err(refusal)
 }
 
 /// Synchronous artifact hashing for native DAG controller callbacks.
@@ -328,13 +327,14 @@ impl ValidatedPortableArchiveV2 {
     pub fn view_json(&self) -> String {
         self.archive.view().to_string()
     }
-    pub fn package_bytes(&self) -> Vec<u8> {
-        self.archive.closure().root().original_bytes().to_vec()
+    pub fn package_bytes(&self) -> Result<Vec<u8>, JsValue> {
+        let package = self.archive.closure().root().complete_json();
+        package.map(|bytes| bytes.into_owned()).map_err(refusal)
     }
     pub fn training_outcome_bytes(&self) -> Result<Vec<u8>, JsValue> {
         self.archive
             .training_outcome_bytes()
-            .map(|bytes| bytes.to_vec())
+            .map(|bytes| bytes.into_owned())
             .map_err(refusal)
     }
     pub fn state_member_bytes(&self, artifact_id: &str) -> Result<Vec<u8>, JsValue> {
@@ -664,9 +664,8 @@ fn project_native_archive(
     let package_bytes = archive
         .portable_predictor_package()
         .map_err(|error| error.to_string())?;
-    let package_json = std::str::from_utf8(package_bytes)
-        .map_err(|_| "portable predictor package is not UTF-8".to_owned())?
-        .to_owned();
+    let package_json = String::from_utf8(package_bytes.into_owned())
+        .map_err(|_| "portable predictor package is not UTF-8".to_owned())?;
     let package = archive
         .predictor_package()
         .map_err(|error| error.to_string())?;
@@ -771,7 +770,7 @@ fn project_native_archive(
     let model_bytes = archive
         .state_member(artifact.id.as_str())
         .map_err(|error| error.to_string())?;
-    if embedded.as_slice() != model_bytes {
+    if *embedded != model_bytes {
         return refuse("DAG-ML N4MM bytes differ from the inventoried archive member");
     }
 
@@ -938,11 +937,12 @@ mod native_transport_tests {
 /// JSON fragments stay strings so JavaScript never rounds native uint64 seeds.
 #[wasm_bindgen]
 pub fn native_pipeline_fragments_json(input: &str) -> Result<String, JsValue> {
-    let record = native_pipeline_contract::parse_native_pipeline_record(input).map_err(refusal)?;
+    let record: serde_json::Value = serde_json::from_str(input).map_err(refusal)?;
+    let (outcome, package) = native_pipeline_contract::validate_run(&record).map_err(refusal)?;
     let fragments = serde_json::json!({
         "config_json": serde_json::to_string(&record["config"]).map_err(refusal)?,
-        "package_json": serde_json::to_string(&record["package"]).map_err(refusal)?,
-        "training_outcome_json": serde_json::to_string(&record["training_outcome"]).map_err(refusal)?
+        "package_json": serde_json::to_string(&package).map_err(refusal)?,
+        "training_outcome_json": serde_json::to_string(&outcome).map_err(refusal)?
     });
     serde_json::to_string(&fragments).map_err(refusal)
 }

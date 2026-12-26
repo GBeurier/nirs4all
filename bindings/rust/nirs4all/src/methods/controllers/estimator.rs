@@ -39,6 +39,8 @@ mod group_split;
 mod hosted;
 #[path = "missing_sources.rs"]
 mod missing_sources;
+#[path = "missing_values.rs"]
+mod missing_values;
 #[path = "nearest_class.rs"]
 mod nearest_class;
 #[path = "projection.rs"]
@@ -66,6 +68,7 @@ use group_split::GroupRows;
 pub(crate) use hosted::{fitted_method_id, is_estimator_artifact};
 use hosted::{Fitted, HostNode};
 use missing_sources::Present;
+use missing_values::refuse_missing;
 use nearest_class::NearestClass;
 pub(crate) use nearest_class::NEAREST_CLASS;
 use projection::Layout;
@@ -101,6 +104,7 @@ use crate::methods::{
     MethodsPlsController, MethodsRuntime, METHODS_ABI_MAJOR, METHODS_N4ME_MIN_ABI_MINOR,
     NATIVE_ESTIMATOR_ARTIFACT_KIND, NATIVE_ESTIMATOR_FORMAT_N4ME,
 };
+use dag_ml_core::class_vocabulary::valid_probability_row;
 use dag_ml_core::controller_adapter::HostControllerSpec;
 use dag_ml_core::runtime::{
     is_generated_sample_id, refit_artifact_input_key, ArtifactBackend,
@@ -113,7 +117,7 @@ use dag_ml_core::runtime::{
 use dag_ml_core::{
     ArtifactId, AugmenterRun, CombinedFilters, ControllerId, DagMlError, FilterMode, LineageId,
     OtherOperator, Phase, PredictionBlock, PredictionLevel, PredictionPartition, PredictionUnitId,
-    RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, VariantId,
+    RegressionTargetBlock, Result, RunId, SampleAugmentation, SampleId, StateBytes, VariantId,
     COMBINED_FILTERS_PARAM, ESTIMATOR_METHOD_PARAM, SAMPLE_AUGMENTATION_PARAM, SPLIT_STEPS_PARAM,
 };
 
@@ -578,6 +582,20 @@ impl SharedState {
         Layout::raw(data, rows)
     }
 
+    /// The copies that the dataset has, each with the row that it copies.
+    fn dataset_copies(
+        &self,
+        binding: &dag_ml_core::DataBinding,
+    ) -> Result<BTreeMap<SampleId, SampleId>> {
+        let key = dag_ml_core::data_binding_requirement_key(&binding.node_id, &binding.input_name);
+        let operands = self.operands.read();
+        let operands = operands.map_err(|_| lock_poisoned("data operands"))?;
+        Ok(operands
+            .get(&key)
+            .map(|own| own.copies.clone())
+            .unwrap_or_default())
+    }
+
     /// Whether the target of the run has classes.
     fn learns_classes(&self) -> Result<bool> {
         let operands = self.operands.read();
@@ -604,7 +622,8 @@ impl SharedState {
                 request.prediction_view = task.data_views.get(&view_name("test")).cloned();
             }
             let mut parents = Vec::new();
-            if !self.children.is_empty()
+            let copies = self.dataset_copies(&request.binding)?;
+            if !(self.children.is_empty() && copies.is_empty())
                 && request.fit_view.include_augmented
                 && matches!(task.phase, Phase::FitCv | Phase::Refit)
             {
@@ -618,7 +637,8 @@ impl SharedState {
                     .get("augmented_cv_train_prediction_ids")
                     .map(|v| serde_json::from_value::<BTreeSet<dag_ml_core::SampleId>>(v.clone()))
                     .transpose()?;
-                for (id, parent) in &self.children {
+                let children = self.children.iter().map(|(id, parent)| (id, parent));
+                for (id, parent) in children.chain(&copies) {
                     if physical.contains(parent)
                         && selected.as_ref().is_none_or(|allowed| allowed.contains(id))
                     {
@@ -771,7 +791,7 @@ impl ScopedFeatures {
     }
 }
 
-pub(crate) type KeptStates = BTreeMap<dag_ml_core::NodeId, Vec<Vec<u8>>>;
+pub(crate) type KeptStates = BTreeMap<dag_ml_core::NodeId, Vec<StateBytes>>;
 
 struct SharedState {
     children: Vec<(dag_ml_core::SampleId, dag_ml_core::SampleId)>,
@@ -782,8 +802,8 @@ struct SharedState {
     catalog: NativeCatalog,
     next_handle: AtomicU64,
     features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,
-    exported: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
-    hydrated: Mutex<BTreeMap<u64, Arc<[u8]>>>,
+    exported: Mutex<BTreeMap<ArtifactId, StateBytes>>,
+    hydrated: Mutex<BTreeMap<u64, StateBytes>>,
     /// Steps of a saved model that a REFIT loads instead of fitting them.
     kept: OnceLock<KeptStates>,
     // Same node/phase/fold take-once key as the linear classifier hook.
@@ -806,7 +826,7 @@ struct SharedState {
 }
 
 type StartKey = (dag_ml_core::NodeId, Option<dag_ml_core::VariantId>);
-type Starts = BTreeMap<StartKey, Vec<u8>>;
+type Starts = BTreeMap<StartKey, StateBytes>;
 
 fn start_of(task: &NodeTask) -> StartKey {
     (task.node_plan.node_id.clone(), task.variant_id.clone())
@@ -964,6 +984,7 @@ impl NodeMethod {
         let mut typed = Vec::new();
         for (name, value) in params {
             if name == ESTIMATOR_METHOD_PARAM
+                || name == dag_ml_core::FILL_MISSING_PARAM
                 || (name == COMBINED_FILTERS_PARAM && role == N4mRole::SampleFilter)
                 || name == METHODS_ESTIMATOR_UNSAFE_FLAGS_PARAM
                 || name == METHODS_ESTIMATOR_FIT_INPUTS_PARAM
@@ -1032,6 +1053,27 @@ impl NodeMethod {
                 .any(|key| self.info.inputs.get(*key).is_some_and(|v| v == "required"))
     }
 
+    /// The rows that a fit on `data` reads, when some have no target. None: every row.
+    fn taught(&self, data: &NumericView) -> Result<Option<Vec<bool>>> {
+        let masks = data.y_validity_masks.as_ref();
+        let masks = masks.filter(|masks| masks.iter().any(|row| row.contains(&false)));
+        let Some(masks) = masks.filter(|_| self.supervised()) else {
+            return Ok(None);
+        };
+        if data.target_names.len() != 1 {
+            return Err(DagMlError::RuntimeValidation(
+                "partial targets require one native model node per target".into(),
+            ));
+        }
+        let taught = masks.iter().map(|row| row[0]).collect::<Vec<_>>();
+        if !taught.contains(&true) {
+            return Err(DagMlError::RuntimeValidation(
+                "native model has no observed training target in this fold".into(),
+            ));
+        }
+        Ok(Some(taught))
+    }
+
     fn target_rows<'a>(&self, data: &'a NumericView) -> Result<Cow<'a, NumericView>> {
         let Some(target) = self.declared.y.as_ref().or(self.declared.labels.as_ref()) else {
             return Ok(Cow::Borrowed(data));
@@ -1080,32 +1122,8 @@ impl NodeMethod {
                 self.method_id
             )));
         }
-        let filtered;
-        let data = if let Some(masks) = data
-            .y_validity_masks
-            .as_ref()
-            .filter(|masks| masks.iter().any(|row| row.contains(&false)))
-        {
-            if self.supervised() {
-                if data.target_names.len() != 1 {
-                    return Err(DagMlError::RuntimeValidation(
-                        "partial targets require one native model node per target".into(),
-                    ));
-                }
-                let keep = masks.iter().map(|row| row[0]).collect::<Vec<_>>();
-                if !keep.iter().any(|value| *value) {
-                    return Err(DagMlError::RuntimeValidation(
-                        "native model has no observed training target in this fold".into(),
-                    ));
-                }
-                filtered = keep_rows(data, &keep);
-                &filtered
-            } else {
-                data
-            }
-        } else {
-            data
-        };
+        let filtered = self.taught(data)?.map(|taught| keep_rows(data, &taught));
+        let data = filtered.as_ref().unwrap_or(data);
         if let Some(host) = &self.host {
             let mut rows = layout.host_rows(&self.info, &self.declared, data, None)?;
             rows.watch = host.watching_rows(layout, data)?;
@@ -1113,8 +1131,8 @@ impl NodeMethod {
         }
         let mut estimator = self.estimator(context)?;
         layout.invoke(&self.info, &self.declared, data, scope, None, |inputs| {
-            operator_clock(|| estimator.fit(context, inputs))
-                .map_err(|error| operator_error("fit", error))
+            let step = |error| operator_error(&format!("`{}` fit", self.info.method_id), error);
+            operator_clock(|| estimator.fit(context, inputs)).map_err(step)
         })?;
         Ok(Fitted::Native(estimator))
     }
@@ -1249,13 +1267,8 @@ fn positional_value(
 
 /// Whether each row is a distribution over the classes.
 fn is_distribution(classes: &[i64], values: &NumericMatrix) -> bool {
-    let sums_to_one = |row: &[f64]| (row.iter().sum::<f64>() - 1.0).abs() <= 1e-6;
-    values.cols == classes.len()
-        && values
-            .values
-            .iter()
-            .all(|value| (0.0..=1.0 + 1e-6).contains(value))
-        && values.values.chunks(values.cols).all(sums_to_one)
+    let is_row = |row: &[f64]| valid_probability_row(row, classes.len());
+    values.cols == classes.len() && values.values.chunks(values.cols).all(is_row)
 }
 
 /// Class ids of a single integral target column. Class ids cross the ABI
@@ -1468,7 +1481,7 @@ impl StepAugmenter {
         }
         // A target-mixing augmenter (Mixup) mixes `y` too: only appended
         // rows can carry those targets, with their native parent lineage.
-        let mixes = info.uses("y");
+        let mixes = info.makes_targets();
         if mixes && !append {
             return Err(invalid(format!(
                 "method `{method_id}` mixes targets and requires the appending policy"
@@ -1536,9 +1549,9 @@ impl StepAugmenter {
             let context = Context::new().map_err(|error| native_error("context_create", error))?;
             let every = pick_rows(&features.fit, &(0..originals).collect::<Vec<_>>());
             let fitted = method.fit(&context, &every, &features.layout, task.into())?;
-            return fitted
-                .transform(&context, &rows.x, &rows.sample_ids)
-                .map(Some);
+            let copies = fitted.transform(&context, &rows.x, &rows.sample_ids)?;
+            copies.validate("copies of an augmenter")?;
+            return Ok(Some(copies));
         }
         let Some((task, params)) = &self.host else {
             return Ok(None);
@@ -1566,7 +1579,7 @@ impl StepAugmenter {
         // A host has no context of Methods.
         let context = Context::new().map_err(|error| native_error("context_create", error))?;
         let copies = fitted.transform(&context, &rows.x, &rows.sample_ids)?;
-        copies.validate("copies of a host augmenter")?;
+        copies.validate_features("copies of a host augmenter")?;
         Ok(Some(copies))
     }
 
@@ -1684,8 +1697,12 @@ impl MethodsEstimatorController {
                 fold_id: None,
                 params: &step.params,
             };
-            let fitted = method.fit(context, &rows, &layout, scope)?;
-            let x = fitted.transform(context, &rows.x, &rows.sample_ids)?;
+            let mut fitted = method.fit(context, &rows, &layout, scope)?;
+            let taught = method.taught(&*method.target_rows(&rows)?)?;
+            let x = match fitted.take_trained(context, &rows, taught.as_deref())? {
+                Some(x) => x,
+                None => fitted.transform(context, &rows.x, &rows.sample_ids)?,
+            };
             layout = match &fitted {
                 Fitted::Native(estimator) => layout.transformed(
                     &method.info,
@@ -1744,6 +1761,7 @@ impl MethodsEstimatorController {
                 })?;
             let context = Context::new().map_err(|error| native_error("context_create", error))?;
             let params = method.procedure_params(&context, &request.params)?;
+            refuse_missing(&method, &features.layout, &features.fit.x)?;
             let inputs = FitInputs::new(matrix(&features.fit.x)?);
             let output = operator_clock(|| {
                 roles::run_procedure(&context, &method.method_id, Some(&params), &inputs)
@@ -1791,6 +1809,7 @@ impl MethodsEstimatorController {
         let features = self
             .shared
             .input_features(task, provider, port, feature_only)?;
+        let features = missing_values::filled(task, features);
         self.shared.stacked(task, features)
     }
     fn emit_features(&self, task: &NodeTask, features: Arc<FeatureSet>) -> Result<HandleRef> {
@@ -1836,8 +1855,15 @@ impl MethodsEstimatorController {
                 .map(|id| id.as_str())
                 .unwrap_or("base")
         );
-        let (artifact, bytes) =
-            estimator.export(context, method, &self.shared.catalog, &self.id, &scope)?;
+        let fold = task.fold_id.as_ref();
+        let (artifact, bytes) = estimator.export(
+            context,
+            method,
+            &self.shared.catalog,
+            &self.id,
+            &scope,
+            fold,
+        )?;
         self.shared
             .exported
             .lock()
@@ -1993,7 +2019,7 @@ impl MethodsEstimatorController {
     }
 
     /// The states that this REFIT loads for the node.
-    fn kept(&self, task: &NodeTask) -> &[Vec<u8>] {
+    fn kept(&self, task: &NodeTask) -> &[StateBytes] {
         let kept = self.shared.kept.get();
         kept.and_then(|states| states.get(&task.node_plan.node_id))
             .map_or(&[], Vec::as_slice)
@@ -2009,13 +2035,14 @@ impl MethodsEstimatorController {
         let present = Present::of(task, features)?;
         let features = present.as_ref().map_or(&**features, |rows| &rows.features);
         method.reads(&task.node_plan.node_id, &features.layout)?;
-        let (estimator, artifact) = match task.phase {
+        let (mut estimator, artifact) = match task.phase {
             Phase::FitCv | Phase::Refit => {
                 let estimator = match self.kept(task).first() {
                     Some(state) => method.import(&context, state)?,
                     None => method.fit(&context, &features.fit, &features.layout, task.into())?,
                 };
-                let artifact = (task.phase == Phase::Refit)
+                let artifact = task
+                    .stores_model()
                     .then(|| self.refit_artifact(task, &context, &estimator, method))
                     .transpose()?;
                 (estimator, artifact)
@@ -2045,12 +2072,17 @@ impl MethodsEstimatorController {
                 None
             };
         self.shared.note_borrowed_fit(task, &method.info, features);
+        let taught = method.taught(&*method.target_rows(&features.fit)?);
+        let trained = estimator.take_trained(&context, &features.fit, taught?.as_deref())?;
+        // The next steps learn from these rows, and the training score reads those of `transform`.
+        let raw = trained.is_some().then_some(&features.fit);
         let apply = |dataset: &NumericView| -> Result<NumericView> {
             // A partition can have no row for this chain of a branch, or in this source.
             let some_rows = features.rows.whole().is_some() || present.is_some();
             if dataset.sample_ids.is_empty() && some_rows {
                 return Ok(dataset.clone());
             }
+            refuse_missing(&method.info, &features.layout, &dataset.x)?;
             let transformed = if let (Some(pipeline), Some(spec)) =
                 (&row_aware, &method.declared.external_parameter)
             {
@@ -2068,6 +2100,9 @@ impl MethodsEstimatorController {
             } else {
                 estimator.transform(&context, &dataset.x, &dataset.sample_ids)?
             };
+            if method.host.is_none() {
+                transformed.validate("transform output")?;
+            }
             let output = with_features(dataset, transformed);
             let label = format!(
                 "output of `{}` at step `{}`",
@@ -2078,7 +2113,10 @@ impl MethodsEstimatorController {
         };
         // Fitted on (possibly augmented) fit rows; the same learned state
         // transforms the raw scoring view and the prediction rows.
-        let fit = apply(&features.fit)?;
+        let fit = match trained {
+            Some(rows) => with_features(&features.fit, rows),
+            None => apply(&features.fit)?,
+        };
         let mut scores = Scores::default();
         let mut output = FeatureSet {
             layout: match &estimator {
@@ -2103,7 +2141,9 @@ impl MethodsEstimatorController {
                 .map(|rows| scores.on_test_rows(task, rows, &features.fit, apply))
                 .transpose()?
                 .map(|(rows, _)| rows),
-            fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
+            fit_scoring: (features.fit_scoring.as_ref().or(raw))
+                .map(apply)
+                .transpose()?,
             mixed_targets: features.mixed_targets,
             rows: features.rows.after_transform(),
         };
@@ -2183,11 +2223,14 @@ impl MethodsEstimatorController {
             Phase::FitCv | Phase::Refit => {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
-                // Every filter learns from the rows that enter the step.
+                // Every filter learns from the rows that enter the step. The copies of the
+                // dataset follow the rows that they copy.
+                let measured = features.measured();
+                let judged = measured.as_ref().unwrap_or(features.as_ref());
                 let kept = |filter: &NodeMethod| {
                     let estimator =
-                        filter.fit(&context, &features.fit, &features.layout, task.into())?;
-                    self.kept_training_rows(task, filter, features, &context, &estimator)
+                        filter.fit(&context, &judged.fit, &judged.layout, task.into())?;
+                    self.kept_training_rows(task, filter, judged, &context, &estimator)
                 };
                 let mut keep = kept(method)?;
                 for other in &method.combined {
@@ -2199,28 +2242,37 @@ impl MethodsEstimatorController {
                         task.node_plan.node_id
                     )));
                 }
+                let measured_keep = keep.clone();
+                if measured.is_some() {
+                    let ids = judged.fit.sample_ids.iter().zip(&keep);
+                    let removed = ids.filter(|(_, keep)| !**keep).map(|(id, _)| id);
+                    let removed = removed.collect::<BTreeSet<_>>();
+                    let copies = &features.fit.sample_ids[keep.len()..];
+                    let rows = copies.iter().map(|id| &features.layout.data.copies[id]);
+                    keep.extend(rows.map(|row| !removed.contains(row)));
+                }
                 // The raw scoring view shares ids and order with the fit rows,
                 // so the same keep mask removes the same samples from both.
                 let fit_scoring = features
                     .fit_scoring
                     .as_ref()
                     .map(|raw| {
-                        if raw.sample_ids != features.fit.sample_ids {
+                        if raw.sample_ids != judged.fit.sample_ids {
                             return Err(DagMlError::RuntimeValidation(format!(
                                 "native Methods sample filter `{}` raw scoring rows disagree with its fit rows",
                                 task.node_plan.node_id
                             )));
                         }
-                        Ok(keep_rows(raw, &keep))
+                        Ok(keep_rows(raw, &measured_keep))
                     })
                     .transpose()?;
                 self.shared.note_removed(task, features, &keep);
                 let fit = keep_rows(&features.fit, &keep);
-                let removed_sample_ids = features
+                let removed_sample_ids = judged
                     .fit
                     .sample_ids
                     .iter()
-                    .zip(&keep)
+                    .zip(&measured_keep)
                     .filter(|(_, keep)| !**keep)
                     .map(|(id, _)| id.clone())
                     .collect::<Vec<_>>();
@@ -2313,13 +2365,12 @@ impl MethodsEstimatorController {
         let output = match task.phase {
             Phase::FitCv | Phase::Refit => {
                 let fit = &features.fit;
-                if append
-                    && task
-                        .data_views
-                        .get("data:x")
-                        .and_then(|view| view.sample_ids.as_ref())
-                        != Some(&fit.sample_ids)
-                {
+                let copied = &features.layout.data.copies;
+                let view = task.data_views.get("data:x");
+                let view = view.and_then(|view| view.sample_ids.as_ref());
+                let rows = fit.sample_ids.iter();
+                let rows = rows.filter(|id| !copied.contains_key(*id));
+                if append && !view.is_some_and(|ids| rows.eq(ids)) {
                     return Err(invalid(
                         "appends rows only over its complete ordered fit view".into(),
                     ));
@@ -2327,7 +2378,8 @@ impl MethodsEstimatorController {
                 let context =
                     Context::new().map_err(|error| native_error("context_create", error))?;
                 // The copies of an earlier step come after the originals. They are not copied.
-                let own = |id: &&SampleId| !append || !is_generated_sample_id(id);
+                let copy = |id: &SampleId| copied.contains_key(id) || is_generated_sample_id(id);
+                let own = |id: &&SampleId| !append || !copy(id);
                 let originals = fit.sample_ids.iter().take_while(own).count();
                 let runs = match &step {
                     Some(step) => {
@@ -2366,6 +2418,7 @@ impl MethodsEstimatorController {
                                 let (x, result) =
                                     augmenter.run(&context, seed, source, &rows, task, &invalid)?;
                                 made = Some(result);
+                                x.validate("copies of an augmenter")?;
                                 x
                             }
                         };
@@ -2585,7 +2638,7 @@ impl MethodsEstimatorController {
             _ => (None, self.hydrated_target(task, &context, &steps)?),
         };
         let fit = learned.as_ref().unwrap_or(fit);
-        let (estimator, artifacts, mut surfaces) = match task.phase {
+        let (estimator, mut surfaces) = match task.phase {
             Phase::FitCv => {
                 let estimator = method.fit(&context, fit, &features.layout, task.into())?;
                 if task.warm_start_fold.is_some() {
@@ -2625,7 +2678,7 @@ impl MethodsEstimatorController {
                         }),
                     PredictionPartition::TrainPool,
                 ));
-                (estimator, Vec::new(), surfaces)
+                (estimator, surfaces)
             }
             Phase::Refit => {
                 let start = match &task.warm_start_fold {
@@ -2658,22 +2711,24 @@ impl MethodsEstimatorController {
                             classes,
                         );
                 }
-                let mut artifacts = vec![self.refit_artifact(task, &context, &estimator, method)?];
-                artifacts.extend(self.target_artifacts(task, &context, &steps, &target)?);
                 let mut surfaces = vec![(Cow::Borrowed(scoring), PredictionPartition::Final)];
                 // A REFIT prediction view is an explicitly held-out cohort.
                 if let Some(held_out) = &features.test {
                     surfaces.push((Cow::Borrowed(held_out), PredictionPartition::Test));
                 }
-                (estimator, artifacts, surfaces)
+                (estimator, surfaces)
             }
             Phase::Predict => (
                 self.hydrated_estimator(task, &context, method)?,
-                Vec::new(),
                 vec![(Cow::Borrowed(&features.fit), PredictionPartition::Final)],
             ),
             phase => return Err(unsupported_phase(task, phase)),
         };
+        let mut artifacts = Vec::new();
+        if task.stores_model() {
+            artifacts.push(self.refit_artifact(task, &context, &estimator, method)?);
+            artifacts.extend(self.target_artifacts(task, &context, &steps, &target)?);
+        }
         let mut scores = Scores::default();
         if matches!(task.phase, Phase::FitCv | Phase::Refit) {
             scores.fit_total_rows = Some(features.fit.sample_ids.len());
@@ -2696,7 +2751,7 @@ impl MethodsEstimatorController {
                 &context,
                 &estimator,
                 &target,
-                (rows, &features.fit),
+                (rows, &features.fit, &features.layout),
                 partition,
                 prediction_ports,
                 &mut scores,
@@ -2716,7 +2771,7 @@ impl MethodsEstimatorController {
         context: &Context,
         estimator: &Fitted,
         target: &FittedTarget,
-        (mut rows, fit): (Cow<'_, NumericView>, &NumericView),
+        (mut rows, fit, layout): (Cow<'_, NumericView>, &NumericView, &Layout),
         partition: PredictionPartition,
         prediction_ports: &[String],
         scores: &mut Scores,
@@ -2729,6 +2784,7 @@ impl MethodsEstimatorController {
             .unwrap_or(&rows.target_names)
             .clone();
         let predict = |rows: &NumericView| -> Result<Vec<Vec<f64>>> {
+            refuse_missing(&method.info, layout, &rows.x)?;
             if self.role == N4mRole::Classifier {
                 let labels = estimator.predict_labels(context, rows)?;
                 if labels.len() != rows.sample_ids.len() * names.len() {
@@ -3209,7 +3265,7 @@ impl RuntimeController for MethodsEstimatorController {
             .remove(&(node_id.clone(), phase, fold_id.cloned())))
     }
 
-    fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<Vec<u8>>> {
+    fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<StateBytes>> {
         Ok(self
             .shared
             .exported
@@ -3258,7 +3314,7 @@ impl RuntimeController for MethodsEstimatorController {
     fn hydrate_artifact_payload(
         &self,
         request: &ArtifactMaterializationRequest,
-        payload: &[u8],
+        payload: &StateBytes,
     ) -> Result<HandleRef> {
         let artifact = &request.artifact;
         let native = artifact.kind == NATIVE_ESTIMATOR_ARTIFACT_KIND;
@@ -3276,8 +3332,7 @@ impl RuntimeController for MethodsEstimatorController {
                 artifact.id
             )));
         }
-        if artifact.content_fingerprint.as_deref()
-            != Some(format!("{:x}", Sha256::digest(payload)).as_str())
+        if artifact.content_fingerprint.as_deref() != Some(payload.sha256())
             || artifact.size_bytes != Some(payload.len() as u64)
         {
             return Err(DagMlError::RuntimeValidation(format!(
@@ -3297,7 +3352,7 @@ impl RuntimeController for MethodsEstimatorController {
             .hydrated
             .lock()
             .map_err(|_| lock_poisoned("hydrated N4ME"))?
-            .insert(handle.handle, payload.into());
+            .insert(handle.handle, payload.clone());
         Ok(handle)
     }
 
@@ -3766,7 +3821,7 @@ mod tests {
     /// Replay store hydrating raw payloads through their owning controller.
     struct HydratingStore<'a> {
         controllers: &'a RuntimeControllerRegistry,
-        payloads: &'a BTreeMap<ArtifactId, Vec<u8>>,
+        payloads: &'a BTreeMap<ArtifactId, StateBytes>,
     }
 
     impl RuntimeArtifactStore for HydratingStore<'_> {
@@ -3922,7 +3977,7 @@ mod tests {
         cv: RunContext,
         refit: RunContext,
         refit_results: Vec<NodeResult>,
-        payloads: BTreeMap<String, Vec<u8>>,
+        payloads: BTreeMap<String, StateBytes>,
     }
 
     fn run_fit_cv_and_refit(plan: &ExecutionPlan, provider: &Provider) -> HoldoutRun {
@@ -5383,7 +5438,7 @@ mod tests {
     fn replay_predict(
         plan: &ExecutionPlan,
         records: Vec<dag_ml_core::bundle::RefitArtifactRecord>,
-        payloads: BTreeMap<ArtifactId, Vec<u8>>,
+        payloads: BTreeMap<ArtifactId, StateBytes>,
         provider: &Provider,
     ) -> Vec<PredictionBlock> {
         replay_results(plan, records, payloads, provider)
@@ -5395,7 +5450,7 @@ mod tests {
     fn replay_results(
         plan: &ExecutionPlan,
         records: Vec<dag_ml_core::bundle::RefitArtifactRecord>,
-        payloads: BTreeMap<ArtifactId, Vec<u8>>,
+        payloads: BTreeMap<ArtifactId, StateBytes>,
         provider: &Provider,
     ) -> Vec<NodeResult> {
         let mut bundle = build_execution_bundle(
@@ -6673,11 +6728,12 @@ mod tests {
             training_loss_fingerprint: None,
             data_requirement_keys: vec!["model:cppls.x".to_string()],
             prediction_requirement_keys: Vec::new(),
+            fold_id: None,
         };
         let predictions = replay_predict(
             &plan,
             vec![record],
-            BTreeMap::from([(artifact.id, payload)]),
+            BTreeMap::from([(artifact.id, payload.into())]),
             &provider,
         );
         (

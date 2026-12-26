@@ -27,10 +27,10 @@ fn native_training_facets(
     )
 }
 
-struct NativeFixtureMembers<'a>(&'a BTreeMap<String, Vec<u8>>);
+struct NativeFixtureMembers<'a>(&'a BTreeMap<String, StateBytes>);
 
 impl FacetMemberSource for NativeFixtureMembers<'_> {
-    fn read_member(&self, path: &str) -> FacetResult<Vec<u8>> {
+    fn read_member(&self, path: &str) -> FacetResult<StateBytes> {
         self.0
             .get(path)
             .cloned()
@@ -102,14 +102,14 @@ impl RuntimeController for SharedMethodsPlsController {
         self.0.invoke(task)
     }
 
-    fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<Vec<u8>>> {
+    fn export_artifact_payload(&self, artifact_id: &ArtifactId) -> Result<Option<StateBytes>> {
         self.0.export_artifact_payload(artifact_id)
     }
 
     fn hydrate_artifact_payload(
         &self,
         request: &ArtifactMaterializationRequest,
-        payload: &[u8],
+        payload: &StateBytes,
     ) -> Result<HandleRef> {
         self.0.hydrate_artifact_payload(request, payload)
     }
@@ -3088,9 +3088,10 @@ fn native_methods_hpo_replay_hydrates_n4mm_from_json_bundle_in_fresh_controller(
         .to_string()
         .contains("must exactly cover RAW refit artifacts"));
     let mut orphan_payload = source.execution_bundle.clone();
-    orphan_payload
-        .raw_artifact_payloads
-        .insert(ArtifactId::new("artifact:orphan.n4mm").unwrap(), vec![0]);
+    orphan_payload.raw_artifact_payloads.insert(
+        ArtifactId::new("artifact:orphan.n4mm").unwrap(),
+        vec![0].into(),
+    );
     assert!(orphan_payload
         .validate()
         .unwrap_err()
@@ -3288,11 +3289,11 @@ fn native_methods_hpo_replay_hydrates_n4mm_from_json_bundle_in_fresh_controller(
         .expect("a strict terminal native package proves absence of retained OOF caches");
     assert_eq!(
         facets.members["dagml/model.json"],
-        stable_json_bytes(&strict_package).unwrap()
+        without_states(|| stable_json_bytes(&strict_package)).unwrap()
     );
     assert_eq!(
         facets.members["dagml/result.json"],
-        stable_json_bytes(&strict_source).unwrap()
+        without_states(|| stable_json_bytes(&strict_source)).unwrap()
     );
     assert!(!facets.members.contains_key("dagml/prediction.json"));
     assert!(!facets
@@ -3475,7 +3476,7 @@ fn native_methods_pipeline_round_trips_native_facets_into_fresh_predict() {
     // Exact root bytes cross the semantic boundary; no process-local model
     // handle or preprocessed matrix is used to reconstruct the package.
     assert_eq!(
-        closure.root().original_bytes(),
+        *closure.root().complete_json().unwrap(),
         stable_json_bytes(&package).unwrap()
     );
     let native_package = closure.root().predictor_package().unwrap().clone();
@@ -3685,7 +3686,11 @@ fn native_methods_full_refit_executes_on_a_fresh_attested_cohort() {
         "a standalone child invents no parent score"
     );
     assert_eq!(closure.root().refit_package().unwrap(), &refit_package);
-    assert_eq!(closure.root().original_bytes(), refit_json.as_bytes());
+    let complete = closure.root().complete_json().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&complete).unwrap(),
+        serde_json::from_str::<serde_json::Value>(&refit_json).unwrap()
+    );
     for state in closure.state_members() {
         assert_eq!(
             facets.members.get(&state.member_path),
@@ -4059,7 +4064,11 @@ mod xl03_native_refit_families {
             requirement.abi_min_minor,
             if role_pipeline { 14 } else { 13 }
         );
-        assert_eq!(closure.root().original_bytes(), child_bytes);
+        let complete = closure.root().complete_json().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&complete).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&child_bytes).unwrap()
+        );
         let loaded = closure.root().refit_package().unwrap().clone();
         assert_eq!(loaded, child);
         assert_eq!(
@@ -4124,12 +4133,11 @@ mod xl03_native_refit_families {
         assert_eq!(serde_json::to_vec(&source_package).unwrap(), source_before);
         assert_eq!(serde_json::to_vec(&replay_request).unwrap(), replay_before);
         let mut forged = loaded.clone();
-        forged
-            .outcome
-            .execution_bundle
-            .raw_artifact_payloads
-            .get_mut(&record.artifact.id)
-            .unwrap()[0] ^= 1;
+        let states = &mut forged.outcome.execution_bundle.raw_artifact_payloads;
+        let state = states.get_mut(&record.artifact.id).unwrap();
+        let mut bytes = state.to_vec();
+        bytes[0] ^= 1;
+        *state = bytes.into();
         assert!(forged.validate().is_err());
         assert!(build_native_refit_facets(&serde_json::to_vec(&forged).unwrap()).is_err());
         let mut foreign_request = replay_request.clone();

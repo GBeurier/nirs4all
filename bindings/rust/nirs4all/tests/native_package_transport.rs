@@ -285,7 +285,8 @@ fn opaque_package2_evidence_refuses_native_and_conformal_admission_before_method
         error,
         N4aError::Manifest(
             concat!(
-                "DAG native package closure refused: invalid facet payload: ",
+                "DAG native package closure refused: current owner contract validation: ",
+                "runtime validation failed: owner facet is not a strict TCV1 JSON document: ",
                 "invalid JSON at UTF-8 byte 0: expected a JSON value"
             )
             .into()
@@ -310,7 +311,8 @@ fn opaque_package3_refuses_native_admission_before_methods_runtime() {
         error,
         N4aError::Manifest(
             concat!(
-                "DAG native package closure refused: invalid facet payload: ",
+                "DAG native package closure refused: current owner contract validation: ",
+                "runtime validation failed: owner facet is not a strict TCV1 JSON document: ",
                 "invalid JSON at UTF-8 byte 0: expected a JSON value"
             )
             .into()
