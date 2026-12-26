@@ -407,7 +407,7 @@ class Targets:
             targets = np.vstack([self._data["raw"], targets])
             known = np.arange(len(targets)) if training_rows is None else np.asarray(training_rows)
             known = known[known < len(targets)]
-            selected = known if known.size else None
+            selected = known if any(value == value for value in targets[known].ravel()) else None  # NaN differs from itself.
             self._data.clear()
             self._processing_chain = ProcessingChain()
             self._transformer = TargetTransformer(self._processing_chain)
