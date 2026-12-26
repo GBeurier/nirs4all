@@ -2819,6 +2819,8 @@ impl MethodsEstimatorController {
         });
         if given.is_some() && probabilities.is_none() && task.phase != Phase::Predict {
             self.shared.note_left_out(task, method)?;
+            scores.without_probabilities = true;
+            scores.classification_probabilities.clear();
         }
         if let Some((classes, probabilities)) = probabilities {
             let names = classes.iter().map(ToString::to_string).collect();
@@ -2839,7 +2841,7 @@ impl MethodsEstimatorController {
             stacked = (prediction_ports.get(1)).map(|port| (port, names, block.values.clone()));
             scores
                 .classification_probabilities
-                .extend(scored.then_some(block));
+                .extend((scored && !scores.without_probabilities).then_some(block));
         } else if self.role == N4mRole::Classifier && several {
             return Err(DagMlError::RuntimeValidation(format!(
                 "`{}` gives no class probabilities, which the stack above it reads",
@@ -2916,6 +2918,8 @@ struct Scores {
     predictions: Vec<PredictionBlock>,
     regression_targets: Vec<RegressionTargetBlock>,
     classification_probabilities: Vec<ClassificationProbabilityBlock>,
+    /// The model gave no distribution for some rows, so none of its rows keeps one.
+    without_probabilities: bool,
     /// Test rows that the node cannot compute, with the reason.
     failed: BTreeMap<SampleId, String>,
 }
@@ -3057,7 +3061,20 @@ impl RuntimeController for MethodsEstimatorController {
                     roles::run_procedure(&context, &method.method_id, Some(&params), inputs)
                 })
                 .and_then(|result| result.folds())
-                .map_err(|error| native_error("split", error))
+                .map_err(|error| {
+                    // Methods names its procedure, and not the setting that it refuses.
+                    let params = task.params.iter();
+                    let params = params.filter(|(name, _)| *name != ESTIMATOR_METHOD_PARAM);
+                    let params = params.map(|(name, value)| format!("`{name}` = {value}"));
+                    DagMlError::RuntimeValidation(format!(
+                        "the splitter `{}` makes no folds of {} rows with {}. Each fold needs \
+                         training rows and validation rows, so a share as `test_size` lies between \
+                         0 and 1, without both ends ({error})",
+                        method.method_id,
+                        rows.sample_ids.len(),
+                        Vec::from_iter(params).join(", "),
+                    ))
+                })
             },
         )?;
         let indices = |values: Vec<i64>| -> Result<Vec<usize>> {
@@ -4247,6 +4264,13 @@ mod tests {
             .collect::<Vec<_>>();
         rows_seen.sort_unstable();
         assert_eq!(rows_seen, (0..n).collect::<Vec<_>>());
+        for size in [0.0, 1.0] {
+            let params = json!({"method_id": "splitters.kennard_stone", "test_size": size});
+            let error = splitter.invoke_split(&split_task(params, n, None), &provider);
+            let error = error.unwrap_err().to_string();
+            let named = format!("`test_size` = {size:?}. Each fold needs training rows and");
+            assert!(error.contains(&named), "{error}");
+        }
         // Omission uses the published native seed.
         let unseeded = split_task(
             json!({"method_id": "splitters.kmeans", "test_size": 0.25}),

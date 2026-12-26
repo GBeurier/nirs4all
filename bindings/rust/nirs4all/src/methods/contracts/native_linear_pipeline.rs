@@ -291,6 +291,7 @@ impl NativePipelineRecipe {
                             .get(key)
                             .or_else(|| carrier.get("X_target"))
                             .or_else(|| carrier.get("target_source"))
+                            .or_else(|| carrier.get("target_partition"))
                             .is_some(),
                         // The source gives its wavelengths; the fit refuses one without them.
                         "axis" => true,

@@ -114,7 +114,26 @@ def _search(options: Any) -> Any:
     """The options of a search, with its ranges written as objects."""
     if not isinstance(options, Mapping):
         return options
-    return {key: _ranges(item) if key in ("model_params", "train_params", "space") else item for key, item in options.items()}
+    read = {"model_params": _ranges, "space": _ranges, "train_params": _settings}
+    return {key: read[key](item) if key in read else item for key, item in options.items()}
+
+
+def _settings(params: Any) -> Any:
+    """The training parameters of the trials. A dictionary reaches the model as written, and it is no search space."""
+    if not isinstance(params, Mapping):
+        return params
+    ranges = {"type", "min", "low", "choices", "values", "options"}
+    return {name: _as_written(item) if isinstance(item, Mapping) and not ranges & item.keys() else _ranges(item) for name, item in params.items()}
+
+
+def _as_written(value: Any) -> Any:
+    if isinstance(value, Mapping) and all(isinstance(key, str) for key in value):
+        return {key: _as_written(item) for key, item in value.items()}
+    if isinstance(value, Mapping):
+        return {"dict": [[key, _as_written(item)] for key, item in value.items()]}
+    if isinstance(value, tuple):
+        return {"tuple": [_as_written(item) for item in value]}
+    return [_as_written(item) for item in value] if isinstance(value, list) else value
 
 
 def _ranges(values: Any) -> Any:

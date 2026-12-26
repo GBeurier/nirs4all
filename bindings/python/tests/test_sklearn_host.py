@@ -758,6 +758,28 @@ def test_a_model_with_folds_of_its_own_keeps_the_groups_together():
         run_pipeline({**RECORD, "dataset": {**RECORD["dataset"], "groups": None}}, [model], host=SklearnHost())
 
 
+@pytest.mark.parametrize("declared", [False, True], ids=["group_by", "groups"])
+def test_the_groups_that_share_a_sample_are_joined(declared):
+    """Sample 1 was scanned at sites a and b, and sample 4 at b and c. Sites a, b and c are one group, d and e stay."""
+    site = np.array(list("aabbccddeeee"))
+    sample = [0, 1, 1, 4, 4, 5, 6, 7, 8, 9, 10, 11]
+    joined = np.where(np.isin(site, list("abc")), "a", site)
+    record = without_folds(site=site.tolist())
+    record["origin_ids"] = [f"leaf{number}" for number in [*sample, 12, 13]]
+    if declared:
+        record["dataset"]["groups"] = {"values": [*site.tolist(), "e", "e"], "shape": [14], "dtype": "<U1"}
+    split = GroupKFold(3) if declared else {"split": GroupKFold(3), "group_by": "site"}
+    result = run_pipeline(record, [split, Ridge()], host=SklearnHost())
+    expected = [(list(train), list(held)) for train, held in GroupKFold(3).split(X, Y, joined)]
+    assert [(sorted(train), sorted(held)) for train, held in folds_of(result)] == expected
+    told = [warning for warning in result.outcome["warnings"] if "share samples" in warning]
+    name = "groups" if declared else "site"
+    assert told == [
+        f"3 of 5 groups of '{name}' share samples with another one, so they are joined into 1: "
+        "the scans of one sample stay on one side of each fold. 3 groups remain"
+    ]
+
+
 class SelectorOfFeatures(TransformerMixin, BaseEstimator):
     """A transformer that learns from the target and does not call it ``y``."""
 

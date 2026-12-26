@@ -861,6 +861,9 @@ fn fit_dsl_fields(
         let split = needs.split.as_ref();
         warnings.extend(leave_unread_groups(&mut given, split, &manifest)?);
     }
+    warnings.extend(super::dsl_groups::join_groups_of_a_sample(
+        &mut given, &groups,
+    ));
     let cut = needs.target.as_ref();
     let cut = cut.and_then(|(step, by)| Some((step, Cut::of(step, by, &manifest)?)));
     let mut chosen = RecipeTask {
@@ -1026,8 +1029,21 @@ fn fit_dsl_fields(
     let (mut predicted, mut targets) = (None, Vec::from_iter(names.first().cloned()));
     let mut operators = Operators::new(&catalog, &names, None);
     let mut request = compile(&mut operators, &provider, &facts, &targets)?;
-    if let Some(supplied) = &input.operands {
-        let unused = operators.seen.unused_operands(supplied)?;
+    if let Some(supplied) = &mut input.operands {
+        let mut unused = operators.seen.unused_operands(supplied)?;
+        supplied.domains.retain(|name, domain| {
+            let read = !unused.contains(&format!("domains.{name}"));
+            if read || domain.mode != crate::methods::DomainMode::Partition {
+                return true;
+            }
+            unused.retain(|unread| *unread != format!("domains.{name}"));
+            warnings.push(format!(
+                "The {} rows of the partition `{name}` are not used: a transfer method reads them \
+                 with `\"fit_inputs\": {{\"target_partition\": \"{name}\"}}`.",
+                domain.rows.len()
+            ));
+            false
+        });
         if !unused.is_empty() {
             return Err(
                 format!("no pipeline step reads the operands {}", unused.join(", ")).into(),
