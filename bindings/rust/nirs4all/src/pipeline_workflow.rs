@@ -29,6 +29,7 @@ mod pipeline_result;
 mod stack_recipe;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_pipeline::makes_folds;
+#[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pipeline_explain::explain_pipeline;
