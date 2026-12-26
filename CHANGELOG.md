@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- `recipe-read` of the command line shows a recipe file in JSON or YAML as JSON. The R SDK reads YAML
+  recipes with it.
 - `Resampler` and `SpliceCorrection` run on spectra whose axis has no declared unit: they read the
   positions in the names of the columns, and a notice says that their parameters are in the same
   unit. A method that needs a physical unit, such as `ToATR`, is refused as before.
