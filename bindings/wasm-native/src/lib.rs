@@ -36,8 +36,6 @@ mod public_conformal;
 mod public_generation;
 #[cfg(target_arch = "wasm32")]
 use public_generation::generation;
-#[path = "../../rust/nirs4all/src/run_result.rs"]
-mod run_result;
 #[path = "../../rust/nirs4all/src/result_projection.rs"]
 mod public_results;
 #[path = "../../rust/nirs4all/src/robustness_json.rs"]
