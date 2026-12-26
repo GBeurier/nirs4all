@@ -1246,6 +1246,11 @@ fn fit_dsl_fields(
         operators.weigh_units,
     )?);
     check_probabilities(&request, &catalog)?;
+    notices.extend(super::dsl_sources::positions_without_unit(
+        &request.graph,
+        |id| catalog.method(id).ok(),
+        &features.dataset["dataset"]["sources"],
+    ));
     // `aggregate` asks for the scores by unit beside a training that counts every row.
     if units.is_none() {
         super::dsl_units::count_once(&mut request, &provider)?;

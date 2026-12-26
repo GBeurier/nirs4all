@@ -77,7 +77,7 @@ use missing_values::refuse_missing;
 use nearest_class::NearestClass;
 pub(crate) use nearest_class::NEAREST_CLASS;
 use projection::Layout;
-pub(crate) use projection::NativeInputs;
+pub(crate) use projection::{reads_positions, NativeInputs};
 use row_branch::{RowBranch, RowLabels, RowUse};
 use run_notes::{FewerFits, RunNote};
 pub(crate) use shown_rows::{ModelWidth, ShownSteps};

@@ -6,8 +6,9 @@ use crate::methods::{
     AxisRef, Columns, DomainMode, FitDeclarations, MethodsDatasetOperands, RowOperand,
     SourceColumns,
 };
+use crate::methods_contracts::N4mManifestMethod;
 use dag_ml_core::SampleId;
-use nirs4all_io_core::bands::in_unit;
+use nirs4all_io_core::bands::{band_positions, in_unit};
 use serde_json::Value;
 use std::borrow::Cow;
 
@@ -45,6 +46,14 @@ pub(super) struct Layout {
     pub(super) sources: Vec<SourceColumns>,
     parents: BTreeMap<String, String>,
     paired: BTreeMap<String, Arc<BTreeMap<String, Vec<f64>>>>,
+}
+
+/// Whether a step reads the positions of the columns without their unit: its other parameters
+/// are then in the unit of these positions. `axis_unit` is what the step gives.
+pub(crate) fn reads_positions(method: &N4mManifestMethod, axis_unit: Option<&Value>) -> bool {
+    let param = method.param("axis_unit");
+    param.is_some_and(|param| param.choices.iter().any(|unit| unit == "unspecified"))
+        && axis_unit.is_none_or(|unit| unit.is_null() || unit == "unspecified")
 }
 
 impl Layout {
@@ -261,7 +270,8 @@ impl Layout {
                         && self.derived_axis.is_none()
                         && self.data.axis.is_none() =>
                     {
-                        None
+                        // The next steps can read these positions, whose unit is still not known.
+                        reads_positions(method, None).then(String::new)
                     }
                     None => Some(self.axis_values(spec)?.0.to_owned()),
                 };
@@ -801,12 +811,12 @@ impl Layout {
                 .map(|spec| self.numbers(spec, rows, true))
                 .transpose()?,
             metadata: self.host_metadata(rows),
-            axis: axis
-                .ok()
-                .map(|(unit, values)| match in_unit(&values, unit, "nm") {
+            axis: axis.ok().filter(|(unit, _)| !unit.is_empty()).map(
+                |(unit, values)| match in_unit(&values, unit, "nm") {
                     Some(values) => ("nm".to_owned(), values),
                     None => (unit.to_owned(), values),
-                }),
+                },
+            ),
             sources: Vec::new(),
             watch: None,
         })
@@ -948,10 +958,19 @@ impl Layout {
                 .is_ok_and(|(unit, _)| unit == "nm"),
             _ => false,
         };
+        let without_unit = reads_positions(method, scope.params.get("axis_unit"));
+        // The positions in the names of the columns, for a method that needs no unit.
+        let named = match decl.axis.as_ref().unwrap_or(&of_source) {
+            AxisRef::Source { unit: None, .. } if !known && without_unit => {
+                self.columns.as_deref().and_then(band_positions)
+            }
+            _ => None,
+        };
         let axis = decl
             .axis
             .as_ref()
             .or((known && needed).then_some(&of_source))
+            .filter(|_| named.is_none())
             .map(|spec| {
                 let (unit, values) = self.axis_values(spec)?;
                 let from_params = |key: &str| {
@@ -968,6 +987,7 @@ impl Layout {
                     .filter(|asked| *asked != "unspecified")
                     .or(physical.then_some("nm"));
                 match asked {
+                    _ if unit.is_empty() && without_unit => Ok(values),
                     Some(asked) if asked != unit => in_unit(&values, unit, asked).ok_or_else(|| {
                         invalid(format!(
                             "{} reads an axis in {asked}, and the axis of the spectra is in `{unit}`",
@@ -981,7 +1001,8 @@ impl Layout {
                     _ => Ok(values),
                 }
             })
-            .transpose()?;
+            .transpose()?
+            .or(named);
         let target = decl
             .target_domain
             .as_ref()

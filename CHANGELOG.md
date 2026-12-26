@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- `Resampler` and `SpliceCorrection` run on spectra whose axis has no declared unit: they read the
+  positions in the names of the columns, and a notice says that their parameters are in the same
+  unit. A method that needs a physical unit, such as `ToATR`, is refused as before.
 - `preprocessings` of a row shows what is parallel: `detrend>[passthrough | snv | msc]>scale` for
   the views of `feature_augmentation`, and the same for the sides of a branch. A step that is
   copied for each view comes once, and a step on the target reads `y:scale`.
