@@ -192,6 +192,8 @@ struct Operators<'a> {
     /// Every operator of every generated pipeline. The recipe type checks
     /// parameters, retained rows, fit inputs and operands.
     seen: NativePipelineRecipe,
+    /// A step on the target came before.
+    target_step: bool,
 }
 
 impl<'a> Operators<'a> {
@@ -204,6 +206,7 @@ impl<'a> Operators<'a> {
                 steps: Vec::new(),
                 candidates: Vec::new(),
             },
+            target_step: false,
         }
     }
 
@@ -261,6 +264,16 @@ impl<'a> Operators<'a> {
             if params.contains_key(FIT_INPUTS) {
                 return Err(format!("`{FIT_INPUTS}` has no use in `y_processing`: the step learns from the target alone"));
             }
+            self.target_step = true;
+        }
+        if role == "classifier" && self.target_step {
+            return Err(format!(
+                "`{method_id}` learns classes, and `y_processing` gives it numbers. Cut the target at \
+                 points that you write: {{\"y_processing\": {{\"class\": \
+                 \"n4m:preprocessing.resampling.range_discretizer\", \"params\": {{\"edges\": [10, 12]}}}}}}. \
+                 Intervals that are learned from the rows differ in each fold, so their classes have no \
+                 common meaning"
+            ));
         }
         // The name of a column stands for its values.
         if let Some(Value::Object(inputs)) = params.get_mut(FIT_INPUTS) {
@@ -1030,17 +1043,6 @@ fn check_terminal_role(request: &TrainingRequest, task: TrainingTask) -> Result<
                 .and_then(Value::as_str)
                 .is_some_and(declared)
         {
-            let mut nodes = request.graph.nodes.iter();
-            if nodes.any(|node| node.kind == NodeKind::YTransform) {
-                return Err(format!(
-                    "`{}` learns numbers, and `y_processing` gives it the target. For classes, cut \
-                     the target at points that you write: {{\"y_processing\": {{\"class\": \
-                     \"n4m:preprocessing.resampling.range_discretizer\", \"params\": {{\"edges\": \
-                     [10, 12]}}}}}}. Intervals that are learned from the rows differ in each fold, \
-                     so their classes have no common meaning",
-                    node.id
-                ));
-            }
             return Err(format!(
                 "`{}` ends a pipeline, but it is not a model for the {} task of the dataset",
                 node.id,

@@ -282,8 +282,9 @@ fn a_cut_target_gives_the_run_of_its_classes() {
     let edges = [sorted[ROWS / 3], sorted[2 * ROWS / 3]];
     let mut classes = data.clone();
     let numbers = y.by_ref();
-    let numbers = numbers.map(|y| edges.iter().filter(|edge| y >= **edge).count() as f64);
+    let numbers = numbers.map(|y| edges.iter().filter(|edge| y >= **edge).count());
     classes["dataset"]["y"]["values"] = json!(numbers.collect::<Vec<_>>());
+    classes["dataset"]["y"]["dtype"] = json!("int64");
     classes["dataset"]["task_type"] = json!("classification");
 
     let cut = |params| {
@@ -307,7 +308,7 @@ fn a_cut_target_gives_the_run_of_its_classes() {
     let learned = json!({"y_processing": NORMALIZE});
     let error = refused(json!([learned, model]), &data);
     assert!(
-        error.contains("cut the target at points that you write"),
+        error.contains("Cut the target at points that you write"),
         "{error}"
     );
     let ridge = json!({"model": {"class": RIDGE}});

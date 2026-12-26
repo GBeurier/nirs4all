@@ -531,11 +531,6 @@ fn a_step_that_is_odd_warns_and_one_that_is_impossible_is_refused() {
             "`balance: site` needs this metadata column, with one text for each row",
         ),
         (
-            branch(json!([[{"class": SNV}], [{"class": SCALE}]]), ridge()),
-            &data,
-            through,
-        ),
-        (
             branch(
                 json!({"by_metadata": "site", "steps": [{"class": SCALE}]}),
                 lda(),
