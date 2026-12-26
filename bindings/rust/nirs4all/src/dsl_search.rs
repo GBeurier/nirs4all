@@ -74,7 +74,7 @@ pub(super) fn search(
             None,
             Some(&search.plan().graph_plan.graph),
         )?;
-        store.bind_rows(&[provider.relations()])?;
+        store.bind_rows(&provider.run_relations())?;
         search.run(&mut proposals, &controllers, provider)
     };
     run().map_err(|e: DagMlError| e.to_string())

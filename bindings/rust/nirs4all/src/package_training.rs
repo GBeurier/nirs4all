@@ -45,7 +45,7 @@ pub(crate) fn execute_dataset_package_methods_training(
     )
     .map_err(|error| error.to_string())?;
     store
-        .bind_rows(&[provider.relations()])
+        .bind_rows(&provider.run_relations())
         .map_err(|error| error.to_string())?;
     #[cfg(not(target_arch = "wasm32"))]
     controllers
