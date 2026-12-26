@@ -619,6 +619,26 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         serde_json::from_value(record["sample_ids"].clone()).map_err(|e| e.to_string())?;
     let x: Vec<Vec<f64>> =
         serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?;
+    let replay = predict_package(&package, sample_ids, x, metadata, library, run_id)?;
+    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
+    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
+    let rows = rows.flat_map(|block| &block.sample_ids);
+    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
+    let labels = package.output_bindings[0].class_labels.concat();
+    let names = class_names(&answer, &sample_ids, &labels)?;
+    answer.as_object_mut().unwrap().extend(names);
+    Ok(answer)
+}
+
+/// Predict new rows with a stored model: the pipeline of a record or of an archive.
+pub(crate) fn predict_package(
+    package: &dag_ml_core::PortablePredictorPackage,
+    sample_ids: Vec<String>,
+    x: Vec<Vec<f64>>,
+    metadata: Option<&Value>,
+    library: &Path,
+    run_id: &str,
+) -> Result<dag_ml_core::TrainingReplayOutcome, String> {
     if let Some(metadata) = metadata {
         nirs4all_io_core::public_dataset::validate_metadata(metadata, sample_ids.len())?;
     }
@@ -627,7 +647,7 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         .first()
         .ok_or("missing pipeline output")?;
     let mut composition = crate::native_methods_replay::compose_methods_matrix_predict(
-        &package,
+        package,
         crate::MethodsArchiveMatrixPredictRequest {
             sample_ids,
             x,
@@ -656,16 +676,8 @@ pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             rows.target_names = names.clone();
         }
     }
-    let replay =
-        crate::native_methods_replay::replay_methods_predictor_package(&package, composition.input)
-            .map_err(|e| e.to_string())?;
-    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
-    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
-    let rows = rows.flat_map(|block| &block.sample_ids);
-    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
-    let names = class_names(&answer, &sample_ids, &binding.class_labels.concat())?;
-    answer.as_object_mut().unwrap().extend(names);
-    Ok(answer)
+    crate::native_methods_replay::replay_methods_predictor_package(package, composition.input)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

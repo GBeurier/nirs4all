@@ -261,6 +261,8 @@ workspace_operations! {
         run_id: String,
         x: Vec<Vec<f64>>,
         sample_ids: Vec<String>,
+        // The text columns that a branch by metadata reads.
+        metadata: Option<Value>,
     },
 }
 
@@ -1370,10 +1372,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             run_id,
             x,
             sample_ids,
+            metadata,
         } => {
             let entry = experiment::select_for_prediction(&db, &run_id)?;
             drop(db);
-            experiment::predict_matrix(root, &entry, library, x, sample_ids)?
+            experiment::predict_matrix(root, &entry, library, x, sample_ids, metadata)?
         }
         Predict {
             artifact_id,

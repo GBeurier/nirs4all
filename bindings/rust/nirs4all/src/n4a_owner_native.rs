@@ -37,6 +37,10 @@ use crate::pipeline_workflow::{
     NativePipelineStep,
 };
 
+#[path = "recipe_archive.rs"]
+mod recipe_archive;
+pub use recipe_archive::{recipe_archive, recipe_record};
+
 /// Explicit runtime identity; evaluated only after all static checks.
 #[derive(Clone, Copy)]
 pub struct NativeRuntime<'a> {
@@ -90,19 +94,20 @@ pub struct NativeCalibration {
 /// Private consuming adapter. No caller can supply a provider, cohort, matrix
 /// or envelope; these fields are built together from the retained IO package.
 struct IoSnapshot {
-    key: String,
+    keys: Vec<String>,
     dataset: NumericView,
     envelope: ExternalDataPlanEnvelope,
 }
 impl MethodsFacetCohortOwner for IoSnapshot {
     fn into_bindings(self) -> FacetResult<BTreeMap<String, MethodsFacetBinding>> {
-        Ok(BTreeMap::from([(
-            self.key,
-            MethodsFacetBinding {
-                dataset: self.dataset,
-                envelope: self.envelope,
-            },
-        )]))
+        let binding = |key| {
+            let binding = MethodsFacetBinding {
+                dataset: self.dataset.clone(),
+                envelope: self.envelope.clone(),
+            };
+            (key, binding)
+        };
+        Ok(self.keys.into_iter().map(binding).collect())
     }
 }
 
@@ -156,13 +161,13 @@ fn execute(
         binding_id,
         package,
         relations,
-        cohort_key,
+        cohort_keys,
         cohort,
         receipt,
         sample_ids,
     } = prepared;
     let cohort = freeze_methods_facet_cohort(IoSnapshot {
-        key: cohort_key,
+        keys: cohort_keys,
         envelope: receipt.envelope.clone(),
         dataset: cohort,
     })?;
@@ -569,12 +574,15 @@ pub(crate) fn retrain_stored(
     stored: &StoredTraining,
     request: NativeRetrainRequest<'_>,
 ) -> ActionResult<NativeRetrained> {
+    let StoredRecipe::Linear(stored_recipe) = &stored.recipe else {
+        return recipe_archive::retrain(stored, request);
+    };
     let recipe = || {
         configure_attested_methods_runtime(
             request.runtime.library,
             request.runtime.expected_sha256,
         )?;
-        retrain_recipe(stored.recipe.clone(), &stored.fit).map_err(NativeActionError::Record)
+        retrain_recipe(stored_recipe.clone(), &stored.fit).map_err(NativeActionError::Record)
     };
     if let (StoredFit::Scored(_), RetrainMode::Full) = (&stored.fit, &request.mode) {
         let made = produce_n4a_native_with_view(NativeProduceRequest {

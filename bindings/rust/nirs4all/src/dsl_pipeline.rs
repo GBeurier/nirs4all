@@ -578,6 +578,10 @@ pub(super) fn run_dsl_pipeline(
         .campaign
         .metadata
         .insert("native_pipeline_target_names".into(), json!(names));
+    // New rows must have the variables of the training data: a `.n4a` file checks them.
+    let schema = crate::n4a_owner_portable::raw_source_schema(&dataset, source_id)?;
+    let metadata = &mut request.campaign.metadata;
+    metadata.insert("raw_source_schema".into(), schema);
     request.campaign.metadata.insert(
         crate::run_result::RANDOM_STATE.into(),
         catalog.random_state(&request, &dsl),

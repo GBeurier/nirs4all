@@ -21,6 +21,8 @@ use crate::n4a::*;
 use crate::n4a_physical::{try_copy, Ledger};
 
 pub const NATIVE_PACKAGE_FEATURE: &str = "native-methods-package@1";
+/// An archive of `n4a-produce`, or of a recipe run, holds the same package.
+const PACKAGE_FEATURES: [&str; 2] = [NATIVE_PACKAGE_FEATURE, "native-workflow@1"];
 pub const NATIVE_PACKAGE_PROFILE: &str = "native-methods-package";
 
 fn refusal(detail: impl Into<String>) -> N4aError {
@@ -291,7 +293,7 @@ pub fn read_native_package_for_operation<C: N4aMemberBytes>(
         .required_features
         .iter()
         .chain(&entry.required_features)
-        .any(|feature| feature == NATIVE_PACKAGE_FEATURE)
+        .any(|feature| PACKAGE_FEATURES.contains(&feature.as_str()))
     {
         return Err(refusal("native package feature declaration absent"));
     }
@@ -313,7 +315,7 @@ pub fn read_native_package_for_operation<C: N4aMemberBytes>(
             Some(&OwnerAdmission {
                 binding,
                 status: OwnerAdmissionStatus::Verified,
-                supported_features: vec![NATIVE_PACKAGE_FEATURE.into()],
+                supported_features: PACKAGE_FEATURES.map(String::from).to_vec(),
             }),
         )
         .map_err(owner_error)?;
