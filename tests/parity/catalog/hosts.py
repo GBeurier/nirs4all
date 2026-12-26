@@ -1,4 +1,4 @@
-"""Shared driver for installed R and Octave SDKs and their direct n4m peers."""
+"""Driver for the installed Octave SDK and its direct n4m peer."""
 
 import atexit
 import json
@@ -156,15 +156,12 @@ class Host:
         self.sdk = sdk
         self.runner = runner
         self.local = threading.local()
-        if sdk == "r":
-            self.command = ["Rscript", "--vanilla", entry]
-        else:
-            self.command = [
-                "octave-cli",
-                "-qH",
-                "--eval",
-                f"warning('off','Octave:shadowed-function'); addpath('{entry.parent}'); {entry.stem}()",
-            ]
+        self.command = [
+            "octave-cli",
+            "-qH",
+            "--eval",
+            f"warning('off','Octave:shadowed-function'); addpath('{entry.parent}'); {entry.stem}()",
+        ]
 
     def __call__(self, message):
         if not hasattr(self.local, "worker"):

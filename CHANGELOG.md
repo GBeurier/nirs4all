@@ -2,6 +2,11 @@
 
 ## [0.11.0] - Unreleased
 
+- The execution profiles name the functions of the R SDK 0.12, which calls the command line for
+  everything. `generate_capability_profiles.py` no longer writes a file in `nirs4all-r`, and its options
+  `--r-root`, `--no-r` and `--require-r` are gone.
+- `recipe-read` of the command line shows a recipe file in JSON or YAML as JSON. The R SDK reads YAML
+  recipes with it.
 - New rows after the fitted steps of a model, up to the model or after one step, with the names and the
   wavelengths of the columns, for each branch, source and model of a stack: `transform` in Python,
   `pipelineTransform` in JavaScript and Octave, and the command `pipeline-transform`. The request `steps` of

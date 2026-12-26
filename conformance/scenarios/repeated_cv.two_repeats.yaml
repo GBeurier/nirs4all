@@ -17,10 +17,6 @@ expect:
   repeated_cv: {atol: 1.0e-12}
   cross_host: {numeric_atol: 1.0e-12}
 hosts:
-  r:
-    pending:
-      refused: "folds must be an integer from two to the sample count"
-      gap: "nirs4all_dag_cv_refit_predict takes a number of folds or a fold splitter; nirs4all_run_pipeline takes a fold list (native.repeated_cv.two_repeats)"
   octave:
     pending:
       refused: "argument 'foldSet' is not a declared parameter"

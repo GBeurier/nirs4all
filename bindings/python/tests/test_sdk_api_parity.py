@@ -60,7 +60,7 @@ def test_the_r_functions_are_exported():
         pytest.skip("needs the package nirs4all of R in NIRS4ALL_R")
     exported = set(re.findall(r"^export\((\w+)\)", (R_PACKAGE / "NAMESPACE").read_text(), re.M))
     listed = names(2)
-    assert "nirs4all_calibrate_pipeline" in listed
+    assert "nirs4all_calibrate" in listed
     assert not listed - exported
 
 

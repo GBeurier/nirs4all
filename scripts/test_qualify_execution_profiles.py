@@ -74,18 +74,17 @@ class WebVitestClassification(unittest.TestCase):
 class GeneratorRequirements(unittest.TestCase):
     def test_required_roots_are_always_passed_with_require_flags(self) -> None:
         root = Path("/nonexistent")
-        required = Q.generator_command("py", root, root, False, False, True, True)
-        self.assertIn("--require-r", required)
+        required = Q.generator_command("py", root, False, True)
         self.assertIn("--require-web", required)
-        self.assertEqual(required.count("--r-root"), 1)  # an absent required root is still named, so the generator exits 2
-        optional = Q.generator_command("py", root, root, False, False, False, False)
+        self.assertEqual(required.count("--web-root"), 1)  # an absent required root is still named, so the generator exits 2
+        optional = Q.generator_command("py", root, False, False)
         self.assertEqual(optional, ["py", "scripts/generate_capability_profiles.py", "--check"])
 
     def test_missing_required_target_fails_in_the_real_generator(self) -> None:
         import subprocess
         import sys
         with tempfile.TemporaryDirectory() as empty:
-            command = Q.generator_command(sys.executable, Path(empty), Path(empty), False, False, True, True)
+            command = Q.generator_command(sys.executable, Path(empty), False, True)
             done = subprocess.run(command, cwd=Q.ROOT, capture_output=True, text=True)
             self.assertEqual(done.returncode, 2)
             self.assertNotIn("\nok ", "\n" + done.stdout)

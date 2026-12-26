@@ -5,5 +5,7 @@ if (length(args) == 2L) {
     nirs4all::nirs4all_open_experiment(args[2])
     quit(status = 0L)
 }
-experiment <- nirs4all::nirs4all_open_workspace_experiment(args[1], args[2], expected_revision = as.numeric(args[3]))
-cat(attr(experiment, "native_json", exact = TRUE))
+# The exact text of the answer.
+cat(nirs4all::nirs4all_native_json(nirs4all::nirs4all_command("workspace", list(workspace = args[1]), list(
+    schema = "nirs4all.native-workspace.v1", read_only = TRUE, expected_revision = as.numeric(args[3]),
+    operation = list(name = "query", run_id = args[2])))))

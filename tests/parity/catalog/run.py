@@ -627,12 +627,12 @@ def main():
         "--generic", action="store_true", help="require every generic method and role"
     )
     parser.add_argument(
-        "--sdk", default="rust", choices=("rust", "python", "r", "octave", "wasm")
+        "--sdk", default="rust", choices=("rust", "python", "octave", "wasm")
     )
     parser.add_argument("--entry", type=Path, help="host runner script")
     args = parser.parse_args()
     if args.sdk != "rust" and args.entry is None:
-        parser.error("--entry is required for Python, R, Octave and WASM")
+        parser.error("--entry is required for Python, Octave and WASM")
     if args.sdk == "python":
         import runpy
 
