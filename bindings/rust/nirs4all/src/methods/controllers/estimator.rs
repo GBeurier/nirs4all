@@ -788,6 +788,7 @@ impl NodeMethod {
                 phase: task.phase.as_str().into(),
                 variant_id: task.variant_id.as_ref().map(ToString::to_string),
                 fold_id: task.fold_id.as_ref().map(ToString::to_string),
+                role: Some(role.as_str()),
                 seed: task.seed,
             };
             method.host = HostNode::new(&method.info, &task.node_plan.params, scope)?;
@@ -2603,6 +2604,7 @@ impl RuntimeController for MethodsEstimatorController {
         let scope = HostTask {
             node_id: task.split_id.clone(),
             phase: Phase::Plan.as_str().into(),
+            role: Some(N4mRole::Splitter.as_str()),
             ..HostTask::default()
         };
         if let Some(host) = HostNode::new(&method, &task.params, scope)? {

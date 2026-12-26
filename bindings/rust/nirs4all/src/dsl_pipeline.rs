@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use crate::methods::host;
 use crate::methods_contracts::{
-    N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
+    N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts, NativeParam,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 
@@ -66,7 +66,15 @@ impl Catalog {
             .map_err(|e| e.to_string())?;
         let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
         let mut manifest = N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
-        manifest.methods.extend(hosted.into_values());
+        // A network learns numbers or classes: the task says which.
+        let learns = [N4mRole::Regressor, N4mRole::Classifier];
+        let other = learns[usize::from(task == TrainingTask::Regression)];
+        for mut method in hosted.into_values() {
+            if learns.iter().all(|role| method.roles.contains(role)) {
+                method.roles.retain(|role| *role != other);
+            }
+            manifest.methods.push(method);
+        }
         let mut specs = manifest
             .host_controller_specs()
             .map_err(|e| e.to_string())?;
@@ -315,7 +323,16 @@ fn write_searched(
         // `<outer>__<inner>` is in the value of the parameter `<outer>`.
         let outer = name.split_once("__").map(|(outer, _)| outer);
         let own = method.param(name);
-        let Some(param) = own.or_else(|| method.param(outer?)) else {
+        let open = method.capabilities.contains("open_params");
+        let open = open.then(|| NativeParam {
+            name: name.into(),
+            required: false,
+            param_type: "any".into(),
+            choices: Vec::new(),
+            default: None,
+        });
+        let listed = own.or_else(|| method.param(outer?));
+        let Some(param) = listed.or(open.as_ref()) else {
             continue;
         };
         let fits = |value: &Value| {

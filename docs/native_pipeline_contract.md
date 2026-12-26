@@ -456,9 +456,12 @@ model.predict(new_rows)
 ```
 
 In Rust, implement `nirs4all::methods::host::Host` and run inside `with_hosts`. One call
-is one frame: JSON fields (action, operator, parameters, step, phase, variant, fold, seed,
+is one frame: JSON fields (action, operator, parameters, step, role, phase, variant, fold, seed,
 sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes of a model).
 
+- An operator can be a regressor and a classifier, as a neural network: the task of the
+  dataset gives the role of the step. One that reads parameters which it cannot list says
+  `open_params`, and a search may then name any of them.
 - The library checks the parameters. Its error stops the run with the step, the fold and
   the text of the library. Parameters that the data refuse take one variant out of a
   comparison, as with Methods.

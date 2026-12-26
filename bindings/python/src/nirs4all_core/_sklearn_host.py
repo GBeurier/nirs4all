@@ -29,7 +29,12 @@ _ROLES = ("transformer", "regressor", "classifier", "splitter")
 
 
 class SklearnHost:
-    """Runs the operators ``python:<module>.<class>`` of one session."""
+    """Runs the operators ``python:<module>.<class>`` of one session.
+
+    The host of another library is a subclass that describes its operators in ``_describe``
+    and makes an unfitted one in ``_make``, with the methods of scikit-learn. Whole numbers
+    in ``y`` are classes: an operator with the two roles learns what the task gives.
+    """
 
     language = "python"
 
@@ -91,6 +96,7 @@ class SklearnHost:
 
         call = json.loads(fields)
         action, name, rows, fitted = call["action"], call["operator"], call["rows"], self._fitted.get(call["handle"])
+        classifies = call["task"]["role"] == "classifier"
         if action == "open_study":
             from ._optuna_host import OptunaStudy
 
@@ -107,7 +113,7 @@ class SklearnHost:
         if action == "export":
             return "{}", pickle.dumps(fitted)
         if action == "load":
-            return self._keep(pickle.loads(state or b""), [])
+            return self._keep(pickle.loads(state or b""), [], classifies)
         x = np.frombuffer(x, dtype="=f8").reshape(rows["x"])
         y = None if y is None else np.frombuffer(y, dtype="=f8").reshape(rows["y"])
         y = y[:, 0] if y is not None and y.shape[1] == 1 else y
@@ -119,7 +125,7 @@ class SklearnHost:
                 folds = [{"train": np.asarray(train).tolist(), "validation": np.asarray(test).tolist()} for train, test in splits]
             elif action == "fit":
                 fitted = _seeded(self._make(name, call["params"]), seed, seeded)
-                y = y.astype(int) if _role(fitted) == "classifier" else y
+                y = y.astype(int) if classifies else y
                 weight = {} if rows["sample_weight"] is None else {"sample_weight": np.asarray(rows["sample_weight"])}
                 fitted.fit(x, *([] if y is None else [y]), **weight)
             elif action == "predict_proba" and not hasattr(fitted, action):
@@ -127,15 +133,15 @@ class SklearnHost:
             else:
                 block = getattr(fitted, action)(x)
         if action in ("split", "fit"):
-            return self._keep(fitted, seeded) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
+            return self._keep(fitted, seeded, classifies) if action == "fit" else (json.dumps({"folds": folds, "seeded": seeded}), None)
         block = np.asarray(block.toarray() if hasattr(block, "toarray") else block, dtype="<f8")
         block = block.reshape(len(block), -1)
         return json.dumps({"shape": block.shape, "seeded": seeded}), block.tobytes()
 
-    def _keep(self, fitted: Any, seeded: list[str]) -> tuple[str, None]:
+    def _keep(self, fitted: Any, seeded: list[str], classifies: bool) -> tuple[str, None]:
         handle = next(self._handles)
         self._fitted[handle] = fitted
-        classes = [int(label) for label in fitted.classes_] if _role(fitted) == "classifier" else None
+        classes = [int(label) for label in fitted.classes_] if classifies else None
         return json.dumps({"handle": handle, "classes": classes, "seeded": seeded}), None
 
     def _find(self, name: str) -> Any:

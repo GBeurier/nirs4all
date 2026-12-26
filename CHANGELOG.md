@@ -31,6 +31,9 @@
   of a recipe run, with the operators of a host: it keeps the transformers and the steps on
   the target of the winner. In Rust, `RetrainMode::Transfer` holds `new_model` as JSON, a
   step in the language of the stored recipe.
+- An operator of a host may be a regressor and a classifier, as a neural network: the task of
+  the dataset chooses, and each call of the host says the `role` of its step. With the
+  capability `open_params`, a search may name a parameter that the operator does not list.
 - `SklearnHost` writes tuples and nested operators in the recipe, so a new session retrains
   `make_pipeline(PCA(2), Ridge())`.
 
