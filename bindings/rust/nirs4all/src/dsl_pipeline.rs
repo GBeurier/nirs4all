@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use crate::methods::host;
 use crate::methods_contracts::{
-    N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts,
+    N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts, NativeParam,
 };
 use crate::native_pipeline_contract::DSL_PIPELINE_SCHEMA;
 use crate::runs::RunError;
@@ -349,7 +349,16 @@ fn write_searched(
         // `<outer>__<inner>` is in the value of the parameter `<outer>`.
         let outer = name.split_once("__").map(|(outer, _)| outer);
         let own = method.param(name);
-        let Some(param) = own.or_else(|| method.param(outer?)) else {
+        let inside = outer.is_some() && method.capabilities.contains("nested_parameters");
+        let nested = inside.then(|| NativeParam {
+            name: name.into(),
+            required: false,
+            param_type: "any".into(),
+            choices: Vec::new(),
+            default: None,
+        });
+        let param = own.or_else(|| method.param(outer?)).or(nested.as_ref());
+        let Some(param) = param else {
             continue;
         };
         let fits = |value: &Value| {

@@ -167,8 +167,9 @@ impl HostAnswer {
 pub struct HostOperator {
     /// `transformer`, `regressor`, `classifier` or `splitter`.
     pub roles: Vec<N4mRole>,
-    /// `inverse_transform`, `column_aligned`, and `ignores_features` for a splitter whose folds
-    /// depend on the rows, the targets or the groups alone.
+    /// `inverse_transform`, `column_aligned`, `ignores_features` for a splitter whose folds
+    /// depend on the rows, the targets or the groups alone, and `nested_parameters` for an
+    /// operator made of named operators: `ridge__alpha` is a parameter of the one named `ridge`.
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
     /// `required` or `optional`, for `y`, `sample_weight` and `groups`.

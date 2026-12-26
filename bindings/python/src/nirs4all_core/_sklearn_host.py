@@ -164,6 +164,7 @@ class SklearnHost:
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
+        capabilities += ["nested_parameters"] if "_BaseComposition" in bases else []
         capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         if role == "splitter":
             # Every splitter of scikit-learn reads the number of rows, the targets or the groups.
