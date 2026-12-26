@@ -1052,6 +1052,30 @@ Node's options. Retraining takes fresh operands when the recipe needs them.
 Both façades refuse requests that supply a stack together with a linear
 pipeline. The Core CLI validates the stack recipe and its fit inputs.
 
+## Rows after the steps of a model
+
+`transform_pipeline` gives new rows after the fitted steps of a stored model. It makes the ordinary
+prediction, in which each step notes the rows that it gives.
+
+```python
+[spectra] = model.transform(X, step="snv")
+```
+
+In JavaScript it is `pipelineTransform(model, X, { step: 'snv' })`, in Octave
+`nirs4all.pipelineTransform(model, X, 'snv')`, and on the command line `pipeline-transform` takes `model`,
+or `--archive`, and the rows as `pipeline-predict`, with `step`. Without `step`, the answer has the rows as
+each model of the pipeline reads them.
+
+- `tables` has one table for a plain pipeline, one for each model of a stack, and one for each branch or
+  source that has the step. A table has `node`, `name`, `branch`, `sample_ids` in the order of the request,
+  and `values`.
+- `sources` describes the columns, which stand side by side: `name`, `columns`, `feature_names`, `unit` and
+  `coordinates`. They are null for columns that the steps made, such as the scores of a PCA, and `name` is
+  null for the predictions that the last model of a stack reads.
+- `step` is a name, or the `node` of a step. The request `{"name": "steps"}` of `results-read` lists the
+  steps before the models, with their operators and parameters. A name of steps that follow each other in one
+  chain is refused: give the `node`. A step on the target gives no rows.
+
 ## Explain a model
 
 `explain_pipeline` says how much each group of columns moves the prediction of a model, for

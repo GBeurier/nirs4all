@@ -153,7 +153,7 @@ const COMMANDS: [(&str, &[&str], &str); 22] = [
 ];
 
 /// Commands of the other modules that a person uses too.
-const OTHERS: [(&str, &str); 22] = [
+const OTHERS: [(&str, &str); 23] = [
     ("pipeline-run", "Run a recipe on a dataset"),
     ("pipeline-predict", "Predict with the record of a run"),
     ("pipeline-retrain", "Fit the recipe of a run on new data"),
@@ -180,6 +180,10 @@ const OTHERS: [(&str, &str); 22] = [
     (
         "pipeline-explain",
         "Explain the predictions of a model by its columns",
+    ),
+    (
+        "pipeline-transform",
+        "Give new rows after the fitted steps of a model",
     ),
     (
         "transfer-choice",

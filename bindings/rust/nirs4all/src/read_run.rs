@@ -45,15 +45,25 @@ fn classes(run: &Value) -> Vec<Value> {
 
 /// The answer of [`read_results`] for `answer`, one run or several. `notes` also has the recipes
 /// that failed beside the others, in `failed`, and says it first in `warnings`. `classes` are
-/// those of the final model.
+/// those of the final model, and `steps` its steps before the models.
 pub fn read_run(answer: &Value, request: &Value) -> Result<Vec<Value>, String> {
     let records = records(answer);
-    if request["name"] == "classes" {
-        let found = match records.as_slice() {
-            [run] => classes(run),
-            _ => classes(&final_model(answer, None)?),
+    if ["classes", "steps"]
+        .iter()
+        .any(|name| request["name"] == *name)
+    {
+        let best;
+        let run = match records.as_slice() {
+            [run] => *run,
+            _ => {
+                best = final_model(answer, None)?;
+                &best
+            }
         };
-        return Ok(vec![json!({ "classes": found })]);
+        return match request["name"] == "steps" {
+            true => crate::pipeline_workflow::pipeline_steps::pipeline_steps(run),
+            false => Ok(vec![json!({ "classes": classes(run) })]),
+        };
     }
     if records.iter().any(|run| run["results"].is_null()) {
         return Err(

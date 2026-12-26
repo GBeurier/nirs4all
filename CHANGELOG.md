@@ -2,6 +2,11 @@
 
 ## [0.11.0] - Unreleased
 
+- New rows after the fitted steps of a model, up to the model or after one step, with the names and the
+  wavelengths of the columns, for each branch, source and model of a stack: `transform` in Python,
+  `pipelineTransform` in JavaScript and Octave, and the command `pipeline-transform`. The request `steps` of
+  `results-read` describes the steps, and `fitted_step` of Python gives the fitted object of a step that
+  Python runs.
 - A stack of one model for each source runs when some samples lack a source, with
   `missing_source_policy: zero_with_indicator`. Each model learns from the samples that have its source.
 - `exclude`, `tag` and a branch by filter, tag or metadata can follow an augmentation: a copy follows the

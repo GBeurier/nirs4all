@@ -3025,8 +3025,52 @@ fn predict_pipeline_json(
     matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
     states: Vec<PyBackedBytes>,
 ) -> PyResult<String> {
+    use nirs4all::pipeline_workflow::{predict_pipeline, predict_pipeline_matrix};
+    on_rows(py, request, hosts, matrices, states, |record, x| {
+        Ok(match x {
+            Some(x) => predict_pipeline_matrix(record, x, library.as_ref(), run_id)?,
+            None => predict_pipeline(record, library.as_ref(), run_id)?,
+        })
+    })
+}
+
+/// New rows after the fitted steps of a stored pipeline. The arguments are those of
+/// `predict_pipeline_json`, and the request has an optional `step`.
+#[pyfunction]
+#[pyo3(signature = (request, library, run_id, hosts=Vec::new(), matrices=Vec::new(), states=Vec::new()))]
+fn transform_pipeline_json(
+    py: Python<'_>,
+    request: &str,
+    library: &str,
+    run_id: &str,
+    hosts: Vec<Bound<'_, PyAny>>,
+    matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
+    states: Vec<PyBackedBytes>,
+) -> PyResult<String> {
+    use nirs4all::pipeline_workflow::{transform_pipeline, transform_pipeline_matrix};
+    on_rows(py, request, hosts, matrices, states, |record, x| {
+        Ok(match x {
+            Some(x) => transform_pipeline_matrix(record, x, library.as_ref(), run_id)?,
+            None => transform_pipeline(record, library.as_ref(), run_id)?,
+        })
+    })
+}
+
+/// The answer of `ask` for a request whose `x` can be one of `matrices`.
+fn on_rows(
+    py: Python<'_>,
+    request: &str,
+    hosts: Vec<Bound<'_, PyAny>>,
+    matrices: Vec<pyo3::buffer::PyBuffer<f64>>,
+    states: Vec<PyBackedBytes>,
+    ask: impl FnOnce(
+            &serde_json::Value,
+            Option<dag_ml_core::NumericMatrix>,
+        ) -> Result<serde_json::Value, nirs4all::runs::RunError>
+        + Send,
+) -> PyResult<String> {
     let invalid = pyo3::exceptions::PyValueError::new_err::<&str>;
-    let record: serde_json::Value = parse_strict_json(request, "pipeline prediction")?;
+    let record: serde_json::Value = parse_strict_json(request, "rows for a pipeline")?;
     let mut given = None;
     if let Some(number) = record["x"]["matrix"].as_u64() {
         let matrix = matrices.get(number as usize);
@@ -3038,13 +3082,7 @@ fn predict_pipeline_json(
         given = Some(dag_ml_core::NumericMatrix { values, rows, cols });
     }
     let (answer, _) = crate::host::beside(py, states, || {
-        let output = crate::host::run_with(py, hosts, || {
-            use nirs4all::pipeline_workflow::{predict_pipeline, predict_pipeline_matrix};
-            Ok(match given {
-                Some(x) => predict_pipeline_matrix(&record, x, library.as_ref(), run_id)?,
-                None => predict_pipeline(&record, library.as_ref(), run_id)?,
-            })
-        })?;
+        let output = crate::host::run_with(py, hosts, || ask(&record, given))?;
         serialize_json(&output)
     })?;
     Ok(answer)
@@ -3265,6 +3303,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("UnsupportedRecipe", unsupported)?;
     module.add_function(wrap_pyfunction!(predict_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(explain_pipeline_json, module)?)?;
+    module.add_function(wrap_pyfunction!(transform_pipeline_json, module)?)?;
     module.add_function(wrap_pyfunction!(run_procedure_json, module)?)?;
     module.add_function(wrap_pyfunction!(generated_sample_ids_json, module)?)?;
     module.add_class::<TrainingResult>()?;

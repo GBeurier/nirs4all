@@ -12,6 +12,7 @@ from typing import Any
 
 from . import _states
 from ._native_pipeline import NativePipeline, PipelineRuns
+from ._step_rows import StepRows
 from ._workflow import _invoke
 
 _ARRAYS = ("y_true", "y_pred", "y_proba")
@@ -411,6 +412,10 @@ class RunResult:
 
     def predict(self, x: Any = None, **options: Any) -> dict[str, Any]:
         return self.pipeline.predict(x, **options)
+
+    def transform(self, x: Any = None, **options: Any) -> list[StepRows]:
+        """New rows after the fitted steps of the model: see `NativePipeline.transform`."""
+        return self.pipeline.transform(x, **options)
 
     def explain(self, x: Any = None, **options: Any) -> dict[str, Any]:
         """Explain the predictions of the model: see `NativePipeline.explain`."""

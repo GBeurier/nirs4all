@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 from . import _states
 from ._dataset import dataset as _dataset
+from ._step_rows import StepRows, step_rows
 from ._workflow import _invoke
 
 
@@ -41,6 +43,11 @@ def _warned(replay: dict[str, Any]) -> dict[str, Any]:
     for text in replay.get("warnings") or []:
         warnings.warn(text, stacklevel=4)
     return replay
+
+
+def _unpickled(state: bytes | None) -> Any:
+    """The object of a state of the host of Python."""
+    return None if state is None else pickle.loads(state)
 
 
 def _hosts(host: Any) -> list[Any]:
@@ -116,14 +123,50 @@ class NativePipeline:
         `dataset` gives the rows with their sources, names and metadata. A model that reads
         several sources needs it. A matrix of NumPy crosses to the native library as it is.
         """
-        record = self._rows(x, dataset, sample_ids, metadata)
+        return self._ask_rows("predict", x, self._rows(x, dataset, sample_ids, metadata), methods_library_path, cli)
+
+    def transform(
+        self,
+        x: Any = None,
+        *,
+        step: str | None = None,
+        dataset: Any = None,
+        sample_ids: Any = None,
+        metadata: Mapping[str, Sequence[str]] | None = None,
+        methods_library_path: str | Path | None = None,
+        cli: str | Path | None = None,
+    ) -> list[StepRows]:
+        """New rows after the fitted steps of the model, given as for `predict`.
+
+        Without ``step``, the rows as each model of the pipeline reads them: one table, or several for a stack and for
+        the models of a branch. ``step`` is the ``name`` or the ``node`` of one of `steps`: a name that several branches
+        or sources have gives one table for each of them.
+        """
+        record = self._rows(x, dataset, sample_ids, metadata) | ({} if step is None else {"step": step})
+        return step_rows(self._ask_rows("transform", x, record, methods_library_path, cli))
+
+    @property
+    def steps(self) -> list[dict[str, Any]]:
+        """The steps before the models, in the order of the recipe: ``node``, ``kind``, ``name``, ``operator``, ``params``,
+        ``seed``, ``branch`` and ``sources``. A step of the kind ``y_transform`` is on the target."""
+        return list(_invoke(self._cli, "results-read", {"model": self._record, "request": {"name": "steps"}})["rows"])
+
+    def fitted_step(self, node: str) -> Any:
+        """The fitted object of the step ``node`` when a library of Python runs it, else None."""
+        from ._native import host_step_state
+
+        states: list[bytes] = []
+        text = _states.dumps(self._record, states)
+        return _unpickled(host_step_state(text, node, states))
+
+    def _ask_rows(self, what: str, x: Any, record: dict[str, Any], library: str | Path | None, cli: str | Path | None) -> dict[str, Any]:
+        """The answer of Core for new rows. A matrix of NumPy crosses to the native library as it is."""
         if hasattr(x, "__array_interface__") and x.ndim == 2 and self._in_process(cli):
             record["x"] = {"matrix": 0}
-            matrix = x if x.dtype == "float64" else x.astype("float64")
-            return self._ask("predict", record, methods_library_path, cli, [matrix])
+            return self._ask(what, record, library, cli, [x if x.dtype == "float64" else x.astype("float64")])
         if x is not None:
             record["x"] = _cells(x)
-        return self._ask("predict", record, methods_library_path, cli)
+        return self._ask(what, record, library, cli)
 
     def explain(
         self,

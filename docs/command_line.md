@@ -60,7 +60,7 @@ nirs4all workspace-best --workspace results --metric rmse --partition test --sco
 
 `results-read` answers a query, a ranking or the report table of a run, and `chart` draws its
 charts. `workflow-run`, `workflow-predict`, `tuning-run`, `conformal-calibrate`,
-`conformal-predict`, `robustness`, `pipeline-explain` and `transfer-choice` compute with the Methods library that
+`conformal-predict`, `robustness`, `pipeline-explain`, `pipeline-transform` and `transfer-choice` compute with the Methods library that
 `--methods-library` names. `pipeline-trained-on` reads `model` and `dataset` from its input, and
 answers whether this dataset trained the model.
 

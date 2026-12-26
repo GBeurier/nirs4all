@@ -3,7 +3,8 @@
 use super::*;
 use crate::archive_codec::sha256;
 use crate::pipeline_workflow::class_names;
-use dag_ml_core::StateBytes;
+use crate::pipeline_workflow::pipeline_steps::{asked_step, StoredSteps};
+use dag_ml_core::{GraphSpec, NodeId, NodeKind, NodeSpec, StateBytes};
 use serde_json::{json, Value};
 
 /// What the file of a model holds.
@@ -130,6 +131,94 @@ pub fn predict_rows(
     let record = serde_json::to_vec(&record).map_err(FacetRefusal::from)?;
     let answer = predict_model(container, &record, library, run_id)?.answer_json();
     answer.map_err(|error| refused(&error))
+}
+
+/// The rows of [`predict_rows`] through the fitted steps of the model: see
+/// [`crate::pipeline_workflow::transform_pipeline`], whose optional `step` is in `rows`.
+pub fn transform_rows(
+    container: &OwnedN4a,
+    mut rows: Value,
+    library: &Path,
+    run_id: &str,
+) -> ActionResult<Value> {
+    let step = rows.as_object_mut().and_then(|rows| rows.remove("step"));
+    let step = asked_step(step.as_ref()).map_err(NativeActionError::Record)?;
+    let stored = read_stored_training(container, container.memory_budget())?;
+    let ids = match rows.get("dataset") {
+        Some(dataset) => &dataset["dataset"]["sample_ids"],
+        None => &rows["sample_ids"],
+    };
+    let ids = ids.as_array().into_iter().flatten();
+    let ids = ids.filter_map(Value::as_str).map(str::to_owned);
+    let predict =
+        || predict_rows(container, &rows, library, run_id).map_err(|error| error.to_string());
+    let answer = StoredSteps::of(stored.fit.plan()).rows(step, &ids.collect::<Vec<_>>(), predict);
+    answer.map_err(NativeActionError::Record)
+}
+
+/// The steps before the model of an archive: those that `results-read` gives with `steps` for the
+/// record of a run.
+pub fn model_steps(container: &OwnedN4a) -> ActionResult<Vec<Value>> {
+    let stored = read_stored_training(container, container.memory_budget())?;
+    Ok(StoredSteps::of(stored.fit.plan()).describe())
+}
+
+/// The fitted object of the step `node`, as the host of its operator stored it. A step of Methods
+/// has no such object, and gives `None`. A step on the target is fitted with the model that it
+/// leads to.
+pub fn host_step(model: ModelSource<'_>, node: &str) -> ActionResult<Option<StateBytes>> {
+    let (stored, package);
+    let (graph, states) = match model {
+        ModelSource::Archive(container) => {
+            stored = read_stored_training(container, container.memory_budget())?;
+            (&stored.fit.plan().graph_plan.graph, stored.fit.states())
+        }
+        ModelSource::Run(run) => {
+            package = crate::native_pipeline_contract::validate_pipeline(run)
+                .map_err(NativeActionError::Record)?;
+            let bundle = &package.execution_bundle;
+            let records = bundle.refit_artifacts.iter();
+            let records = records.filter(|record| record.fold_id.is_none());
+            let states = records.map(|own| (own, &bundle.raw_artifact_payloads[&own.artifact.id]));
+            (&package.effective_plan.graph_plan.graph, states.collect())
+        }
+    };
+    let (owner, place) = state_of(graph, node)
+        .ok_or_else(|| NativeActionError::Record(format!("this model has no step `{node}`")))?;
+    let state = states.into_iter().find(|(own, _)| {
+        own.node_id == *owner && crate::methods::target_state_index(&own.artifact) == place
+    });
+    let host = crate::methods::host::HOST_ESTIMATOR_ARTIFACT_KIND;
+    let state = state.filter(|(own, _)| own.artifact.kind == host);
+    Ok(state.map(|(_, state)| state.clone()))
+}
+
+/// The node that keeps the fitted state of a step, and the place of a step on the target.
+fn state_of<'a>(graph: &'a GraphSpec, node: &str) -> Option<(&'a NodeId, Option<usize>)> {
+    let find = |id: &str| graph.nodes.iter().find(|node| node.id.as_str() == id);
+    let on_target = |node: &NodeSpec| node.kind == NodeKind::YTransform;
+    let mut at = find(node)?;
+    if !on_target(at) {
+        return Some((&at.id, None));
+    }
+    let mut before = 0;
+    let mut first = at;
+    while let Some(edge) = graph
+        .edges
+        .iter()
+        .find(|edge| edge.target.node_id == first.id)
+    {
+        first = find(edge.source.node_id.as_str())?;
+        before += 1;
+    }
+    while on_target(at) {
+        let edge = graph
+            .edges
+            .iter()
+            .find(|edge| edge.source.node_id == at.id)?;
+        at = find(edge.target.node_id.as_str())?;
+    }
+    Some((&at.id, Some(before)))
 }
 
 fn predicted(rows: usize) -> Value {

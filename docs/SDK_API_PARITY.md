@@ -143,6 +143,7 @@ its intervals is marked `invalidated`: the coverage is then a measure, not a pro
 
 | Task | Python | R | MATLAB/Octave | JavaScript |
 | --- | --- | --- | --- | --- |
+| New rows after the fitted steps of a pipeline or an archive (command `pipeline-transform`) | `nirs4all.transform`, `core.NativePipeline.transform` | — | `pipelineTransform` | `pipelineTransform` |
 | SHAP values of the predictions of a pipeline or an archive (command `pipeline-explain`) | `nirs4all.explain`, `core.NativePipeline.explain` | `nirs4all_pipeline_explain` | `pipelineExplain` | `pipelineExplain` in Node.js. A page refuses it. |
 | Linear SHAP values from the coefficients of a model (`diagnostics.explain.linear_shap`) | `nirs4all.explain` | `nirs4all_run_numerical_procedure` | `runNumericalProcedure` | `runBrowserNumericalProcedure` |
 

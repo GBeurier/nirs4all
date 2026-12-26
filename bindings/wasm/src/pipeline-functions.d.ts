@@ -42,6 +42,15 @@ export interface ResultRequest {
   n?: number; metric?: string; partition?: string; scope?: 'cv' | 'folds' | 'refit'; group_by?: string | string[];
   ascending?: boolean; aggregate?: string; arrays?: boolean; filters?: Record<string, unknown>; naming?: string;
 }
+export interface PipelineStep {
+  node: string; kind: string; name: string; operator: string; params: Record<string, unknown>; seed: number | null;
+  branch: string | null; sources: string[] | null;
+}
+/** Rows after a step. The columns of the sources stand side by side in `values`. */
+export interface StepTable {
+  node: string; name: string | null; branch: string | null; sample_ids: string[]; values: (number | null)[][];
+  sources: { name: string | null; columns: number; feature_names: (string | null)[] | null; unit: string | null; coordinates: number[] | null }[];
+}
 type Model = NativePipeline | BrowserNativePipeline;
 type Results = Model | PipelineRuns;
 /** Read the scored rows: the best ones by the validation score (`top`), or those with the values of `filters` (`query`). */
@@ -50,11 +59,16 @@ export function pipelineResults(object: Results, name?: 'top' | 'query', request
  * warnings, the notices and the failed recipes, `validate` the scores that are not numbers. `classes` are those of the
  * final model, in the order of its probabilities. */
 export function pipelineResults(object: Results, name: 'classes'): Promise<Array<string | number>>;
+/** The steps of the final model before its models. A step of the kind `y_transform` is on the target. */
+export function pipelineResults(object: Results, name: 'steps'): Promise<PipelineStep[]>;
 export function pipelineResults(object: Results, name: 'best' | 'report' | 'models' | 'notes' | 'validate', request?: ResultRequest): Promise<any>;
 /** The final model of the pipeline that a row names, or one of `runIds`. Without it, the run of the best model. */
 export function pipelineModel<T extends Results>(object: T, row?: string | { run_id?: string; variant_id?: string; model_id?: string; model_name?: string }): Promise<T extends Model ? T : NativePipeline>;
 /** Save the results and the model of a run as an experiment, which a workspace imports. */
 export function pipelineSave(model: NativePipeline, directory: string): Promise<Record<string, unknown>>;
+/** New rows after the fitted steps of a model: as each model of the pipeline reads them, or as `step` gives them. `step` is
+ * the name or the `node` of one of `pipelineResults(run, 'steps')`. */
+export function pipelineTransform(model: Results | FittedModel | ModelFile, X: Rows, options?: NativePipelineOptions & RowNames & { step?: string }): Promise<{ tables: StepTable[]; warnings: string[] }>;
 /** SHAP values of the predictions, in a `nirs4all.explanation.v1` record. */
 export function pipelineExplain(model: Results | ModelFile, X: Rows, options?: NativePipelineOptions & RowNames & { explain?: ExplainOptions }): Promise<Record<string, unknown>>;
 

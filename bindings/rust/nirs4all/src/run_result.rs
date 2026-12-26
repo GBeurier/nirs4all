@@ -385,23 +385,28 @@ fn join_name(node: &NodeSpec, models: &[String]) -> String {
     }
 }
 
+/// Name, operator, parameters and seed of a step or of a model. `None` for a join, which has no
+/// operator.
+pub(crate) fn described(node: &NodeSpec, seed: &Value) -> Option<Value> {
+    let reference = match &node.operator {
+        Some(Value::String(name)) => name.clone(),
+        Some(Value::Object(fields)) => fields.get("class")?.as_str()?.to_owned(),
+        _ => return None,
+    };
+    let given = node.metadata.get("dsl_name").and_then(Value::as_str);
+    let short = reference.rsplit(['.', ':']).next().map(str::to_owned);
+    let name = given.map(str::to_owned).or(short);
+    let params = node.params.iter();
+    let params = params.filter(|(_, value)| **value != crate::methods::host::not_given());
+    let params = params.collect::<BTreeMap<_, _>>();
+    Some(json!({"name": name, "operator": reference, "params": params, "seed": seed}))
+}
+
 /// The models of the run: name, operator, parameters and the steps before each one.
 fn models(graph: &GraphSpec, reports: &Reports<'_>, seeds: &Value) -> Map<String, Value> {
     let operator = |node: &NodeId| {
         let node = graph.nodes.iter().find(|other| other.id == *node)?;
-        let seed = &seeds[node.id.as_str()];
-        let reference = match &node.operator {
-            Some(Value::String(name)) => name.clone(),
-            Some(Value::Object(fields)) => fields.get("class")?.as_str()?.to_owned(),
-            _ => return None,
-        };
-        let given = node.metadata.get("dsl_name").and_then(Value::as_str);
-        let short = reference.rsplit(['.', ':']).next().map(str::to_owned);
-        let name = given.map(str::to_owned).or(short);
-        let params = node.params.iter();
-        let params = params.filter(|(_, value)| **value != crate::methods::host::not_given());
-        let params = params.collect::<BTreeMap<_, _>>();
-        Some(json!({"name": name, "operator": reference, "params": params, "seed": seed}))
+        described(node, &seeds[node.id.as_str()])
     };
     let mut found = Map::new();
     for key in reports.keys() {
