@@ -116,7 +116,7 @@ class SklearnHost:
         cls = found if isinstance(found, type) else type(found)
         bases = {base.__name__ for base in cls.__mro__}
         capabilities = ["column_aligned"] if "OneToOneFeatureMixin" in bases else []
-        capabilities += ["inverse_transform"] if hasattr(found, "inverse_transform") else []
+        capabilities += [name for name in ("inverse_transform", "predict_proba") if hasattr(found, name)]
         if role == "splitter":
             inputs = {"y": "optional", "groups": "required" if "GroupsConsumerMixin" in bases else "none"}
         else:

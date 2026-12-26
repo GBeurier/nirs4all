@@ -2,6 +2,7 @@
 //! trials. This module gives it the Methods optimiser and controllers.
 use super::*;
 use crate::methods::controllers::hpo::{create_options, create_space};
+use crate::methods::host;
 use crate::methods_contracts::{N4mManifest, N4mManifestMethod};
 use dag_ml_core::hpo::{
     HpoCategory, HpoDirection, HpoMetric, HpoOptimizerConfig, HpoParameter, HpoPruner,
@@ -112,17 +113,19 @@ pub(crate) fn scope_optimizer() -> impl FnMut(
     }
 }
 
-/// The Methods model with these parameters.
+/// The model with these parameters, of Methods or of a host of the session.
 fn method(
     manifest: &N4mManifest,
     params: Option<&BTreeMap<String, Value>>,
 ) -> dag_ml_core::Result<N4mManifestMethod> {
     let id = params.and_then(|params| params.get("method_id")?.as_str());
-    let mut methods = manifest.methods.iter();
-    let method = methods.find(|method| Some(method.method_id.as_str()) == id);
-    method
-        .cloned()
-        .ok_or_else(|| owner("a structure has no Methods model"))
+    let id = id.ok_or_else(|| owner("a structure has no model"))?;
+    if let Some(method) = manifest.methods.iter().find(|one| one.method_id == id) {
+        return Ok(method.clone());
+    }
+    let hosted = host::host_session().map(|session| host::host_method(&session, id));
+    let hosted = hosted.transpose().map_err(owner)?.flatten();
+    hosted.ok_or_else(|| owner(format!("no library has the model `{id}`")))
 }
 
 impl Proposals {
