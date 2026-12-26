@@ -570,8 +570,18 @@ fn an_augmenter_reads_the_wavelengths_in_nm_when_the_spectra_have_them() {
         {"model": {"class": RIDGE, "params": {"alpha": 1.0, "scale_x": false}}}]);
     let of_falling = [1.0266724190424728, -1.299321851930317, -0.27253329868476894];
     for (axis, expected) in [
-        (None, [1.1482882643941448, -1.8786002077112405, -0.13611998956057902]),
-        (Some(("nm", nm.to_vec())), [1.1412614423268435, -2.1198107239156387, -0.0107362680269103]),
+        (
+            None,
+            [
+                1.1482882643941448,
+                -1.8786002077112405,
+                -0.13611998956057902,
+            ],
+        ),
+        (
+            Some(("nm", nm.to_vec())),
+            [1.1412614423268435, -2.1198107239156387, -0.0107362680269103],
+        ),
         (Some(("nm", falling)), of_falling),
         (Some(("cm-1", wavenumbers)), of_falling),
     ] {

@@ -26,6 +26,10 @@
   A fold that the user declared keeps its name.
 - A method that requires the axis of the spectra, such as `resampler`, reads the axis of the
   dataset when `fit_inputs` does not name another one.
+- The steps after `feature_augmentation` change each view alone, and `action` has its three
+  meanings: `add` gives new views of every view, `extend` of the first one, and `replace`
+  leaves the earlier views as they are. They read all views as one long spectrum, so an SNV
+  after it gave other numbers, and the three actions gave the same model.
 - An augmenter of Methods that can use the wavelengths, such as `linear_drift`,
   `wavelength_shift` or `local_warp`, reads those of the spectra. They took the channel
   numbers, so a drift of 0.01 per nm became a drift of 0.01 per channel. Core gives every

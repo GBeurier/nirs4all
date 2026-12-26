@@ -7871,7 +7871,12 @@ impl RuntimeController for MethodsFeatureJoinController {
         };
         let joined = match rows {
             Some(joined) => joined,
-            None => join_columns(&branches)?,
+            None => {
+                let mut joined = join_columns(&branches)?;
+                let node = &task.node_plan.node_id;
+                self.shared.name_views(node, &branches, &mut joined.layout);
+                joined
+            }
         };
         let blocks = serde_json::json!(inputs.iter().zip(&column_counts).map(|(input, count)| serde_json::json!({"branch_id":input.branch_id,"column_count":count})).collect::<Vec<_>>());
         let before = format!(

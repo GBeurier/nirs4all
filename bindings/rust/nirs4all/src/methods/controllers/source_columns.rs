@@ -4,24 +4,31 @@
 
 use super::*;
 use crate::methods::SourceColumns;
-use dag_ml_core::{GraphSpec, NodeId, PortKind, DSL_SOURCES_METADATA_KEY};
+use dag_ml_core::{GraphSpec, NodeId, PortKind, DSL_SOURCES_METADATA_KEY, DSL_VIEWS_METADATA_KEY};
 
-/// The source that each data input takes, and the sources that an augmentation changes one by
-/// one.
+/// The source that each data input takes, the sources that an augmentation changes one by one,
+/// and the names of the views that a join gives to the next steps.
 #[derive(Default)]
 pub(super) struct NodeSources {
     inputs: BTreeMap<(NodeId, String), String>,
     apart: BTreeMap<NodeId, Vec<String>>,
+    views: BTreeMap<NodeId, Vec<String>>,
 }
 
 impl NodeSources {
     pub(super) fn of(graph: &GraphSpec) -> Self {
         let mut found = Self::default();
         for node in &graph.nodes {
-            let names = node.metadata.get(DSL_SOURCES_METADATA_KEY);
-            let names = names.and_then(serde_json::Value::as_array);
-            let names = names.into_iter().flatten().filter_map(|name| name.as_str());
-            let names = names.map(str::to_owned).collect::<Vec<_>>();
+            let names = |key: &str| {
+                let names = node.metadata.get(key).and_then(serde_json::Value::as_array);
+                let names = names.into_iter().flatten().filter_map(|name| name.as_str());
+                names.map(str::to_owned).collect::<Vec<_>>()
+            };
+            let views = names(DSL_VIEWS_METADATA_KEY);
+            if !views.is_empty() {
+                found.views.insert(node.id.clone(), views);
+            }
+            let names = names(DSL_SOURCES_METADATA_KEY);
             let ports = node.ports.inputs.iter();
             let ports = ports.filter(|port| port.kind == PortKind::Data);
             if ports.clone().count() == names.len() {
@@ -49,6 +56,21 @@ impl SharedState {
         match self.node_sources.inputs.get(&input) {
             Some(name) => one_source(&features, name),
             None => Ok(features),
+        }
+    }
+
+    /// Name the views of a join, so that the next steps can read each one alone.
+    pub(super) fn name_views(
+        &self,
+        node: &NodeId,
+        branches: &[Arc<FeatureSet>],
+        joined: &mut Layout,
+    ) {
+        if let Some(names) = self.node_sources.views.get(node) {
+            let views = names.iter().map(String::as_str).zip(branches);
+            joined.sources = joined_as(
+                views.map(|(name, branch)| (name, branch.fit.x.cols, branch.layout.source_axis())),
+            );
         }
     }
 
@@ -115,22 +137,32 @@ fn one_source(features: &Arc<FeatureSet>, name: &str) -> Result<Arc<FeatureSet>>
 /// The sources of joined columns, and the axis when they come from one input. No source when an
 /// input holds the columns of several.
 pub(super) fn joined(branches: &[Arc<FeatureSet>]) -> Vec<SourceColumns> {
-    let mut sources: Vec<SourceColumns> = Vec::new();
+    let mut named = Vec::with_capacity(branches.len());
     for branch in branches {
         let [source] = branch.layout.sources.as_slice() else {
             return Vec::new();
         };
-        let columns = branch.fit.x.cols;
-        match sources.last_mut().filter(|last| last.name == source.name) {
+        let axis = branch.layout.derived_axis.clone();
+        named.push((source.name.as_str(), branch.fit.x.cols, axis));
+    }
+    joined_as(named.into_iter())
+}
+
+type Axis = Option<Arc<(String, Vec<f64>)>>;
+
+fn joined_as<'a>(inputs: impl Iterator<Item = (&'a str, usize, Axis)>) -> Vec<SourceColumns> {
+    let mut sources: Vec<SourceColumns> = Vec::new();
+    for (name, columns, axis) in inputs {
+        match sources.last_mut().filter(|last| last.name == name) {
             // The views of one source repeat its coordinates.
             Some(last) => {
                 last.columns += columns;
                 last.axis = None;
             }
             None => sources.push(SourceColumns {
-                name: source.name.clone(),
+                name: name.to_owned(),
                 columns,
-                axis: branch.layout.derived_axis.clone(),
+                axis,
             }),
         }
     }

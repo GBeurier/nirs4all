@@ -536,6 +536,19 @@ impl Layout {
         }
     }
 
+    /// The unit and the coordinates of the columns, when they still have them.
+    pub(super) fn source_axis(&self) -> Option<Arc<(String, Vec<f64>)>> {
+        let whole = AxisRef::Source {
+            source: true,
+            unit: None,
+        };
+        let axis = self.derived_axis.clone();
+        axis.or_else(|| {
+            let (unit, values) = self.axis_values(&whole).ok()?;
+            Some(Arc::new((unit.to_owned(), values)))
+        })
+    }
+
     /// The layout on which an augmenter reads the wavelengths of the spectra, and true when
     /// its columns are in the reverse order. The augmenters of Methods read rising
     /// wavelengths in nm; spectra often come in cm-1 or in falling order.
