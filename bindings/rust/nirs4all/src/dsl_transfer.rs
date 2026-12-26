@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use dag_ml_core::runtime::NumericMatrix;
+use dag_ml_core::DslTransferStep;
 use nirs4all_io_core::public_dataset as io;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -235,47 +236,21 @@ fn rows(record: &Value, source: &Value, partition: &str) -> Result<NumericMatrix
 }
 
 pub(super) struct Choice {
+    /// The steps to write in the recipe.
+    pub steps: Vec<Value>,
     /// What was compared, for the metadata of the run.
     pub record: Value,
     pub warnings: Vec<String>,
 }
 
-/// The steps of a recipe that is a list, or has the list in `pipeline`.
-fn steps(dsl: &mut Value) -> Option<&mut Vec<Value>> {
-    match dsl {
-        Value::Array(steps) => Some(steps),
-        dsl => dsl.get_mut("pipeline")?.as_array_mut(),
-    }
-}
-
-/// Whether the recipe has the step, wherever a branch or a generator put it.
-fn holds(recipe: &Value) -> bool {
-    match recipe {
-        Value::Object(fields) => fields.contains_key(STEP) || fields.values().any(holds),
-        Value::Array(items) => items.iter().any(holds),
-        _ => false,
-    }
-}
-
-/// Replace the step `auto_transfer_preproc` of the recipe by the steps that it chooses.
+/// Compare the steps that can take the place of `auto_transfer_preproc`.
 pub(super) fn choose(
-    dsl: &mut Value,
+    asked: &DslTransferStep,
     dataset: &Value,
     source_id: &str,
     library: &Path,
-) -> Result<Option<Choice>, String> {
-    if !holds(dsl) {
-        return Ok(None);
-    }
-    let own = |step: &Value| step.get(STEP).is_some();
-    let list = steps(dsl).filter(|list| list.iter().filter(|step| own(step)).count() == 1);
-    let Some((list, at)) = list.and_then(|list| list.iter().position(own).map(|at| (list, at)))
-    else {
-        return Err(format!(
-            "`{STEP}` is one step of the pipeline itself, not of a branch or of a generator"
-        ));
-    };
-    let options = match &list[at][STEP] {
+) -> Result<Choice, String> {
+    let options = match &asked.options {
         Value::Null => json!({}),
         options => options.clone(),
     };
@@ -294,23 +269,7 @@ pub(super) fn choose(
         ));
     }
     // The candidates are compared after the steps before them.
-    let mut before = Vec::new();
-    for step in &list[..at] {
-        let fields = step.as_object();
-        if step.is_null()
-            || fields.is_some_and(|f| f.contains_key("split") || f.contains_key("y_processing"))
-        {
-            continue;
-        }
-        if step.is_string() || step.is_array() || step["class"].is_string() {
-            before.extend(chain(step));
-        } else {
-            return Err(format!(
-                "`{STEP}` compares its candidates after plain steps only; write it before {step}"
-            ));
-        }
-    }
-
+    let before = asked.before.iter().flat_map(chain).collect::<Vec<_>>();
     let record = io::normalize_dataset(dataset)?;
     let sources = record["dataset"]["sources"].as_array();
     let sources = sources
@@ -420,8 +379,11 @@ pub(super) fn choose(
         "n_train": train.rows, "n_test": test.rows, "raw": raw,
         "chosen": chosen, "ranking": described.collect::<Vec<_>>(),
     });
-    list.splice(at..=at, new);
-    Ok(Some(Choice { record, warnings }))
+    Ok(Choice {
+        steps: new,
+        record,
+        warnings,
+    })
 }
 
 /// Compare the candidates alone, without a run: `dataset`, `options` of the step and the
@@ -439,14 +401,17 @@ pub fn transfer_choice(request: &Value, library: &Path) -> Result<Value, String>
             "transfer-choice takes `dataset`, `options` and `source_id`, not `{key}`"
         ));
     }
-    let mut steps = json!([{STEP: request["options"]}]);
+    let asked = DslTransferStep {
+        options: request["options"].clone(),
+        ..Default::default()
+    };
     let source_id = request["source_id"].as_str().unwrap_or_default();
-    let choice = choose(&mut steps, &request["dataset"], source_id, library)?;
     let Choice {
+        steps,
         mut record,
         warnings,
-    } = choice.ok_or("no step to choose")?;
-    record["pipeline"] = steps;
+    } = choose(&asked, &request["dataset"], source_id, library)?;
+    record["pipeline"] = json!(steps);
     record["warnings"] = json!(warnings);
     Ok(record)
 }

@@ -653,10 +653,16 @@ fn fit_dsl_fields(
             host::bind_references(choices, &session, &mut hosted)?;
         }
     }
-    let steps = &mut recipe["pipeline"]["dsl"];
-    let transfer = super::dsl_transfer::choose(steps, dataset, source_id, library)?;
     let mut input: Input = Deserialize::deserialize(&recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
+    let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
+    let transfer = needs.transfer.as_ref();
+    let transfer = transfer.map(|step| dsl_transfer::choose(step, dataset, source_id, library));
+    let transfer = transfer.transpose()?;
+    if let Some(transfer) = &transfer {
+        let chosen = input.pipeline.with_transfer_steps(&transfer.steps);
+        input.pipeline = chosen.map_err(|e| e.to_string())?;
+    }
     let groups = input.pipeline.split_groups().map_err(|e| e.to_string())?;
     let mut given = Cow::Borrowed(dataset);
     if !groups.is_empty() {
