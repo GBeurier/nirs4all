@@ -10,9 +10,3 @@ def is_fold_file(split: Any) -> bool:
     from nirs4all_io import fold_file_format
 
     return isinstance(split, str) and fold_file_format(split) is not None
-
-
-class FoldFileParser:
-    """The extensions that ``nirs4all.config.validator`` reads. Delete it when the validator calls ``is_fold_file``."""
-
-    SUPPORTED_EXTENSIONS = {".csv", ".json", ".yaml", ".yml", ".txt"}

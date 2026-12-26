@@ -455,7 +455,7 @@ def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
 
     A text names a class where a step or its operator is expected (``is_step``), and is a plain value elsewhere.
     """
-    from nirs4all.controllers.splitters.fold_file_loader import FoldFileParser
+    from nirs4all.controllers.splitters.fold_file_loader import is_fold_file
     from nirs4all.pipeline.config import component_serialization as components
     from nirs4all.pipeline.config._generator.keywords import ALL_KEYWORDS, GENERATION_KEYWORDS
     from nirs4all.pipeline.config.generator import expand_spec_iter
@@ -475,7 +475,7 @@ def _component_errors(node: Any, is_step: bool = True) -> Iterator[str]:
             if key not in components._DESCRIPTIVE_KEYS:
                 holds_steps = key in ("model", "preprocessing", "y_processing", "branch", "steps") or key in steps_of_choices
                 if key == "split":
-                    holds_steps = not (isinstance(value, str) and Path(value).suffix.lower() in FoldFileParser.SUPPORTED_EXTENSIONS)
+                    holds_steps = not is_fold_file(value)
                 children.append((value, is_step and holds_steps))
     errors = [error for child, holds_steps in children for error in _component_errors(child, holds_steps)]
     yield from errors
