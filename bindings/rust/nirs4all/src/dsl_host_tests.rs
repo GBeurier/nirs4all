@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::methods::host::{
-    with_hosts, Host, HostAction, HostAnswer, HostCall, HostError, HostOperator,
+    with_hosts, FewerComponents, Host, HostAction, HostAnswer, HostCall, HostError, HostOperator,
 };
 use dag_ml_core::runtime::NumericMatrix;
 
@@ -25,7 +25,7 @@ const CENTER: &str = "toy:lib.Center";
 /// first cell is below the mean, `lib.Root` is a square root and `lib.LowTarget` those whose target is,
 /// `lib.Noise` predicts its seed, `lib.Nearest` is a classifier with the nearest class
 /// mean, `lib.Net` is one of these two after its role, `lib.Halves` splits in two,
-/// `lib.Broken` refuses. `lib.Own` doubles the rows of its fit and leaves the others. `lib.Read` makes the sum of an image, or the number and one mark for
+/// `lib.Broken` refuses. `lib.Few` is a line that was asked for two components. `lib.Own` doubles the rows of its fit and leaves the others. `lib.Read` makes the sum of an image, or the number and one mark for
 /// "clay" of each row of a table. `lib.Fusion` is a line that takes its sources apart.
 struct Toy {
     language: &'static str,
@@ -76,7 +76,7 @@ fn operator(name: &str) -> Option<Value> {
             json!([]),
             json!({"x": "none", "y": "none", "metadata": "required"}),
         ),
-        "lib.Line" | "lib.Noise" | "lib.Broken" => (
+        "lib.Line" | "lib.Few" | "lib.Noise" | "lib.Broken" => (
             "regressor",
             json!(["warm_start"][usize::from(name != "lib.Line")..]),
             json!({"y": "required", "sample_weight": "optional"}),
@@ -105,7 +105,7 @@ fn operator(name: &str) -> Option<Value> {
 fn acting<'a>(call: &HostCall<'a>) -> &'a str {
     match (call.operator, call.task.role) {
         ("lib.Net", Some("classifier")) => "lib.Nearest",
-        ("lib.Net", Some("regressor")) | ("lib.Fusion", _) => "lib.Line",
+        ("lib.Net", Some("regressor")) | ("lib.Fusion" | "lib.Few", _) => "lib.Line",
         ("lib.Net", role) => panic!("{role:?}"),
         (operator, _) => operator,
     }
@@ -177,6 +177,11 @@ impl Toy {
                 })
             }
         };
+        answer.components = (call.operator == "lib.Few").then(|| FewerComponents {
+            model: "Few".into(),
+            asked: 2,
+            found: 1,
+        });
         let mut models = self.models.lock().unwrap();
         // A handle stays unique after a release.
         let handle = self.calls.lock().unwrap().len() as u64;
@@ -431,6 +436,15 @@ fn a_host_step_takes_every_place_of_a_step() {
         );
         assert!(!calls(&toy, "transform").is_empty());
     }
+}
+
+#[test]
+fn a_model_with_fewer_components_than_asked_is_named_with_its_fits() {
+    let record = hosted(&toy("toy"), json!(["toy:lib.Few"]), &data(), json!({})).unwrap();
+    let said = warnings(&record);
+    let said = said.iter().find(|text| text.starts_with("Few"));
+    let expected = "Few(n_components=2) finds only 1 component in its training rows: in fold 0, in fold 1, in fold 2, in the final model. ";
+    assert!(said.unwrap().starts_with(expected), "{said:?}");
 }
 
 /// An operator without the key of its step has the one of its role.

@@ -1744,9 +1744,9 @@ fn training_result_view(values: &BTreeMap<String, OsString>) -> Result<()> {
             "validation_level": "native_model_projection", "label_provenance": "transport_only",
     });
     // The class numbers of the rows are positions in this list.
-    let classes = package.output_bindings[0].class_labels.concat();
-    if !classes.is_empty() {
-        view["class_labels"] = json!(classes);
+    let classes = &package.output_bindings[0].class_labels;
+    if classes.iter().any(|names| !names.is_empty()) {
+        view["class_labels"] = crate::pipeline_workflow::listed_classes(classes);
     }
     emit_json(values, &view)
 }

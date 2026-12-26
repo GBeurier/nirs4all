@@ -614,14 +614,13 @@ def expanded_recipes(root: Path, anchors: Path) -> None:
         best = int(np.argmin(scores))
         assert best > 0, (name, "a run that keeps the first pipeline must fail", scores)
         _, chain, model = pipelines[best]
-        refit = kept if split is held_out else everything
         out = {
             "provenance": provenance("NumPy preprocessing, scikit-learn model, pipelines written by the tool"),
             "selection": {"ranked_scores": sorted(scores)},
             "pipelines": [{"steps": label, "rmse": score} for score, label, _ in runs],
             "selected_pipeline": best,
             "oof": {ids[i]: float(v) for i, v in sorted(runs[best][2].items())},
-            "replay": {"sample_ids": query["sample_ids"], "values": predict(chain, model, refit, np.asarray(query["x"], dtype=float)).tolist()},
+            "replay": {"sample_ids": query["sample_ids"], "values": predict(chain, model, everything, np.asarray(query["x"], dtype=float)).tolist()},
         }
         if split is held_out:
             out["folds"] = [sorted(ids[i] for i in held_out[0][1])]

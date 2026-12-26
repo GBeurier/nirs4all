@@ -62,6 +62,9 @@ struct Input {
     search_checkpoint: Option<Value>,
     /// Scores by sample beside the scores by row.
     aggregate: Option<Aggregate>,
+    /// The metadata column with the sample of each row, whose names are the `origin_ids`. The
+    /// training rows without a name stay in one part of each fold.
+    repetition: Option<String>,
     /// Whether the results name the charts of the recipe, which the host draws.
     #[serde(default)]
     charts: bool,
@@ -73,7 +76,7 @@ struct Input {
 pub(crate) const LEARNED_TASK: &str = "learned_task";
 /// The classes of each target that the training rows have, when they are numbers. The names of
 /// other classes are in the output of the model.
-const CLASS_VALUES: &str = "class_values";
+pub(crate) const CLASS_VALUES: &str = "class_values";
 
 struct Catalog {
     manifest: N4mManifest,
@@ -890,6 +893,13 @@ fn fit_dsl_fields(
         let declared = nirs4all_io_core::public_dataset::declare_groups(record, &groups);
         warnings.extend(declared.map_err(|reason| format!("`group_by`: {reason}"))?);
     }
+    let samples = input.repetition.iter().filter(|_| groups.is_empty());
+    let samples = samples.cloned().collect::<Vec<_>>();
+    let ungrouped = given["dataset"]["groups"].is_null();
+    let unnamed = super::dsl_groups::join_unnamed_samples(given.to_mut(), &samples)?;
+    let joined = ungrouped && unnamed.is_some();
+    let groups = if joined { samples } else { groups };
+    warnings.extend(unnamed);
     if let Some(transfer) = &transfer {
         warnings.extend(transfer.warnings.clone());
     }
@@ -1331,6 +1341,10 @@ fn fit_dsl_fields(
     let top_k = input.pipeline.refit.top_k();
     let (mut training, others) =
         execute_ranked_training(&provider, library, run_id, &request, top_k)?;
+    let ranks = others
+        .iter()
+        .map(|member| member.request.options.selection.requested_rank);
+    let ranks = Vec::from_iter(ranks.flatten());
     let others = Vec::from_iter(others.into_iter().map(|member| member.outcome));
     if let Some(search) = search {
         training = search.describe(training).map_err(|e| e.to_string())?;
@@ -1354,7 +1368,8 @@ fn fit_dsl_fields(
         .outputs
         .first()
         .map(|output| &output.binding.target_names);
-    let class_names = class_names.and_then(|names| provider.categories(names.first()?));
+    let class_names = class_names.into_iter().flatten();
+    let class_names = class_names.map(|name| provider.categories(name).unwrap_or_default());
     notices.extend(crate::run_options::checkpoint_notice());
     let mut results = crate::run_result::run_results(
         &training,
@@ -1366,7 +1381,7 @@ fn fit_dsl_fields(
             metadata: &features.dataset["dataset"]["metadata"],
             feature_count: provider.feature_count(),
             others: &others,
-            class_names: class_names.unwrap_or_default(),
+            class_names: class_names.collect(),
             seed_notice: host::host_session().and_then(|session| session.notice()),
             notices,
         },
@@ -1383,6 +1398,7 @@ fn fit_dsl_fields(
         .into_iter()
         .flatten();
     results.manifest["run"]["shapes"] = json!(shapes.collect::<BTreeMap<_, _>>());
+    results.manifest["run"]["widths"] = crate::run_result::widths(shown.widths());
     if !charts.is_empty() {
         results.manifest["run"]["charts"] = json!(charts);
     }
@@ -1447,7 +1463,7 @@ fn fit_dsl_fields(
         run["charts"] = json!(pictures);
     }
     if !others.is_empty() {
-        let others = (2..).zip(&others);
+        let others = ranks.iter().zip(&others);
         let others =
             others.map(|(rank, member)| record(member, format!("package:{run_id}:rank:{rank}")));
         run["other_refits"] = others.collect::<Result<_, _>>()?;

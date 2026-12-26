@@ -490,6 +490,8 @@ A prediction of such a model has two more keys:
 | `class_labels` | The name of each class number, from 0. It is also the order of the probability columns |
 
 The other values of the answer stay numbers: `1` is the second name of `class_labels`.
+With several targets, `labels` has one list of names for each row, and `class_labels` one list
+for each target. `class_names` of a result row has the same form.
 When the classes are numbers, there is no `labels`, and `class_labels` has these numbers beside
 the probabilities.
 In the example, `class_labels` is `["Oat", "wheat", "épeautre"]`: the names of the
@@ -611,7 +613,7 @@ One request runs each recipe on each dataset. It has `datasets` and `pipelines` 
 }
 ```
 
-An item of `datasets` can also have `folds`, `refit_scope`, `aggregate` and `operands`. The answer is
+An item of `datasets` can also have `folds`, `refit_scope`, `aggregate`, `repetition` and `operands`. The answer is
 `{"schema": "nirs4all.pipeline-runs.v1", "schema_version": 1, "runs": [...], "failed": [...], "warnings": [...]}`.
 `runs` has the complete record of each pair, the recipes of the first dataset first. The run IDs are
 the one of the request with the number of the pair: `.1`, `.2` and so on. When an operator fails in
@@ -892,6 +894,14 @@ only the test rows repeat a unit, the fits have nothing to weigh, and every meth
 `results` keeps one prediction for each row. The manifest has `independent_units` with the
 unit of each row, and a reader shows the scores by unit. `balance` and an augmentation that
 mixes targets are refused with units, and so is a second `sample_weight`.
+
+### Rows without the name of their sample
+
+`repetition`, beside `dataset`, is the metadata column that gives the `origin_ids`. A row without
+a name has an `origin_ids` value of its own, so it is one sample in the scores. As such rows can
+be scans of one sample, the training rows without a name stay in one part of each fold, and a
+warning gives their number. The `groups` of the dataset, or `group_by`, decide instead when
+the run has them.
 
 ### Scores by sample
 
