@@ -39,7 +39,11 @@ prediction = nirs4all.predict("model.n4a", X_new)
 | A folder, or a configuration file | `"new_data/"` |
 | A `SpectroDataset` or a `DatasetConfigs` | `DatasetConfigs("new_data/")` |
 
-The new data need the columns of the training data, in the same order. An array of another width is refused:
+**Files with a header line** are read by the names of the bands. Their order does not matter, and a band that the training
+data did not have is left out with a warning. A file that lacks a band is refused, and the message names this band.
+
+**An array** has no names, so its columns are read by position, with a warning when the training data had names. Give
+them in the order of the training. An array of another width is refused:
 
 ```python
 try:
