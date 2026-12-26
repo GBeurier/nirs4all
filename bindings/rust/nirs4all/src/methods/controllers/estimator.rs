@@ -69,7 +69,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use n4m::roles::{self, Estimator, FitInputs, ParamType, ParamValue, Params};
 use n4m::{Context, MatrixRef};
@@ -381,7 +381,7 @@ pub fn register_host_feature_store(
         kept: OnceLock::new(),
         fitted_classes: Mutex::default(),
         row_branches: graph.map(row_branch::row_branches).transpose()?,
-        row_labels: OnceLock::new(),
+        row_labels: RwLock::default(),
         node_sources: graph.map(NodeSources::of).unwrap_or_default(),
         borrowed_fits: Mutex::default(),
     });
@@ -738,7 +738,7 @@ struct SharedState {
     next_handle: AtomicU64,
     features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,
     exported: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
-    hydrated: Mutex<BTreeMap<u64, Vec<u8>>>,
+    hydrated: Mutex<BTreeMap<u64, Arc<[u8]>>>,
     /// Steps of a saved model that a REFIT loads instead of fitting them.
     kept: OnceLock<KeptStates>,
     // Same node/phase/fold take-once key as the linear classifier hook.
@@ -746,7 +746,7 @@ struct SharedState {
     fitted_classes: FittedClasses,
     /// The nodes of the branches that separate rows. None without a signed graph.
     row_branches: Option<BTreeMap<dag_ml_core::NodeId, RowBranch>>,
-    row_labels: OnceLock<RowLabels>,
+    row_labels: RwLock<Arc<RowLabels>>,
     node_sources: NodeSources,
     /// The `sample_augmentation` steps of the graph.
     augmentations: Vec<SampleAugmentation>,
@@ -1659,7 +1659,7 @@ impl MethodsEstimatorController {
         Ok((artifact, self.handle(HandleKind::Model)))
     }
 
-    /// The hydrated N4ME state of this node for PREDICT, consumed once.
+    /// The hydrated N4ME state of this node for PREDICT.
     fn hydrated_estimator(
         &self,
         task: &NodeTask,
@@ -1701,7 +1701,8 @@ impl MethodsEstimatorController {
             .hydrated
             .lock()
             .map_err(|_| lock_poisoned("hydrated N4ME"))?
-            .remove(&handle.handle)
+            .get(&handle.handle)
+            .cloned()
             .ok_or_else(|| missing("N4ME bytes hydrated by this controller registration"))?;
         method.import(context, &bytes).map_err(|error| {
             let library = &artifact.artifact.plugin_version;
@@ -3038,7 +3039,7 @@ impl RuntimeController for MethodsEstimatorController {
             .hydrated
             .lock()
             .map_err(|_| lock_poisoned("hydrated N4ME"))?
-            .insert(handle.handle, payload.to_vec());
+            .insert(handle.handle, payload.into());
         Ok(handle)
     }
 
@@ -3167,7 +3168,7 @@ mod tests {
             fitted_classes: Mutex::default(),
             row_branches: None,
             augmentations: Vec::new(),
-            row_labels: OnceLock::new(),
+            row_labels: RwLock::default(),
             node_sources: NodeSources::default(),
             borrowed_fits: Mutex::default(),
         });

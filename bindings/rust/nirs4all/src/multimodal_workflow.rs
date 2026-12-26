@@ -1,5 +1,6 @@
 //! Product transport composes Methods source encoders, IO assembly and DAG target models.
-use crate::pipeline_workflow::{validate_pipeline, NativePipelineRecipe};
+use crate::pipeline_workflow::dsl_sources::{read_matrix, Columns, NewRows};
+use crate::pipeline_workflow::{validate_pipeline, FittedPipeline, NativePipelineRecipe};
 use nirs4all_io_crate::core::public_dataset as io;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -314,6 +315,14 @@ pub fn predict_multimodal(record: &Value, library: &Path, run_id: &str) -> Resul
         serde_json::from_value(model["config"]["source_policies"].clone())
             .map_err(|e| e.to_string())?;
     let (matrix, provenance) = projections(&input, &policies, library)?;
+    let matrix = &matrix["dataset"];
+    let rows = NewRows {
+        sample_ids: Vec::deserialize(&matrix["sample_ids"]).map_err(|e| e.to_string())?,
+        x: read_matrix(&matrix["sources"][0]["array"]["values"])?,
+        metadata: Value::Null,
+        warnings: Vec::new(),
+        columns: Columns::default(),
+    };
     let mut results = Vec::new();
     for (index, entry) in model["target_models"]
         .as_array()
@@ -321,11 +330,9 @@ pub fn predict_multimodal(record: &Value, library: &Path, run_id: &str) -> Resul
         .iter()
         .enumerate()
     {
-        let replay = crate::pipeline_workflow::predict_pipeline(
-            &json!({"model":entry["model"],"sample_ids":matrix["dataset"]["sample_ids"],"x":matrix["dataset"]["sources"][0]["array"]["values"]}),
-            library,
-            &format!("{run_id}:target:{index}"),
-        )?;
+        let run_id = format!("{run_id}:target:{index}");
+        let mut model = FittedPipeline::open(&entry["model"], library, &run_id)?;
+        let replay = model.answer(rows.clone(), &run_id)?;
         results.push(json!({"target_name":entry["target_name"],"replay":replay}));
     }
     Ok(json!({"target_results":results,"prediction_projection_provenance":provenance}))

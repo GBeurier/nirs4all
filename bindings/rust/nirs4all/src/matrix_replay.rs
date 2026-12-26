@@ -1,5 +1,8 @@
 //! Shared target-free numeric replay for native and browser hosts.
+use std::sync::Arc;
+
 use super::*;
+use crate::methods::MethodsCohort;
 /// Typed current-cohort input accepted by the callback-free DAG-ML replay.
 pub struct MethodsArchivePredictRequest {
     pub request: TrainingReplayRequest,
@@ -55,7 +58,7 @@ pub(super) fn replay_error(detail: impl std::fmt::Display) -> NativeMethodsRepla
     NativeMethodsReplayError(detail.to_string())
 }
 
-pub(super) fn matrix_from_rows(
+pub(crate) fn matrix_from_rows(
     rows: Vec<Vec<f64>>,
     label: &str,
 ) -> Result<NumericMatrix, NativeMethodsReplayError> {
@@ -88,18 +91,71 @@ pub(crate) fn compose_methods_archive_matrix_predict(
     package: &PortablePredictorPackage,
     input: MethodsArchiveMatrixPredictRequest,
 ) -> Result<MethodsArchiveMatrixPredictComposition, NativeMethodsReplayError> {
-    compose_methods_matrix_predict(package, input, false, None)
-}
-
-pub(crate) fn compose_methods_matrix_predict(
-    package: &PortablePredictorPackage,
-    input: MethodsArchiveMatrixPredictRequest,
-    product_pipeline: bool,
-    metadata: Option<&serde_json::Value>,
-) -> Result<MethodsArchiveMatrixPredictComposition, NativeMethodsReplayError> {
     package.validate().map_err(|error| {
         replay_error(format!("DAG-ML rejected Core Archive V2 package: {error}"))
     })?;
+    let targets = package.output_bindings.first().map(|b| &b.target_names);
+    if let Some(targets) = targets.filter(|names| **names != input.expected_target_names) {
+        return Err(replay_error(format!(
+            "Archive V2 target order mismatch: expected {:?}, package binds {targets:?}",
+            input.expected_target_names
+        )));
+    }
+    let x = matrix_from_rows(input.x, "Archive V2 matrix prediction X")?;
+    x.validate("Archive V2 matrix prediction X")
+        .map_err(|error| replay_error(format!("DAG-ML rejected prediction X: {error}")))?;
+    let rows = MatrixRows {
+        sample_ids: input.sample_ids,
+        x,
+        metadata: None,
+        target_names: None,
+        request_id: input.request_id,
+        recorded: true,
+    };
+    let cohort = matrix_cohort(package, rows, false)?;
+    let binding = &package.output_bindings[0];
+    let methods_inputs = cohort.inputs.into_iter();
+    let methods_inputs = methods_inputs
+        .map(|(key, rows)| (key, Arc::unwrap_or_clone(rows)))
+        .collect::<BTreeMap<_, _>>();
+    let sample_ids = methods_inputs.values().next();
+    let sample_ids = sample_ids.map(|rows| rows.sample_ids.clone());
+    Ok(MethodsArchiveMatrixPredictComposition {
+        input: MethodsArchivePredictRequest {
+            request: cohort.request,
+            data_envelopes: cohort.envelopes,
+            methods_inputs,
+            methods_library_path: input.methods_library_path,
+            outcome_id: input.outcome_id,
+            run_id: input.run_id,
+            warnings: input.warnings,
+            diagnostics: input.diagnostics,
+        },
+        sample_ids: sample_ids.unwrap_or_default(),
+        target_names: binding.target_names.clone(),
+        output_binding_id: binding.binding_id.clone(),
+    })
+}
+
+/// New rows of one feature matrix.
+pub(crate) struct MatrixRows<'a> {
+    pub sample_ids: Vec<String>,
+    pub x: NumericMatrix,
+    /// The text columns that a branch reads.
+    pub metadata: Option<&'a serde_json::Value>,
+    /// The targets of the model, when they are not those of its output.
+    pub target_names: Option<Vec<String>>,
+    pub request_id: String,
+    /// The caller keeps the signed record, which names the content of the matrix.
+    pub recorded: bool,
+}
+
+/// The rows of a matrix under each data requirement of a validated package.
+pub(crate) fn matrix_cohort(
+    package: &PortablePredictorPackage,
+    rows: MatrixRows<'_>,
+    product_pipeline: bool,
+) -> Result<MethodsCohort, NativeMethodsReplayError> {
     let [binding] = package.output_bindings.as_slice() else {
         return Err(replay_error(
             "Archive V2 matrix prediction requires exactly one output binding",
@@ -113,14 +169,7 @@ pub(crate) fn compose_methods_matrix_predict(
             "Archive V2 matrix prediction requires one final-refit regression-point binding",
         ));
     }
-    if input.expected_target_names != binding.target_names {
-        return Err(replay_error(format!(
-            "Archive V2 target order mismatch: expected {:?}, package binds {:?}",
-            input.expected_target_names, binding.target_names
-        )));
-    }
-
-    let sample_ids = input
+    let sample_ids = rows
         .sample_ids
         .into_iter()
         .map(SampleId::new)
@@ -131,7 +180,7 @@ pub(crate) fn compose_methods_matrix_predict(
             "Archive V2 matrix prediction sample ids must be unique",
         ));
     }
-    let x = matrix_from_rows(input.x, "Archive V2 matrix prediction X")?;
+    let x = rows.x;
     if x.rows != sample_ids.len() {
         return Err(replay_error(format!(
             "Archive V2 matrix prediction has {} sample ids for {} X rows",
@@ -139,10 +188,8 @@ pub(crate) fn compose_methods_matrix_predict(
             x.rows
         )));
     }
-    x.validate("Archive V2 matrix prediction X")
-        .map_err(|error| replay_error(format!("DAG-ML rejected prediction X: {error}")))?;
 
-    let columns = serde_json::json!({ "metadata": metadata });
+    let columns = serde_json::json!({ "metadata": rows.metadata });
     let relations = SampleRelationSet {
         records: sample_ids
             .iter()
@@ -160,22 +207,20 @@ pub(crate) fn compose_methods_matrix_predict(
             })
             .collect::<Result<Vec<_>, NativeMethodsReplayError>>()?,
     };
-    relations.validate().map_err(|error| {
+    // The fingerprint validates the relations.
+    let relation_fingerprint = relations.fingerprint().map_err(|error| {
         replay_error(format!(
             "DAG-ML rejected prediction relation authority: {error}"
         ))
     })?;
-    let relation_fingerprint = relations.fingerprint().map_err(|error| {
+    let content = rows
+        .recorded
+        .then(|| numeric_predict_feature_content_fingerprint(&x));
+    let data_content_fingerprint = content.transpose().map_err(|error| {
         replay_error(format!(
-            "DAG-ML could not fingerprint prediction relations: {error}"
+            "DAG-ML could not fingerprint prediction X: {error}"
         ))
     })?;
-    let data_content_fingerprint =
-        numeric_predict_feature_content_fingerprint(&x).map_err(|error| {
-            replay_error(format!(
-                "DAG-ML could not fingerprint prediction X: {error}"
-            ))
-        })?;
 
     let requirements = &package.execution_bundle.data_requirements;
     // A stack, and a DSL recipe with branches, read one feature source at several nodes.
@@ -201,8 +246,8 @@ pub(crate) fn compose_methods_matrix_predict(
         require_exactly_one_matrix_data_requirement(requirements.len())?;
     }
     let requirement = &requirements[0];
-    let mut data_envelopes = BTreeMap::new();
-    let mut methods_inputs = BTreeMap::new();
+    let mut envelopes = BTreeMap::new();
+    let mut inputs = BTreeMap::new();
     requirement.validate().map_err(|error| {
         replay_error(format!(
             "DAG-ML rejected Archive V2 data requirement: {error}"
@@ -215,46 +260,36 @@ pub(crate) fn compose_methods_matrix_predict(
             requirement.output_representation
         )));
     }
-    let key = requirement.key();
     let envelope = ExternalDataPlanEnvelope {
         schema_version: EXTERNAL_DATA_PLAN_ENVELOPE_SCHEMA_VERSION_V1,
         schema_fingerprint: requirement.schema_fingerprint.clone(),
         plan_fingerprint: requirement.plan_fingerprint.clone(),
         relation_fingerprint: Some(relation_fingerprint),
-        data_content_fingerprint: Some(data_content_fingerprint),
+        data_content_fingerprint,
         target_content_fingerprint: None,
         coordinator_relations: Some(relations),
         predict_cohort: None,
     };
-    envelope.validate().map_err(|error| {
-        replay_error(format!(
-            "DAG-ML rejected derived prediction envelope `{key}`: {error}"
-        ))
-    })?;
-    let dataset = NumericView {
+    let dataset = Arc::new(NumericView {
         y_validity_masks: None,
-        sample_ids: sample_ids.clone(),
+        sample_ids,
         x,
         y: None,
-        target_names: binding.target_names.clone(),
-    };
-    dataset
-        .validate(
-            &format!("Archive V2 matrix prediction input `{key}`"),
-            false,
-        )
-        .map_err(|error| replay_error(format!("DAG-ML rejected derived Methods input: {error}")))?;
+        target_names: rows
+            .target_names
+            .unwrap_or_else(|| binding.target_names.clone()),
+    });
     for requirement in requirements {
-        data_envelopes.insert(requirement.key(), envelope.clone());
-        methods_inputs.insert(requirement.key(), dataset.clone());
+        envelopes.insert(requirement.key(), envelope.clone());
+        inputs.insert(requirement.key(), dataset.clone());
     }
 
     let mut request = TrainingReplayRequest {
         schema_version: TRAINING_REPLAY_REQUEST_SCHEMA_VERSION,
-        request_id: input.request_id,
+        request_id: rows.request_id,
         source_outcome_fingerprint: package.training_outcome.outcome_fingerprint.clone(),
         phase: Phase::Predict,
-        data_envelope_keys: data_envelopes.keys().cloned().collect(),
+        data_envelope_keys: envelopes.keys().cloned().collect(),
         output_binding_ids: vec![binding.binding_id.clone()],
         request_fingerprint: String::new(),
     };
@@ -263,24 +298,10 @@ pub(crate) fn compose_methods_matrix_predict(
             "DAG-ML could not sign the derived replay request: {error}"
         ))
     })?;
-    request.validate().map_err(|error| {
-        replay_error(format!("DAG-ML rejected derived replay request: {error}"))
-    })?;
-
-    Ok(MethodsArchiveMatrixPredictComposition {
-        input: MethodsArchivePredictRequest {
-            request,
-            data_envelopes,
-            methods_inputs,
-            methods_library_path: input.methods_library_path,
-            outcome_id: input.outcome_id,
-            run_id: input.run_id,
-            warnings: input.warnings,
-            diagnostics: input.diagnostics,
-        },
-        sample_ids,
-        target_names: binding.target_names.clone(),
-        output_binding_id: binding.binding_id.clone(),
+    Ok(MethodsCohort {
+        request,
+        envelopes,
+        inputs,
     })
 }
 

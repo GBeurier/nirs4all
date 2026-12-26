@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use dag_ml_core::PortablePredictorPackage;
+use dag_ml_core::{NumericMatrix, PortablePredictorPackage};
 use n4m::explain::{linear_shap, model_agnostic_shap, ShapBaseline, ShapMethod, ShapOptions};
 use n4m::{Context, Matrix, MatrixRef};
 use serde::Deserialize;
@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::dsl_sources::{Columns, NewRows};
-use super::{predict_package, read_rows, validate_pipeline};
+use super::{read_rows, FittedPipeline};
 use crate::methods::{n4m_controller_id, N4mRole};
 
 /// Columns of a group when the user gives no group and a method cannot take each column.
@@ -112,19 +112,18 @@ struct Predicted {
 }
 
 struct Model<'a> {
-    package: &'a PortablePredictorPackage,
-    library: &'a Path,
+    pipeline: FittedPipeline,
     run_id: &'a str,
 }
 
 impl Model<'_> {
     /// `metadata` holds one value for each column that a branch reads, the same for all rows.
     fn predict(
-        &self,
-        x: Vec<Vec<f64>>,
+        &mut self,
+        x: NumericMatrix,
         metadata: &Map<String, Value>,
     ) -> Result<Predicted, String> {
-        let count = x.len();
+        let count = x.rows;
         let repeated = |(name, value): (&String, &Value)| (name.clone(), json!(vec![value; count]));
         let rows = NewRows {
             sample_ids: (0..count).map(|row| format!("explain:{row}")).collect(),
@@ -136,8 +135,9 @@ impl Model<'_> {
             warnings: Vec::new(),
             columns: Columns::default(),
         };
-        let outcome = predict_package(self.package, rows, self.library, self.run_id)?;
-        let names = self.package.output_bindings[0].class_labels.concat();
+        let outcome = self.pipeline.predict(rows, self.run_id)?;
+        let package = self.pipeline.package();
+        let names = package.output_bindings[0].class_labels.concat();
         let mut classes = false;
         let (ids, values, labels, space) = if let Some(block) =
             outcome.classification_probabilities.first()
@@ -163,7 +163,7 @@ impl Model<'_> {
                 return Err("this classifier gives the name of a class and no probability, so nothing can be explained; end the pipeline with a classifier that has probabilities".into());
             }
             let classifier = n4m_controller_id(N4mRole::Classifier);
-            let states = &self.package.execution_bundle.refit_artifacts;
+            let states = &package.execution_bundle.refit_artifacts;
             classes = states.iter().any(|state| {
                 state.node_id == block.producer_node
                     && Some(state.artifact.controller_id.as_str()) == classifier
@@ -298,6 +298,14 @@ fn read_metadata(package: &PortablePredictorPackage) -> Result<BTreeSet<String>,
     Ok(columns)
 }
 
+fn numbers(rows: &[Vec<f64>]) -> NumericMatrix {
+    NumericMatrix {
+        values: rows.concat(),
+        rows: rows.len(),
+        cols: rows.first().map_or(0, Vec::len),
+    }
+}
+
 fn table(rows: &[Vec<f64>], columns: usize) -> Matrix {
     Matrix {
         data: rows.concat(),
@@ -322,7 +330,7 @@ type AffineForm = (Matrix, Vec<f64>, Vec<f64>);
 /// its own predictions: one of the mean row, then one for each column moved inside or
 /// near the range of the data. None when the rows do not follow them.
 fn affine_form(
-    model: &Model<'_>,
+    model: &mut Model<'_>,
     x: &[Vec<f64>],
     background: &[Vec<f64>],
     metadata: &Map<String, Value>,
@@ -346,7 +354,9 @@ fn affine_form(
             distance => distance,
         }
     };
-    let at_center = model.predict(vec![center.clone()], metadata)?.values;
+    let at_center = model
+        .predict(numbers(std::slice::from_ref(&center)), metadata)?
+        .values;
     let outputs = at_center.cols;
     let mut coefficients = Matrix {
         data: Vec::with_capacity(columns * outputs),
@@ -366,7 +376,7 @@ fn affine_form(
             .zip(&probes)
             .map(|(column, row)| row[*column] - center[*column]);
         let steps = steps.collect::<Vec<_>>();
-        let predicted = model.predict(probes, metadata)?.values;
+        let predicted = model.predict(numbers(&probes), metadata)?.values;
         for (row, step) in predicted.data.chunks(outputs).zip(steps) {
             let slopes = row
                 .iter()
@@ -383,7 +393,7 @@ fn affine_form(
         at_center.data[output] + terms.sum::<f64>()
     };
     let rows = known().cloned().collect::<Vec<_>>();
-    let predicted = model.predict(rows, metadata)?.values;
+    let predicted = model.predict(numbers(&rows), metadata)?.values;
     for output in 0..outputs {
         let values = predicted.data.iter().skip(output).step_by(outputs);
         let scale = values
@@ -411,25 +421,21 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let options = record.get("options").cloned().unwrap_or(json!({}));
     let options: Options =
         serde_json::from_value(options).map_err(|error| format!("`options`: {error}"))?;
-    // Methods is loaded once in a process, so the library of the user comes first.
-    let _runtime =
-        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
-    let package = validate_pipeline(&record["model"])?;
-    let rows = read_rows(record, "pipeline-explain", &["options"])?;
-    let columns = rows.x.first().map_or(0, Vec::len);
-    if columns == 0 || rows.x.iter().any(|row| row.len() != columns) {
+    let pipeline = FittedPipeline::open(&record["model"], library, run_id)?;
+    let mut model = Model { pipeline, run_id };
+    let rows = read_rows(record, "pipeline-explain", &["options"], None)?;
+    let columns = rows.x.cols;
+    if columns == 0 {
         return Err("give at least one row to explain, and as many columns in every row".into());
     }
+    let x = rows.x.values.chunks(columns).map(<[f64]>::to_vec);
+    let x = x.collect::<Vec<_>>();
     let mut warnings = rows.warnings.clone();
-    let explained = checked_rows(
-        "sample_indices",
-        options.sample_indices.as_ref(),
-        rows.x.len(),
-    )?;
+    let explained = checked_rows("sample_indices", options.sample_indices.as_ref(), x.len())?;
     let population = checked_rows(
         "background_indices",
         options.background_indices.as_ref(),
-        rows.x.len(),
+        x.len(),
     )?;
     if options.n_background == 0 || options.n_permutations < 1 || options.n_coalitions < 0 {
         return Err(
@@ -444,19 +450,14 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let pick = |rows_of: &[usize]| {
         rows_of
             .iter()
-            .map(|row| rows.x[*row].clone())
+            .map(|row| x[*row].clone())
             .collect::<Vec<_>>()
     };
     let background_x = pick(&background);
 
-    let model = Model {
-        package: &package,
-        library,
-        run_id,
-    };
     // The rows that a branch reads apart are explained apart: a changed row keeps the
     // metadata of the row that it comes from.
-    let reads = read_metadata(&package)?;
+    let reads = read_metadata(model.pipeline.package())?;
     let mut parts: Vec<(Map<String, Value>, Vec<usize>)> = Vec::new();
     for (position, row) in explained.iter().enumerate() {
         let cell =
@@ -468,10 +469,11 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
         }
     }
 
-    let not_affine = crate::methods::not_affine(&package).map_err(|error| error.to_string())?;
+    let not_affine = crate::methods::not_affine(model.pipeline.package());
+    let not_affine = not_affine.map_err(|error| error.to_string())?;
     let mut affine = Vec::new();
     if matches!(options.method, Method::Auto | Method::Linear) && not_affine.is_none() {
-        let form = affine_form(&model, &pick(&explained), &background_x, &parts[0].0)?;
+        let form = affine_form(&mut model, &pick(&explained), &background_x, &parts[0].0)?;
         affine.extend(form);
     }
     if options.method == Method::Linear && affine.is_empty() {
@@ -528,7 +530,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     let grouped = (groups.len() < columns).then_some((codes.as_slice(), groups.len()));
 
     let context = Context::new().map_err(native)?;
-    let shown = model.predict(vec![rows.x[explained[0]].clone()], &parts[0].0)?;
+    let shown = model.predict(numbers(&pick(&explained[..1])), &parts[0].0)?;
     let outputs = shown.values.cols;
     if shown.classes {
         warnings.push("this classifier has no probabilities: the values explain the number of the predicted class".into());
@@ -542,7 +544,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
     for (metadata, positions) in &parts {
         let own = positions
             .iter()
-            .map(|at| rows.x[explained[*at]].clone())
+            .map(|at| x[explained[*at]].clone())
             .collect::<Vec<_>>();
         let own = table(&own, columns);
         let answer = if let Some((coefficients, constant, center)) = affine.first() {
@@ -564,7 +566,7 @@ pub fn explain_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<
             }
         } else {
             sampled(
-                &model,
+                &mut model,
                 &context,
                 &own,
                 &table(&background_x, columns),
@@ -757,7 +759,7 @@ fn axis(columns: &Columns, count: usize) -> Value {
 
 #[allow(clippy::too_many_arguments)]
 fn sampled(
-    model: &Model<'_>,
+    model: &mut Model<'_>,
     context: &Context,
     x: &Matrix,
     background: &Matrix,
@@ -800,7 +802,11 @@ fn sampled(
         grouping,
         settings,
         |batch| {
-            let rows = batch.data.chunks(batch.cols).map(<[f64]>::to_vec).collect();
+            let rows = NumericMatrix {
+                values: batch.data.to_vec(),
+                rows: batch.rows,
+                cols: batch.cols,
+            };
             model
                 .predict(rows, metadata)
                 .map(|predicted| predicted.values)

@@ -486,3 +486,38 @@ fn a_group_without_its_own_model_is_refused() {
         );
     }
 }
+
+/// One opening of the model answers each batch as a call of its own does, whatever the groups
+/// and the order of the rows of the batch before.
+#[test]
+fn an_opened_model_forgets_the_rows_of_the_batch_before() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = sites(SITES);
+    let record = run(by_site(json!([{"class": SCALE}])), &data).unwrap();
+    let mut opened = FittedPipeline::open(&record, &library(), "dsl-replay").unwrap();
+    let batch = |rows: &[usize], x: Vec<Vec<f64>>| {
+        let names = rows.iter().map(|i| format!("q{i}")).collect::<Vec<_>>();
+        let batch = json!({"model": record, "sample_ids": names, "x": x, "metadata": labels(rows)});
+        read_rows(&batch, "batch", &[], None).unwrap()
+    };
+    let spectra = |rows: &[usize]| rows.iter().map(|i| values(&data, *i)).collect::<Vec<_>>();
+    for rows in [vec![0, 1, 2, 3], vec![3, 2], vec![5], everything()] {
+        let answer = opened
+            .answer(batch(&rows, spectra(&rows)), "dsl-replay")
+            .unwrap();
+        let alone = ask(&record, &data, &rows, labels(&rows)).unwrap();
+        assert_eq!(answer["outputs"][0]["predictions"][0]["values"], alone);
+        // The signed record holds the same answer.
+        let signed = opened
+            .replay(batch(&rows, spectra(&rows)), "dsl-replay")
+            .unwrap();
+        assert_eq!(json!(signed.outputs), answer["outputs"]);
+        assert_eq!(json!(signed.lineage), answer["lineage"]);
+        // A batch that is refused leaves the model as it was.
+        assert!(opened
+            .answer(batch(&[0], vec![vec![1.0]]), "dsl-replay")
+            .is_err());
+    }
+}

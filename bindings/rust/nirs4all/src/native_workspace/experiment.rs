@@ -486,12 +486,14 @@ pub(super) fn predict_matrix(
     let outcome = if signed.contains_key(dag_ml_core::DSL_TRAINING_RECIPE_METADATA_KEY) {
         let rows = crate::pipeline_workflow::dsl_sources::NewRows {
             sample_ids,
-            x,
+            x: crate::native_methods_replay::matrix_from_rows(x, "prediction X")
+                .map_err(|e| e.to_string())?,
             metadata: metadata.clone().unwrap_or_default(),
             warnings: Vec::new(),
             columns: Default::default(),
         };
-        crate::pipeline_workflow::predict_package(package, rows, library, &run_id)?
+        crate::pipeline_workflow::FittedPipeline::of_package(package.clone(), library, &run_id)?
+            .replay(rows, &run_id)?
     } else {
         if metadata.is_some() {
             return Err("only a DAG-ML recipe reads `metadata`".into());

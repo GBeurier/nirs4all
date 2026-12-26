@@ -3,7 +3,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use dag_ml_core::NumericMatrix;
 use nirs4all_io_core::public_dataset as io;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::dsl_repetitions::one_row_per_sample;
@@ -74,7 +76,7 @@ fn axis(source: &Value) -> Option<Arc<(String, Vec<f64>)>> {
 }
 
 /// What the columns of new rows are, for an explanation. Empty when only numbers were given.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Columns {
     pub names: Vec<String>,
     /// The unit and the coordinates of one source.
@@ -84,12 +86,35 @@ pub(crate) struct Columns {
 }
 
 /// New rows for a stored model.
+#[derive(Clone)]
 pub(crate) struct NewRows {
     pub sample_ids: Vec<String>,
-    pub x: Vec<Vec<f64>>,
+    pub x: NumericMatrix,
     pub metadata: Value,
     pub warnings: Vec<String>,
     pub columns: Columns,
+}
+
+/// The numbers of a matrix that JSON gives as a list of rows.
+pub(crate) fn read_matrix(rows: &Value) -> Result<NumericMatrix, String> {
+    let rows = rows.as_array().ok_or("the matrix is a list of rows")?;
+    let mut x = NumericMatrix {
+        values: Vec::new(),
+        rows: rows.len(),
+        cols: 0,
+    };
+    for row in rows {
+        let row = Vec::<f64>::deserialize(row).map_err(|e| e.to_string())?;
+        if x.values.is_empty() {
+            x.cols = row.len();
+            x.values.reserve_exact(x.rows * x.cols);
+        }
+        if row.len() != x.cols || x.cols == 0 {
+            return Err("the rows of the matrix need the same columns, and at least one".into());
+        }
+        x.values.extend(row);
+    }
+    Ok(x)
 }
 
 /// The rows of `dataset`, with the sources that the model of `config` read, in its order.
@@ -191,8 +216,7 @@ pub(crate) fn new_rows(config: &Value, dataset: &Value) -> Result<NewRows, Strin
     let read = |value: &Value| value.clone();
     Ok(NewRows {
         sample_ids: serde_json::from_value(read(&raw["sample_ids"])).map_err(|e| e.to_string())?,
-        x: serde_json::from_value(read(&raw["sources"][0]["array"]["values"]))
-            .map_err(|e| e.to_string())?,
+        x: read_matrix(&raw["sources"][0]["array"]["values"])?,
         metadata: read(&raw["metadata"]),
         warnings: warnings.unwrap_or_default(),
         columns,

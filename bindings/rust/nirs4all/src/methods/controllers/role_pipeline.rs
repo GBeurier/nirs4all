@@ -587,7 +587,7 @@ impl MethodsNativeRegressionController {
             METHODS_NATIVE_REGRESSION_PLUGIN
         }
     }
-    /// The state hydrated for this PREDICT task, taken once.
+    /// The state hydrated for this PREDICT task.
     fn hydrated_state(&self, task: &NodeTask) -> Result<Payload> {
         let input = task
             .artifact_inputs
@@ -601,13 +601,11 @@ impl MethodsNativeRegressionController {
         if handle.kind != HandleKind::Model || handle.owner_controller != self.id {
             return Err(failure("PREDICT cannot consume a foreign handle"));
         }
-        let bytes = self
-            .hydrated
-            .lock()
-            .map_err(failure)?
-            .remove(&handle.handle)
+        let hydrated = self.hydrated.lock().map_err(failure)?;
+        let bytes = hydrated
+            .get(&handle.handle)
             .ok_or_else(|| failure("missing invocation-local hydrated bytes"))?;
-        Payload::read_for(&bytes, self.terminal())
+        Payload::read_for(bytes, self.terminal())
     }
     fn handle(&self, kind: HandleKind) -> HandleRef {
         HandleRef {

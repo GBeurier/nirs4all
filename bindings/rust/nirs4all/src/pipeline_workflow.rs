@@ -18,6 +18,8 @@ pub(crate) mod dsl_search;
 pub(crate) mod dsl_sources;
 #[path = "dsl_transfer.rs"]
 mod dsl_transfer;
+#[path = "fitted_pipeline.rs"]
+mod fitted_pipeline;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "pipeline_explain.rs"]
 mod pipeline_explain;
@@ -27,6 +29,7 @@ mod pipeline_result;
 mod stack_recipe;
 #[cfg(not(target_arch = "wasm32"))]
 pub use dsl_transfer::transfer_choice;
+pub(crate) use fitted_pipeline::FittedPipeline;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pipeline_explain::explain_pipeline;
 pub use pipeline_result::*;
@@ -39,6 +42,7 @@ use std::path::Path;
 
 use dag_ml_core::artifact_facets::{build_training_artifact_facets, ArtifactFacetExport};
 use dag_ml_core::{ControllerManifest, PortablePredictorPackage, TrainingOutcome, TrainingRequest};
+use serde::Deserialize;
 use serde_json::Value;
 
 pub use crate::n4a_owner_portable::NativePipelineProducerError;
@@ -792,17 +796,19 @@ pub(crate) fn class_names(
 /// columns are not read. A `dataset` holds the rows with their sources and metadata;
 /// a model of several sources needs it.
 pub fn predict_pipeline(record: &Value, library: &Path, run_id: &str) -> Result<Value, String> {
-    let rows = read_rows(record, "pipeline-predict", &[])?;
-    let package = validate_pipeline(&record["model"])?;
-    let replay = predict_package(&package, rows, library, run_id)?;
-    let mut answer = serde_json::to_value(&replay).map_err(|e| e.to_string())?;
-    let rows = replay.outputs.iter().flat_map(|output| &output.predictions);
-    let rows = rows.flat_map(|block| &block.sample_ids);
-    let sample_ids: Vec<_> = rows.map(ToString::to_string).collect();
-    let labels = package.output_bindings[0].class_labels.concat();
-    let names = class_names(&answer, &sample_ids, &labels)?;
-    answer.as_object_mut().unwrap().extend(names);
-    Ok(answer)
+    let rows = read_rows(record, "pipeline-predict", &[], None)?;
+    FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)
+}
+
+/// [`predict_pipeline`] for a host that has the rows as a matrix, whatever `x` holds.
+pub fn predict_pipeline_matrix(
+    record: &Value,
+    x: dag_ml_core::NumericMatrix,
+    library: &Path,
+    run_id: &str,
+) -> Result<Value, String> {
+    let rows = read_rows(record, "pipeline-predict", &[], Some(x))?;
+    FittedPipeline::open(&record["model"], library, run_id)?.answer(rows, run_id)
 }
 
 /// The rows that a request of `command` gives to its model, beside its `optional` keys.
@@ -810,6 +816,7 @@ fn read_rows(
     record: &Value,
     command: &str,
     optional: &[&str],
+    x: Option<dag_ml_core::NumericMatrix>,
 ) -> Result<dsl_sources::NewRows, String> {
     let from_dataset = record.get("dataset").is_some();
     let keys = match from_dataset {
@@ -845,79 +852,16 @@ fn read_rows(
             ));
         }
         Ok(dsl_sources::NewRows {
-            sample_ids: serde_json::from_value(record["sample_ids"].clone())
-                .map_err(|e| e.to_string())?,
-            x: serde_json::from_value(record["x"].clone()).map_err(|e| e.to_string())?,
+            sample_ids: Vec::deserialize(&record["sample_ids"]).map_err(|e| e.to_string())?,
+            x: match x {
+                Some(x) => x,
+                None => dsl_sources::read_matrix(&record["x"])?,
+            },
             metadata: metadata.cloned().unwrap_or_default(),
             warnings: Vec::new(),
             columns: dsl_sources::Columns::default(),
         })
     }
-}
-
-/// Predict new rows with a stored model: the pipeline of a record or of an archive.
-pub(crate) fn predict_package(
-    package: &dag_ml_core::PortablePredictorPackage,
-    rows: dsl_sources::NewRows,
-    library: &Path,
-    run_id: &str,
-) -> Result<dag_ml_core::TrainingReplayOutcome, String> {
-    let dsl_sources::NewRows {
-        sample_ids,
-        x,
-        mut metadata,
-        warnings,
-        columns: _,
-    } = rows;
-    if !metadata.is_null() {
-        use nirs4all_io_core::public_dataset::{metadata_text, validate_metadata};
-        validate_metadata(&metadata, sample_ids.len())?;
-        // Groups are texts, as in the training.
-        let columns = metadata.as_object_mut().into_iter().flatten();
-        for cell in columns
-            .filter_map(|(_, cells)| cells.as_array_mut())
-            .flatten()
-        {
-            *cell = serde_json::json!(metadata_text(cell));
-        }
-    }
-    let metadata = Some(&metadata).filter(|metadata| !metadata.is_null());
-    let binding = package
-        .output_bindings
-        .first()
-        .ok_or("missing pipeline output")?;
-    let mut composition = crate::native_methods_replay::compose_methods_matrix_predict(
-        package,
-        crate::MethodsArchiveMatrixPredictRequest {
-            sample_ids,
-            x,
-            expected_target_names: binding.target_names.clone(),
-            methods_library_path: library.to_path_buf(),
-            methods_library_sha256: String::new(),
-            request_id: format!("predict:{run_id}"),
-            outcome_id: format!("outcome:{run_id}"),
-            run_id: dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?,
-            warnings,
-            diagnostics: BTreeMap::new(),
-        },
-        true,
-        metadata,
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(names) = package
-        .template
-        .campaign
-        .metadata
-        .get("native_pipeline_target_names")
-    {
-        let names: Vec<String> =
-            serde_json::from_value(names.clone()).map_err(|e| e.to_string())?;
-        for rows in composition.input.methods_inputs.values_mut() {
-            rows.target_names = names.clone();
-        }
-    }
-    crate::native_methods_replay::replay_methods_predictor_package(package, composition.input)
-        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1236,7 +1180,7 @@ mod operand_tests {
             let query = json!({"model":model,"sample_ids":["q1","q0"],"x":[x[9],x[0]]});
             predict_pipeline(&query, Path::new(&library), "names").unwrap()
         };
-        let (mut answer, plain) = (predict(&named), predict(&numbers));
+        let (answer, plain) = (predict(&named), predict(&numbers));
         let block = |answer: &Value| answer["outputs"][0]["predictions"][0]["values"].clone();
         assert_eq!(block(&answer), block(&plain));
         let found: Vec<Vec<f64>> = serde_json::from_value(block(&answer)).unwrap();
@@ -1245,15 +1189,21 @@ mod operand_tests {
         assert_eq!(answer["class_labels"], json!(names));
         assert!(plain.get("labels").is_none() && plain.get("class_labels").is_none());
 
-        let replay = answer.as_object_mut().unwrap();
-        replay.remove("labels");
-        replay.remove("class_labels");
+        let source = &answer["source_training_outcome"]["outcome_fingerprint"];
+        assert_eq!(*source, named["training_outcome"]["outcome_fingerprint"]);
+        let x = crate::test_fixture::dense_training_record();
+        let x = &x["dataset"]["sources"][0]["array"]["values"];
+        let query = json!({"model":named,"sample_ids":["q1","q0"],"x":[x[9],x[0]]});
+        let rows = read_rows(&query, "test", &[], None).unwrap();
+        let mut model = FittedPipeline::open(&named, Path::new(&library), "names").unwrap();
+        let replay = json!(model.replay(rows, "names").unwrap());
+        assert_eq!(replay["outputs"], answer["outputs"]);
         let relations = json!({"records":[{"observation_id":"o0","sample_id":"q0"}]});
         let truth = json!({"sample_ids":["q1","q0"],"target_names":["target"],
             "values":[[0.0],[1.0]],"validity_masks":[[true],[true]]});
         let refusal = crate::conformal_json::calibrate_workflow_replay_json(
             &named["training_outcome"].to_string(),
-            &answer.to_string(),
+            &replay.to_string(),
             &relations.to_string(),
             &truth.to_string(),
             "[0.9]",

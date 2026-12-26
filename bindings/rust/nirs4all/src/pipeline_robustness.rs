@@ -21,7 +21,7 @@ use crate::n4a_owner_native::recipe_record;
 use crate::n4m_roles::recipe_step;
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{training_samples, Observed, Points};
-use crate::pipeline_workflow::retrain_pipeline;
+use crate::pipeline_workflow::{retrain_pipeline, FittedPipeline};
 
 const KINDS: &str =
     "spectral_noise, spectral_offset, spectral_slope, spectral_scale or spectral_shift";
@@ -479,25 +479,23 @@ pub fn robustness_pipeline(
     if refit != request.training.is_some() {
         return Err("`training` is the dataset that structural_refit fits again; give it with this mode alone".into());
     }
-    let predict = |model: &Value, dataset: &Value, step: &str| {
-        Points::of(model, dataset, library, &format!("{run_id}:{step}"))
+    let predict = |model: &Value, opened: &mut FittedPipeline, dataset: &Value, step: &str| {
+        Points::of(model, opened, dataset, &format!("{run_id}:{step}"))
     };
-    let known = |model: &Value| {
-        let known = training_samples(model)?;
-        Ok::<_, String>(
-            known
-                .into_iter()
-                .chain(audit.training_ids.iter().flatten().cloned())
-                .collect::<BTreeSet<_>>(),
-        )
+    let known = |model: &Value, pipeline: &FittedPipeline| {
+        let known = training_samples(model, pipeline.package()).into_iter();
+        known
+            .chain(audit.training_ids.iter().flatten().cloned())
+            .collect::<BTreeSet<_>>()
     };
+    let mut opened = FittedPipeline::open(model, library, run_id)?;
     let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);
-    let trained = known(model)?;
+    let trained = known(model, &opened);
     let rows = cohort
-        .map(|dataset| predict(model, dataset, "calibration"))
+        .map(|dataset| predict(model, &mut opened, dataset, "calibration"))
         .transpose()?;
     let calibration = audit.calibrate(rows, Some(&trained))?;
-    let clean = predict(model, &audit.dataset, "reference")?;
+    let clean = predict(model, &mut opened, &audit.dataset, "reference")?;
     let reference = audit.read(&clean, calibration.as_ref(), Some(&trained), false)?;
     let mut results = Vec::new();
     for (at, scenario) in request.scenarios.iter().enumerate() {
@@ -520,16 +518,22 @@ pub fn robustness_pipeline(
             }
             false => None,
         };
+        let refitted = fitted.as_ref().map(|model| {
+            let run = format!("{run_id}:refit:{at}");
+            FittedPipeline::open(model, library, &run)
+        });
+        let mut refitted = refitted.transpose()?;
+        let opened = refitted.as_mut().unwrap_or(&mut opened);
         let model = fitted.as_ref().unwrap_or(model);
-        let known = known(model)?;
+        let known = known(model, opened);
         let own = match recalibrated {
             Some(_) => {
-                let rows = predict(model, &changed[1], &format!("calibration:{at}"))?;
+                let rows = predict(model, opened, &changed[1], &format!("calibration:{at}"))?;
                 audit.calibrate(Some(rows), Some(&known))?
             }
             None => None,
         };
-        let rows = predict(model, &changed[0], &format!("scenario:{at}"))?;
+        let rows = predict(model, opened, &changed[0], &format!("scenario:{at}"))?;
         let shifted = own.is_none();
         let mut result = audit.read(
             &rows,

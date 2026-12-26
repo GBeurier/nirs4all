@@ -16,7 +16,8 @@ use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::recipe_record;
 use crate::pipeline_workflow::dsl_repetitions::one_row_per_sample;
-use crate::pipeline_workflow::{predict_pipeline, validate_pipeline};
+use crate::pipeline_workflow::dsl_sources::new_rows;
+use crate::pipeline_workflow::FittedPipeline;
 
 /// Calibrate the model of a run on the rows of `dataset`, or apply `calibration` to them.
 #[derive(Deserialize)]
@@ -42,9 +43,10 @@ impl ModelCalibration {
     ) -> Result<(ConformalRows, ConformalOptions), String> {
         let options = self.options.clone();
         let mut options = options.ok_or("a calibration needs `options`")?;
-        let rows = self.rows(model, &mut options, library, run_id)?;
+        let mut pipeline = FittedPipeline::open(model, library, run_id)?;
+        let rows = self.rows(model, &mut pipeline, &mut options, run_id)?;
         let known = options.training_ids.get_or_insert_with(BTreeSet::new);
-        known.extend(training_samples(model)?);
+        known.extend(training_samples(model, pipeline.package()));
         Ok((rows, options))
     }
 
@@ -56,17 +58,18 @@ impl ModelCalibration {
         run_id: &str,
     ) -> Result<Value, String> {
         let mut options = calibration.options.clone();
-        calibration.apply(&self.rows(model, &mut options, library, run_id)?)
+        let mut pipeline = FittedPipeline::open(model, library, run_id)?;
+        calibration.apply(&self.rows(model, &mut pipeline, &mut options, run_id)?)
     }
 
     fn rows(
         &self,
         model: &Value,
+        pipeline: &mut FittedPipeline,
         options: &mut ConformalOptions,
-        library: &Path,
         run_id: &str,
     ) -> Result<ConformalRows, String> {
-        let (points, record) = Points::of(model, &self.dataset, library, run_id)?;
+        let (points, record) = Points::of(model, pipeline, &self.dataset, run_id)?;
         let part = self.partition.as_deref();
         points
             .rows(&record, part, options, &[])
@@ -127,19 +130,20 @@ pub fn conformal_pipeline(
 
 /// Samples that fitted the model, and those whose score selected it. DAG-ML records the
 /// selection of a single candidate too, which chose nothing.
-pub(crate) fn training_samples(model: &Value) -> Result<BTreeSet<String>, String> {
-    let package: PortablePredictorPackage = validate_pipeline(model)?;
+pub(crate) fn training_samples(
+    model: &Value,
+    package: &PortablePredictorPackage,
+) -> BTreeSet<String> {
     let searches = model["results"]["manifest"]["run"]["searches"].as_array();
     let searched = searches.is_some_and(|searches| !searches.is_empty());
-    let variants = model["training_outcome"]["effective_plan"]["variants"].as_array();
-    let chosen = searched || variants.is_some_and(|variants| variants.len() > 1);
+    let chosen = searched || package.effective_plan.variants.len() > 1;
     let mut samples = BTreeSet::new();
     let entries = package.training_influence.entries.iter();
     for entry in entries.filter(|e| chosen || e.kind != TrainingInfluenceKind::HpoSelection) {
         let ids = entry.physical_sample_ids.iter();
         samples.extend(ids.chain(&entry.origin_sample_ids).map(ToString::to_string));
     }
-    Ok(samples)
+    samples
 }
 
 /// What a model predicts for the rows of a dataset.
@@ -162,15 +166,15 @@ pub(crate) struct Points {
 
 impl Points {
     /// The predictions of a run, and the dataset with one row for each predicted sample.
+    /// `pipeline` is the opened record `model`.
     pub(crate) fn of(
         model: &Value,
+        pipeline: &mut FittedPipeline,
         dataset: &Value,
-        library: &Path,
         run_id: &str,
     ) -> Result<(Self, Value), String> {
-        let request = json!({"model": model, "dataset": dataset});
-        let answer = predict_pipeline(&request, library, run_id)?;
         let config = &model["config"];
+        let answer = pipeline.answer(new_rows(config, dataset)?, run_id)?;
         let source = config["source_id"].as_str().unwrap_or_default();
         let scans = config["repetitions"].as_u64().map(|count| count as usize);
         let reshaped = match scans {

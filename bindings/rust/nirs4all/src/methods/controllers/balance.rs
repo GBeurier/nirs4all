@@ -21,7 +21,8 @@ impl SharedState {
             return Ok(found);
         };
         let Some(y) = rows.y.as_ref().filter(|_| column == "y") else {
-            let labels = self.row_labels.get().and_then(|labels| labels.get(column));
+            let labels = self.row_labels()?;
+            let labels = labels.get(column);
             let label = |id| Some(labels?.get(id)?.clone());
             found.labels = rows.sample_ids[..count].iter().map(label).collect();
             if found.labels.iter().any(Option::is_none) {
