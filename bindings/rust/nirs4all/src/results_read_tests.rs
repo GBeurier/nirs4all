@@ -141,27 +141,6 @@ fn the_recipes_with_folds_rank_before_a_score_of_held_out_rows() {
     assert!(ranked[0].get("rank_notice").is_none());
 }
 
-/// An error of one dataset says nothing of the error of another one, whose target has its
-/// own unit.
-#[test]
-fn a_ranking_over_several_datasets_says_that_their_errors_differ() {
-    let results = |rows: &[(&str, &str, f64)]| {
-        let row = |(dataset, model, score): &(&str, &str, f64)| {
-            let mut row = average_row(model, Some(*score));
-            row["dataset"] = json!(dataset);
-            row
-        };
-        let rows = rows.iter().map(row).collect::<Vec<_>>();
-        json!({"manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": rows})
-    };
-    let two = results(&[("corn", "a", 0.5), ("corn", "b", 0.25), ("wheat", "a", 9.0)]);
-    let ranked = ask(&two, json!({"name": "top"})).unwrap();
-    assert!(ranked.iter().all(|row| {
-        let notice = row["rank_notice"].as_str().unwrap();
-        notice.contains("mixes 2 datasets, whose errors (rmse) are not comparable")
-    }));
-    // Inside each dataset the order means something.
-    let inside = json!({"name": "top", "n": 1, "group_by": ["dataset"]});
 /// The model of a group that no fold can fit leaves the hard rows of the group out of the score.
 #[test]
 fn a_run_or_a_variant_scored_on_fewer_rows_is_not_ranked() {
@@ -203,6 +182,27 @@ fn a_run_or_a_variant_scored_on_fewer_rows_is_not_ranked() {
     assert_eq!(ranked[0]["variant_id"], "variant:plain");
 }
 
+/// An error of one dataset says nothing of the error of another one, whose target has its
+/// own unit.
+#[test]
+fn a_ranking_over_several_datasets_says_that_their_errors_differ() {
+    let results = |rows: &[(&str, &str, f64)]| {
+        let row = |(dataset, model, score): &(&str, &str, f64)| {
+            let mut row = average_row(model, Some(*score));
+            row["dataset"] = json!(dataset);
+            row
+        };
+        let rows = rows.iter().map(row).collect::<Vec<_>>();
+        json!({"manifest": {"run": {"metric": "rmse"}}, "score_set": {}, "predictions": rows})
+    };
+    let two = results(&[("corn", "a", 0.5), ("corn", "b", 0.25), ("wheat", "a", 9.0)]);
+    let ranked = ask(&two, json!({"name": "top"})).unwrap();
+    assert!(ranked.iter().all(|row| {
+        let notice = row["rank_notice"].as_str().unwrap();
+        notice.contains("mixes 2 datasets, whose errors (rmse) are not comparable")
+    }));
+    // Inside each dataset the order means something.
+    let inside = json!({"name": "top", "n": 1, "group_by": ["dataset"]});
     let inside = ask(&two, inside).unwrap();
     let names = inside
         .iter()

@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::pipeline_workflow::dsl_aggregation::alone;
-use crate::run_result::{shown_name, HELD_OUT, REFIT};
+use crate::run_result::{shown_name, HELD_OUT, REFIT, TARGET_CLASS_NAMES};
+use dag_ml_core::UNPREDICTED_ROWS;
 
 /// The fields of a row whose size grows with its samples.
 pub(crate) const ARRAYS: [&str; 8] = [
@@ -483,7 +484,13 @@ fn candidates(
     let single = |row: &NativePredictionRow| {
         row.partition == "val" && ![REFIT, "w_avg"].contains(&row.source_fold()) && !whole(row)
     };
+    let unranked = view.score_set["failed_variants"].as_array();
+    let unranked = unranked.into_iter().flatten();
+    let unranked = unranked.filter_map(|variant| variant["variant_id"].as_str());
+    let unranked = unranked.collect::<BTreeSet<_>>();
+    let ranks = |row: &NativePredictionRow| !unranked.contains(row.variant_id.as_str());
     rows()
+        .filter(|row| ranks(row))
         .filter(|row| match scope {
             RankScope::Folds => single(row),
             RankScope::Cv if row.partition != "val" => false,
@@ -505,36 +512,8 @@ fn selection_metric(view: &NativeResultsView) -> &str {
 /// validation, and not on the training rows of its folds.
 fn held_out(view: &NativeResultsView) -> bool {
     view.manifest["run"][HELD_OUT] == true
-    let unranked = view.score_set["failed_variants"].as_array();
-    let unranked = unranked.into_iter().flatten();
-    let unranked = unranked.filter_map(|variant| variant["variant_id"].as_str());
-    let unranked = unranked.collect::<BTreeSet<_>>();
-    let ranks = |row: &NativePredictionRow| !unranked.contains(row.variant_id.as_str());
 }
-        .filter(|row| ranks(row))
 
-/// What to tell when recipes with folds and recipes without them are ranked by scores of
-/// different rows.
-fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
-    let named = |held: bool| {
-        let rows = rows.iter().filter(|(view, _)| held_out(view) == held);
-        let named = rows.map(|(view, row)| {
-            let recipe = view.manifest["run"]["pipeline"].as_str();
-            format!("`{}` ({})", recipe.unwrap_or_default(), row.model_name)
-        });
-        let named = named.collect::<BTreeSet<_>>();
-        Vec::from_iter(named).join(", ")
-    };
-    let (held, folds) = (named(true), named(false));
-    (!held.is_empty() && !folds.is_empty()).then(|| {
-        format!(
-            "the scores of these recipes come from different rows and do not compare: {folds} \
-             were scored by cross-validation on the training rows, and {held} on the rows of the \
-             partition `val`. The recipes with folds rank first; to compare all of them, give \
-             every recipe a splitter"
-        )
-    })
-}
 /// The number of training rows that no fold of the run could predict.
 fn unpredicted(view: &NativeResultsView) -> u64 {
     let rows = &view.manifest["run"][UNPREDICTED_ROWS];
@@ -572,6 +551,28 @@ fn leave_unranked_out(
     (!named.is_empty()).then(|| format!("Not ranked: {}", named.join("; ")))
 }
 
+/// What to tell when recipes with folds and recipes without them are ranked by scores of
+/// different rows.
+fn other_rows(rows: &[(&NativeResultsView, &NativePredictionRow)]) -> Option<String> {
+    let named = |held: bool| {
+        let rows = rows.iter().filter(|(view, _)| held_out(view) == held);
+        let named = rows.map(|(view, row)| {
+            let recipe = view.manifest["run"]["pipeline"].as_str();
+            format!("`{}` ({})", recipe.unwrap_or_default(), row.model_name)
+        });
+        let named = named.collect::<BTreeSet<_>>();
+        Vec::from_iter(named).join(", ")
+    };
+    let (held, folds) = (named(true), named(false));
+    (!held.is_empty() && !folds.is_empty()).then(|| {
+        format!(
+            "the scores of these recipes come from different rows and do not compare: {folds} \
+             were scored by cross-validation on the training rows, and {held} on the rows of the \
+             partition `val`. The recipes with folds rank first; to compare all of them, give \
+             every recipe a splitter"
+        )
+    })
+}
 
 /// The notice for runs on one dataset that were validated on other numbers of rows, as with
 /// declared validation rows in one recipe and folds in another.
@@ -608,6 +609,8 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         });
         rows.extend(own.map(|row| (view, row)));
     }
+    let of_folds = ranking.partition == "val";
+    let warning = of_folds.then(|| leave_unranked_out(&mut rows)).flatten();
     let metrics: BTreeSet<_> = rows
         .iter()
         .map(|(view, _)| selection_metric(view))
@@ -630,8 +633,6 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         .ascending
         .or(direction.map(|objective| objective == MetricObjective::Minimize))
         .ok_or_else(|| format!("the metric `{asked}` has no direction; give `ascending`"))?;
-    let of_folds = ranking.partition == "val";
-    let warning = of_folds.then(|| leave_unranked_out(&mut rows)).flatten();
     let score = |row: &NativePredictionRow| row.scores.get(&ranking.partition)?.get(name)?.as_f64();
     if rows.iter().all(|(_, row)| score(row).is_none()) {
         let kind = known.and_then(|metric| metric.native_selection);
@@ -691,6 +692,9 @@ fn top(views: &[NativeResultsView], ranking: &Ranking) -> Result<Vec<Value>, Str
         if let Some(notice) = &notice {
             value["rank_notice"] = json!(notice);
         }
+        if let Some(warning) = &warning {
+            value["rank_warning"] = json!(warning);
+        }
         best.push(value);
     }
     Ok(best)
@@ -713,9 +717,6 @@ fn report(views: &[NativeResultsView], naming: Naming) -> Result<Vec<Value>, Str
     let minimizes = |metric: &str| {
         let objective = describe_score_metric(metric).and_then(|metric| metric.objective);
         objective != Some(MetricObjective::Maximize)
-        if let Some(warning) = &warning {
-            value["rank_warning"] = json!(warning);
-        }
     };
     let place = |row: &Value| metrics.iter().position(|metric| row["metric"] == *metric);
     let score = |row: &Value| row["cv_score"].as_f64();

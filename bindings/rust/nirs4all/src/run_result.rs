@@ -20,6 +20,9 @@ use serde_json::{json, Map, Value};
 pub(crate) const REFIT: &str = "final";
 /// In the manifest of a run whose one fold is the validation rows of the dataset.
 pub(crate) const HELD_OUT: &str = "held_out";
+/// The names of the classes of each target, for a classification of several targets. The rows
+/// hold the numbers of the classes that have names.
+pub(crate) const TARGET_CLASS_NAMES: &str = "target_class_names";
 const AVERAGES: [&str; 2] = ["avg", "w_avg"];
 /// Signed campaign entry: the seed of the run, who set it, and the seed of each step.
 pub(crate) const RANDOM_STATE: &str = "random_state";
@@ -619,6 +622,9 @@ pub(crate) fn run_results(
     if split.is_some_and(|split| split.refit_scope == RefitScope::HoldoutTrain) {
         manifest["run"][HELD_OUT] = json!(true);
     }
+    if let Some(rows) = outcome.diagnostics.get(UNPREDICTED_ROWS) {
+        manifest["run"][UNPREDICTED_ROWS] = rows.clone();
+    }
     let members = std::iter::once(outcome).chain(facts.others);
     let failed = members.flat_map(|member| &member.test_rows_without_prediction);
     let failed = failed.collect::<BTreeMap<_, _>>();
@@ -633,9 +639,6 @@ pub(crate) fn run_results(
         let axes = axes.collect::<BTreeMap<_, _>>().into_iter();
         let axes = axes.map(|(model, key)| {
             let tested = reports.keys().any(|k| scope(k) == model && tested(k));
-    if let Some(rows) = outcome.diagnostics.get(UNPREDICTED_ROWS) {
-        manifest["run"][UNPREDICTED_ROWS] = rows.clone();
-    }
             classes.axis(key, tested, facts.class_names)
         });
         manifest["classification_axes"] = axes.collect();
