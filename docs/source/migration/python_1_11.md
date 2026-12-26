@@ -94,8 +94,9 @@ of the whole recipe.
 | `session.status` | `session.is_trained` |
 | `session.history`, `session.workspace_path` | Keep the results in a list. `session.options` has the options |
 | `NIRSPipeline.model_`, `shap_model` | `joblib.load(result.export_model("model.joblib"))`: the fitted object of the last model |
-| `NIRSPipeline.preprocessing_chain`, `model_step_index`, `get_transformers()` | `result.best["preprocessings"]` and `result.best["steps"]`. The fitted transformers have no replacement |
-| `NIRSPipeline.transform(X)` | No replacement: nothing gives the spectra after the fitted steps. `nirs4all.explain` explains a model on the raw spectra |
+| `NIRSPipeline.preprocessing_chain`, `model_step_index` | `result.best["preprocessings"]` and `result.best["steps"]` |
+| `NIRSPipeline.get_transformers()` | The same name. It gives one dictionary for each step, not a pair: `name`, `operator`, `params`, and in `fitted` the fitted object when Python runs the step, else `None` |
+| `NIRSPipeline.transform(X)` | The same name. `nirs4all.transform(model, data, "snv")` also gives the rows after one step, with the names and the wavelengths of the columns, and one table for each branch or each model of a stack |
 | `NIRSPipeline.fold_weights`, `n_folds` | The rows `fold0`, `fold1`... of `result.filter(partition="val")`, with their `val_score`. The weights have no replacement |
 
 ### Classes and functions that left

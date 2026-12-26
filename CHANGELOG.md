@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Functions of 1.10 that come back
+
+- `NIRSPipeline.transform(X)` gives the rows that the model reads. The new `nirs4all.transform(model, data, "snv")`
+  gives them after one step too, with the names and the wavelengths of the columns, for each branch and
+  source. `get_transformers()` describes the steps.
+
 ### Metrics and forms of 1.10
 
 - Each row of a result has every metric of 1.10, and `top`, `report`, the charts and the new option

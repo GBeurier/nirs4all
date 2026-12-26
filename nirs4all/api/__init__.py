@@ -34,6 +34,7 @@ from .robustness import (
 )
 from .run import run
 from .session import Session, load_session, session
+from .transform import transform
 
 __all__ = [
     "ExplainResult",
@@ -67,4 +68,5 @@ __all__ = [
     "save_workspace_calibrated_result",
     "save_workspace_robustness_report",
     "session",
+    "transform",
 ]

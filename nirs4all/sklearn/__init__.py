@@ -20,6 +20,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
 from nirs4all.api.core_model import core_model, name_of
 from nirs4all.api.predict import predict
 from nirs4all.api.results import PredictResult
+from nirs4all.api.transform import transform
 
 __all__ = ["NIRSPipeline", "NIRSPipelineClassifier"]
 
@@ -67,6 +68,19 @@ class _TrainedModel(BaseEstimator):
     def predict(self, X: Any) -> np.ndarray:
         """The predictions for new rows."""
         return self._answer(X).values
+
+    def transform(self, X: Any) -> np.ndarray:
+        """The rows that the model reads: `X` after the fitted steps. `nirs4all.transform` also gives them after one step."""
+        tables = transform(self.model, np.asarray(X))
+        if len(tables) > 1:
+            raise ValueError(f"This pipeline has {len(tables)} models, which read different columns. `nirs4all.transform(model, X)` gives one table for each.")
+        return np.asarray(tables[0].values)
+
+    def get_transformers(self) -> list[dict[str, Any]]:
+        """The steps before the model: `name`, `operator`, `params`, `kind`, `branch`, `node`, and in `fitted` the fitted object of a step
+        that a library of Python runs. A step of Methods has None there: `transform` runs it."""
+        model = core_model(self.model)
+        return [] if model is None else [{**step, "fitted": model.fitted_step(step["node"])} for step in model.steps]
 
 
 class NIRSPipeline(RegressorMixin, _TrainedModel):

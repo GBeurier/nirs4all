@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from .api.robustness import robustness as robustness
     from .api.run import run as run
     from .api.session import session as session
+    from .api.transform import transform as transform
     from .utils import framework, is_gpu_available, is_tensorflow_available
 
 __all__ = [
@@ -90,6 +91,7 @@ __all__ = [
     "save_workspace_calibrated_result",
     "save_workspace_robustness_report",
     "session",
+    "transform",
 ]
 _FROM_UTILS = {"framework", "is_gpu_available", "is_tensorflow_available"}
 
