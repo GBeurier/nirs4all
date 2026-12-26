@@ -3,7 +3,7 @@
 import json
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from n4m import roles
 from sklearn.base import clone

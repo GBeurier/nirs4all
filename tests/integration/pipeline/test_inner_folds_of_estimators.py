@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.ensemble import StackingRegressor
@@ -41,7 +41,7 @@ def _run(steps: list[Any], path: Path, repetition: bool = True) -> tuple[list[st
     dataset = SpectroDataset("scans")
     dataset.add_samples(x, {"partition": "train"})
     dataset.add_targets(y)
-    dataset.add_metadata(pl.DataFrame({"specimen": SPECIMENS}))
+    dataset.add_metadata(pd.DataFrame({"specimen": SPECIMENS}))
     if repetition:
         dataset.set_repetition("specimen")
     with warnings.catch_warnings(record=True) as caught:

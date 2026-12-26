@@ -4,7 +4,7 @@ import json
 import warnings
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
@@ -112,7 +112,7 @@ def dataset(**columns):
     data.add_samples(X[20:], {"partition": "test"})
     data.add_samples(X[:20], {"partition": "train"})
     data.add_targets(np.concatenate([Y[20:], Y[:20]]))
-    data.add_metadata(pl.DataFrame(columns or {"lot": [1] * 30}))
+    data.add_metadata(pd.DataFrame(columns or {"lot": [1] * 30}))
     return data
 
 

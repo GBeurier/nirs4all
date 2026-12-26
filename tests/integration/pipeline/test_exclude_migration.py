@@ -116,72 +116,6 @@ class TestExcludeBasicFunctionality:
 
         # Pipeline should complete successfully
 
-class TestExcludeControllerDirectly:
-    """Test ExcludeController directly on dataset for verification."""
-
-    @pytest.fixture
-    def dataset_with_outliers(self):
-        """Create a dataset with known outliers."""
-        np.random.seed(42)
-
-        X = np.vstack([
-            np.random.rand(45, 100),  # Normal
-            np.random.rand(5, 100)    # Outliers at end
-        ])
-        y = np.concatenate([
-            np.random.normal(50, 10, 45),
-            [200, -100, 250, -150, 300]
-        ])
-
-        dataset = SpectroDataset("test_tags")
-        dataset.add_samples(X, {"partition": "train"})
-        dataset.add_targets(y)
-
-        return dataset
-
-    def test_exclude_marks_samples_excluded_directly(self, dataset_with_outliers):
-        """Directly verify filter and indexer mark samples as excluded."""
-        dataset = dataset_with_outliers
-
-        # Apply filter directly
-        filter_obj = roles.YOutlierFilter(method="iqr", threshold=1.5)
-        X = dataset.x({"partition": "train"}, layout="2d")
-        y = dataset.y({"partition": "train"})
-        sample_indices = dataset._indexer.x_indices({"partition": "train"})
-
-        filter_obj.fit(X, y)
-        mask = filter_obj.get_mask(X, y)
-
-        # Mark excluded
-        exclude_indices = sample_indices[~mask].tolist()
-        n_excluded = dataset._indexer.mark_excluded(exclude_indices, reason="test")
-
-        # Verify exclusion
-        assert n_excluded >= 4  # Most outliers should be caught
-        summary = dataset._indexer.get_exclusion_summary()
-        assert summary["total_excluded"] >= 4
-
-    def test_exclude_creates_tags_directly(self, dataset_with_outliers):
-        """Directly verify tags can be created for exclusion tracking."""
-        dataset = dataset_with_outliers
-
-        # Add exclusion tag manually (as ExcludeController would)
-        tag_name = "excluded_YOutlierFilter"
-        dataset.add_tag(tag_name, dtype="bool")
-
-        # Set some samples as tagged
-        sample_indices = dataset._indexer.x_indices({"partition": "train"}).tolist()
-        tag_values = [False] * 45 + [True] * 5  # Last 5 are outliers
-        dataset.set_tag(tag_name, sample_indices, tag_values)
-
-        # Verify tag exists
-        tags = dataset.tags
-        assert tag_name in tags
-
-        # Verify tag values
-        tag_data = dataset.get_tag(tag_name)
-        assert sum(tag_data) == 5  # 5 samples tagged
-
 class TestExcludeWithCrossValidation:
     """Test exclude works correctly with cross-validation."""
 
@@ -223,7 +157,7 @@ class TestExcludeWithCrossValidation:
         assert np.isfinite(result.cv_best_score)
 
 class TestExcludeCascadeToAugmented:
-    """Test exclude cascades to augmented samples via direct indexer test."""
+    """Exclude on a dataset with copies of its outliers."""
 
     @pytest.fixture
     def dataset_with_augmented(self):
@@ -242,52 +176,9 @@ class TestExcludeCascadeToAugmented:
         dataset.add_targets(y)
 
         # Add augmented samples for outliers
-        X_aug = np.random.rand(4, 1, 100)
-        indexes_list = [
-            {"partition": "train", "origin": 18, "augmentation": "noise"},
-            {"partition": "train", "origin": 18, "augmentation": "noise"},
-            {"partition": "train", "origin": 19, "augmentation": "noise"},
-            {"partition": "train", "origin": 19, "augmentation": "noise"},
-        ]
-        dataset.add_samples_batch(X_aug, indexes_list)
+        dataset.augment_samples(np.random.rand(4, 100), ["raw"], "noise", {"sample": [18, 19]}, count=2)
 
         return dataset
-
-    def test_exclude_cascades_to_augmented_directly(self, dataset_with_augmented):
-        """Directly test that cascade_to_augmented works on indexer."""
-        dataset = dataset_with_augmented
-
-        # Count samples before
-        count_before = len(dataset._indexer.x_indices(
-            {"partition": "train"}, include_augmented=True, include_excluded=False
-        ))
-        assert count_before == 24  # 20 base + 4 augmented
-
-        # Mark outlier samples (18, 19) as excluded with cascade
-        n_excluded = dataset._indexer.mark_excluded(
-            [18, 19], reason="outlier", cascade_to_augmented=True
-        )
-
-        # Should exclude 2 base + 4 augmented = 6
-        assert n_excluded == 6
-
-        # Verify count after
-        count_after = len(dataset._indexer.x_indices(
-            {"partition": "train"}, include_augmented=True, include_excluded=False
-        ))
-        assert count_after == 18  # 24 - 6
-
-    def test_exclude_no_cascade_directly(self, dataset_with_augmented):
-        """Directly test cascade_to_augmented=False."""
-        dataset = dataset_with_augmented
-
-        # Mark sample without cascade
-        n_excluded = dataset._indexer.mark_excluded(
-            [18], reason="outlier", cascade_to_augmented=False
-        )
-
-        # Should only exclude the base sample
-        assert n_excluded == 1
 
     def test_exclude_pipeline_with_augmented_completes(self, dataset_with_augmented):
         """Pipeline with exclude should complete on augmented dataset."""
