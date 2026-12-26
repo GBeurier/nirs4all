@@ -278,7 +278,7 @@ def run_pipelines(
     datasets: Sequence[Mapping[str, Any]],
     pipelines: Sequence[Any],
     *,
-    source_id: str = "spectra",
+    source_id: str = "",
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
     host: Any = None,
@@ -294,7 +294,7 @@ def run_pipelines(
     An item of ``datasets`` has a ``dataset``, and optional ``operands`` and ``folds``, as
     `run_pipeline` takes them. The answer has the runs of the first dataset first.
     A recipe whose operator fails in cross-validation is in the `failed` of the answer, and the others go on.
-    ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
+    ``source_id``, ``n_jobs``, ``checkpoint``, ``workspace``, ``progress`` and ``trials`` are those of `run_pipeline`.
     One checkpoint holds every run, and a task has ``pair``, the recipe and the dataset of its run.
     ``results_path`` names a folder that gets one experiment for each run, with its scores, its
     predictions and its model: see `open_experiment`.

@@ -22,6 +22,7 @@ while true
    case 'describe'
     if any(exist(call.operator)==[2 3 5 103])
      fields.operator=struct('roles',{{'regressor'}},'capabilities',{{'open_params'}},'inputs',struct('y','required'),'library',NaN);
+     if exist(call.operator)==2, digest=hash('sha256',fileread(which(call.operator))); fields.operator.code=digest(1:12); end
     end
    case 'fit'
     seeded=isfield(call.task,'seed') && ~isempty(call.task.seed);

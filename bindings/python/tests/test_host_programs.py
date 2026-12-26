@@ -184,13 +184,17 @@ def test_classes_seeds_and_refusals_of_r():
         run_pipeline(RECORD, [{"model": {"class": "r:stats::sd", "params": {"x": [1, 2]}}}])
 
 
-def check_small_program(run, path, expected):
+def check_small_program(run, path, expected, code):
     """Each fit received a seed. The run, and its model file read again, give these predictions."""
     fits = run._record["results"]["manifest"]["run"]["random_state"]["fits"]
     assert len({fit["seed"] for fit in fits}) == len(fits) > 0
     np.testing.assert_allclose(values(run), expected, atol=1e-9)
     run.export(path)
     np.testing.assert_allclose(values(load_model(path)), expected, atol=1e-9)
+    # The code of the user changes after the training.
+    code.write_text(code.read_text() + "\n")
+    with pytest.warns(UserWarning, match="has other code here"):
+        values(load_model(path))
 
 
 @pytest.fixture
@@ -206,10 +210,12 @@ def test_a_model_of_octave(monkeypatch, tmp_path, training_rows):
     from sklearn.linear_model import Ridge
 
     bindings = Path(__file__).resolve().parents[2]
-    monkeypatch.setenv("OCTAVE_PATH", os.pathsep.join([str(bindings / "matlab"), str(FIXTURES)]))
+    code = tmp_path / "line_model.m"
+    code.write_text((FIXTURES / "line_model.m").read_text())
+    monkeypatch.setenv("OCTAVE_PATH", os.pathsep.join([str(bindings / "matlab"), str(tmp_path)]))
     run = run_pipeline(RECORD, [{"model": {"class": "octave:line_model", "params": {"alpha": 0.5}}}])
     assert operators(run)["octave:line_model"]["version"].startswith("Octave ")
-    check_small_program(run, tmp_path / "model.n4a", Ridge(alpha=0.5).fit(*training_rows).predict(QUERY))
+    check_small_program(run, tmp_path / "model.n4a", Ridge(alpha=0.5).fit(*training_rows).predict(QUERY), code)
 
 
 @pytest.mark.skipif(not os.environ.get("NIRS4ALL_HOST_JAVASCRIPT"), reason="needs NIRS4ALL_HOST_JAVASCRIPT")
@@ -221,4 +227,4 @@ def test_a_model_of_node(monkeypatch, tmp_path, training_rows):
     model = "javascript:./models.mjs#mean"
     run = run_pipeline(RECORD, [{"model": {"class": model, "params": {"shift": 2}}}])
     assert operators(run)[model]["version"].startswith("Node.js ")
-    check_small_program(run, tmp_path / "model.n4a", [training_rows[1].mean() + 2] * len(QUERY))
+    check_small_program(run, tmp_path / "model.n4a", [training_rows[1].mean() + 2] * len(QUERY), tmp_path / "models.mjs")

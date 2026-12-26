@@ -391,6 +391,7 @@ export {
   runProcedureCharts, sealProcedureChartResults, validateProcedureChartRecord,
 } from './procedure-charts.js';
 export { NativePipeline, runPipeline } from "./native-pipeline.js";
+export { PipelineRuns, FittedModel, runPipelines, pipelineResults, pipelineModel, pipelineSave, pipelineExplain, loadModel, transfer, trainedOn, trainingColumns, expandRecipe, recipeKeywords, calibratePipeline, predictIntervals, pipelineRobustness, changeSpectra, robustnessReport } from "./pipeline-functions.js";
 
 import { loadArchiveV2Native } from './archive-v2.js';
 

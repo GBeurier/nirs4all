@@ -1,5 +1,5 @@
 import type { Workflow } from './workflow.js';
-/** All blocks name their rows in `sample_ids`: align them with the query by ID. */
+/** Rows follow the prediction query, in the point block and in every interval bound. */
 export interface CalibratedPrediction {
   schema: 'nirs4all.calibrated-prediction.v1';
   package_fingerprint: string;
@@ -7,8 +7,6 @@ export interface CalibratedPrediction {
   dimensions: { sample_count: number; target_count: number };
   target_names: string[];
   sample_ids: string[];
-  /** The values of `point_prediction`. */
-  point_predictions?: number[];
   point_prediction: { sample_ids: string[]; values: number[][]; [field: string]: unknown };
   interval_block: Record<string, unknown>;
   guarantee: Record<string, unknown>;

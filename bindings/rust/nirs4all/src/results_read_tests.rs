@@ -185,6 +185,8 @@ fn a_run_or_a_variant_scored_on_fewer_rows_is_not_ranked() {
     assert!(ranked[0].get("rank_notice").is_none());
     let best = ask(&both, json!({"name": "best"})).unwrap();
     assert_eq!(best[0]["cv"]["rank_score"], 1.9);
+    let notes = ask(&both, json!({"name": "notes"})).unwrap();
+    assert_eq!(notes[0]["warnings"], json!([warning]));
     // Alone, or beside a run that misses as many rows, it ranks.
     let alike = json!([groups, result("others", Some(16), 0.1)]);
     let ranked = ask(&alike, json!({"name": "top"})).unwrap();

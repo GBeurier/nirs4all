@@ -354,10 +354,17 @@ fn check_selection(outcome: &Value, anchor: &Value, spec: &Value, checks: &mut C
     }
 }
 
+/// Whether the numbers agree to `atol` and everything else is equal. JavaScript writes 1.0 as 1.
 fn close(found: &Value, want: &Value, atol: f64) -> bool {
-    match (number(found), number(want)) {
-        (Some(found), Some(want)) => (found - want).abs() <= atol,
-        (found, want) => found == want,
+    if let (Some(found), Some(want)) = (number(found), number(want)) {
+        return (found - want).abs() <= atol;
+    }
+    match (found, want) {
+        (Value::Object(found), Value::Object(want)) => {
+            found.len() == want.len() && want.iter().all(|(key, value)| found.get(key).is_some_and(|found| close(found, value, atol)))
+        }
+        (Value::Array(found), Value::Array(want)) => found.len() == want.len() && found.iter().zip(want).all(|(found, want)| close(found, want, atol)),
+        _ => found == want,
     }
 }
 
@@ -929,9 +936,8 @@ fn first(value: &Value) -> &Value {
 /// the calibration labels and the anchored base-model points. The calibration
 /// residuals are known by construction (labels = points + chosen errors), so
 /// the expectation does not pass through the conformal implementation.
-/// The rows come in the order of the query, or `sorted` by sample ID as text
-/// for a host that declares it.
-fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path: &Path, spec: &Value, sorted: bool, checks: &mut Checks) {
+/// The rows come in the order of the query.
+fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path: &Path, spec: &Value, checks: &mut Checks) {
     let atol = spec["atol"].as_f64().unwrap_or(0.0);
     let calibration = relative(scenario_path, &scenario["calibration"]).map(|p| read_json(&p)).unwrap_or(Value::Null);
     let query = relative(scenario_path, &scenario["query"]).map(|p| read_json(&p)).unwrap_or(Value::Null);
@@ -954,11 +960,7 @@ fn check_conformal(fit: &Value, anchor: &Value, scenario: &Value, scenario_path:
     };
     let receipt = if fit["calibration"].get("calibration").is_some() { &fit["calibration"]["calibration"] } else { &fit["calibration"] };
     let quantiles = receipt["quantiles"].as_array().cloned().unwrap_or_default();
-    let mut rows: Vec<(String, Option<f64>)> = strings(&query["sample_ids"]).into_iter().zip(numbers(&query["y"])).collect();
-    if sorted {
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
-    }
-    let (ids, truth): (Vec<String>, Vec<Option<f64>>) = rows.into_iter().unzip();
+    let (ids, truth) = (strings(&query["sample_ids"]), numbers(&query["y"]));
     let prediction = &fit["prediction"];
     let points: Vec<Option<f64>> = ids.iter().map(|id| anchor["points"].get(id).and_then(number)).collect();
     push(
@@ -1097,11 +1099,11 @@ fn check_conformal_rows(observation: &Value, recipe: &Value, data: &Value, spec:
             json!({"n_covered_units": kept, "n_units": count, "unit_coverage": kept as f64 / count as f64})
         };
         let all = share(&covered.values().collect::<Vec<_>>());
-        let ok = all.as_object().into_iter().flatten().all(|(key, value)| result[key] == *value);
+        let ok = all.as_object().into_iter().flatten().all(|(key, value)| close(&result[key], value, 0.0));
         push(checks, &format!("conformal_rows.unit_coverage[{name}]"), ok, format!("want {all}"));
         if !policies.is_empty() {
             let want: BTreeMap<&String, Value> = covered.iter().map(|(group, units)| (group, share(&[units]))).collect();
-            push(checks, &format!("conformal_rows.group_coverage[{name}]"), result["groups"] == json!(want), format!("want {}", json!(want)));
+            push(checks, &format!("conformal_rows.group_coverage[{name}]"), close(&result["groups"], &json!(want), 0.0), format!("want {}", json!(want)));
         }
     }
     let messages = strings(&observation["fit"]["warnings"]);
@@ -1410,10 +1412,7 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
         }
         Some("native-multimodal") => check_multimodal(observation, scenario, scenario_path, &anchor, &data, checks),
         Some("conformal-rows") => check_conformal_rows(observation, &scenario["recipe"], &data, &expect["conformal_rows"], checks),
-        Some("native-conformal") => {
-            let sorted = difference["rows"] == "sorted by sample ID";
-            check_conformal(&observation["fit"], &anchor, scenario, scenario_path, &expect["conformal"], sorted, checks)
-        }
+        Some("native-conformal") => check_conformal(&observation["fit"], &anchor, scenario, scenario_path, &expect["conformal"], checks),
         Some("portable") => {
             check_portable(&observation["fit"], &anchor, &expect["variants"], checks);
             check_portable_data(&observation["fit"], &anchor, &data, &expect["variants"], checks);

@@ -162,6 +162,10 @@ class Predictions:
         entries = self._answers("models")
         return [{**entry, **{name: entry[name] and self._row(entry[name]) for name in ("cv_entry", "final_entry")}} for entry in entries]
 
+    def notes(self) -> dict[str, list[str]]:
+        """`warnings`, and in `notices` what Core set and what limits the ranking of `best`."""
+        return dict(self._answers("notes")[0])
+
     def validate(self) -> dict[str, Any]:
         """See `RunResult.validate`."""
         return dict(self._answers("validate")[0])
@@ -250,11 +254,6 @@ class RunResult:
         for run in self.pipelines:
             found.setdefault(run._record["results"]["predictions"][0]["dataset"], []).append(run)
         return {name: RunResult(runs) for name, runs in found.items()}
-
-    def _notes(self, field: str) -> list[str]:
-        """A text that several runs give appears once."""
-        runs = (run._record["results"]["manifest"]["run"][field] for run in self.pipelines)
-        return list(dict.fromkeys(text for texts in runs for text in texts))
 
     @cached_property
     def _best(self) -> dict[str, dict[str, Any] | None]:
@@ -362,20 +361,12 @@ class RunResult:
 
     @property
     def warnings(self) -> list[str]:
-        try:
-            unranked = self.cv_best.get("rank_warning")
-        except ValueError:  # `notices` says it: the recipes have different metrics, so none of them is the best.
-            unranked = None
-        return self._failures + self._notes("warnings") + ([unranked] if unranked else [])
+        return self._failures + self.predictions.notes()["warnings"]
 
     @property
     def notices(self) -> list[str]:
         """What Core set because the recipe did not, and what limits the ranking of `best`."""
-        try:
-            mixed = self.cv_best.get("rank_notice")
-        except ValueError as error:  # The recipes have different metrics, so none of them is the best.
-            mixed = str(error)
-        return self._notes("notices") + ([mixed] if mixed else [])
+        return self.predictions.notes()["notices"]
 
     @property
     def random_state(self) -> dict[str, Any]:

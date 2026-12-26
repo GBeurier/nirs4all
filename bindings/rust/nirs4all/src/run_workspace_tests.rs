@@ -129,11 +129,11 @@ fn a_stopped_run_and_an_unsupported_recipe_are_no_failed_runs() {
     };
     let error = crate::runs::watch(watcher, || run(&request, "run:one")).unwrap_err();
     assert!(error.stopped, "{error}");
-    let mut splits = request;
-    let split = json!({"split": "n4m:splitters.kennard_stone"});
-    let model = splits["pipeline"]["dsl"]["pipeline"][1].take();
-    splits["pipeline"]["dsl"] = json!([split, split, split, model]);
-    let error = run(&splits, "run:two").unwrap_err();
+    // More variants than a run can hold.
+    let mut large = request;
+    large["pipeline"]["dsl"]["pipeline"][1]["model"]["params"]["n_components"] =
+        json!({"_range_": [1, 20_000]});
+    let error = run(&large, "run:two").unwrap_err();
     assert!(error.unsupported, "{error}");
     assert_eq!(command(&root, "workspace-runs", &[]).unwrap(), json!([]));
     let stack = json!({"stack": {}, "dataset": data(), "workspace": root});
@@ -185,4 +185,26 @@ fn a_folder_of_results_gets_one_experiment_for_each_run() {
         .join("experiment.json")
         .is_file());
     assert!(!folder.join("run-several.1").join("model.n4a").exists());
+}
+
+#[test]
+fn programs_that_create_the_same_workspace_at_once_all_get_it() {
+    for _ in 0..20 {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("shared");
+        let start = Arc::new(std::sync::Barrier::new(8));
+        let programs = (0..8).map(|_| {
+            let (root, start) = (root.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                ensure(&root)
+            })
+        });
+        let programs = programs.collect::<Vec<_>>();
+        for program in programs {
+            program.join().unwrap().unwrap();
+        }
+        assert!(root.join(CATALOG).is_file() && root.join("objects").is_dir());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+    }
 }

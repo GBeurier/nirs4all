@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use n4m::roles::{self, FitInput, FitInputs, InputRequirement, ResultEntryKind};
+use n4m::roles::{self, FitInputs, ParamValue};
 use n4m::{Context, MatrixRef};
 use nirs4all_io_core::public_dataset as io;
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,7 @@ use crate::conformal_rows::{
 use crate::n4a::N4aMemoryBudget;
 use crate::n4a_file::open_n4a_file;
 use crate::n4a_owner_native::recipe_record;
-use crate::n4m_roles::recipe_step;
+use crate::n4m_roles::{recipe_step, scalars, uses_axis};
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{training_samples, Observed, Points};
 use crate::pipeline_workflow::dsl_sources::with_training_bands;
@@ -114,16 +114,14 @@ impl Scenario {
         }
         let info = roles::method_info(&method).map_err(text)?;
         if info.params.iter().any(|param| param.name == "seed") {
-            params.set_int("seed", self.seed.into()).map_err(text)?;
+            let seed = ParamValue::Int(self.seed.into());
+            params.set("seed", &seed).map_err(text)?;
         }
         let flat = x.concat();
         let matrix = MatrixRef::row_major(&flat, x.len(), columns).map_err(text)?;
         let mut inputs = FitInputs::new(matrix);
         // A kind counts in columns; an operator reads the axis of the source.
-        if let (true, Some(axis)) = (
-            self.operator.is_some() && info.input(FitInput::Axis) != InputRequirement::None,
-            axis,
-        ) {
+        if let Some(axis) = axis.filter(|_| self.operator.is_some() && uses_axis(&info)) {
             inputs = inputs.axis(axis);
         }
         let changed = roles::run_procedure(&context, &method, Some(&params), &inputs);
@@ -196,10 +194,11 @@ impl Scenario {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Mode {
     /// The model and its calibration stay as they are.
+    #[default]
     CleanFrozen,
     /// The model stays; a new calibration reads changed rows.
     MatchedRecalibration,
@@ -220,6 +219,7 @@ struct Cohort {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Audit {
+    #[serde(default)]
     mode: Mode,
     /// The labelled rows to predict.
     dataset: Value,
@@ -416,16 +416,9 @@ fn scores(
     let column = |values| MatrixRef::row_major(values, truth.len(), 1).map_err(text);
     let inputs = FitInputs::new(column(points)?).y(column(truth)?);
     let result = roles::run_procedure(&context, &id, Some(&params), &inputs).map_err(text)?;
-    let mut metrics = Map::new();
-    for entry in result.entries().map_err(text)? {
-        if entry.kind == ResultEntryKind::Scalar {
-            // A metric without a value for these rows is null, for example r2 of one row.
-            metrics.insert(
-                entry.name.clone(),
-                json!(result.scalar(&entry.name).map_err(text)?),
-            );
-        }
-    }
+    // A metric without a value for these rows is null, for example r2 of one row.
+    let metrics = scalars(&result)?.into_iter();
+    let metrics: Map<_, _> = metrics.map(|(name, value)| (name, json!(value))).collect();
     Ok(json!({"target": target, "n_samples": truth.len(), "metrics": metrics}))
 }
 
@@ -461,10 +454,7 @@ pub fn robustness_pipeline(
             return Err("the file holds the model; leave `model` out".into());
         }
         let file = open_n4a_file(path, budget).map_err(text)?;
-        stored = file
-            .metadata()
-            .member_digest(CALIBRATION_MEMBER)
-            .map(|_| path);
+        stored = file.member_digest(CALIBRATION_MEMBER).map(|_| path);
         request.model = Some(recipe_record(&file).map_err(text)?);
     }
     let model = request.model.as_ref();
@@ -633,6 +623,9 @@ pub fn robustness_datasets(request: &str, library: &Path) -> Result<Value, Strin
         datasets: Vec<Value>,
         scenario: Scenario,
         sources: Option<Vec<String>>,
+        /// Each dataset as a JSON text, for a language whose values do not keep every record.
+        #[serde(default)]
+        as_text: bool,
     }
     let mut request: Request = serde_json::from_str(request).map_err(text)?;
     request.scenario.name();
@@ -640,5 +633,9 @@ pub fn robustness_datasets(request: &str, library: &Path) -> Result<Value, Strin
     let changed = request
         .scenario
         .apply(&datasets, request.sources.as_deref())?;
+    let changed = match request.as_text {
+        true => Value::from_iter(changed.iter().map(Value::to_string)),
+        false => json!(changed),
+    };
     Ok(json!({"scenario": request.scenario, "datasets": changed}))
 }

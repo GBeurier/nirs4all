@@ -52,8 +52,10 @@ the call. The command line has no such host, so write `python:` there.
 | `javascript:` | `./models.js#ridge` | a regression model: `{fit(x, y, params, seed), predict(state, x)}`. `Math.random` takes no seed: make the random numbers from `seed` |
 
 The result says what ran each step, in `manifest.run.operators` (`RunResult.operators` in
-Python): the operator, its library with the version, the path of the program and the version
-of the language.
+Python, `model$run$operators` in R, `model.run.operators` in MATLAB/Octave and JavaScript): the
+operator, its library with the version, the path of the program and the version of the language.
+An operator that you wrote in a file has a digest of its code in place of a library version. A
+later prediction with other code gives a warning.
 
 A fitted model goes in the `.n4a` as bytes of its library. To predict with this file, any
 language needs the same program again. Open only the files that you trust: the state of a
