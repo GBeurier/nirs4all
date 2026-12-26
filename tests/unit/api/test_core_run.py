@@ -236,6 +236,28 @@ def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
     assert set(result.pipeline._record["results"]["manifest"]["run"]["samples"]["metadata"]["site"]) == {"a", "b", None}
 
 
+def test_the_progress_callback_follows_a_search_and_can_stop_it(tmp_path):
+    options = {"engine": "n4m", "sampler": "grid", "n_trials": 3, "metric": "rmse", "space": {"model.alpha": [0.1, 5.0, 50.0]},
+               "score_data": {"X": X[16:24], "y": Y[16:24]}, "storage": tmp_path.as_uri(), "study_name": "ridge"}
+    data = {"X": X[:16], "y": Y[:16]}
+    scores = [np.sqrt(np.mean((Ridge(alpha=alpha).fit(X[:16], Y[:16]).predict(X[16:24]) - Y[16:24]) ** 2)) for alpha in (0.1, 5.0, 50.0)]
+    seen = []
+
+    def stop(event):
+        seen.append([trial["score"] for trial in event["checkpoint"]["trials"]])
+        return len(seen[-1]) < 2
+
+    with pytest.raises(Exception, match="cancelled between trials, after 2 of them"):
+        nirs4all.run([Ridge()], data, tuning={**options, "progress_callback": stop}, save_artifacts=False)
+    assert [len(trials) for trials in seen][-1] == 2
+    seen.clear()
+    result = nirs4all.run([Ridge()], data, tuning={**options, "resume": True, "progress_callback": lambda event: stop(event) and None}, save_artifacts=False)
+    np.testing.assert_allclose(seen[-1], scores, rtol=1e-10)
+    assert result.tuning_best_value == pytest.approx(min(scores), rel=1e-10)
+    with pytest.raises(TypeError, match="must be a function"):
+        nirs4all.run([Ridge()], data, tuning={**options, "progress_callback": "print"}, save_artifacts=False)
+
+
 @pytest.mark.parametrize("named", [False, True])
 def test_calibration_on_the_rows_of_the_run_loses_its_guarantee(named: bool) -> None:
     x = np.random.default_rng(3).normal(size=(60, 4))

@@ -33,7 +33,7 @@ def data():
     return X, y
 
 
-def run(pipeline, data):
+def run(pipeline, data, **options):
     return nirs4all.run(
         pipeline=pipeline,
         dataset=data,
@@ -41,6 +41,7 @@ def run(pipeline, data):
         save_artifacts=False,
         save_charts=False,
         engine="dag-ml",
+        **options,
     )
 
 
@@ -341,17 +342,26 @@ def test_unseeded_drift_differs_between_rows(data, monkeypatch):
     assert len(np.unique(slope.round(6))) == len(np.unique(offset.round(6))) == len(X)
 
 
-def test_every_unseeded_augmenter_starts_from_zero(data, monkeypatch):
-    """A second augmenter keeps the draw that it has alone, as in 1.10.0."""
+def test_the_random_state_of_the_run_seeds_every_augmenter(data, monkeypatch):
+    """Two augmenters without a seed never draw the same numbers, and the same random state gives the same rows."""
     X, _ = data
     fits = []
     fit = Ridge.fit
     monkeypatch.setattr(Ridge, "fit", lambda model, X, y, **options: (fits.append(np.array(X)), fit(model, X, y, **options))[1])
-    step = {"transformers": [roles.LinearDrift(), roles.PathLength()], "selection": "all", "count": 2}
-    with run([{"sample_augmentation": step}, KFold(3), {"model": Ridge()}], data):
-        pass
-    expected = roles.PathLength(seed=0).augment(X)
-    assert {row.tobytes() for row in expected} <= {row.tobytes() for row in max(fits, key=len)}
+    step = {"transformers": [roles.PathLength(), roles.PathLength()], "selection": "all", "count": 2}
+
+    def added(random_state):
+        fits.clear()
+        with run([{"sample_augmentation": step}, KFold(3), {"model": Ridge()}], data, random_state=random_state):
+            pass
+        rows = max(fits, key=len)
+        assert len(rows) == 3 * len(X)
+        return rows[len(X):]
+
+    rows = added(5)
+    assert len(np.unique(rows, axis=0)) == 2 * len(X)
+    np.testing.assert_array_equal(rows, added(5))
+    assert not np.array_equal(rows, added(6))
 
 
 @pytest.mark.parametrize(("method", "columns", "groups"), [

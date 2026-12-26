@@ -49,17 +49,27 @@ def test_archive_returns_the_probability_of_each_bin(tmp_path: Path, case: str) 
     np.testing.assert_allclose(prediction.y_proba, expected, atol=1e-5)
 
 
-def test_bins_learned_in_each_fold_say_that_they_have_no_probabilities(tmp_path: Path) -> None:
-    message = "No class probabilities: the run learned its bins in each fold"
-    with pytest.warns(UserWarning, match=message):
-        result = nirs4all.run([{"y_processing": _learned()}, FOLDS, {"model": LogisticRegression()}], _dataset(), verbose=0, save_charts=False)
-    with result:
-        archive = result.export(tmp_path / "model.n4a")
-    with pytest.warns(UserWarning, match=message):
-        prediction = nirs4all.predict(str(archive), X[90:])
-    assert prediction.y_proba is None
-    classes = _learned().fit_transform(CONTENT[:90, None]).ravel()
-    np.testing.assert_array_equal(np.ravel(prediction.y_pred), LogisticRegression().fit(X[:90], classes).predict(X[90:]))
+@pytest.mark.parametrize("strategy", ["uniform", "quantile"])
+@pytest.mark.parametrize("package", ["n4m", "sklearn"])
+def test_the_points_of_a_cut_are_learned_once_before_the_folds(package: str, strategy: str) -> None:
+    """Every fold learns the classes of the same points, and the targets of the test rows move none of them."""
+    low, high = CONTENT[:90].min(), CONTENT[:90].max()
+    edges = low + (high - low) * np.arange(1, 3) / 3 if strategy == "uniform" else np.percentile(CONTENT[:90], [100 / 3, 200 / 3])
+    cut = roles.IntegerKBinsDiscretizer(n_bins=3, strategy=strategy, encode="ordinal")
+    if package == "sklearn":
+        cut = KBinsDiscretizer(3, encode="ordinal", strategy=strategy)
+        edges = cut.fit(CONTENT[:90, None]).bin_edges_[0][1:-1]
+    result = nirs4all.run([{"y_processing": cut}, FOLDS, {"model": LogisticRegression()}], _dataset(), verbose=0, save_charts=False)
+    classes = np.digitize(CONTENT, edges)
+    rows = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)}
+    for fold, (train, held) in enumerate(FOLDS.split(X[:90])):
+        model = LogisticRegression().fit(X[train], classes[train])
+        np.testing.assert_array_equal(np.ravel(rows[str(fold)]["y_true"]), classes[held])
+        np.testing.assert_array_equal(np.ravel(rows[str(fold)]["y_pred"]), model.predict(X[held]))
+        np.testing.assert_allclose(rows[str(fold)]["y_proba"], model.predict_proba(X[held]), atol=1e-5)
+    final, = [row for row in result.predictions.filter_predictions(partition="test", load_arrays=True) if row["fold_id"] == "final"]
+    np.testing.assert_array_equal(np.ravel(final["y_true"]), classes[90:])
+    np.testing.assert_array_equal(np.ravel(final["y_pred"]), LogisticRegression().fit(X[:90], classes[:90]).predict(X[90:]))
 
 
 def test_a_stack_on_a_cut_target_is_the_stack_on_the_classes() -> None:

@@ -75,7 +75,7 @@ def test_declared_edges_apply_to_the_measured_values(tmp_path: Path, integers: b
             np.testing.assert_array_equal(np.ravel(row["y_pred"]), reference.predict(X[validation]))
 
 
-def test_bins_learned_in_each_fold_train_and_store_the_final_model(tmp_path: Path) -> None:
+def test_a_run_with_folds_stores_the_final_model_of_the_learned_bins(tmp_path: Path) -> None:
     def discretizer() -> Any:
         return KBinsDiscretizer(n_bins=3, encode="ordinal", strategy="uniform")
 
