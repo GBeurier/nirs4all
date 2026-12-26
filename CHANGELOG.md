@@ -423,6 +423,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seed 0 by default. The same data give the
   same files and the same measures. Pass `random_state=None` for new draws.
 
+### Moved to Nirs4all Core and its packages
+
+The Python package becomes a binding of Nirs4all Core with the controllers of the Python
+libraries. These parts left it:
+
+- **Breaking:** `nirs4all-io` reads dataset configurations and files.
+  `nirs4all.data.{loaders,parsers,detection,schema,serialization,config_parser,performance}`
+  are removed. Relative paths in a JSON or YAML file start at its folder. `.xls`, `.tar*`,
+  `.bz2` and `.xz` files are refused. The targets of `train_y_filter: [6, 3]` keep the order
+  of the file. The `folds` of a configuration are used.
+- **Breaking:** `nirs4all-io` reads fold files. A row number that is not an integer is refused.
+- **Breaking:** `detect_task_type` has no `threshold`: `nirs4all-io` detects the task.
+- **Breaking:** DAG-ML expands the recipe generators. A draw without a seed uses the seed of
+  the run or 0, and says so. `get_keyword_registry()` returns the words of a recipe with
+  their place, status and text. Its schema and JSON functions, `validate_spec`,
+  `_depends_on_` and the Run entities of `nirs4all.pipeline.run` are removed.
+- **Breaking:** the generation of synthetic spectra is removed: `nirs4all.generate`,
+  `nirs4all.synthesis`, `generate_preflight` and the variable `N4A_GENERATE_PLUGIN`. It has no
+  replacement in this version.
+- **Breaking:** `push_results`, `push_archive`, `fetch_archive`, `pull_scores` and
+  `pull_public_scores` are in `nirs4all_providers.server`.
+- **Breaking:** the functions that served the old Studio are removed:
+  `nirs4all.api.{inspector_*,library_playground,dataset_documents,dataset_inspection,native_capabilities}`,
+  `studio_scientific_job_v1` and `v2`, `studio_run_detail_http_inputs_v1`,
+  `WorkspaceStore.get_studio_run_detail_v1`, `nirs4all.analysis.playground_*` and
+  `compute_pca_projection`. So are `nirs4all.data.{selection,repetition_detection,meta_features}`,
+  `MinimalArtifactProvider` and the variable `N4A_DAGML_HPO_MODE`, which nothing used.
+
 ### Loading files
 
 - **Recheck a model trained on instrument files that you read with
