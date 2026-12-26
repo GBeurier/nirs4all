@@ -384,8 +384,13 @@ fn the_only_fold_of_a_file_measures_one_model() {
     same(&found, &run(json!([one]), &expected).unwrap());
     assert_eq!(learned(&found), names(&[0, 1, 2, 3, 4, 5, 6]));
 
-    let found = run(json!([split, ridge()]), &dataset(&every)).unwrap();
-    for rows in oof(&found) {
+    // Without a final model, they validate the only fit.
+    let kept = json!({"pipeline": {
+        "schema": "dag-ml.pipeline-dsl.v1", "dsl": [split, one], "refit": false,
+    }});
+    let kept = run_with(Value::Null, &dataset(&every), kept).unwrap();
+    let choice = run(json!([split, ridge()]), &dataset(&every)).unwrap();
+    for rows in [oof(&kept), oof(&choice)].concat() {
         assert_eq!(BTreeSet::from_iter(rows.into_keys()), names(&[8, 9, 10]));
     }
 }

@@ -921,7 +921,8 @@ A recipe can also choose the test rows of a dataset that has none:
   reads the spectra after the steps before it. The rows that it holds out are the test rows. The
   second one makes the folds of the others.
 - With a file or a list of one fold, when the recipe has no choice to make. The validation rows of
-  this fold are the test rows. When the recipe has choices, they choose.
+  this fold are the test rows, and the final model learns from the other ones. When the recipe has
+  choices, they choose. With `refit: false` there is no final model: they validate the only fit.
 
 These test rows reach no fit and no choice, and a notice gives their number. When the dataset has
 its own test rows, the first of two splitters is not used, and a warning says so.
