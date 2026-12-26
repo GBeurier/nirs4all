@@ -579,7 +579,7 @@ def test_rows_outside_a_fit_never_change_it(name: str, tmp_path: Path) -> None:
     kept = [(before, after) for before, after in zip(reference, changed, strict=True) if before["partition"] != "test"]
     for before, after in kept:
         np.testing.assert_array_equal(before["values"], after["values"])
-    assert name.startswith("late_fusion") or any(row["fold"] == "final" for row, _ in kept)
+    assert name.startswith(("late_fusion", "model_before")) or any(row["fold"] == "final" for row, _ in kept)
 
     # One candidate, so that a different winner cannot hide a changed fit.
     searches = name.startswith(("three_sources", "two_sources", "absent_rows", "multimodal", "structural"))

@@ -28,6 +28,8 @@ CHANGED = {
     "baseline_savgol_rf_kfold": "a forest splits other values with numbers of 64 bits; Core equals scikit-learn",
     "baseline_detrend_firstderiv_gbr": "the trees split other values with numbers of 64 bits; Core equals scikit-learn",
     "concat_transform_pca_svd_plsr": "1.10 fitted PCA and SVD with other rows than those of the model; Core equals scikit-learn",
+    "rep_to_sources_basic": "1.10 normalized the first scan of a sample only; Core equals scikit-learn with SNV on every scan",
+    "rep_to_pp_basic": "1.10 gave the raw scans to the models; Core equals scikit-learn with SNV on every scan",
     "sample_augmentation_gaussian": "the noise comes from the generator of Methods",
     "sample_augmentation_chained": "the noise comes from the generator of Methods",
     "sample_augmentation_after_savgol": "the noise comes from the generator of Methods",

@@ -201,7 +201,7 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
         for model_name in native.get_models():
             for partition, fold_id in [("val", "fold0"), ("val", "fold1"), *([("test", "final")] if model_name == native.best["model_name"] else [])]:
                 legacy_row = next(row for row in legacy_rows if row["model_name"] == model_name
-                                  and row["partition"] == partition and row["fold_id"] == fold_id)
+                                  and row["partition"] == partition and row["fold_id"] in (fold_id, fold_id.removeprefix("fold")))
                 native_row = next(row for row in native_rows if row["model_name"] == model_name
                                   and row["partition"] == partition and row["fold_id"] == fold_id)
                 legacy_ids = legacy_row["sample_indices"]
