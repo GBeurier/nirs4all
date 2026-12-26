@@ -171,6 +171,64 @@ fn a_metadata_column_gives_the_weights_of_a_fit() {
     assert!(recipe(json!({"sample_weight": "mass"})).is_err());
 }
 
+/// The rows of a partition apart reach the fit of a transfer method through the steps before it.
+#[test]
+fn the_rows_of_a_named_partition_reach_every_fit() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = data();
+    let rows = data["dataset"]["sources"][0]["array"]["values"]
+        .as_array()
+        .unwrap();
+    let run = |steps: &[Value], partition: &str, scale: f64| {
+        let row = |(at, row): (usize, &Value)| {
+            let cells = row.as_array().unwrap().iter().enumerate();
+            let cells = cells.map(|(column, cell)| {
+                scale * (cell.as_f64().unwrap() + 0.3 * column as f64) + scale
+            });
+            (format!("new:{at}"), json!(cells.collect::<Vec<_>>()))
+        };
+        let rows = rows.iter().take(5).enumerate().map(row);
+        let rows = rows.collect::<serde_json::Map<_, _>>();
+        let model = json!({"class": "n4m:models.transfer.di_pls", "params": {"n_components": 2}});
+        let model = match partition {
+            "" => json!({"model": {"class": RIDGE}}),
+            name => json!({"model": model, "fit_inputs": {"target_partition": name}}),
+        };
+        let steps = steps.iter().cloned().chain([model]).collect::<Vec<_>>();
+        run_pipeline(
+            &json!({
+                "dataset": data,
+                "operands": {"domains": {"new instrument": {"mode": "partition", "rows": rows}}},
+                "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps},
+            }),
+            "",
+            &library(),
+            "run:partition",
+        )
+    };
+    let snv = json!({"class": "n4m:preprocessing.scatter.snv"});
+    let own = |steps: &[Value], scale: f64| oof(&run(steps, "new instrument", scale).unwrap());
+    // SNV takes the scale of a row away, so the fit has read the rows after it.
+    let (one, three) = (own(std::slice::from_ref(&snv), 1.0), own(&[snv], 3.0));
+    for (one, three) in one.iter().zip(&three) {
+        for (id, values) in one {
+            assert!((values[0] - three[id][0]).abs() < 1e-9, "{id}");
+        }
+    }
+    assert_ne!(own(&[], 1.0), own(&[], 3.0));
+
+    let error = run(&[], "test", 1.0).unwrap_err().to_string();
+    assert!(
+        error.contains("a separate target reference partition"),
+        "{error}"
+    );
+    let unread = run(&[], "", 1.0).unwrap();
+    let warnings = unread["training_outcome"]["warnings"].to_string();
+    assert!(warnings.contains("The 5 rows of the partition `new instrument` are not used"));
+}
+
 #[test]
 fn a_step_that_needs_the_wavelengths_reads_those_of_the_spectra() {
     if !crate::methods::test_runtime::available() {
@@ -429,4 +487,16 @@ fn listed_folds_that_separate_groups_run_with_the_numbers() {
         refused.contains("leak 1 of 11 samples or groups"),
         "{refused}"
     );
+}
+
+/// Only a model that keeps training rows in its state reads the consent to store them.
+#[test]
+fn a_consent_that_no_model_reads_is_refused() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let model = json!({"model": {"class": RIDGE}, "allow_training_rows_in_artifact": true});
+    let refused = run(json!([model]), &data()).unwrap_err();
+    let expected = "does not read `allow_training_rows_in_artifact`";
+    assert!(refused.contains(expected), "{refused}");
 }

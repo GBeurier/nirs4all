@@ -124,7 +124,10 @@ classdef NativePipeline
             [result, nativeJson] = self.ask('explain', X, varargin{:});
         end
         function path = export(self, path)
-            nirs4all.workflowCli(self.coreCli, 'pipeline-export', self.nativeJson, struct('destination', path));
+            %EXPORT Write the model as a .n4a file, or as its JSON record in a .json file.
+            %   PATH is the written file: a name without a suffix gets '.n4a'.
+            result = nirs4all.workflowCli(self.coreCli, 'pipeline-export', self.nativeJson, struct('destination', path));
+            path = result.path;
         end
         function bytes = exportAffine(self)
             %EXPORTAFFINE Export eligible scalar stacks as native N4MM bytes.

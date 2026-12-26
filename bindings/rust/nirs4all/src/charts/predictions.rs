@@ -1,4 +1,5 @@
-//! Charts of stored predictions, ranked by stored scores. Nothing is scored again.
+//! Charts of stored predictions, ranked by the scores of the run and by those that DAG-ML
+//! computes from the predictions.
 use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_core::selection::MetricObjective;
@@ -44,6 +45,9 @@ pub(super) fn read(result: &Value) -> Result<Results> {
         .map_err(|_| "this chart needs the `result` of a run or of an experiment")?;
     // The charts show the scores by row.
     predictions.retain(|row| row.aggregation.is_none());
+    predictions
+        .iter_mut()
+        .for_each(|row| row.independent_units = None);
     let mut results = Results {
         view: NativeResultsView {
             manifest: source["manifest"].take(),
@@ -72,6 +76,7 @@ pub(super) fn read(result: &Value) -> Result<Results> {
         }
         results.name_variants(outcome);
     }
+    results.view.add_further_scores();
     Ok(results)
 }
 

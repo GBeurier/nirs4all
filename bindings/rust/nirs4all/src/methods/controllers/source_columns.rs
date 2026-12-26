@@ -3,9 +3,10 @@
 //! of sources, whose layout still knows them.
 
 use super::*;
-use crate::methods::SourceColumns;
+use crate::methods::{SourceColumns, SourceForm};
 use dag_ml_core::{
-    GraphSpec, NodeId, NodeKind, PortKind, DSL_SOURCES_METADATA_KEY, DSL_VIEWS_METADATA_KEY,
+    GraphSpec, NodeId, NodeKind, PortKind, DSL_SOURCES_METADATA_KEY, DSL_STACK_METADATA_KEY,
+    DSL_VIEWS_METADATA_KEY,
 };
 
 /// The source that each data input takes, the sources that an augmentation changes one by one,
@@ -15,6 +16,7 @@ pub(super) struct NodeSources {
     inputs: BTreeMap<(NodeId, String), String>,
     apart: BTreeMap<NodeId, Vec<String>>,
     views: BTreeMap<NodeId, Vec<String>>,
+    stacks: BTreeMap<NodeId, String>,
 }
 
 impl NodeSources {
@@ -30,6 +32,10 @@ impl NodeSources {
             if !views.is_empty() {
                 found.views.insert(node.id.clone(), views);
             }
+            let stack = names(DSL_STACK_METADATA_KEY).into_iter().next();
+            found
+                .stacks
+                .extend(stack.map(|name| (node.id.clone(), name)));
             let names = names(DSL_SOURCES_METADATA_KEY);
             let ports = node.ports.inputs.iter();
             let ports = ports.filter(|port| port.kind == PortKind::Data);
@@ -71,13 +77,18 @@ impl SharedState {
         node: &NodeId,
         branches: &[Arc<FeatureSet>],
         joined: &mut Layout,
-    ) {
+    ) -> Result<()> {
+        if let Some(name) = self.node_sources.stacks.get(node) {
+            joined.sources = vec![stacked(name, branches)?];
+            return Ok(());
+        }
         if let Some(names) = self.node_sources.views.get(node) {
             let views = names.iter().map(String::as_str).zip(branches);
             joined.sources = joined_as(
                 views.map(|(name, branch)| input(name, branch, branch.layout.source_axis())),
             );
         }
+        Ok(())
     }
 
     /// Whether a later step reads a view of this join alone.
@@ -146,6 +157,34 @@ fn one_source(features: &Arc<FeatureSet>, name: &str) -> Result<Arc<FeatureSet>>
         mixed_targets: features.mixed_targets,
         rows: features.rows.after_transform(),
     }))
+}
+
+/// The inputs of a join as one array of inputs x columns for each sample.
+fn stacked(name: &str, branches: &[Arc<FeatureSet>]) -> Result<SourceColumns> {
+    let refuse = |detail: String| {
+        Err(DagMlError::RuntimeValidation(format!(
+            "the stack `{name}` {detail}"
+        )))
+    };
+    let widths = branches.iter().map(|branch| branch.fit.x.cols);
+    let widths = widths.collect::<Vec<_>>();
+    if widths.windows(2).any(|pair| pair[0] != pair[1]) {
+        return refuse(format!("needs sources of one width, and theirs are {widths:?}: write the strategy \"concat\", or give them one width in a branch by source"));
+    }
+    let mut sources = branches.iter().flat_map(|branch| &branch.layout.sources);
+    if let Some(source) = sources.find(|source| source.presence || source.form.is_some()) {
+        return refuse(format!(
+            "needs a row of numbers from each source for every sample, and `{}` has none",
+            source.name
+        ));
+    }
+    Ok(SourceColumns {
+        name: name.to_owned(),
+        columns: widths.iter().sum(),
+        axis: None,
+        presence: false,
+        form: Some(SourceForm::Tensor(vec![widths.len(), widths[0]])),
+    })
 }
 
 /// The sources of joined columns, and the axis when they come from one input. No source when an

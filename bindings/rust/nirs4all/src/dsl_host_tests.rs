@@ -1256,15 +1256,11 @@ fn the_final_fit_starts_from_the_fitted_model_of_a_fold() {
     }
 }
 
-/// A host step learns from each source alone, as a step of Methods.
-#[test]
-fn a_host_step_reads_each_source_alone() {
-    if !crate::methods::test_runtime::available() {
-        return;
-    }
+/// The spectra as two sources with these columns.
+fn two_sources(swir: std::ops::Range<usize>, nir: std::ops::Range<usize>) -> Value {
     let mut two = data();
     let whole = two["dataset"]["sources"][0].clone();
-    let sources = [("swir", 0..3), ("nir", 3..7)].map(|(name, columns)| {
+    let sources = [("swir", swir), ("nir", nir)].map(|(name, columns)| {
         let mut source = whole.clone();
         source["name"] = json!(name);
         source["feature_names"] = Value::Null;
@@ -1275,6 +1271,16 @@ fn a_host_step_reads_each_source_alone() {
         source
     });
     two["dataset"]["sources"] = json!(sources);
+    two
+}
+
+/// A host step learns from each source alone, as a step of Methods.
+#[test]
+fn a_host_step_reads_each_source_alone() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let two = two_sources(0..3, 3..7);
     let host = toy("toy");
     let steps = json!([{"class": CENTER}, {"class": SNV}, {"model": ridge()}]);
     let record =
@@ -1292,4 +1298,70 @@ fn a_host_step_reads_each_source_alone() {
         predict_pipeline(&new, &library(), "host-replay")
     })
     .unwrap();
+}
+
+/// A stack gives an array of sources x columns to an operator that reads it, and a list keeps
+/// the sources that it names.
+#[test]
+fn a_merge_stacks_or_chooses_the_sources() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let host = toy("toy");
+    let run = |merge: Value, model: Value, two: &Value| {
+        let steps = json!([{"class": SNV}, {"merge": {"sources": merge}}, {"model": model}]);
+        let record = json!({"dataset": two,
+            "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
+        with_toys(&[&host], || {
+            run_pipeline(&record, "", &library(), "host-merge")
+        })
+    };
+    let even = two_sources(0..3, 3..6);
+    let fusion = json!("toy:lib.Fusion");
+    let record = run(json!("stack"), fusion.clone(), &even).unwrap();
+    let read = |calls: Vec<Value>| calls[0]["rows"]["sources"].clone();
+    let array = json!([{"name": "merged", "columns": 6, "presence": false, "shape": [2, 3], "words": null}]);
+    assert_eq!(read(calls(&host, "fit")), array);
+    let new = json!({"model": record, "dataset": even});
+    let replayed = with_toys(&[&host], || {
+        predict_pipeline(&new, &library(), "host-merge")
+    });
+    replayed.unwrap();
+    // A splitter reads the rows when no step comes before the stack.
+    host.calls.lock().unwrap().clear();
+    let split = json!({"split": {"class": "n4m:splitters.spxy_fold", "params": {"n_splits": 2}}});
+    let steps = json!([split, {"merge": {"sources": "stack"}}, {"model": fusion}]);
+    let split =
+        json!({"dataset": even, "pipeline": {"schema": "dag-ml.pipeline-dsl.v1", "dsl": steps}});
+    with_toys(&[&host], || {
+        run_pipeline(&split, "", &library(), "host-merge")
+    })
+    .unwrap();
+    assert_eq!(read(calls(&host, "fit")), array);
+    let options = json!({"strategy": "stack", "sources": ["nir", "swir"], "output_name": "pair"});
+    host.calls.lock().unwrap().clear();
+    run(options, fusion.clone(), &even).unwrap();
+    assert_eq!(read(calls(&host, "fit"))[0]["name"], "pair");
+    for merge in [json!(["nir"]), json!({"sources": [1]})] {
+        host.calls.lock().unwrap().clear();
+        run(merge, fusion.clone(), &two_sources(0..3, 3..7)).unwrap();
+        let sources = read(calls(&host, "fit"));
+        assert_eq!(
+            (&sources[0]["name"], &sources[0]["columns"]),
+            (&json!("nir"), &json!(4))
+        );
+        assert!(sources[1].is_null());
+    }
+    let widths = run(json!("stack"), fusion, &two_sources(0..3, 3..7)).unwrap_err();
+    assert!(
+        widths
+            .message
+            .contains("needs sources of one width, and theirs are [3, 4]"),
+        "{widths}"
+    );
+    let native = run(json!("stack"), ridge(), &even).unwrap_err();
+    assert!(
+        native.message.contains("an array of 2 x 3 values"),
+        "{native}"
+    );
 }

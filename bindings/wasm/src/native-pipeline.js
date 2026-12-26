@@ -31,7 +31,8 @@ export class NativePipeline {
     const metadata = options.metadata === undefined ? '' : `,"metadata":${JSON.stringify(options.metadata)}`;
     return call(`"x":${exactJson(X)},"sample_ids":${JSON.stringify(ids)}${metadata}`);
   }
-  async export(path) { await invoke('pipeline-export', this.#nativeJson, this.#options, { destination: path }); return path; }
+  /** Write a `.n4a` file, or the JSON record in a `.json` file. Gives the written path: a name without a suffix gets `.n4a`. */
+  async export(path) { return JSON.parse(await invoke('pipeline-export', this.#nativeJson, this.#options, { destination: path })).path; }
   async retrain(value, options = {}) {
     const merged = { ...this.#options, ...options };
     const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');

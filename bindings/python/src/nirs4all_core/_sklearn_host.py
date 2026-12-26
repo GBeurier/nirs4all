@@ -28,7 +28,7 @@ from typing import Any
 from uuid import uuid4
 
 from ._host_worker import HostWorker
-from ._recipe import write_recipe
+from ._recipe import enum_member, enum_text, write_recipe
 
 _ROLES = ("transformer", "regressor", "classifier", "splitter")
 # Each column of their answer is a sum of columns, with a constant. `SelectorMixin` keeps columns.
@@ -113,7 +113,9 @@ class SklearnHost:
 
     def _text(self, value: Any) -> Any:
         """A parameter as JSON, which `_read` reads back with the same types, or a TypeError."""
-        if isinstance(value, dict) and not {"class", "tuple", "dict", "float"} & value.keys():
+        if isinstance(value, Enum):
+            return enum_text(value)
+        if isinstance(value, dict) and not {"class", "tuple", "dict", "float", "enum"} & value.keys():
             if not all(isinstance(key, str) for key in value):  # JSON would write the class 0 as "0".
                 value = {"dict": [[self._text(key), self._text(item)] for key, item in value.items()]}
             else:
@@ -318,6 +320,8 @@ class SklearnHost:
             return self._make(item["class"].removeprefix("python:"), item.get("params") or {})
         if item.keys() == {"tuple"}:
             return tuple(self._read(item["tuple"]))
+        if item.keys() == {"enum"} and isinstance(item["enum"], str):
+            return enum_member(item["enum"])
         if item.keys() == {"float"} and isinstance(item["float"], str):
             return float(item["float"])
         if item.keys() == {"dict"} and isinstance(item["dict"], list):

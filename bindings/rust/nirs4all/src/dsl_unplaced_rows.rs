@@ -3,7 +3,6 @@
 //! no branch; here are the rows that have them.
 use super::*;
 use dag_ml_core::{CellText, DslTrainingRecipe};
-use std::collections::BTreeSet;
 
 /// The rows that an `exclude` on the metadata removed, by sample ID with the reason, in the
 /// metadata of the campaign.
@@ -89,15 +88,17 @@ pub(crate) fn unplaced_rows(
         };
         let rows = rows.iter().zip(cells);
         let trained = rows.clone().filter(|((row, _), _)| trains(*row));
-        let trained = trained.filter_map(|(_, cell)| cell.cell_text());
-        let trained = trained.collect::<BTreeSet<_>>();
+        let mut counts = BTreeMap::new();
+        for value in trained.filter_map(|(_, cell)| cell.cell_text()) {
+            *counts.entry(value).or_insert(0) += 1;
+        }
         for ((row, id), cell) in rows {
             let list = match (trains(*row), tests(*row)) {
                 (true, _) => &mut found.training,
                 (_, true) => &mut found.test,
                 _ => continue,
             };
-            if let Some(reason) = branch.leaves_out(cell, &trained) {
+            if let Some(reason) = branch.leaves_out(cell, &counts) {
                 list.entry(id.to_string()).or_insert(reason);
             }
         }
