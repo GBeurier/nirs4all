@@ -1,4 +1,4 @@
-"""Join primary role comparisons across a single frozen five-host cohort."""
+"""Join primary role comparisons across a single frozen four-host cohort."""
 
 import argparse
 import hashlib
@@ -37,7 +37,7 @@ def aggregate(root, manifest):
     }
     rows, hosts, inputs = [], {}, {}
     native = None
-    for sdk in ("rust", "python", "r", "octave", "wasm"):
+    for sdk in ("rust", "python", "octave", "wasm"):
         path = root / sdk / "records.jsonl"
         index = json.loads((path.parent / "index.json").read_text())
         if sdk == "rust":

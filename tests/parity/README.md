@@ -63,13 +63,11 @@ PYTHONPATH=bindings/python/src:/path/to/nirs4all-methods/bindings/python/src \
 N4M_LIB_PATH=/path/to/libn4m.so \
 NIRS4ALL_CORE_REQUIRE_METHODS_PARITY=1 \
 python -m unittest bindings/python/tests/test_execution_parity.py -v
-Rscript ../nirs4all-r/tests/portable-json-yaml.R
 ```
 
 `fixtures/n4m_roles_v8_python_trained.json` holds Python-trained regression
 and classification `nirs4all.n4m.trained_pipeline.v8` envelopes with their
-training rows, `x_test` and expected predictions (copied from
-`nirs4all-r/inst/extdata/python_trained_roles_v8.json`);
+training rows, `x_test` and expected predictions;
 `fixtures/n4m_roles_v8_r_trained.json` with
 `expected/n4m_roles_v8_r_trained_oracle.json` is an R-trained envelope and its
 predictions (copied from the full Python `nirs4all`
