@@ -87,6 +87,7 @@ print(nirs4all.robustness_rows(report)[["scenario", "site", "rmse"]])
 
 The report holds the errors on the unchanged spectra (`reference`), then those of each scenario, for
 all the rows and for each value of `slice_by`. `robustness_rows` gives a pandas table.
+The command `nirs4all robustness-report` writes the same table as a page: {doc}`/reference/cli`.
 
 | Kind | Severity |
 | --- | --- |

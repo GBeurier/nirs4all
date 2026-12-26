@@ -3,6 +3,7 @@
 import json
 import warnings
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,6 +17,8 @@ import nirs4all
 from nirs4all.api import core_run
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.hosts import PythonHost
+from nirs4all.operators.filters import MetadataFilter
+from nirs4all.visualization import chart
 
 RNG = np.random.default_rng(0)
 X = RNG.normal(size=(30, 6))
@@ -79,8 +82,8 @@ def test_a_run_takes_workers_and_goes_on_after_a_stop(tmp_path):
 
 
 def test_a_refusal_of_core_and_a_wrong_parameter_reach_the_user():
-    with pytest.raises(nirs4all.UnsupportedRecipe, match="write the chart first"):
-        nirs4all.run([StandardScaler(), "chart_2d", {"model": Ridge()}], (X, Y, PARTS), save_charts=True)
+    with pytest.raises(nirs4all.UnsupportedRecipe, match="colour_by"):
+        nirs4all.run([{"chart_2d": {"colour_by": "y"}}, {"model": Ridge()}], (X, Y, PARTS), save_charts=True)
     with pytest.raises(ValueError, match="alhpa"):
         nirs4all.run([{"model": {"class": "sklearn.linear_model.Ridge", "params": {"alhpa": 1}}}], (X, Y, PARTS), save_artifacts=False)
 
@@ -212,6 +215,37 @@ def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
     (folder,) = (tmp_path / "charts").iterdir()
     assert folder.name == result.run_id.replace(":", "-")
     assert sorted(file.name for file in folder.iterdir()) == ["01_chart_2d.png", "02_fold_lot.png", "03_y_chart.png"]
+
+
+def test_a_chart_shows_what_the_filters_and_the_scaler_of_python_leave(tmp_path):
+    steps = [{"exclude": MetadataFilter("lot", values_to_exclude=[2])}, StandardScaler(),
+             "chart_2d", {"chart_3d": {}}, KFold(3), {"model": Ridge()}]
+    data = dataset(lot=[row % 3 for row in range(30)])
+    result = nirs4all.run(steps, data, workspace_path=tmp_path)
+    step, _ = result.pipelines[0]._record["charts"]
+    [series] = [one for one in step["description"]["panels"][0]["series"] if one["kind"] == "lines"]
+    spectra = data.x({}, layout="2d")
+    trains = [row for row in range(10, 30) if row % 3 != 2]
+    expected = StandardScaler().fit(spectra[trains]).transform(spectra)
+    assert len(series["y"]) == 10 + len(trains)
+    for name, line in zip(series["names"], series["y"], strict=True):
+        assert np.abs(expected - np.asarray(line)).max(axis=1).min() < 1e-9, name
+    assert len(list(tmp_path.glob("charts/*/*.png"))) == 2
+
+
+@pytest.mark.parametrize("name", ["candlestick", "branch_summary", "pipeline_diagram"])
+def test_the_charts_of_a_run_with_branches_are_drawn_twice(tmp_path, name):
+    branches = {"branch": {"scaled": [StandardScaler(), Ridge()], "raw": [Ridge(alpha=10.0)]}}
+    result = nirs4all.run([KFold(3), branches, {"merge": "predictions"}, Ridge()], (X, Y, PARTS), workspace_path=tmp_path)
+    drawn = chart(name, result, **({} if name == "pipeline_diagram" else {"scope": "cv", "partition": "val"}))
+    assert "</svg>" in drawn.svg()
+    figure = drawn.figure()
+    shown = [text.get_text() for text in figure.axes[0].texts] or [label.get_text() for label in figure.axes[0].get_xticklabels()]
+    if name == "candlestick":
+        assert any("ridge" in text for text in shown)
+    else:
+        assert any("scaled" in text for text in [*shown, *(label.get_text() for label in figure.axes[0].get_yticklabels())])
+    plt.close(figure)
 
 
 def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():

@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Charts and commands of 1.10 that are back
+
+- A chart step can stand after any step, and shows what the next step receives in the final fit.
+  `include_excluded` and `highlight_excluded` show the rows that `exclude` removed.
+- `spectral_distribution`, `exclusion_chart`, `augment_chart` and `augment_details_chart` are steps
+  again, and `chart` draws `candlestick`, `branch_summary` and `pipeline_diagram`.
+- The commands `dataset-diff` and `robustness-report`, and a filter on the scores in
+  `workspace-predictions`.
+- Dataset configurations read `.xls`, `.csv.xz`, `.tar`, `.tar.gz` and `.tar.xz` files, and MATLAB 7.3 files
+  when `h5py` is installed.
+
 ### Independent units in Core
 
 - `independent_unit_ids` with several rows for a unit now runs in Core, with one source or
