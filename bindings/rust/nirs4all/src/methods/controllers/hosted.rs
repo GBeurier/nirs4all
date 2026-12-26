@@ -126,8 +126,17 @@ impl HostNode {
         let mut answer = answer.map_err(|HostError { message, refused }| {
             let fold = fold_id.as_ref().map(|fold| format!(", fold `{fold}`"));
             let fold = fold.unwrap_or_default();
+            // Each level of inner folds leaves fewer rows, and a small dataset can run out of them.
+            let rows = call.rows.x.map(|x| x.rows);
+            let rows = rows.filter(|_| action == HostAction::Fit && fold.contains(".inner."));
+            let rows = rows.map(|rows| format!(
+                ". This fit has {rows} rows: a model that learns from the predictions of others \
+                 needs inner folds, and each level leaves fewer rows. With few samples, write more \
+                 inner folds beside the steps, as {{\"inner_cv\": {{\"kind\": \"kfold\", \"n_splits\": 5}}}}"
+            ));
+            let rows = rows.unwrap_or_default();
             DagMlError::RuntimeValidation(format!(
-                "`{id}` failed in {action:?} at step `{node_id}`{fold}: {message}"
+                "`{id}` failed in {action:?} at step `{node_id}`{fold}: {message}{rows}"
             ))
             .caused_by_operator(refused.then_some(message))
         })?;

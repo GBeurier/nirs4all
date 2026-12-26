@@ -565,7 +565,9 @@ A second model can learn what the first one misses. The step is the last of the 
 The prediction is `base + lam * gate * learner`, with `lam` 1 by default.
 
 - The learner fits the target minus the prediction of the base. Two inner folds give
-  these predictions, so no row is predicted by a base that was fitted on it.
+  these predictions, so no row is predicted by a base that was fitted on it. On few rows, a
+  model of such a fold can have too few of them: `inner_cv` beside the steps makes more folds.
+- After `merge: all`, both models read the features and the predictions of the branches.
 - `gate: auto`, the default, computes the weight of the learner between 0 and 1 from
   out-of-fold corrections. With `gate: false` the weight is 1, and a number is taken
   as it is. `execution_bundle.metadata.residual_gates` lists the automatic weights.
