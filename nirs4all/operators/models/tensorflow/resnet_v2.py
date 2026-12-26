@@ -136,19 +136,6 @@ def learner152(inputs, num_filters):
     out = residual_group_bottleneck(x, num_filters * 8, 2, False)  # Fourth Residual Block Group of 512 filters
     return out
 
-def classifier(inputs, class_number):
-    # Construct the Classifier Group
-    # inputs       : input vector
-    # class_number : number of output classes
-    out = tf.keras.layers.Dense(class_number, activation='softmax')(inputs)
-    return out
-
-def regressor(inputs, feature_number):
-    # Construct the Regressor Group
-    # inputs       : input vector
-    # feature_number : number of output features
-    out = tf.keras.layers.Dense(feature_number, activation='linear')(inputs)
-    return out
 
 class ResNetv2:
     def __init__(self, length, num_channel, num_filters, problem_type='Regression',
@@ -225,16 +212,3 @@ class ResNetv2:
         model = tf.keras.Model(inputs, outputs)
 
         return model
-
-if __name__ == '__main__':
-    # Configurations
-    length = 1024  # Length of each Segment
-    model_name = 'ResNet152'  # DenseNet Models
-    model_width = 16 # Width of the Initial Layer, subsequent layers start from here
-    num_channel = 1  # Number of Input Channels in the Model
-    problem_type = 'Regression' # Classification or Regression
-    output_nums = 1  # Number of Class for Classification Problems, always '1' for Regression Problems
-    #
-    Model = ResNetv2(length, num_channel, model_width, problem_type=problem_type, output_nums=output_nums, pooling='avg', dropout_rate=False).ResNet152()
-    Model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.0003), loss=tf.keras.losses.MeanAbsoluteError(), metrics=tf.keras.metrics.MeanSquaredError())
-    Model.summary()
