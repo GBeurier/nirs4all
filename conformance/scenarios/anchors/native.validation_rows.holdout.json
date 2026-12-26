@@ -1,0 +1,27 @@
+{
+ "provenance": {
+  "kind": "owner-composition",
+  "source": "tools/derive_repeated_cv.py: one n4m.roles.PLSRegression fit on the rows of the partition `train`",
+  "nirs4all_methods": "1.11.0",
+  "scikit_learn": "1.9.1",
+  "scikit_learn_max_abs": 8.881784197001252e-15
+ },
+ "average": {
+  "s11": 3.1218420313683257,
+  "s15": -5.00841130014836,
+  "s03": -1.4739709722955974
+ },
+ "rmse": 1.8655834634527788,
+ "replay": {
+  "s07": -10.587571692479413,
+  "unseen": 4.271652274424993,
+  "s13": 1.4395886746536268
+ },
+ "other_replays": {
+  "every_row": {
+   "s07": -9.944183985166195,
+   "unseen": 3.2527161495890704,
+   "s13": 0.3581128685964363
+  }
+ }
+}
