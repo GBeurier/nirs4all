@@ -764,9 +764,11 @@ predictions and scores per group in `result.predictions`.
 together, as after `{"merge": "concat"}`. `result.top()` still ranks the
 groups one by one.
 
-Training rows without a value in the column form a group of their own, named
-`None`. Test rows of a group without training rows have no model: a warning
-gives their number, and the scores leave them out.
+Training rows without a value in the column, or of a group without a branch,
+take no part in the run. Test rows of a group without training rows have no
+model, so they have no prediction and the scores leave them out. A warning
+gives both numbers. `predict` refuses a new row of an unknown group and names
+the known groups.
 
 A target-outlier tag can diagnose training data but usually cannot route a new
 sample whose target is unknown. Tiny separated cohorts may lack sufficient rows

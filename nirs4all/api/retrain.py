@@ -6,13 +6,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from nirs4all_core import NativePipeline, RunResult
+from nirs4all_core import FittedModel, NativePipeline, RunResult
 
-from .core_model import TransferredModel, core_model
+from .core_model import core_model
 from .core_model import retrain as retrain_on_core
 
 
-def retrain(source: RunResult | NativePipeline | TransferredModel | Mapping[str, Any] | str | Path, data: Any, *, mode: str = "full", new_model: Any = None, **options: Any) -> RunResult | TransferredModel:
+def retrain(source: RunResult | NativePipeline | FittedModel | Mapping[str, Any] | str | Path, data: Any, *, mode: str = "full", new_model: Any = None, **options: Any) -> RunResult | FittedModel:
     """Train the recipe of a model on new data.
 
     Args:

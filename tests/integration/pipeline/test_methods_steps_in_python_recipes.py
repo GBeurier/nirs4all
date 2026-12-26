@@ -190,3 +190,13 @@ def test_a_choice_of_models_written_alone_is_a_choice_of_models(second):
         with nirs4all.run([KFold(3), step], {"X": x, "y": y}, verbose=0, save_charts=False) as result:
             scores.append({row["model_name"]: row["val_score"] for row in result.predictions.top(20) if row["fold_id"] == "avg"})
     assert len(scores[0]) == 2 and scores[0] == scores[1]
+
+
+def test_a_scikit_learn_model_reads_the_declared_column():
+    x, y = _data()
+    x = x.astype(float)  # Core fits in 64 bits.
+    weights, held = np.arange(1.0, 61), np.empty(60)
+    for fit, rows in KFold(3).split(x):
+        held[rows] = Ridge().fit(x[fit], y[fit], sample_weight=weights[fit]).predict(x[rows])
+    result = nirs4all.run([KFold(3), _weighted(Ridge())], {"X": x, "y": y, "metadata": {"w": weights}}, verbose=0, save_charts=False)
+    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held - y) ** 2)), rel=1e-6)

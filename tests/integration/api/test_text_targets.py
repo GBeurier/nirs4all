@@ -70,12 +70,12 @@ def _check(data: Any, tmp_path: Path, *, y: np.ndarray = PROTEIN, missing: int |
         assert result.cv_best_score == pytest.approx(np.mean(np.sqrt(np.mean(np.square(np.concatenate(errors)), axis=0))), rel=1e-4)
         final = next(row for row in rows if row["partition"] == "test" and str(row["fold_id"]) == "final")
         reference = model().fit(X[observed], y[observed])
-        np.testing.assert_array_equal(np.squeeze(final["y_true"]), y[held_out])
-        np.testing.assert_allclose(np.squeeze(final["y_pred"]), np.squeeze(reference.predict(X[held_out])), rtol=1e-4)
-        if missing is not None:
-            predicted = [row for row in rows if row["partition"] == "prediction"]
-            assert [list(row["sample_indices"]) for row in predicted] == [[missing]]
-            np.testing.assert_allclose(np.ravel(predicted[0]["y_pred"]), np.ravel(reference.predict(X[[missing]])), rtol=1e-4)
+        # A test row without a target has a prediction and no score.
+        tested, measured = np.arange(train, train + test), np.isin(np.arange(train, train + test), held_out)
+        np.testing.assert_array_equal(np.squeeze(final["y_true"])[measured], y[held_out])
+        assert np.isnan(np.reshape(final["y_true"], (test, -1))[~measured]).any(axis=1).all()
+        np.testing.assert_allclose(np.squeeze(final["y_pred"]), np.squeeze(reference.predict(X[tested])), rtol=1e-4)
+        assert result.best_score == pytest.approx(np.mean(np.sqrt(np.mean(np.square(y[held_out] - np.squeeze(reference.predict(X[held_out]))), axis=0))), rel=1e-4)
         archive = result.export(tmp_path / "model.n4a")
     new = X[60:70]
     np.testing.assert_allclose(np.squeeze(nirs4all.predict(archive, new).y_pred), np.squeeze(reference.predict(new)), rtol=1e-4)
@@ -113,14 +113,14 @@ def test_two_targets_as_text(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("value", ["<LOD", "n.d.", "1,234.5", "12,5"])
 def test_a_text_cell_is_a_missing_target_and_is_named(value: str, tmp_path: Path) -> None:
-    with pytest.warns(UserWarning, match=rf"not numbers.*row {BAD}: '{re.escape(value)}'"):
+    with pytest.warns(UserWarning, match=rf"1 cells that are no number, the first one is `{re.escape(value)}` of the sample `s{BAD}`"):
         _check(_dataset(_with(value)), tmp_path, missing=BAD)
 
 
 @pytest.mark.parametrize("task", [None, "regression"])
 @pytest.mark.parametrize("row", [BAD, 50])
 def test_a_text_cell_among_float_values(row: int, task: str | None, tmp_path: Path) -> None:
-    with pytest.warns(UserWarning, match=rf"row {row}: '<LOD'"):
+    with pytest.warns(UserWarning, match=f"row {row}: '<LOD'" if task else f"`<LOD` of the sample `s{row}`"):
         _check(_dataset(_with("<LOD", row, as_text=False), task=task), tmp_path, missing=row)
 
 
@@ -133,14 +133,14 @@ def test_a_text_cell_in_one_of_two_targets(tmp_path: Path) -> None:
     both = np.column_stack([PROTEIN, FAT])
     values = both.astype(str).astype(object)
     values[BAD, 1] = "n.d."
-    with pytest.warns(UserWarning, match=rf"row {BAD}, column 1: 'n\.d\.'"):
+    with pytest.warns(UserWarning, match=rf"`y1` has 1 cells that are no number, the first one is `n\.d\.` of the sample `s{BAD}`"):
         _check(_dataset(values), tmp_path, y=both, missing=BAD, model=lambda: PLSRegression(2))
 
 
 @pytest.mark.parametrize("task", ["auto", "regression"])
 @pytest.mark.parametrize("row", [BAD, 50])
 def test_a_text_cell_in_a_target_file(row: int, task: str, tmp_path: Path) -> None:
-    with pytest.warns(UserWarning, match=rf"row {row}: '<LOD'"):
+    with pytest.warns(UserWarning, match=f"row {row}: '<LOD'" if task == "regression" else f"`<LOD` of the sample `s{row}`"):
         _check(DatasetConfigs(_files(tmp_path, _with("<LOD", row)), task_type=task), tmp_path, missing=row)
 
 
@@ -194,7 +194,7 @@ def test_a_classifier_accepts_true_and_false(tmp_path: Path) -> None:
 def test_a_regressor_on_text_labels_gives_a_warning(source: str, tmp_path: Path) -> None:
     labels = np.array(["barley", "maize", "wheat"])[GRADE]
     data = _dataset(labels) if source == "array" else _files(tmp_path, labels)
-    with pytest.warns(UserWarning, match=r"text labels \(barley, maize, wheat\) and the model is a regressor.*PLSDA of n4m.roles"):
+    with pytest.warns(UserWarning, match=r"class names \(barley, maize, wheat\) and the model is a regressor.*PLSDA of n4m.roles"):
         nirs4all.run([KFold(3), PLSRegression(2)], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0).close()
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=".*the model is a regressor.*")

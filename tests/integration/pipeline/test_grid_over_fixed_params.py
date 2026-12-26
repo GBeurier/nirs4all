@@ -105,3 +105,17 @@ def test_run_warns_about_an_unknown_constraint_member(data, tmp_path):
     with pytest.warns(UserWarning, match="'MinMaxScalr' not in choices.*Possible members: .*MinMaxScaler"):
         result = nirs4all.run([FOLDS, generator, {"model": RIDGE}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
     assert len({row["config_name"] for row in result.predictions.filter_predictions(partition="val")}) == 3
+
+
+@pytest.mark.parametrize(("sweep", "alone"), [
+    ("class_grid", [{"class": "sklearn.decomposition.PCA", "params": {"whiten": True, "n_components": n}} for n in (1, 3)]),
+    ("target_grid", [{"y_processing": MinMaxScaler(feature_range, clip=True)} for feature_range in RANGES]),
+], ids=["class_grid", "target_grid"])
+def test_step_sweep_in_a_branch_of_a_stack_scores_as_one_recipe_for_each_value(sweep, alone, data, tmp_path):
+    def scores(step):
+        branches = {"branch": [[step, {"model": SVR()}], [{"model": Ridge()}]]}
+        result = nirs4all.run([FOLDS, branches, {"merge": "predictions"}, {"model": Ridge()}], data, workspace_path=tmp_path, verbose=0, save_charts=False)
+        return [row["val_score"] for row in result.top(None)]
+
+    expected = [score for step in alone for score in scores(step)]
+    np.testing.assert_allclose(sorted(scores(STEP_SWEEPS[sweep][0])), sorted(expected), rtol=1e-9)

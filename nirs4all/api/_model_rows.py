@@ -10,15 +10,16 @@ from typing import Any, cast
 import nirs4all_core as core
 import numpy as np
 import pandas as pd
+from nirs4all_io import is_row_number
 from nirs4all_io.public_dataset import dataset
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.inputs import read_dataset
 
-from .core_model import TransferredModel, core_model
+from .core_model import core_model
 from .core_model import predict as predict_on_core
-from .core_run import NUMBERED, names_in, sample_names, training_samples
+from .core_run import names_in, sample_names, training_samples
 from .results import PredictResult
 
 
@@ -109,7 +110,7 @@ def named_rows(run: core.NativePipeline, data: Any, selector: Mapping[str, Any] 
         return data
     rows, trained = labelled_rows(data, selector), training_samples(run)
     if rows.spectro is None:
-        return rows if rows.named and not all(NUMBERED.fullmatch(name) for name in trained) else None
+        return rows if rows.named and not all(is_row_number(name) for name in trained) else None
     known = names_in(run, rows.spectro)
     if known is None:
         return None
@@ -140,7 +141,7 @@ def predictor(model: Any) -> Callable[[LabelledRows, np.ndarray], PredictResult]
     The matrix can differ from the spectra of its rows, which give the names.
     """
     fitted = model if isinstance(model, core.NativePipeline) else core_model(model)
-    if isinstance(fitted, (core.NativePipeline, TransferredModel)):
+    if isinstance(fitted, (core.NativePipeline, core.FittedModel)):
         return lambda rows, X: predict_on_core(fitted, X, {})
     if not hasattr(model, "predict"):
         raise ValueError("Give a fitted estimator, the result of nirs4all.run, one of its rows, or the `.n4a` file of result.export")

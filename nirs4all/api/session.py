@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Unpack
 
-from nirs4all_core import NativePipeline, RunResult
+from nirs4all_core import FittedModel, NativePipeline, RunResult
 
-from .core_model import TransferredModel, core_model
+from .core_model import core_model
 from .predict import predict
 from .results import PredictResult
 from .retrain import retrain
@@ -41,7 +41,7 @@ class Session:
 
     def __init__(self, pipeline: Recipe | None = None, name: str = "", **options: Unpack[RunOptions]) -> None:
         self.pipeline, self.name, self.options = pipeline, name, options
-        self.model: RunResult | NativePipeline | TransferredModel | None = None
+        self.model: RunResult | NativePipeline | FittedModel | None = None
 
     @property
     def is_trained(self) -> bool:
@@ -60,7 +60,7 @@ class Session:
         """Predict new rows with the last model, as :func:`nirs4all.predict`."""
         return predict(self._trained(), data, **options)
 
-    def retrain(self, data: Any, **options: Any) -> RunResult | TransferredModel:
+    def retrain(self, data: Any, **options: Any) -> RunResult | FittedModel:
         """Train the last model again, as :func:`nirs4all.retrain`. The session keeps the new model."""
         self.model = made = retrain(self._trained(), data, **options)
         return made
@@ -69,7 +69,7 @@ class Session:
         """Write the last model to a `.n4a` file."""
         return Path(self._trained().export(path))
 
-    def _trained(self) -> RunResult | NativePipeline | TransferredModel:
+    def _trained(self) -> RunResult | NativePipeline | FittedModel:
         if self.model is None:
             raise ValueError("This session has no model yet: call `session.run(dataset)`, or open a file with `nirs4all.load_session`.")
         return self.model

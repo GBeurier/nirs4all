@@ -38,15 +38,14 @@ def test_archive_returns_the_probability_of_each_bin(tmp_path: Path, case: str) 
     cut = roles.RangeDiscretizer(edges=edges) if edges else _learned()
     classes = np.digitize(CONTENT[:90], edges) if edges else _learned().fit_transform(CONTENT[:90, None]).ravel().astype(int)
     model = LogisticRegression().fit(X[:90], classes)
-    expected = np.zeros((30, len(edges) + 1 if edges else 3))
-    expected[:, model.classes_] = model.predict_proba(X[90:])
+    expected = model.predict_proba(X[90:])
 
     recipe = [{"y_processing": cut}, *([FOLDS] if edges else []), {"model": LogisticRegression()}]
     with nirs4all.run(recipe, _dataset(), verbose=0, save_charts=False) as result:
         archive = result.export(tmp_path / "model.n4a")
     prediction = nirs4all.predict(str(archive), X[90:])
     np.testing.assert_array_equal(np.ravel(prediction.y_pred), model.predict(X[90:]))
-    assert prediction.class_names == list(range(expected.shape[1]))
+    assert prediction.class_names == model.classes_.tolist()  # As in scikit-learn, a bin without rows has no column.
     np.testing.assert_allclose(prediction.y_proba, expected, atol=1e-5)
 
 
@@ -63,8 +62,8 @@ def test_bins_learned_in_each_fold_say_that_they_have_no_probabilities(tmp_path:
     np.testing.assert_array_equal(np.ravel(prediction.y_pred), LogisticRegression().fit(X[:90], classes).predict(X[90:]))
 
 
-def test_stack_on_a_cut_target_names_the_cut_target() -> None:
-    """1.10.0 refused this stack too, as a "richer stacking shape"."""
-    stack = [{"branch": [[{"model": GaussianNB()}], [{"model": LogisticRegression()}]]}, {"merge": "predictions"}, {"model": GaussianNB()}]
-    with pytest.raises(Exception, match="a stack cannot learn a target that y_processing cuts into classes"):
-        nirs4all.run([{"y_processing": roles.RangeDiscretizer(edges=[9.0, 11.0])}, FOLDS, *stack], _dataset(), verbose=0, save_charts=False)
+def test_a_stack_on_a_cut_target_is_the_stack_on_the_classes() -> None:
+    stack = [FOLDS, {"branch": [[{"model": GaussianNB()}], [{"model": LogisticRegression()}]]}, {"merge": "predictions"}, {"model": GaussianNB()}]
+    cut = nirs4all.run([{"y_processing": roles.RangeDiscretizer(edges=[9.0, 11.0])}, *stack], _dataset(), verbose=0, save_charts=False)
+    known = nirs4all.run(stack, (X[:90], np.digitize(CONTENT[:90], [9.0, 11.0])), verbose=0, save_charts=False)
+    assert cut.cv_best_score == pytest.approx(known.cv_best_score, abs=1e-12)

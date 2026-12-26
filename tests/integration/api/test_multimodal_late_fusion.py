@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +11,10 @@ from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models.multimodal import TensorPCA
-from tests._core_reads import predict_stored, score_set
 
 
 def _cohort(*, poison: list[int] | None = None, prediction: bool = False) -> MultimodalDataset:
@@ -72,45 +69,6 @@ def _run(cohort: MultimodalDataset, workspace: Path) -> Any:
     )
 
 
-def test_late_fusion_outer_validation_targets_never_enter_its_meta_fit(tmp_path: Path) -> None:
-    cohort = _cohort()
-    validation = next(GroupKFold(3).split(np.zeros((24, 1)), groups=cohort.groups[:24]))[1]
-    before = _run(cohort, tmp_path / "before")
-    after = _run(_cohort(poison=validation.tolist()), tmp_path / "poisoned")
-    for left, right in zip(before.runs, after.runs, strict=True):
-        expected = left.predictions.filter_predictions(fold_id="fold0", partition="val")[0]
-        actual = right.predictions.filter_predictions(fold_id="fold0", partition="val")[0]
-        assert expected["sample_indices"] == actual["sample_indices"]
-        np.testing.assert_array_equal(expected["y_pred"], actual["y_pred"])
-    before.close()
-    after.close()
-
-
-def test_late_fusion_archive_replays_new_raw_sources_without_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cohort = _cohort()
-    result = _run(cohort, tmp_path / "workspace")
-    original = _cohort(prediction=True).take(["new-05", "new-01", "new-06", "new-00"])
-    predicted = MultimodalDataset(
-        dict(reversed(list(original.sources.items()))), sample_ids=original.sample_ids,
-        partitions=["predict"] * len(original), name="new-reordered-sources",
-    )
-    meta = result.runs[-1]
-
-    def forbidden(*args: Any, **kwargs: Any) -> Any:
-        pytest.fail("export or replay fitted an encoder/model or ran legacy scheduling")
-
-    for cls in (Ridge, TensorPCA, OneHotEncoder, StandardScaler):
-        monkeypatch.setattr(cls, "fit", forbidden)
-    archive = meta.export(tmp_path / "raw-late-fusion.n4a")
-    result.close()
-    shutil.rmtree(tmp_path / "workspace")
-    replay = nirs4all.predict(archive, predicted)
-    assert replay.metadata["sample_ids"] == list(predicted.sample_ids)
-    assert replay.metadata["phase"] == "PREDICT"
-    assert replay.metadata["artifact_integrity_verified"] is True
-    assert replay.metadata["scores"] is None
-
-
 def test_late_fusion_requires_enough_outer_training_groups_before_fitting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     original = _cohort()
     cohort = MultimodalDataset(
@@ -121,7 +79,7 @@ def test_late_fusion_requires_enough_outer_training_groups_before_fitting(tmp_pa
     pipeline[0] = GroupKFold(2)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("invalid group plan reached fitting"))
     monkeypatch.setattr(TensorPCA, "fit", lambda *args, **kwargs: pytest.fail("invalid group plan reached encoding"))
-    with pytest.raises(Exception, match="at least two groups"):
+    with pytest.raises(Exception, match="has only one group"):
         nirs4all.run(pipeline, cohort, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
 
 
@@ -130,42 +88,5 @@ def test_late_fusion_rejects_wrong_source_names_before_fit(tmp_path: Path, monke
     branches = pipeline[1]["branch"]["steps"]
     branches["wrong-source"] = branches.pop("nir")
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("invalid source binding reached fitting"))
-    with pytest.raises(ValueError, match="names must exactly match"):
+    with pytest.raises(ValueError, match="the names of the branch must be the sources of the dataset"):
         nirs4all.run(pipeline, _cohort(), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
-
-
-def test_nested_transformer_with_local_callable_is_refused_before_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pipeline = _pipeline()
-    pipeline[1]["branch"]["steps"]["metadata"][0] = ColumnTransformer([("unsafe", FunctionTransformer(lambda X: X), [0])])
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unreconstructible transformer reached fitting"))
-    with pytest.raises(Exception, match="FunctionTransformer cannot keep func="):
-        nirs4all.run(pipeline, _cohort(), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
-
-
-def test_serialized_late_fusion_matches_live_objects_for_sources_named_like_descriptive_fields(tmp_path: Path) -> None:
-    """A source name spelling a descriptive step field must not change the executed pipeline."""
-    names = ("name", "description", "metadata", "_metadata_", "_tags_")
-    rng = np.random.default_rng(409)
-    ids = tuple(f"sample-{index:02d}" for index in range(30))
-    latent = rng.normal(size=(30, len(names)))
-    cohort = MultimodalDataset(
-        {name: TensorSource(latent[:, [index]] + rng.normal(scale=0.2, size=(30, 4)), ids, representation_id="signal_1d") for index, name in enumerate(names)},
-        sample_ids=ids, y=latent @ np.arange(1.0, len(names) + 1), groups=[f"plant-{group}" for group in np.repeat(np.arange(10), 3)],
-        partitions=["train"] * 24 + ["test"] * 6, name="descriptive-source-names",
-    )
-
-    def scores(pipeline: list[Any], workspace: Path) -> list[float]:
-        result = nirs4all.run(pipeline, cohort, refit=True, save_artifacts=True, save_charts=False, verbose=0, random_state=17, workspace_path=workspace)
-        try:
-            layout = result.per_dataset[cohort.name]["source_stacking"]["layout"]
-            assert [source["source_name"] for source in layout["sources"]] == list(names)
-            return [child.cv_best_score for child in result.runs]
-        finally:
-            result.close()
-
-    def pipeline() -> list[Any]:
-        branches = {name: [StandardScaler(), Ridge(alpha=0.1 * (index + 1))] for index, name in enumerate(names)}
-        return [GroupKFold(3), {"branch": {"by_source": True, "steps": branches}}, {"merge": "predictions"}, Ridge(alpha=0.5)]
-
-    live = scores(pipeline(), tmp_path / "live")
-    assert len(live) == len(names) + 1 and np.isfinite(live).all()

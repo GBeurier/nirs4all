@@ -13,7 +13,7 @@ import numpy as np
 
 from nirs4all.core.logging import get_logger
 
-from .networks import Network, NetworkHost, build, has_base
+from .networks import Network, NetworkHost, Rows, build, column_targets, has_base
 
 logger = get_logger(__name__)
 
@@ -57,17 +57,15 @@ class TorchNetwork(Network):
         channels = self.template is None or any(isinstance(layer, torch.nn.Conv1d) for layer in network.modules())
         return super()._layout(network, x) if channels else x.astype(np.float32)
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray) -> Any:
+    def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         import torch
 
         if not isinstance(network, torch.nn.Module):
             raise TypeError(f"The factory `{self.name}` gives a {type(network).__name__}, and not a torch.nn.Module.")
         options = {key: value for key, value in self.options.items() if key != "validation_split"}
         options["lr"] = options.pop("learning_rate", options.get("lr", 0.001))
-        rows, watched = self._watched(y)
-        targets = y.astype(np.float32).reshape(len(y), -1)
         classes = len(self.classes_) if hasattr(self, "classes_") else None
-        return train(network, (x[rows], targets[rows]), None if watched is None else (x[watched], targets[watched]), classes=classes, **options)
+        return train(network, column_targets(rows), None if watch is None else column_targets(watch), classes=classes, **options)
 
     def _values(self, x: np.ndarray) -> np.ndarray:
         found: np.ndarray = self._outputs(x).numpy()

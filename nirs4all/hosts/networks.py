@@ -25,13 +25,12 @@ import numpy as np
 from nirs4all_core import SklearnHost
 from sklearn.utils.metaestimators import available_if
 
+#: The features and the targets of some rows.
+Rows = tuple[np.ndarray, np.ndarray]
 #: The parameter that holds the bytes of a network object.
 TEMPLATE = "template"
-#: The part of the training rows that watches the training, when `patience` comes without `validation_split`.
-WATCHED = 0.2
 #: What a factory receives, and can ignore.
 GIVEN = {"input_shape", "num_classes"}
-NO_WATCH = "`patience` needs rows that watch the training: write a `validation_split` above 0, or remove `patience`."
 
 
 class Network:
@@ -62,15 +61,22 @@ class Network:
         self.model: Any = None
         self.features = 0
 
-    def fit(self, x: np.ndarray, y: np.ndarray) -> None:
-        """Train a new network on these rows. Whole numbers are classes."""
+    def fit(self, x: np.ndarray, y: np.ndarray, watch: np.ndarray | None = None) -> None:
+        """Train a new network on these rows. Whole numbers are classes.
+
+        `watch` has the positions of the rows that only watch the training, to stop it early. Core draws them from the
+        rows of the fit, for `validation_split` and `patience`.
+        """
         if y.dtype.kind == "i":
             self.classes_, y = np.unique(y, return_inverse=True)
         self.features = x.shape[1]
         import_module(self.framework_module)
         with self._generators():
             network = self._new()
-            self.model = self._train(network, self._layout(network, x), y)
+            x, train = self._layout(network, x), np.ones(len(x), dtype=bool)
+            if watch is not None:
+                train[watch] = False
+            self.model = self._train(network, (x[train], y[train]), None if watch is None else (x[watch], y[watch]))
 
     def predict(self, x: np.ndarray) -> np.ndarray:
         """The values, or the classes of the training rows."""
@@ -117,8 +123,8 @@ class Network:
         """The rows in the shape that the network reads."""
         return x.astype(np.float32).reshape(len(x), *self._shape())
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray) -> Any:
-        """Train the network. For a classification, `classes_` exists and `y` holds positions in it."""
+    def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
+        """Train the network on `rows`, and stop it early with `watch`. For a classification, `classes_` exists and `y` holds positions in it."""
         raise NotImplementedError
 
     def _values(self, x: np.ndarray) -> np.ndarray:
@@ -152,29 +158,6 @@ class Network:
         classes = {"num_classes": len(self.classes_)} if hasattr(self, "classes_") else {}
         return build(imported(self.name), {**self.params, "input_shape": self._shape(), **classes})
 
-    def _watched(self, y: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
-        """The rows that train the network, and those that stop the training early.
-
-        Both are rows of this fit: Core never sends the rows that it scores. Without `patience` and `validation_split`,
-        all the rows train the network.
-        """
-        share, patience = self.options.get("validation_split"), self.options.get("patience")
-        rows = np.arange(len(y))
-        if share is None and patience is None:
-            return rows, None
-        if share == 0:
-            if patience is not None:
-                raise ValueError(NO_WATCH)
-            return rows, None
-        from sklearn.model_selection import train_test_split
-
-        share = WATCHED if share is None else share
-        counts = np.bincount(y) if hasattr(self, "classes_") else np.zeros(1)
-        # Each class on both sides, when it has enough rows.
-        by_class = counts.min() > 1 and min(share, 1 - share) * len(y) >= len(counts)
-        train, watch = train_test_split(rows, test_size=share, stratify=y if by_class else None)
-        return np.sort(train), np.sort(watch)
-
     @contextmanager
     def _generators(self) -> Iterator[None]:
         """The generators of the library with the seed of this fit. Those of the user come back after it."""
@@ -190,6 +173,8 @@ class NetworkHost(SklearnHost):
     """Runs the networks of one library for Core."""
 
     network: ClassVar[type[Network]]
+    #: The part of the rows that watches a training without `validation_split` and `patience`.
+    watched: ClassVar[float | None] = None
 
     def owns(self, operator: Any) -> bool:
         """Whether `operator` is a factory or a network of this library."""
@@ -197,7 +182,7 @@ class NetworkHost(SklearnHost):
             return True
         return self.network.is_model(operator if isinstance(operator, type) else type(operator))
 
-    def reference(self, operator: Any) -> Any:
+    def reference(self, operator: Any, role: str | None = None) -> Any:
         """The name of a factory, or the class of a network with its bytes."""
         if inspect.isfunction(operator) or isinstance(operator, type):
             name = f"{operator.__module__}.{operator.__qualname__}"
@@ -220,10 +205,18 @@ class NetworkHost(SklearnHost):
         if found is None or not self.owns(found):
             return None
         library = f"{self.network.library} {metadata.version(self.network.library)}"
-        return {"roles": ["regressor", "classifier"], "capabilities": ["open_params", "predict_proba"], "inputs": {"y": "required"}, "params": [], "library": library}
+        params = [] if self.watched is None else [{"name": "validation_split", "type": "any", "default": self.watched}]
+        capabilities = ["open_params", "predict_proba", "watched_training"]
+        return {"roles": ["regressor", "classifier"], "capabilities": capabilities, "inputs": {"y": "required"}, "params": params, "library": library}
 
     def _make(self, name: str, params: Mapping[str, Any]) -> Network:
         return self.network(name, params)
+
+
+def column_targets(rows: Rows) -> Rows:
+    """These rows with their targets as columns of small floats."""
+    x, y = rows
+    return x, y.astype(np.float32).reshape(len(y), -1)
 
 
 def build(factory: Any, values: Mapping[str, Any]) -> Any:

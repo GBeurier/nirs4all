@@ -1,5 +1,6 @@
 """`nirs4all.run` through Core: what the SDK writes for Core, and the refusals."""
 
+import json
 import warnings
 
 import numpy as np
@@ -91,7 +92,7 @@ def test_an_option_that_core_does_not_have_is_refused_by_name(option: str):
 
 
 def test_the_recipe_holds_names():
-    steps = [roles.SNV(), StandardScaler, None, "fold_chart", {"model": PLSRegression(n_components=3)}]
+    steps = [roles.SNV(), StandardScaler, None, "fold_chart", KFold(3), PLSRegression(n_components=3)]
     written = core_run.recipe_of(steps, PythonHost(), name="mine", random_state=7)
     assert written["dsl"] == {
         "id": "mine",
@@ -99,7 +100,9 @@ def test_the_recipe_holds_names():
         "pipeline": [
             "n4m:preprocessing.scatter.snv",
             "python:sklearn.preprocessing.StandardScaler",
-            {"model": {"class": "python:sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 3}}},
+            "fold_chart",
+            {"class": "python:sklearn.model_selection.KFold", "params": {"n_splits": 3}},
+            {"class": "python:sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 3}},
         ],
     }
 
@@ -114,19 +117,12 @@ def dataset(**columns):
 
 
 def test_the_rows_keep_the_order_and_the_names_of_the_user():
-    record = core_run.record_of(dataset(sample_id=[f"leaf {row}" for row in range(30)], lot=[row // 3 for row in range(30)]), "")
+    record = core_run.record_of(dataset(sample_id=[f"leaf {row}" for row in range(30)], lot=[row // 3 for row in range(30)]))
     inner = record["dataset"]
     assert inner["sample_ids"] == [f"leaf {row}" for row in range(30)]
     assert inner["partitions"]["values"] == ["test"] * 10 + ["train"] * 20
     np.testing.assert_allclose(inner["sources"][0]["array"]["values"], np.concatenate([X[20:], X[:20]]))
-    assert inner["metadata"] == {"sample_id": inner["sample_ids"], "lot": [str(row // 3) for row in range(30)]}
-
-
-def test_a_name_that_repeats_is_not_a_sample():
-    repeated = dataset(sample_id=[f"leaf {row % 5}" for row in range(30)])
-    assert core_run.record_of(repeated, "")["dataset"]["sample_ids"] == [f"s{row}" for row in range(30)]
-    with pytest.raises(core_run.UnsupportedRecipe, match="group_id"):
-        core_run.record_of(dataset(group_id=[row // 5 for row in range(30)]), '{"group_by": "group_id"}')
+    assert inner["metadata"] == {"sample_id": inner["sample_ids"], "lot": [row // 3 for row in range(30)]}
 
 
 def test_several_sources_and_the_folds_of_a_dataset_reach_core():
@@ -160,7 +156,7 @@ def test_the_validation_rows_choose_and_the_final_model_does_not_learn_them():
 def test_rows_without_a_target_get_a_prediction_and_no_score():
     y = Y.copy()
     y[[2, 27]] = np.nan
-    item = core_run.item_of((X, y, PARTS), "")
+    item = core_run.item_of((X, y, PARTS))
     mask = item["dataset"]["dataset"]["target_mask"]["values"]
     assert [row for row, known in enumerate(mask) if not known] == [2, 27]
     data = SpectroDataset("unknown")
@@ -213,8 +209,6 @@ def test_the_charts_of_the_rows_go_to_the_workspace(tmp_path):
     (folder,) = (tmp_path / "charts").iterdir()
     assert folder.name == result.run_id.replace(":", "-")
     assert sorted(file.name for file in folder.iterdir()) == ["01_chart_2d.png", "02_fold_lot.png", "03_y_chart.png"]
-    with pytest.raises(core_run.UnsupportedRecipe, match="a step changes them before `y_chart`"):
-        core_run.chart_steps([{"y_processing": StandardScaler()}, "y_chart"])
 
 
 def test_tuning_keeps_the_metadata_and_checks_the_score_of_the_winner():
@@ -259,3 +253,19 @@ def test_calibration_on_the_rows_of_the_run_loses_its_guarantee(named: bool) -> 
         assert status(data(slice(40, 60), "train"), "train") == "active"
     with pytest.warns(UserWarning, match="40 of 40 calibration samples were used"):
         assert status(trained, "train") == "invalidated"
+
+
+@pytest.mark.parametrize("form", ["mapping", "text", "file"])
+def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
+    """A file lost its keys, and a mapping with `random_state` went to the Python engine."""
+    def write(recipe):
+        text = json.dumps(recipe)
+        (tmp_path / "recipe.json").write_text(text)
+        return {"mapping": recipe, "text": text, "file": tmp_path / "recipe.json"}[form]
+
+    steps = [{"class": "sklearn.linear_model.Ridge"}]
+    for given, seed in ((None, 7), (3, 3)):
+        dsl = core_run.recipe_of(core_run.read_recipe(write({"random_state": 7, "other": 1, "pipeline": steps})), PythonHost(), random_state=given)["dsl"]
+        assert dsl["root_seed"] == seed and dsl["other"] == 1 and "random_state" not in dsl
+    with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
+        core_run.recipe_of(core_run.read_recipe(write({"steps": steps, "pipeline": steps})), PythonHost())

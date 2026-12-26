@@ -22,19 +22,19 @@ def _target_mean(truth, predicted):
 
 
 @pytest.mark.parametrize("invalid", ["train", "test"])
-def test_native_multioutput_refuses_recoded_or_nonbinary_columns(tmp_path, invalid):
-    """Keep the original label domain even when the unexpected value is held out."""
+def test_a_column_of_three_classes_beside_one_of_two(tmp_path, invalid):
+    """Each target has its own classes. SDK 1.10.0 refused this recipe with a splitter."""
     import nirs4all
 
     x = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
     y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
     y[0 if invalid == "train" else 60, 1] = 2
     data = {"train_x": x[:48], "train_y": y[:48], "test_x": x[48:], "test_y": y[48:]}
-    with pytest.raises(ValueError, match="only the classes 0 and 1.*train without a splitter"):
-        nirs4all.run(
-            [KFold(2), MultiOutputClassifier(LogisticRegression())], data,
-            workspace_path=tmp_path / "workspace", save_artifacts=False, save_charts=False, verbose=0,
-        )
+    held_out = np.empty((48, 2))
+    for rows, held in KFold(2).split(x[:48]):
+        held_out[held] = MultiOutputClassifier(LogisticRegression()).fit(x[rows], y[rows]).predict(x[held])
+    with nirs4all.run([KFold(2), MultiOutputClassifier(LogisticRegression())], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(_target_mean(y[:48], held_out))
 
 
 @pytest.mark.parametrize("names", [([0, 1, 2], [0, 1]), ([10, 20, 40], [3, 7]), (["c", "a", "b"], ["yes", "no"])], ids=["ordinal", "numbers", "text"])

@@ -249,8 +249,7 @@ result = nirs4all.run(
 )
 ```
 
-`{"top_k": n}` ranks the variants by RMSECV. You can write the criterion:
-`{"top_k": 3, "ranking": "rmsecv"}`. Every selected variant gets its own rows
+`{"top_k": n}` ranks the variants by RMSECV. Every selected variant gets its own rows
 with `fold_id="final"`. The `train` and `test` rows of the folds hold predictions for
 the best variant only. For the other selected variants, they hold only scores.
 
@@ -259,7 +258,7 @@ preprocessing steps. A `_range_` or `_or_` sweep of one model parameter, an
 `_or_` of models, separate models, branches and stacking refuse it before
 training. In these cases, use the default `refit=True`.
 
-Other criteria, such as `mean_val`, and lists of several criteria are refused.
+Another criterion in `ranking`, and a list of criteria, are refused.
 
 ### Refit Parameters
 

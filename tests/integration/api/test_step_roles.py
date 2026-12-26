@@ -214,5 +214,5 @@ def test_a_step_that_runs_as_a_second_model_gives_one_warning(tmp_path, steps, n
 
 
 def test_an_outlier_detector_of_scikit_learn_names_the_filter_to_use(tmp_path):
-    with pytest.raises(Exception, match="IsolationForest cannot be used as a Exclude step"):
+    with pytest.raises(Exception, match="IsolationForest` does not mark rows.*x_outlier"):
         nirs4all.run([CV, {"exclude": IsolationForest()}, Ridge()], (X, Y), workspace_path=tmp_path, save_charts=False, verbose=0)

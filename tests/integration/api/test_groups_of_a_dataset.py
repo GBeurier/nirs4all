@@ -3,11 +3,13 @@
 import warnings
 
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold, LeaveOneGroupOut, cross_val_predict
 
 import nirs4all
+from nirs4all.data import SpectroDataset
 
 RNG = np.random.default_rng(3)
 # 12 specimens with 3 shuffled rows each. The target is constant in a specimen.
@@ -71,6 +73,33 @@ def test_groups_follow_the_rows_of_declared_partitions():
     expected_test = np.sqrt(np.mean((Ridge().fit(X[train], Y[train]).predict(X[test]) - Y[test]) ** 2))
     assert result.best_rmse == pytest.approx(expected_test, rel=1e-6)
     assert unused == []
+
+
+@pytest.mark.parametrize("missing", [None, float("nan"), " "], ids=["None", "NaN", "blank"])
+def test_rows_without_a_group_are_one_block_and_a_warning_counts_them(missing):
+    groups = LABELS.astype(object)
+    groups[[1, 9, 17]] = missing
+    known = np.where(np.isin(np.arange(36), [1, 9, 17]), "train rows without groups", LABELS)
+    with pytest.warns(UserWarning, match="3 of 36 training rows have no label in 'groups'"):
+        result = nirs4all.run([GroupKFold(3), Ridge()], (X, Y, {"groups": groups}), verbose=0, save_charts=False)
+    assert result.cv_best_score == pytest.approx(_rmsecv(GroupKFold(3), known), rel=1e-6)
+
+
+def test_rows_without_a_specimen_name_are_not_one_specimen():
+    """One in training and one in the test stopped the run: "An origin cannot cross partitions"."""
+    data = SpectroDataset("scans")
+    data.add_samples(X[:30], {"partition": "train"})
+    data.add_samples(X[30:], {"partition": "test"})
+    data.add_targets(Y)
+    names = np.array([f"p{row // 2}" for row in range(36)], dtype=object)
+    names[[4, 5, 20, 33]] = None
+    data.add_metadata(pd.DataFrame({"specimen": names}))
+    data.set_repetition("specimen")
+    with pytest.warns(UserWarning, match="3 of 30 training rows have no label in 'specimen'"):
+        result = nirs4all.run([KFold(3), Ridge()], data, verbose=0, save_charts=False)
+    block = {4, 5, 20}
+    held = [set(row["sample_indices"]) for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] in ("fold0", "fold1", "fold2")]
+    assert len(held) == 3 and all(block <= rows or not block & rows for rows in held)
 
 
 def test_groups_need_one_label_for_each_row():

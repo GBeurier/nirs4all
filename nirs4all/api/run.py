@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, TypeGuard, Unpack
 
 import numpy as np
 from nirs4all_core import RunResult
-from nirs4all_io import MultimodalDataset
+from nirs4all_io import DataProvider, MultimodalDataset
 
 from nirs4all.core.logging import configure_run_logging
 from nirs4all.data import DatasetConfigs
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from .session import Session
 
 Recipe: TypeAlias = list[Any] | Mapping[str, Any] | str | Path
-Data: TypeAlias = str | Path | np.ndarray | tuple[Any, ...] | Mapping[str, Any] | SpectroDataset | DatasetConfigs | MultimodalDataset
+Data: TypeAlias = str | Path | np.ndarray | tuple[Any, ...] | Mapping[str, Any] | SpectroDataset | DatasetConfigs | MultimodalDataset | DataProvider
 
 
 class RunOptions(TypedDict, total=False):
@@ -48,7 +48,7 @@ def run(pipeline: Recipe | list[Recipe], dataset: Data | list[Data], *, name: st
         pipeline: The recipe: a list of steps, a mapping that has this list under ``pipeline`` or ``steps``, or the path
             of a JSON or YAML file. A list of recipes runs each of them on each dataset.
         dataset: The data: a folder or a configuration file, a configuration, ``(X, y)``, ``{"X": X, "y": y, "metadata": columns}``,
-            a ``SpectroDataset``, a ``DatasetConfigs`` or a multimodal dataset of IO. A list gives several datasets.
+            a ``SpectroDataset``, a ``DatasetConfigs``, a multimodal dataset of IO or a ``DataProvider`` that makes one. A list gives several datasets.
         name: A name for the recipe, in the results.
         session: A session, whose options apply unless they are given here.
         **options: More options.
@@ -105,4 +105,4 @@ def _are_recipes(pipeline: Any) -> TypeGuard[list[Any]]:
 
 
 def _are_datasets(dataset: Any) -> TypeGuard[list[Any]]:
-    return isinstance(dataset, list) and bool(dataset) and all(isinstance(item, (str, Path, np.ndarray, tuple, Mapping, SpectroDataset, DatasetConfigs, MultimodalDataset)) for item in dataset)
+    return isinstance(dataset, list) and bool(dataset) and all(isinstance(item, (str, Path, np.ndarray, tuple, Mapping, SpectroDataset, DatasetConfigs, MultimodalDataset, DataProvider)) for item in dataset)

@@ -166,11 +166,8 @@ class SampleFilter(TransformerMixin, BaseEstimator, ABC):
             np.ndarray: Integer array of indices for samples to exclude.
 
         Example:
-            >>> from n4m import roles
-            >>> from nirs4all.operators.filters.native import NativeRoleFilter
-            >>> filter = NativeRoleFilter(roles.YOutlierFilter(method="iqr"))
-            >>> filter.fit(X_train, y_train)
-            >>> excluded_idx = filter.get_excluded_indices(X_train, y_train)
+            >>> filter = HighValue().fit(X_train)  # A filter of your own.
+            >>> excluded_idx = filter.get_excluded_indices(X_train)
             >>> print(f"Excluding {len(excluded_idx)} samples")
         """
         X = np.asarray(X)
@@ -338,6 +335,8 @@ class CompositeFilter(SampleFilter):
             self: The fitted composite filter.
         """
         for f in self.filters:
+            if isinstance(f, type):
+                raise TypeError(f"CompositeFilter combines filters, and `{f.__name__}` is a class. Write an instance: `{f.__name__}()`.")
             f.fit(X, y)
         return self
 

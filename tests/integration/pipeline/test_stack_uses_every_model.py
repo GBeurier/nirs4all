@@ -176,7 +176,7 @@ def test_every_classifier_is_a_source_of_the_final_model(tmp_path: Path, data: A
     with nirs4all.run([CV, *steps], (X, y, {"train": N_TRAIN}), workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         fits = [np.flatnonzero((np.abs(X[:, None] - matrix[None]) < 1e-5).all(axis=2).any(axis=1)) for matrix in _Recorded.fitted]
         folds = list(CV.split(TRAIN))
-        method = "predict_proba" if probabilities else "predict"
+        method = "predict_proba"  # Also when the merge does not say it.
         for index, (train, _) in enumerate(folds):
             inner = [(rows, np.setdiff1d(train, rows)) for rows in fits if len(rows) < len(train) and np.isin(rows, train).all()]
             assert len(inner) == 2

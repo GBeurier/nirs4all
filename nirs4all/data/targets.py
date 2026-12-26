@@ -266,6 +266,14 @@ class Targets:
         self._task_type = task_type
         self._task_type_forced = forced
 
+    def refuse_unread(self) -> None:
+        """Refuse a cell that is no number in a column of numbers, for the policy that takes no missing target."""
+        targets = self._data["raw"]
+        if targets.dtype.kind in "OUS":
+            numbers, unread = read_numbers(targets)
+            if unread.any() and not np.isnan(numbers).all(axis=0).any():
+                self._read_measurements(targets)
+
     def _read_measurements(self, targets: np.ndarray, first_row: int = 0) -> np.ndarray:
         """Read regression targets given as text; a cell that is no number is a missing target."""
         if targets.dtype.kind not in "OUS":

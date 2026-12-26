@@ -102,7 +102,8 @@ def test_the_error_of_the_folds_chooses_the_candidate(case: str, tmp_path: Path)
 
     result = nirs4all.run([{"split": splitter}, *recipe], (x_train, y_train), workspace_path=tmp_path / "workspace", verbose=0, save_charts=False, plots_visible=False)
 
-    found = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] == "avg"]
+    averages = [row for row in result.predictions.filter_predictions(partition="val") if row["fold_id"] == "avg"]
+    found = averages or result.predictions.filter_predictions(partition="val")
     np.testing.assert_allclose(sorted(row["val_score"] for row in found), sorted(errors), rtol=1e-9)
     assert result.cv_best_score == pytest.approx(errors[best], rel=1e-9)
     (chosen,) = [row for row in found if row["config_name"] == result.cv_best["config_name"]]

@@ -78,7 +78,7 @@ def test_test_rows_of_an_unknown_group_are_named_in_a_warning(tmp_path: Path, me
     values[[84, 89, 94]], values[80] = "mars", None
     test = np.setdiff1d(np.arange(80, 105), [80, 84, 89, 94])
     recipe = [*split, {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}, *merge]
-    with pytest.warns(UserWarning, match=r"4 of 25 test rows are in no group with training rows \('site': None, mars\)"):
+    with pytest.warns(UserWarning, match="4 of 25 test rows have no prediction.*of the `site` `mars`, which no training row has"):
         result = nirs4all.run(recipe, _sites_dataset(x, y, values), workspace_path=tmp_path, save_charts=False, verbose=0)
     with result:
         assert result.best_score == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, np.arange(80), test), y[test]), abs=2e-6)
@@ -87,19 +87,20 @@ def test_test_rows_of_an_unknown_group_are_named_in_a_warning(tmp_path: Path, me
 @pytest.mark.parametrize("split", [[KFold(4)], []], ids=["cv", "no-splitter"])
 @pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
 @pytest.mark.filterwarnings("ignore:The workspace keeps the scores", "ignore:No splitter")
-def test_rows_without_a_value_form_their_own_group(tmp_path: Path, merge: list[Any], split: list[Any]) -> None:
-    """As in SDK 1.10.0."""
+def test_rows_without_a_value_take_no_part(tmp_path: Path, merge: list[Any], split: list[Any]) -> None:
+    """No branch takes them: the run leaves them out and counts them."""
     _, x, y, site = _three_sites()
     values, blank = site.astype(object), [*range(4, 28, 2), 80, 81]
     values[blank] = None
-    site = site.copy()
-    site[blank] = "blank"
-    train, test = np.arange(80), np.arange(80, 105)
+    train, test = np.setdiff1d(np.arange(80), blank), np.setdiff1d(np.arange(80, 105), blank)
     recipe = [*split, {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}, *merge]
-    with nirs4all.run(recipe, _sites_dataset(x, y, values), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+    with pytest.warns(UserWarning, match="12 of 80 training rows take no part in the run.*12 without a `site`"):
+        result = nirs4all.run(recipe, _sites_dataset(x, y, values), workspace_path=tmp_path, save_charts=False, verbose=0)
+    with result:
         assert result.best_score == pytest.approx(_rmse(_by_group(Ridge(), x, y, site, train, test), y[test]), abs=2e-6)
         if split:
-            held_out = np.concatenate([_by_group(Ridge(), x, y, site, fit, rows) for fit, rows in KFold(4).split(train)])
+            folds = [(train[fit], train[rows]) for fit, rows in KFold(4).split(train)]
+            held_out = np.concatenate([_by_group(Ridge(), x, y, site, fit, rows) for fit, rows in folds])
             assert result.cv_best_score == pytest.approx(_rmse(held_out, y[train]), abs=2e-6)
 
 
@@ -233,6 +234,9 @@ def test_a_nan_beside_text_is_an_empty_cell(tmp_path: Path) -> None:
     recipe = [KFold(3), {"branch": {"by_metadata": "site", "steps": [Ridge()]}}, {"merge": "concat"}]
     with nirs4all.run(recipe, {"X": x, "y": y, "metadata": {"site": site}}, workspace_path=tmp_path / "ws", save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "model.n4a")
-    predicted = np.ravel(nirs4all.predict(archive, {"X": x[:9], "metadata": {"site": site[:9]}}).y_pred)
-    expected = [Ridge().fit(x[group == name], y[group == name]).predict(x[[row]])[0] for row, name in enumerate(group[:9])]
+    rows = np.flatnonzero(group[:9] != "nan")
+    predicted = np.ravel(nirs4all.predict(archive, {"X": x[rows], "metadata": {"site": site[rows]}}).y_pred)
+    expected = [Ridge().fit(x[group == group[row]], y[group == group[row]]).predict(x[[row]])[0] for row in rows]
     np.testing.assert_allclose(predicted, expected, rtol=1e-4, atol=1e-4)
+    with pytest.raises(Exception, match="has no group for 2 row.*The groups of the training rows are `north`, `south`"):
+        nirs4all.predict(archive, {"X": x[:9], "metadata": {"site": site[:9]}}, verbose=0)

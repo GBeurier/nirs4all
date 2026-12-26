@@ -41,10 +41,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     seed for each fit.
   - The rows have `dataset`, `variant_id`, `model_id`, `branch_name`,
     `preprocessings`, `n_samples` and `n_features`. They have no `chain_id`.
-  - Core takes several sources, a `MultimodalDataset` of numeric tables, the
-    folds and the repetitions of a dataset, `val` rows, rows without a
-    target, every form of `refit`, `results_path`, and the chart steps on the
-    data. `save_charts=True` writes them in `charts/` of the workspace.
+  - Core takes several sources, a `MultimodalDataset`, the folds and the
+    repetitions of a dataset, `val` rows, rows without a target, every form of
+    `refit`, `results_path`, and the chart steps on the data.
+    `save_charts=True` writes them in `charts/` of the workspace.
+  - A source of a `MultimodalDataset` can be an image, a series of one length
+    or a table with words. A `MultimodalRegressor` gets each source by its
+    name, and `tuning`, `_grid_` and `finetune_params` search its parameters,
+    as `transformers__image__n_components`. A sample can lack a source with
+    `missing_source_policy="zero_with_indicator"`; the run says how many do.
+    A `DataProvider` makes its rows once. The `.n4a` file keeps these models.
+  - In a dataset of several sources, `tuning` names a step by its own `name`:
+    `{"name": "encoder", "transform": TensorPCA(2)}` and
+    `encoder__n_components`.
+  - `nirs4all.predict` takes a `SpectroDataset` with several sources, or files
+    that give one, for a model of Core.
+  - A `MultimodalDataset` with several rows for one of its
+    `independent_unit_ids` stays with the Python engine, which counts each unit
+    once in the fits and in the scores.
   - `val` rows without a splitter choose the model, and `cv_best_score` is
     their score, also for one model. The final model does not learn them.
   - A class that does not exist, or that refuses its parameters, stops the
@@ -52,8 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A recipe without a splitter has a validation score, from two folds.
   - `tuning` is the search of Core. `searches` of the result gives its trials,
     and `tuning_best_params` the chosen values under the names that you wrote.
-    `score_data` is one validation fold, and the final model learns from its
-    rows too. The rows of `winner` are test rows, scored by Core. `storage` is
+    The workspace keeps these names too. The rows of `score_data` choose the
+    parameters, and the final model does not learn from them, as in 1.10. A
+    notice gives their number. The rows of `winner` are test rows, scored by Core. `storage` is
     a folder, and `study_name` the file of the trials in it.
   - `exclude` judges the spectra as the steps before it left them, also after
     `feature_augmentation`, `concat_transform`, a choice of transforms and in
@@ -63,7 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the result. `nirs4all.explain` does not read this result yet.
   - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
     final model, or the `.n4a` file of its `export`. A transfer gives a model
-    without scores, which `predict` takes and `export` writes.
+    without scores, which `predict` takes and `export` writes. Core trains it,
+    and says what each `.n4a` file holds.
+  - `RunResult.export_model` writes the fitted model alone with joblib: the
+    object of scikit-learn or of another library of the recipe. A model of
+    nirs4all-methods is refused there: `export` writes it.
+  - A row of a result holds its run. A row that another program rebuilt is
+    refused by `predict` and `retrain`: pass the result or its `.n4a` file.
+  - A metadata column that a dataset cannot hold, such as `group_id` or
+    `partition`, is left out with a warning.
   - `n_jobs` computes the folds with several workers, and `-1` takes one for
     each processor. The scores do not depend on it. `checkpoint` names a file
     that keeps the finished folds, and the same call goes on from there after
@@ -78,8 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `patience` stops the training of a PyTorch or JAX network early. In 1.10 it
     changed nothing. With `patience` or `validation_split`, a part of the rows
     of each fit (a fifth, unless `validation_split` says otherwise) watches the
-    training and the best weights come back. These rows are never those that
-    give a score. Without the two, all the rows train the network, as before.
+    training and the best weights come back. DAG-ML draws them with the seed of
+    the fit, by class for a classifier, and keeps the rows of one sample or
+    group on the same side. These rows are never those that give a score. Without the two, all the rows train the network, as before.
   - The archive holds the recipe of the network and its weights.
   - A binary classifier with two outputs trains in Keras without a written loss.
 

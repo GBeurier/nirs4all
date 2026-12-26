@@ -13,12 +13,14 @@ import pytest
 from n4m import roles
 from nirs4all_io import MultimodalDataset
 from nirs4all_io.multimodal import TensorSource
-from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.multioutput import MultiOutputClassifier
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.svm import SVR
@@ -362,8 +364,12 @@ def test_a_regressor_learns_whole_numbers_beside_a_text_target(tmp_path: Path, f
 def test_a_classifier_keeps_whole_numbers_beside_a_text_target_as_classes(tmp_path: Path) -> None:
     grade = np.array(["low", "mid", "high"])[(GRADE - 5) // 2]
     data = DatasetConfigs({"train_x": X, "train_y": pd.DataFrame({"moisture": MOISTURE, "grade": grade})})
-    with pytest.raises(ValueError, match="need only the classes 0 and 1"):
-        nirs4all.run([KFold(3), RandomForestClassifier(5)], data, workspace_path=tmp_path, save_charts=False, verbose=0)
+    columns, model = (MOISTURE, pd.factorize(grade, sort=True)[0]), MultiOutputClassifier(KNeighborsClassifier(3))
+    y, held_out = np.column_stack(columns), np.empty((len(X), 2))
+    for train, validation in KFold(3).split(X):
+        held_out[validation] = clone(model).fit(X[train], y[train]).predict(X[validation])
+    with nirs4all.run([KFold(3), model], data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(np.mean([balanced_accuracy_score(y[:, column], held_out[:, column]) for column in (0, 1)]))
 
 
 @pytest.mark.parametrize(("model", "params", "metric"), [

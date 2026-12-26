@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Self
 
 import numpy as np
-from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone
 from sklearn.decomposition import PCA
+from sklearn.utils import get_tags
+from sklearn.utils.metaestimators import available_if
 
 
 class TensorPCA(TransformerMixin, BaseEstimator):
@@ -39,31 +41,166 @@ class TensorPCA(TransformerMixin, BaseEstimator):
         return np.asarray(self.pca_.transform(values.reshape(len(values), -1)))
 
 
-class MultimodalRegressor(BaseEstimator):
-    """A transform for each source, then one model on their columns side by side.
+class _Multimodal(BaseEstimator):
+    """A transform for each source, then one model on what they give."""
 
-    In a recipe it stands for `{"branch": {"by_source": True, "steps": transformers}}`, `{"merge": "concat"}` and the model.
+    #: Core gives this model each source apart: `X` maps the name of a source to its block.
+    reads_sources = True
+
+    def __init__(
+        self, transformers: Mapping[str, Any], model: Any, *, fusion: str = "early", source_weights: Mapping[str, float] | None = None,
+        missing_source_policy: str = "error",
+    ) -> None:
+        self.transformers = transformers
+        self.model = model
+        self.fusion = fusion
+        self.source_weights = source_weights
+        self.missing_source_policy = missing_source_policy
+
+    def get_params(self, deep: bool = True) -> dict[str, Any]:
+        """The parameters, with `transformers__<source>__<parameter>` and `source_weights__<source>` for a search."""
+        params: dict[str, Any] = super().get_params(deep=deep)
+        for name, transformer in self.transformers.items() if deep else ():
+            params[f"transformers__{name}"] = transformer
+            params[f"source_weights__{name}"] = (self.source_weights or {}).get(name, 1.0)
+            if hasattr(transformer, "get_params"):
+                params |= {f"transformers__{name}__{key}": value for key, value in transformer.get_params().items()}
+        return params
+
+    def set_params(self, **params: Any) -> Self:
+        """Set parameters by the names that `get_params` gives."""
+        inside = {key: value for key, value in params.items() if key.startswith(("transformers__", "source_weights__"))}
+        super().set_params(**{key: value for key, value in params.items() if key not in inside})
+        for key, value in sorted(inside.items(), key=lambda item: item[0].count("__")):  # A transform before its own parameters.
+            place, name, *rest = key.split("__", 2)
+            if name not in self.transformers:
+                raise ValueError(f"`{key}`: there is no source `{name}`. The sources are: {', '.join(self.transformers)}.")
+            if place == "source_weights":
+                self.source_weights = {**(self.source_weights or {}), name: value}
+            elif rest:
+                self.transformers[name].set_params(**{rest[0]: value})
+            else:
+                self.transformers = {**self.transformers, name: value}
+        return self
+
+    def fit(self, X: Any, y: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> Self:
+        """Learn the transforms and the model.
+
+        Args:
+            X: The block of each source by its name.
+            y: The targets.
+            source_masks: Which samples have each source, for the sources that some samples lack.
+        """
+        if self.fusion not in ("early", "intermediate"):
+            raise ValueError(f"`fusion` is 'early' or 'intermediate', and not {self.fusion!r}.")
+        if self.missing_source_policy not in ("error", "zero_with_indicator"):
+            raise ValueError(f"`missing_source_policy` is 'error' or 'zero_with_indicator', and not {self.missing_source_policy!r}.")
+        if unknown := sorted(set(self.source_weights or {}) - set(self.transformers)):
+            raise ValueError(f"`source_weights` names `{unknown[0]}`, which `transformers` does not have.")
+        blocks, y = self._blocks(X), np.asarray(y)
+        self.transformers_: dict[str, Any] = {}
+        self.widths_: dict[str, int] = {}
+        for name, transformer in self.transformers.items():
+            rows = self._present(name, blocks, source_masks)
+            if not rows.any():
+                raise ValueError(f"No training sample has the source `{name}`.")
+            passes = transformer is None or isinstance(transformer, str) and transformer == "passthrough"
+            self.transformers_[name] = None if passes else clone(transformer).fit(blocks[name][rows], y[rows])
+        encoded = self._encoded(blocks, source_masks)
+        if self.fusion == "early":
+            self.model_ = clone(self.model).fit(np.hstack(encoded), y)
+        elif self._reads_widths():
+            self.model_ = _fit_blocks(self.model, encoded, y)
+        else:
+            self.model_ = clone(self.model).fit(encoded, y)
+        return self
+
+    def predict(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
+        """Predict new samples, which have the same sources."""
+        return np.asarray(self.model_.predict(self._features(X, source_masks)))
+
+    def _features(self, X: Any, masks: Mapping[str, np.ndarray] | None) -> Any:
+        encoded = self._encoded(self._blocks(X), masks)
+        return np.hstack(encoded) if self.fusion == "early" or self._reads_widths() else encoded
+
+    def _reads_widths(self) -> bool:
+        """Whether the model is one of Methods that takes one matrix and the width of each block."""
+        from n4m import roles
+
+        return isinstance(self.model, roles.NativeRegressor) and self.model.input_requirements()["blocks"] != "none"
+
+    def _blocks(self, X: Any) -> dict[str, np.ndarray]:
+        blocks = dict(X) if isinstance(X, Mapping) else {next(iter(self.transformers)): X} if len(self.transformers) == 1 else {}
+        if set(blocks) != set(self.transformers):
+            raise ValueError(f"The dataset has the sources {sorted(blocks)}, and `transformers` names {sorted(self.transformers)}: name each source of the dataset once.")
+        return {name: np.asarray(block) for name, block in blocks.items()}
+
+    def _present(self, name: str, blocks: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray] | None) -> np.ndarray:
+        rows = np.ones(len(blocks[name]), dtype=bool) if masks is None or name not in masks else np.asarray(masks[name], dtype=bool)
+        if self.missing_source_policy == "error" and not rows.all():
+            raise ValueError(f"{int((~rows).sum())} samples lack the source `{name}`: write `missing_source_policy='zero_with_indicator'` to train with them.")
+        return rows
+
+    def _encoded(self, blocks: Mapping[str, np.ndarray], masks: Mapping[str, np.ndarray] | None) -> list[np.ndarray]:
+        """What each transform gives, with the weight of its source. A sample without a source has zeros, and one more column says so."""
+        encoded = []
+        for name, transformer in self.transformers_.items():
+            block, rows = blocks[name], self._present(name, blocks, masks)
+            if rows.any():
+                found = np.asarray(block[rows] if transformer is None else transformer.transform(block[rows]), dtype=float)
+                self.widths_[name] = found.shape[1]
+            else:
+                found = np.zeros((0, self.widths_[name]))
+            if self.missing_source_policy == "zero_with_indicator":
+                full = np.zeros((len(rows), found.shape[1] + 1))
+                full[rows, :-1], full[:, -1] = found, rows
+                found = full
+            encoded.append(found * (self.source_weights or {}).get(name, 1.0))
+        return encoded
+
+
+class MultimodalRegressor(RegressorMixin, _Multimodal):
+    """A transform for each source, then one model on their columns.
 
     Args:
-        transformers: The transform of each source by its name, or None to read the source as it is.
+        transformers: The transform of each source by its name. `None` or `"passthrough"` keeps the source as it is.
         model: The model.
-        name: The name of the model in the results.
+        fusion: `"early"` puts the columns side by side for the model. `"intermediate"` gives the model a list of blocks, as `MBPLS` reads.
+        source_weights: What multiplies the columns of a source, 1 by default. 0 leaves the source out.
+        missing_source_policy: `"error"`, or `"zero_with_indicator"` for samples that lack a source: they have zeros there, and each source
+            gets one more column that says which samples have it.
 
     Example:
         >>> MultimodalRegressor({"nir": StandardScaler(), "markers": PCA(5)}, Ridge())
     """
 
-    def __init__(self, transformers: Mapping[str, Any], model: Any, *, name: str | None = None) -> None:
-        self.transformers = transformers
-        self.model = model
-        self.name = name
-
-    def recipe_steps(self, before: list[Any], step: Mapping[str, Any]) -> list[Any]:
-        """Write this model in the language of the recipes: a branch for each source, their merge, and the model."""
-        steps = {source: [] if transform is None or isinstance(transform, str) and transform == "passthrough" else [transform] for source, transform in self.transformers.items()}
-        name = step.get("name") or self.name or type(self.model).__name__
-        return [*before, {"branch": {"by_source": True, "steps": steps}}, {"merge": "concat"}, {**step, "name": name, "model": self.model}]
+    def __sklearn_tags__(self) -> Any:
+        tags = super().__sklearn_tags__()
+        tags.target_tags.multi_output = get_tags(self.model).target_tags.multi_output
+        return tags
 
 
-class MultimodalClassifier(MultimodalRegressor):
+class MultimodalClassifier(ClassifierMixin, _Multimodal):
     """The same as :class:`MultimodalRegressor`, with a classifier as its model."""
+
+    @property
+    def classes_(self) -> np.ndarray:
+        """The classes, in the order of the columns of `predict_proba`."""
+        return np.asarray(self.model_.classes_)
+
+    @available_if(lambda self: hasattr(getattr(self, "model_", self.model), "predict_proba"))
+    def predict_proba(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
+        """The probability of each class."""
+        return np.asarray(self.model_.predict_proba(self._features(X, source_masks)))
+
+
+def _fit_blocks(model: Any, blocks: list[np.ndarray], y: np.ndarray) -> Any:
+    """Fit a model of Methods on blocks. Core gives it their widths."""
+    from n4m import roles
+    from nirs4all_core import N4mRolePipeline
+
+    from nirs4all.hosts import PythonHost
+
+    fitted = N4mRolePipeline.fit_recipe({"pipeline": [PythonHost().recipe(model)]}, np.hstack(blocks), y, blocks=[block.shape[1] for block in blocks])
+    ((_, state, _),) = fitted.pipeline.export_states()
+    return roles.NativeEstimator.from_n4me(state)

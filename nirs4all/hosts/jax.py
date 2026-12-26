@@ -12,7 +12,7 @@ import numpy as np
 from nirs4all.core.logging import get_logger
 from nirs4all.utils.backend import is_gpu_available
 
-from .networks import Network, NetworkHost, has_base
+from .networks import Network, NetworkHost, Rows, column_targets, has_base
 
 logger = get_logger(__name__)
 
@@ -34,15 +34,13 @@ class JaxNetwork(Network):
     def is_model(cls: type) -> bool:
         return has_base(cls, "flax", "Module")
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray) -> Any:
+    def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         options = {key: value for key, value in self.options.items() if key != "validation_split"}
         if str(options.pop("optimizer", "adam")).lower() != "adam":
             raise ValueError(f"A JAX network trains with Adam. Remove `optimizer: {self.options['optimizer']!r}`, and write its learning rate as `lr`.")
         options["lr"] = options.pop("learning_rate", options.get("lr", 0.001))
-        rows, watched = self._watched(y)
-        targets = y.astype(np.float32).reshape(len(y), -1)
         loss = loss_of(options.pop("loss", None), hasattr(self, "classes_"))
-        variables = train(network, (x[rows], targets[rows]), None if watched is None else (x[watched], targets[watched]), loss=loss, seed=self.seed or 0, **options)
+        variables = train(network, column_targets(rows), None if watch is None else column_targets(watch), loss=loss, seed=self.seed or 0, **options)
         return SimpleNamespace(network=network, variables=variables)
 
     def _values(self, x: np.ndarray) -> np.ndarray:

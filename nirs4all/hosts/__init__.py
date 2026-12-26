@@ -27,7 +27,7 @@ class HostMember(Protocol):
     def owns(self, operator: Any) -> bool:
         """Whether this member runs the class, the object or the function `operator`."""
 
-    def reference(self, operator: Any) -> str | dict[str, Any]:
+    def reference(self, operator: Any, role: str | None = None) -> str | dict[str, Any]:
         """The name of an operator in the recipe: ``python:<name>``, or ``{"class": ..., "params": ...}``.
 
         Two members never give the same name. An operator without a public name gets one that this member keeps.
@@ -59,15 +59,15 @@ class PythonHost:
                 self.reference(operator)
         return written
 
-    def reference(self, operator: Any) -> str | dict[str, Any]:
-        """The name of an operator, from the member that runs it."""
+    def reference(self, operator: Any, role: str | None = None) -> str | dict[str, Any]:
+        """The name of an operator, from the member that runs it. Only scikit-learn has models that also transform."""
         from nirs4all_core.methods import UnsupportedRecipe
 
         member = self._owner(operator)
         if member is None:
             cls = operator if hasattr(operator, "__qualname__") else type(operator)
             raise UnsupportedRecipe(f"No library of this version runs `{cls.__module__}.{cls.__qualname__}` for Core.")
-        written = member.reference(operator)
+        written = member.reference(operator, role)
         name = (written["class"] if isinstance(written, dict) else written).removeprefix("python:")
         if self._names.setdefault(name, member) is not member:
             raise ValueError(f"Two hosts give the name `{name}` to an operator.")

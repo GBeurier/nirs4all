@@ -10,7 +10,7 @@ import numpy as np
 from nirs4all.core.logging import get_logger
 from nirs4all.utils.backend import is_gpu_available
 
-from .networks import NO_WATCH, Network, NetworkHost, has_base
+from .networks import Network, NetworkHost, Rows, has_base
 
 logger = get_logger(__name__)
 
@@ -18,17 +18,17 @@ OPTIMIZERS = ("Adam", "SGD", "RMSprop", "Adagrad", "Adadelta", "Adamax", "Nadam"
 #: The arguments of `model.compile` that a step can name without `compile`.
 SETTINGS = ("optimizer", "loss", "metrics")
 #: The arguments of `model.fit` with the values of a step that names none.
-FIT = {"epochs": 100, "batch_size": 32, "validation_split": 0.2, "verbose": 0}
+FIT = {"epochs": 100, "batch_size": 32, "verbose": 0}
 
 
 class TensorFlowNetwork(Network):
-    """A `keras.Model`. Keras keeps the last fifth of the rows of each fit to watch the training, unless `validation_split` says otherwise."""
+    """A `keras.Model`. A fifth of the rows of each fit watches the training, unless `validation_split` says otherwise."""
 
     framework = "tensorflow"
     framework_module = "tensorflow"
     library = "tensorflow"
     training = frozenset({
-        *FIT, *SETTINGS, "patience", "lr", "learning_rate", "compile", "fit", "early_stopping", "cyclic_lr", "cyclic_lr_params",
+        *FIT, *SETTINGS, "patience", "validation_split", "lr", "learning_rate", "compile", "fit", "early_stopping", "cyclic_lr", "cyclic_lr_params",
         "reduce_lr_on_plateau", "reduce_lr_on_plateau_params", "best_model_memory",
     })
 
@@ -40,17 +40,18 @@ class TensorFlowNetwork(Network):
     def is_trained(model: Any) -> bool:
         return int(getattr(getattr(model, "optimizer", None), "iterations", 0)) > 0
 
-    def _train(self, network: Any, x: np.ndarray, y: np.ndarray) -> Any:
+    def _train(self, network: Any, rows: Rows, watch: Rows | None) -> Any:
         options = dict(self.options)
         fit = {**FIT, **options.pop("fit", {}), **{key: options.pop(key) for key in FIT if key in options}}
-        if fit["validation_split"]:
+        if "validation_split" in fit:
+            raise ValueError("`validation_split` is an option of the step: write it beside `fit`, and not inside it.")
+        if watch is not None:
             options.setdefault("patience", 10)
-        elif "patience" in options:
-            raise ValueError(NO_WATCH)
+            fit["validation_data"] = (watch[0], watch[1].astype(np.float32))
         if fit["verbose"] and not is_gpu_available("tensorflow"):
             logger.warning("No GPU detected. Training a TensorFlow network on the processor may be slow.")
         network.compile(**self._settings(network, options))
-        network.fit(x, y.astype(np.float32), **{**fit, "callbacks": callbacks(options, fit.get("callbacks", []), int(fit["verbose"]))})
+        network.fit(rows[0], rows[1].astype(np.float32), **{**fit, "callbacks": callbacks(options, fit.get("callbacks", []), int(fit["verbose"]))})
         self.logits = bool(getattr(network.loss, "from_logits", False))
         return network
 
@@ -176,3 +177,4 @@ class TensorFlowHost(NetworkHost):
     """Runs the Keras networks of a recipe."""
 
     network = TensorFlowNetwork
+    watched = 0.2

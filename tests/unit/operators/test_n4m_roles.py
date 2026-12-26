@@ -208,3 +208,19 @@ def test_reference_partition_reaches_every_fit():
             np.testing.assert_allclose(np.ravel(row["y_pred"])[order], np.ravel(expected), rtol=1e-12)
     with pytest.raises(Exception, match="separate target reference partition"):
         run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "test"}}], stored)
+
+
+def test_unseeded_drift_differs_between_rows(data, monkeypatch):
+    """Each copy has its own offset and its own slope for each channel, within the limits of the method."""
+    X, _ = data
+    fits = []
+    fit = Ridge.fit
+    monkeypatch.setattr(Ridge, "fit", lambda model, X, y, **options: (fits.append(np.array(X)), fit(model, X, y, **options))[1])
+    with run([{"sample_augmentation": {"transformers": [roles.LinearDrift()], "count": 1}}, {"model": Ridge()}], data):
+        pass
+    axis = np.arange(X.shape[1]) - (X.shape[1] - 1) / 2
+    drift = max(fits, key=len)[len(X):] - X
+    slope, offset = np.polyfit(axis, drift.T, 1)
+    np.testing.assert_allclose(drift, offset[:, None] + slope[:, None] * axis, rtol=0, atol=1e-6)
+    assert np.abs(offset).max() <= 0.05 and np.abs(slope).max() <= 0.01
+    assert len(np.unique(slope.round(6))) == len(np.unique(offset.round(6))) == len(X)

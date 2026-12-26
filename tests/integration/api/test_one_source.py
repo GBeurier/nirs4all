@@ -176,20 +176,14 @@ def _absent() -> MultimodalDataset:
     return _cohort("signal_1d", source={"presence_mask": [index != 4 for index in range(N)]})
 
 
-def _two_sources() -> MultimodalDataset:
-    return MultimodalDataset({name: TensorSource(SPECTRA, IDS, representation_id="signal_1d") for name in ("one", "two")}, sample_ids=IDS, y=Y)
-
-
 @pytest.mark.parametrize(("dataset", "steps", "message"), [
     (_words, [], "'breed'"),
     (_words, [StandardScaler()], "'breed'"),
-    (_words, ["n4m.roles.SNV"], "'breed'"),
-    (_words, [{"branch": {"by_source": True, "steps": {"other": [_encoder()]}}}, CONCAT], "source names must exactly match"),
-    (_absent, [], "no values for 1 samples, for example 'plot 04/a'"),
-    (_absent, [_lane(StandardScaler()), CONCAT], "no values for 1 samples, for example 'plot 04/a'"),
+    (_words, ["n4m.roles.SNV"], "the source `only` has a table with words"),
+    (_words, [{"branch": {"by_source": True, "steps": {"other": [_encoder()]}}}, CONCAT], "the names of the branch must be the sources of the dataset"),
+    (_absent, [], '"only" has no row for 1 sample'),
+    (_absent, [_lane(StandardScaler()), CONCAT], '"only" has no row for 1 sample'),
     (lambda: _cohort("signal_1d"), [roles.Resampler(target_wavelengths=[1010.0, 1200.0])], "needs the wavelengths of the spectra"),
-    (_two_sources, [], "raw multimodal sources require a source-aware model"),
-    (_two_sources, [StandardScaler()], "raw multimodal sources require a source-aware model"),
 ])
 def test_what_has_no_right_score_is_refused(dataset: Any, steps: list[Any], message: str, tmp_path: Path) -> None:
     with pytest.raises(Exception, match=message):
@@ -198,7 +192,7 @@ def test_what_has_no_right_score_is_refused(dataset: Any, steps: list[Any], mess
 
 def test_a_model_refuses_other_wavelengths(tmp_path: Path) -> None:
     result = nirs4all.run([KFold(3), {"model": Ridge()}], _spectra(), verbose=0, workspace_path=tmp_path)
-    with pytest.raises(ValueError, match="other bands than the training data"):
+    with pytest.raises(ValueError, match="the coordinates of the source `only` differ"):
         nirs4all.predict(result, _spectra(shift=400))
 
 
@@ -226,8 +220,8 @@ def test_a_methods_step_reads_the_numbers_beside_encoded_words(tmp_path: Path) -
 
 @pytest.mark.parametrize(("kind", "values", "encoder"), [("tabular_mixed", WORDS, _encoder), ("rgb_image", IMAGES, lambda: TensorPCA(3))])
 @pytest.mark.parametrize("step", [
-    {"exclude": roles.XOutlierFilter()}, {"exclude": [roles.XOutlierFilter(), roles.XOutlierFilter()]}, {"tag": {"far": roles.XOutlierFilter()}},
+    {"exclude": roles.XOutlierFilter()}, {"exclude": [roles.XOutlierFilter(), roles.XOutlierFilter()]}, {"tag": roles.XOutlierFilter()},
 ], ids=["exclude", "exclude-list", "tag"])
 def test_a_methods_filter_names_the_table_that_it_needs(tmp_path: Path, kind: str, values: Any, encoder: Any, step: dict[str, Any]) -> None:
-    with pytest.raises(Exception, match="n4m filter.*reads a table of numbers, and this source has images, series or words"):
+    with pytest.raises(Exception, match="the source `only` has .* for each sample, and `(filter|tag):compat.0` is of Methods, which reads rows of numbers"):
         nirs4all.run([KFold(3), step, encoder(), Ridge()], _cohort(kind, values), verbose=0, workspace_path=tmp_path)
