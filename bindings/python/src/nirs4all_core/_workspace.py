@@ -11,6 +11,7 @@ from typing import Any, Self
 
 from ._native_workspace import native_workspace
 from ._results import Experiment, open_experiment, open_workspace_experiment
+from ._run_result import Predictions
 
 
 def _new_path(path: str | Path) -> Path:
@@ -22,7 +23,8 @@ def _new_path(path: str | Path) -> Path:
 
 
 class Workspace:
-    """Pin one local project revision. Reopen after writing to the catalog.
+    """Pin one local project revision. A write of this handle moves its pin; reopen after
+    another writer.
 
     A backup retains the original workspace identity. The pin is a local
     concurrency precondition, not an identity for the contents of two copies.
@@ -46,6 +48,14 @@ class Workspace:
 
     def _read(self, operation: str, **fields: Any) -> dict[str, Any]:
         return native_workspace(self.path, operation, read_only=True, cli=self._cli, **self._pin(), **fields)
+
+    def _write(self, operation: str, **fields: Any) -> Any:
+        """Change the catalog, then pin the new revision."""
+        self._pin()
+        receipt = native_workspace(self.path, operation, cli=self._cli, expected_workspace_id=self.workspace_id, **fields)
+        view = native_workspace(self.path, "list", read_only=True, cli=self._cli, expected_workspace_id=self.workspace_id)
+        self.revision, self._catalog = view["revision"], view["result"]
+        return receipt["result"]
 
     def __enter__(self) -> Self:
         self._pin()
@@ -71,6 +81,71 @@ class Workspace:
         """Return native run inventories, including retained model digests."""
         self._read("identity")
         return deepcopy(self._catalog["runs"])
+
+    def find_runs(self, dataset: str | None = None) -> list[dict[str, Any]]:
+        """Return the runs by date: name, `status` (`finished` or `failed`), dates, datasets, models and metrics."""
+        return self._read("find_runs", dataset=dataset)["result"]
+
+    def predictions(self, *run_ids: str) -> Predictions:
+        """The scored rows of these runs, or of every finished run, to rank and filter together."""
+        self._pin()
+        stored = [entry["run_id"] for entry in self._catalog["runs"] if entry["profile"] == "nirs4all.experiment.v2"]
+        return Predictions(self._read("query", run_id=list(run_ids) or stored)["result"], self._cli)
+
+    def import_run(self, experiment: Experiment | str | Path) -> None:
+        """Add a saved run: the folder that `RunResult.save` writes."""
+        source = experiment.path if isinstance(experiment, Experiment) else experiment
+        self._write("import_experiment", artifact=str(Path(source).absolute()))
+
+    def export_model(self, run_id: str, destination: str | Path) -> Path:
+        """Write the model of a run to a new `.n4a` file."""
+        target = _new_path(destination).absolute()
+        self._read("export_model", run_id=run_id, destination=str(target))
+        return target
+
+    def remove_run(self, run_id: str) -> None:
+        """Remove a run, finished or failed. `backup` then makes a copy without its files."""
+        self._write("remove_run", run_id=run_id, workspace_id=self.workspace_id, expected_revision=self.revision)
+
+    def merge(self, source: Workspace | str | Path) -> dict[str, Any]:
+        """Copy what another workspace has and this one does not. The answer counts the
+        entries that are `copied` and names those that are `left_out`, with the reason."""
+        folder = source.path if isinstance(source, Workspace) else Path(source).absolute()
+        return dict(self._write("merge", source=str(folder)))
+
+    def backup(self, destination: str | Path) -> Path:
+        """Copy this revision to a new folder, without the files that nothing uses."""
+        self._pin()
+        target = _new_path(destination).absolute()
+        native_workspace(self.path, "backup", destination=str(target), read_only=True, cli=self._cli,
+                         expected_revision=self.revision, expected_workspace_id=self.workspace_id)
+        return target
+
+    def save_recipe(
+        self,
+        recipe_id: str,
+        pipeline: Mapping[str, Any] | Sequence[Any] | None = None,
+        *,
+        from_run: str | None = None,
+        category: str | None = None,
+        description: str | None = None,
+        tags: Sequence[str] = (),
+        replace: bool = False,
+    ) -> dict[str, Any]:
+        """Keep a recipe under a name: ``pipeline``, or the recipe of the run ``from_run``."""
+        return dict(self._write("save_recipe", recipe_id=recipe_id, pipeline=pipeline, from_run=from_run, category=category,
+                                description=description, tags=list(tags), replace=replace))
+
+    def recipe(self, recipe_id: str) -> dict[str, Any]:
+        """Return a named recipe: `pipeline` runs with `run_pipeline`."""
+        return self._read("read_recipe", recipe_id=recipe_id)["result"]
+
+    def find_recipes(self, *, category: str | None = None, tags: Sequence[str] = (), text: str | None = None) -> list[dict[str, Any]]:
+        """Return the names and descriptions of the recipes of a category, with one of ``tags``, or with ``text``."""
+        return self._read("find_recipes", category=category, tags=list(tags), text=text)["result"]
+
+    def remove_recipe(self, recipe_id: str) -> None:
+        self._write("remove_recipe", recipe_id=recipe_id)
 
     def record(self, profile: str, record_id: str) -> dict[str, Any] | None:
         """Return a verified host record with its exact payload_json, or None."""
@@ -202,6 +277,14 @@ def save_workspace(
         native_workspace(stage, "backup", destination=str(target), read_only=True,
                          expected_revision=view["revision"], expected_workspace_id=view["workspace_id"], cli=cli)
     return open_workspace(target, cli=cli)
+
+
+def create_workspace(path: str | Path, *, project_id: str = "workspace", cli: str | Path | None = None) -> Workspace:
+    """Create an empty workspace in a folder, which can hold other files."""
+    root = Path(path).absolute()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    native_workspace(root, "create", project_id=project_id, allow_existing_directory=True, cli=cli)
+    return open_workspace(root, cli=cli)
 
 
 def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot: bool = False) -> Workspace:
