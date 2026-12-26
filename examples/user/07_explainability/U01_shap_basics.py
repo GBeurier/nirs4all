@@ -102,7 +102,7 @@ result = nirs4all.run(
     verbose=0,
 )
 
-print(f"\nRefit model: {result.best_final['model_name']}")
+print(f"\nRefit model: {result.final['model_name']}")
 print(f"Held-out test RMSE: {result.best_rmse:.4f}")
 
 # =============================================================================
@@ -120,7 +120,7 @@ Run SHAP analysis with nirs4all.explain().
 shap_params = {
     'n_samples': 100,  # Size of the SHAP background
     'sample_indices': list(range(8)),  # Rows to explain
-    'explainer_type': 'auto',  # Auto-detect best explainer
+    'explainer_type': 'auto',  # Exact for an affine recipe, else sampled
     'visualizations': ['spectral', 'waterfall'],
 }
 
@@ -139,9 +139,10 @@ print("Section 4: Advanced SHAP Configuration")
 print("-" * 60)
 
 print("""
-Customize binning for different visualizations.
-For spectral data with many wavelengths, binning groups
-features into interpretable regions.
+Customize the bins of each figure. An affine recipe has one value
+for each wavelength, and the bins put them together by region.
+A sampled method gives one value for each group of columns, and a bin
+holds whole groups.
 """)
 
 # Advanced SHAP configuration with per-visualization settings
@@ -149,6 +150,7 @@ shap_params_advanced = {
     'n_samples': 200,
     'sample_indices': list(range(12)),
     'explainer_type': 'auto',
+    'group_width': 10,  # This recipe has SNV, so it is sampled
     'visualizations': ['spectral', 'waterfall', 'beeswarm'],
 
     # Different bin sizes for each visualization
@@ -226,10 +228,16 @@ SHAP Parameter Reference:
       Row indices to explain (all rows if omitted)
 
   explainer_type: str
-      'auto': Choose an explainer for the complete fitted predictor
-      'tree': For unchanged single-output tree predictors
-      'kernel': Model-agnostic (slower)
-      'linear': For supported linear predictors
+      'auto': 'linear' if every step is affine, else 'permutation'
+      'linear': Exact, for a recipe whose steps are all affine
+      'permutation', 'kernel': Sampled, for every model
+      'exact': Every combination of at most 16 groups of columns
+
+  engine: str
+      'n4m' (default), or the Python packages 'shap' and 'lime'
+
+  group_width: int
+      Columns that are explained together (20 for a sampled method)
 
   visualizations: list
       List of plots to generate:

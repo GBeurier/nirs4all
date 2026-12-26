@@ -1,0 +1,67 @@
+"""``auto_transfer_preproc`` with operators of Python.
+
+Core has the tests of the choice itself. Here: Core compares the operators of scikit-learn and of the user, and the
+run is the one of the chosen steps, computed again with scikit-learn.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from n4m import roles
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
+
+import nirs4all
+
+pytestmark = pytest.mark.sklearn
+
+TRAIN = 24
+
+
+def two_instruments() -> tuple[np.ndarray, np.ndarray]:
+    """The second instrument, of the test rows, multiplies each spectrum and adds a constant."""
+    x = np.random.default_rng(8).normal(size=(36, 8)) + np.linspace(1, 4, 8)
+    y = x[:, 1] - x[:, 5]
+    x[TRAIN:] = 1.8 * x[TRAIN:] + 3
+    return x, y
+
+
+def run(steps: list[Any], x: np.ndarray, y: np.ndarray, folder: Path) -> Any:
+    return nirs4all.run([*steps, KFold(3), Ridge(0.1)], (x, y, {"train": TRAIN}), workspace_path=folder, save_charts=False, verbose=0)
+
+
+def test_the_run_is_the_one_of_the_chosen_steps(tmp_path: Path) -> None:
+    x, y = two_instruments()
+    search = {"auto_transfer_preproc": {"preprocessing_spec": [StandardScaler(), roles.SNV(), FunctionTransformer(np.negative)], "n_components": 3}}
+    result = run([search], x, y, tmp_path / "search")
+    snv = FunctionTransformer(lambda rows: (rows - rows.mean(1, keepdims=True)) / rows.std(1, keepdims=True))
+    model = make_pipeline(snv, Ridge(0.1)).fit(x[:TRAIN], y[:TRAIN])
+    final, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), model.predict(x[TRAIN:]), atol=1e-9)
+    assert result.best_score == pytest.approx(run([roles.SNV()], x, y, tmp_path / "alone").best_score, abs=1e-12)
+    archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x[:5]).y_pred), model.predict(x[:5]), atol=1e-9)
+
+
+def test_the_folds_compare_the_best_chains(tmp_path: Path) -> None:
+    """The test targets have no part in the choice, nor in the one of the folds."""
+    x, y = two_instruments()
+    search = {"auto_transfer_preproc": {"preprocessing_spec": [StandardScaler(), roles.SNV()], "n_components": 3, "top_k": 3}}
+    result = run([search], x, y, tmp_path / "search")
+    wrong = np.where(np.arange(len(y)) < TRAIN, y, -50.0)
+    again = run([search], x, wrong, tmp_path / "wrong")
+    scores = [run(steps, x, y, tmp_path / name).cv_best_score for name, steps in (("raw", []), ("scaled", [StandardScaler()]), ("snv", [roles.SNV()]))]
+    assert result.cv_best_score == pytest.approx(min(scores), abs=1e-12)
+    assert again.cv_best_score == result.cv_best_score
+
+
+def test_a_candidate_that_learns_from_the_target_is_refused(tmp_path: Path) -> None:
+    x, y = two_instruments()
+    with pytest.raises(ValueError, match="target"):
+        run([{"auto_transfer_preproc": {"preprocessing_spec": [roles.OSC()]}}], x, y, tmp_path)

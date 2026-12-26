@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] - Unreleased
 
+### Explanations and instrument transfer in Core
+
+- `nirs4all.explain` computes its values in Core with nirs4all-methods, for the complete
+  recipe and whichever library runs its operators. A recipe whose steps are all affine gets
+  exact values for each column. Another one gets sampled values, for groups of 20 columns
+  when there are more than 20; `group_width` and `group_ranges` choose other groups.
+  - `engine="shap"` and `engine="lime"` use these Python packages. They replace
+    `explainer_backend`. `output` replaces `output_index`.
+  - `explainer_type` takes `auto`, `linear`, `permutation`, `kernel` and `exact`. `tree` and
+    `deep` are removed: a forest or a network is explained by its predictions.
+  - Figures are drawn only when `visualizations` names them, so an explanation needs neither
+    `shap` nor matplotlib.
+  - A model of an earlier version is refused. Run its recipe again.
+  - `explain_preflight` and `nirs4all.api.advanced_capabilities` are removed.
+- `auto_transfer_preproc` runs in Core and in every language. The choice is made once, before
+  the folds, and reads no target. Its options are `preprocessing_spec`, `depth`, `keep`,
+  `top_k`, `merge`, `n_components` and `weights`. `preset`, `source_partition`,
+  `target_partition`, `apply_recommendation`, `use_augmentation` and the stages are removed.
+  To compare chains with the targets, use `top_k`: the folds of the recipe compare them.
+- `nirs4all.analysis` is removed. The command `nirs4all transfer-choice` compares the
+  candidates without a run.
+
 ### Runs in Core
 
 - `nirs4all.run` gives each recipe to `nirs4all-core` first, and returns its

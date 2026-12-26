@@ -130,5 +130,3 @@ def test_a_file_and_a_ranking_of_several_final_models_use_the_best_one(tmp_path:
     model = NIRSPipeline.from_bundle(archive)
     np.testing.assert_allclose(model.transform(x), scaler.fit_transform(x), atol=1e-6)
     assert isinstance(model.model_, Ridge)
-    explained = nirs4all.explain(archive, x, explainer_type="linear", plots_visible=False)
-    np.testing.assert_allclose(np.asarray(explained.shap_values).sum(1) + explained.base_value, model.predict(x).ravel(), rtol=1e-5)

@@ -259,25 +259,14 @@ still materialize within the host allocator's capacity. An optional host-authori
 allocations only; it is neither a new `predict`/Session option nor a total process-RAM
 guarantee. Structural, schema and integrity checks remain enforced.
 
-General `explain()` selects `nirs4all.python.shap.v1` for the
-default or explicit `engine="dag-ml"` route. It accepts a
-captured general `.n4a`, a trained DAG result, or a persisted `result.best`
-selection and explains the full REFIT predictor without training it again.
-Preprocessing and inverse target transforms remain inside that predictor.
-`output_index` selects one target or class-probability column (default 0);
-the returned two-dimensional SHAP values describe that output, not all classes.
-Kernel SHAP operates on the complete input predictor and can be expensive on
-wide spectra: `n_samples` limits background rows, while `sample_indices` chooses
-the rows to explain. Recorded headers and relation aggregation levels are
-preserved rather than labelling an aggregate as a raw observation.
-CSV values, provenance and an HTML table are written before optional figures;
-`visualizations=[]` disables figures. This does not claim portable Core SHAP
-or saved individual CV-fold models. Explicit `engine="native"` remains strict.
-The same lane accepts `explainer_backend="methods"`, which computes the
-attributions with the nirs4all-methods `n4m.explain` kernels over the same
-captured predictor (or, for linear and tree SHAP, over verified exports of its
-terminal estimator) and refuses installations without that binding. Both
-backends record a `nirs4all.explanation.v1` envelope (`explanation_v1.json`).
+`nirs4all.explain()` explains the complete fitted recipe of a result or of a `.n4a` file. Core
+computes the values with nirs4all-methods by default, and `engine="shap"` or `engine="lime"` use
+these Python packages. The options `explainer_backend`, `output_index` and `background_samples`
+are now `engine`, `output` and `n_samples`, and figures are drawn only when `visualizations` names
+them. Only a model that Core fitted is explained: run the recipe again for a model of an earlier
+version. A recipe that Core does not run yet, such as one with several sources given from Python,
+has no explanation. See
+{doc}`/user_guide/visualization/shap`.
 
 For a qualified request:
 

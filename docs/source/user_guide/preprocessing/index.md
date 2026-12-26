@@ -10,7 +10,6 @@ cheatsheet
 handbook
 snv
 resampler
-transfer_preprocessing_selector_cheatsheet
 ```
 
 ## Overview
@@ -103,4 +102,4 @@ pipeline = [
 
 - {doc}`/reference/operator_catalog` - Complete operator reference
 - {doc}`snv` - Detailed SNV documentation
-- {doc}`transfer_preprocessing_selector_cheatsheet` - Transfer learning preprocessing
+- {doc}`/reference/nodes/auto_transfer_preproc` - Preprocessing for another instrument

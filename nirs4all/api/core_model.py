@@ -1,4 +1,4 @@
-"""Predict with the models that Core fitted, and train them again.
+"""Predict with the models that Core fitted, explain them, and train them again.
 
 A model of Core is the result of `nirs4all.run`, a row of this result, or its `.n4a` file.
 """
@@ -89,6 +89,29 @@ def _rows(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
         data = dataset.x({}, layout="2d", concat_source=True)
     rows = np.asarray(data, dtype=float)
     return rows[None, :] if rows.ndim == 1 else rows, names
+
+
+def name_of(model: NativePipeline) -> str:
+    """The name of the final model: the one that the recipe gives, or the one of its operator."""
+    nodes = model._record["training_outcome"]["effective_plan"]["graph_plan"]["graph"]["nodes"]
+    models = [node for node in nodes if node["kind"] == "model"]
+    return str(models[-1]["metadata"].get("dsl_name") or models[-1]["operator"].replace(":", ".").rsplit(".", 1)[-1]) if models else ""
+
+
+def rows_to_explain(data: Any) -> tuple[np.ndarray, dict[str, Any]]:
+    """The rows, and how `NativePipeline.explain` reads them. A dataset keeps its names, wavelengths and metadata."""
+    from nirs4all.data import DatasetConfigs
+    from nirs4all.data.dataset import SpectroDataset
+    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
+
+    if isinstance(data, (str, Path, SpectroDataset, DatasetConfigs)) or isinstance(data, Mapping) and "X" not in data:
+        dataset = _materialize_dataset(str(data) if isinstance(data, Path) else data)
+        record = record_of(dataset, "")
+        rows = np.asarray(record["dataset"]["sources"][0]["array"]["values"], dtype=float)
+        headers = [str(header) for header in dataset.headers(0) or []]
+        return rows, {"dataset": record, **({"feature_names": headers} if len(headers) == rows.shape[1] else {})}
+    rows, names = _rows(data)
+    return rows, {"x": rows, **names}
 
 
 def retrain(model: NativePipeline, data: Any, options: Mapping[str, Any], *, mode: str, new_model: Any = None) -> RunResult | NativePipeline:

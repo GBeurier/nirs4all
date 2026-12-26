@@ -31,6 +31,6 @@ def test_explanation_figures_are_saved_and_shown_only_on_request(visible: bool, 
     # Without a screen no figure is ever shown, which would hide a wrong call.
     monkeypatch.setattr("nirs4all.visualization.display.has_interactive_display", lambda: True)
     monkeypatch.setattr(plt, "show", lambda *args, **kwargs: shown.append(args))
-    explanation = nirs4all.explain(archive, x, engine="dag-ml", visualizations=["spectral"], plots_visible=visible, output_dir=tmp_path / "figures", verbose=0)
+    explanation = nirs4all.explain(archive, x, visualizations=["spectral"], plots_visible=visible, output_dir=tmp_path / "figures", verbose=0)
     assert bool(shown) is visible
     assert Path(explanation.visualizations["spectral"]).read_bytes().startswith(b"\x89PNG")

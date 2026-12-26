@@ -246,7 +246,7 @@ def test_a_filter_reads_the_joined_row_and_its_steps_each_source(tmp_path: Path)
         np.testing.assert_allclose(_validation(result), expected, rtol=1e-6)
 
 
-def test_an_archive_is_retrained_and_explained_source_by_source(tmp_path: Path) -> None:
+def test_an_archive_is_retrained_source_by_source(tmp_path: Path) -> None:
     blocks, more = [A, B], [A[:20] * 1.5 + 1, B[:20] - 7]
     with _run([MinMaxScaler(), _pca(), Ridge()], blocks, tmp_path / "workspace") as result:
         archive = result.export(tmp_path / "model.n4a")
@@ -267,14 +267,6 @@ def test_an_archive_is_retrained_and_explained_source_by_source(tmp_path: Path) 
     frozen = [make_pipeline(*map(clone, chain)).fit(block[TRAIN]) for block in blocks]
     transfer = Ridge().fit(np.hstack([step.transform(block) for step, block in zip(frozen, more, strict=True)]), Y[:20])
     np.testing.assert_allclose(predicted("transfer"), transfer.predict(np.hstack([step.transform(block[HELD]) for step, block in zip(frozen, blocks, strict=True)])), rtol=1e-5)
-
-    explained = nirs4all.explain(archive, probe, verbose=0, plots_visible=False, explainer_type="linear")
-    values = np.asarray(explained.shap_values).reshape(TEST, 10)
-    slope = np.concatenate([
-        coefficients @ step[1].components_ * step[0].scale_
-        for coefficients, step in zip(np.split(_by_hand([chain], [], blocks, TRAIN, HELD)[1].coef_, 2), frozen, strict=True)
-    ])
-    np.testing.assert_allclose(values, (probe - probe.mean(axis=0)) * slope, rtol=1e-5, atol=1e-7)
 
 
 def test_a_step_after_rep_to_sources_reads_each_scan(tmp_path: Path) -> None:

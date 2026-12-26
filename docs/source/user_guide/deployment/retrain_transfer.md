@@ -139,6 +139,6 @@ Matching the number of columns alone cannot establish wavelength alignment.
 
 ```{seealso}
 **Related Examples:**
-- [D01: Transfer Analysis](../../../examples/developer/04_transfer_learning/D01_transfer_analysis.py) - TransferPreprocessingSelector
+- [D01: Transfer Analysis](../../../examples/developer/04_transfer_learning/D01_transfer_analysis.py) - choose steps with `auto_transfer_preproc`
 - [D02: Retrain Modes](../../../examples/developer/04_transfer_learning/D02_retrain_modes.py) - full and transfer runs, and the finetune capability check
 ```

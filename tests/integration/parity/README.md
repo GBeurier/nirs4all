@@ -46,7 +46,7 @@ tests/integration/parity/
 `test_parity_compiles.py` asserts that every canonical DSL
 keyword has at least one parity case — uncovered keywords go through an
 explicit `intentionally_uncovered` allowlist with a written justification
-(currently: `auto_transfer_preproc`, `fill_value`, `na_policy` —
+(currently: `fill_value`, `na_policy` —
 follow-up work). To print the matrix on demand, import
 `_registry.keyword_coverage()` from a shell:
 

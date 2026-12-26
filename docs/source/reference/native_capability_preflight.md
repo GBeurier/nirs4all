@@ -13,12 +13,10 @@ fail closed. Direct calls and Studio both refuse legacy execution.
 The following checks do not train a model or run a scientific operation:
 
 ```python
-from nirs4all.api.explain import explain_preflight
 from nirs4all.api.retrain import retrain_preflight
 
 decisions = [
     retrain_preflight(mode="full", engine="native"),
-    explain_preflight(engine="native"),
 ]
 
 for decision in decisions:
@@ -44,7 +42,6 @@ The list gives the status of each word. Dynamic constraints are checked at the `
 | `dag-ml` covers more of the pipeline language but not every operator shape. | Read the list of the words, then use `run(..., engine="dag-ml")`; runtime validation occurs before the unsupported effect executes. | A structured `RtError` reports the missing capability and mitigation. There is no fallback. |
 | A legacy Archive V1 is unavailable for replay through a default-native `Session`. | Use a fitted archive supported by the selected profile. | Native prediction reports `legacy_archive_conversion_required`. Open the original archive with the software that produced it. |
 | Retrain support depends on mode, engine, plugin selector, session state, and bundle contents. | `retrain_preflight(...).to_dict()` checks the mode and selector without opening the source. Execution also validates the fitted source. | For captured Python predictors, `engine="dag-ml"` supports full retraining and transfer with frozen preprocessing. Native Methods refit requires a supported native parent. Finetune and unknown plugins are refused. |
-| Explain remains a Python-host feature during this window. | `explain_preflight(...)`. | Use `engine="dag-ml"` for the supported Python library plugin. |
 
 ## Related contracts
 

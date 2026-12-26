@@ -121,7 +121,7 @@ viz = ["matplotlib>=3.8.4"]
 # Model explainability: SHAP. The shap analysis module renders plots via
 # matplotlib at import time, so `explain` carries it (otherwise nirs4all[explain]
 # without [viz] fails on import). Also pulls numba + llvmlite transitively.
-explain = ["shap>=0.46.0", "matplotlib>=3.8.4"]
+explain = ["shap>=0.46.0", "lime>=0.2.0.1", "matplotlib>=3.8.4"]
 
 # Retained installation extra for existing native deployment commands. The
 # same native runtime dependencies are now included in a base installation.

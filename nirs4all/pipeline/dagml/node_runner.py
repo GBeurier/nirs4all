@@ -1395,7 +1395,7 @@ def _run_fitted_transform_node(
         # Test targets never reach a fit. A transform that learns from y fits on
         # the training rows, any other transform fits on all rows without y.
         operator = route_graph_node(node_lookup(task["node_plan"]["node_id"]), variant_overrides=_variant_overrides(task, task["node_plan"]["node_id"]))
-        learns_from_y = not metadata.get("nirs4all_auto_transfer_preproc") and TransformerMixinController._uses_y(operator)
+        learns_from_y = TransformerMixinController._uses_y(operator)
         dataset = resolver._dataset  # noqa: SLF001 - host data provider owns the all-observation cohort
         samples = [int(sample) for sample in dataset.index_column("sample", {})]
         origins = [int(origin) for origin in dataset.index_column("origin", {})]
@@ -1415,12 +1415,6 @@ def _run_fitted_transform_node(
         ids = _sample_ids(view)
         if view.get("include_augmented"):
             ids = resolver.expand_with_augmented_children(ids, task.get("fold_id") or "refit")
-        if metadata.get("nirs4all_auto_transfer_preproc"):
-            # Transfer selection declares a separate target domain. Its source
-            # is still restricted to the native fold training view.
-            for target in task["data_views"].values():
-                if target.get("partition") == "predict":
-                    ids.extend(_sample_ids(target))
     ids = _mixed_training_ids(ids, resolver, graph_metadata, model_store)
     if not ids:
         raise ValueError("fitted transform node received an empty fit cohort")
@@ -1430,55 +1424,26 @@ def _run_fitted_transform_node(
     preceding = cast(_FittedXChain | None, _fitted_input_chain(task, model_store))
     if preceding is None and any(key.startswith("transform:") for key in task.get("input_handles", {})):
         raise ValueError("fitted transform node is missing its predecessor data-edge artifact")
-    transfer_masks: dict[str, np.ndarray] = {}
-    target_rows = ids
-    if metadata.get("nirs4all_auto_transfer_preproc"):
-        dataset = resolver._dataset  # noqa: SLF001 -- host provider maps native sample IDs to partitions
-        identity = resolver._identity  # noqa: SLF001 -- host wire identity
-        for partition in ("train", "test"):
-            partition_ids = {
-                identity.to_wire(sample)
-                for sample in dataset.index_column("sample", {"partition": partition})
-            }
-            transfer_masks[partition] = np.asarray([sample_id in partition_ids for sample_id in ids], dtype=bool)
-        target_rows = [sample_id for sample_id, training in zip(ids, transfer_masks["train"], strict=True) if training]
     y_fit = None
-    if target_rows and (not fit_on_all or learns_from_y or metadata.get("nirs4all_auto_transfer_preproc")):
-        target_ids = resolver.target_sample_ids(target_rows)
+    if not fit_on_all or learns_from_y:
+        target_ids = resolver.target_sample_ids(ids)
         y_fit = np.asarray(resolver.resolve_targets(target_ids)["values"])
         if y_fit.ndim > 1 and y_fit.shape[1] == 1:
             y_fit = y_fit[:, 0]
     node_id = task["node_plan"]["node_id"]
     current_axes = preceding.feature_axes if preceding is not None else _feature_axes(task)
 
-    def partitioned_views(x_fit: Any) -> dict[str, tuple[Any, np.ndarray | None]]:
-        if not transfer_masks:
-            raise ValueError("partition-aware transform requires declared source and target views")
-        views: dict[str, tuple[Any, np.ndarray | None]] = {}
-        for partition, mask in transfer_masks.items():
-            selected = x_fit.take_rows(mask) if hasattr(x_fit, "take_rows") else x_fit[mask]
-            views[partition] = (selected, y_fit if partition == "train" else None)
-        return views
-
     def fit_transformer(transformer: Any, x_fit: Any) -> None:
         from .experimental_units import native_fit_weights, weighted_fit_kwargs
 
         weights = native_fit_weights(task, resolver._dataset, resolver._identity, ids)
-        fit_with_views = getattr(transformer, "fit_with_views", None)
         if generated_views is not None:
-            if callable(fit_with_views):
-                raise ValueError("generated fitted transform does not support all-observation fit_with_views")
             generated_views.record_model_call(
                 "fit", "x", view["partition"], ids, x_fit, targets=y_fit,
             )
-        if callable(fit_with_views):
-            if weights is not None:
-                raise ValueError("experimental-unit weights cannot be consumed by partition-aware fit_with_views")
-            call_operator(task, model_store, fit_with_views, partitioned_views(x_fit))
-        else:
-            call_operator(task, model_store, transformer.fit, x_fit, y_fit, **weighted_fit_kwargs(transformer, weights))
-            if weights is not None:
-                transformer._nirs4all_fit_influence = copy.deepcopy(task["fit_influence"])
+        call_operator(task, model_store, transformer.fit, x_fit, y_fit, **weighted_fit_kwargs(transformer, weights))
+        if weights is not None:
+            transformer._nirs4all_fit_influence = copy.deepcopy(task["fit_influence"])
 
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
@@ -1510,23 +1475,11 @@ def _run_fitted_transform_node(
             fit_blocks = raw_blocks
             previous_steps = [[] for _ in raw_blocks]
         source_steps = []
-        shared = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
-        select_with_views = getattr(shared, "select_with_views", None)
-        if callable(select_with_views):
-            if getattr(resolver._dataset, "independent_unit_ids", None) is not None:
-                raise ValueError("experimental-unit weights cannot be consumed by transfer selection")
-            # Legacy transfer selection sees all feature sources concatenated,
-            # then applies the selected preprocessing independently per source.
-            call_operator(task, model_store, select_with_views, partitioned_views(np.hstack(fit_blocks)))
         next_axes = list(current_axes) if current_axes else None
         for source_index, (block, steps) in enumerate(zip(fit_blocks, previous_steps, strict=True)):
             transformer = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
             transformer = _coordinate_chain([transformer], current_axes, source_index)[0]
-            fit_selected = getattr(transformer, "fit_selected", None)
-            if callable(select_with_views) and callable(fit_selected):
-                call_operator(task, model_store, fit_selected, cast(Any, shared).recommendation_, partitioned_views(block)["train"][0])
-            else:
-                fit_transformer(transformer, block)
+            fit_transformer(transformer, block)
             source_steps.append([*steps, transformer])
             if next_axes is not None:
                 next_axes[source_index] = _axis_after_step(
@@ -1547,16 +1500,6 @@ def _run_fitted_transform_node(
             blocks = resolver.resolve_feature_blocks(ids[:1], fold_label=task.get("fold_id") or "refit")["blocks"]
             if preceding is not None and preceding.source_steps is not None:
                 steps, blocks = [preceding], preceding.transform_blocks(blocks)
-        channel_widths = None
-        if (node_lookup(node_id).get("metadata") or {}).get("nirs4all_upstream_processing_channels"):
-            from nirs4all.operators.transforms.concat import FeatureConcat
-
-            if not steps or not isinstance(steps[-1], FeatureConcat):
-                raise ValueError("auto_transfer_preproc is missing its preceding feature-augmentation channels")
-            before_concat = x_fit
-            for prior in steps[:-1]:
-                before_concat = np.asarray(call_operator(task, model_store, dense_transform, prior, before_concat))
-            channel_widths = steps[-1].channel_widths(before_concat)
         for transformer in steps:
             x_fit = np.asarray(call_operator(task, model_store, dense_transform, transformer, x_fit))
         transformer = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
@@ -1565,8 +1508,6 @@ def _run_fitted_transform_node(
                 transformer = next(iter(by_source([transformer], [_fixed_block_width(block) for block in blocks], current_axes)), transformer)
             current_axes = None
         transformer = _coordinate_chain([transformer], current_axes)[0]
-        if channel_widths is not None:
-            cast(Any, transformer).set_input_channels(channel_widths)
         fit_transformer(transformer, x_fit)
         next_axes = [
             _axis_after_step(

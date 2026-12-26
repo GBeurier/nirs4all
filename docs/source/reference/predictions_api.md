@@ -98,7 +98,7 @@ See: {doc}`/user_guide/predictions/advanced_predictions`
 
 ```python
 nirs4all.explain(
-    model,               # Prediction dict, path to .n4a bundle, or config path
+    model,               # Result of run, one of its rows, or path of a .n4a file
     data,                # Data to explain
     *,
     name="explain_dataset",
@@ -300,7 +300,7 @@ Returned by `nirs4all.explain()`.
 | `feature_names` | list[str] or None | Feature names |
 | `base_value` | float or ndarray or None | Baseline prediction |
 | `visualizations` | dict[str, Path] | Generated plot files |
-| `explainer_type` | str | SHAP explainer type used |
+| `explainer_type` | str | Method used, such as `linear_shap` |
 | `model_name` | str | Explained model name |
 | `n_samples` | int | Number of samples explained |
 

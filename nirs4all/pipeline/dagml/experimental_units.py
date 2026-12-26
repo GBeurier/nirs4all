@@ -132,8 +132,6 @@ def require_sample_weight_support(estimator: Any) -> None:
         raise ValueError("experimental-unit influence requires an explicit sample_weight fit parameter") from exc
     if parameter is None or parameter.kind not in {inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY}:
         raise ValueError(f"{type(estimator).__name__} does not explicitly support sample_weight; refusing before FIT")
-    if any(callable(getattr(estimator, name, None)) for name in ("fit_with_views", "fit_selected", "select_with_views")):
-        raise ValueError("experimental-unit influence does not support partition-aware transfer fit APIs")
 
 
 def weighted_fit_kwargs(estimator: Any, weights: Any) -> dict[str, Any]:

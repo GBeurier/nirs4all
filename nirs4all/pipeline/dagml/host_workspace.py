@@ -136,56 +136,6 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
         return type(value) in (type(None), bool, int, float)
 
     def check_component(step: Any, *, model: bool = False, structural: bool = False) -> None:
-        if not model and isinstance(step, dict) and "auto_transfer_preproc" in step:
-            from nirs4all.controllers.data.auto_transfer_preproc import AutoTransferPreprocessingController
-
-            requested = step["auto_transfer_preproc"]
-            config = {} if requested is None else requested
-            refusal = "Native workspace requires measured AutoTransfer with built-in preprocessings and no callbacks"
-            if set(step) != {"auto_transfer_preproc"} or type(config) is not dict:
-                raise ValueError(refusal)
-            if config.get("applicability_checks") is not None:
-                raise ValueError(refusal)
-            spec = config.get("preprocessing_spec")
-            if spec is not None:
-                # The selector reads these canonical generator keys. Keep the
-                # candidate list concrete and let the existing DSL lower it.
-                if type(spec) is not dict or set(spec) - {"_or_", "pick"}:
-                    raise ValueError(refusal)
-                candidates = spec.get("_or_")
-                if type(candidates) is not list or not candidates:
-                    raise ValueError(refusal)
-                if "pick" in spec and type(spec["pick"]) is not int:
-                    raise ValueError(refusal)
-
-                for candidate in candidates:
-                    if not isinstance(candidate, BaseEstimator) or any(callable(value) for value in vars(candidate).values()):
-                        raise ValueError(refusal)
-                    try:
-                        check_component(candidate)
-                        params = candidate.get_params(deep=False)
-                        if not all(inert(value) for value in params.values()):
-                            raise ValueError("Non-inert candidate parameters")
-                        json.dumps(params, allow_nan=False)
-                    except (TypeError, ValueError) as exc:
-                        raise ValueError(refusal) from exc
-            for name, value in config.items():
-                if type(name) is not str:
-                    raise ValueError(refusal)
-                if name == "preprocessing_spec":
-                    continue
-                if name == "metric_weights" and type(value) is dict:
-                    if any(type(metric) is not str or type(weight) not in (int, float) for metric, weight in value.items()):
-                        raise ValueError(refusal)
-                elif type(value) not in (type(None), str, bool, int, float):
-                    raise ValueError(refusal)
-            _step_to_dsl(step)
-            try:
-                AutoTransferPreprocessingController()._parse_config(config)  # noqa: SLF001 -- shared selection admission
-            except ValueError as exc:
-                raise ValueError(f"Native workspace measured {exc}") from exc
-            providers.add("sdk-auto-transfer")
-            return
         if not model and isinstance(step, dict) and "preprocessing" in step and "fit_on_all" in step:
             transform = step["preprocessing"]
             if isinstance(transform, dict):
@@ -687,26 +637,6 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
 
         files["sdk-transfer"] = general_transfer.__file__
         extensions.remove("frozen-transfer")
-    if "sdk-auto-transfer" in extensions:
-        from nirs4all.analysis import presets, results, selector, transfer_metrics, transfer_utils
-        from nirs4all.api import catalog
-        from nirs4all.controllers.data import auto_transfer_preproc
-
-        from . import auto_transfer, methods_operands
-        from .host_dependencies import transform_provider
-
-        files.update({
-            "sdk-auto-transfer": auto_transfer.__file__, "sdk-transfer-controller": auto_transfer_preproc.__file__,
-            "sdk-transfer-selector": selector.__file__, "sdk-transfer-presets": presets.__file__,
-            "sdk-transfer-results": results.__file__, "sdk-transfer-utils": transfer_utils.__file__,
-            "sdk-transfer-metrics": transfer_metrics.__file__, "sdk-transfer-catalog": catalog.__file__,
-            "sdk-transfer-operands": methods_operands.__file__,
-        })
-        extensions.update(
-            provider for transform in transfer_utils.get_base_preprocessings().values()
-            if (provider := transform_provider(transform)) is not None
-        )
-        extensions.remove("sdk-auto-transfer")
     if extensions.intersection({"sdk-meta-model", "sdk-residual-model", "sdk-fit-on-all", "sdk-separation", "sdk-repetition"}):
         from . import run_paths
 

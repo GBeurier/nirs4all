@@ -1126,7 +1126,7 @@ spectra if one side has no IDs.
 Without a splitter, the test rows can calibrate the only model of a run. If the
 run has several models or choices, only the test scores can compare them, and
 the status is `invalidated`. It is also `invalidated` if a step reads the test
-spectra (`fit_on_all`, `auto_transfer_preproc`).
+spectra (`fit_on_all`). A recipe with `auto_transfer_preproc` does not take `calibration`.
 
 It cannot find these overlaps:
 

@@ -163,7 +163,7 @@ def runs_in_python(steps: list[Any], roles: list[Any], dsl: dict[str, Any], spec
     fuses = any(isinstance(step, dict) and isinstance(step.get("model"), (MultimodalClassifier, MultimodalRegressor)) for step in steps)
     # A leading block transformer reads all sources together: Core gets their widths.
     joins_sources = isinstance(roles[0], NativeTransformer) and roles[0].input_requirements()["blocks"] != "none"
-    return (separate_tables or fuses or targets > 1 or "nirs4all_upstream_processing_channels" in controls
+    return (separate_tables or fuses or targets > 1
             or spectro.n_sources > 1 and not joins_sources or not spectro._features.sources
             or "nirs4all_finetune_params" in controls and (learned or any(map(_needs_wavelength_injection, used)))
             or model and bool(targets or controls & {"nirs4all_train_params", "nirs4all_refit_params"})

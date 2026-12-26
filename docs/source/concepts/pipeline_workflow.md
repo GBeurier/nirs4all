@@ -163,7 +163,7 @@ Pipeline **keywords** influence controller matching. Key keywords:
 | `_or_` | Generator for variant alternatives |
 | `_range_` | Parameter sweep generator |
 
-Additional internal keywords: `feature_augmentation`, `sample_augmentation`, `auto_transfer_preprocessing`, `concat_transform`.
+Additional internal keywords: `feature_augmentation`, `sample_augmentation`, `auto_transfer_preproc`, `concat_transform`.
 
 ## Controller Routing Logic
 

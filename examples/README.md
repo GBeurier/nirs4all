@@ -168,7 +168,7 @@ The Developer Path covers advanced features for power users and contributors.
 
 | Example | Description | Complexity |
 |---------|-------------|------------|
-| D01_transfer_analysis.py | TransferPreprocessingSelector | ★★★★☆ |
+| D01_transfer_analysis.py | `auto_transfer_preproc` | ★★★★☆ |
 | D02_retrain_modes.py | Full, transfer, finetune modes | ★★★★☆ |
 | D03_pca_geometry.py | PCA analysis for transfer | ★★★★★ |
 
