@@ -93,6 +93,13 @@ class RunResultTest(unittest.TestCase):
         self.assertIn(f"rmse: {result.best_rmse:.4f}", result.summary())
         self.assertEqual(len(result.predictions.to_dataframe()), result.num_predictions)
 
+    def test_a_row_names_the_model_to_export(self):
+        best, other = self.result.top(2)
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertTrue(self.result.export(Path(folder) / "best.n4a", source=best).exists())
+            with self.assertRaisesRegex(ValueError, "has no final model of its own"):
+                self.result.export(Path(folder) / "other.n4a", source=other)
+
     def test_several_recipes_on_several_datasets(self):
         other = data()
         other["dataset"]["name"] = "barley"
@@ -116,7 +123,7 @@ class RunResultTest(unittest.TestCase):
         x = np.asarray(data()["dataset"]["sources"][0]["array"]["values"])[[5, 11, 17, 23]]
         test = self.result.filter(partition="test", fold_id="final")[0]
         block = self.result.predict(x)["outputs"][0]["predictions"][0]
-        np.testing.assert_allclose(block["values"], test["y_pred"], rtol=1e-12)
+        np.testing.assert_allclose(np.ravel(block["values"]), test["y_pred"], rtol=1e-12)
         again = self.result.retrain(data())
         self.assertAlmostEqual(again.best_score, self.result.best_score, places=12)
         with tempfile.TemporaryDirectory() as directory:

@@ -37,7 +37,7 @@
   of a chart, give the scores by sample of a finished run. In Python: `by_repetition`.
 - A row of the results has `branch_name`, `preprocessings`, `n_samples` and `n_features`.
   `RunResult` in Python has `filter`, `runs`, `get_datasets` and `get_models`, and the values of
-  one target are a vector.
+  one target are a vector. Its `export(path, source=row)` writes the refitted model of a row.
 - `pipeline-save` keeps the scores of a run without a final model, and a run with several of them.
 - In Python, `run_pipelines` takes the matrix of a source as a NumPy array, which crosses to the
   native library without a text.

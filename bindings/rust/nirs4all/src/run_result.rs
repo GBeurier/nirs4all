@@ -312,13 +312,16 @@ impl<'a> Classes<'a> {
     }
 }
 
-/// The name of a branch: the one of the recipe, or the group of a branch by metadata.
+/// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
+/// of a generator is no branch.
 fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
     let group = metadata.get("dsl_branch_selector");
     let group = group.and_then(|selector| selector["metadata"].as_object());
     let group = group.filter(|columns| columns.len() == 1);
     let group = group.and_then(|columns| columns.values().next().filter(|name| name.is_string()));
-    let named = group.or(metadata.get("dsl_branch"));
+    let choice = metadata.get("dsl_generator_choice");
+    let branch = metadata.get("dsl_branch");
+    let named = group.or(branch.filter(|name| Some(*name) != choice));
     named.cloned().unwrap_or_default()
 }
 
@@ -372,16 +375,19 @@ pub(crate) fn run_results(
     let mut order = Vec::new();
     let mut reports = Reports::new();
     let mut score_set = outcome.score_set.clone();
+    // A report of an average names no pipeline: it is the one of its outcome.
+    let mut pipelines = vec![selected; score_set.reports.len()];
     for other in facts.others {
         // Every outcome has the validation reports of all the pipelines.
         let own = other.score_set.reports.iter();
         let own = own.filter(|report| report.partition != PredictionPartition::Validation);
         score_set.reports.extend(own.cloned());
+        pipelines.resize(score_set.reports.len(), &other.selected_variant_id);
     }
-    for report in &score_set.reports {
+    for (report, pipeline) in score_set.reports.iter().zip(pipelines) {
         if report.level == PredictionLevel::Sample && role(&report.partition).is_some() {
             let mut key = report.key();
-            key.variant_id.get_or_insert_with(|| selected.clone());
+            key.variant_id.get_or_insert_with(|| pipeline.clone());
             order.push(key.clone());
             reports.insert(key, report);
         }

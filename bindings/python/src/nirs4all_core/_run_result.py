@@ -377,9 +377,25 @@ class RunResult:
     def retrain(self, data: Any, **options: Any) -> RunResult:
         return RunResult(self.pipeline.retrain(data, **options))
 
-    def export(self, path: str | Path) -> Path:
-        """Write the model: see `NativePipeline.export`."""
-        return self.pipeline.export(path)
+    def model_of(self, row: Mapping[str, Any]) -> NativePipeline:
+        """The final model of the pipeline that `row` names."""
+        for run in self.pipelines:
+            if run._record["results"]["manifest"]["run_id"] != row["run_id"]:
+                continue
+            for model in run.refits:
+                outcome = model._record["training_outcome"]
+                output = outcome["outputs"][0]["binding"]["node_id"]
+                if (outcome["selected_variant_id"], output) == (row["variant_id"], row["model_id"]):
+                    return model
+        raise ValueError(
+            f"`{row['model_name']}` of this row has no final model of its own. A run refits its best pipeline, "
+            "and several with `refit={'top_k': 3}`."
+        )
+
+    def export(self, path: str | Path, source: Mapping[str, Any] | None = None) -> Path:
+        """Write the model of `source`, a row of this result, else the best one: see `NativePipeline.export`."""
+        model = self.pipeline if source is None else self.model_of(source)
+        return model.export(path)
 
     def save(self, path: str | Path) -> dict[str, Any]:
         """Save the results and the model of `best` as an experiment, which a workspace imports."""

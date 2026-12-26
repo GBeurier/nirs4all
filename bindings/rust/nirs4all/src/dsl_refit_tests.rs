@@ -89,6 +89,13 @@ fn a_ranked_refit_gives_each_of_the_best_pipelines_as_a_model() {
             assert!((own_score.as_f64().unwrap() - rmse(row)).abs() < 1e-12);
         }
     }
+    // The mean of its fold models on the test rows names the pipeline, too.
+    let averages = record["results"]["predictions"].as_array().unwrap().iter();
+    let averages = averages.filter(|row| row["fold_id"] == "avg" && row["partition"] == "test");
+    let averages = averages.map(|row| row["variant_id"].clone());
+    assert_eq!(json!(averages.collect::<Vec<_>>()), *refits);
+    let named = crate::read_results(&record["results"], &json!({"name": "query"})).unwrap();
+    assert!(named.iter().all(|row| row["branch_name"].is_null()));
     stored(&record["results"]);
     assert_eq!(
         saved(&record).winner_variant_id,
