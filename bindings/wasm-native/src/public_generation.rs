@@ -1,5 +1,6 @@
 //! Exact native variant generation shared with the aggregate Rust binding.
 #[path = "../../rust/nirs4all/src/generation.rs"]
+#[allow(dead_code)] // The browser needs only part of it.
 pub(crate) mod generation;
 
 #[wasm_bindgen::prelude::wasm_bindgen]
