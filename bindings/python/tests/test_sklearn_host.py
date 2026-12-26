@@ -129,7 +129,7 @@ def test_a_class_of_n4m_is_written_by_its_name():
     named = {"class": "n4m:preprocessing.derivatives.savitzky_golay", "params": {"window_length": 7}}
     assert write_recipe([roles.SNV, roles.SNV(), "n4m.roles.SNV", sparse], refuse) == [snv, snv, snv, named]
     kennard = roles.KennardStone(test_size=0.25)
-    assert write_recipe([kennard], refuse) == [{"split": {"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}}]
+    assert write_recipe([kennard], refuse) == [{"class": "n4m:splitters.kennard_stone", "params": {"test_size": 0.25}}]
     with pytest.raises(UnsupportedRecipe, match="n4m.roles"):
         write_recipe([type("Local", (), {"__module__": "n4m.somewhere"})], refuse)
 

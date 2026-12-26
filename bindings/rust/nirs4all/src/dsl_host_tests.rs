@@ -373,6 +373,40 @@ fn a_host_step_takes_every_place_of_a_step() {
     }
 }
 
+/// An operator without the key of its step has the one of its role.
+#[test]
+fn an_operator_alone_takes_the_step_of_its_role() {
+    let (halves, line) = (
+        "toy:lib.Halves",
+        json!({"class": LINE, "params": {"slope": 2}}),
+    );
+    let split = json!({"split": halves});
+    let model = json!({"model": line});
+    let other = json!({"model": ridge()});
+    for (bare, whole) in [
+        (
+            json!([halves, CENTER, {"_or_": [line, ridge()]}]),
+            json!([split, CENTER, {"_or_": [model, other]}]),
+        ),
+        (
+            json!([{"name": "cut", "step": halves}, {"name": "line", "step": line}]),
+            json!([{"name": "cut", "split": halves}, {"name": "line", "model": line}]),
+        ),
+        (
+            json!([split, {"branch": {"a": [CENTER, line], "b": [ridge()]}}, {"merge": "predictions"}, line]),
+            json!([split, {"branch": {"a": [CENTER, model], "b": [other]}}, {"merge": "predictions"}, model]),
+        ),
+    ] {
+        let mut data = data();
+        data["fold_ids"] = json!(vec![Value::Null; 12]);
+        let run = |steps: &Value| hosted(&toy("toy"), steps.clone(), &data, json!({}));
+        let one = run(&bare).unwrap_or_else(|error| panic!("{bare}: {error}"));
+        let two = run(&whole).unwrap_or_else(|error| panic!("{whole}: {error}"));
+        assert_eq!(one["config"], two["config"]);
+        assert_eq!(oof(&one), oof(&two), "{bare}");
+    }
+}
+
 /// A copy has the seed of its number and learns from the originals of its fit only.
 #[test]
 fn a_host_transform_makes_copies() {

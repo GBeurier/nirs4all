@@ -16,6 +16,7 @@ use serde_json::json;
 use super::dsl_aggregation::Aggregate;
 use super::dsl_cut_target::{cut_targets, CUT};
 use super::dsl_repetitions::{applied_step, one_row_per_sample, REPETITIONS};
+use super::dsl_roles::place_operators;
 use super::dsl_sources::Features;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -67,17 +68,21 @@ struct Catalog {
     stacks_classes: bool,
 }
 
+/// The methods of the library of Methods.
+fn methods_manifest(library: &Path) -> Result<N4mManifest, String> {
+    let _runtime =
+        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
+    let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
+    N4mManifest::from_json(&json).map_err(|e| e.to_string())
+}
+
 impl Catalog {
-    fn live(
-        library: &Path,
+    fn of(
+        mut manifest: N4mManifest,
         needs: &DslHostNeeds,
         task: TrainingTask,
         hosted: BTreeMap<String, N4mManifestMethod>,
     ) -> Result<Self, String> {
-        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
-            .map_err(|e| e.to_string())?;
-        let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
-        let mut manifest = N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
         // A network learns numbers or classes: the task says which.
         let learns = [N4mRole::Regressor, N4mRole::Classifier];
         let other = learns[usize::from(task == TrainingTask::Regression)];
@@ -632,6 +637,42 @@ pub(crate) fn fit_dsl_pipeline(
     fit_dsl_fields(dataset, fields, source_id, library, run_id, keep)
 }
 
+/// Name the language and write the step of each operator of a recipe, and give those of the
+/// hosts.
+fn read_operators(
+    pipeline: &mut Value,
+    methods: &N4mManifest,
+) -> Result<BTreeMap<String, N4mManifestMethod>, String> {
+    let mut hosted = BTreeMap::new();
+    let session = host::host_session();
+    let mut bind = |value: &mut Value| match &session {
+        Some(session) => host::bind_references(value, session, &mut hosted),
+        None => Ok(()),
+    };
+    let Some(dsl) = pipeline.get_mut("dsl") else {
+        return Ok(hosted);
+    };
+    bind(dsl)?;
+    // The name of a step alone has operators as choices, and a parameter has values.
+    let written = dsl.clone();
+    let steps = dag_ml_core::DslStepNames::of(&written);
+    let space = pipeline.pointer_mut("/tuning/space");
+    let space = space.and_then(Value::as_object_mut).into_iter().flatten();
+    for (_, choices) in space.filter(|(name, _)| steps.is_step(name)) {
+        bind(choices)?;
+    }
+    let roles = |reference: &str| {
+        let native = reference.strip_prefix("n4m:");
+        let mut methods = methods.methods.iter();
+        let native = methods.find(|method| Some(method.method_id.as_str()) == native);
+        native
+            .or_else(|| hosted.get(reference))
+            .map(|method| &method.roles[..])
+    };
+    place_operators(&mut pipeline["dsl"], &roles);
+    Ok(hosted)
+}
+
 fn fit_dsl_fields(
     dataset: &Value,
     mut recipe: Value,
@@ -640,19 +681,8 @@ fn fit_dsl_fields(
     run_id: &str,
     keep: Option<KeepSteps<'_>>,
 ) -> Result<DslFit, RunError> {
-    let mut hosted = BTreeMap::new();
-    if let Some(session) = host::host_session() {
-        let pipeline = &mut recipe["pipeline"];
-        host::bind_references(&mut pipeline["dsl"], &session, &mut hosted)?;
-        // The name of a step alone has operators as choices, and a parameter has values.
-        let written = pipeline["dsl"].clone();
-        let steps = dag_ml_core::DslStepNames::of(&written);
-        let space = pipeline.pointer_mut("/tuning/space");
-        let space = space.and_then(Value::as_object_mut).into_iter().flatten();
-        for (_, choices) in space.filter(|(name, _)| steps.is_step(name)) {
-            host::bind_references(choices, &session, &mut hosted)?;
-        }
-    }
+    let methods = methods_manifest(library)?;
+    let hosted = read_operators(&mut recipe["pipeline"], &methods)?;
     let mut input: Input = Deserialize::deserialize(&recipe)
         .map_err(|e: serde_json::Error| format!("pipeline-run with a DSL recipe: {e}"))?;
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
@@ -752,7 +782,7 @@ fn fit_dsl_fields(
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
-    let catalog = Catalog::live(library, &needs, task, hosted)?;
+    let catalog = Catalog::of(methods, &needs, task, hosted)?;
     let compile = |operators: &mut Operators<'_>,
                    provider: &DatasetPackageMethodsProvider,
                    facts: &_,

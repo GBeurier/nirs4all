@@ -14,7 +14,7 @@ def write_recipe(value: Any, reference: Callable[[Any], Any], *, _steps: bool = 
 
     A class or an object of the package `n4m` becomes its `n4m:` name with the parameters
     that differ from the defaults. `reference` names each other class, object and function.
-    A step that is an object of `n4m` with `predict` is a model, also when it can transform.
+    Core gives each operator without a key the step of its role.
     An operator with a method `recipe_steps` stands for several steps, and writes them itself.
     """
     if isinstance(value, Mapping):
@@ -29,12 +29,7 @@ def write_recipe(value: Any, reference: Callable[[Any], Any], *, _steps: bool = 
                 written[key] = write_recipe(item, reference, _steps=_steps and key in _STEP_LISTS)
         return written
     if isinstance(value, (list, tuple)):
-        items = []
-        for old in _expanded(value) if _steps else value:
-            item = write_recipe(old, reference, _steps=_steps)
-            key = "split" if _is_splitter(old) else "model" if _steps and _is_n4m(old) and hasattr(old, "predict") else None
-            items.append({key: item} if key else item)
-        return items
+        return [write_recipe(item, reference, _steps=_steps) for item in (_expanded(value) if _steps else value)]
     if isinstance(value, str) and value.startswith("n4m."):
         return n4m_reference(_imported(value))
     if hasattr(value, "tolist"):
@@ -56,13 +51,8 @@ def _expanded(value: Any) -> list[Any]:
     """The steps, each operator that stands for several steps replaced by them."""
     steps: list[Any] = []
     for step in value:
-        if (operator := _writer(step)) is not None:
-            steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
-        elif steps and isinstance(steps[-1], Mapping) and "merge" in steps[-1] and hasattr(step, "fit") and hasattr(step, "predict"):
-            # The name of a class does not say that it is a model, and a merge can ask for one.
-            steps = [*steps, {"model": step}]
-        else:
-            steps = [*steps, step]
+        operator = _writer(step)
+        steps = [*steps, step] if operator is None else operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
     return steps
 
 
@@ -99,10 +89,6 @@ def _ranges(values: Any) -> Any:
 
 def _is_n4m(value: Any) -> bool:
     return (value if isinstance(value, type) else type(value)).__module__.startswith("n4m.")
-
-
-def _is_splitter(operator: Any) -> bool:
-    return hasattr(operator, "split") and hasattr(operator, "get_n_splits")
 
 
 def _imported(name: str) -> Any:

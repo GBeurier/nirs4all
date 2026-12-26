@@ -11,6 +11,8 @@ mod dsl_fold_file;
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
+#[path = "dsl_roles.rs"]
+mod dsl_roles;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;

@@ -659,6 +659,8 @@ sample names, groups, weights, metadata, axis) and blocks (`x`, `y`, the bytes o
 - Before the first fit, Core asks the host to describe each operator of each variant with its
   role and its parameters, and the host makes it. A name that does not exist, or a parameter
   that the class refuses, stops the run there, also in one choice of a generator.
+- An operator alone in a list of steps takes the step of the role that its host describes: a
+  splitter makes the folds, and a regressor or a classifier is a model.
 - The library checks the parameters. Its error stops the run with the step, the fold and
   the text of the library. Parameters that the data refuse take one variant out of a
   comparison, as with Methods.

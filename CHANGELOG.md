@@ -2,6 +2,9 @@
 
 ## [0.11.0] - Unreleased
 
+- An operator that a recipe writes alone in a list of steps has the step of its role:
+  `split` for a splitter, `model` for a regressor or a classifier, also when it can
+  transform. This holds for the methods of Methods and for the operators of a host.
 - `tuning` takes the names that a user writes, as `ridge__alpha`, and its results and the
   workspace keep them. `score_sample_ids` names the training rows that score the trials and
   that no model learns from. `search_checkpoint` also takes the folder and the name of a
