@@ -196,10 +196,11 @@ impl Scenario {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Mode {
     /// The model and its calibration stay as they are.
+    #[default]
     CleanFrozen,
     /// The model stays; a new calibration reads changed rows.
     MatchedRecalibration,
@@ -220,6 +221,7 @@ struct Cohort {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Audit {
+    #[serde(default)]
     mode: Mode,
     /// The labelled rows to predict.
     dataset: Value,

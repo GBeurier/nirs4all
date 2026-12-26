@@ -5,6 +5,10 @@ export class NativePipeline {
   #nativeJson; #options;
   constructor(nativeJson, options = {}) { this.#nativeJson = nativeJson; this.#options = { cli: options.cli, methodsLibrary: options.methodsLibrary }; }
   get config() { return JSON.parse(this.#nativeJson).config; }
+  /** The warnings, the notices, the seeds and the searches of the run. */
+  get run() { return JSON.parse(this.#nativeJson).results?.manifest.run; }
+  /** Where Core and Methods are, for the functions on this model. */
+  get options() { return { ...this.#options }; }
   get outcome() { return JSON.parse(this.#nativeJson).training_outcome; }
   // Preserve exact uint64 fingerprints/seed declarations by transporting native
   // JSON bytes. Parsed presentation views are never reserialized as a package.
@@ -31,7 +35,9 @@ export class NativePipeline {
     const metadata = options.metadata === undefined ? '' : `,"metadata":${JSON.stringify(options.metadata)}`;
     return call(`"x":${exactJson(X)},"sample_ids":${JSON.stringify(ids)}${metadata}`);
   }
-  async export(path) { await invoke('pipeline-export', this.#nativeJson, this.#options, { destination: path }); return path; }
+  /** Write the `.n4a` file, which every language reads, for a recipe in the DAG-ML DSL, or the JSON
+   * record under another suffix. */
+  async export(path) { await invoke(path.endsWith('.n4a') ? 'pipeline-archive' : 'pipeline-export', this.#nativeJson, this.#options, { destination: path }); return path; }
   async retrain(value, options = {}) {
     const merged = { ...this.#options, ...options };
     const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');

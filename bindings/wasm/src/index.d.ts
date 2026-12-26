@@ -717,6 +717,8 @@ export type {
   ProcedureChartRuntime, ProcedureChartSource,
 } from './procedure-charts.js';
 export { NativePipeline, runPipeline } from "./native-pipeline.js";
+export { PipelineRuns, FittedModel, runPipelines, pipelineResults, pipelineModel, pipelineSave, pipelineExplain, loadModel, transfer, trainedOn, trainingColumns, expandRecipe, recipeKeywords, calibratePipeline, predictIntervals, pipelineRobustness, changeSpectra, robustnessReport } from "./pipeline-functions.js";
+export type { ResultRow, ResultRequest, CalibrationOptions, SpectraScenario, RobustnessOptions, PredictedCase, PredictedPoints } from "./pipeline-functions.js";
 
 export { NativeMultimodal, runMultimodal } from "./native-multimodal.js";
 
