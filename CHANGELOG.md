@@ -7,6 +7,7 @@
   operator. Before, only another major version of a library gave one.
 - `copy.deepcopy` of the results of a run works in Python after they were read. It stopped with
   "cannot pickle 'builtins.ResultsReader' object".
+- The refusal of a step that gives a value that is not finite names the operator and the step.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without

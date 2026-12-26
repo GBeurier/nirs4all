@@ -334,6 +334,54 @@ def test_the_refusals_name_the_operator():
         run_pipeline(RECORD, ["sklearn.linear_model.NoSuchModel"], host=SklearnHost())
 
 
+class Mapped(TransformerMixin, BaseEstimator):
+    """Gives `change` of the rows that it receives."""
+
+    def __init__(self, change=None):
+        self.change = change
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return self.change(X)
+
+
+class MappedModel(RegressorMixin, BaseEstimator):
+    """Predicts `change` of the first column."""
+
+    def __init__(self, change=None):
+        self.change = change
+
+    def fit(self, X, y):
+        return self
+
+    def predict(self, X):
+        return self.change(X)[:, 0]
+
+
+def without_the_last_row(X):
+    return X[:-1]
+
+
+def with_a_missing_value(X):
+    return np.where(X == X.max(), np.nan, X)
+
+
+@pytest.mark.parametrize(
+    ("change", "step", "model"),
+    [
+        (without_the_last_row, r"Mapped` returned 7 rows for 8 in Transform", r"MappedModel` returned 3 rows for 4 in Predict"),
+        (with_a_missing_value, r"output of `python:.*Mapped` at step `transform:compat.0`.* non-finite value", r"`model:compat.0` emitted non-finite prediction values"),
+    ],
+)
+def test_an_operator_that_loses_rows_or_values_is_refused_by_its_name(change, step, model):
+    with pytest.raises(ValueError, match=step):
+        run_pipeline(RECORD, [Mapped(change), Ridge()], host=SklearnHost())
+    with pytest.raises(ValueError, match=model):
+        run_pipeline(RECORD, [MappedModel(change)], host=SklearnHost())
+
+
 def test_a_stored_model_needs_its_host(tmp_path):
     path = run_pipeline(RECORD, [Ridge()], host=SklearnHost()).export(tmp_path / "model.json")
     with pytest.raises((RuntimeError, ValueError), match="needs a `python` host that has it"):
