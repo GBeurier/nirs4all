@@ -72,12 +72,14 @@ def test_a_rule_on_the_metadata_removes_its_rows_before_the_folds(composite):
     assert any("6 of 40 training rows take no part in the run" in text and "`exclude` removes by their metadata" in text for text in result.warnings)
 
 
-def test_tag_and_dictionary_members(tmp_path):
+def test_a_tag_with_a_composite_and_a_dictionary_in_a_list(tmp_path):
     members = [FILTERS["spectra"](), FILTERS["metadata"]()]
     plain = _score({"tag": FILTERS["target"]()}, tmp_path / "a")
     assert _score({"tag": CompositeFilter(members)}, tmp_path / "b") == plain
     as_dict = {"class": "n4m.roles.XOutlierFilter", "params": {"method": "mahalanobis"}}
-    assert _score({"exclude": CompositeFilter([as_dict])}, tmp_path / "c") == pytest.approx(_score({"exclude": FILTERS["spectra"]()}, tmp_path / "d"), rel=1e-7)
+    assert _score({"exclude": [as_dict]}, tmp_path / "c") == pytest.approx(_score({"exclude": FILTERS["spectra"]()}, tmp_path / "d"), rel=1e-7)
+    with pytest.raises(ValueError, match="is a dictionary. Write an instance"):
+        _score({"exclude": CompositeFilter([as_dict])}, tmp_path)
 
 
 def test_a_class_is_no_filter(tmp_path):

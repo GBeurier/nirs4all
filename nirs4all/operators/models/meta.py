@@ -66,7 +66,8 @@ class MetaModel(BaseEstimator):
     Args:
         model: The model of the stack. By default, `Ridge()`.
         source_models: `"all"`, or the names of the models to read.
-        use_proba: Whether the stack of a classification reads the probabilities, and not the classes.
+        use_proba: A stack of classifiers always reads the probabilities, as the numbers of classes have no order. The value
+            ``True`` also refuses a stack of regressors.
         stacking_config: Which branches and stacks it reads.
         selector: A choice of models by their validation score or their class. It replaces `source_models`.
         name: The name of the stack in the results.

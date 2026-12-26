@@ -123,7 +123,7 @@ Each call adds rows, in the order of the `add_samples` calls.
 ### Get All Metadata
 
 ```python
-# Get all metadata as Polars DataFrame
+# Get all metadata as a pandas DataFrame
 all_meta = dataset.metadata()
 print(all_meta)
 ```
@@ -136,6 +136,9 @@ train_meta = dataset.metadata(selector={"partition": "train"})
 
 # Get test metadata only
 test_meta = dataset.metadata(selector={"partition": "test"})
+
+# Get the rows of two locations. `x`, `y` and the other readers take the same selectors
+some_meta = dataset.metadata(selector={"location": ["A", "B"]})
 ```
 
 ### Get Specific Columns
@@ -401,18 +404,19 @@ X_val_temporal = X_train[val_idx]
 Add metadata rows.
 
 **Parameters:**
-- `data`: 2D array, pandas DataFrame, or polars DataFrame
+- `data`: 2D array or pandas DataFrame
 - `headers`: Column names (required if data is ndarray)
 
 #### `metadata(selector=None, columns=None, include_augmented=True)`
 Get metadata as DataFrame.
 
 **Parameters:**
-- `selector`: Filter dict (e.g., `{"partition": "train"}`)
+- `selector`: The rows to read: a partition, sample ids, a tag, or a metadata column with one value or a list, for example
+  `{"partition": "train", "location": ["A", "B"]}`. A name that the dataset does not have is refused
 - `columns`: List of column names to return
 - `include_augmented`: Also return the augmented copies of the selected samples (also in the three methods below)
 
-**Returns:** Polars DataFrame
+**Returns:** pandas DataFrame. A missing text is `None`
 
 #### `metadata_column(column, selector=None, include_augmented=True)`
 Get single metadata column as array.

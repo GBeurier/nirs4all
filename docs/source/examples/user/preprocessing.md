@@ -255,9 +255,9 @@ pipeline = [
 
 | Action | Behavior |
 |--------|----------|
-| `"extend"` | Add generated variants to existing features |
-| `"add"` | Stack the new transform on top of previous |
-| `"replace"` | Replace current features with augmented versions |
+| `"extend"` | Each transform runs on the base view and adds one view |
+| `"add"` | Each transform runs on every active view, and all views stay active |
+| `"replace"` | Each transform runs on every active view. The earlier views stay in the model input, and the next steps no longer change them |
 
 ```python
 # Extend: try each option separately

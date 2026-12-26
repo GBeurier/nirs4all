@@ -1008,7 +1008,7 @@ def _equal_rep_dataset():
     ``partition: train`` — the rep reshape happens BEFORE the CV splitter (the controller's priority-3
     placement), so the splitter runs over the reshaped physical samples (no separate test partition,
     exactly as the legacy rep_to_sources/rep_to_pp pipelines)."""
-    import polars as pl
+    import pandas as pd
 
     from nirs4all.data.dataset import SpectroDataset
 
@@ -1023,7 +1023,7 @@ def _equal_rep_dataset():
     headers = [str(i) for i in range(_REP_FEAT)]
     dataset.add_samples([x], {"partition": "train"}, headers=[headers], header_unit="nm")
     dataset.add_targets(y.reshape(-1, 1))
-    dataset.add_metadata(pl.DataFrame({"sample_id": sample_ids}))
+    dataset.add_metadata(pd.DataFrame({"sample_id": sample_ids}))
     return dataset
 
 

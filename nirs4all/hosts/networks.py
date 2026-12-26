@@ -189,6 +189,8 @@ class NetworkHost(SklearnHost):
     network: ClassVar[type[Network]]
     #: The part of the rows that watches a training without `validation_split` and `patience`.
     watched: ClassVar[float | None] = None
+    #: The options of a step, beside its parameters, that change the network.
+    options: ClassVar[tuple[str, ...]] = ()
 
     def owns(self, operator: Any) -> bool:
         """Whether `operator` is a factory or a network of this library."""
@@ -219,7 +221,8 @@ class NetworkHost(SklearnHost):
         if found is None or not self.owns(found):
             return None
         library = f"{self.network.library} {metadata.version(self.network.library)}"
-        params = [] if self.watched is None else [{"name": "validation_split", "type": "any", "default": self.watched}]
+        params: list[dict[str, Any]] = [{"name": name, "type": "any", "default": None} for name in self.options]
+        params += [] if self.watched is None else [{"name": "validation_split", "type": "any", "default": self.watched}]
         capabilities = ["open_params", "predict_proba", "warm_start", "watched_training"]
         return {"roles": ["regressor", "classifier"], "capabilities": capabilities, "inputs": {"y": "required"}, "params": params, "library": library}
 

@@ -95,12 +95,11 @@ def _of_training_rows(model: Predict) -> Predict:
 
 def _errors(
     rows: list[dict[str, Any]], y: np.ndarray, folds: list[tuple[Rows, Rows]], test: Rows, candidates: list[Fit],
-    task: str = "regression", tol: float = 1e-8, copies: int = 0,
+    task: str = "regression", tol: float = 1e-8,
 ) -> set[str]:
     """Names of the properties where the SDK and the independent computation differ."""
     bad: set[str] = set()
     pool = np.sort(np.concatenate([held for _, held in folds]))
-    y = np.concatenate([y, y]) if copies else y
     sign = -1.0 if task == "classification" else 1.0
 
     def same(row: dict[str, Any], members: Rows, expected: Predict, name: str) -> None:
@@ -143,7 +142,7 @@ def _errors(
             same(group["val", fold], held, models[number], "validation")
             if abs(group["val", fold]["scores"]["val"] - scores[number]) > tol * 10:
                 bad.add("fold score")
-            for part, members, model in (("train", np.concatenate([train, train + copies]) if copies else train, _of_training_rows(models[number])), ("test", test, models[number])):
+            for part, members, model in (("train", train, _of_training_rows(models[number])), ("test", test, models[number])):
                 if (part, fold) in group:
                     same(group[part, fold], members, model, part)
                     if abs(group[part, fold]["scores"][part] - _score(task, y[members], model(members))) > tol * 10:
@@ -260,15 +259,16 @@ def _network(outputs: int) -> Any:
     return torch.nn.Sequential(torch.nn.Linear(6, 5), torch.nn.Tanh(), torch.nn.Linear(5, outputs))
 
 
-def _torch_fit(case: dict[str, Any]) -> Fit:
-    """A plain training loop. The seed is set once per run: the folds, then the refit, share one random stream."""
+def _torch_fit(case: dict[str, Any], result: Any) -> Fit:
+    """A plain training loop. Core gives a seed of its own to each fit, and the result tells it."""
     classes = case["task"] == "classification"
     x = torch.tensor(case["blocks"][0], dtype=torch.float32)
     folds, _ = _group_folds(case)
     fitted = {}
     template = _network(3 if classes else 1)
-    torch.manual_seed(5)
-    for train in [*(rows for rows, _ in folds), np.sort(np.concatenate([held for _, held in folds]))]:
+    seeds = {fit["fold_id"] and int(fit["fold_id"].rsplit(":", 1)[1]): fit["seed"] for fit in result.random_state["fits"]}
+    for fold, train in [*enumerate(rows for rows, _ in folds), (None, np.sort(np.concatenate([held for _, held in folds])))]:
+        torch.manual_seed(seeds[fold])
         model = copy.deepcopy(template)
         optimizer = torch.optim.Adam(model.parameters(), lr=0.02)
         y = torch.tensor(case["y"][train])
@@ -311,7 +311,6 @@ class _Route:
     candidates: Callable[[dict[str, Any], Any, list[dict[str, Any]]], list[Fit]]
     tol: float = 1e-8
     folds: str = "abc"  # the group held out by each fold
-    copies: bool = False  # each fold also reports the augmented copies of its training rows
 
 
 def _three_classes(seed: int) -> dict[str, Any]:
@@ -473,7 +472,7 @@ def _run_merged(case: dict[str, Any], workspace: Path, order: Rows | None = None
 
 
 def _augmented(case: dict[str, Any]) -> Fit:
-    """Each training row gets one copy after SNV, with the same target. Held-out rows are never copied."""
+    """Each training row gets one copy after SNV, with the same target. The scores count the rows of the dataset only."""
     original = case["blocks"][0]
     n = len(original)
     x = np.vstack([original, (original - original.mean(1, keepdims=True)) / original.std(1, keepdims=True)])  # copy of row i: n + i
@@ -532,22 +531,22 @@ ROUTES = {
     "multimodal_classification": _multimodal("classification", masked=True),
     "multimodal_tuning": _Route(lambda seed: _cohort(seed, masked=True), _run_multimodal_tuning, _tuned_fusion),
     "structural_tuning": _Route(lambda seed: _cohort(seed, sources=1), _run_structural, _structural_winner, 1e-5, "cba"),
-    "torch_regression": _Route(lambda seed: _cohort(seed, sources=1), _run_torch, lambda case, result, rows: [_torch_fit(case)], 1e-5),
-    "torch_classification": _Route(_three_classes, _run_torch, lambda case, result, rows: [_torch_fit(case)], 1e-5),
+    "torch_regression": _Route(lambda seed: _cohort(seed, sources=1), _run_torch, lambda case, result, rows: [_torch_fit(case, result)], 1e-5),
+    "torch_classification": _Route(_three_classes, _run_torch, lambda case, result, rows: [_torch_fit(case, result)], 1e-5),
     "late_fusion": _Route(lambda seed: _cohort(seed, sources=2), _run_late, lambda case, result, rows: [_late_fusion(case)]),
     "late_fusion_with_absent_rows": _Route(lambda seed: _cohort(seed, sources=2, masked=True), _run_late, lambda case, result, rows: [_late_fusion(case)]),
     "late_fusion_classification": _Route(lambda seed: _cohort(seed, "classification", sources=2), _run_late, lambda case, result, rows: [_late_fusion(case)]),
     "late_fusion_classification_with_absent_rows": _Route(
         _two_classes_in_every_fit, _run_late, lambda case, result, rows: [_late_fusion(case)]),
     "model_before_a_feature_merge": _Route(lambda seed: _cohort(seed, sources=1), _run_merged, lambda case, result, rows: [_merged_branch(case)], 1e-5),
-    "sample_augmentation": _Route(lambda seed: _cohort(seed, sources=1), _run_augmented, lambda case, result, rows: [_augmented(case)], 1e-5, copies=True),
+    "sample_augmentation": _Route(lambda seed: _cohort(seed, sources=1), _run_augmented, lambda case, result, rows: [_augmented(case)], 1e-5),
     "sampled_parameter": _Route(lambda seed: _cohort(seed, sources=1), _run_sampled, _sampled, 1e-4),
 }
 
 
 def _compare(route: _Route, case: dict[str, Any], result: Any, rows: list[dict[str, Any]], tol: float | None = None) -> set[str]:
     folds, test = _group_folds(case, route.folds)
-    return _errors(rows, case["y"], folds, test, route.candidates(case, result, rows), case["task"], tol or route.tol, len(case["y"]) if route.copies else 0)
+    return _errors(rows, case["y"], folds, test, route.candidates(case, result, rows), case["task"], tol or route.tol)
 
 
 @pytest.mark.parametrize("name", ROUTES)

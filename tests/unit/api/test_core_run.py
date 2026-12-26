@@ -4,7 +4,7 @@ import json
 import warnings
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
@@ -112,7 +112,7 @@ def dataset(**columns):
     data.add_samples(X[20:], {"partition": "test"})
     data.add_samples(X[:20], {"partition": "train"})
     data.add_targets(np.concatenate([Y[20:], Y[:20]]))
-    data.add_metadata(pl.DataFrame(columns or {"lot": [1] * 30}))
+    data.add_metadata(pd.DataFrame(columns or {"lot": [1] * 30}))
     return data
 
 
@@ -263,6 +263,18 @@ def test_the_keys_at_the_root_of_a_recipe_are_read_in_each_form(tmp_path, form):
         assert dsl["root_seed"] == seed and dsl["other"] == 1 and "random_state" not in dsl
     with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
         core_run.recipe_of(core_run.read_recipe(write({"steps": steps, "pipeline": steps})), PythonHost())
+
+
+def test_a_run_changes_neither_the_arrays_nor_the_operators_of_the_user():
+    """Also with steps that write on their input."""
+    spectra, targets = X.copy(), Y.copy()
+    steps = [KFold(3), StandardScaler(copy=False), {"y_processing": StandardScaler(copy=False)}, Ridge()]
+    given = list(steps)
+    nirs4all.run(steps, (spectra, targets), save_artifacts=False)
+    np.testing.assert_array_equal(spectra, X)
+    np.testing.assert_array_equal(targets, Y)
+    assert steps == given
+    assert not any(hasattr(operator, name) for operator, name in ((steps[1], "scale_"), (steps[2]["y_processing"], "scale_"), (steps[3], "coef_")))
 
 
 def test_the_group_of_an_io_specification_reaches_core():

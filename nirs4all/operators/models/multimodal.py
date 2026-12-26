@@ -8,8 +8,10 @@ from typing import Any, Self
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone
 from sklearn.decomposition import PCA
+from sklearn.pipeline import Pipeline
 from sklearn.utils import get_tags
 from sklearn.utils.metaestimators import available_if
+from sklearn.utils.validation import has_fit_parameter
 
 
 class TensorPCA(TransformerMixin, BaseEstimator):
@@ -83,13 +85,19 @@ class _Multimodal(BaseEstimator):
                 self.transformers = {**self.transformers, name: value}
         return self
 
-    def fit(self, X: Any, y: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> Self:
+    @property
+    def takes_sample_weights(self) -> bool:
+        """Whether every part that learns reads the weights of the rows. Core asks it before a run."""
+        return not self._reads_widths() and all(_takes_weights(part) for part in (*self.transformers.values(), self.model))
+
+    def fit(self, X: Any, y: Any, *, source_masks: Mapping[str, np.ndarray] | None = None, sample_weight: np.ndarray | None = None) -> Self:
         """Learn the transforms and the model.
 
         Args:
             X: The block of each source by its name.
             y: The targets.
             source_masks: Which samples have each source, for the sources that some samples lack.
+            sample_weight: The weight of each sample, for every transform and the model.
         """
         if self.fusion not in ("early", "intermediate"):
             raise ValueError(f"`fusion` is 'early' or 'intermediate', and not {self.fusion!r}.")
@@ -98,6 +106,10 @@ class _Multimodal(BaseEstimator):
         if unknown := sorted(set(self.source_weights or {}) - set(self.transformers)):
             raise ValueError(f"`source_weights` names `{unknown[0]}`, which `transformers` does not have.")
         blocks, y = self._blocks(X), np.asarray(y)
+        if sample_weight is not None and not self.takes_sample_weights:
+            raise ValueError("A transform or the model of this estimator takes no sample weights.")
+        if sample_weight is not None and source_masks and not all(np.all(mask) for mask in source_masks.values()):
+            raise ValueError("Weighted rows need every source: some samples lack one.")
         self.transformers_: dict[str, Any] = {}
         self.widths_: dict[str, int] = {}
         for name, transformer in self.transformers.items():
@@ -105,14 +117,14 @@ class _Multimodal(BaseEstimator):
             if not rows.any():
                 raise ValueError(f"No training sample has the source `{name}`.")
             passes = transformer is None or isinstance(transformer, str) and transformer == "passthrough"
-            self.transformers_[name] = None if passes else clone(transformer).fit(blocks[name][rows], y[rows])
+            self.transformers_[name] = None if passes else clone(transformer).fit(blocks[name][rows], y[rows], **_weights(transformer, sample_weight))
         encoded = self._encoded(blocks, source_masks)
         if self.fusion == "early":
-            self.model_ = clone(self.model).fit(np.hstack(encoded), y)
+            self.model_ = clone(self.model).fit(np.hstack(encoded), y, **_weights(self.model, sample_weight))
         elif self._reads_widths():
             self.model_ = _fit_blocks(self.model, encoded, y)
         else:
-            self.model_ = clone(self.model).fit(encoded, y)
+            self.model_ = clone(self.model).fit(encoded, y, **_weights(self.model, sample_weight))
         return self
 
     def predict(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
@@ -192,6 +204,21 @@ class MultimodalClassifier(ClassifierMixin, _Multimodal):
     def predict_proba(self, X: Any, *, source_masks: Mapping[str, np.ndarray] | None = None) -> np.ndarray:
         """The probability of each class."""
         return np.asarray(self.model_.predict_proba(self._features(X, source_masks)))
+
+
+def _takes_weights(part: Any) -> bool:
+    if part is None or isinstance(part, str):  # It learns nothing.
+        return True
+    return all(_takes_weights(step) for _, step in part.steps) if isinstance(part, Pipeline) else bool(has_fit_parameter(part, "sample_weight"))
+
+
+def _weights(part: Any, weights: np.ndarray | None) -> dict[str, Any]:
+    """How `fit` of a part receives the weights: a Pipeline takes them for each step."""
+    if weights is None or part is None or isinstance(part, str):
+        return {}
+    if isinstance(part, Pipeline):
+        return {f"{name}__{key}": value for name, step in part.steps for key, value in _weights(step, weights).items()}
+    return {"sample_weight": weights}
 
 
 def _fit_blocks(model: Any, blocks: list[np.ndarray], y: np.ndarray) -> Any:

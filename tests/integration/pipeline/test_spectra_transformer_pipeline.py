@@ -6,7 +6,7 @@ Tests end-to-end pipeline execution with wavelength-aware transformers.
 
 
 import numpy as np
-import polars as pl
+import pandas as pd
 import pytest
 from dag_ml import DagMlRuntimeError
 from n4m import roles
@@ -133,11 +133,11 @@ class TestSpectraTransformerPipeline:
 
     @pytest.fixture
     def dataset_config(self, test_data_manager):
-        """Declare the generated integer column labels as feature indices."""
+        """Declare the generated integer column labels as places, not wavelengths."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
         return DatasetConfigs({
             "folder": dataset_folder,
-            "global_params": {"header_unit": "nm"},
+            "global_params": {"header_unit": "index"},
         })
 
     @pytest.fixture(autouse=True)
@@ -153,7 +153,7 @@ class TestSpectraTransformerPipeline:
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
-        with pytest.raises((DagMlRuntimeError, RuntimeError), match="wavelength-aware transform requires feature-axis coordinates"):
+        with pytest.raises(ValueError, match="requires wavelengths"):
             nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
         assert WavelengthRecordingTransformer.get_fit_wavelengths() is None
         assert WavelengthRecordingTransformer.get_transform_wavelengths() is None
@@ -231,7 +231,7 @@ class TestSpectraTransformerPipeline:
         data.add_samples(x[train], indexes={"partition": "train"}, headers=wavelengths.astype(str).tolist(), header_unit="nm")
         data.add_samples(x[held], indexes={"partition": "test"})
         data.add_targets(y[np.r_[train, held]])
-        data.add_metadata(pl.DataFrame({"observation": ids}))
+        data.add_metadata(pd.DataFrame({"observation": ids}))
         data.set_identity_columns(observation_id="observation")
         pipeline = [
             WavelengthDependentScaler(target_wavelength=1500.0, boost_factor=1.5),

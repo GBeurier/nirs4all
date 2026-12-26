@@ -64,10 +64,6 @@ class TestAggregationIntegration:
 
         dataset_config = DatasetConfigs(config)
 
-        # Verify the aggregate setting is stored
-        assert dataset_config._aggregates[0] == "sample_id"
-
-        # Get dataset and verify the setting propagates
         dataset = dataset_config.get_dataset_at(0)
         assert dataset.aggregate == "sample_id"
 
@@ -204,8 +200,7 @@ class TestAggregationIntegration:
 
         dataset_config = DatasetConfigs([config1, config2])
 
-        assert dataset_config._aggregates[0] == "sample_id"
-        assert dataset_config._aggregates[1] == "batch_id"
+        assert [dataset_config.get_dataset_at(index).aggregate for index in (0, 1)] == ["sample_id", "batch_id"]
 
 class TestRepetitionAutoAggregation:
     """Test that setting repetition= auto-enables aggregation."""
@@ -276,8 +271,10 @@ class TestRepetitionAutoAggregation:
         np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected_points, rtol=0, atol=1e-12)
 
     def test_repetition_with_explicit_aggregate_override(self, repeated_regression):
-        """Explicit aggregate should override the auto-aggregate from repetition."""
-
+        """The scores can join the scans by another column than the one that keeps them in one fold."""
+        metadata = pd.read_csv(repeated_regression / "Mcal.csv.gz", sep=";")
+        batches = np.array([f"B{row // 16:03d}" for row in range(len(metadata))])
+        metadata.assign(batch=batches).to_csv(repeated_regression / "Mcal.csv.gz", index=False, sep=";")
         config = {
             "train_x": str(repeated_regression / "Xcal.csv.gz"),
             "train_y": str(repeated_regression / "Ycal.csv.gz"),
@@ -287,7 +284,7 @@ class TestRepetitionAutoAggregation:
         dataset_config = DatasetConfigs(
             config,
             repetition="sample_id",
-            aggregate=True,  # Override: use y-based aggregation instead
+            aggregate="batch",
         )
 
         pipeline = [
@@ -306,13 +303,13 @@ class TestRepetitionAutoAggregation:
         # The report override leaves the repetition constraint intact.
         (raw,) = predictions.filter_predictions(partition="val", fold_id="fold0")
         (grouped,) = predictions.top(
-            1, fold_id="fold0", score_scope="folds", rank_metric="rmse", by_repetition="y",
+            1, fold_id="fold0_agg", score_scope="folds", rank_metric="rmse", by_repetition="batch",
         )
-        expected_ids = np.unique(np.ravel(raw["y_true"]))
-        points = np.ravel(raw["y_pred"])
-        expected_points = [points[np.ravel(raw["y_true"]) == key].mean() for key in expected_ids]
-        np.testing.assert_array_equal(np.ravel(grouped["y_true"]), expected_ids)
-        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected_points, rtol=0, atol=1e-12)
+        validated = pd.DataFrame({"batch": batches[raw["sample_indices"]], "true": np.ravel(raw["y_true"]), "predicted": np.ravel(raw["y_pred"])})
+        expected = validated.groupby("batch").mean()
+        assert len(expected) < len(set(metadata["sample_id"][raw["sample_indices"]]))
+        np.testing.assert_allclose(np.ravel(grouped["y_true"]), expected["true"], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected["predicted"], rtol=0, atol=1e-12)
 
 
 def _specimens(folder, *files):

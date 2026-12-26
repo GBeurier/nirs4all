@@ -6,10 +6,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 from n4m import roles
-from nirs4all_core import N4mRolePipeline
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, cross_val_predict
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
@@ -35,8 +34,10 @@ def test_scoring_targets_on_a_bin_edge_keep_the_training_class(tmp_path: Path):
     with nirs4all.run(pipeline, {"x_train": x, "y_train": y, "x_test": x[:9], "y_test": y[:9]},
                       save_artifacts=False, save_charts=False, verbose=0) as result:
         archive = result.export(tmp_path / "bins.n4a")
-    scoring = nirs4all.predict(archive, x).scoring_targets(y)
-    np.testing.assert_array_equal(np.ravel(scoring["values"]), (y >= 0.7).astype(float))
+        row, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    np.testing.assert_array_equal(np.ravel(row["y_true"]), (np.r_[y, y[:9]][row["sample_indices"]] >= 0.7).astype(float))
+    classes = LogisticRegression().fit(x, y >= 0.7).predict(x)
+    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, x).y_pred), classes.astype(float))
 
 
 @pytest.mark.parametrize("mode", ["fixed", "fixed_multiclass", "uniform", "quantile"])
@@ -75,18 +76,34 @@ def test_native_class_scores_and_archive_replay_keep_class_ids(mode, data, tmp_p
     roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=2, strategy="uniform", encode="ordinal"),
     roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=2, strategy="quantile", encode="ordinal"),
     roles.IntegerKBinsDiscretizer(n_bins=2, strategy="uniform", return_centers=True),
-    Pipeline([("scale", StandardScaler()), ("bins", roles.RangeDiscretizer(edges=[0.]))]),
-])
-def test_learned_cv_domains_refused_before_fit(operator, data, monkeypatch):
-    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", lambda *args, **kwargs: pytest.fail("unsupported CV must fail before fit"))
+], ids=["uniform", "quantile", "centers"])
+@pytest.mark.parametrize("model", [LogisticRegression(), {"_or_": [LogisticRegression(), DecisionTreeClassifier(random_state=0)]}], ids=["model", "choice"])
+def test_the_folds_share_the_cut_points_of_the_training_rows(operator, model, data):
+    """The classes are the question that the model answers: each fold has the same ones, and a notice says so."""
+    x, y, dataset = data
+    train = y[:36]
+    cut = (train.min() + train.max()) / 2 if operator.strategy == "uniform" else np.median(train)
+    classes = train >= cut
+    result = nirs4all.run([{"y_processing": operator}, KFold(3), model], dataset, save_artifacts=False, save_charts=False, verbose=0)
+    assert any("learned the points of its cut once, from the 36 training rows" in notice for notice in result.notices), result.notices
+    held_out = cross_val_predict(LogisticRegression(), x[:36], classes, cv=KFold(3))
+    scores = [row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg") if row["model_name"] == "LogisticRegression"]
+    assert scores == pytest.approx([balanced_accuracy_score(classes, held_out)])
+
+
+def test_a_pipeline_that_ends_with_cut_points_is_refused(data):
+    operator = Pipeline([("scale", StandardScaler()), ("bins", roles.RangeDiscretizer(edges=[0.]))])
     with pytest.raises(ValueError, match="cannot be used in `y_processing`|Cut the target at points"):
         nirs4all.run([{"y_processing": operator}, KFold(3), LogisticRegression()], data[2],
                      save_artifacts=False, save_charts=False, verbose=0)
 
 
-def test_model_task_is_resolved_for_each_public_checkpoint(data):
-    result = nirs4all.run([KFold(3), Ridge(), {"y_processing": roles.RangeDiscretizer(edges=[0.])}, LogisticRegression()], data[2],
-                         save_artifacts=False, save_charts=False, verbose=0)
+def test_two_tasks_need_two_pipelines(data):
+    bins = {"y_processing": roles.RangeDiscretizer(edges=[0.])}
+    with pytest.raises(ValueError, match="write one pipeline for each of the two tasks"):
+        nirs4all.run([KFold(3), Ridge(), bins, LogisticRegression()], data[2], save_artifacts=False, save_charts=False, verbose=0)
+    result = nirs4all.run([[KFold(3), Ridge()], [bins, KFold(3), LogisticRegression()]], data[2],
+                          save_artifacts=False, save_charts=False, verbose=0)
     rows = result.predictions.filter_predictions()
     assert {row["task_type"] for row in rows} == {"regression", "classification"}
     assert {row["metric"] for row in rows} == {"rmse", "balanced_accuracy"}
@@ -101,12 +118,3 @@ def test_fixed_bin_cv_without_refit_matches_original_studio_trigger(data):
     for row in result.predictions.filter_predictions():
         assert set(np.unique(row["y_true"])) <= {0, 1}
         assert set(np.unique(row["y_pred"])) <= {0, 1}
-
-
-def test_raw_classifier_model_choices_cannot_bypass_target_domain_admission(data, monkeypatch):
-    models = [LogisticRegression(), DecisionTreeClassifier()]
-    for model in models:
-        monkeypatch.setattr(type(model), "fit", lambda *args, **kwargs: pytest.fail("unqualified model-choice CV fitted"))
-    pipeline = [{"y_processing": roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=2, encode="ordinal")}, KFold(3), {"_or_": models}]
-    with pytest.raises(ValueError, match="cannot be used in `y_processing`|Cut the target at points"):
-        nirs4all.run(pipeline, data[2], save_artifacts=False, save_charts=False, verbose=0)

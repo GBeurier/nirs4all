@@ -13,6 +13,7 @@ These integration tests focus on the dataset and split integration.
 """
 
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 
@@ -163,11 +164,8 @@ class TestMultiRoundAugmentation:
         # Total: 4 base + 4 + 4 + 4 = 16
         assert dataset.x({}, layout="2d", concat_source=True).shape[0] == 16
 
-        # Verify augmentation IDs from indexer
-        aug_ids = dataset._indexer.df["augmentation"].unique().to_list()
-        aug_ids = [aid for aid in aug_ids if aid is not None]
-        assert len(aug_ids) == 3
-        assert set(aug_ids) == {"aug1", "aug2", "aug3"}
+        # Verify augmentation IDs
+        assert set(dataset.index_column("augmentation")) - {None} == {"aug1", "aug2", "aug3"}
 
 class TestMetadataPreservation:
     """Test that augmented samples preserve metadata."""
@@ -177,7 +175,8 @@ class TestMetadataPreservation:
         dataset = SpectroDataset("test")
 
         x_data = np.random.randn(4, 2)
-        dataset.add_samples(x_data, {"partition": "train", "subject": ["S1", "S1", "S2", "S2"]})
+        dataset.add_samples(x_data, {"partition": "train"})
+        dataset.add_metadata(pd.DataFrame({"subject": ["S1", "S1", "S2", "S2"]}))
 
         # Augment
         aug_data = np.random.randn(4, 2)
@@ -188,21 +187,9 @@ class TestMetadataPreservation:
             count=1
         )
 
-        # Check augmented samples have correct metadata
-        # Get augmented sample indices from indexer (where sample != origin)
-        indexer_df = dataset._indexer.df
-        augmented_rows = indexer_df.filter(indexer_df["sample"] != indexer_df["origin"])
-
-        assert len(augmented_rows) == 4
-        assert all(p == "train" for p in augmented_rows["partition"].to_list())
-        assert all(aid == "aug1" for aid in augmented_rows["augmentation"].to_list())
-
-        # Verify metadata inheritance by checking sample indices
-        augmented_indices = augmented_rows["sample"].to_list()
-        metadata = dataset.metadata()
-        if len(metadata) > 0:  # Only check if metadata exists
-            augmented_metadata = metadata.filter(metadata["row_id"].is_in(augmented_indices))
-            assert augmented_metadata["subject"].to_list() == ["S1", "S1", "S2", "S2"]
+        assert dataset.index_column("origin")[4:] == [0, 1, 2, 3]
+        assert dataset.index_column("partition")[4:] == ["train"] * 4
+        assert dataset.metadata()["subject"].tolist()[4:] == ["S1", "S1", "S2", "S2"]
 
     def test_targets_preserved_for_augmented_samples(self):
         """Test that targets are preserved for augmented samples."""

@@ -38,6 +38,7 @@ def run(pipeline, data, **options):
         verbose=0,
         save_artifacts=False,
         save_charts=False,
+        **options,
     )
 
 

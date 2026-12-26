@@ -341,6 +341,8 @@ class CompositeFilter(SampleFilter):
         for f in self.filters:
             if isinstance(f, type):
                 raise TypeError(f"CompositeFilter combines filters, and `{f.__name__}` is a class. Write an instance: `{f.__name__}()`.")
+            if isinstance(f, dict):
+                raise TypeError(f"CompositeFilter combines filters, and {f} is a dictionary. Write an instance, or the list of the filters in `exclude`, which reads dictionaries.")
             f.fit(X, y)
         return self
 
@@ -359,10 +361,7 @@ class CompositeFilter(SampleFilter):
     @property
     def reads_metadata_only(self) -> bool:  # type: ignore[override]
         """Whether every filter reads the metadata alone."""
-        from .native import as_sample_filter
-
-        own = as_sample_filter(self)
-        return own is not None and bool(own.filters) and all(getattr(member, "reads_metadata_only", False) for member in own.filters)
+        return bool(self.filters) and all(getattr(member, "reads_metadata_only", False) is True for member in self.filters)
 
     def get_mask(self, X: np.ndarray, y: np.ndarray | None = None, metadata: Any = None) -> np.ndarray:
         """

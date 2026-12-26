@@ -52,8 +52,8 @@ def test_fold_file_loader_imports_sample_ids_into_native_foldset(tmp_path) -> No
 
 @pytest.mark.parametrize("omit_train_rows", [False, True])
 @pytest.mark.parity
-def test_single_fold_file_becomes_test_holdout_with_native_replay(tmp_path, omit_train_rows: bool) -> None:
-    """A single file fold is a held-out test, even when it omits train rows."""
+def test_single_fold_file_is_a_validation_holdout(tmp_path, omit_train_rows: bool) -> None:
+    """A single file fold holds validation rows out, even when it omits train rows."""
     import nirs4all
     from nirs4all.data.dataset import SpectroDataset
 
@@ -75,26 +75,24 @@ def test_single_fold_file_becomes_test_holdout_with_native_replay(tmp_path, omit
         False: ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [10, 11, 12, 13, 14], 1.6475903871661608, [8.180870050875377, 8.67143183641107, 9.137808671126699, 9.584361782293456, 10.016242706483045]),
         True: ([0, 1, 2, 3, 4, 5, 6, 7], [10, 11, 12, 13, 14], 1.8012934245025172, [8.293118468498886, 8.804253632169777, 9.292285181390149, 9.761379348051651, 10.216457337728198]),
     }[omit_train_rows]
-    historical_cv = np.nan
     assert historical_train_ids == train_ids
     assert historical_test_ids == test_ids
-    assert np.isnan(historical_cv)
 
     native = nirs4all.run(
         pipeline, dataset, refit=False,
         workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0,
     )
     native_train = native.predictions.filter_predictions(partition="train")[0]
-    native_test = native.predictions.filter_predictions(partition="test")[0]
-    assert native_train["sample_indices"] == train_ids
-    assert native_test["sample_indices"] == test_ids
-    assert np.isnan(native.cv_best_score)  # no fictitious OOF score
-    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    native_test = native.predictions.filter_predictions(partition="val")[0]
+    assert list(native_train["sample_indices"]) == train_ids
+    assert list(native_test["sample_indices"]) == test_ids
+    # The rows that the only fold holds out are its validation rows. The dataset has no test rows.
+    assert not native.predictions.filter_predictions(partition="test")
+    assert native.cv_best_score == pytest.approx(historical_rmse, abs=1e-6)
     np.testing.assert_allclose(np.asarray(native_test["y_pred"]).ravel(), np.asarray(historical_pred).ravel(), atol=1e-6)
 
-    archive = native.export(tmp_path / "single_fold.n4a")
-    replay = nirs4all.predict(archive, features[10:])
-    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), np.asarray(native_test["y_pred"]).ravel(), atol=1e-6)
+    with pytest.raises(RuntimeError, match="its recipe has `refit: false`"):
+        native.export(tmp_path / "single_fold.n4a")
     native.close()
 
 
