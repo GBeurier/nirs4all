@@ -19,12 +19,18 @@ mod draw;
 mod numbers;
 #[path = "charts/predictions.rs"]
 mod predictions;
+#[path = "charts/preprocessings.rs"]
+mod preprocessings;
 #[path = "charts/scores.rs"]
 mod scores;
 #[path = "charts/steps.rs"]
 mod steps;
 
 pub use draw::{draw_png, draw_svg};
+pub use preprocessings::{
+    compare_preprocessings, DatasetDistances, PreprocessingComparison, PreprocessingMeasures,
+    PreprocessingPlane, PreprocessingSets,
+};
 pub(crate) use steps::{Rows, StepCharts};
 
 pub const CHART_SCHEMA: &str = "nirs4all.chart.v1";
@@ -172,8 +178,8 @@ pub struct ChartOptions {
     pub by_sample: Option<crate::results_read::BySample>,
 }
 
-/// A chart name with its options and its source: `result` is the answer of a pipeline run or of
-/// an opened experiment, `dataset` is a public dataset record.
+/// A chart name with its options and its source: `result` is the answer of a pipeline run, of an
+/// opened experiment or of [`compare_preprocessings`], `dataset` is a public dataset record.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChartRequest {
@@ -218,6 +224,16 @@ pub fn describe(request: &ChartRequest) -> Result<Chart> {
             match name {
                 "folds" => data::folds(samples, &request.result),
                 _ => data::targets(samples, &request.result),
+            }
+        }
+        name @ ("preprocessing_planes" | "preprocessing_measures" | "dataset_distances") => {
+            let comparison = Deserialize::deserialize(&request.result).map_err(|error| {
+                format!("`{name}` draws the answer of `compare_preprocessings`: {error}")
+            })?;
+            match name {
+                "preprocessing_planes" => preprocessings::planes(&comparison),
+                "preprocessing_measures" => preprocessings::measures(&comparison),
+                _ => preprocessings::distances(&comparison),
             }
         }
         "exclusion_chart" => steps::exclusion(&request.dataset, &request.result),
