@@ -17,6 +17,8 @@ pub(super) struct NodeSources {
     apart: BTreeMap<NodeId, Vec<String>>,
     views: BTreeMap<NodeId, Vec<String>>,
     stacks: BTreeMap<NodeId, String>,
+    /// The first models of a stack whose source can lack samples.
+    present: BTreeSet<NodeId>,
 }
 
 impl NodeSources {
@@ -37,6 +39,9 @@ impl NodeSources {
                 .stacks
                 .extend(stack.map(|name| (node.id.clone(), name)));
             let names = names(DSL_SOURCES_METADATA_KEY);
+            if node.metadata.contains_key("prediction_availability_source") {
+                found.present.insert(node.id.clone());
+            }
             let ports = node.ports.inputs.iter();
             let ports = ports.filter(|port| port.kind == PortKind::Data);
             if ports.clone().count() == names.len() {
@@ -67,6 +72,9 @@ impl SharedState {
         };
         match task.node_plan.kind {
             NodeKind::Transform | NodeKind::FeatureJoin => Ok(features),
+            _ if self.node_sources.present.contains(&input.0) => {
+                missing_sources::present_rows(task, features)
+            }
             _ => missing_sources::complete(&task.node_plan.node_id, features),
         }
     }

@@ -144,7 +144,8 @@ pub(super) fn refuse_undelivered(task: &NodeTask) -> Result<()> {
 }
 
 /// The predictions of one delivery, one column for each branch model in the order of the
-/// task. The names of the rows join them to the targets, never their positions.
+/// task, and one more for a model whose source lacks samples: 1 for those that it has. The names
+/// of the rows join them to the targets, never their positions.
 fn table(
     task: &NodeTask,
     (delivery, rows): (StackingDelivery, Option<&NumericView>),
@@ -154,7 +155,6 @@ fn table(
     };
     let sources = task.stacking_features[&delivery].iter().map(|source| {
         let input = task.prediction_inputs.get(&source.key);
-        let input = input.filter(|input| input.source_presence.is_none());
         input.map(|input| (source, input))
     });
     let sources = sources.collect::<Option<Vec<_>>>();
@@ -176,6 +176,10 @@ fn table(
             match source.column {
                 Some(column) => values.push(*predicted.get(column)?),
                 None => values.extend(predicted),
+            }
+            // The predictions of a sample without the source of the model are 0.
+            if let Some(presence) = &input.source_presence {
+                values.push(f64::from(*presence.get(row)?));
             }
         }
         Some(values)

@@ -28,6 +28,8 @@ pub(super) enum RowUse {
     Marked(BTreeMap<SampleId, bool>),
     /// The rows of one chain of the branch.
     Part(Part),
+    /// The rows that the source of a model has, with the input of the model.
+    OfSource(Arc<FeatureSet>),
 }
 
 #[derive(Clone)]
@@ -45,7 +47,16 @@ impl RowUse {
     pub(super) fn whole(&self) -> Option<&Arc<FeatureSet>> {
         match self {
             Self::Part(part) => Some(&part.whole),
+            Self::OfSource(whole) => Some(whole),
             _ => None,
+        }
+    }
+
+    /// The rows of `whole` that a source has.
+    pub(super) fn of_source(&self, whole: &Arc<FeatureSet>) -> Self {
+        match self {
+            Self::Part(part) => Self::Part(part.clone()),
+            _ => Self::OfSource(Arc::clone(whole)),
         }
     }
 
@@ -296,11 +307,13 @@ impl SharedState {
         }))
     }
 
-    /// Whether the model of `task` is the one of a group. Such a model never fits the
-    /// rows of the other groups.
+    /// Whether the model of `task` is the one of a group, or of a source. Such a model never
+    /// fits the other rows.
     pub(super) fn is_group_model(&self, task: &NodeTask, features: &FeatureSet) -> Result<bool> {
-        let RowUse::Part(part) = &features.rows else {
-            return Ok(false);
+        let part = match &features.rows {
+            RowUse::Part(part) => part,
+            RowUse::OfSource(_) => return Ok(true),
+            _ => return Ok(false),
         };
         if let (true, RowKey::Value { values, .. }) = (part.borrowed, &part.key) {
             let value = values.join("`, `");

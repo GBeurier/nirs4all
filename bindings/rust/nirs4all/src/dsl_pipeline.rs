@@ -650,6 +650,7 @@ fn data_facts(
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
         presence_columns: false,
+        absent_samples: BTreeMap::new(),
         copied_rows: false,
         repetition_step: None,
         targets: facts
@@ -1065,7 +1066,7 @@ fn fit_dsl_fields(
         let provider = provider
             .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
             .with_test_rows(&unplaced.test)?
-            .with_sources(&features.columns);
+            .with_sources(&features.columns, &features.absent);
         let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
         Ok::<_, String>((provider, facts))
     };
@@ -1084,6 +1085,9 @@ fn fit_dsl_fields(
         }
         data.copied_rows = !provider.operands.copies.is_empty();
         data.presence_columns = features.columns.iter().any(|source| source.presence);
+        if data.presence_columns && !data.joined_sources.is_empty() {
+            data.absent_samples = provider.absent_training_samples();
+        }
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
         // A fit without folds has cut its rows already.

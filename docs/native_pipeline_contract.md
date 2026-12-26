@@ -791,6 +791,12 @@ names one source instead.
 | `error` | Default. The run stops, and names the source and its samples |
 | `zero_with_indicator` | A step learns from the samples that have the source. A missing row gives zeros after the steps of its source. Each source gets one more column, `presence`, with 1 or 0, which goes to the model with the others |
 
+A model of one source below a stack learns from the samples that have it. Its prediction for the
+others is 0, beside one more column of 1 or 0 that the final model reads: `{"branch": {"by_source":
+true, "missing_source_policy": "zero_with_indicator", "steps": [...]}}`, then `{"merge":
+"predictions"}` and the final model. All the models below such a stack read one source each. A mean
+of the models needs every source.
+
 The setting holds for all the sources of the recipe, also when no training sample lacks one,
 since a later prediction may have a sample without it. A warning counts the samples without
 each source. A step that learns stops the run when no training sample of a fold has its

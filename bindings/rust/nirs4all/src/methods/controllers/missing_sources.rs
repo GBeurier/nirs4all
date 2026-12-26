@@ -70,6 +70,18 @@ pub(super) fn complete(node: &NodeId, features: Arc<FeatureSet>) -> Result<Arc<F
     Ok(Arc::new(each_view(&features, values)))
 }
 
+/// The rows that the source of a model has, without the presence.
+pub(super) fn present_rows(task: &NodeTask, features: Arc<FeatureSet>) -> Result<Arc<FeatureSet>> {
+    let Some(present) = Present::of(task, &features)? else {
+        return Ok(features);
+    };
+    let rows = features.rows.of_source(&features);
+    Ok(Arc::new(FeatureSet {
+        rows,
+        ..present.features
+    }))
+}
+
 impl Present {
     pub(super) fn of(task: &NodeTask, features: &Arc<FeatureSet>) -> Result<Option<Self>> {
         let Some(name) = source(features) else {
