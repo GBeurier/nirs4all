@@ -204,8 +204,8 @@ fn train_plan_matches_native_identity_and_seal_binds_its_request() {
         plan.target_names().len(),
     );
 
-    let outcome = std::str::from_utf8(root(&native, "result")).unwrap();
-    let model = std::str::from_utf8(root(&native, "model")).unwrap();
+    let outcome = &serde_json::to_string(&support::outcome(&native)).unwrap();
+    let model = &serde_json::to_string(&package(&native)).unwrap();
     let sealed = plan
         .seal(
             outcome,

@@ -4,7 +4,7 @@
 use super::*;
 use dag_ml_core::plan::RefitScope;
 use dag_ml_core::{
-    compile_training_request_with, joins_models, CellText, DagMlError, DslHostNeeds,
+    compile_training_request_with_charts, joins_models, CellText, DagMlError, DslHostNeeds,
     DslOperatorBinding, DslSearchedParameter, DslTrainingRecipe, DslTuningDomain,
     DslTuningRangeKind, GraphSpec, NodeKind, PortKind, RecipeTask, SampleAugmentation, SampleId,
     SampleRelation, SplitFoldIndices, TrainingDataFacts, TrainingRecipeRefusal,
@@ -21,9 +21,10 @@ use super::dsl_roles::place_operators;
 use super::dsl_sources::Features;
 use super::dsl_unplaced_rows::{unplaced_rows, EXCLUDED_ROWS};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use crate::methods::host;
+use crate::methods::{host, ShownSteps};
 use crate::methods_contracts::{
     N4mManifest, N4mManifestMethod, N4mRole, NativeLinearPipelineFacts, NativeParam,
 };
@@ -223,6 +224,8 @@ struct Operators<'a> {
     target_step: bool,
     /// A unit has several training rows and counts once: a step that learns needs weights.
     weigh_units: bool,
+    /// The operators of a host that make folds of their own from the rows of a fit.
+    inner_folds: BTreeSet<String>,
 }
 
 impl<'a> Operators<'a> {
@@ -238,6 +241,7 @@ impl<'a> Operators<'a> {
             },
             target_step: false,
             weigh_units: false,
+            inner_folds: BTreeSet::new(),
         }
     }
 
@@ -277,7 +281,7 @@ impl<'a> Operators<'a> {
                     "{} is not a Methods operator `n4m:<method_id>`, and {}",
                     operator.operator,
                     host.as_deref()
-                        .unwrap_or("this session has no host for the operators of another library")
+                        .unwrap_or("this session has no host for the operators of another library: run it in `with_hosts`")
                 )
             })?;
         for reserved in RESERVED {
@@ -295,6 +299,7 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             Ok::<_, String>(method.inputs.get("x").is_none_or(|need| need != "none"))
         };
+        let fill = params.remove(dag_ml_core::FILL_MISSING_PARAM);
         let before_split = params.remove(SPLIT_STEPS_PARAM);
         let before_split = match operator.kind == NodeKind::Split && reads_spectra()? {
             true => before_split,
@@ -385,6 +390,10 @@ impl<'a> Operators<'a> {
             let method = self.catalog.method(method_id)?;
             write_searched(operator.searched, method, params)?;
         }
+        // Every operator but some networks receives a table without the option.
+        if (self.catalog.method(method_id)?.param("force_layout")).is_none() {
+            params.remove("force_layout");
+        }
         let mut step = NativePipelineStep {
             method_id: method_id.into(),
             role: role.into(),
@@ -407,12 +416,16 @@ impl<'a> Operators<'a> {
         single.admit(&self.catalog.manifest, self.target_names)?;
         let step = single.steps.remove(0);
         *params = step.bound_params(self.target_names)?;
-        // The values of a search are not known yet.
-        if !searched {
-            host::describe_step(method_id, role, params)?;
-        }
+        let described = match host::describe_step(method_id, role, params) {
+            // The values of a search are not known yet.
+            Err(_) if searched => None,
+            described => described?,
+        };
+        let inner = described.into_iter().flat_map(|step| step.inner_folds);
+        self.inner_folds.extend(inner);
 
         params.extend(before_split.map(|steps| (SPLIT_STEPS_PARAM.into(), steps)));
+        params.extend(fill.map(|value| (dag_ml_core::FILL_MISSING_PARAM.into(), value)));
         if operator.kind == NodeKind::Model && self.target_names.len() > 1 {
             if let Some(name) = &self.predicted {
                 let index = self.target_names.iter().position(|other| other == name);
@@ -556,14 +569,11 @@ fn check_augmentations(
         for params in std::iter::once(&node.params).chain(others) {
             let id = params["method_id"].as_str().unwrap_or_default();
             let method = catalog.method(id)?;
-            // An operator of a host reads the target in its fit and changes X only.
-            let native = method.kind.as_deref() != Some(host::HOST_METHOD_KIND);
-            let y = method.inputs.get("y").filter(|_| native);
             let alone = step.augmenters.is_empty() && step.balance.is_none();
-            if !alone && y.is_some_and(|y| y != "none") {
+            if !alone && method.makes_targets() {
                 return Err(refused(&format!("`{id}` mixes the targets of two rows; use it alone in its step and without `balance`")).into());
             }
-            if weigh_units && y.is_some_and(|y| y != "none") {
+            if weigh_units && method.makes_targets() {
                 return Err(refused(&format!("`{id}` mixes the targets of two rows, which can be of two independent units, and each unit counts once: use an augmenter that changes the spectra only")).into());
             }
         }
@@ -632,6 +642,7 @@ fn data_facts(
         source_ids: vec![facts.source_id.clone()],
         joined_sources: Vec::new(),
         presence_columns: false,
+        copied_rows: false,
         repetition_step: None,
         targets: facts
             .target_names
@@ -827,6 +838,7 @@ fn fit_dsl_fields(
         .into());
     }
     input.pipeline = input.pipeline.without_charts();
+    input.pipeline.charts = charts;
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     let mut warnings = Vec::new();
     let mut given = super::dsl_validation_rows::read(
@@ -875,8 +887,14 @@ fn fit_dsl_fields(
     }
     let needs = input.pipeline.host_needs().map_err(|e| e.to_string())?;
     let mut fold_file = super::dsl_fold_file::fold_file(needs.split.as_ref())?;
+    if let Some(folds) = &mut fold_file {
+        warnings.extend(super::dsl_fold_file::keep_known_rows(
+            folds,
+            &given["dataset"],
+        )?);
+    }
     let listed = match &fold_file {
-        Some(folds) => super::dsl_fold_file::named_folds(folds, &given["dataset"], None)?,
+        Some(folds) => super::dsl_fold_file::named_folds(folds, &given["dataset"], None),
         None => input.folds.clone().unwrap_or_default(),
     };
     if let Some(warning) = super::dsl_groups::separated_groups(&given, &listed, &groups) {
@@ -949,14 +967,27 @@ fn fit_dsl_fields(
     warnings.extend(repetitions.iter().flat_map(|made| made.warnings.clone()));
     let mut unplaced = unplaced_rows(dataset, &input.pipeline, &dsl);
     let mut excluded = BTreeMap::new();
+    let mut excluded_by_step = Vec::new();
     for step in &needs.excludes {
-        if super::dsl_metadata_filter::leave_out(step, dataset, &mut excluded)? {
+        let mut own = BTreeMap::new();
+        if super::dsl_metadata_filter::leave_out(step, dataset, &mut own)? {
             applied_steps.push(step.step.clone());
+            excluded_by_step.push((step.step.clone(), own.keys().cloned().collect::<Vec<_>>()));
+        }
+        for (id, reason) in own {
+            excluded.entry(id).or_insert(reason);
         }
     }
     let excluded_rows = json!(excluded);
     for (id, reason) in excluded {
         unplaced.training.entry(id).or_insert(reason);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut drawn_rows = (!input.pipeline.charts.is_empty())
+        .then(|| crate::charts::Rows::new(&given, repetitions.as_ref().map(|made| &made.record)));
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(rows) = &mut drawn_rows {
+        rows.excluded = excluded_by_step;
     }
     let mut cut_points = None;
     if let Some((step, cut)) = &cut {
@@ -1017,7 +1048,6 @@ fn fit_dsl_fields(
             let trained = trained.map(|row| row.sample_id.as_str()).collect();
             super::dsl_fold_file::named_folds(folds, &features.dataset["dataset"], Some(&trained))
         });
-        let from_file = from_file.transpose()?;
         let provider = provider
             .with_folds(from_file.as_ref().or(input.folds.as_ref()))?
             .with_test_rows(&unplaced.test)?
@@ -1038,6 +1068,7 @@ fn fit_dsl_fields(
         if joined.len() > 1 {
             data.joined_sources.clone_from(&joined);
         }
+        data.copied_rows = !provider.operands.copies.is_empty();
         data.presence_columns = features.columns.iter().any(|source| source.presence);
         data.repetition_step = applied_step(&dsl);
         data.applied_steps.clone_from(&applied_steps);
@@ -1048,7 +1079,7 @@ fn fit_dsl_fields(
         if let (true, [target]) = (catalog.stacks_classes, targets) {
             data.sample_classes = provider.classes(target)?;
         }
-        compile_training_request_with(
+        compile_training_request_with_charts(
             &input.pipeline,
             &catalog.controllers,
             &data,
@@ -1064,7 +1095,7 @@ fn fit_dsl_fields(
     let names = facts.target_names.clone();
     let (mut predicted, mut targets) = (None, Vec::from_iter(names.first().cloned()));
     let mut operators = Operators::new(&catalog, &names, None);
-    let mut request = compile(&mut operators, &provider, &facts, &targets)?;
+    let (mut request, mut places) = compile(&mut operators, &provider, &facts, &targets)?;
     if let Some(supplied) = &input.operands {
         let unused = operators.seen.unused_operands(supplied)?;
         if !unused.is_empty() {
@@ -1087,14 +1118,18 @@ fn fit_dsl_fields(
             .map_or_else(|| names.clone(), |name| vec![name]);
         (provider, facts) = open(operands)?;
         operators = Operators::new(&catalog, &names, predicted.clone());
-        request = compile(&mut operators, &provider, &facts, &targets)?;
+        (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     if let Purpose::Retrain(_) = purpose {
         provider = with_learned_rows(provider, &mut facts, Ok(request), library)?;
         operators = Operators::new(&catalog, &names, predicted);
-        request = compile(&mut operators, &provider, &facts, &targets)?;
+        (request, places) = compile(&mut operators, &provider, &facts, &targets)?;
     }
     check_terminal_role(&request, chosen)?;
+    warnings.extend(super::dsl_groups::inner_folds_warning(
+        &operators.inner_folds,
+        provider.relations(),
+    ));
     let gives_probabilities = |step: &NativePipelineStep| {
         let method = catalog.method(&step.method_id);
         step.role == "classifier"
@@ -1112,6 +1147,11 @@ fn fit_dsl_fields(
         let recipe = input.pipeline.signed_value().map_err(|e| e.to_string())?;
         let metadata = &mut request.campaign.metadata;
         metadata.insert(DSL_TRAINING_RECIPE_METADATA_KEY.into(), recipe);
+    }
+    for (name, classes) in names.iter().zip(provider.class_labels()) {
+        if let (TrainingTask::Classification, [only]) = (task, classes.as_slice()) {
+            warnings.push(format!("The training rows have one class of `{name}`, `{only}`: the model predicts it for every row, and the scores compare nothing"));
+        }
     }
     warnings.extend(check_augmentations(
         &request.graph,
@@ -1210,6 +1250,13 @@ fn fit_dsl_fields(
         let recipe = Box::new(input.pipeline);
         return Ok(DslFit::Unscored(Box::new(package), recipe, warnings));
     }
+    let charts = std::mem::take(&mut input.pipeline.charts);
+    let nodes = places
+        .iter()
+        .flatten()
+        .flat_map(|place| place.shown.iter().cloned());
+    let shown = Arc::new(ShownSteps::of(nodes.collect()));
+    provider.shown = Some(Arc::clone(&shown));
     split_rows(&mut request, &provider, library)?;
     if let Purpose::Split = purpose {
         let split = request.campaign.split_invocation;
@@ -1287,12 +1334,56 @@ fn fit_dsl_fields(
             notices,
         },
     )?;
-    if let Some(session) = host::host_session() {
+    if let Some(session) = host::host_session().filter(|session| session.has_hosts()) {
         // The seed of a fit derives from the seed of the run, its step, variant and fold.
         results.manifest["run"]["random_state"]["fits"] = json!(session.received_seeds());
+        results.manifest["run"]["operators"] = session.operators(&request.graph)?;
     }
+    // The rows and the columns that each step gave in the final fit.
+    let shapes = [Some(&training.selected_variant_id), None];
+    let shapes = shapes
+        .map(|variant| shown.shapes(variant))
+        .into_iter()
+        .flatten();
+    results.manifest["run"]["shapes"] = json!(shapes.collect::<BTreeMap<_, _>>());
     if !charts.is_empty() {
         results.manifest["run"]["charts"] = json!(charts);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut pictures = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(rows) = &drawn_rows {
+        let _runtime = crate::methods::configure_methods_runtime_for_source(library)
+            .map_err(|e| e.to_string())?;
+        // The pipeline of a choice that won has its number in the names of its nodes.
+        let graph = &training.effective_plan.graph_plan.graph;
+        let labels = graph.nodes.iter();
+        let mut labels = labels.filter_map(|node| node.metadata.get("dsl_generator_labels"));
+        let survivor = labels.find_map(|labels| labels[0].as_str()?.strip_prefix("survivor"));
+        let survivor = survivor.and_then(|number| number.parse::<usize>().ok());
+        let places = places.get(survivor.unwrap_or_default());
+        let steps = ["pipeline", "steps"]
+            .iter()
+            .find_map(|key| dsl[*key].as_array());
+        let own = crate::charts::StepCharts {
+            rows,
+            steps: steps.or(dsl.as_array()).map_or(&[], Vec::as_slice),
+            outcome: &training,
+            shown: &shown,
+        };
+        for (chart, place) in charts.iter().zip(places.into_iter().flatten()) {
+            match own.describe(chart, place) {
+                Ok(picture) => pictures.push(json!({
+                    "keyword": chart.keyword, "description": picture,
+                })),
+                // The run is complete without this picture.
+                Err(reason) => {
+                    let notices = &mut results.manifest["run"]["notices"];
+                    let notice = format!("`{}` is not drawn: {reason}", chart.keyword);
+                    notices.as_array_mut().expect("a list").push(json!(notice));
+                }
+            }
+        }
     }
     if let Some(units) = &units {
         results.aggregate(units).map_err(|e| e.to_string())?;
@@ -1302,16 +1393,22 @@ fn fit_dsl_fields(
     // Each refitted pipeline is a complete record, which predicts and exports by itself.
     let record = |training: &TrainingOutcome, package: String| -> Result<Value, String> {
         let package = (top_k > 0).then(|| predictor_package(training, package));
-        Ok(json!({
-            "schema": DSL_PIPELINE_SCHEMA,
-            "schema_version": 1,
-            "config": config,
-            "training_outcome": training,
-            "package": package.transpose()?,
-        }))
+        let (config, package) = (config.clone(), package.transpose()?);
+        let package = package.as_ref();
+        Ok(crate::run_states::trained_record(
+            DSL_PIPELINE_SCHEMA,
+            config,
+            training,
+            package,
+        ))
     };
     let mut run = record(&training, format!("package:{run_id}"))?;
     run["results"] = json!(results);
+    #[cfg(not(target_arch = "wasm32"))]
+    if drawn_rows.is_some() {
+        // For the caller only: a workspace keeps the results, not the spectra.
+        run["charts"] = json!(pictures);
+    }
     if !others.is_empty() {
         let others = (2..).zip(&others);
         let others =
@@ -1358,13 +1455,15 @@ fn leave_unread_groups(
     }
     let names = used.iter().filter_map(|(name, _)| name.rsplit('.').next());
     let names = names.collect::<Vec<_>>().join(", ");
+    let tested = super::dsl_groups::tested_groups(record);
     groups_to_metadata(record.to_mut());
     Ok(Some(format!(
         "The {} 'groups' of the dataset are not used: {names} reads no groups, so rows of one \
          group can be in both the training and the validation part of a fold. To keep each group \
          in one part, use a splitter that reads groups, such as GroupKFold, or write `group_by` \
-         beside `split`.",
-        groups.len()
+         beside `split`.{}",
+        groups.len(),
+        tested.unwrap_or_default()
     )))
 }
 

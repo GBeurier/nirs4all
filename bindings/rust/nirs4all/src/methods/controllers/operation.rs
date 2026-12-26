@@ -29,6 +29,12 @@ impl FeatureStore {
         self.0.kept.set(states).expect("a new feature store");
     }
 
+    /// Let the steps note what the charts of the recipe show.
+    pub(crate) fn show(&self, shown: &Arc<ShownSteps>) {
+        let shown = self.0.shown.set(Arc::clone(shown));
+        assert!(shown.is_ok(), "a new feature store");
+    }
+
     /// The terminal input is the authorized REFIT handle, after filters,
     /// feature projection and any training-only augmentation.
     fn procedure(
@@ -226,7 +232,7 @@ impl FeatureStore {
                                 .filter(|(k, _)| info.param(k).is_some())
                                 .collect::<BTreeMap<_, _>>();
                             steps.push(json!({"class":node.operator,"params":params}));
-                            states.push(payloads[&artifact.id].as_slice());
+                            states.push(&*payloads[&artifact.id]);
                         }
                         Some(
                             crate::n4m_roles::N4mRolePipeline::from_refit_states(
@@ -351,6 +357,7 @@ impl FeatureStore {
             super::super::residual::feature_port(task),
             false,
         )?;
+        let input = super::missing_values::filled(task, input);
         super::source_forms::refuse_forms(
             &task.node_plan.node_id,
             &input.layout,
@@ -374,7 +381,7 @@ impl FeatureStore {
             let width = output.fit.cols;
             let aligned = output.column_aligned && input.fit.x.cols == width;
             let project = |view: &NumericView, x: NumericMatrix| {
-                x.validate("host transform")?;
+                x.validate_features("host transform")?;
                 if x.rows != view.sample_ids.len() || x.cols != width {
                     return Err(DagMlError::RuntimeValidation(
                         "host transform changed sample count or prediction width".into(),

@@ -99,6 +99,15 @@ def robustness_report(data: Any, reference: dict[str, Any], scenarios: Any, *, m
     return _invoke(cli, "robustness-predictions", request, methods_library=_library(methods_library_path))
 
 
+def robustness_rows(report: Any, *, cli: str | Path | None = None) -> list[dict[str, Any]]:
+    """One row for each scenario, slice, target and coverage of a robustness report.
+
+    ``run_command(["robustness-report", "--input", "report.json", "--format", "html"])`` gives the
+    same rows as a page.
+    """
+    return _invoke(cli, "robustness-report", report, format="json")["rows"]
+
+
 def _points(case: dict[str, Any]) -> dict[str, Any]:
     columns = {name: case.get(name) for name in ("points", "calibration")}
     return {"scenario": case.get("scenario")} | {

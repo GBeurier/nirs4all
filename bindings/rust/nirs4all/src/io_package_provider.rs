@@ -6,6 +6,7 @@
 //! `n4a_owner_portable`, into `wasm-native`; each crate uses a subset of it.
 #![allow(dead_code)]
 
+use crate::methods::ShownSteps;
 use crate::methods_contracts::{
     Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
     SourceColumns,
@@ -201,6 +202,8 @@ pub struct DatasetPackageMethodsProvider {
     categories: Vec<Vec<String>>,
     /// Test rows that a step of this run cannot compute, for all its providers.
     handles: Mutex<ProviderHandles>,
+    /// What the charts of the recipe show.
+    pub(crate) shown: Option<Arc<ShownSteps>>,
     #[cfg(test)]
     pub(crate) training_views: Mutex<Vec<(Phase, DataProviderViewSpec)>>,
 }
@@ -212,6 +215,17 @@ impl DatasetPackageMethodsProvider {
         let result = Self::from_package(package, source_id, false, false, None)?;
         result.require_complete_targets()?;
         Ok(result)
+    }
+
+    /// Only a recipe of the DSL trains with the copies that a dataset has.
+    pub(crate) fn refuse_copies(self) -> Result<Self, String> {
+        match self.operands.copies.len() {
+            0 => Ok(self),
+            count => Err(format!(
+                "{count} rows of the dataset are copies of others (`copy_of`), which only a \
+                 recipe of the DSL reads: write the recipe as a DSL, or leave the copies out"
+            )),
+        }
     }
 
     pub(crate) fn require_complete_targets(&self) -> Result<(), String> {
@@ -268,7 +282,8 @@ impl DatasetPackageMethodsProvider {
             training_scope,
             supplied,
             provider,
-        )
+        )?
+        .refuse_copies()
     }
 
     /// A package that this call has just made from its IO record. Data-only operations
@@ -490,6 +505,13 @@ impl DatasetPackageMethodsProvider {
                 other_masks = other;
             }
         }
+        // A copy is in no relation, so no fold, split or score can read it.
+        for row in relations.records.iter().filter(|row| row.is_augmented) {
+            let copied = row.origin_sample_id.clone();
+            let copied = copied.ok_or("a copy names no row of the dataset")?;
+            operands.copies.insert(row.sample_id.clone(), copied);
+        }
+        relations.records.retain(|row| !row.is_augmented);
         let relation_fingerprint = relations.fingerprint().map_err(|error| error.to_string())?;
         let mut external_envelope = ExternalDataPlanEnvelope {
             schema_version: 1,
@@ -525,6 +547,7 @@ impl DatasetPackageMethodsProvider {
             other_masks,
             categories,
             handles: Mutex::new(ProviderHandles::default()),
+            shown: None,
             #[cfg(test)]
             training_views: Mutex::new(Vec::new()),
         })
@@ -655,6 +678,9 @@ impl DatasetPackageMethodsProvider {
             }
         }
         if self.left_out.is_empty() {
+            if self.renames_folds() {
+                self.listed_folds = folds;
+            }
             return Ok(self);
         }
         let counts = counts.iter().map(|(why, count)| format!("{count} {why}"));
@@ -689,7 +715,7 @@ impl DatasetPackageMethodsProvider {
 
     /// Whether the folds of the dataset are in `listed_folds`, without the rows left out.
     pub(crate) fn renames_folds(&self) -> bool {
-        !self.left_out.is_empty()
+        !self.left_out.is_empty() || !self.operands.copies.is_empty()
     }
 
     /// Train on the folds that the request lists, each in the form of a DAG-ML
@@ -985,6 +1011,24 @@ impl DatasetPackageMethodsProvider {
             })
     }
 
+    /// The view of the measured rows and every row to read, when a fit has copies too.
+    fn with_copies(
+        &self,
+        view: &DataProviderViewSpec,
+    ) -> Option<(DataProviderViewSpec, Vec<String>)> {
+        let copies = &self.operands.copies;
+        let ids = view.sample_ids.as_ref().filter(|_| !copies.is_empty())?;
+        let measured = ids.iter().filter(|id| !copies.contains_key(*id));
+        let measured = measured.cloned().collect::<Vec<_>>();
+        if measured.len() == ids.len() {
+            return None;
+        }
+        let ids = ids.iter().map(ToString::to_string).collect();
+        let mut view = view.clone();
+        view.sample_ids = Some(measured);
+        Some((view, ids))
+    }
+
     fn project_dataset(
         &self,
         request: &NumericViewRequest,
@@ -1220,7 +1264,8 @@ impl DatasetPackageMethodsProvider {
                     &DataView {
                         sample_ids: Some(view_ids.clone()),
                         source_ids: Some(vec![source_id]),
-                        include_augmented: false,
+                        // The caller names every copy that it reads.
+                        include_augmented: true,
                         include_excluded: false,
                         ..Default::default()
                     },
@@ -1763,6 +1808,10 @@ impl RuntimeDataProvider for DatasetPackageMethodsProvider {
                 ));
             }
             self.training_view("native:split", &ids, Phase::Plan)
+        } else if let Some((view, ids)) = self.with_copies(&request.fit_view) {
+            // The scheduler chose the view of the measured rows.
+            self.view_handle(request, &view)
+                .and_then(|_| self.training_view("native:copies", &ids, request.phase))
         } else {
             self.project_dataset(
                 request,

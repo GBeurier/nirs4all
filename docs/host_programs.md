@@ -1,0 +1,96 @@
+# Operators of several languages in one recipe
+
+A recipe can name operators of any language, whatever the language that starts the run:
+
+```yaml
+schema: dag-ml.pipeline-dsl.v1
+dsl:
+  - {class: "n4m:preprocessing.scaling.standard_scale"}
+  - {class: "python:sklearn.preprocessing.MinMaxScaler"}
+  - {model: {class: "r:mixOmics::pls", params: {ncomp: 2}}}
+```
+
+Core keeps the folds, the selection and the scores. The Methods operators run in Core. For
+the operators of the language that starts the run, Core uses the same process in Python, and
+an `Rscript` of the same R in R. For each other language, Core starts one program and sends it
+the rows of each fit and of each prediction. With `n_jobs`, each worker has its own.
+
+## Choose the program
+
+Core never searches for a program. Name it in a variable:
+
+| Language | Variable | Value |
+| --- | --- | --- |
+| `python:` | `NIRS4ALL_HOST_PYTHON` | a Python with `nirs4all-core`; with `nirs4all` too, it also runs PyTorch, TensorFlow, JAX and AutoGluon |
+| `r:` | `NIRS4ALL_HOST_R` | the `Rscript` of an R with the package `nirs4all` |
+| `octave:` | `NIRS4ALL_HOST_OCTAVE` | an `octave-cli`, with `+nirs4all` on `OCTAVE_PATH` |
+| `javascript:` | `NIRS4ALL_HOST_JAVASCRIPT` | a Node.js, started in a folder whose `node_modules` has `nirs4all` |
+
+The value can be the `executable` of an installation that Core prepared
+([Python](python_provider.md), [R](r_provider.md)). In a call, the program goes beside the
+host of the caller:
+
+```python
+run_pipeline(data, recipe, host=[SklearnHost(), HostProgram("r", "/usr/bin/Rscript")])
+```
+
+```rust
+with_hosts(vec![Arc::new(HostProgram::new("r", "/usr/bin/Rscript"))], || run_pipeline(...))
+```
+
+A recipe that names a language without a program is refused before any fit, and the message
+names the variable. A name without a language, as `sklearn.svm.SVR`, is of the first host of
+the call. The command line has no such host, so write `python:` there.
+
+## Operators
+
+| Language | Name | Operators |
+| --- | --- | --- |
+| `python:` | `sklearn.linear_model.Ridge` | the classes that the Python SDK runs |
+| `r:` | `mixOmics::pls` | the models in the help of `nirs4all_host()`, and each function of a package that returns a `nirs4all_controller()` |
+| `octave:` | `mymodel` | a regression function: `state = mymodel('fit', x, y, params)`, `y = mymodel('predict', state, x)`. `rand` and `randn` start from the seed of the step |
+| `javascript:` | `./models.js#ridge` | a regression model: `{fit(x, y, params, seed), predict(state, x)}`. `Math.random` takes no seed: make the random numbers from `seed` |
+
+The result says what ran each step, in `manifest.run.operators` (`RunResult.operators` in
+Python): the operator, its library with the version, the path of the program and the version
+of the language.
+
+A fitted model goes in the `.n4a` as bytes of its library. To predict with this file, any
+language needs the same program again. Open only the files that you trust: the state of a
+Python, R or Octave model is read by the serializer of its language.
+
+## Frames
+
+A program for another language answers this protocol, version 1. Core starts the program
+without arguments when the variable `NIRS4ALL_HOST_<LANGUAGE>` names it. Every length is a
+signed 64-bit integer and every number is binary64, little-endian. Matrices go row after row.
+
+1. The program first writes one answer with the fields
+   `{"protocol": 1, "language": "<language>", "version": "<name and version>"}`.
+2. Core writes a call: four lengths in bytes, then these four parts: the JSON fields, `x`,
+   `y` and the state of a fitted model. The length -1 is a part that the call does not have.
+3. The program writes its answer: the eight bytes `N4AHOST1`, two lengths, the JSON fields
+   and one block. The length -1 is no block. The next call comes after the answer.
+4. The program ends when its input ends.
+
+The fields of a call are `action`, `operator` (without its language), `params`, `task`
+(`node_id`, `phase`, `fold_id`, `variant_id`, `role`, `seed`), `handle` and `rows`. `rows` has the
+shapes of `x` and `y`, the `sample_ids`, and what the operator asked for: `groups`,
+`sample_weight`, `metadata`, `axis`.
+
+| `action` | Answer |
+| --- | --- |
+| `describe` | `operator`: `roles`, `capabilities`, `inputs`, `params`, `library`; `null` for an unknown one. With a role in the task, the program also checks `params` |
+| `fit` | `handle`; `classes` for a classifier; `seeded`, the parameters that received the seed |
+| `predict`, `transform`, `predict_proba` | `shape` and a block of numbers |
+| `export` | a block: the bytes of the fitted model |
+| `load` | as `fit`, from the bytes of `export` |
+| `release` | nothing; the model of this `handle` is not needed any more |
+
+A failure is `{"error": {"message": "...", "refused": true}}`. With `refused`, the operator
+does not take these rows or parameters, and a comparison goes on without it. What a library
+prints before an answer goes to the error output. A `fit` has the training rows of its fold
+only.
+
+The Rust types `HostCall` and `HostAnswer` in `methods/host.rs` hold every field. The shortest
+complete program is `bindings/matlab/+nirs4all/serveHost.m`.

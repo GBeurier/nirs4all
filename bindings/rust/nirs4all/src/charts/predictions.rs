@@ -1,7 +1,7 @@
 //! Charts of stored predictions, ranked by stored scores. Nothing is scored again.
 use std::collections::{BTreeMap, BTreeSet};
 
-use dag_ml_core::{selection::MetricObjective, TrainingOutcome};
+use dag_ml_core::selection::MetricObjective;
 use dag_ml_results::{NativePredictionRow as Row, NativeResultsView};
 use serde_json::Value;
 
@@ -25,7 +25,7 @@ pub(super) fn read(result: &Value) -> Result<Results> {
     let table = &result["results"];
     let mut source = if table.is_object() { table } else { result }.clone();
     if outcome.is_object() && !table.is_object() {
-        let parsed = TrainingOutcome::from_json(&outcome.to_string()).map_err(|e| e.to_string())?;
+        let parsed = crate::run_states::outcome(result)?;
         let kind = &outcome["outputs"][0]["binding"]["prediction_kind"];
         let class = kind.as_str().is_some_and(|kind| kind.starts_with("class"));
         source["score_set"] = outcome["score_set"].clone();
@@ -94,7 +94,11 @@ pub(super) fn in_scope(scope: &str, fold: &str, refit_context: bool) -> Result<b
     Ok(match scope {
         "refit" => fold == "final",
         "average" => fold == "avg",
-        "cv" => !["final", "avg", "w_avg"].contains(&fold) && !refit_context,
+        // `fold0.inner.fold1` is a fold inside the first one, for the inputs of a stack.
+        "cv" => {
+            let outer = !["final", "avg", "w_avg"].contains(&fold) && !fold.contains(".inner.");
+            outer && !refit_context
+        }
         "all" => true,
         _ => return Err(format!("unknown scope `{scope}`")),
     })

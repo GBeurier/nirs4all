@@ -47,8 +47,12 @@ pub(super) fn read<'a>(
             let of = |part| -> Vec<&Value> {
                 let ids = record["dataset"]["sample_ids"].as_array();
                 let rows = ids.into_iter().flatten().zip(parts(record));
-                rows.filter(|(_, value)| *value == part)
-                    .map(|(id, _)| id)
+                // A copy trains with its row, and no fold lists it.
+                let copies = record["copy_of"].as_array();
+                let copied = |row: usize| copies.is_some_and(|copies| !copies[row].is_null());
+                rows.enumerate()
+                    .filter(|(row, (_, value))| *value == part && !copied(*row))
+                    .map(|(_, (id, _))| id)
                     .collect()
             };
             // The seeds of a fold come from its name.
@@ -86,7 +90,7 @@ pub(super) fn leave_out(record: &mut Value) {
     let left = ids.into_iter().flatten().zip(&kept);
     let left = left.filter(|(_, kept)| !**kept).map(|(id, _)| id.clone());
     let left = left.collect::<Vec<_>>();
-    for key in ["origin_ids", "fold_ids"] {
+    for key in ["origin_ids", "fold_ids", "copy_of"] {
         keep(record.get_mut(key), &kept);
     }
     let raw = &mut record["dataset"];

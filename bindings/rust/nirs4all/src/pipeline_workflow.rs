@@ -118,14 +118,13 @@ pub(crate) fn type_native_recipe(
     recipe.type_params(&manifest)
 }
 
-/// `retrain_recipe` for an outcome in JSON.
+/// `retrain_recipe` for the record of a run.
 pub(crate) fn former_recipe(
     recipe: NativePipelineRecipe,
-    outcome: &Value,
+    run: &Value,
     library: &Path,
 ) -> Result<NativePipelineRecipe, String> {
-    let outcome: TrainingOutcome =
-        serde::Deserialize::deserialize(outcome).map_err(|e| e.to_string())?;
+    let outcome = crate::run_states::outcome(run)?;
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     retrain_recipe(recipe, &StoredFit::Scored(Box::new(outcome)))
@@ -556,7 +555,7 @@ fn execute_ranked_training(
     run_id: &str,
     request: &TrainingRequest,
     top_k: usize,
-) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), String> {
+) -> Result<(TrainingOutcome, Vec<dag_ml_core::RankedTraining>), RunError> {
     let outcome = format!("outcome:{run_id}");
     let run = dag_ml_core::RunId::new(run_id).map_err(|e| e.to_string())?;
     let bundle = dag_ml_core::BundleId::new(format!("bundle:{run_id}"));
@@ -680,7 +679,7 @@ pub(crate) fn retrain_pipeline(
     }
     // Release 1.10 wrote this schema. A stack takes no method with a changed default.
     if model["schema"] == "nirs4all.native-pipeline.v1" {
-        retrain["retrain_of"] = model["training_outcome"].clone();
+        retrain["retrain_of"] = model.clone();
     }
     let source = config["source_id"].as_str();
     let source = source.ok_or("Invalid native source ID")?;
@@ -724,8 +723,8 @@ fn execute_native(
     }
     let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
-    if let Some(outcome) = record.get("retrain_of") {
-        recipe = former_recipe(recipe, outcome, library)?;
+    if let Some(run) = record.get("retrain_of") {
+        recipe = former_recipe(recipe, run, library)?;
     }
     let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
         &record["dataset"],
@@ -751,6 +750,7 @@ fn execute_native(
         true,
         supplied,
     )?
+    .refuse_copies()?
     .with_unused_operands(&unused)
     .with_folds(record.get("folds"))?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
@@ -801,11 +801,12 @@ fn execute_native(
     }
     let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;
     Ok(NativePipelineRun::Predictor {
-        schema_version: 1,
+        schema_version: crate::run_states::RUN_RECORD_VERSION,
         config: PipelineConfig {
             source_id: source_id.into(),
             pipeline: recipe,
         },
+        states: training.execution_bundle.states(),
         training_outcome: Box::new(training),
         package: Box::new(package),
     })
@@ -1257,7 +1258,7 @@ mod operand_tests {
         let truth = json!({"sample_ids":["q1","q0"],"target_names":["target"],
             "values":[[0.0],[1.0]],"validity_masks":[[true],[true]]});
         let refusal = crate::conformal_json::calibrate_workflow_replay_json(
-            &named["training_outcome"].to_string(),
+            &json!(crate::run_states::outcome(&named).unwrap()).to_string(),
             &replay.to_string(),
             &relations.to_string(),
             &truth.to_string(),
@@ -1298,9 +1299,8 @@ mod operand_tests {
             record["training_outcome"]["warnings"],
             json!(["not used by any pipeline step: operands metadata.batch, metadata.weight, feature_groups, axis"])
         );
-        let states = "/package/execution_bundle/raw_artifact_payloads";
-        assert!(plain.pointer(states).is_some());
-        assert_eq!(plain.pointer(states), record.pointer(states));
+        assert!(!plain["states"].as_object().unwrap().is_empty());
+        assert_eq!(plain["states"], record["states"]);
 
         // A column that one candidate alone reads is in use.
         let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();

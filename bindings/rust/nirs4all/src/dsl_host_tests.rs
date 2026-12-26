@@ -25,7 +25,7 @@ const CENTER: &str = "toy:lib.Center";
 /// first cell is below the mean, `lib.Root` is a square root and `lib.LowTarget` those whose target is,
 /// `lib.Noise` predicts its seed, `lib.Nearest` is a classifier with the nearest class
 /// mean, `lib.Net` is one of these two after its role, `lib.Halves` splits in two,
-/// `lib.Broken` refuses. `lib.Read` makes the sum of an image, or the number and one mark for
+/// `lib.Broken` refuses. `lib.Own` doubles the rows of its fit and leaves the others. `lib.Read` makes the sum of an image, or the number and one mark for
 /// "clay" of each row of a table. `lib.Fusion` is a line that takes its sources apart.
 struct Toy {
     language: &'static str,
@@ -62,7 +62,7 @@ fn operator(name: &str) -> Option<Value> {
             json!({}),
         ),
         "lib.Shift" => ("augmenter", json!([]), json!({"y": "optional"})),
-        "lib.Root" | "lib.Read" => ("transformer", json!([]), json!({})),
+        "lib.Root" | "lib.Read" | "lib.Own" => ("transformer", json!([]), json!({})),
         "lib.Fusion" => (
             "regressor",
             json!(["reads_sources"]),
@@ -126,6 +126,11 @@ impl Toy {
         let model = match acting(call) {
             "lib.Shift" => vec![(call.task.seed.unwrap() % 7) as f64 + mean(column(x, 0))],
             "lib.Root" | "lib.Read" | "lib.Site" => vec![],
+            "lib.Own" => {
+                let values = x.values.iter().map(|v| 2. * v).collect();
+                answer.values = Some(NumericMatrix { values, ..*x });
+                vec![]
+            }
             "lib.Low" => vec![mean(column(x, 0))],
             "lib.Cut" => {
                 let point = mean(column(x, 0));
@@ -188,6 +193,7 @@ impl Toy {
         let low = |v: f64| f64::from(u8::from(v < model[0]));
         let (cols, values) = match (acting(call), call.action) {
             ("lib.Shift", _) => (x.cols, x.values.iter().map(|v| v + model[0]).collect()),
+            ("lib.Own", _) => (x.cols, x.values.clone()),
             ("lib.Root", _) => (x.cols, x.values.iter().map(|v| v.sqrt()).collect()),
             ("lib.Read", _) => {
                 let [source] = call.rows.sources.as_slice() else {
@@ -299,7 +305,8 @@ impl Host for Toy {
             }
             HostAction::Export => {
                 let model = &self.models.lock().unwrap()[&call.handle.unwrap()];
-                answer.state = model.iter().flat_map(|v| v.to_le_bytes()).collect();
+                let state: Vec<_> = model.iter().flat_map(|v| v.to_le_bytes()).collect();
+                answer.state = Some(state.into());
             }
             HostAction::Load if self.version.starts_with('3') => {
                 return Err(HostError {
@@ -458,6 +465,43 @@ fn an_operator_alone_takes_the_step_of_its_role() {
         assert_eq!(one["config"], two["config"]);
         assert_eq!(oof(&one), oof(&two), "{bare}");
     }
+}
+
+/// The next step learns from the rows of the fit as the operator answers them. The validation
+/// rows, and the training rows of a score, go through `transform`.
+#[test]
+fn a_model_learns_from_the_rows_that_the_fit_answers() {
+    let (data, toy) = (data(), toy("toy"));
+    let record = hosted(&toy, json!(["toy:lib.Own", LINE]), &data, json!({})).unwrap();
+    let known = &data["dataset"];
+    let cell = |row: usize| {
+        known["sources"][0]["array"]["values"][row][0]
+            .as_f64()
+            .unwrap()
+    };
+    let target = |row: usize| known["y"]["values"][row].as_f64().unwrap();
+    for (row, id) in known["sample_ids"].as_array().unwrap().iter().enumerate() {
+        let taught = (0..12).filter(|other| data["fold_ids"][*other] != data["fold_ids"][row]);
+        let taught = taught.collect::<Vec<_>>();
+        let (mx, my) = (
+            mean(taught.iter().map(|row| 2. * cell(*row))),
+            mean(taught.iter().map(|row| target(*row))),
+        );
+        let pairs = taught
+            .iter()
+            .map(|row| (2. * cell(*row) - mx, target(*row) - my));
+        let slope =
+            pairs.clone().map(|(x, y)| x * y).sum::<f64>() / pairs.map(|(x, _)| x * x).sum::<f64>();
+        let found = oof(&record)[0][id.as_str().unwrap()][0];
+        assert!(
+            (found - (my + slope * (cell(row) - mx))).abs() < 1e-10,
+            "{id}"
+        );
+    }
+    for call in calls(&toy, "transform") {
+        assert_eq!(call["task"]["role"], "transformer");
+    }
+    assert_eq!(calls(&toy, "fit").len(), 2 * 4);
 }
 
 /// A copy has the seed of its number and learns from the originals of its fit only.

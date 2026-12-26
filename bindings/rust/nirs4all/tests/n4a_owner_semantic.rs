@@ -700,7 +700,11 @@ fn produce_real_dmd_initial_refit_facets() {
                 .unwrap_or_else(|error| panic!("STOP: refused link transfer: {error}")),
             entrypoints: vec![],
         },
-        members: export.members.clone(),
+        members: export
+            .members
+            .iter()
+            .map(|(path, bytes)| (path.clone(), bytes.to_vec()))
+            .collect(),
     };
     assert_eq!(
         serde_json::to_value(&fixture.manifest.artifacts).unwrap(),
@@ -710,7 +714,6 @@ fn produce_real_dmd_initial_refit_facets() {
         serde_json::to_value(&fixture.manifest.links).unwrap(),
         serde_json::to_value(&export.graph.links).unwrap()
     );
-    assert_eq!(fixture.members, export.members);
     let (root_path, mut raw_paths) = match &fixture
         .manifest
         .artifacts
@@ -757,7 +760,7 @@ fn produce_real_dmd_initial_refit_facets() {
     let container = open_n4a_bytes(&facets, N4aMemoryBudget::default()).unwrap();
     assert_eq!(container.metadata().manifest(), &fixture.manifest);
     for (path, bytes) in &export.members {
-        assert_eq!(container.member(path).unwrap().bytes, bytes.as_slice());
+        assert_eq!(container.member(path).unwrap().bytes, &**bytes);
     }
     let inspection = inspect_n4a_semantics(&container)
         .unwrap_or_else(|error| panic!("STOP: native semantic inspection refused: {error}"));
@@ -800,10 +803,7 @@ fn produce_real_dmd_initial_refit_facets() {
             .raw_artifact_payloads
             .get(&state.artifact_id)
             .unwrap();
-        assert_eq!(
-            container.member(&state.member_path).unwrap().bytes,
-            raw.as_slice()
-        );
+        assert_eq!(container.member(&state.member_path).unwrap().bytes, &**raw);
         assert_eq!(state.sha256, format!("{:x}", Sha256::digest(raw)));
         assert_eq!(state.byte_length, raw.len() as u64);
     }

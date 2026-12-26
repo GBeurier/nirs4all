@@ -75,7 +75,7 @@ from ._pipeline import (
 )
 from ._recipe import write_recipe
 from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
-from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report
+from ._robustness import change_spectra, pipeline_robustness, robustness, robustness_report, robustness_rows
 from ._run_result import Predictions, RunResult
 from ._runtime_provider import (
     bind_training_runtimes,
@@ -109,6 +109,7 @@ from ._upstreams import (
 )
 from ._workflow import Workflow, export, load, predict, retrain, run, run_command
 from ._workspace import Workspace, create_workspace, import_workspace, open_workspace, save_workspace
+from .host import HostProgram
 from .onnx_linear import inspect_onnx_linear, predict_onnx_linear, write_onnx_linear
 
 dag_ml = LazyUpstream("dag_ml")
@@ -131,6 +132,7 @@ __all__ = [
     "Dataset",
     "Experiment",
     "FittedModel",
+    "HostProgram",
     "HostWorker",
     "LazyUpstream",
     "MultimodalPredictor",
@@ -233,6 +235,7 @@ __all__ = [
     "change_spectra",
     "pipeline_robustness",
     "robustness_report",
+    "robustness_rows",
     "run",
     "run_command",
     "run_multimodal",

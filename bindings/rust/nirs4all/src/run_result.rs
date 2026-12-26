@@ -80,7 +80,7 @@ fn shown_fold(key: &ScoreReportKey) -> String {
     shown_name(fold(key).unwrap_or(REFIT))
 }
 
-fn shown_name(name: &str) -> String {
+pub(crate) fn shown_name(name: &str) -> String {
     let generated = name.strip_prefix("fold:");
     let Some(name) = generated.and_then(|name| name.rsplit(':').next()) else {
         return name.into();
@@ -285,7 +285,7 @@ impl<'a> Classes<'a> {
         let number = self.values.iter().position(|value| *value == label);
         number
             .map(|number| number as f64)
-            .ok_or_else(|| format!("the class {label} is in no scored row"))
+            .ok_or_else(|| format!("the model answers {label}, which is no class of the target: the run reads the target as classes. If it holds measured values, declare the task `regression` in the dataset"))
     }
 
     /// The probabilities of `block` in the order of the trained classes.
@@ -328,7 +328,7 @@ impl<'a> Classes<'a> {
 
 /// The name of a branch: the one of the recipe, or the group of a branch by metadata. A choice
 /// of a generator is no branch.
-fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
+pub(crate) fn branch_name(metadata: &BTreeMap<String, Value>) -> Value {
     let group = metadata.get("dsl_branch_selector");
     let group = group.and_then(|selector| selector["metadata"].as_object());
     let group = group.filter(|columns| columns.len() == 1);

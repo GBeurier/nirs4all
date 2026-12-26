@@ -11,6 +11,7 @@ use crate::pipeline_workflow::dsl_cut_target::{cut_targets, CUT_POINTS};
 use crate::pipeline_workflow::dsl_pipeline::LEARNED_TASK;
 use crate::pipeline_workflow::dsl_task::{is_undeclared, write_task};
 use crate::pipeline_workflow::dsl_unplaced_rows::{unplaced_rows, EXCLUDED_ROWS};
+use crate::run_states::trained_record;
 use dag_ml_core::{
     BundleDataRequirement, CampaignSpec, DataBinding, DslTrainingRecipe, GraphSpec,
     TrainingDataIdentity, TrainingTask, DSL_TRAINING_RECIPE_METADATA_KEY,
@@ -158,11 +159,8 @@ impl StoredRecipe {
             Self::Linear(_) => "nirs4all.native-pipeline.v1",
             Self::Dsl(_) => DSL_PIPELINE_SCHEMA,
         };
-        json!({
-            "schema": schema, "schema_version": 1,
-            "config": self.config(&package.template.campaign, source_id),
-            "training_outcome": outcome, "package": package,
-        })
+        let config = self.config(&package.template.campaign, source_id);
+        trained_record(schema, config, outcome, Some(package))
     }
 
     /// The fit inputs of every step, in the type that binds them to a dataset.

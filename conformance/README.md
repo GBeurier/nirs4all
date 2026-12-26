@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave, JavaScript and Rust.
 This folder holds the tests that prove it, once for all five SDKs.
 
-- **`scenarios/`**: 253 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 262 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -41,6 +41,11 @@ conformance/run_all.sh <out>
 
 - Every host needs `NIRS4ALL_CORE_CLI`, `NIRS4ALL_DAGML_CLI` and
   `N4M_LIBRARY_PATH`, as for the workflow examples. Rust needs only the last one.
+- The scenarios `host.sklearn.*` and `host.languages.*` name operators of Python or R, on every
+  host. `NIRS4ALL_HOST_PYTHON` names a Python with `nirs4all-core` and scikit-learn, and
+  `NIRS4ALL_HOST_R` the `Rscript` of an R with `nirs4all` and `pls`: see
+  [Operators of several languages](../docs/host_programs.md). A host prints `SKIP` for the
+  scenarios that need an absent one.
 - `NIRS4ALL_CONFORMANCE` locates this folder. Its default is the `nirs4all-core`
   checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
   exits with 0. A CI job must therefore check that the folder is there.

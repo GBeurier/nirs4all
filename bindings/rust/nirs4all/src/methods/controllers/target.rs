@@ -35,7 +35,10 @@ fn part(step: usize) -> String {
 
 /// The number of the step on the target that this state of a model belongs to.
 pub(crate) fn target_state_index(artifact: &ArtifactRef) -> Option<usize> {
-    let id = artifact.id.as_str().strip_suffix(":refit")?;
+    let id = artifact.id.as_str();
+    let id = id
+        .strip_suffix(":refit")
+        .or_else(|| Some(id.rsplit_once(":fold:")?.0))?;
     let Some(descriptor) = &artifact.native_estimator_descriptor else {
         return id.rsplit_once(":target:")?.1.parse().ok();
     };
@@ -81,7 +84,7 @@ impl FittedTarget {
         context: &Context,
         steps: &TargetSteps,
         (rows, layout): (&NumericView, &Layout),
-        kept: &[Vec<u8>],
+        kept: &[StateBytes],
     ) -> Result<(Option<NumericView>, Self)> {
         let mut fitted = Self(Vec::new());
         let Some(y) = rows.y.as_ref().filter(|_| !steps.is_empty()) else {

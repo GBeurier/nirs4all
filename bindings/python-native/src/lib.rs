@@ -410,12 +410,12 @@ fn native_payloads<'py>(
     result.set_item("members", members)?;
     result.set_item(
         "package",
-        PyBytes::new(py, archive.closure().root().original_bytes()),
+        PyBytes::new(py, &complete_json(archive.closure().root())?),
     )?;
     if let Some(evidence) = archive.closure().evidence() {
         result.set_item(
             "training_outcome",
-            PyBytes::new(py, evidence.original_bytes()),
+            PyBytes::new(py, &complete_json(evidence)?),
         )?;
     } else {
         result.set_item("training_outcome", py.None())?;
@@ -424,18 +424,24 @@ fn native_payloads<'py>(
     Ok(result)
 }
 
+fn complete_json(proof: &dag_ml_core::ValidatedOwnerArtifact) -> PyResult<Cow<'_, [u8]>> {
+    let json = proof.complete_json();
+    json.map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
 #[pymethods]
 impl NativePackageHandle {
     fn view<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         native_view(py, &self.state.archive)
     }
-    fn package_bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, self.closure().root().original_bytes())
+    fn package_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        Ok(PyBytes::new(py, &complete_json(self.closure().root())?))
     }
     fn training_outcome_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         Ok(PyBytes::new(
             py,
-            self.state
+            &self
+                .state
                 .archive
                 .training_outcome_bytes()
                 .map_err(archive_error)?,
@@ -560,7 +566,7 @@ fn read_portable_predictor_package_v2<'py>(
     let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
     Ok(PyBytes::new(
         py,
-        archive
+        &archive
             .portable_predictor_package()
             .map_err(archive_error)?,
     ))
@@ -577,7 +583,7 @@ fn read_portable_refit_package_v3<'py>(
     let archive = native_package_input(py, path, entrypoint, memory_budget_bytes)?;
     Ok(PyBytes::new(
         py,
-        archive.portable_refit_package().map_err(archive_v3_error)?,
+        &archive.portable_refit_package().map_err(archive_v3_error)?,
     ))
 }
 
@@ -1214,19 +1220,29 @@ fn chart_json<'py>(
 }
 
 /// Shared Rust dispatcher used when no external CLI was requested.
-/// `hosts` run the operators that Methods does not have.
+/// `hosts` run the operators that Methods does not have. With `states`, the files of the
+/// command have `null` for each fitted state: these are the ones of its input, and the answer
+/// gives the ones of its output by their SHA-256. Without `states`, the files are complete.
 #[pyfunction]
-#[pyo3(signature = (args, hosts=Vec::new()))]
-fn execute_archive_command(
-    py: Python<'_>,
+#[pyo3(signature = (args, hosts=Vec::new(), states=None))]
+fn execute_archive_command<'py>(
+    py: Python<'py>,
     args: Vec<String>,
     hosts: Vec<Bound<'_, PyAny>>,
-) -> PyResult<()> {
+    states: Option<Vec<pyo3::pybacked::PyBackedBytes>>,
+) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
     let args = args.into_iter().map(std::ffi::OsString::from);
-    host::attempt(py, hosts, || {
-        nirs4all::archive_command::execute_archive_command(args).map_err(|e| e.to_string())
-    })?
-    .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    let run = || {
+        host::attempt(py, hosts, || {
+            nirs4all::archive_command::execute_archive_command(args).map_err(|e| e.to_string())
+        })?
+        .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    };
+    let Some(states) = states else {
+        return run().map(|()| None);
+    };
+    let (_, made) = host::beside(py, states, || run().map(|()| String::new()))?;
+    Ok(Some(made))
 }
 
 /// Immutable validated owner-neutral `.n4a` container held in memory.

@@ -27,10 +27,87 @@
   took the parameters of the model without a word.
 - A branch can be empty, `[[], [snv]]`: it gives the features that enter the branches. The model of
   each group of a branch by metadata can follow a step on the target.
-- Python: `StackingRegressor` and `StackingClassifier` without a final model are models. They were
-  read as transformers.
 - `merge: mean` counts every model of its branches once. A branch can have several models and can
   `exclude` rows that its models do not learn from.
+- A recipe can name operators of several languages, as `python:sklearn.linear_model.Ridge` and
+  `r:mixOmics::pls`, whatever the language that starts the run. Core starts the program that
+  `NIRS4ALL_HOST_PYTHON`, `NIRS4ALL_HOST_R`, `NIRS4ALL_HOST_OCTAVE` or `NIRS4ALL_HOST_JAVASCRIPT`
+  names, or the `HostProgram` of the call in Rust and Python, and sends it binary frames. A
+  language without a program is refused before any fit. The fitted models go in the `.n4a`, and
+  `manifest.run.operators` of the results names the library, the program and the versions of each
+  step. See "Operators of several languages in one recipe" in `docs/host_programs.md`.
+- A chart step can stand after any step. It shows the rows and columns that the next step receives in
+  the final fit, with one panel for each source and each open branch, and the winner of a choice before
+  it. `include_excluded` and `highlight_excluded` show the rows that `exclude` removed. The record of
+  a run has the pictures in `charts`. They never change a fit, a fold or a score.
+- New charts: `spectral_distribution`, `exclusion_chart`, `candlestick`, `branch_summary` and
+  `pipeline_diagram`, and the steps `augment_chart` and `augment_details_chart`. The manifest of a run
+  has the rows and columns that leave each step in the final fit, in `run.shapes`.
+- A chart with `scope: cv` leaves out the folds inside a fold, which only prepare the inputs of a
+  stack. It joined their scores with those of the outer folds.
+- New commands: `dataset-diff` lists the places where two dataset files are read differently, and
+  `robustness-report` writes a robustness report as a page in Markdown or HTML. `workspace-predictions`
+  takes `--min-score` and `--max-score`. Python: `robustness_rows` gives the rows of a report.
+- A fitted state stays bytes from the controller to the archive. The record of a run has version 2:
+  its field `states` has each state once, in base64, where the outcome and the package repeated it
+  as lists of numbers. Rust and Python keep the bytes beside the JSON (`run_states::beside`, the
+  parameter `states` of the native functions of Python), and a `.n4a` file has them only as binary
+  members. Runs, exports, saves and predictions with a large model take a fraction of the time, of
+  the memory and of the disk. Files of 1.10 still predict and retrain. See "The fitted states of a
+  record" in `docs/native_pipeline_contract.md`.
+- A stack can read new rows with the models of the folds: `"test_aggregation"` in its merge is
+  `mean`, `weighted_mean` or `best_fold`. The `.n4a` file holds these models, predicts with them,
+  and names the fold of each one in its inventory. See "Stacks and final models" in
+  `docs/native_pipeline_contract.md`.
+- A fitted model records the code of the operators that are in no library, such as a class of your
+  script. When this code changed since the training, a prediction gives a warning that names the
+  operator. Before, only another major version of a library gave one.
+- `copy.deepcopy` of the results of a run works in Python after they were read. It stopped with
+  "cannot pickle 'builtins.ResultsReader' object".
+- The refusal of a step that gives a value that is not finite names the operator and the step.
+- A dataset record can have rows that are copies of other rows, named in `copy_of`. A recipe of the
+  DSL trains with them where their row trains, in the folds and in the final model, and no fold,
+  score, filter or splitter reads them. See "Copies of training rows" in the
+  [contract](docs/native_pipeline_contract.md).
+- The features can have missing values, as `null` or NaN. Host operators receive NaN. A method of
+  Methods that does not take them is refused, with its name, its source and the number of cells.
+  `"na_policy": "replace"` beside a step fills them with `fill_value`. See "Missing values in the
+  features" in the [contract](docs/native_pipeline_contract.md).
+- The scikit-learn host gives the target to a transformer whatever name its `fit` has for it, the
+  names of the samples to a `fit` or a `predict` with the argument `sample_ids`, and the groups to
+  a `fit` with the argument `groups` or a search that keeps them together in its own folds, such as
+  `GridSearchCV(cv=GroupKFold(3))`. Probabilities
+  computed in single precision are kept: their sum misses one by a rounding.
+- A model is explained on rows with missing values: a missing cell moves as the others do and
+  reaches the model as missing. Only the baseline `background` takes them.
+- `force_layout: 2d` beside a network is an option of its host, which then gives the rows as a
+  table. Every other operator receives a table without it.
+- `balance` accepts a transformer as its augmenter. A method that reads the target does not mix it.
+- The numbers of a fold file count every row of the dataset, not the training rows. Up to one row in
+  ten that the dataset does not have is left out with a warning; more are refused.
+- A classifier runs when its training rows have one class, and a warning says so.
+- A model now learns from what `fit_transform` gives for the training rows, when the
+  `fit_transform` of a transformer of the host differs from `fit` and `transform`. This is the
+  case of `TargetEncoder`, whose training values come from folds of its own. Before, the model
+  learned from values that had seen the target of their own row. The rows to validate, to test
+  and to predict still go through `transform`. In the host protocol, the answer of `fit` can
+  hold these rows.
+- A stack or another predictor of scikit-learn with a `transform` is a model when it stands bare
+  in a recipe. A parameter whose default is infinite no longer stops the run.
+- An object of the host without `get_params`, whose attribute is not its argument, as
+  `self.alpha = 2 * alpha`, is kept whole. Before, its copy received the attribute as the argument.
+- A warning gives the number of samples or groups that have rows on the two sides of the inner
+  folds of an operator, such as `StackingRegressor(cv=5)`. Another one counts the groups that
+  have rows in the training part and in the test part.
+- When an operator of one recipe fails in the cross-validation of a call with several recipes or
+  datasets, the others go on. The answer lists the failed ones in `failed`, and `warnings` says
+  so. In Python, see `failed_recipes` of `RunResult`. The call fails when no recipe worked. The
+  run IDs now have the number of the pair in the call.
+- A ranking by sample uses the method that the run declares in `aggregate`, or the mean. Before,
+  it always used the mean.
+- A ranking of recipes that were validated on different numbers of rows has a `rank_notice`.
+- Each row of a result has `params`, the parameters of its model, and `best_params`, those that
+  the search of its fold, or of the final model, chose.
 - `independent_unit_ids` of a dataset now counts each unit once, in every kind of recipe. The
   n rows of a unit weigh 1/n in the fits, and the scores, the selection and the search take
   the mean prediction of each unit. Before, a unit with seven rows counted seven times without

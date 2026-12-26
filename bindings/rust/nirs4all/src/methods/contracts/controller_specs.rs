@@ -155,6 +155,13 @@ pub struct NativeParam {
 }
 
 impl N4mManifestMethod {
+    /// What wrote a state of this operator: its library, and the digest of the code of the user.
+    pub(crate) fn writer(&self) -> Option<String> {
+        let code = self.code.iter().map(|code| format!("own code {code}"));
+        let parts = Vec::from_iter(self.library.iter().cloned().chain(code));
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+
     pub(crate) fn check_domain_mode(
         &self,
         params: &BTreeMap<String, serde_json::Value>,
@@ -217,6 +224,15 @@ impl N4mManifestMethod {
     pub fn transforms_targets(&self) -> bool {
         self.roles.contains(&N4mRole::Transformer)
             && self.capabilities.contains("inverse_transform")
+    }
+
+    /// Whether it gives a target with each row that it makes, as a mix of two rows. A
+    /// transformer can learn from the target, and never gives one. The operator of a host
+    /// changes the features only.
+    pub fn makes_targets(&self) -> bool {
+        self.kind.as_deref() == Some("procedure")
+            && self.roles.contains(&N4mRole::Augmenter)
+            && self.uses("y")
     }
 
     /// Whether an augmentation can make copies of rows with it: an augmenter, or a transformer

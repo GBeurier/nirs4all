@@ -166,7 +166,8 @@ fn later(
             serde_json::from_value(artifact["content_type"].clone()).unwrap();
         let root = artifact["storage"]["root_member"].as_str();
         let bytes = &all[root.unwrap_or("dagml/result.json")];
-        let proof = nirs4all::methods::validate_methods_facet_bytes(&content, bytes)
+        let states = support::beside(&all);
+        let proof = nirs4all::methods::validate_methods_facet_beside(&content, bytes, &states)
             .map_err(|e| e.to_string())?;
         if let Some(proof) = proof {
             artifact["identity"]["fingerprint"] = json!(proof.identity().fingerprint);
@@ -215,15 +216,6 @@ fn later_state(docs: &mut Docs, all: &mut Members, manifest: &mut Value) {
     let new = digest(&bytes);
     replace(docs, &old, &new);
     *manifest = serde_json::from_str(&manifest.to_string().replace(&old, &new)).unwrap();
-    // The bundle repeats each state as a list of numbers.
-    each(docs, |v| {
-        let raw = v.get_mut("raw_artifact_payloads");
-        for state in raw.and_then(Value::as_object_mut).into_iter().flatten() {
-            if state.1.as_array().unwrap().len() == bytes.len() {
-                *state.1 = json!(bytes);
-            }
-        }
-    });
     all.insert(path.replace(&old, &new), bytes);
 }
 fn other_method(docs: &mut Docs) {
@@ -508,7 +500,7 @@ fn a_saved_dsl_pipeline_of_a_later_version_is_refused_or_keeps_its_numbers() {
         edit(&mut docs);
         refingerprint(&mut docs);
         let changed = json!({
-            "schema": docs["schema"], "schema_version": 1, "config": docs["config.json"],
+            "schema": docs["schema"], "schema_version": 2, "states": stored["states"], "config": docs["config.json"],
             "training_outcome": docs["result.json"], "package": docs["model.json"],
         });
         check(name, *expected, predict(&changed), &same, &mut wrong);

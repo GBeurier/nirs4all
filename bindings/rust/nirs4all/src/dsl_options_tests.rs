@@ -29,7 +29,7 @@ fn the_results_name_the_charts_of_a_recipe() {
     }
     for (step, words) in [
         ("fold_farm", "the metadata column `farm`"),
-        ("spectra_dist", "there is no chart of this name"),
+        ("chart_4d", "there is no chart of this name"),
     ] {
         let error = run_with(json!([step, model]), &data, json!({"charts": true})).unwrap_err();
         assert!(error.contains(words), "{error}");
@@ -281,7 +281,50 @@ fn a_split_reads_the_folds_of_a_file() {
 
     std::fs::write(&path, r#"[{"train": [0, 1, 2], "val": [12]}]"#).unwrap();
     let refused = run(recipe, &data).unwrap_err();
-    assert!(refused.contains("name the training row 12"), "{refused}");
+    let expected = "name 1 of 4 rows that are not training rows of the dataset: 12.";
+    assert!(refused.contains(expected), "{refused}");
+}
+
+/// The numbers of a file count every row of the dataset, and one in ten can be unknown.
+#[test]
+fn a_few_unknown_rows_of_a_fold_file_are_left_out() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut data = no_labels(data());
+    // Two test rows come first.
+    data["dataset"]["partitions"]["values"] = json!((0..12)
+        .map(|row| ["test", "train"][usize::from(row > 1)])
+        .collect::<Vec<_>>());
+    let recipe = |folds: Value| json!([{"split": {"folds": folds}}, {"model": {"class": RIDGE}}]);
+    let clean = json!([
+        {"train": [2, 3, 4, 5, 6], "val": [7, 8, 9, 10, 11]},
+        {"train": [7, 8, 9, 10, 11], "val": [2, 3, 4, 5, 6]},
+    ]);
+    let mut stale = clean.clone();
+    stale[0]["train"].as_array_mut().unwrap().push(json!(999));
+    let clean = run(recipe(clean), &data).unwrap();
+    let validated = |record: &Value| oof(record)[0].keys().cloned().collect::<BTreeSet<_>>();
+    let names = data["dataset"]["sample_ids"].as_array().unwrap()[2..].iter();
+    let names = names.map(|id| id.as_str().unwrap().to_string());
+    assert_eq!(validated(&clean), names.collect::<BTreeSet<_>>());
+    // One of 11 numbers.
+    let found = run(recipe(stale.clone()), &data).unwrap();
+    assert_eq!(
+        (oof(&found), predict(&found)),
+        (oof(&clean), predict(&clean))
+    );
+    let expected =
+        "the folds of the recipe name 1 of 11 rows that are not training rows of the dataset: 999.";
+    let told = warnings(&found).join(" ");
+    assert!(
+        told.contains(expected) && told.contains("leaves them out"),
+        "{told}"
+    );
+    // Two of 12 numbers are too many. The row 0 is a test row.
+    stale[1]["val"].as_array_mut().unwrap().push(json!(0));
+    let refused = run(recipe(stale), &data).unwrap_err();
+    assert!(refused.contains("name 2 of 12 rows"), "{refused}");
 }
 
 /// Kennard-Stone after a scaling measures the distances on the scaled spectra. The models

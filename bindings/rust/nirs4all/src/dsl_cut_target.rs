@@ -66,7 +66,9 @@ impl<'a> Cut<'a> {
         let ids = ids.map(|id| id.as_str().unwrap_or_default());
         let parts = data["partitions"]["values"].as_array();
         let trains = |(row, id): &(usize, &str)| {
-            parts.is_none_or(|parts| parts[*row] == "train") && !left_out.contains_key(*id)
+            parts.is_none_or(|parts| parts[*row] == "train")
+                && !left_out.contains_key(*id)
+                && record["copy_of"][*row].is_null()
         };
         let trains = ids.enumerate().filter(trains).collect::<Vec<_>>();
         let (rows, masks) = (&data["y"]["values"], &data["target_mask"]["values"]);

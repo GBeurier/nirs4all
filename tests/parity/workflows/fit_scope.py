@@ -93,6 +93,12 @@ def fit_python(root):
         (root / f"scope-python-{case}.txt").write_text(str(refusal.exception))
 
 
+def states(outcome):
+    """The SHA-256 of each fitted state of the refit."""
+    records = outcome["execution_bundle"]["refit_artifacts"]
+    return [record["artifact"]["content_fingerprint"] for record in records]
+
+
 def compare(before, after):
     """Exclude request fingerprints, provenance, wall time and run identifiers."""
     for key in (
@@ -104,9 +110,9 @@ def compare(before, after):
     ):
         assert before[key] and before[key] == after[key], key
     assert before["effective_plan"]["fold_set"] == after["effective_plan"]["fold_set"]
-    state = before["execution_bundle"]["raw_artifact_payloads"]
-    assert state and all(state.values())
-    assert state == after["execution_bundle"]["raw_artifact_payloads"], "refit state"
+    state = states(before)
+    assert state and all(state)
+    assert state == states(after), "refit state"
 
 
 def verify_sdk_refit(root, features, check_refit):
@@ -300,7 +306,7 @@ def verify(root, hosts, features, check_refit):
                     assert before["data_identities"] != after["data_identities"]
                 if host == "python" and i == 0:
                     damaged = deepcopy(after)
-                    damaged["execution_bundle"]["raw_artifact_payloads"] = {}
+                    damaged["execution_bundle"]["refit_artifacts"] = []
                     with TestCase().assertRaisesRegex(AssertionError, "refit state"):
                         compare(before, damaged)
             yield {

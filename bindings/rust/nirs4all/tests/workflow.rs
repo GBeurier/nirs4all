@@ -110,7 +110,7 @@ fn native_candidates_select_oof_refit_and_relocated_archive_replays() {
     drop(loaded);
     let archive = load_archive_v2(&relocated).unwrap();
     let package: nirs4all::dag_ml::PortablePredictorPackage =
-        serde_json::from_slice(archive.portable_predictor_package().unwrap()).unwrap();
+        serde_json::from_slice(&archive.portable_predictor_package().unwrap()).unwrap();
     assert_eq!(
         dense_regression_workflow_config(&package).unwrap(),
         serde_json::json!({

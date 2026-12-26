@@ -241,7 +241,7 @@ def test_a_refusal_says_what_to_write():
     for options, words in [
         ({"model_params": {"gamma": [1]}}, "gamma"),
         ({"engine": "skopt", "model_params": {"alpha": [1.0]}}, "unknown variant `skopt`"),
-        ({"n_jobs": 2, "model_params": {"alpha": [1.0]}}, "`n_jobs` is not available here"),
+        ({"n_jobs": 2, "model_params": {"alpha": [1.0]}}, "`n_jobs`: write `n_jobs` in the options of the run"),
         ({"engine": "optuna", "sampler": "sobol", "model_params": {"alpha": [1.0]}}, "`optuna` has no `sobol`"),
         ({"engine": "optuna", "sampler": "grid", "model_params": {"alpha": (0.1, 1.0)}}, "takes lists of values"),
     ]:

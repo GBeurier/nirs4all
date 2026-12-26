@@ -89,7 +89,7 @@ export class BrowserNativePipeline {
     const defaults = { seed: campaign.root_seed ?? undefined };
     if (fold_set?.id === 'native:folds') defaults.folds = fold_set.folds.length;
     // Release 1.10 wrote this schema, and its recipes can leave out a former default.
-    const former = pipeline && !pipeline.schema ? ',"retrain_of":' + models.get(this).fragments.training_outcome_json : '';
+    const former = pipeline && !pipeline.schema ? ',"retrain_of":' + models.get(this).text : '';
     return runBrowserPipeline(value, { ...defaults, ...options, sourceId: source_id, pipeline, stack, [formerOutcome]: former });
   }
   compare(query = {}) {

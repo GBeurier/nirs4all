@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from . import _dataset
+from . import _dataset, _states
 from ._native_pipeline import NativePipeline, _hosts, _library, _record, _warned
 
 
@@ -70,10 +70,11 @@ def transfer(
 def _trained(model: NativePipeline | FittedModel, data: Any, mode: str, new_model: Any, library: str | Path | None, hosts: list[Any]) -> FittedModel:
     from ._native import retrain_model_archive
 
-    source = model._archive if isinstance(model, FittedModel) else json.dumps(model._record)
+    states: list[bytes] = []
+    source = model._archive if isinstance(model, FittedModel) else _states.dumps(model._record, states)
     if new_model is not None:
         new_model = json.dumps(hosts[0].recipe(new_model) if hosts else new_model)
-    archive, said = retrain_model_archive(source, json.dumps(_record(data)), mode, new_model, _library(library), f"run:retrain:{uuid4().hex}", hosts)
+    archive, said = retrain_model_archive(source, json.dumps(_record(data)), mode, new_model, _library(library), f"run:retrain:{uuid4().hex}", hosts, states)
     for text in said:
         warnings.warn(text, stacklevel=3)
     return FittedModel(archive, library, hosts)

@@ -184,6 +184,10 @@ fn partition(data: &Value) -> Partition {
     let folds = data["fold_ids"].as_array().cloned().unwrap_or_default();
     let mut out = Partition { train: BTreeSet::new(), excluded: BTreeSet::new(), folds: BTreeMap::new() };
     for (index, id) in ids.iter().enumerate() {
+        // A copy is in no fold and no score. It trains with its row, which the values prove.
+        if !data["copy_of"][index].is_null() {
+            continue;
+        }
         if roles.get(index).map(String::as_str) == Some("train") {
             out.train.insert(id.clone());
             if let Some(label) = folds.get(index).and_then(Value::as_str) {

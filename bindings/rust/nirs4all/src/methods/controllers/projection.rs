@@ -859,6 +859,7 @@ impl Layout {
         split_groups: Option<&[i64]>,
         call: impl FnOnce(&FitInputs<'_>) -> Result<T>,
     ) -> Result<T> {
+        refuse_missing(method, self, &rows.x)?;
         for target in [&decl.labels, &decl.y].into_iter().flatten() {
             if rows.target_names.as_slice() != std::slice::from_ref(&target.target) {
                 return Err(invalid(
@@ -1087,8 +1088,9 @@ impl Layout {
             {
                 if name == "axis" {
                     return Err(invalid(format!(
-                        "{} needs the wavelengths of the spectra: give them in \
-                         `axis_coordinates` of the source, with their unit in `axis_units`",
+                        "{} needs the wavelengths of the spectra with their unit: give \
+                         `header_unit` in the dataset configuration, or `axis_coordinates` and \
+                         `axis_units` of the source in a record",
                         method.method_id
                     )));
                 }

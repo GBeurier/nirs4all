@@ -234,7 +234,7 @@ fn live_format_three_v2_v3_native_roundtrip_and_replay() {
         .unwrap();
         let loaded = load_archive_v3(&path).unwrap();
         let restored = PortableRefitPackageV3::from_json(
-            std::str::from_utf8(loaded.portable_refit_package().unwrap()).unwrap(),
+            std::str::from_utf8(&loaded.portable_refit_package().unwrap()).unwrap(),
         )
         .unwrap();
         assert_eq!(restored, child);

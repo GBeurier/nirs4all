@@ -64,7 +64,7 @@ fn bars(chart: &Chart, panel: usize) -> Vec<(Vec<f64>, Vec<f64>)> {
 fn cells(chart: &Chart) -> Vec<Option<f64>> {
     match &chart.panels[0].series[0].color {
         Color::Values(values) => values.clone(),
-        Color::Category(_) => panic!("cells are coloured by value"),
+        _ => panic!("cells are coloured by value"),
     }
 }
 
@@ -492,4 +492,88 @@ fn a_description_draws_the_same_svg_after_its_json() {
     assert_eq!(png[..8], *b"\x89PNG\r\n\x1a\n");
     assert!(chart_json(&json, "pdf").is_err());
     assert!(refusal(json!({"chart": "pie"})).contains("unknown chart"));
+}
+
+/// The lines, and the low and high sides of the bands, in the order of a panel.
+fn drawn_lines(chart: &Chart, panel: usize) -> Vec<(&str, Vec<f64>)> {
+    let whole = |line: &[Option<f64>]| line.iter().map(|cell| cell.unwrap()).collect::<Vec<_>>();
+    let mut found = Vec::new();
+    for series in &chart.panels[panel].series {
+        let Color::Category(name) = &series.color else {
+            panic!("one colour for each partition")
+        };
+        match &series.marks {
+            Marks::Band { low, high, .. } => {
+                found.push((name.as_str(), whole(low)));
+                found.push((name.as_str(), whole(high)));
+            }
+            Marks::Lines { y, .. } => found.extend(y.iter().map(|y| (name.as_str(), whole(y)))),
+            _ => panic!("bands and lines"),
+        }
+    }
+    found
+}
+
+#[test]
+fn spectral_distribution_shows_each_fold_and_the_test_rows() {
+    let _runtime = methods();
+    let shown = chart(json!({"chart": "spectral_distribution", "dataset": regression()}));
+    assert_eq!(shown.panels.len(), 3);
+    // The first column of sample i is i. Fold 1 trains on the 12 odd samples and validates on
+    // 2, 6, ..., 22. NumPy gives the quartiles 6.5 and 17.5, and 7 and 17.
+    let sides = [
+        ("train", [1.0, 23.0, 6.5, 17.5, 12.0]),
+        ("validation", [2.0, 22.0, 7.0, 17.0, 12.0]),
+    ];
+    let expected = sides
+        .iter()
+        .flat_map(|(name, values)| values.map(|value| (*name, value)));
+    let found = drawn_lines(&shown, 0);
+    assert_eq!(found.len(), 10);
+    for ((name, line), (side, value)) in found.into_iter().zip(expected) {
+        assert_eq!(name, side);
+        close(&line, &[value, 1.0, 2.0]);
+    }
+    let title = &shown.panels[2].title;
+    assert!(title.contains("18 train, 6 test"), "{title}");
+    close(&drawn_lines(&shown, 2)[9].1, &[10.0, 1.0, 2.0]);
+}
+
+#[test]
+fn candlestick_gives_the_range_quartiles_and_mean_of_each_model() {
+    let _runtime = methods();
+    let mut rows = Vec::new();
+    for (model, scores) in [("a", &[1.0, 2.0, 3.0, 4.0, 10.0][..]), ("b", &[5.0])] {
+        for (fold, score) in scores.iter().enumerate() {
+            let scores = [None, Some(*score), Some(0.0)];
+            rows.push(row(model, "val", &fold.to_string(), scores, [&[], &[]]));
+        }
+    }
+    let options = json!({"partition": "val", "scope": "cv"});
+    let request = json!({"chart": "candlestick", "result": experiment(rows), "options": options});
+    let shown = chart(request.clone());
+    let names = shown.panels[0].x.categories.as_ref().unwrap();
+    assert_eq!(names, &["a (n=5)", "b (n=1)"]);
+    let mut lines = Vec::new();
+    for series in &shown.panels[0].series {
+        match &series.marks {
+            Marks::Lines { y, .. } => lines.push([y[0][0].unwrap(), y[0][1].unwrap()]),
+            Marks::Bars { base, height, .. } => {
+                close(base, &[2.0, 5.0]);
+                close(height, &[2.0, 0.0]);
+            }
+            _ => panic!("lines and bars"),
+        }
+    }
+    assert_eq!(lines, [[1.0, 10.0], [5.0; 2], [4.0; 2], [5.0; 2]]);
+    let mut other = request;
+    other["options"]["x"] = "branch".into();
+    assert!(refusal(other).contains("no `branch`"));
+}
+
+#[test]
+fn a_chart_that_needs_a_run_says_so() {
+    let ask = |name: &str| refusal(json!({"chart": name, "dataset": regression(), "result": {}}));
+    assert!(ask("augment_chart").contains("write the step `augment_chart` in the recipe"));
+    assert!(ask("exclusion_chart").contains("needs the `result` of a run"));
 }

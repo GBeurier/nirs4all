@@ -526,6 +526,141 @@ fn a_final_model_reads_features_and_chosen_models() {
     assert_anchor("native.merge.predictions.selectors", dsl, data, QUERY);
 }
 
+/// With `test_aggregation`, the record has the branch models of the folds, and new rows are
+/// read with them alone.
+#[test]
+fn a_stack_reads_the_fold_models_for_new_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let mut mean = stack(ridge(0.5));
+    mean[0]["branch"]["msc"][1] = pls(2);
+    let mut weighted = mean.clone();
+    let mut best = mean.clone();
+    mean[1] =
+        json!({"merge": {"features": "all", "predictions": "all", "test_aggregation": "mean"}});
+    weighted[0]["branch"]["snv"] = json!([{"class": SNV}, pls(1), pls(3)]);
+    weighted[1] = json!({"merge": {"predictions": "all", "test_aggregation": "weighted_mean"}});
+    let mut inside = best.clone();
+    inside[0]["branch"]["snv"] = json!([{"class": SNV}, pls(1)]);
+    best[0]["branch"] = json!({"inside": inside, "msc": [{"class": MSC}, pls(2)]});
+    best[1] = json!({"merge": {"predictions": "all", "test_aggregation": "best_fold"}});
+    // Three models with their scatter step in three folds, or the best fold of each branch.
+    for (rule, dsl, folds) in [
+        ("mean", mean, 3),
+        ("weighted_mean", weighted, 3),
+        ("best_fold", best, 1),
+    ] {
+        let name = format!("native.stack.new_rows.{rule}");
+        let record = assert_anchor(&name, dsl, "native_spectra_40x28", QUERY);
+        let states = &record["package"]["execution_bundle"]["refit_artifacts"];
+        let states = states.as_array().unwrap();
+        let of = |folds: bool| {
+            let own = states.iter();
+            let own = own.filter(|state| state.get("fold_id").is_some() == folds);
+            own.map(|state| state["node_id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let (by_fold, last) = (of(true), of(false));
+        let nodes = by_fold.iter().collect::<BTreeSet<_>>();
+        assert_eq!(
+            nodes.len() + 1,
+            last.len(),
+            "{rule}: all but the final model"
+        );
+        for node in nodes {
+            let count = by_fold.iter().filter(|own| *own == node).count();
+            assert!(count >= folds, "{rule}: {node} has {count} fold models");
+        }
+    }
+}
+
+/// A ridge with an intercept does not change when its features are centred, so the same stack
+/// with this step before its final model gives the same values, and reads the same fold models.
+#[test]
+fn the_steps_after_a_merge_read_the_fold_models_for_new_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let run_with = |rule: Option<&str>, centre: bool| {
+        let mut dsl = stack(ridge(0.5));
+        if let Some(rule) = rule {
+            dsl[1] = json!({"merge": {"predictions": "all", "test_aggregation": rule}});
+        }
+        if centre {
+            let step = json!({"class": SCALE, "params": {"with_std": false}});
+            dsl.as_array_mut().unwrap().insert(2, step);
+        }
+        let record = run(dsl, &data).unwrap();
+        let rows = held_out(&record).into_values().collect::<Vec<_>>();
+        (rows, new_rows(&record, &data))
+    };
+    let (_, last) = run_with(None, true);
+    for rule in ["mean", "weighted_mean", "best_fold"] {
+        let (plain, centred) = (run_with(Some(rule), false), run_with(Some(rule), true));
+        assert_rows(&plain.0, &centred.0);
+        assert_rows(&plain.1, &centred.1);
+        let apart = last.iter().zip(&centred.1).map(|(a, b)| (a - b).abs());
+        assert!(apart.fold(0.0, f64::max) > 1e-4, "{rule}");
+    }
+}
+
+/// The fold models keep their own parameters: `refit_params` changes the final branch models only,
+/// which a stack with this rule does not read, and a search chooses for each fold.
+#[test]
+fn the_fold_models_of_a_stack_keep_their_parameters() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let mut plain = stack(ridge(0.5));
+    plain[1] = json!({"merge": {"predictions": "all", "test_aggregation": "mean"}});
+    let mut other_refit = plain.clone();
+    other_refit[0]["branch"]["snv"][1]["refit_params"] = json!({"n_components": 1});
+    let mut searched = plain.clone();
+    searched[0]["branch"]["snv"][1]["finetune_params"] = json!({"n_trials": 3, "sampler": "grid",
+        "approach": "single", "model_params": {"n_components": [1, 2, 3]}});
+    let read = |dsl: Value| new_rows(&run(dsl, &data).unwrap(), &data);
+    assert_rows(&read(plain), &read(other_refit));
+    let record = run(searched, &data).unwrap();
+    let searches = record["training_outcome"]["fold_searches"].as_array();
+    let outer = searches.unwrap().iter().filter_map(|search| {
+        let fold = search["fold_id"].as_str().unwrap_or("final");
+        (!fold.contains("inner")).then(|| search["params"]["n_components"].clone())
+    });
+    // The three folds, then the final model. The values are those of scikit-learn.
+    assert_eq!(outer.collect::<Vec<_>>(), [1, 3, 1, 3]);
+    let expected = [
+        1.0293759904397861,
+        0.3188286469123708,
+        0.4832121287972843,
+        0.994076421008749,
+    ];
+    assert_rows(&new_rows(&record, &data), &expected);
+}
+
+/// The base and the learner of a residual model read these predictions too. The values are those
+/// of scikit-learn, with the inner folds of the final fit and the mean of the fold models.
+#[test]
+fn a_residual_model_reads_the_fold_models_for_new_rows() {
+    if !crate::methods::test_runtime::available() {
+        return;
+    }
+    let data = spectra();
+    let mut dsl = stack(json!({"residual": {
+        "base": {"class": RIDGE, "params": {"alpha": 20.0, "scale_x": false}},
+        "learner": {"class": RIDGE, "params": {"alpha": 1.0, "scale_x": false}}, "gate": false}}));
+    dsl[1] = json!({"merge": {"predictions": "all", "test_aggregation": "mean"}});
+    let expected = [
+        1.11579639501508,
+        0.34166901741257105,
+        0.40027544487815647,
+        1.0561440005271063,
+    ];
+    assert_rows(&new_rows(&run(dsl, &data).unwrap(), &data), &expected);
+}
+
 #[test]
 fn each_final_model_of_a_recipe_has_its_rank() {
     if !crate::methods::test_runtime::available() {
