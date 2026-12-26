@@ -3,7 +3,6 @@
 //! DAG assembles the request; this module supplies the native manifests.
 #[path = "dsl_aggregation.rs"]
 mod dsl_aggregation;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_cut_target.rs"]
 mod dsl_cut_target;
 #[path = "dsl_fold_file.rs"]
@@ -14,6 +13,7 @@ mod dsl_groups;
 pub(crate) mod dsl_pipeline;
 #[path = "dsl_repetitions.rs"]
 pub(crate) mod dsl_repetitions;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "dsl_search.rs"]
 pub(crate) mod dsl_search;
 #[path = "dsl_sources.rs"]

@@ -1,5 +1,6 @@
 //! A `split` that names a file: IO reads its folds, which are numbers of training rows.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_crate::materialize::{fold_file_format, parse_fold_file};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -15,7 +16,14 @@ pub(super) fn steps(dsl: &mut Value) -> Option<&mut Vec<Value>> {
     dsl.get_mut("pipeline")?.as_array_mut()
 }
 
+/// The browser has no files: the dataset gives the folds.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn take_fold_file(_: &mut Value) -> Result<Option<FileFolds>, String> {
+    Ok(None)
+}
+
 /// Read the fold file of the recipe. An empty step keeps the place of the others.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn take_fold_file(dsl: &mut Value) -> Result<Option<FileFolds>, String> {
     for step in steps(dsl).into_iter().flatten() {
         let Some(path) = step.get("split").and_then(Value::as_str).map(Path::new) else {
