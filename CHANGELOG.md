@@ -66,7 +66,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the result. `nirs4all.explain` does not read this result yet.
   - `nirs4all.predict` and `nirs4all.retrain` take this result, the row of its
     final model, or the `.n4a` file of its `export`. A transfer gives a model
-    without scores, which `predict` takes and `export` writes.
+    without scores, which `predict` takes and `export` writes. Core trains it,
+    and says what each `.n4a` file holds.
+  - `RunResult.export_model` writes the fitted model alone with joblib: the
+    object of scikit-learn or of another library of the recipe. A model of
+    nirs4all-methods is refused there: `export` writes it.
+  - A row of a result holds its run. A row that another program rebuilt is
+    refused by `predict` and `retrain`: pass the result or its `.n4a` file.
   - `n_jobs` computes the folds with several workers, and `-1` takes one for
     each processor. The scores do not depend on it. `checkpoint` names a file
     that keeps the finished folds, and the same call goes on from there after

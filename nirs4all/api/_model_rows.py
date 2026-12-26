@@ -163,11 +163,9 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
     """
     import nirs4all_core as core
 
-    from nirs4all.api.core_model import TransferredModel
-
     if isinstance(model, core.NativePipeline):
         model = core.RunResult(model)
-    if hasattr(model, "predict") and not isinstance(model, (RunResult, core.RunResult, TransferredModel)):
+    if hasattr(model, "predict") and not isinstance(model, (RunResult, core.RunResult, core.FittedModel)):
         from nirs4all.pipeline.dagml.pipeline_objective import _predict_with_optional_identity
 
         def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
