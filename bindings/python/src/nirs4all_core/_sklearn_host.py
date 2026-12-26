@@ -45,7 +45,7 @@ class SklearnHost:
         """
         if isinstance(value, Mapping):
             # Each choice of a generator is a list of steps.
-            value = {key: [_steps([item]) if _writes_steps(item) else item for item in items] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
+            value = {key: [item if _writes_steps(item) is None else _steps([item]) for item in items] if key in ("_or_", "_chain_") and isinstance(items, list) else items for key, items in value.items()}
             return {key: self.recipe(_search(item) if key in ("finetune_params", "tuning") else item) for key, item in value.items()}
         if isinstance(value, (list, tuple)):
             return [{"split": self.recipe(item)} if _role(item) == "splitter" else self.recipe(item) for item in _steps(value)]
@@ -269,7 +269,7 @@ def _library_of(cls: type) -> str | None:
 
 def _writes_steps(step: Any) -> Any:
     """The operator of a step that stands for several steps, or None."""
-    operator = (step.get("model") or step.get("residual")) if isinstance(step, Mapping) else step
+    operator = step.get("model", step.get("residual")) if isinstance(step, Mapping) else step
     return operator if hasattr(operator, "recipe_steps") and not isinstance(operator, type) else None
 
 
@@ -277,7 +277,7 @@ def _steps(value: Any) -> list[Any]:
     steps: list[Any] = []
     for step in value:
         operator = _writes_steps(step)
-        if operator:
+        if operator is not None:
             steps = operator.recipe_steps(steps, step if isinstance(step, Mapping) else {})
         elif steps and isinstance(steps[-1], Mapping) and "merge" in steps[-1] and _role(step) in ("classifier", "regressor"):
             # The name of a class does not say that it is a model, and a merge can ask for one.

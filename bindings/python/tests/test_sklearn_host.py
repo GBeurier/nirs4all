@@ -70,7 +70,7 @@ def seeds(result):
     ([make_pipeline(PCA(2), Ridge())], lambda: make_pipeline(PCA(2), Ridge())),
     ([FunctionTransformer(np.tanh), Ridge()], lambda: make_pipeline(FunctionTransformer(np.tanh), Ridge())),
     # A fixed seed is the one of the user, in each fold and in the refit.
-    ([RandomForestRegressor(n_estimators=5, random_state=7)], lambda: RandomForestRegressor(n_estimators=5, random_state=7)),
+    ([{"model": RandomForestRegressor(n_estimators=5, random_state=7)}], lambda: RandomForestRegressor(n_estimators=5, random_state=7)),
 ])
 def test_a_recipe_gives_the_numbers_of_scikit_learn(steps, model):
     before = [repr(step) for step in steps]
