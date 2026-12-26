@@ -34,7 +34,7 @@ class Session:
         ...     second = nirs4all.run(recipe_2, data, session=shared)
 
         >>> session = nirs4all.Session(pipeline=recipe, name="protein")
-        >>> session.run("sample_data/regression")
+        >>> session.run("sample_data/regression.yaml")
         >>> session.predict(X_new)
         >>> session.save("protein.n4a")
     """

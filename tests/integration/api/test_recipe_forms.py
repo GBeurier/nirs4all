@@ -1,5 +1,7 @@
 """A recipe gives the values of scikit-learn in each form in which a user can write it."""
 
+import json
+
 import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, RegressorMixin, clone
@@ -11,6 +13,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
 import nirs4all
+from nirs4all.operators.models import MetaModel
+from nirs4all.workspace import open_workspace
 
 _RNG = np.random.default_rng(1)
 _T = _RNG.normal(size=(60, 4))
@@ -118,3 +122,63 @@ def test_a_model_keeps_the_parameters_that_it_takes_through_kwargs(tmp_path, pla
 def test_a_tuple_of_steps_can_hold_models_in_branches(tmp_path):
     recipe = [KFold(3), {"branch": {"a": [Ridge(5)], "b": [PLSRegression(1)]}}]
     assert _score(tuple(recipe), tmp_path) == pytest.approx(min(_rmse(Ridge(5)), _rmse(PLSRegression(1))), rel=1e-4)
+
+
+class _Hidden(BaseEstimator):
+    """A step whose setting is not in the arguments of its class."""
+
+    def __init__(self):
+        self.bands = object()
+
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return X
+
+
+def test_a_recipe_of_the_workspace_runs_as_it_was_written(tmp_path):
+    steps = [KFold(3), StandardScaler(), {"model": {"_or_": [Ridge(5), PLSRegression(2)]}}]
+    with nirs4all.run(steps, (X, Y), verbose=0, save_charts=False, workspace_path=tmp_path / "ws") as result:
+        expected = result.cv_best_score
+    with open_workspace(tmp_path / "ws") as workspace:
+        workspace.save_recipe("objects", steps)
+        workspace.save_recipe("run", from_run=workspace.runs()[0]["run_id"])
+        kept = [workspace.recipe(name)["pipeline"] for name in ("objects", "run")]
+        with pytest.raises(ValueError, match="Step 2 holds a `.*_Hidden` that has no words"):
+            workspace.save_recipe("hidden", [KFold(3), _Hidden(), Ridge(5)])
+    assert set(kept[0]) == {"schema", "dsl"}
+    (tmp_path / "recipe.json").write_text(json.dumps(kept[0]), encoding="utf-8")
+    kept.append(tmp_path / "recipe.json")
+    assert [_score(recipe, tmp_path) for recipe in kept] == [expected] * 3
+    with pytest.raises(ValueError, match="The recipe has the schema 'other'"):
+        _score({"schema": "other", "dsl": steps}, tmp_path)
+
+
+@pytest.mark.parametrize("merge", [[], [{"merge": "predictions"}]], ids=["short", "merge"])
+def test_a_choice_of_stacks_is_the_choice_of_their_last_models(tmp_path, merge):
+    """A `MetaModel` stands for a merge and a model, also inside a generator."""
+    models = [KFold(3), {"branch": [[PLSRegression(2)], [Ridge(5)]]}]
+    plain = _score([*models, {"merge": "predictions"}, {"model": {"_or_": [Ridge(0.1), Ridge(1e3)]}}], tmp_path)
+    if not merge:
+        models = [KFold(3), PLSRegression(2), Ridge(5)]
+    choice = {"model": {"_or_": [MetaModel(Ridge(0.1)), MetaModel(Ridge(1e3))]}}
+    assert _score([*models, *merge, choice], tmp_path) == pytest.approx(plain, rel=1e-12)
+
+
+@pytest.mark.parametrize("nothing", [[], [None]], ids=["empty", "none"])
+def test_a_branch_without_steps_reads_the_features_as_they_are(tmp_path, nothing):
+    recipe = [KFold(3), {"branch": {"scaled": [StandardScaler()], "raw": nothing}}, Ridge(5)]
+    with nirs4all.run(recipe, (X, Y), verbose=0, save_charts=False, workspace_path=tmp_path / "ws") as result:
+        scores = sorted(row["val_score"] for row in result.top(2))
+    assert scores == pytest.approx(sorted([_rmse(Ridge(5)), _rmse(StandardScaler(), Ridge(5))]), rel=1e-4)
+
+
+def test_the_search_of_a_stack_runs_with_the_two_engines(tmp_path):
+    pytest.importorskip("optuna")
+    stack = [KFold(3), PLSRegression(2), Ridge(5)]
+    params = {"n_trials": 3, "sampler": "grid", "model_params": {"alpha": [0.1, 10.0, 1e4]}}
+    scores = [_score([*stack, {"model": MetaModel(Ridge()), "finetune_params": {**params, **engine}}], tmp_path) for engine in ({}, {"engine": "optuna"})]
+    assert scores[0] == pytest.approx(scores[1], rel=1e-12)
+    written = [_score([*stack, {"model": MetaModel(Ridge(alpha))}], tmp_path) for alpha in params["model_params"]["alpha"]]
+    assert min(written) * 0.99 <= scores[0] < max(written)

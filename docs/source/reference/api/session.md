@@ -14,8 +14,8 @@ recipe = [KFold(3), PLSRegression(5)]
 forest = [KFold(3), RandomForestRegressor(20)]
 
 with nirs4all.session(random_state=1, workspace_path="project", verbose=0) as shared:
-    first = nirs4all.run(recipe, "sample_data/regression", session=shared)
-    second = nirs4all.run(forest, "sample_data/regression", session=shared, n_jobs=2)
+    first = nirs4all.run(recipe, "sample_data/regression.yaml", session=shared)
+    second = nirs4all.run(forest, "sample_data/regression.yaml", session=shared, n_jobs=2)
 
 print(first.best_score, second.best_score)
 ```
@@ -26,7 +26,7 @@ An option that you give to `run` replaces the one of the session. The results st
 
 ```python
 session = nirs4all.Session(pipeline=recipe, name="protein", random_state=1)
-session.run("sample_data/regression")
+session.run("sample_data/regression.yaml")
 prediction = session.predict(X_new)
 session.save("protein.n4a")
 

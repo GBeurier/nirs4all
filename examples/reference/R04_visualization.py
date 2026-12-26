@@ -12,7 +12,7 @@ This reference covers:
   ``score_heatmap`` and ``score_distribution``
 * Their options (``metric``, ``rank_partition``, ``scope``) and their two renderers
 
-This example uses the sample files of ``sample_data/regression`` and runs
+This example uses the sample files of ``sample_data/regression.yaml`` and runs
 without files by default (pass ``--plots`` to save the charts).
 
 Prerequisites

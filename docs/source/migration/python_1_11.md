@@ -103,7 +103,7 @@ of the whole recipe.
 
 | 1.10 | 1.11 |
 | --- | --- |
-| `MetaModel(finetune_space=...)` | `[..., {"merge": "predictions"}, {"model": Ridge(), "alpha": {"_or_": [0.1, 1, 10]}}]`. A search by trials (`finetune_params`) of a stack is refused |
+| `MetaModel(finetune_space=...)` | `{"model": MetaModel(Ridge()), "finetune_params": {"n_trials": 20, "model_params": {"alpha": (0.001, 100.0)}}}`. Each fold searches on the out-of-fold predictions of its own training rows |
 | `CoverageStrategy`, and `coverage_strategy`, `min_coverage_ratio` in `StackingConfig` | Remove them: each training row has a prediction of every model of a stack |
 | `NativeTuning(engine=..., space=...)` | `tuning={"space": {"model.alpha": [0.1, 1]}, "metric": "rmse", "n_trials": 20}`: a mapping with the same names, without `workspace_tuning_id` |
 | `TuningScoreData(X=..., y=...)`, `TuningWinner(X=..., y_true=...)` | `"score_data": {"X": ..., "y": ...}` and `"winner": {"X": ..., "y_true": ...}` in `tuning` |
@@ -460,7 +460,7 @@ Each number is the RMSE of an example, unless the row says something else. If a 
 | `sample_augmentation` with `balance`, then a step and a second augmentation | 5.67 | 3.72 | Most copies had the target of another row |
 | `exclude` after `sample_augmentation` with `balance` | 19.36 | 20.42 | The same targets. The filter now judges your rows, and the copies follow them |
 | Synthetic rows that you add to a dataset | in the training score | no prediction | They train, but a training score is that of your own rows |
-| `feature_augmentation` with `"action": "replace"`, then `concat_transform` | 14.21 | 15.73 | The three actions gave one result. After `replace`, the next step does not change the raw spectra |
+| `feature_augmentation` of SNV, a derivative and a detrend with `"action": "replace"` | 12.51 | 12.63 | The raw spectra stayed beside the three views, and the three actions gave one result. `replace` now drops the earlier views, as its page said. Write `"add"` for the old result |
 | An `n4m` augmenter such as `LinearDrift`, without a seed | 1 random change | 1 for each row | All rows got the same change |
 | `{"exclude": [filter]}` after SNV | 4.51 | 4.81 | The filter judged the spectra before SNV. Place it before SNV for the old result |
 | Branches with a model, `{"merge": "features"}`, then a second model | 0.700 | 0.489 | The second model saw one branch at a time |

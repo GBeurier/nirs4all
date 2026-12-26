@@ -77,12 +77,12 @@ print("-" * 60)
 print("""
 In a recipe with two augmentations, `action` says which views the second one reads:
 
-   action    Each operator reads   The next steps change
-   add       every view            every view               (default)
-   extend    the first view        every view
-   replace   every view            the new views only
+   action    Each operator reads   The earlier views
+   add       every view            stay                     (default)
+   extend    the first view        stay
+   replace   every view            leave
 
-The earlier views always reach the model. Here the first step makes two views, the spectrum
+Here the first step makes two views, the spectrum
 and its SNV, and the second step has one operator, the derivative:
 """)
 
@@ -91,8 +91,8 @@ for action in ("extend", "add", "replace"):
     print(f"   {action:<8} {result.best['n_features'] // BANDS} views   validation RMSE {result.cv_best_score:6.2f}")
 
 print("""
-With `extend`, the derivative reads the spectrum only: three views. With `add` and `replace`
-it reads the spectrum and its SNV: four views.
+With `extend`, the derivative reads the spectrum only: three views. With `add` it reads the
+spectrum and its SNV: four views. `replace` keeps the two derivatives only.
 """)
 
 # =============================================================================

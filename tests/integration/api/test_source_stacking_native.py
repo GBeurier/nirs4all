@@ -41,11 +41,18 @@ def _run(dataset, tmp_path, *, hpo=False, meta_hpo=False):
                        dataset, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
 
 
-def test_meta_hpo_is_not_silently_ignored_or_fitted_on_precomputed_oof(tmp_path, monkeypatch):
-    monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("meta HPO was rejected after preprocessing fit"))
-    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("meta HPO was rejected after model fit"))
-    with pytest.raises(Exception, match="the model reads the predictions of other models"):
-        _run(_data(), tmp_path, meta_hpo=True)
+def test_the_search_of_the_last_model_chooses_as_its_parameters_written_one_by_one(tmp_path):
+    """Two trials on a grid, which each fold and the final fit repeat on their own table."""
+    result = _run(_data(), tmp_path / "search", meta_hpo=True)
+    again = _run(_data(), tmp_path / "again", meta_hpo=True)
+    poisoned = _run(_data(poison=True), tmp_path / "poisoned", meta_hpo=True)
+    plain = _run(_data(), tmp_path / "plain")
+    assert result.cv_best_score == again.cv_best_score
+    # The rows of the first fold are its validation rows: its models and its search never read them.
+    first = [run.filter(partition="val", fold_id="fold0", model_name=run.cv_best["model_name"])[0]["y_pred"] for run in (result, poisoned)]
+    np.testing.assert_allclose(*map(np.ravel, first), rtol=1e-9)
+    # The best of the two values is as good as the one that the plain recipe writes, which is one of them.
+    assert result.cv_best_score == pytest.approx(plain.cv_best_score, rel=0.05)
 
 
 def test_classification_uses_real_source_predictions_and_native_selection(tmp_path):

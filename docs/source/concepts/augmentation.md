@@ -117,13 +117,12 @@ matters when several feature augmentation steps follow each other:
 
 | Action            | New views                                        | Earlier views                             |
 |-------------------|--------------------------------------------------|-------------------------------------------|
-| `"add"` (default) | Each transform applied to every active view      | Kept, and transformed by the next steps   |
+| `"add"` (default) | Each transform applied to every view             | Kept, and transformed by the next steps   |
 | `"extend"`        | Each transform applied to the first view only    | Kept, and transformed by the next steps   |
-| `"replace"`       | Each transform applied to every active view      | Kept in the model input, but no longer changed by the next steps |
+| `"replace"`       | Each transform applied to every view             | Dropped                                   |
 
-No action removes the raw spectra from the model input. To train on the
-transformed spectra only, write the transform as a plain step, or use
-`concat_transform`.
+With `"replace"` the model reads the new views only. Put `None` in the list to keep
+the raw spectra beside them.
 
 Feature augmentation is useful when you want a model to see both raw spectra
 and derived features (e.g., SNV-corrected, first-derivative) simultaneously,

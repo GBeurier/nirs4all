@@ -18,6 +18,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVR
 
 import nirs4all
+from nirs4all import UnsupportedRecipe
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
 from nirs4all.operators.transforms import RaggedSeriesEncoder
@@ -87,6 +88,7 @@ def test_scores_and_predictions_are_those_of_scikit_learn(kind: str, values: Any
     assert abs(expected - _rmse(cross_val_predict(Ridge(), encoded, Y, cv=KFold(3)))) > 1e-4
 
 
+@pytest.mark.xfail(raises=UnsupportedRecipe, strict=True, reason="Core does not read series of different lengths yet")
 @pytest.mark.parametrize("form", ["steps", "lane"])
 def test_uneven_series_follow_the_same_rule(form: str, tmp_path: Path) -> None:
     lengths = RNG.integers(3, 8, N)

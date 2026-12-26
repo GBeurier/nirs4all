@@ -28,7 +28,7 @@ what to change.
 
 | `dataset` | Example |
 | --- | --- |
-| A folder, or a configuration file | `"sample_data/regression"` |
+| A folder, or a configuration file | `"path/to/data"`, `"sample_data/regression.yaml"` |
 | Arrays | `(X, y)`: training rows only |
 | Arrays with a test set | `{"train_x": X, "train_y": y, "test_x": X_test, "test_y": y_test}` |
 | Arrays with metadata | `{"X": X, "y": y, "metadata": {"site": sites}}` |

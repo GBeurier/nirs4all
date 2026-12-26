@@ -140,7 +140,7 @@ def test_shared_branch_terminal_fits_and_replays_its_own_preprocessing(tmp_path,
         transforms = {"z-range": MinMaxScaler, "a-scale": StandardScaler}
     else:
         branches = [[{"class": "sklearn.preprocessing.StandardScaler"}]]
-        transforms = {"choice0": StandardScaler}
+        transforms = {"branch_0": StandardScaler}
     splitter = ShuffleSplit(n_splits=2, test_size=0.2, random_state=42)
     pipeline = [splitter, {"branch": branches}, {"model": Ridge(alpha=1.0)}]
     native = nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_artifacts=True, save_charts=False, verbose=0)
@@ -202,7 +202,7 @@ def test_model_before_a_feature_merge_is_an_extra_output(tmp_path) -> None:
         actual = [row for row in native_rows if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
         reference = [row for row in historical["rows"] if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
         actual.sort(key=lambda row: row["branch_name"])
-        assert [row["branch_name"] for row in actual] == ["choice0", "choice1"]
+        assert [row["branch_name"] for row in actual] == ["branch_0", "branch_1"]
         for row, expected in zip(actual, reference, strict=True):
             np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected["y_pred"]), atol=1e-5)
         ridge = {(row["partition"], str(row["fold_id"])): row for row in native_rows if row["model_name"] == "Ridge"}

@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `row["weights"]` gives the weight of each fold in the average `w_avg`.
 - `describe_variants(recipe)` of `nirs4all_core.generator`, and `nirs4all recipe-variants`, say what each variant
   of a recipe changes from the first one, without a run.
+### Recipes and messages
+
+- `finetune_params` on a `MetaModel` searches the parameters of its model in each fold.
+- `nirs4all.run` takes a recipe in the form of the workspace, `{"schema": ..., "dsl": ...}`, and
+  `save_recipe` takes Python objects.
+- `{"model": {"_or_": [MetaModel(...), MetaModel(...)]}}` runs, with or without a merge before it.
+- `MultimodalRegressor` and `MultimodalClassifier` take a transform with a sparse result, as `OneHotEncoder()`.
 
 ### Metrics and forms of 1.10
 
