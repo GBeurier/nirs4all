@@ -53,7 +53,9 @@ nirs4all_workspace <- function(path, operation, ..., read_only = FALSE) {
   if (!is.null(fields$pipeline)) fields$pipeline <- .nirs4all_write(fields$pipeline)
   request <- c(list(schema = "nirs4all.native-workspace.v1", read_only = read_only,
                     operation = c(list(name = operation), fields[setdiff(names(fields), pins)])), fields[pins])
-  answer <- .nirs4all_call("workspace", list(workspace = .nirs4all_full_path(path)), request)
+  # Only the operations that predict need the library of Methods.
+  options <- list(workspace = .nirs4all_full_path(path), methods_library = .nirs4all_library(needed = FALSE))
+  answer <- .nirs4all_call("workspace", options, request)
   if (is.list(answer$result)) structure(answer$result, revision = answer$revision, workspace_id = answer$workspace_id) else answer$result
 }
 

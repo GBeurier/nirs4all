@@ -8,8 +8,9 @@
   path
 }
 
-.nirs4all_library <- function() {
+.nirs4all_library <- function(needed = TRUE) {
   path <- Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH"))
+  if (!nzchar(path) && !needed) return(NULL)
   if (!nzchar(path)) stop("set N4M_LIBRARY_PATH to the library of nirs4all-methods, `libn4m`", call. = FALSE)
   path
 }

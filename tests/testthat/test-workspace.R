@@ -27,6 +27,9 @@ test_that("a run keeps its scores, its model and its charts, and the workspace m
   expect_identical(rows[[1L]]$run_id, run$run_id)
   predicted <- function(model) suppressWarnings(nirs4all_predict(model, example$new))$y_pred
   expect_identical(predicted(nirs4all_model(workspace, run$run_id)), predicted(run))
+  direct <- nirs4all_workspace(workspace, "predict_matrix", run_id = run$run_id, x = unname(example$new),
+                               sample_ids = paste0("new", seq_len(nrow(example$new))), read_only = TRUE)
+  expect_equal(unlist(direct$y_pred), predicted(run))
   packed <- file.path(place, "packed.n4a")
   nirs4all_workspace(workspace, "pack", destination = packed)
   moved <- nirs4all_import_workspace(packed, file.path(place, "moved"))
