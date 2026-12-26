@@ -1020,8 +1020,8 @@ pipeline. The Core CLI validates the stack recipe and its fit inputs.
 
 ## Explain a model
 
-`explain_pipeline` gives the SHAP values of the predictions of a model, for each row and each
-group of columns. Methods computes them (`diagnostics.explain`) from the predictions of the
+`explain_pipeline` says how much each group of columns moves the prediction of a model, for
+each row: SHAP values, or those of LIME or occlusion. Methods computes them (`diagnostics.explain`) from the predictions of the
 complete pipeline, so every model has them, native or of a host language.
 
 ```python
@@ -1036,16 +1036,18 @@ In JavaScript it is `model.explain(X, { explain: { group_width: 10 } })`, in Oct
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `method` | `auto` | `linear` for a pipeline whose steps are all affine, else `permutation`. `kernel` and `exact` (16 groups at most) are the other ones |
+| `method` | `auto` | `linear` for a pipeline whose steps are all affine, else `permutation`. `kernel` and `exact` (16 groups at most) also give SHAP values. `lime` gives the coefficients of a local ridge model on random masks of the groups, and `occlusion` the change of the prediction when one group is hidden |
 | `baseline` | `background` | What replaces the hidden columns: the background rows, their `mean`, or a line between the visible neighbours (`interpolate`) |
 | `n_background`, `background_indices` | 100 | The number of background rows, drawn with `seed` among all rows or among the ones that you name |
 | `sample_indices` | all | The rows to explain |
 | `group_width`, `group_ranges` | see below | The columns that move together |
-| `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` and `kernel` |
+| `n_permutations`, `n_coalitions`, `seed` | 10, automatic, 91 | The draws of `permutation` (`n_permutations`), `kernel` and `lime` (`n_coalitions`) |
+| `lime_kernel_width`, `lime_ridge` | automatic, 1 | The width of the kernel that weighs the masks of `lime` (0: `0.75 * sqrt(groups)`), and the penalty on its coefficients |
 | `output` | the first | The target or the class that the summary is about, by its index or its name. The values are given for all of them |
 
-- The answer has the schema `nirs4all.explanation.v1`. The values of a row and its base value
-  add up to its prediction.
+- The answer has the schema `nirs4all.explanation.v1`. The SHAP values of a row and its base
+  value add up to its prediction. Those of `lime` and `occlusion` do not (`additive` is false),
+  and the base value of `lime` is the intercept of its local model.
 - `linear` is exact and gives one value for each column. The sampled methods read groups of 20
   columns when there are more than 20 columns, and a warning says so. A group never holds
   columns of two sources.

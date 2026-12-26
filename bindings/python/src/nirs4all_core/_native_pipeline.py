@@ -142,13 +142,14 @@ class NativePipeline:
     ) -> dict[str, Any]:
         """Explain how much each group of columns moves the prediction of each row.
 
-        The numbers are SHAP values of Methods, from the predictions of the complete pipeline,
+        The numbers come from Methods and the predictions of the complete pipeline,
         and the answer is a ``nirs4all.explanation.v1`` record. The rows are given as for
         `predict`. The options are ``method`` (``auto``, ``linear``, ``permutation``,
-        ``kernel`` or ``exact``), ``baseline`` (``background``, ``mean`` or ``interpolate``),
+        ``kernel``, ``exact``, ``lime`` or ``occlusion``), ``baseline`` (``background``, ``mean`` or
+        ``interpolate``),
         ``n_background``, ``background_indices``, ``sample_indices``, ``group_width`` or
-        ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``seed``, ``output`` and
-        ``feature_names``.
+        ``group_ranges``, ``n_permutations``, ``n_coalitions``, ``lime_kernel_width``,
+        ``lime_ridge``, ``seed``, ``output`` and ``feature_names``.
         """
         record = self._rows(_cells(x), dataset, sample_ids, metadata) | {"options": options}
         return self._ask("explain", record, methods_library_path, cli)

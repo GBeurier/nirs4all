@@ -25,11 +25,12 @@ export interface NativeStackRequest { stack: NativeStackRecipe; pipeline?: never
 export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; }
 /** Without `method`, an affine pipeline is explained by its coefficients and another one by random orders of its columns. */
 export interface ExplainOptions {
-  method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact';
+  method?: 'auto' | 'linear' | 'permutation' | 'kernel' | 'exact' | 'lime' | 'occlusion';
   /** What replaces the hidden columns. */
   baseline?: 'background' | 'mean' | 'interpolate';
   sample_indices?: number[]; background_indices?: number[]; n_background?: number;
   n_permutations?: number; n_coalitions?: number; seed?: number;
+  lime_kernel_width?: number; lime_ridge?: number;
   group_width?: number; group_ranges?: [number, number][];
   /** A target or a class, by its index or its name. */
   output?: number | string; feature_names?: string[];

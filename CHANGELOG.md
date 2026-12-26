@@ -2,6 +2,8 @@
 
 ## [0.11.0] - Unreleased
 
+- An explanation can use `lime` and `occlusion`, with `lime_kernel_width` and `lime_ridge`, in every
+  language. Before, a recipe had the SHAP methods only.
 - A model in each list of a branch by source, without a merge or with `merge: auto` as the last
   step, is one candidate for each source. The file of the winner reads its source alone: new rows
   need neither the other sources nor a dataset record, and one matrix is enough.
