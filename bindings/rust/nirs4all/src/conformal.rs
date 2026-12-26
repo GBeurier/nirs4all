@@ -46,6 +46,8 @@ pub struct ResolvedUncertaintyCohort {
     pub source_id: String,
     pub diagnostics: BTreeMap<String, Value>,
     pub dataset_package: Option<DatasetPackage>,
+    /// What the user has to know about the bands of the rows.
+    pub warnings: Vec<String>,
 }
 
 fn uncertainty_package(archive: &LoadedNativePackage) -> Result<PortablePredictorPackage, String> {
@@ -81,6 +83,7 @@ pub fn resolve_uncertainty_cohort(
         return Err("uncertainty requires one numeric target".into());
     }
     let source_id = source_id.to_string();
+    let mut warnings = Vec::new();
     let (sample_ids, x, relations, dataset_package, diagnostics) = match input {
         UncertaintyCohortInput::Dataset {
             record,
@@ -89,15 +92,23 @@ pub fn resolve_uncertainty_cohort(
             if requested.is_some_and(|requested| requested != source_id) {
                 return Err("uncertainty source differs from the frozen predictor".into());
             }
-            let normalized = nirs4all_io_crate::core::public_dataset::normalize_dataset(record)?;
+            let mut normalized =
+                nirs4all_io_crate::core::public_dataset::normalize_dataset(record)?;
             validate_independent_record(&normalized)?;
-            let raw = &normalized["dataset"];
             let expected = pkg
                 .template
                 .campaign
                 .metadata
                 .get("raw_source_schema")
                 .ok_or("structured uncertainty requires an archived input schema")?;
+            let sources = normalized["dataset"]["sources"].as_array_mut();
+            for source in sources.into_iter().flatten() {
+                if source["name"] == source_id {
+                    use nirs4all_io_crate::core::bands::take_training_bands;
+                    warnings.extend(take_training_bands(source, expected)?);
+                }
+            }
+            let raw = &normalized["dataset"];
             let schema = nirs4all_io_crate::core::public_dataset::public_source_schema(
                 &normalized,
                 &source_id,
@@ -190,6 +201,7 @@ pub fn resolve_uncertainty_cohort(
         source_id,
         diagnostics,
         dataset_package,
+        warnings,
     })
 }
 
@@ -321,7 +333,7 @@ pub fn calibrate_archive_from_file(
         data_provider: &provider,
         artifact_store: &artifacts,
         data_envelopes: &envelopes,
-        warnings: vec![],
+        warnings: cohort.warnings,
         diagnostics: cohort.diagnostics,
     })
     .map_err(|e| e.to_string())?;

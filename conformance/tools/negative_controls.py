@@ -349,6 +349,14 @@ def c_fold_membership(o):
     a[0], b[0] = b[0], a[0]
 
 
+def c_unit_score_by_row(o):
+    # The report of the units gives the score of the rows, where a unit of four rows counts four times.
+    reports = [r for r in outcome(o["fit"])["score_set"]["reports"] if r["partition"] == "validation" and r["fold_id"] == "avg"]
+    by_row = {r["variant_id"]: r["metrics"] for r in reports if r["level"] == "sample"}
+    for report in reports:
+        report["metrics"] = by_row[report["variant_id"]]
+
+
 def c_unit_separated(o):
     # A consistent exchange of two rows: only the unit labels show the leak.
     folds = outcome(o["fit"])["effective_plan"]["fold_set"]["folds"][:2]
@@ -745,6 +753,7 @@ CONTROLS = [
     ("native.classification.pls_logistic", "Two replayed probability rows exchanged", c_replay_rows, ["replay.probabilities.argmax_is_label", "replay.probabilities.values_by_id"]),
     ("native.classification.pls_logistic", "Replay without probabilities", c_replay_probabilities_missing, ["replay.probabilities.simplex", "replay.probabilities.values_by_id"]),
     ("native.classification.pls_logistic", "Probability + 1e-6", c_probability_value, ["probabilities.simplex", "probabilities.values_by_id"]),
+    ("native.groups.hidden_units_declared_folds", "Scores by row", c_unit_score_by_row, ["scores.rmse"]),
     ("native.groups.hidden_units_declared_folds", "Two rows of different units exchanged between folds", c_unit_separated, ["fit_scope.recorded_folds", "fit_scope.groups_not_split"]),
     ("native.splitter.spxy_group_fold", "Recorded fold membership swapped between two folds", c_fold_membership, ["fit_scope.recorded_folds", "fit_scope.groups_not_split"]),
     ("native.splitter.kennard_stone", "Holdout refitted on every row", c_holdout_refit, ["fit_scope.refit_population"]),

@@ -21,6 +21,7 @@ use crate::n4a_owner_native::recipe_record;
 use crate::n4m_roles::recipe_step;
 use crate::native_methods_replay::configure_methods_runtime_for_source;
 use crate::pipeline_uncertainty::{training_samples, Observed, Points};
+use crate::pipeline_workflow::dsl_sources::with_training_bands;
 use crate::pipeline_workflow::{retrain_pipeline, FittedPipeline};
 
 const KINDS: &str =
@@ -489,6 +490,18 @@ pub fn robustness_pipeline(
             .collect::<BTreeSet<_>>()
     };
     let mut opened = FittedPipeline::open(model, library, run_id)?;
+    // A scenario changes the columns in their order, which is the one of the model.
+    let signed = &opened.package().template.campaign.metadata;
+    let signed = signed.get("raw_source_schema").cloned().unwrap_or_default();
+    let mut warnings = Vec::new();
+    let datasets = std::iter::once(&mut audit.dataset)
+        .chain(audit.calibration.as_mut().map(|cohort| &mut cohort.dataset))
+        .chain(&mut request.training);
+    for dataset in datasets {
+        let read = with_training_bands(&model["config"], &signed, dataset)?;
+        *dataset = read.0;
+        warnings.extend(read.1);
+    }
     let cohort = audit.calibration.as_ref().map(|cohort| &cohort.dataset);
     let trained = known(model, &opened);
     let rows = cohort
@@ -544,7 +557,9 @@ pub fn robustness_pipeline(
         result["scenario"] = json!(scenario);
         results.push(result);
     }
-    Ok(audit.report(reference, results))
+    let mut report = audit.report(reference, results);
+    report["warnings"] = json!(warnings);
+    Ok(report)
 }
 
 /// Predictions that a host made with its own model.

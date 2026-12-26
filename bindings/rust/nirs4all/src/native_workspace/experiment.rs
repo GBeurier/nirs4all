@@ -494,15 +494,14 @@ pub(super) fn predict_matrix(
         use crate::pipeline_workflow::dsl_sources::{matrix_rows, new_rows, with_unread};
         let config = recipe.config(campaign, recipe.bindings(campaign)?.1);
         let config = with_unread(config, &package.template.graph);
+        let signed = campaign.metadata.get("raw_source_schema");
+        let signed = signed.unwrap_or(&Value::Null);
         let rows = match rows {
-            Rows::Dataset(dataset) => {
-                let signed = campaign.metadata.get("raw_source_schema");
-                new_rows(&config, signed.unwrap_or(&Value::Null), &dataset)?
-            }
+            Rows::Dataset(dataset) => new_rows(&config, signed, &dataset)?,
             Rows::Matrix(x, ids, metadata) => {
                 let x = crate::native_methods_replay::matrix_from_rows(x, "prediction X");
                 let x = x.map_err(|e| e.to_string())?;
-                matrix_rows(&config, ids, x, metadata.unwrap_or_default())?
+                matrix_rows(&config, signed, ids, x, metadata.unwrap_or_default())?
             }
         };
         crate::pipeline_workflow::FittedPipeline::of_package(package.clone(), library, &run_id)?

@@ -10,8 +10,8 @@ data: data/native_spectra_hidden_units.json
 operations: [fit]
 recipe:
   steps:
-    - {method_id: preprocessing.scatter.msc, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.regularized.weighted_pls, role: regressor, params: {n_components: 4}}
   candidates:
     - {}
 # Every row has its own group. Only the unit shows that two rows are repetitions.
