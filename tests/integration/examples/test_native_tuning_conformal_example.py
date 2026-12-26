@@ -11,6 +11,7 @@ import numpy as np
 from nirs4all_core import open_workspace
 
 import nirs4all
+from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 
 
 def _assert_native_history(
@@ -22,20 +23,21 @@ def _assert_native_history(
         ("tuning", output["result"].run.tuning_id, tuning, nirs4all.load_workspace_tuning_result,
          {"tuning_fingerprint": tuning.tuning.fingerprint, "score_scope": "original_objective"}),
         ("conformal", conformal_id, calibration, nirs4all.load_workspace_calibrated_result,
-         {"artifact_fingerprint": calibration.artifact.fingerprint}),
+         {}),
     )
     assert not (path / "store.sqlite").exists()
     with open_workspace(path) as workspace:
         for kind, record_id, result, load, provenance in expected:
             profile = f"nirs4all.python.{kind}-result.v1"
+            fingerprint = result.fingerprint if kind == "tuning" else tcv1_sha256(result)
             record = workspace.record(profile, record_id)
             assert record is not None
-            assert (record["profile"], record["record_id"], record["fingerprint"]) == (profile, record_id, result.fingerprint)
+            assert (record["profile"], record["record_id"], record["fingerprint"]) == (profile, record_id, fingerprint)
             assert workspace.records(profile) == [record]
             document = json.loads(record["payload_json"])
             assert document["provenance"] == provenance
-            assert document["result"] == result.to_dict()
-            assert load(path, result.fingerprint).to_dict() == result.to_dict()
+            assert document["result"] == (result.to_dict() if kind == "tuning" else {"fingerprint": fingerprint, "calibration": result})
+            assert load(path, fingerprint) == result
 
 
 def test_u09_native_tuning_conformal_example_roundtrips_workspace(tmp_path: Path) -> None:
@@ -55,18 +57,14 @@ def test_u09_native_tuning_conformal_example_roundtrips_workspace(tmp_path: Path
     assert output["result"].run.tuning_result.trials[0].diagnostics["score_extractor"] == "conformal_temporary_calibration"
     assert output["result"].run.tuning_result.trials[0].diagnostics["final_calibration_scope"] == "unmodified_by_score_data"
     assert output["restored_tuning"].to_dict() == output["result"].run.tuning_result.to_dict()
-    assert output["restored_conformal"].fingerprint == output["result"].calibrated.metadata["calibrated_result_fingerprint"]
+    assert output["restored_conformal"] == output["result"].calibration
     assert output["replayed_prediction"].conformal_guarantee_status is not None
     assert output["replayed_prediction"].conformal_guarantee_status["status"] == "active"
-    np.testing.assert_array_equal(output["replayed_prediction"].sample_indices, ["pred-003", "pred-004"])
-    assert output["typed_direct_calibration"].artifact.predictor_fingerprint == "u09-typed-direct"
-    assert output["typed_direct_calibration"].artifact.calibration_cohort.sample_ids == (
-        "cal-001",
-        "cal-002",
-        "cal-003",
-        "cal-004",
-    )
-    assert output["typed_direct_calibration"].sample_ids == ("typed-pred-001",)
+    assert output["replayed_prediction"].sample_ids == ["pred-003", "pred-004"]
+    direct = output["direct_calibration"]
+    assert direct["sample_ids"] == ["cal-001", "cal-002", "cal-003", "cal-004"]
+    # The residuals are 0.2, 0.2, 0.3 and 0.3, and the rank of four units at 80% is ceil(5 * 0.8) = 4.
+    assert round(direct["calibrators"][0]["[]"]["radii"][0]["value"], 12) == 0.3
     _assert_native_history(tmp_path / "workspace", output, conformal_id="u09-conformal")
 
 
@@ -84,9 +82,9 @@ def test_u10_native_pls_conformal_robustness_example_roundtrips_workspace(tmp_pa
     assert output["result"].run.tuning_id == "u10-native-pls-tuning"
     assert output["result"].run.tuning_best_params == {"model.n_components": 2}
     assert output["restored_tuning"].to_dict() == output["result"].run.tuning_result.to_dict()
-    assert output["restored_conformal"].fingerprint == output["result"].calibrated.metadata["calibrated_result_fingerprint"]
+    assert output["restored_conformal"] == output["result"].calibration
     assert output["replayed_prediction"].conformal_guarantee_status["status"] == "active"
-    np.testing.assert_array_equal(output["replayed_prediction"].sample_indices, ["pls-pred-003", "pls-pred-004"])
+    assert output["replayed_prediction"].sample_ids == ["pls-pred-003", "pls-pred-004"]
     assert output["restored_robustness"] == output["robustness_report"]
     assert nirs4all.robustness_rows(output["robustness_report"])["scenario"].unique().tolist() == ["unchanged", "spectral_offset:0.1", "spectral_noise:0.05"]
     _assert_native_history(tmp_path / "pls-workspace", output, conformal_id="u10-pls-conformal")

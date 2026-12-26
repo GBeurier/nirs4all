@@ -16,6 +16,7 @@ from sklearn.model_selection import KFold, cross_val_predict
 import nirs4all
 from nirs4all.data import MergeReport, Predictions, SpectroDataset
 from nirs4all.pipeline.dagml.rt import RtError
+from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.storage import WorkspaceStore
 
 X = np.random.default_rng(4).normal(size=(30, 4))
@@ -225,20 +226,18 @@ def test_a_run_has_its_log_counts(workspace):
 
 
 def test_results_are_saved_loaded_and_listed_on_one_open_store(workspace):
-    calibrated = nirs4all.calibrate(
-        y_true=[1.0, 2.0, 3.0, 4.0], y_pred_calibration=[0.5, 2.0, 3.0, 4.0], y_pred=[12.0, 3.0], coverage=0.5,
-        calibration_sample_ids=["c1", "c2", "c3", "c4"], prediction_sample_ids=["n1", "n2"],
-    )
+    calibrated = nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [0.5, 2.0, 3.0, 4.0], ["c1", "c2", "c3", "c4"], coverages=0.5, training_ids=())
     report = nirs4all.robustness(DummyRegressor().fit([[0.0]], [3.0]), ([[1.0], [2.0]], [12.0, 3.5]))
     with WorkspaceStore(workspace) as store:
         run_id = store.list_runs()["run_id"][0]
         key = store.save_conformal_result(calibrated, name="oven", run_id=run_id, conformal_id="oven-1")
         other = store.save_robustness_result(report, conformal_id=key)
-        assert store.load_conformal_result(key).to_dict() == calibrated.to_dict()
-        assert store.load_conformal_result(calibrated.fingerprint).to_dict() == calibrated.to_dict()
+        assert store.load_conformal_result(key) == calibrated
+        assert store.load_conformal_result(tcv1_sha256(calibrated)) == calibrated
         assert store.load_robustness_result(other) == report
         (row,) = store.list_conformal_results().to_dicts()
         assert (row["conformal_id"], row["name"], row["run_id"]) == ("oven-1", "oven", run_id)
+        assert (row["coverages"], row["guarantee"]) == ("[0.5]", "active")
         assert store.list_robustness_results()["conformal_id"].to_list() == ["oven-1"]
         assert store.list_tuning_results().is_empty()
         with pytest.raises(KeyError, match="not found"):

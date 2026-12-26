@@ -16,7 +16,6 @@ from uuid import uuid4
 from ._fields import canonical_optional_id, strict_json_mapping
 
 if TYPE_CHECKING:
-    from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
     from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
 
     from .store import WorkspaceStore
@@ -84,7 +83,7 @@ def read_result(path: str | Path, kind: Literal["tuning"], key: str) -> TuningRe
 
 
 @overload
-def read_result(path: str | Path, kind: Literal["conformal"], key: str) -> CalibratedRunResult: ...
+def read_result(path: str | Path, kind: Literal["conformal"], key: str) -> dict[str, Any]: ...
 
 
 @overload
@@ -93,7 +92,7 @@ def read_result(path: str | Path, kind: Literal["robustness"], key: str, *, pin:
 
 def read_result(
     path: str | Path, kind: ResultKind, key: str, *, pin: dict[str, Any] | None = None,
-) -> TuningResult | CalibratedRunResult | dict[str, Any]:
+) -> TuningResult | dict[str, Any]:
     """Verify a result by exact ID or by fingerprint in revision order."""
     from nirs4all_core import native_workspace
 
@@ -159,7 +158,7 @@ def _decode_result(kind: ResultKind, record: dict[str, Any], *, expected_fingerp
     return document
 
 
-def _verify_result(kind: ResultKind, document: dict[str, Any]) -> TuningResult | CalibratedRunResult | dict[str, Any]:
+def _verify_result(kind: ResultKind, document: dict[str, Any]) -> TuningResult | dict[str, Any]:
     payload = document["result"]
     provenance = document["provenance"]
     if kind == "tuning":
@@ -172,20 +171,12 @@ def _verify_result(kind: ResultKind, document: dict[str, Any]) -> TuningResult |
             raise ValueError("workspace tuning result has an unknown score scope")
         return study
 
-    if kind == "conformal":
-        from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
-
-        calibrated = CalibratedRunResult.from_dict(payload)
-        if provenance.get("artifact_fingerprint") != calibrated.artifact.fingerprint:
-            raise ValueError("workspace conformal artifact fingerprint mismatch")
-        return calibrated
-
     from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 
-    report = cast(dict[str, Any], payload["report"])
-    if tcv1_sha256(report) != payload["fingerprint"]:
-        raise ValueError("the workspace robustness report was changed after it was saved")
-    return report
+    saved = cast(dict[str, Any], payload["calibration" if kind == "conformal" else "report"])
+    if tcv1_sha256(saved) != payload["fingerprint"]:
+        raise ValueError(f"the workspace {kind} result was changed after it was saved")
+    return saved
 
 
 def list_result_rows(path: str | Path, kind: ResultKind, *, limit: int, offset: int) -> list[dict[str, Any]]:
@@ -243,14 +234,12 @@ def _result_row(kind: ResultKind, key: str, document: dict[str, Any]) -> dict[st
             result_json=_compact_result_json(payload),
         )
     elif kind == "conformal":
-        artifact = payload["artifact"]
+        calibration = payload["calibration"]
         row.update(
             prediction_id=labels.get("prediction_id"),
-            artifact_fingerprint=artifact["fingerprint"],
-            target_name=artifact["target_name"],
-            coverages=json.dumps([interval["coverage"] for interval in payload["prediction"]["intervals"]]),
-            artifact_json=_compact_result_json(artifact),
-            result_json=_compact_result_json(payload),
+            coverages=json.dumps(calibration["options"]["coverages"]),
+            guarantee=calibration["guarantee"],
+            calibration_json=_compact_result_json(calibration),
         )
     else:
         row.update(

@@ -46,8 +46,8 @@ _COLUMNS: dict[str, tuple[str, ...]] = {
     "logs": ("log_id", "pipeline_id", "step_idx", "operator_class", "event", "duration_ms", "message", "details", "level", "created_at"),
     "projects": ("project_id", "name", "description", "color", "created_at", "updated_at"),
     "conformal_results": (
-        "conformal_id", *_LABELS, "prediction_id", "artifact_fingerprint", "result_fingerprint", "target_name", "coverages",
-        "artifact_json", "result_json", "metadata", "created_at",
+        "conformal_id", *_LABELS, "prediction_id", "result_fingerprint", "coverages", "guarantee", "calibration_json",
+        "metadata", "created_at",
     ),
     "tuning_results": (
         "tuning_id", *_LABELS, "tuning_fingerprint", "result_fingerprint", "engine", "metric", "direction", "best_value", "n_trials",

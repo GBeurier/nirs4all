@@ -246,45 +246,6 @@ class TestCLISubcommandHelp:
         exit_code = invoke_cli(["workspace", "conformal", "predict", "--help"])
         assert exit_code == 0
 
-    def test_workspace_conformal_show_as_predict_result_outputs_provenance_json(self, tmp_path, capsys):
-        """CLI can inspect a stored conformal result through the PredictResult payload."""
-        import nirs4all
-
-        workspace = tmp_path / "workspace"
-        nirs4all.calibrate(
-            y_true=[1.0, 2.0, 3.0, 4.0],
-            y_pred_calibration=[1.0, 2.0, 3.0, 4.0],
-            y_pred=[10.0, 20.0],
-            calibration_sample_ids=["c1", "c2", "c3", "c4"],
-            prediction_sample_ids=["p1", "p2"],
-            coverage=0.8,
-            result_metadata={
-                "tuning_calibration_source": {
-                    "source": "tuning.winner",
-                    "score_data_role": "hpo_objective_only",
-                    "score_data_used": False,
-                }
-            },
-            workspace_path=workspace,
-            workspace_conformal_id="cal-main",
-        )
-
-        exit_code = invoke_cli(["workspace", "conformal", "show", "cal-main", "--workspace", str(workspace), "--as-predict-result", "--json"])
-        payload = json.loads(capsys.readouterr().out)
-
-        assert exit_code == 0
-        assert payload["y_pred"] == [10.0, 20.0]
-        assert payload["sample_ids"] == ["p1", "p2"]
-        assert payload["intervals"]["0.8"]["lower"] == [10.0, 20.0]
-        assert payload["calibrated_result_fingerprint"]
-        assert payload["conformal_guarantee_status"]["status"] == "active"
-        assert payload["calibration_replay_source"]["kind"] == "explicit_replayed_arrays"
-        assert payload["tuning_calibration_source"] == {
-            "source": "tuning.winner",
-            "score_data_role": "hpo_objective_only",
-            "score_data_used": False,
-        }
-
     def test_workspace_robustness_help(self):
         """Test that 'workspace robustness --help' exits cleanly."""
         exit_code = invoke_cli(["workspace", "robustness", "--help"])
@@ -320,11 +281,6 @@ class TestCLISubcommandHelp:
         import nirs4all
 
         workspace = tmp_path / "workspace"
-        calibration = {
-            "dataset_backed": False, "kind": "predict_result", "requires_model_replay": False,
-            "route": "PredictResult", "version": 1,
-        }
-        tuning = {"score_data_role": "hpo_objective_only", "score_data_used": False, "source": "tuning.winner"}
         ready = nirs4all.save_workspace_predict_result(
             workspace, nirs4all.PredictResult(y_pred=np.array([1.0, 2.0]), model_name="PLS"),
             dataset_name="wheat", X=np.array([[0.1, 0.2], [0.3, 0.4]]),
@@ -332,8 +288,6 @@ class TestCLISubcommandHelp:
                 "robustness_evidence": {
                     "X": "prediction_arrays.X", "predictor_bundle": "artifacts/pls.n4a", "publisher": "test",
                 },
-                "calibration_replay_source": calibration,
-                "tuning_calibration_source": tuning,
             },
         )
         missing = nirs4all.save_workspace_predict_result(
@@ -349,12 +303,6 @@ class TestCLISubcommandHelp:
         by_id = {row["prediction_id"]: row for row in payload["predictions"]}
         assert by_id[ready]["ready"] is True
         assert by_id[ready]["publisher"] == "test"
-        assert by_id[ready]["calibration_replay_source"]["kind"] == "predict_result"
-        assert by_id[ready]["tuning_calibration_source"] == {
-            "score_data_role": "hpo_objective_only",
-            "score_data_used": False,
-            "source": "tuning.winner",
-        }
         assert by_id[ready]["spectral_replay_evidence_status"]["status"] == "ready_for_spectral_replay"
         assert by_id[missing]["ready"] is False
         assert by_id[missing]["spectral_replay_evidence_status"]["missing"] == [
@@ -682,44 +630,27 @@ class TestCLIWorkspaceNativeArtifacts:
         import nirs4all
 
         workspace = tmp_path / "workspace"
-        calibrated = nirs4all.calibrate(
-            y_true=[1.0, 2.0, 3.0, 4.0],
-            y_pred_calibration=[0.9, 2.2, 2.6, 4.3],
-            y_pred=[10.0, 20.0],
-            calibration_sample_ids=["c1", "c2", "c3", "c4"],
-            prediction_sample_ids=["p1", "p2"],
-            coverage=0.8,
-            workspace_path=workspace,
-            workspace_conformal_id="cli-conformal",
-            workspace_name="CLI conformal",
-        )
+        calibrated = nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [0.9, 2.2, 2.6, 4.3], ["c1", "c2", "c3", "c4"], coverages=0.8, training_ids=())
+        nirs4all.save_workspace_calibrated_result(workspace, calibrated, conformal_id="cli-conformal", name="CLI conformal")
 
         capsys.readouterr()
         assert invoke_cli(["workspace", "conformal", "list", "--workspace", str(workspace), "--json"]) == 0
         listed = json.loads(capsys.readouterr().out)
         assert listed[0]["conformal_id"] == "cli-conformal"
-        assert listed[0]["result_fingerprint"] == calibrated.fingerprint
+        assert (listed[0]["coverages"], listed[0]["guarantee"]) == ("[0.8]", "active")
 
         assert invoke_cli(["workspace", "conformal", "show", "cli-conformal", "--workspace", str(workspace), "--json"]) == 0
-        shown = json.loads(capsys.readouterr().out)
-        assert shown["fingerprint"] == calibrated.fingerprint
-        assert shown["sample_ids"] == ["p1", "p2"]
+        assert json.loads(capsys.readouterr().out) == calibrated
+        assert invoke_cli(["workspace", "conformal", "export", "cli-conformal", "--workspace", str(workspace)]) == 0
+        assert json.loads(capsys.readouterr().out) == calibrated
 
     def test_workspace_conformal_predict_json(self, tmp_path, capsys):
         """CLI can apply a persisted conformal calibrator to new point predictions."""
         import nirs4all
 
         workspace = tmp_path / "workspace"
-        nirs4all.calibrate(
-            y_true=[1.0, 2.0, 3.0, 4.0],
-            y_pred_calibration=[0.9, 2.2, 2.6, 4.3],
-            y_pred=[10.0],
-            calibration_sample_ids=["c1", "c2", "c3", "c4"],
-            prediction_sample_ids=["p0"],
-            coverage=0.8,
-            workspace_path=workspace,
-            workspace_conformal_id="cli-conformal",
-        )
+        calibrated = nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [0.9, 2.2, 2.6, 4.3], ["c1", "c2", "c3", "c4"], coverages=0.8, training_ids=())
+        nirs4all.save_workspace_calibrated_result(workspace, calibrated, conformal_id="cli-conformal", name="CLI conformal")
 
         capsys.readouterr()
         exit_code = invoke_cli(
@@ -751,16 +682,8 @@ class TestCLIWorkspaceNativeArtifacts:
         import nirs4all
 
         workspace = tmp_path / "workspace"
-        nirs4all.calibrate(
-            y_true=[1.0, 2.0, 3.0, 4.0],
-            y_pred_calibration=[0.9, 2.2, 2.6, 4.3],
-            y_pred=[10.0],
-            calibration_sample_ids=["c1", "c2", "c3", "c4"],
-            prediction_sample_ids=["p0"],
-            coverage=0.8,
-            workspace_path=workspace,
-            workspace_conformal_id="cli-conformal",
-        )
+        calibrated = nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [0.9, 2.2, 2.6, 4.3], ["c1", "c2", "c3", "c4"], coverages=0.8, training_ids=())
+        nirs4all.save_workspace_calibrated_result(workspace, calibrated, conformal_id="cli-conformal", name="CLI conformal")
 
         exit_code = invoke_cli(
             [

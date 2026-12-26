@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,16 @@ class LabelledRows:
     sample_ids: list[str]
     metadata: dict[str, list[Any]] = field(default_factory=dict)
     spectro: SpectroDataset | None = None
+    selector: dict[str, Any] = field(default_factory=dict)
+    unit: str | None = None
+    """The column that names the physical sample of each row, when the dataset declares repeated scans."""
+    named: bool = True
+    """False when the names are only row numbers, which say nothing about the samples of another set."""
+
+    def read_numbers(self) -> None:
+        """For a regression: the numbers of text targets. A cell that is not a number has no measured value."""
+        if self.spectro is not None and self.y.dtype.kind in "OUS":
+            self.y = _column_of(with_measured_targets(self.spectro).y(self.selector, include_augmented=False))
 
     def record(self) -> dict[str, Any]:
         """The same rows as a public dataset record, which Core reads."""
@@ -53,7 +64,7 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
         names = data.get("sample_ids")
         ids = [f"{unnamed}{at}" for at in range(len(X))] if names is None else [str(name) for name in names]
         metadata = {str(name): np.asarray(cells).tolist() for name, cells in dict(data.get("metadata") or {}).items()}
-        return LabelledRows(X, y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y, ids, metadata)
+        return LabelledRows(X, _column_of(y), ids, metadata, named=names is not None)
     from nirs4all.pipeline.dagml.identity import mint_identity
 
     if not isinstance(data, SpectroDataset):
@@ -72,8 +83,20 @@ def labelled_rows(data: Any, selector: Mapping[str, Any] | None = None, unnamed:
     names = {row.sample_int: row.sample_id for row in mint_identity(data).identities}
     frame = data.metadata(chosen, include_augmented=False)
     metadata = {name: frame[name].to_list() for name in frame.columns}
-    return LabelledRows(X, y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y,
-                        [names[sample] for sample, origin in pairs if sample == origin], metadata, data)
+    return LabelledRows(X, _column_of(y), [names[sample] for sample, origin in pairs if sample == origin], metadata, data, chosen, data.repetition or data.specimen_column)
+
+
+def _column_of(y: np.ndarray) -> np.ndarray:
+    return y[:, 0] if y.ndim == 2 and y.shape[1] == 1 else y
+
+
+def named_rows(data: Any, selector: Mapping[str, Any] | None = None) -> LabelledRows:
+    """Rows for a model of ``nirs4all_core.run_pipeline``, which knows its training samples by name."""
+    rows = labelled_rows(data, selector)
+    if not rows.named or any(_GENERATED.match(name) for name in rows.sample_ids):
+        raise ValueError("name the samples of these rows, with sample_ids or dataset.set_identity_columns(sample_id=...): "
+                         "Core compares these names with those of the samples that trained the model")
+    return rows
 
 
 def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[[LabelledRows, np.ndarray], PredictResult]:
@@ -82,10 +105,13 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
     The matrix can differ from the spectra of its rows: these give the names and the wavelengths.
     """
     if hasattr(model, "predict") and not isinstance(model, RunResult):
+        from nirs4all.pipeline.dagml.pipeline_objective import _predict_with_optional_identity
+
         def ask(rows: LabelledRows, X: np.ndarray) -> PredictResult:
             classes = getattr(model, "classes_", None)
             scores = model.predict_proba(X) if classes is not None and hasattr(model, "predict_proba") else None
-            return PredictResult(y_pred=np.asarray(model.predict(X)), y_proba=scores, class_names=None if classes is None else list(classes))
+            values = _predict_with_optional_identity(model, X, sample_ids=rows.sample_ids, metadata=rows.metadata or None)
+            return PredictResult(y_pred=np.asarray(values), y_proba=scores, class_names=None if classes is None else list(classes))
         return ask
 
     def replay(rows: LabelledRows, X: np.ndarray) -> PredictResult:
@@ -98,6 +124,22 @@ def predictor(model: Any, workspace_path: str | Path | None = None) -> Callable[
         _matching_sample_ids(rows.sample_ids, _prediction_row_ids(result))
         return result
     return replay
+
+
+_GENERATED = re.compile(r"(?:n4a\.)?[0-9a-f]{64}(?=\.s\d+$)")
+
+
+def comparable(known: set[str] | None, *cohorts: LabelledRows) -> set[str] | None:
+    """The training samples ``known``, or ``None`` when they cannot be compared with the names of these rows.
+
+    A run on rows without names gives them names of its own, which are those of the same dataset only.
+    """
+    def sources(group: Iterable[str]) -> set[str]:
+        return {found[0] if (found := _GENERATED.match(name)) else "" for name in group}
+
+    if known is None or not all(rows.named and sources(rows.sample_ids) <= sources(known) for rows in cohorts):
+        return None
+    return known
 
 
 def training_samples(model: Any, workspace_path: str | Path | None = None) -> set[str] | None:

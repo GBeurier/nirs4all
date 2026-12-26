@@ -541,85 +541,13 @@ class TestPredictResult:
                 )
             },
             metadata={
-                "calibration_replay_source": {
-                    "dataset_backed": False,
-                    "kind": "replayed_arrays",
-                    "requires_model_replay": False,
-                    "route": "provided_arrays",
-                    "version": 1,
-                },
-                "conformal_guarantee_status": {
-                    "calibration_replay_source": {
-                        "dataset_backed": True,
-                        "kind": "dataset_predictor_bundle",
-                        "predictor_bundle": "model.n4a",
-                        "requires_model_replay": True,
-                        "route": "nirs4all.predict",
-                        "version": 1,
-                    },
-                    "coverage": [0.8],
-                    "effective_engine": "nirs4all.python.replayed_array_apply",
-                    "status": "active",
-                },
+                "conformal_guarantee_status": {"status": "active", "coverages": [0.8], "training_overlap": "none"},
             },
         )
 
         rendered = str(result)
 
         assert "Conformal guarantee: active" in rendered
-        assert "engine=nirs4all.python.replayed_array_apply" in rendered
-        assert "coverage=0.8" in rendered
-        assert result.calibration_replay_source == {
-            "dataset_backed": True,
-            "kind": "dataset_predictor_bundle",
-            "predictor_bundle": "model.n4a",
-            "requires_model_replay": True,
-            "route": "nirs4all.predict",
-            "version": 1,
-        }
-
-    def test_calibration_replay_source_falls_back_to_top_level_metadata(self):
-        """Test replay provenance remains available without a guarantee block."""
-        result = PredictResult(
-            y_pred=np.array([1.0]),
-            metadata={
-                "calibration_replay_source": {
-                    "dataset_backed": False,
-                    "kind": "replayed_arrays",
-                    "requires_model_replay": False,
-                    "route": "provided_arrays",
-                    "version": 1,
-                }
-            },
-        )
-
-        assert result.calibration_replay_source == {
-            "dataset_backed": False,
-            "kind": "replayed_arrays",
-            "requires_model_replay": False,
-            "route": "provided_arrays",
-            "version": 1,
-        }
-
-    def test_tuning_calibration_source_reads_direct_metadata(self):
-        """Test native tuning calibration provenance is exposed without nested dict access."""
-        result = PredictResult(
-            y_pred=np.array([1.0]),
-            metadata={
-                "tuning_calibration_source": {
-                    "source": "tuning.winner",
-                    "score_data_role": "hpo_objective_only",
-                    "score_data_used": False,
-                }
-            },
-        )
-
-        assert result.tuning_calibration_source == {
-            "source": "tuning.winner",
-            "score_data_role": "hpo_objective_only",
-            "score_data_used": False,
-        }
-
     def test_robustness_evidence_reads_direct_metadata(self):
         """Test published robustness evidence is exposed without nested dict access."""
         result = PredictResult(
@@ -795,8 +723,6 @@ class TestPredictResult:
         assert "intervals: Materialized conformal intervals keyed by coverage" in doc
         assert "interval_coverages: Materialized interval coverages" in doc
         assert "conformal_guarantee_status: Fail-loud guarantee metadata" in doc
-        assert "calibration_replay_source: Provenance for conformal calibration prediction replay" in doc
-        assert "tuning_calibration_source: Provenance for native tuning-driven calibration" in doc
         assert "robustness_evidence: Published robustness replay evidence metadata" in doc
         assert "spectral_replay_evidence_status: Fail-closed readiness diagnostic" in doc
         assert "from_prediction_record(record): Convert a workspace/store prediction record" in doc
@@ -1148,7 +1074,7 @@ class TestResultIntegration:
         )
         prediction_id = nirs4all.save_workspace_predict_result(
             workspace, original, dataset_name="wheat", model_classname="sklearn.cross_decomposition.PLSRegression",
-            metric="rmse", result_metadata={"tuning_calibration_source": {"source": "tuning.winner"}},
+            metric="rmse", result_metadata={"study": "oven"},
         )
         before = native_workspace(workspace, "list", read_only=True)
         with patch("joblib.load", side_effect=AssertionError("prediction evidence hydrated fitted state")):
@@ -1163,7 +1089,7 @@ class TestResultIntegration:
                 assert result.sample_ids == ["lot.2", "lot.1"]
                 assert result.model_name == "PLSRegression"
                 assert result.preprocessing_steps == ["SNV"]
-                assert result.tuning_calibration_source == {"source": "tuning.winner"}
+                assert result.metadata["result_metadata"]["study"] == "oven"
                 assert result.metadata["native_prediction"]["dataset_name"] == "wheat"
             with pytest.raises(KeyError, match="workspace prediction not found"):
                 nirs4all.load_workspace_predict_result(workspace, "missing-prediction")
@@ -1178,7 +1104,6 @@ class TestResultIntegration:
             metadata={
                 "X": X,
                 "robustness_evidence": {"predictor_bundle": "bundle.n4a"},
-                "tuning_calibration_source": {"source": "tuning.winner"},
             },
             sample_indices=np.asarray([10, 11], dtype=np.int64),
             model_name="PLSRegression",
@@ -1200,7 +1125,6 @@ class TestResultIntegration:
         np.testing.assert_allclose(restored.metadata["X"], X)
         assert restored.model_name == "PLSRegression"
         assert restored.preprocessing_steps == ["SNV"]
-        assert restored.tuning_calibration_source == {"source": "tuning.winner"}
         assert restored.robustness_evidence == {"predictor_bundle": "bundle.n4a"}
         assert restored.metadata["result_metadata"]["publisher"] == "nirs4all.save_workspace_predict_result"
         assert restored.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
@@ -1225,7 +1149,7 @@ class TestResultIntegration:
         else:
             kwargs["metadata"] = guarantee
 
-        with pytest.raises(ValueError, match=r"save_workspace_calibrated_result\(\)"):
+        with pytest.raises(ValueError, match=r"save_workspace_calibrated_result\(\)|this prediction has no calibration"):
             nirs4all.save_workspace_predict_result(workspace, prediction, **kwargs)
         assert not workspace.exists()
 

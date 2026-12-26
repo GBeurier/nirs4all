@@ -298,13 +298,10 @@ def _predict_result_payload(result) -> dict:
         }
     return {
         "y_pred": np.asarray(result.y_pred).tolist(),
-        "sample_ids": [] if result.sample_indices is None else np.asarray(result.sample_indices, dtype=object).tolist(),
+        "sample_ids": result.sample_ids,
         "model_name": getattr(result, "model_name", ""),
         "intervals": intervals,
-        "calibrated_result_fingerprint": result.metadata.get("calibrated_result_fingerprint") if isinstance(result.metadata, dict) else None,
         "conformal_guarantee_status": result.conformal_guarantee_status,
-        "calibration_replay_source": result.calibration_replay_source,
-        "tuning_calibration_source": result.tuning_calibration_source,
     }
 
 
@@ -399,9 +396,8 @@ def workspace_conformal_list(args):
     for row in rows:
         logger.info(f"  {row.get('conformal_id')}")
         logger.info(f"    Name: {row.get('name') or '-'}")
-        logger.info(f"    Target: {row.get('target_name') or '-'}  Coverages: {row.get('coverages')}")
+        logger.info(f"    Coverages: {row.get('coverages')}  Guarantee: {row.get('guarantee')}")
         logger.info(f"    Result fingerprint: {row.get('result_fingerprint')}")
-        logger.info(f"    Artifact fingerprint: {row.get('artifact_fingerprint')}")
         logger.info("")
 
 
@@ -411,36 +407,13 @@ def workspace_conformal_show(args):
     from nirs4all import load_workspace_calibrated_result
 
     result = load_workspace_calibrated_result(Path(args.workspace), args.id)
-    if args.as_predict_result:
-        prediction = result.to_predict_result()
-        payload = _predict_result_payload(prediction)
-        if args.json:
-            _print_json(payload)
-            return
-        logger.info(f"Conformal prediction result: {args.id}")
-        logger.info(f"  Target: {prediction.model_name or '-'}")
-        logger.info(f"  Coverages: {list(prediction.interval_coverages)}")
-        logger.info(f"  Samples: {len(prediction.y_pred)}")
-        logger.info(f"  Result fingerprint: {payload.get('calibrated_result_fingerprint')}")
-        if prediction.conformal_guarantee_status is not None:
-            logger.info(f"  Guarantee: {prediction.conformal_guarantee_status.get('status')}")
-        if prediction.tuning_calibration_source is not None:
-            logger.info(f"  Tuning calibration source: {prediction.tuning_calibration_source.get('source')}")
-        return
-    payload = result.to_dict()
     if args.json:
-        _print_json(payload)
+        _print_json(result)
         return
     logger.info(f"Conformal result: {args.id}")
-    logger.info(f"  Target: {result.artifact.target_name or '-'}")
-    logger.info(f"  Coverages: {list(result.prediction.coverages)}")
-    logger.info(f"  Samples: {len(result.sample_ids)}")
-    logger.info(f"  Result fingerprint: {result.fingerprint}")
-    logger.info(f"  Artifact fingerprint: {result.artifact.fingerprint}")
-    if result.conformal_guarantee_status is not None:
-        logger.info(f"  Guarantee: {result.conformal_guarantee_status.get('status')}")
-    if result.tuning_calibration_source is not None:
-        logger.info(f"  Tuning calibration source: {result.tuning_calibration_source.get('source')}")
+    logger.info(f"  Coverages: {result['options']['coverages']}")
+    logger.info(f"  Calibration samples: {len(result['sample_ids'])}")
+    logger.info(f"  Guarantee: {result['guarantee']} (overlap with the training samples: {result['training_overlap']})")
 
 
 def workspace_conformal_export(args):
@@ -449,7 +422,7 @@ def workspace_conformal_export(args):
     from nirs4all import load_workspace_calibrated_result
 
     result = load_workspace_calibrated_result(Path(args.workspace), args.id)
-    _write_history_json(result.to_json(indent=None if args.compact else args.indent), args.output)
+    _write_history_json(json.dumps(result, indent=args.indent, sort_keys=True) + "\n", args.output)
 
 
 def workspace_conformal_predict(args):
@@ -466,7 +439,7 @@ def workspace_conformal_predict(args):
     result = nirs4all.predict_calibrated(
         calibrated,
         y_pred=y_pred,
-        prediction_sample_ids=sample_ids,
+        sample_ids=sample_ids,
     )
     payload = _predict_result_payload(result)
     if args.json:
@@ -595,10 +568,6 @@ def _prediction_robustness_evidence_payload(
     payload["spectral_replay_evidence_status"] = status
     evidence = result.robustness_evidence or {}
     payload["has_robustness_evidence_metadata"] = bool(evidence)
-    if result.calibration_replay_source is not None:
-        payload["calibration_replay_source"] = _json_safe_value(result.calibration_replay_source)
-    if result.tuning_calibration_source is not None:
-        payload["tuning_calibration_source"] = _json_safe_value(result.tuning_calibration_source)
     publisher = evidence.get("publisher") if isinstance(evidence, dict) else None
     if publisher is not None:
         payload["publisher"] = str(publisher)
@@ -765,20 +734,14 @@ def add_workspace_commands(subparsers):
     conformal_show_parser = conformal_subparsers.add_parser("show", help="Show one persisted conformal calibration result by id or fingerprint")
     conformal_show_parser.add_argument("id", type=str, help="Conformal result id or result fingerprint")
     conformal_show_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
-    conformal_show_parser.add_argument("--json", action="store_true", help="Emit the verified CalibratedRunResult JSON")
-    conformal_show_parser.add_argument(
-        "--as-predict-result",
-        action="store_true",
-        help="Emit the restored calibrated prediction through the public PredictResult-compatible payload",
-    )
+    conformal_show_parser.add_argument("--json", action="store_true", help="Emit the verified calibration")
     conformal_show_parser.set_defaults(func=workspace_conformal_show)
 
     conformal_export_parser = conformal_subparsers.add_parser("export", help="Export one verified calibration result as JSON")
     conformal_export_parser.add_argument("id", type=str, help="Conformal result id or result fingerprint")
     conformal_export_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
     conformal_export_parser.add_argument("--output", "-o", help="Write the artifact to this file instead of stdout")
-    conformal_export_parser.add_argument("--indent", type=int, default=2, help="JSON indentation when not compact (default: 2)")
-    conformal_export_parser.add_argument("--compact", action="store_true", help="Emit compact JSON")
+    conformal_export_parser.add_argument("--indent", type=int, default=2, help="JSON indentation (default: 2)")
     conformal_export_parser.set_defaults(func=workspace_conformal_export)
 
     conformal_predict_parser = conformal_subparsers.add_parser("predict", help="Apply a persisted conformal calibrator to comma-separated point predictions")

@@ -84,7 +84,6 @@ def test_readonly_missing_workspace_is_not_created(tmp_path):
     ("loader_name", "message"),
     [
         ("load_workspace_calibrated_result", "conformal result"),
-        ("load_workspace_calibrated_predict_result", "conformal result"),
         ("load_workspace_robustness_report", "robustness report"),
         ("load_workspace_tuning_result", "tuning result"),
     ],

@@ -56,19 +56,6 @@ def test_run_docstring_describes_current_native_tuning_subset() -> None:
     assert "intentionally rejected until" not in doc
 
 
-def test_predict_docstring_describes_current_conformal_prediction_subset() -> None:
-    doc = predict.__doc__ or ""
-    normalized = " ".join(doc.split())
-
-    assert "Calibrated replayed-array" in doc
-    assert "Attached conformal model bundle" in doc
-    assert "coverage=0.9" in doc
-    assert "already materialized coverages" in normalized
-    assert "only ``all_predictions=False`` is currently supported" in normalized
-    assert "never recalibrates or creates a new guarantee" in normalized
-    assert "invalid sidecars fail validation instead of falling back to uncalibrated prediction" in normalized
-
-
 def test_native_tuning_conformal_guide_documents_typed_passthrough_marker() -> None:
     docs_root = Path(__file__).resolve().parents[3] / "docs" / "source"
     guide = docs_root / "user_guide" / "models" / "native_tuning_conformal.md"

@@ -19,6 +19,7 @@ from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
 from nirs4all.pipeline.config.context import MapArtifactProvider
 from nirs4all.pipeline.dagml.rt import RtError
+from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.resolver import ResolvedPrediction
 from nirs4all.pipeline.storage import WorkspaceStore
 from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
@@ -144,10 +145,7 @@ def test_a_removal_that_fails_changes_nothing(workspace, monkeypatch, scope):
 
 @pytest.fixture(scope="module")
 def calibrated():
-    return nirs4all.calibrate(
-        y_true=[1.0, 2.0, 3.0, 4.0], y_pred_calibration=[0.5, 2.0, 3.0, 4.0], y_pred=[12.0, 3.0], coverage=0.5,
-        calibration_sample_ids=["c1", "c2", "c3", "c4"], prediction_sample_ids=["n1", "n2"],
-    )
+    return nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [0.5, 2.0, 3.0, 4.0], ["c1", "c2", "c3", "c4"], coverages=0.5, training_ids=())
 
 
 @pytest.mark.parametrize("link", ["run_id", "pipeline_id", "chain_id", "prediction_id"])
@@ -176,7 +174,7 @@ def test_linked_results_go_with_what_they_name(workspace, calibrated, scope, lin
         # A page has the rows that remain, without holes.
         names = [store.list_conformal_results(limit=1, offset=i) for i in range(4)]
         assert [page.height for page in names] == [1] * (2 + len(kept)) + [0] * (2 - len(kept))
-        assert store.load_conformal_result(free).to_dict() == calibrated.to_dict()
+        assert store.load_conformal_result(free) == calibrated
         if removed:
             with pytest.raises(KeyError, match=linked):
                 store.load_conformal_result(linked)
@@ -185,7 +183,7 @@ def test_linked_results_go_with_what_they_name(workspace, calibrated, scope, lin
         else:
             assert store.load_robustness_result(reported) == report
         # The same content is still found by its fingerprint in the results that remain.
-        assert nirs4all.load_workspace_calibrated_result(workspace, calibrated.fingerprint).to_dict() == calibrated.to_dict()
+        assert nirs4all.load_workspace_calibrated_result(workspace, tcv1_sha256(calibrated)) == calibrated
 
 
 def test_a_result_names_only_what_the_workspace_has(workspace, calibrated):

@@ -9,11 +9,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 from nirs4all_core import native_workspace
+from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
+from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.dagml.tuning_contracts import TrialResult, TuningResult, parse_tuning_spec
 from nirs4all.workspace.store import WorkspaceStore
 
@@ -38,19 +39,11 @@ def test_backup_preserves_report_labels_and_prediction_identities(tmp_path: Path
     )
     tuning_id = nirs4all.save_workspace_tuning_result(project, tuning, **owner, metadata={"scope": "validation"})
     actual, predicted = np.array([9.0, 21.0]), np.array([10.0, 20.0])
-    calibrated = nirs4all.calibrate(
-        y_true=[1.0, 2.0, 3.0, 4.0],
-        y_pred_calibration=[1.5, 2.0, 3.5, 4.0],
-        y_pred=predicted,
-        calibration_sample_ids=["c1", "c2", "c3", "c4"],
-        prediction_sample_ids=["p1", "p2"],
-        coverage=0.8,
-    )
-    assert isinstance(calibrated, CalibratedRunResult)
-    prediction_id = nirs4all.save_workspace_predict_result(project, calibrated.to_predict_result(), dataset_name="grain")
+    calibrated = nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [1.5, 2.0, 3.5, 4.0], ["c1", "c2", "c3", "c4"], coverages=0.8, training_ids=())
+    prediction_id = nirs4all.save_workspace_predict_result(project, nirs4all.predict_calibrated(calibrated, predicted, ["p1", "p2"]), dataset_name="grain")
     calibrated_labels = {**owner, "prediction_id": prediction_id}
     conformal_id = nirs4all.save_workspace_calibrated_result(project, calibrated, **calibrated_labels, metadata={"scope": "test"})
-    report = nirs4all.robustness(calibrated.to_predict_result(), y_true=actual, metadata={"batch": ["a", "b"]}, slice_by=["batch"])
+    report = nirs4all.robustness(DummyRegressor().fit(x[:2], predicted), (x[:2], actual, ["p1", "p2"], {"batch": ["a", "b"]}), slice_by=["batch"])
     report_labels = {**calibrated_labels, "conformal_id": conformal_id}
     report_id = nirs4all.save_workspace_robustness_report(project, report, **report_labels, metadata={"slice_by": ["batch"]})
 
@@ -74,8 +67,10 @@ def test_backup_preserves_report_labels_and_prediction_identities(tmp_path: Path
         [entry] = [row for row in captured["result"]["records"] if row["record_id"] == key]
         record = native_workspace(backup, "read_record", profile=entry["profile"], record_id=key, read_only=True)["result"]
         assert json.loads(record["payload_json"])["labels"] == expected
-        assert load(backup, key).to_dict() == original.to_dict()
-        assert load(backup, original.fingerprint).to_dict() == original.to_dict()
+        fingerprint = tcv1_sha256(original) if isinstance(original, dict) else original.fingerprint
+        for name in (key, fingerprint):
+            restored = load(backup, name)
+            assert restored == original if isinstance(original, dict) else restored.to_dict() == original.to_dict()
 
     with pytest.raises(RuntimeError, match="identity_conflict"):
         nirs4all.save_workspace_tuning_result(backup, tuning, tuning_id=tuning_id, name="other", **owner)

@@ -20,13 +20,8 @@ import numpy as np
 from nirs4all.api.predict import (
     DataSpec,
     ModelSpec,
-    _extract_prediction_sample_ids,
     _extract_X,
-    _is_conformal_attached_bundle_request,
     _maybe_publish_predict_result,
-    _normalize_requested_coverages,
-    _record_selected_conformal_coverages,
-    _select_materialized_intervals,
 )
 from nirs4all.api.result import ModelRefitResult, PredictResult, RunResult
 from nirs4all.api.run import _is_single_dataset, _is_single_pipeline, _normalize_to_list
@@ -961,7 +956,6 @@ def predict(
     all_predictions: bool = False,
     session: _HistoricalSession | None = None,
     verbose: int = 0,
-    coverage: float | list[float] | tuple[float, ...] | None = None,
     save_to_workspace: bool = False,
     workspace_metadata: Mapping[str, Any] | None = None,
     workspace_result_metadata: Mapping[str, Any] | None = None,
@@ -973,32 +967,6 @@ def predict(
     runner_kwargs.pop("engine", None)
     with ExitStack() as stack:
         source = stack.enter_context(open_n4a_source(Path(model))) if isinstance(model, (str, Path)) else None
-        if coverage is not None and _is_conformal_attached_bundle_request(model, source=source):
-            result = _predict_from_conformal_attached_model_bundle(
-                model=model,
-                data=data,
-                name=name,
-                all_predictions=all_predictions,
-                session=session,
-                verbose=verbose,
-                workspace_path=workspace_path,
-                coverage=coverage,
-                source=source,
-                **runner_kwargs,
-            )
-            return _maybe_publish_predict_result(
-                result,
-                data=data,
-                name=name,
-                save_to_workspace=save_to_workspace,
-                workspace_path=session.runner.workspace_path if session else workspace_path,
-                session=None,
-                workspace_metadata=workspace_metadata,
-                workspace_result_metadata=workspace_result_metadata,
-            )
-
-        if coverage is not None:
-            raise NotImplementedError("coverage requires an attached conformal sidecar")
         import nirs4all_io
 
         if isinstance(data, getattr(nirs4all_io, "MultimodalDataset", ())):
@@ -1040,63 +1008,6 @@ def predict(
             workspace_metadata=workspace_metadata,
             workspace_result_metadata=workspace_result_metadata,
         )
-
-
-def _predict_from_conformal_attached_model_bundle(
-    *,
-    model: ModelSpec | None,
-    data: DataSpec,
-    name: str,
-    all_predictions: bool,
-    session: _HistoricalSession | None,
-    verbose: int,
-    workspace_path: str | Path | None,
-    coverage: float | list[float] | tuple[float, ...],
-    source: N4aSource | None = None,
-    **runner_kwargs: Any,
-) -> PredictResult:
-    """Run a model bundle prediction and apply its attached conformal sidecar."""
-
-    if not isinstance(model, (str, Path)):
-        raise TypeError("conformal attached bundle prediction requires a model .n4a path")
-    if all_predictions:
-        raise NotImplementedError("conformal interval application currently requires all_predictions=False")
-
-    from nirs4all.api.calibrate import predict_calibrated
-    from nirs4all.pipeline.dagml.conformal_store import load_conformal_result_archive
-
-    calibrated = load_conformal_result_archive(model, source=source)
-    raw_result = _predict_from_model(
-        model=model,
-        data=data,
-        name=name,
-        all_predictions=all_predictions,
-        session=session,
-        verbose=verbose,
-        workspace_path=workspace_path,
-        source=source,
-        **runner_kwargs,
-    )
-    result = predict_calibrated(
-        calibrated,
-        y_pred=np.asarray(raw_result.y_pred).reshape(-1),
-        prediction_sample_ids=_extract_prediction_sample_ids(data),
-        result_metadata={
-            **dict(raw_result.metadata),
-            "conformal_source_bundle": str(model),
-            "point_prediction_model_name": raw_result.model_name,
-        },
-        as_predict_result=True,
-    )
-    assert isinstance(result, PredictResult)
-    result.preprocessing_steps = list(raw_result.preprocessing_steps)
-
-    selected_coverages = _normalize_requested_coverages(coverage)
-    assert selected_coverages is not None
-    result.intervals = _select_materialized_intervals(result, selected_coverages)
-    result.metadata["selected_interval_coverages"] = list(selected_coverages)
-    _record_selected_conformal_coverages(result.metadata, selected_coverages)
-    return result
 
 
 def _predict_from_chain(

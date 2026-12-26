@@ -102,15 +102,14 @@ def test_session_and_explain(trained, tmp_path):
         nirs4all.explain(trained[1], _data(tmp_path, "test", RENAMED), n_samples=4, verbose=0)
 
 
-@pytest.mark.parametrize("source", ["predictor_bundle", "predictor_result"])
+@pytest.mark.parametrize("source", ["archive", "result"])
 def test_calibration(trained, tmp_path, source):
     """The interval half-width is the largest residual, which is near 0 only for the right bands."""
     def calibrate(frame, gap=None):
-        calibration = {"dataset": _data(tmp_path, "train", frame, NEW_Y, gap), "selector": {}, "sample_ids": [f"s{row}" for row in range(8)]}
-        calibration[source] = trained[1] if source == "predictor_bundle" else trained[0]
-        return nirs4all.calibrate(calibration, y_pred=[0.0], prediction_sample_ids=["new"], coverage=0.8)
+        calibration = nirs4all.calibrate(trained[source == "archive"], _data(tmp_path, "train", frame, NEW_Y, gap), coverages=0.8)
+        return nirs4all.predict_calibrated(calibration, [0.0], ["new"])
 
-    np.testing.assert_allclose(calibrate(NEW[BANDS[::-1]]).prediction.interval(0.8).upper, 0.0, atol=1e-2)
+    np.testing.assert_allclose(calibrate(NEW[BANDS[::-1]]).interval(0.8).upper, 0.0, atol=1e-2)
     with pytest.raises(ValueError, match=REFUSED):
         calibrate(NEW, "1100")
 

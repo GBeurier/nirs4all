@@ -12,14 +12,6 @@ Prediction paths supported by the public API:
 2. **Model-based**: ``nirs4all.predict(model="model.n4a", data=X)``
    resolves via PredictionResolver / BundleLoader.
 
-3. **Calibrated replayed-array**: ``nirs4all.predict(model=calibrated, data={"y_pred": y, "sample_ids": ids})``
-   applies an existing conformal calibrator to already computed point predictions.
-
-4. **Attached conformal model bundle**: ``nirs4all.predict(model="model.calibrated.n4a", data={"X": X, "sample_ids": ids}, coverage=0.9)``
-   replays the model bundle and selects already materialized conformal intervals.
-   ``all_predictions=True`` remains fail-closed for conformal sidecars until
-   every returned prediction entry carries calibrated identity mapping.
-
 Example:
     >>> import nirs4all
     >>> result = nirs4all.predict(
@@ -91,7 +83,6 @@ def predict(
     all_predictions: bool = False,
     session: Session | None = None,
     verbose: int = 0,
-    coverage: float | list[float] | tuple[float, ...] | None = None,
     save_to_workspace: bool = False,
     workspace_metadata: Mapping[str, Any] | None = None,
     workspace_result_metadata: Mapping[str, Any] | None = None,
@@ -112,16 +103,6 @@ def predict(
     **Model-based** -- pass ``model`` together with ``data``:
 
     >>> result = nirs4all.predict(model="exports/model.n4a", data=X_new)
-
-    **Calibrated replayed-array** -- pass a calibrated result or conformal
-    result archive together with already computed point predictions:
-
-    >>> result = nirs4all.predict(model=calibrated, data={"y_pred": y_pred, "sample_ids": ids}, coverage=0.9)
-
-    **Attached conformal model bundle** -- pass a model ``.n4a`` carrying a
-    conformal sidecar and explicit prediction sample ids:
-
-    >>> result = nirs4all.predict(model="exports/model.calibrated.n4a", data={"X": X_new, "sample_ids": ids}, coverage=0.9)
 
     Args:
         model: Trained model specification. Can be:
@@ -165,26 +146,14 @@ def predict(
             Omit for ordinary single-output models.
 
         all_predictions: If True, return predictions from all folds/entries for
-            non-conformal predictions. With a conformal sidecar and
-            ``coverage=...``, only ``all_predictions=False`` is currently
-            supported.
-
-        coverage: Optional conformal interval coverage selector. This is
-            supported when ``model`` is either a calibrated replayed-array
-            result/store/bundle with ``data={"y_pred": ..., "sample_ids": ...}``
-            or a model ``.n4a`` bundle carrying an attached conformal sidecar
-            with ``data={"X": ..., "sample_ids": ...}``. The selector must
-            reference already materialized coverages; it never recalibrates or
-            creates a new guarantee. If a model bundle contains a ``conformal/``
-            sidecar, the sidecar is validated strictly; invalid sidecars fail
-            validation instead of falling back to uncalibrated prediction.
+            models that keep them.
 
         save_to_workspace: If ``True``, publish the returned ``PredictResult``
             and add ``workspace_prediction_id`` to ``result.metadata``.
             Workspace REFIT predictions link to the retained experiment at
             the revision used for inference. A concurrent change raises a
             revision conflict without publishing the prediction. Use
-            ``save_workspace_calibrated_result(...)`` to retain a calibrator.
+            ``save_workspace_calibrated_result(...)`` to keep a calibration.
 
         workspace_metadata: Optional sample-level metadata forwarded to the
             workspace prediction sidecar when ``save_to_workspace=True``.
@@ -306,8 +275,6 @@ def predict(
             if not trust_host_state:
                 raise RtError("predict", "unsupported_capability", "Python workspace REFIT requires the dag-ml engine")
             raise ValueError("Python host state requires the dag-ml engine")
-        if coverage is not None:
-            raise NotImplementedError("A workspace model has no calibrated intervals: use a calibrated result or a .n4a file with a conformal sidecar")
         if runner_kwargs:
             raise TypeError(f"Workspace prediction does not accept options: {sorted(runner_kwargs)}")
         if all_predictions:
@@ -361,9 +328,9 @@ def predict(
             raise ValueError("engine='native' accepts either model or NativeMethodsSession, not both")
         if not isinstance(data, Mapping) or "X" not in data or "sample_ids" not in data:
             raise TypeError("engine='native' prediction requires data={'X': matrix, 'sample_ids': explicit_ids}")
-        if all_predictions or coverage is not None:
+        if all_predictions:
             raise NotImplementedError(
-                "in-memory native Methods prediction exposes one selected point output without interval selection"
+                "in-memory native Methods prediction exposes one selected point output"
             )
         catalog = model if isinstance(model, CatalogResult) else session
         if isinstance(catalog, (CatalogResult, CatalogSession)):
@@ -434,8 +401,6 @@ def predict(
                 engine = "dag-ml"
             if engine != "dag-ml":
                 raise RtError("predict", "unsupported_capability", "this archive requires the general DAG host profile, not portable native replay", unsupported_capability="host_artifact_requires_dagml")
-            if coverage is not None:
-                raise NotImplementedError("general host archive conformal replay requires its separately qualified calibration sidecar")
             if runner_kwargs:
                 raise TypeError(f"general archive prediction does not accept options: {sorted(runner_kwargs)}")
             assert isinstance(model, (str, Path))
@@ -460,10 +425,10 @@ def predict(
                 # refusals propagate; no Archive V2/V3 or bundle fallback exists.
                 if engine != "native":
                     raise CoreArchiveReplayError("a canonical Core .n4a is replayed only with engine='native'")
-                if session is not None or all_predictions or coverage is not None or save_to_workspace or runner_kwargs:
+                if session is not None or all_predictions or save_to_workspace or runner_kwargs:
                     raise NotImplementedError(
                         "canonical .n4a prediction supports only an explicit IO record: no session, "
-                        "all_predictions, coverage, workspace publication or extra options"
+                        "all_predictions, workspace publication or extra options"
                     )
                 if name != "prediction_dataset" or workspace_path is not None or workspace_metadata is not None or workspace_result_metadata is not None:
                     raise NotImplementedError(
@@ -473,6 +438,8 @@ def predict(
                 from .native_n4a import predict_canonical_n4a
 
                 return predict_canonical_n4a(model, data, methods_library_path=methods_library_path, verbose=verbose, source=source)
+            if runner_kwargs:
+                raise TypeError(f"native archive prediction does not accept options: {sorted(runner_kwargs)}")
             if engine not in ("native", "dag-ml"):
                 raise CoreArchiveReplayError(
                     "recognized Core archives cannot be replayed with the legacy engine"
@@ -497,10 +464,6 @@ def predict(
                 raise NotImplementedError(
                     "Core Archive V2 prediction exposes one identity-aligned final output"
                 )
-            if coverage is not None:
-                raise NotImplementedError(
-                    "Core Archive V2 prediction does not project conformal intervals on this facade"
-                )
             if save_to_workspace:
                 raise NotImplementedError(
                     "Core Archive V2 prediction does not yet publish to the legacy workspace store"
@@ -522,40 +485,6 @@ def predict(
                 preprocessing_steps=[],
                 y_proba=metadata.pop("y_proba", None),
                 class_names=metadata.pop("class_names", None),
-            )
-
-        if _is_calibrated_replayed_prediction_request(model, data):
-            result = _predict_from_calibrated_replayed_arrays(
-                model=model,
-                data=data,
-                coverage=coverage,
-                source=source,
-            )
-            return _maybe_publish_predict_result(
-                result,
-                data=data,
-                name=name,
-                save_to_workspace=save_to_workspace,
-                workspace_path=workspace_path,
-                session=session,
-                workspace_metadata=workspace_metadata,
-                workspace_result_metadata=workspace_result_metadata,
-            )
-
-        if coverage is not None and _is_conformal_attached_bundle_request(model, source=source):
-            raise RtError(
-                "predict",
-                "unsupported_capability",
-                "this legacy .n4a model requires conversion to a portable Core Archive V2",
-                mitigation="convert the archive explicitly",
-                unsupported_capability="legacy_archive_conversion_required",
-                portable_level="legacy",
-            )
-        if coverage is not None:
-            raise NotImplementedError(
-                "predict(..., coverage=...) currently requires a calibrated replayed-array result/store/bundle "
-                "as 'model' with data={'y_pred': ..., 'sample_ids': ...}, or a model .n4a bundle with an attached "
-                "conformal sidecar and data={'X': ..., 'sample_ids': ...}."
             )
 
         legacy_archive = isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a"
@@ -647,125 +576,6 @@ def _extract_optional_replay_X(data: DataSpec) -> np.ndarray | None:
         return _extract_X(data)
     except (TypeError, ValueError, AttributeError):
         return None
-
-
-def _is_calibrated_replayed_prediction_request(model: ModelSpec | None, data: DataSpec) -> bool:
-    """Whether predict() should route to the narrow conformal replayed-array lane."""
-
-    from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
-
-    if isinstance(model, CalibratedRunResult):
-        return True
-    return isinstance(data, Mapping) and "y_pred" in data
-
-
-def _is_conformal_attached_bundle_request(model: ModelSpec | None, *, source: N4aSource | None = None) -> bool:
-    """Check the verified inventory for an attached conformal sidecar."""
-    if not isinstance(model, (str, Path)):
-        return False
-    from nirs4all.pipeline.dagml.conformal_store import BUNDLE_ROOT
-
-    with open_n4a_source(Path(model)) if source is None else nullcontext(source) as opened:
-        return opened.kind == "host" and any(name.startswith(BUNDLE_ROOT) for name in opened.require_host().namelist())
-
-
-def _predict_from_calibrated_replayed_arrays(
-    *,
-    model: ModelSpec | None,
-    data: DataSpec,
-    coverage: float | list[float] | tuple[float, ...] | None,
-    source: N4aSource | None = None,
-) -> PredictResult:
-    """Apply a stored conformal calibrator to already computed point predictions."""
-
-    if model is None:
-        raise ValueError("'model' must be a calibrated result, store path, or conformal .n4a bundle")
-    if not isinstance(data, Mapping):
-        raise TypeError("calibrated replayed-array prediction requires data={'y_pred': ..., 'sample_ids': ...}; full predictor replay with coverage is still planned.")
-
-    from nirs4all.api.calibrate import predict_calibrated
-    from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
-
-    if not isinstance(model, (CalibratedRunResult, str, Path)):
-        raise TypeError("calibrated replayed-array prediction requires 'model' to be a CalibratedRunResult, a conformal result store path, or a conformal .n4a bundle path")
-
-    calibrated_model: CalibratedRunResult | str | Path = model
-    if source is not None and source.kind == "host":
-        from nirs4all.pipeline.dagml.conformal_store import load_conformal_result_archive
-
-        calibrated_model = load_conformal_result_archive(model, source=source)
-
-    sample_ids = _extract_prediction_sample_ids(data)
-    result_metadata = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else None
-    result = predict_calibrated(
-        calibrated_model,
-        y_pred=data["y_pred"],
-        prediction_sample_ids=sample_ids,
-        prediction_groups=data.get("groups"),
-        prediction_metadata=data.get("prediction_metadata"),
-        result_metadata=result_metadata,
-        as_predict_result=True,
-    )
-    assert isinstance(result, PredictResult)
-    selected_coverages = _normalize_requested_coverages(coverage)
-    if selected_coverages is None:
-        return result
-
-    result.intervals = _select_materialized_intervals(result, selected_coverages)
-    result.metadata["selected_interval_coverages"] = list(selected_coverages)
-    _record_selected_conformal_coverages(result.metadata, selected_coverages)
-    return result
-
-
-def _select_materialized_intervals(result: PredictResult, selected_coverages: tuple[float, ...]) -> dict[float, Any]:
-    intervals: dict[float, Any] = {}
-    for selected in selected_coverages:
-        try:
-            intervals[selected] = result.interval(selected)
-        except KeyError as exc:
-            available = ", ".join(str(value) for value in result.interval_coverages) or "none"
-            raise ValueError(f"coverage {selected} was not materialized; available coverages: {available}") from exc
-    return intervals
-
-
-def _normalize_requested_coverages(coverage: float | list[float] | tuple[float, ...] | None) -> tuple[float, ...] | None:
-    if coverage is None:
-        return None
-    if isinstance(coverage, (str, bytes)):
-        raise TypeError("coverage must be a float or sequence of floats")
-    if isinstance(coverage, (list, tuple)):
-        values = tuple(float(value) for value in coverage)
-    else:
-        values = (float(coverage),)
-    if not values:
-        raise ValueError("coverage must not be empty")
-    if any(not np.isfinite(value) or value <= 0.0 or value >= 1.0 for value in values):
-        raise ValueError("coverage values must be finite floats strictly between 0 and 1")
-    if len(set(values)) != len(values):
-        raise ValueError("coverage values must be unique")
-    return values
-
-
-def _record_selected_conformal_coverages(metadata: dict[str, Any], selected_coverages: tuple[float, ...]) -> None:
-    status = metadata.get("conformal_guarantee_status")
-    if not isinstance(status, Mapping):
-        return
-    updated = dict(status)
-    updated["coverage"] = list(selected_coverages)
-    updated["selected_coverages"] = list(selected_coverages)
-    metadata["conformal_guarantee_status"] = updated
-
-
-def _extract_prediction_sample_ids(data: DataSpec) -> Any:
-    """Extract explicit physical sample ids for conformal prediction output."""
-
-    from nirs4all.api.result import _matching_sample_ids
-
-    if isinstance(data, Mapping):
-        sample_ids = _matching_sample_ids(data.get("prediction_sample_ids"), data.get("sample_ids"))
-        if sample_ids is not None:
-            return sample_ids
-    raise ValueError("conformal bundle prediction requires explicit physical sample ids: pass data={'X': X_new, 'sample_ids': [...]} or data={'y_pred': ..., 'sample_ids': [...]}")
 
 
 def _extract_X(data: DataSpec) -> np.ndarray:

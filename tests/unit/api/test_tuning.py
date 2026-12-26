@@ -207,7 +207,7 @@ def test_public_native_tuning_typed_payload_normalizes_to_existing_mapping() -> 
         calibration=nirs4all.TuningCalibration(
             y_pred=np.asarray([1.0]),
             prediction_sample_ids=["pred-a"],
-            coverage=[0.8, 0.9],
+            coverages=[0.8, 0.9],
             workspace_conformal_id="typed-conformal",
         ),
         workspace_tuning_id="typed-tuning",
@@ -790,82 +790,32 @@ def test_public_tuning_conformal_score_calibration_accepts_sample_id_aliases() -
         ).to_dict()
 
 
-def test_public_tuning_calibration_normalizes_and_validates_method_unit() -> None:
-    payload = nirs4all.TuningCalibration(
-        y_pred=np.asarray([1.0]),
-        prediction_sample_ids=["pred-a"],
-        method=" SPLIT_ABSOLUTE_RESIDUAL ",
-        unit=" PHYSICAL_SAMPLE ",
-    ).to_dict()
-
-    assert payload["method"] == "split_absolute_residual"
-    assert payload["unit"] == "physical_sample"
-
-    with pytest.raises(ValueError, match="TuningCalibration.method"):
-        nirs4all.TuningCalibration(
-            y_pred=np.asarray([1.0]),
-            prediction_sample_ids=["pred-a"],
-            method="unsupported",
-        ).to_dict()
-
-    with pytest.raises(ValueError, match="TuningCalibration.unit"):
-        nirs4all.TuningCalibration(
-            y_pred=np.asarray([1.0]),
-            prediction_sample_ids=["pred-a"],
-            unit="observation",
-        ).to_dict()
-
-
 def test_public_tuning_calibration_validates_coverage_contract() -> None:
     payload = nirs4all.TuningCalibration(
         y_pred=np.asarray([1.0]),
         prediction_sample_ids=["pred-a"],
-        coverage=(0.8, 0.9),
+        coverages=(0.8, 0.9),
     ).to_dict()
 
-    assert payload["coverage"] == [0.8, 0.9]
+    assert payload["coverages"] == [0.8, 0.9]
 
     for invalid in (0.0, 1.0, [], [0.9, 0.9], [0.8, float("nan")], [0.8, "0.9"], True, "0.8"):
-        with pytest.raises(ValueError, match="TuningCalibration.coverage"):
+        with pytest.raises(ValueError, match="TuningCalibration.coverages"):
             nirs4all.TuningCalibration(
                 y_pred=np.asarray([1.0]),
                 prediction_sample_ids=["pred-a"],
-                coverage=invalid,
+                coverages=invalid,
             ).to_dict()
 
 
-def test_public_tuning_calibration_extra_cannot_override_reserved_keys() -> None:
+def test_public_tuning_calibration_checks_its_workspace_values() -> None:
     payload = nirs4all.TuningCalibration(
         y_pred=np.asarray([1.0]),
         prediction_sample_ids=["pred-a"],
         workspace_metadata={"site": "north", "flags": [True, None], "nested": {"fold": 1}},
-        extra={"target_name": "protein", "nested": {"fold": 1}},
     ).to_dict()
 
-    assert payload["target_name"] == "protein"
-    assert payload["nested"] == {"fold": 1}
     assert payload["workspace_metadata"] == {"site": "north", "flags": [True, None], "nested": {"fold": 1}}
-
-    with pytest.raises(ValueError, match="TuningCalibration.as_predict_result must be a boolean"):
-        nirs4all.TuningCalibration(
-            y_pred=np.asarray([1.0]),
-            prediction_sample_ids=["pred-a"],
-            as_predict_result="yes",  # type: ignore[arg-type]
-        ).to_dict()
-
-    with pytest.raises(ValueError, match="TuningCalibration.extra keys must be canonical non-empty strings"):
-        nirs4all.TuningCalibration(
-            y_pred=np.asarray([1.0]),
-            prediction_sample_ids=["pred-a"],
-            extra={1: "coerced"},  # type: ignore[dict-item]
-        ).to_dict()
-
-    with pytest.raises(ValueError, match=r"TuningCalibration.extra\[bad\] must be JSON-native"):
-        nirs4all.TuningCalibration(
-            y_pred=np.asarray([1.0]),
-            prediction_sample_ids=["pred-a"],
-            extra={"bad": object()},
-        ).to_dict()
 
     with pytest.raises(ValueError, match=r"TuningCalibration.workspace_metadata\[bad\] must be JSON-native and finite"):
         nirs4all.TuningCalibration(
@@ -880,21 +830,6 @@ def test_public_tuning_calibration_extra_cannot_override_reserved_keys() -> None
             prediction_sample_ids=["pred-a"],
             workspace_conformal_id="bad\x00id",
         ).to_dict()
-
-    for key, value in (
-        ("calibration_data", {"y_true": [1.0]}),
-        ("coverage", [0.9, 0.9]),
-        ("method", "unsupported"),
-        ("prediction_sample_ids", ["other"]),
-        ("unit", "observation"),
-        ("y_pred", [2.0]),
-    ):
-        with pytest.raises(ValueError, match="TuningCalibration.extra"):
-            nirs4all.TuningCalibration(
-                y_pred=np.asarray([1.0]),
-                prediction_sample_ids=["pred-a"],
-                extra={key: value},
-            ).to_dict()
 
 
 def test_public_tuning_winner_and_native_tuning_reject_coercive_payloads() -> None:
@@ -1028,12 +963,6 @@ def test_public_tuning_winner_and_native_tuning_reject_coercive_payloads() -> No
             winner={"dataset": "dataset.json", "selector": {"partition": "winner"}, "include_augmented": "yes"},
         ).to_dict()
 
-    with pytest.raises(ValueError, match="NativeTuning.calibration.as_predict_result must be a boolean"):
-        nirs4all.NativeTuning(
-            space={"alpha": [0.1]},
-            calibration={"y_pred": [1.0], "prediction_sample_ids": ["pred-a"], "as_predict_result": "yes"},
-        ).to_dict()
-
     with pytest.raises(ValueError, match="NativeTuning.calibration keys must be canonical non-empty strings"):
         nirs4all.NativeTuning(
             space={"alpha": [0.1]},
@@ -1047,23 +976,11 @@ def test_public_tuning_winner_and_native_tuning_reject_coercive_payloads() -> No
         ).to_dict()
 
     for invalid_coverage in (True, "0.9", [0.9, "0.8"], [0.9, 0.9]):
-        with pytest.raises(ValueError, match="NativeTuning.calibration.coverage"):
+        with pytest.raises(ValueError, match="NativeTuning.calibration.coverages"):
             nirs4all.NativeTuning(
                 space={"alpha": [0.1]},
-                calibration={"y_pred": [1.0], "prediction_sample_ids": ["pred-a"], "coverage": invalid_coverage},
+                calibration={"y_pred": [1.0], "prediction_sample_ids": ["pred-a"], "coverages": invalid_coverage},
             ).to_dict()
-
-    with pytest.raises(ValueError, match="NativeTuning.calibration.method"):
-        nirs4all.NativeTuning(
-            space={"alpha": [0.1]},
-            calibration={"y_pred": [1.0], "prediction_sample_ids": ["pred-a"], "method": "unsupported"},
-        ).to_dict()
-
-    with pytest.raises(ValueError, match="NativeTuning.calibration.unit"):
-        nirs4all.NativeTuning(
-            space={"alpha": [0.1]},
-            calibration={"y_pred": [1.0], "prediction_sample_ids": ["pred-a"], "unit": "observation"},
-        ).to_dict()
 
     with pytest.raises(ValueError, match="NativeTuning.calibration.workspace_metadata keys must be canonical non-empty strings"):
         nirs4all.NativeTuning(
@@ -1088,17 +1005,13 @@ def test_public_tuning_winner_and_native_tuning_reject_coercive_payloads() -> No
         calibration={
             "y_pred": [1.0],
             "prediction_sample_ids": ["pred-a"],
-            "coverage": (0.8, 0.9),
-            "method": " SPLIT_ABSOLUTE_RESIDUAL ",
-            "unit": " PHYSICAL_SAMPLE ",
+            "coverages": (0.8, 0.9),
             "workspace_metadata": {"purpose": "raw"},
             "workspace_conformal_id": "raw-conformal",
         },
     ).to_dict()["calibration"]
 
-    assert normalized_calibration["coverage"] == [0.8, 0.9]
-    assert normalized_calibration["method"] == "split_absolute_residual"
-    assert normalized_calibration["unit"] == "physical_sample"
+    assert normalized_calibration["coverages"] == [0.8, 0.9]
     assert normalized_calibration["workspace_metadata"] == {"purpose": "raw"}
     assert normalized_calibration["workspace_conformal_id"] == "raw-conformal"
 
@@ -1250,7 +1163,6 @@ def test_public_finetune_vocabulary_constants_match_the_runtimes() -> None:
         SUPPORTED_FINETUNE_META_KEYS,
         lower_deterministic_finetune_params_to_generators,
     )
-
 
 
     assert set(nirs4all.FINETUNE_APPROACHES) == VALID_APPROACHES
@@ -1799,8 +1711,7 @@ def test_public_run_calibration_uses_tuning_winner_not_score_data() -> None:
         calibration=nirs4all.TuningCalibration(
             y_pred=np.asarray([1.0, 2.0]),
             prediction_sample_ids=["pred-a", "pred-b"],
-            coverage=0.8,
-            extra={"result_metadata": {"operator": "unit-test"}},
+            coverages=0.8,
         ),
         verbose=0,
     )
@@ -1808,14 +1719,8 @@ def test_public_run_calibration_uses_tuning_winner_not_score_data() -> None:
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     assert result.run.tuning_best_params == {"alpha": 0.2}
     assert result.run.best["model_name"] == "TypedRunWinner"
-    np.testing.assert_allclose(result.interval(0.8).lower, [-8.8, -7.8])
-    np.testing.assert_allclose(result.interval(0.8).upper, [10.8, 11.8])
-    assert result.calibrated.metadata["operator"] == "unit-test"
-    assert result.calibrated.tuning_calibration_source == {
-        "source": "tuning.winner",
-        "score_data_role": "hpo_objective_only",
-        "score_data_used": False,
-    }
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [-8.8, -7.8])
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [10.8, 11.8])
 
 
 def test_public_run_accepts_typed_conformal_score_calibration() -> None:
@@ -1991,15 +1896,6 @@ def test_public_tune_single_estimator_uses_native_tuning_conformal_score_data() 
     assert result.tuning_result.trials[0].diagnostics["score_extractor"] == "conformal_temporary_calibration"
 
 
-def test_public_tuning_calibration_rejects_manual_calibration_data() -> None:
-    with pytest.raises(ValueError, match="TuningCalibration.extra"):
-        nirs4all.TuningCalibration(
-            y_pred=[1.0],
-            prediction_sample_ids=["pred-a"],
-            extra={"calibration_data": {"y_true": [1.0]}},
-        ).to_dict()
-
-
 def test_public_tune_single_estimator_runs_native_lane_and_exports_result(tmp_path) -> None:
     result = nirs4all.tune_single_estimator(
         [{"model": _PublicTuningEstimator(alpha=1.0)}],
@@ -2101,45 +1997,6 @@ def test_public_tune_single_estimator_resume_ignores_resume_bit_in_contract() ->
     assert resumed.tuning_result.to_dict() == first.tuning_result.to_dict()
 
 
-def test_public_tune_single_estimator_result_best_can_feed_conformal_calibration() -> None:
-    tuned = nirs4all.tune_single_estimator(
-        [{"model": _PublicTuningEstimator(alpha=1.0)}],
-        np.asarray([[1.0], [2.0]]),
-        np.asarray([1.0, 2.0]),
-        {
-            "engine": "optuna",
-            "space": {"alpha": [0.9, 0.2]},
-            "sampler": "grid",
-            "n_trials": 2,
-            "metric": "rmse",
-            "direction": "minimize",
-        },
-        X_score=np.asarray([[10.0], [20.0]]),
-        y_score=np.asarray([0.0, 0.0]),
-        winner_x=np.asarray([[30.0], [40.0], [50.0], [60.0]]),
-        winner_y_true=np.asarray([0.0, 0.0, 0.0, 0.0]),
-        winner_score=0.2,
-        winner_metric="rmse",
-        winner_sample_ids=["cal-a", "cal-b", "cal-c", "cal-d"],
-        winner_dataset_name="calibration",
-        winner_model_name="PublicWinner",
-    )
-
-    calibrated = nirs4all.calibrate(
-        calibration_data=tuned.best,
-        y_pred=np.asarray([1.0, 2.0]),
-        prediction_sample_ids=["pred-a", "pred-b"],
-        coverage=0.8,
-        as_predict_result=True,
-    )
-
-    assert calibrated.conformal_guarantee_status is not None
-    assert calibrated.conformal_guarantee_status["status"] == "active"
-    assert calibrated.conformal_guarantee_status["unit"] == "physical_sample"
-    np.testing.assert_allclose(calibrated.interval(0.8).lower, [0.8, 1.8])
-    np.testing.assert_allclose(calibrated.interval(0.8).upper, [1.2, 2.2])
-
-
 def test_public_tune_single_estimator_can_return_integrated_conformal_result() -> None:
     result = nirs4all.tune_single_estimator(
         [{"model": _PublicTuningEstimator(alpha=1.0)}],
@@ -2163,7 +2020,7 @@ def test_public_tune_single_estimator_can_return_integrated_conformal_result() -
         calibration={
             "y_pred": np.asarray([1.0, 2.0]),
             "prediction_sample_ids": ["pred-a", "pred-b"],
-            "coverage": 0.8,
+            "coverages": 0.8,
         },
     )
 
@@ -2172,14 +2029,12 @@ def test_public_tune_single_estimator_can_return_integrated_conformal_result() -
     assert result.tuning_best_params == result.run.tuning_best_params == {"alpha": 0.2}
     assert result.tuning_best_value == pytest.approx(result.run.tuning_best_value)
     assert result.run.tuning_best_params == {"alpha": 0.2}
-    assert result.calibrated.conformal_guarantee_status is not None
-    assert result.calibrated.conformal_guarantee_status["status"] == "active"
-    assert result.interval_coverages == (0.8,)
-    assert result.conformal_guarantee_status is not None
-    assert result.conformal_guarantee_status["status"] == "active"
-    np.testing.assert_allclose(result.calibrated.interval(0.8).lower, [0.8, 1.8])
-    np.testing.assert_allclose(result.interval(0.8).lower, [0.8, 1.8])
-    assert result.metrics([1.0, 2.0])[0.8].observed_coverage == pytest.approx(1.0)
+    assert result.prediction.conformal_guarantee_status is not None
+    assert result.prediction.conformal_guarantee_status["status"] == "active"
+    assert result.calibration["sample_ids"] == ["cal-a", "cal-b", "cal-c", "cal-d"]
+    assert result.prediction.interval_coverages == (0.8,)
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [0.8, 1.8])
+    assert nirs4all.conformal_metrics(result.prediction, [1.0, 2.0])[0]["unit_coverage"] == 1.0
 
 
 def test_public_tune_single_estimator_final_calibration_uses_projected_winner_not_score_data() -> None:
@@ -2209,57 +2064,15 @@ def test_public_tune_single_estimator_final_calibration_uses_projected_winner_no
         calibration={
             "y_pred": np.asarray([1.0, 2.0]),
             "prediction_sample_ids": ["pred-a", "pred-b"],
-            "coverage": 0.8,
+            "coverages": 0.8,
         },
     )
 
     assert result.run.tuning_best_params == {"alpha": 0.2}
-    np.testing.assert_allclose(result.interval(0.8).lower, [-8.8, -7.8])
-    np.testing.assert_allclose(result.interval(0.8).upper, [10.8, 11.8])
-    assert result.calibrated.conformal_guarantee_status is not None
-    assert result.calibrated.conformal_guarantee_status["status"] == "active"
-    assert result.calibrated.tuning_calibration_source == {
-        "source": "tuning.winner",
-        "score_data_role": "hpo_objective_only",
-        "score_data_used": False,
-    }
-
-
-def test_public_tune_single_estimator_can_proxy_rich_calibrated_result() -> None:
-    result = nirs4all.tune_single_estimator(
-        [{"model": _PublicTuningEstimator(alpha=1.0)}],
-        np.asarray([[1.0], [2.0]]),
-        np.asarray([1.0, 2.0]),
-        {
-            "engine": "optuna",
-            "space": {"alpha": [0.9, 0.2]},
-            "sampler": "grid",
-            "n_trials": 2,
-            "metric": "rmse",
-            "direction": "minimize",
-        },
-        X_score=np.asarray([[10.0], [20.0]]),
-        y_score=np.asarray([0.0, 0.0]),
-        winner_x=np.asarray([[30.0], [40.0], [50.0], [60.0]]),
-        winner_y_true=np.asarray([0.0, 0.0, 0.0, 0.0]),
-        winner_score=0.2,
-        winner_metric="rmse",
-        winner_sample_ids=["cal-a", "cal-b", "cal-c", "cal-d"],
-        calibration=nirs4all.TuningCalibration(
-            y_pred=np.asarray([1.0, 2.0]),
-            prediction_sample_ids=["pred-a", "pred-b"],
-            coverage=0.8,
-            as_predict_result=False,
-        ),
-    )
-
-    assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
-    assert isinstance(result.calibrated, nirs4all.CalibratedRunResult)
-    assert result.interval_coverages == (0.8,)
-    assert result.conformal_guarantee_status is not None
-    assert result.conformal_guarantee_status["status"] == "active"
-    np.testing.assert_allclose(result.interval(0.8).upper, [1.2, 2.2])
-    assert result.metrics([1.0, 2.0])[0.8].n_samples == 2
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [-8.8, -7.8])
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [10.8, 11.8])
+    assert result.prediction.conformal_guarantee_status is not None
+    assert result.prediction.conformal_guarantee_status["status"] == "active"
 
 
 def test_public_tune_single_estimator_accepts_typed_calibration_helper() -> None:
@@ -2285,15 +2098,15 @@ def test_public_tune_single_estimator_accepts_typed_calibration_helper() -> None
         calibration=nirs4all.TuningCalibration(
             y_pred=np.asarray([1.0, 2.0]),
             prediction_sample_ids=["pred-a", "pred-b"],
-            coverage=0.8,
+            coverages=0.8,
         ),
     )
 
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     assert result.tuning_best_params == {"alpha": 0.2}
-    assert result.calibrated.conformal_guarantee_status is not None
-    assert result.calibrated.conformal_guarantee_status["status"] == "active"
-    np.testing.assert_allclose(result.calibrated.interval(0.8).upper, [1.2, 2.2])
+    assert result.prediction.conformal_guarantee_status is not None
+    assert result.prediction.conformal_guarantee_status["status"] == "active"
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [1.2, 2.2])
 
 
 def test_public_tune_single_estimator_accepts_typed_winner_and_calibration_from_tuning() -> None:
@@ -2323,7 +2136,7 @@ def test_public_tune_single_estimator_accepts_typed_winner_and_calibration_from_
             calibration=nirs4all.TuningCalibration(
                 y_pred=np.asarray([1.0, 2.0]),
                 prediction_sample_ids=["pred-a", "pred-b"],
-                coverage=0.8,
+                coverages=0.8,
             ),
         ),
     )
@@ -2332,7 +2145,7 @@ def test_public_tune_single_estimator_accepts_typed_winner_and_calibration_from_
     assert result.run.best["model_name"] == "TypedWinner"
     assert result.run.best["metadata"]["physical_sample_id"] == ["cal-a", "cal-b", "cal-c", "cal-d"]
     assert result.tuning_best_params == {"alpha": 0.2}
-    np.testing.assert_allclose(result.calibrated.interval(0.8).lower, [0.8, 1.8])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [0.8, 1.8])
 
 
 def test_public_tune_single_estimator_calibration_requires_projected_winner() -> None:

@@ -1354,6 +1354,35 @@ refused now get a message that says what to write instead.
   its module, such as `KFold` or `SNV`. Its message names the step. A `_comment` beside
   `class` stays valid.
 
+### Prediction intervals
+
+- **`nirs4all.calibrate(...)` has a new form, and Nirs4all Core computes it.**
+  Give the model and labelled rows that it never saw: `calibrate(model, data,
+  coverages=0.9)`. The model is a run result, a `.n4a` file, a chain ID, a
+  fitted estimator or a result of `nirs4all_core.run_pipeline`. The answer is
+  a dictionary, which `predict_calibrated(calibration, y_pred, sample_ids)`
+  applies to new samples. When you only have predictions, use
+  `nirs4all.calibrate_predictions`. The [migration
+  page](docs/source/migration/python_1_11.md#prediction-intervals) gives the
+  old and new calls.
+- **A larger independent unit than the sample.** `unit="plot"` gives one score
+  to each plot. The rows of one plot resemble each other, and counting each of
+  them made the intervals too narrow. A unit whose rows are in two groups of
+  `group_by` is accepted. The coverage is then promised in each group.
+- **The samples of the model are checked.** `training_overlap` says how many
+  calibration samples trained or chose the model, and the guarantee is
+  `invalidated` when there are some. When the names cannot be compared, for
+  example for rows without names, it says `not checked`, with a warning.
+  A result of `nirs4all_core.run_pipeline` knows its samples, and asks for the
+  names of your rows.
+- Sets of classes for a classifier: `nirs4all_core.calibrate_predictions` with
+  `classes=`.
+- `predict(coverage=...)` and `predict(model, {"y_pred": ...})` are removed:
+  call `predict_calibrated`. `conformal_metrics` gives a list of dictionaries.
+  In a workspace, a calibration is saved with
+  `save_workspace_calibrated_result`.
+- Calibrations made by SDK 1.10 are not read: calibrate again.
+
 ### Robustness reports
 
 - **`nirs4all.robustness(...)` has a new form, and Nirs4all Core computes it.**
@@ -1415,9 +1444,8 @@ refused now get a message that says what to write instead.
   assembled or edited outside the SDK. Previous versions accepted a
   group's scores under another group's key and gave the interval of the
   wrong group. In one example the half widths 7 and 2 were exchanged.
-  Loading now refuses an artifact in which the radius of a group is not
-  that of its own samples. Files written by the SDK load as before.
-  Recalibrate from the original observations if this check fails.
+  A calibration in which the radius of a group is not that of its own
+  scores is now refused. Calibrate again from the original observations.
 - DAG-ML now computes split conformal scores, ranks, intervals and
   diagnostics for aligned regression arrays. An endpoint, a width or a
   penalty beyond the float range is infinite, as in 1.10.0. The mean width

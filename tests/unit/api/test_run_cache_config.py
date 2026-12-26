@@ -2060,7 +2060,7 @@ def test_run_tuning_can_return_integrated_conformal_result(tmp_path, monkeypatch
             "calibration": {
                 "y_pred": np.asarray([1.0, 2.0]),
                 "prediction_sample_ids": ["pred-a", "pred-b"],
-                "coverage": 0.8,
+                "coverages": 0.8,
                 "workspace_conformal_id": "run-calibrated-conformal",
                 "workspace_metadata": {"source": "run-tuning-calibration-test"},
             },
@@ -2071,14 +2071,14 @@ def test_run_tuning_can_return_integrated_conformal_result(tmp_path, monkeypatch
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     assert result.run.tuning_best_params == {"alpha": 0.2}
     assert result.run.best["model_name"] == "RunTuningCalibratedWinner"
-    assert result.calibrated.conformal_guarantee_status is not None
-    assert result.calibrated.conformal_guarantee_status["status"] == "active"
-    np.testing.assert_allclose(result.calibrated.interval(0.8).lower, [0.8, 1.8])
-    np.testing.assert_allclose(result.calibrated.interval(0.8).upper, [1.2, 2.2])
+    assert result.prediction.conformal_guarantee_status is not None
+    assert result.prediction.conformal_guarantee_status["status"] == "active"
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [0.8, 1.8])
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [1.2, 2.2])
     restored_tuning = nirs4all.load_workspace_tuning_result(tmp_path / "workspace", "run-calibrated-tune")
     restored_calibrated = nirs4all.load_workspace_calibrated_result(tmp_path / "workspace", "run-calibrated-conformal")
     assert restored_tuning.to_dict() == result.run.tuning_result.to_dict()
-    assert restored_calibrated.fingerprint == result.calibrated.metadata["calibrated_result_fingerprint"]
+    assert restored_calibrated == result.calibration
 
 
 def test_run_tuning_workspace_conformal_reload_preserves_winner_calibration_not_score_data(tmp_path, monkeypatch):
@@ -2114,8 +2114,7 @@ def test_run_tuning_workspace_conformal_reload_preserves_winner_calibration_not_
             "calibration": {
                 "y_pred": np.asarray([1.0, 2.0]),
                 "prediction_sample_ids": ["pred-a", "pred-b"],
-                "coverage": 0.8,
-                "result_metadata": {"operator": "workspace-unit"},
+                "coverages": 0.8,
                 "workspace_conformal_id": "run-wide-calibrated-conformal",
             },
         },
@@ -2125,25 +2124,12 @@ def test_run_tuning_workspace_conformal_reload_preserves_winner_calibration_not_
     restored = nirs4all.load_workspace_calibrated_result(tmp_path / "workspace", "run-wide-calibrated-conformal")
 
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
-    np.testing.assert_allclose(result.calibrated.interval(0.8).lower, [-8.8, -7.8])
-    np.testing.assert_allclose(result.calibrated.interval(0.8).upper, [10.8, 11.8])
-    restored_interval = restored.to_dict()["prediction"]["intervals"][0]
-    np.testing.assert_allclose(restored_interval["lower"], [-8.8, -7.8])
-    np.testing.assert_allclose(restored_interval["upper"], [10.8, 11.8])
-    restored_prediction = restored.to_predict_result()
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [-8.8, -7.8])
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [10.8, 11.8])
+    restored_prediction = nirs4all.predict_calibrated(restored, [1.0, 2.0], ["pred-a", "pred-b"])
     np.testing.assert_allclose(restored_prediction.interval(0.8).lower, [-8.8, -7.8])
     np.testing.assert_allclose(restored_prediction.interval(0.8).upper, [10.8, 11.8])
-    assert restored.fingerprint == result.calibrated.metadata["calibrated_result_fingerprint"]
-    assert restored_prediction.metadata["calibrated_result_fingerprint"] == restored.fingerprint
-    assert result.calibrated.metadata["operator"] == "workspace-unit"
-    assert restored.metadata["operator"] == "workspace-unit"
-    assert result.calibrated.tuning_calibration_source == {
-        "source": "tuning.winner",
-        "score_data_role": "hpo_objective_only",
-        "score_data_used": False,
-    }
-    assert restored.tuning_calibration_source == result.calibrated.tuning_calibration_source
-    assert restored_prediction.tuning_calibration_source == result.calibrated.tuning_calibration_source
+    assert restored == result.calibration
 
 
 def test_run_tuning_accepts_top_level_calibration_alias(monkeypatch):
@@ -2178,17 +2164,17 @@ def test_run_tuning_accepts_top_level_calibration_alias(monkeypatch):
         calibration=nirs4all.TuningCalibration(
             y_pred=np.asarray([1.0, 2.0]),
             prediction_sample_ids=["pred-a", "pred-b"],
-            coverage=0.8,
+            coverages=0.8,
         ),
         verbose=0,
     )
 
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     assert result.run.best["model_name"] == "TopLevelCalibrationWinner"
-    assert result.calibrated.conformal_guarantee_status is not None
-    assert result.calibrated.conformal_guarantee_status["status"] == "active"
-    np.testing.assert_allclose(result.calibrated.interval(0.8).lower, [0.8, 1.8])
-    np.testing.assert_allclose(result.calibrated.interval(0.8).upper, [1.2, 2.2])
+    assert result.prediction.conformal_guarantee_status is not None
+    assert result.prediction.conformal_guarantee_status["status"] == "active"
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [0.8, 1.8])
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [1.2, 2.2])
 
 
 def test_run_top_level_calibration_fails_closed_without_tuning() -> None:
@@ -2311,7 +2297,7 @@ def test_run_tuning_spectro_winner_can_chain_integrated_conformal_result(tmp_pat
             "calibration": {
                 "y_pred": np.asarray([1.0, 2.0]),
                 "prediction_sample_ids": ["pred-a", "pred-b"],
-                "coverage": 0.5,
+                "coverages": 0.5,
                 "workspace_conformal_id": "run-spectro-calibrated-conformal",
             },
         },
@@ -2323,13 +2309,13 @@ def test_run_tuning_spectro_winner_can_chain_integrated_conformal_result(tmp_pat
     assert result.run.best["metadata"]["physical_sample_id"] == ["train-a", "train-b"]
     assert result.run.best["metadata"]["group"] == ["train-g1", "train-g2"]
     assert result.run.best["metadata"]["site"] == ["train-1", "train-2"]
-    assert result.calibrated.conformal_guarantee_status is not None
+    assert result.prediction.conformal_guarantee_status is not None
     # The winner rows have the spectra of the two training rows, so their residuals carry no guarantee.
-    assert result.calibrated.conformal_guarantee_status["status"] == "invalidated"
-    np.testing.assert_allclose(result.calibrated.interval(0.5).lower, [0.2, 1.2])
-    np.testing.assert_allclose(result.calibrated.interval(0.5).upper, [1.8, 2.8])
+    assert result.prediction.conformal_guarantee_status["status"] == "invalidated"
+    np.testing.assert_allclose(result.prediction.interval(0.5).lower, [0.2, 1.2])
+    np.testing.assert_allclose(result.prediction.interval(0.5).upper, [1.8, 2.8])
     restored_calibrated = nirs4all.load_workspace_calibrated_result(tmp_path / "workspace", "run-spectro-calibrated-conformal")
-    assert restored_calibrated.fingerprint == result.calibrated.metadata["calibrated_result_fingerprint"]
+    assert restored_calibrated == result.calibration
 
 
 def test_run_tuning_single_estimator_array_subset_persists_workspace_result(tmp_path, monkeypatch):

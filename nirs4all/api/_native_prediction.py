@@ -17,6 +17,7 @@ from uuid import uuid4
 import numpy as np
 from nirs4all_core import native_workspace
 
+from nirs4all.api.calibrate import PredictionInterval, _apply, _calibration_of, _intervals, guarantee_status
 from nirs4all.api.result import (
     PredictResult,
     _index_labels,
@@ -27,12 +28,6 @@ from nirs4all.api.result import (
     _prediction_record_preprocessing_steps,
     _prediction_row_ids,
     _strict_json_mapping,
-)
-from nirs4all.pipeline.dagml.conformal_contracts import (
-    CalibratedPredictionBlock,
-    CalibratedRunResult,
-    ConformalCalibrationArtifact,
-    ConformalIntervalBlock,
 )
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.dagml.workspace_inputs import INPUT_SOURCES, input_arrays
@@ -47,8 +42,6 @@ if TYPE_CHECKING:
 _CLASSIFICATION_PROFILE = "dag-ml.standalone-classification-prediction.v1"
 _CLASSIFICATION_TASKS = frozenset({"classification", "binary_classification", "multiclass_classification"})
 _ANNOTATION_PROFILE = "nirs4all.sdk.prediction.v1"
-_CALIBRATION_PROFILE = "nirs4all.python.conformal-calibration-artifact.v1"
-_CALIBRATION_ROUTE = "provided_arrays"
 _PHYSICAL_ROLE = "physical_sample_ids"
 _PAYLOAD_KEYS = frozenset(
     {
@@ -66,14 +59,7 @@ _PAYLOAD_KEYS = frozenset(
         "sample_label_role",
     }
 )
-_CALIBRATION_EVIDENCE = (
-    "calibrated_result_fingerprint",
-    "calibration_replay_source",
-    "conformal_artifact",
-    "conformal_guarantee_status",
-    "source_calibrated_result_fingerprint",
-    "tuning_calibration_source",
-)
+_CALIBRATION_EVIDENCE = ("calibration", "conformal_guarantee_status")
 
 
 def save_native_prediction(
@@ -104,9 +90,9 @@ def save_native_prediction(
     """Append a standalone prediction, creating the Core project if needed.
 
     Arguments have the meaning documented by ``save_workspace_predict_result``.
-    The calibration evidence is verified, then stored unchanged so that a loaded
-    result can be verified again and saved to another project. It includes the
-    residual scores and the calibration sample IDs, groups and metadata.
+    The calibration is verified, then stored unchanged so that a loaded result
+    can be verified again and saved to another project. It includes the scores
+    and the calibration sample IDs.
 
     Returns:
         The new catalog prediction ID.
@@ -154,19 +140,20 @@ def save_native_prediction(
         prediction["sample_labels"] = list(row_ids)
     if result.intervals:
         if result.y_pred.ndim == 2 and result.y_pred.shape[1] != 1:
-            raise ValueError("SDK provided_arrays calibration requires a single target")
-        artifact = _verified_artifact(result, row_ids)
-        evidence, loaded_metadata = _calibration_evidence(result.metadata)
-        if {**evidence, **(result_metadata or {})} != evidence or any(key in sample_metadata for key in _CALIBRATION_EVIDENCE):
-            raise ValueError("Publication metadata cannot change a calibrated result. Pass additional fields through metadata")
-        stored_metadata = _strict_json_mapping(evidence, "save_workspace_predict_result.result_metadata")
-        sample_metadata = {**_strict_json_mapping(_without_inputs(loaded_metadata), "save_workspace_predict_result.metadata"), **sample_metadata}
-        calibrated_fields, fields["bounds"] = _calibration_fields(artifact, result)
+            raise ValueError("A stored calibrated prediction has a single target")
+        calibration = _verified_calibration(result, row_ids)
+        evidence = {"calibration": calibration, "conformal_guarantee_status": guarantee_status(calibration)}
+        if any(key in source and source[key] != evidence[key] for key in evidence for source in (result_metadata or {}, sample_metadata)):
+            raise ValueError("Publication metadata cannot change a calibrated result")
+        stored_metadata = _strict_json_mapping({**(result_metadata or {}), **evidence}, "save_workspace_predict_result.result_metadata")
+        loaded = {key: value for key, value in prediction_metadata.items() if key not in {"result_metadata", "native_prediction", *evidence}}
+        sample_metadata = {**_strict_json_mapping(_without_inputs(loaded), "save_workspace_predict_result.metadata"), **sample_metadata}
+        calibrated_fields, fields["bounds"] = _calibration_fields(calibration, result)
         prediction.update(calibrated_fields)
     elif _claims_calibration(*sources):
         raise ValueError(
-            "A conformal artifact or active guarantee requires its materialized intervals. "
-            "Use save_workspace_calibrated_result() with the original calibrated result."
+            "A calibration or an active guarantee needs its intervals. "
+            "Use save_workspace_calibrated_result() to save a calibration alone."
         )
     else:
         stored_metadata = _predict_result_result_metadata(result, result_metadata, None)
@@ -440,78 +427,46 @@ def _positional_indices(result: PredictResult, explicit: Any | None) -> list[int
 
 
 def _claims_calibration(*sources: Any) -> bool:
-    """Report whether any metadata carries an artifact or an active guarantee."""
+    """Report whether any metadata carries a calibration or an active guarantee."""
     return any(
-        "conformal_artifact" in source or _metadata_mapping(source.get("conformal_guarantee_status")).get("status") == "active"
+        "calibration" in source or _metadata_mapping(source.get("conformal_guarantee_status")).get("status") == "active"
         for source in map(_metadata_mapping, sources)
     )
 
 
-def _calibration_evidence(metadata: Mapping[str, Any]) -> tuple[Mapping[str, Any], dict[str, Any]]:
-    """Separate the calibrated result's own metadata from sample metadata.
-
-    A direct result holds only its own metadata. A loaded result nests it under
-    ``result_metadata``, beside the sample metadata and copies of the guarantee.
-    """
-    nested = _metadata_mapping(metadata.get("result_metadata"))
-    if "conformal_artifact" not in nested:
-        return metadata, {}
-    if any(key in metadata and metadata[key] != nested.get(key) for key in _CALIBRATION_EVIDENCE):
-        raise ValueError("The prediction metadata conflicts with its calibration evidence")
-    return nested, {key: value for key, value in metadata.items() if key != "result_metadata" and key not in _CALIBRATION_EVIDENCE}
-
-
-def _verified_artifact(result: PredictResult, row_ids: tuple[str, ...] | None) -> ConformalCalibrationArtifact:
-    """Rebuild the calibrated result to check its bounds, labels and guarantee.
-
-    Its fingerprint covers the artifact, prediction, row order and metadata, so
-    any change made after calibration is refused, both on save and on load.
-    """
-    evidence = dict(_calibration_evidence(result.metadata)[0])
-    artifact_payload = evidence.pop("conformal_artifact", None)
-    fingerprint = evidence.pop("calibrated_result_fingerprint", None)
-    if not isinstance(artifact_payload, Mapping) or fingerprint is None:
-        raise ValueError(
-            "Native conformal intervals require the original evidence of CalibratedRunResult.to_predict_result(). "
-            "Use save_workspace_calibrated_result() to store the original calibrated result."
-        )
-    artifact = ConformalCalibrationArtifact.from_dict(artifact_payload)
-    if artifact.spec.group_by or artifact.group_calibrators or artifact.spec.multi_target != "marginal":
-        raise ValueError("Native standalone predictions support only ungrouped marginal calibration")
-    if _metadata_mapping(result.calibration_replay_source).get("route") != _CALIBRATION_ROUTE or result.tuning_calibration_source is not None:
-        raise ValueError(f"Native standalone predictions support only the {_CALIBRATION_ROUTE!r} calibration route")
-    calibrated = CalibratedRunResult(
-        artifact=artifact,
-        prediction=CalibratedPredictionBlock(y_pred=result.y_pred, intervals=result.intervals),
-        sample_ids=row_ids or (),
-        metadata=evidence,
-    )
-    if calibrated.fingerprint != fingerprint:
-        raise ValueError("The prediction no longer matches its calibrated_result_fingerprint")
-    return artifact
+def _verified_calibration(result: PredictResult, row_ids: tuple[str, ...] | None) -> dict[str, Any]:
+    """Check that the calibration gives the intervals and the guarantee of this result, both on save and on load."""
+    calibration = _calibration_of(result)
+    options = calibration["options"]
+    if options["unit"] is not None or options["group_by"] or options["multi_target_policy"] != "marginal":
+        raise ValueError("Native standalone predictions support only a calibration of single samples, without groups")
+    intervals = _intervals(_apply(calibration, result.y_pred, row_ids or ()), result.shape)
+    same = intervals.keys() == result.intervals.keys() and all(
+        np.array_equal(getattr(interval, side), getattr(result.interval(coverage), side)) for coverage, interval in intervals.items() for side in ("lower", "upper"))
+    if not same or result.conformal_guarantee_status != guarantee_status(calibration):
+        raise ValueError("The prediction no longer matches its calibration")
+    return calibration
 
 
-def _calibration_fields(artifact: ConformalCalibrationArtifact, result: PredictResult) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _calibration_fields(calibration: Mapping[str, Any], result: PredictResult) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Return the owner fields of a calibration and the endpoints DAG-ML must reproduce."""
     quantiles, bounds = [], []
-    for coverage in result.interval_coverages:
+    for coverage, radius in zip(calibration["options"]["coverages"], calibration["calibrators"][0]["[]"]["radii"], strict=True):
         interval = result.interval(coverage)
-        bounded = np.isfinite(interval.qhat)
-        quantiles.append({"coverage": coverage, "radii": [float(interval.qhat)] if bounded else None})
+        bounded = radius["status"] == "finite"
+        quantiles.append({"coverage": coverage, "radii": [radius["value"]] if bounded else None})
         bounds.append({"coverage": coverage, "bounds": {"lower": _matrix(interval.lower), "upper": _matrix(interval.upper)} if bounded else None})
-    calibration = {
+    return {"target_names": None, "calibration": {
         "authority": "host_declared",
-        "source": {"profile": _CALIBRATION_PROFILE, "fingerprint": artifact.fingerprint},
-        "method": artifact.spec.method,
-        "unit": artifact.spec.unit,
+        "source": {"profile": calibration["schema"], "fingerprint": tcv1_sha256(calibration)},
+        "method": "split_absolute_residual",
+        "unit": "physical_sample",
         "interval_arithmetic": "binary64_point_minus_plus_radius",
-        "calibration_sample_count": artifact.calibration_size,
-        "multi_target_policy": artifact.spec.multi_target,
+        "calibration_sample_count": len(calibration["sample_ids"]),
+        "multi_target_policy": "marginal",
         "small_sample_policy": "unbounded",
         "quantiles": quantiles,
-    }
-    target_names = None if artifact.target_name is None else [artifact.target_name]
-    return {"calibration": calibration, "target_names": target_names}, bounds
+    }}, bounds
 
 
 def _sdk_payload(record: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -558,7 +513,7 @@ def _generic_result(record: Mapping[str, Any]) -> PredictResult:
     if category:
         evidence["classification"] = category
     return PredictResult.from_prediction_record({
-        "y_pred": points, "metadata": {"native_prediction": evidence}, "intervals": _intervals(record, points.shape), **inputs,
+        "y_pred": points, "metadata": {"native_prediction": evidence}, "intervals": _stored_intervals(record, points.shape), **inputs,
     })
 
 
@@ -583,7 +538,7 @@ def _sdk_result(record: Mapping[str, Any], payload: Mapping[str, Any]) -> Predic
             "preprocessings": payload["preprocessings"],
             "metadata": payload["metadata"],
             "result_metadata": payload["result_metadata"],
-            "intervals": _intervals(record, points.shape),
+            "intervals": _stored_intervals(record, points.shape),
             **inputs,
         }
     )
@@ -598,21 +553,13 @@ def _sdk_result(record: Mapping[str, Any], payload: Mapping[str, Any]) -> Predic
     return result
 
 
-def _intervals(record: Mapping[str, Any], shape: tuple[int, ...]) -> dict[float, ConformalIntervalBlock]:
+def _stored_intervals(record: Mapping[str, Any], shape: tuple[int, ...]) -> dict[float, PredictionInterval]:
     """Wrap the intervals derived by DAG-ML, including explicit unbounded coverage."""
-    calibration = record["prediction"].get("calibration")
-    if calibration is None:
-        return {}
     intervals = {}
-    for entry, quantile in zip(record["intervals"], calibration["quantiles"], strict=True):
-        coverage, bounds = entry["coverage"], entry["bounds"]
-        if bounds is None:
-            intervals[coverage] = ConformalIntervalBlock(coverage, np.inf, np.full(shape, -np.inf), np.full(shape, np.inf))
-            continue
-        radii = quantile["radii"]
-        qhat = radii[0] if len(radii) == 1 else np.asarray([radii], dtype=np.float64)
+    for entry in record["intervals"] if record["prediction"].get("calibration") is not None else ():
+        coverage, bounds = entry["coverage"], entry["bounds"] or {"lower": np.full(shape, -np.inf), "upper": np.full(shape, np.inf)}
         lower, upper = (np.asarray(bounds[side], dtype=np.float64).reshape(shape) for side in ("lower", "upper"))
-        intervals[coverage] = ConformalIntervalBlock(coverage, qhat, lower, upper)
+        intervals[coverage] = PredictionInterval(coverage, lower, upper)
     return intervals
 
 
@@ -620,9 +567,8 @@ def _check_calibration(result: PredictResult, prediction: Mapping[str, Any]) -> 
     """Refuse SDK evidence that does not reproduce the owner's calibration."""
     if prediction.get("calibration") is None:
         if _claims_calibration(result.metadata, result.metadata.get("result_metadata")):
-            raise ValueError("A conformal artifact or active guarantee has no stored calibration")
+            raise ValueError("A calibration or an active guarantee has no stored intervals")
         return
-    artifact = _verified_artifact(result, _prediction_row_ids(result))
-    expected, _ = _calibration_fields(artifact, result)
+    expected, _ = _calibration_fields(_verified_calibration(result, _prediction_row_ids(result)), result)
     if any(prediction.get(key) != value for key, value in expected.items()):
-        raise ValueError("The stored calibration does not match its conformal artifact")
+        raise ValueError("The stored intervals do not match their calibration")

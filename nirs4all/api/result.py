@@ -183,8 +183,6 @@ def _metadata_from_prediction_record(record: Mapping[str, Any]) -> dict[str, Any
         "result_metadata",
         "robustness_evidence",
         "conformal_guarantee_status",
-        "calibration_replay_source",
-        "tuning_calibration_source",
         "relation_replay_manifest",
         "relation_materialization_manifest",
         "feature_lineage",
@@ -207,9 +205,7 @@ def _metadata_from_prediction_record(record: Mapping[str, Any]) -> dict[str, Any
     if result_metadata is not None:
         for key in (
             "conformal_guarantee_status",
-            "calibration_replay_source",
-            "tuning_calibration_source",
-            "predictor_bundle",
+                    "predictor_bundle",
             "model_path",
         ):
             if key in result_metadata and key not in metadata:
@@ -3700,8 +3696,6 @@ class PredictResult:
         is_multioutput: True if predictions have multiple outputs.
         interval_coverages: Materialized interval coverages in deterministic order.
         conformal_guarantee_status: Fail-loud guarantee metadata when present.
-        calibration_replay_source: Provenance for conformal calibration prediction replay when present.
-        tuning_calibration_source: Provenance for native tuning-driven calibration when present.
         robustness_evidence: Published robustness replay evidence metadata when present.
         spectral_replay_evidence_status: Fail-closed readiness diagnostic for spectral/OOD replay.
 
@@ -3883,23 +3877,6 @@ class PredictResult:
         """Return conformal guarantee metadata when this result carries intervals."""
 
         return _plain_mapping(_metadata_mapping(self.metadata).get("conformal_guarantee_status"))
-
-    @property
-    def calibration_replay_source(self) -> dict[str, Any] | None:
-        """Return conformal calibration replay provenance when present."""
-
-        status = self.conformal_guarantee_status
-        if status is not None:
-            source = _plain_mapping(status.get("calibration_replay_source"))
-            if source is not None:
-                return source
-        return _plain_mapping(_metadata_mapping(self.metadata).get("calibration_replay_source"))
-
-    @property
-    def tuning_calibration_source(self) -> dict[str, Any] | None:
-        """Return native tuning calibration provenance when present."""
-
-        return _plain_mapping(_metadata_mapping(self.metadata).get("tuning_calibration_source"))
 
     @property
     def robustness_evidence(self) -> dict[str, Any] | None:

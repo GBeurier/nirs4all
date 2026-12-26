@@ -52,6 +52,36 @@ and compare the scores. Six points need care:
   `standardnormalvariate__with_std` becomes `snv__with_std`. `set_params(axis=...)` and `set_params(copy=...)` are refused.
   For a 3-D array, `SavitzkyGolay` needs `X.reshape(-1, X.shape[-1])`.
 
+### Prediction intervals
+
+`nirs4all.calibrate` now takes the model and the labelled rows that calibrate it, and
+`nirs4all.predict_calibrated` gives the intervals of new samples:
+
+```python
+calibration = nirs4all.calibrate(
+    "model.n4a", {"X": X_cal, "y": y_cal, "sample_ids": cal_names}, coverages=[0.8, 0.9])
+prediction = nirs4all.predict("model.n4a", {"X": X_new, "sample_ids": new_names})
+result = nirs4all.predict_calibrated(calibration, prediction)
+result.interval(0.9).lower, result.interval(0.9).upper
+```
+
+| 1.10 | 1.11 |
+| --- | --- |
+| `calibrate(y_true=y, y_pred_calibration=p, calibration_sample_ids=ids, ...)` | `calibrate_predictions(y, p, ids, coverages=0.9)` |
+| `calibrate(..., y_pred=new, prediction_sample_ids=new_ids)` | `predict_calibrated(calibration, new, new_ids)` |
+| `calibrate({"dataset": d, "selector": s, "predictor_bundle": "model.n4a"})` | `calibrate("model.n4a", d, selector=s)` |
+| `coverage=0.9`, `multi_target="joint_max"` | `coverages=0.9`, `multi_target_policy="joint_max"` |
+| `calibration_groups=g`, `prediction_groups=g` | `groups={"site": g}` with `group_by="site"` in both calls |
+| `attach_calibrated_result_to_bundle(...)`, `bundle_path=` | `calibrate("model.n4a", data, archive="calibrated.n4a")`, then `predict_calibrated("calibrated.n4a", ...)` |
+| `predict("calibrated.n4a", data, coverage=0.9)` | `predict_calibrated("calibrated.n4a", predict("calibrated.n4a", data))` |
+| `conformal_metrics(result, y_true=y)[0.9].observed_coverage` | `conformal_metrics(result, y)[0]["unit_coverage"]` |
+| `workspace_path="ws"`, `workspace_conformal_id="a"` | `save_workspace_calibrated_result("ws", calibration, conformal_id="a")` |
+| `load_workspace_calibrated_predict_result(...)` | `predict_calibrated(load_workspace_calibrated_result("ws", "a"), y_pred, ids)` |
+| `TuningCalibration(coverage=0.9)`, `result.calibrated` | `TuningCalibration(coverages=0.9)`, `result.prediction`, and `result.calibration` for the record |
+
+The model must not have seen the calibration samples. A result of a run knows its samples. For an estimator or a file,
+give `training_ids`, or the calibration says `not checked`. Calibrations saved by 1.10 are not read: make them again.
+
 ### Robustness reports
 
 `nirs4all.robustness` now takes the model and the labelled rows, and changes the spectra itself:

@@ -686,11 +686,7 @@ def test_native_archive_session_exposes_dagml_materialized_conformal_intervals(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
 ) -> None:
-    """DAG-ML's materialized intervals reach the caller through the native archive Session.
-
-    ``predict(path, coverage=...)`` on a native Package V2 container does not project
-    intervals and refuses before any replay.
-    """
+    """DAG-ML's materialized intervals reach the caller through the native archive Session."""
     archive = _native_archive(tmp_path, monkeypatch)
     interval = NativeArchiveConformalInterval(
         coverage=0.9,
@@ -717,13 +713,7 @@ def test_native_archive_session_exposes_dagml_materialized_conformal_intervals(
         native_predict,
     )
     monkeypatch.setattr("nirs4all.pipeline.dagml.native_archive_replay.validate_methods_archive_v2", lambda path, *, source: None)
-    monkeypatch.setattr(
-        "nirs4all.pipeline.dagml.core_archive_replay.predict_core_methods_archive_v2",
-        lambda *_args, **_kwargs: pytest.fail("an interval request reached Core replay"),
-    )
     data = {"X": np.asarray([[1.0], [2.0]]), "sample_ids": ["p1", "p2"]}
-    with pytest.raises(NotImplementedError, match="does not project conformal intervals on this facade"):
-        predict(model=archive, data=data, coverage=0.9, engine="native")
 
     with nirs4all.load_session(archive, engine="native") as session:
         result = session.predict(data["X"], sample_ids=data["sample_ids"])
@@ -742,7 +732,7 @@ def test_native_archive_session_exposes_dagml_materialized_conformal_intervals(
     [
         ("portable.n4a", np.zeros((1, 2)), {}, "data={'X': matrix, 'sample_ids': explicit_ids}"),
         ("portable.joblib", {"X": [[1.0]], "sample_ids": ["p1"]}, {}, "non-portable model"),
-        ("portable.n4a", {"X": [[1.0]], "sample_ids": ["p1"]}, {"coverage": 0.9}, "does not project conformal intervals on this facade"),
+        ("portable.n4a", {"X": [[1.0]], "sample_ids": ["p1"]}, {"coverage": 0.9}, "does not accept options: .'coverage'"),
     ],
 )
 def test_predict_native_archive_fails_closed_before_execution(monkeypatch: pytest.MonkeyPatch, tmp_path, model, data, kwargs, message) -> None:

@@ -277,7 +277,7 @@ class TestBatchArrayLoading:
         prediction_id = nirs4all.save_workspace_predict_result(
             native_project, result, dataset_name="dataset-a", X=x,
             metadata={"operator": "pipeline"},
-            result_metadata={"robustness_evidence": evidence, "tuning_calibration_source": tuning},
+            result_metadata={"robustness_evidence": evidence, "tuning": tuning},
         )
         one = nirs4all.load_workspace_predict_result(native_project, prediction_id)
         (batch,) = nirs4all.load_workspace_predict_results(native_project, dataset_name="dataset-a")
@@ -289,7 +289,7 @@ class TestBatchArrayLoading:
             assert restored.model_name == "PLSRegression"
             assert restored.metadata["operator"] == "pipeline"
             assert restored.metadata["result_metadata"]["robustness_evidence"] == evidence
-            assert restored.tuning_calibration_source == tuning
+            assert restored.metadata["result_metadata"]["tuning"] == tuning
             assert restored.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
             assert restored.spectral_replay_evidence_status["predictor_bundle"] == "models/pls.n4a"
         catalog = native_workspace(native_project, "list", read_only=True)

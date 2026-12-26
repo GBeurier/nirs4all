@@ -84,7 +84,7 @@ EXPECTED_SIGNATURES: dict[str, str] = {
         "name: 'str' = 'prediction_dataset', output: 'str | None' = None, "
         "all_predictions: 'bool' = False, "
         "session: 'Session | None' = None, verbose: 'int' = 0, "
-        "coverage: 'float | list[float] | tuple[float, ...] | None' = None, "
+        ""
         "save_to_workspace: 'bool' = False, workspace_metadata: 'Mapping[str, Any] | None' = None, "
         "workspace_result_metadata: 'Mapping[str, Any] | None' = None, "
         "**runner_kwargs: 'Any') -> 'PredictResult'"
@@ -133,31 +133,19 @@ EXPECTED_SIGNATURES: dict[str, str] = {
         "'RunResult | TunedSingleEstimatorConformalResult'"
     ),
     "calibrate": (
-        "(calibration_data: 'ConformalCalibrationData | PredictResult | Mapping[str, Any] | tuple[Any, ...] | None' = None, *, "
-        "y_true: 'Any | None' = None, "
-        "y_pred_calibration: 'Any | None' = None, y_pred: 'Any | None' = None, "
-        "calibration_sample_ids: 'Any | None' = None, "
-        "prediction_sample_ids: 'Any | None' = None, "
-        "coverage: 'float | list[float] | tuple[float, ...]' = 0.9, "
-        "method: 'str' = 'split_absolute_residual', unit: 'str' = 'physical_sample', "
-        "group_by: 'Any | None' = None, multi_target: 'str' = 'marginal', "
-        "calibration_groups: 'Any | None' = None, calibration_metadata: 'Any | None' = None, "
-        "prediction_groups: 'Any | None' = None, prediction_metadata: 'Any | None' = None, "
-        "result_metadata: 'Mapping[str, Any] | None' = None, target_name: 'str | None' = None, "
-        "predictor_fingerprint: 'str | None' = None, store_path: 'str | Path | None' = None, "
-        "bundle_path: 'str | Path | None' = None, workspace_path: 'str | Path | None' = None, "
-        "workspace_name: 'str' = '', workspace_conformal_id: 'str | None' = None, "
-        "workspace_metadata: 'Mapping[str, Any] | None' = None, "
-        "overwrite_store: 'bool' = False, as_predict_result: 'bool' = False) -> "
-        "'CalibratedRunResult | PredictResult'"
+        "(model: 'Any', data: 'Any', *, selector: 'Mapping[str, Any] | None' = None, coverages: 'float | Sequence[float]' = (0.9,), unit: "
+        "'str | None' = None, group_by: 'str | Sequence[str]' = (), multi_target_policy: 'str' = 'marginal', small_sample_policy: 'str' = "
+        "'error', training_ids: 'Sequence[str] | None' = None, training_unit_ids: 'Sequence[str] | None' = None, workspace_path: 'str | "
+        "Path | None' = None, archive: 'str | Path | None' = None) -> 'dict[str, Any]'"
     ),
     "predict_calibrated": (
-        "(calibrated: 'CalibratedRunResult | str | Path', *, y_pred: 'Any', "
-        "prediction_sample_ids: 'Any', prediction_groups: 'Any | None' = None, "
-        "prediction_metadata: 'Any | None' = None, result_metadata: 'Mapping[str, Any] | None' = None, "
-        "as_predict_result: 'bool' = True) -> 'CalibratedRunResult | PredictResult'"
+        "(calibration: 'Mapping[str, Any] | str | Path', y_pred: 'Any', sample_ids: 'Any' = None, *, unit_ids: 'Any' = None, groups: "
+        "'Mapping[str, Any] | None' = None) -> 'PredictResult'"
     ),
-    "conformal_metrics": ("(calibrated: 'CalibratedRunResult | PredictResult | str | Path', *, y_true: 'Any', sample_ids: 'Any | None' = None) -> 'dict[float, ConformalMetricSet]'"),
+    "conformal_metrics": (
+        "(prediction: 'PredictResult', y_true: 'Any', *, sample_ids: 'Any' = None, unit_ids: 'Any' = None, groups: 'Mapping[str, Any] | "
+        "None' = None) -> 'list[dict[str, Any]]'"
+    ),
     "robustness": (
         "(model: 'Any', data: 'Any', *, selector: 'Mapping[str, Any] | None' = None, scenarios: 'Sequence[Mapping[str, Any]]' = (), mode: 'str' = 'clean_frozen', slice_by: 'str | Sequence[str]' = (), calibration: 'Mapping[str, Any] | None' = None, training: 'Any' = None, training_ids: 'Sequence[str] | None' = None, workspace_path: 'str | Path | None' = None) -> 'dict[str, Any]'"
     ),
@@ -170,21 +158,18 @@ EXPECTED_SIGNATURES: dict[str, str] = {
     "inspect_tuning_space": ("(tuning: 'DagMLTuningSpec | NativeTuning | Mapping[str, Any]') -> 'dict[str, Any]'"),
     "tuning_space_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
     "tuning_summary_schema_json": ("(*, indent: 'int | None' = 2) -> 'str'"),
-    "load_calibrated_result": ("(path: 'str | Path', *, source: 'N4aSource | None' = None) -> 'CalibratedRunResult'"),
     "export_onnx_linear": (
         "(estimator: 'Ridge | LinearRegression | Pipeline', *, feature_names: 'Sequence[str]', target_names: 'Sequence[str]', "
         "input_representation: 'str', output_representation: 'str') -> 'bytes'"
     ),
-    "export_calibrated_result": ("(result: 'CalibratedRunResult', path: 'str | Path', *, overwrite: 'bool' = False) -> 'Path'"),
-    "attach_calibrated_result_to_bundle": ("(model_bundle_path: 'str | Path', calibrated: 'CalibratedRunResult | str | Path', output_path: 'str | Path | None' = None, *, overwrite: 'bool' = False) -> 'Path'"),
     "save_workspace_calibrated_result": (
-        "(workspace_path: 'str | Path', result: 'CalibratedRunResult', *, name: 'str' = '', "
-        "conformal_id: 'str | None' = None, metadata: 'Mapping[str, Any] | None' = None, "
-        "run_id: 'str | None' = None, pipeline_id: 'str | None' = None, "
-        "chain_id: 'str | None' = None, prediction_id: 'str | None' = None) -> 'str'"
+        "(workspace_path: 'str | Path', calibration: 'Mapping[str, Any]', *, name: 'str' = '', conformal_id: 'str | None' = None, metadata:"
+        " 'Mapping[str, Any] | None' = None, run_id: 'str | None' = None, pipeline_id: 'str | None' = None, chain_id: 'str | None' = None, "
+        "prediction_id: 'str | None' = None) -> 'str'"
     ),
-    "load_workspace_calibrated_result": ("(workspace_path: 'str | Path', conformal_id: 'str') -> 'CalibratedRunResult'"),
-    "load_workspace_calibrated_predict_result": ("(workspace_path: 'str | Path', conformal_id: 'str') -> 'PredictResult'"),
+    "load_workspace_calibrated_result": (
+        "(workspace_path: 'str | Path', conformal_id: 'str') -> 'dict[str, Any]'"
+    ),
     "load_workspace_predict_result": ("(workspace_path: 'str | Path', prediction_id: 'str') -> 'PredictResult'"),
     "load_workspace_predict_results": ("(workspace_path: 'str | Path', *, dataset_name: 'str | None' = None) -> 'list[PredictResult]'"),
     "save_workspace_predict_result": (
@@ -215,14 +200,6 @@ EXPECTED_SIGNATURES: dict[str, str] = {
 }
 
 EXPECTED_METHOD_SIGNATURES: dict[str, str] = {
-    "CalibratedRunResult.to_dict": "(self) -> 'dict[str, Any]'",
-    "CalibratedRunResult.to_json": "(self, *, indent: 'int | None' = 2) -> 'str'",
-    "CalibratedRunResult.save_json": "(self, path: 'str | Path') -> 'Path'",
-    "CalibratedRunResult.from_dict": "(payload: 'Mapping[str, Any]') -> 'CalibratedRunResult'",
-    "CalibratedRunResult.from_json": "(payload: 'str') -> 'CalibratedRunResult'",
-    "CalibratedRunResult.load_json": "(path: 'str | Path') -> 'CalibratedRunResult'",
-    "ConformalCalibrationData.to_dict": "(self) -> 'dict[str, Any]'",
-    "ConformalMetricSet.to_dict": "(self) -> 'dict[str, Any]'",
     "TuningResult.summary_artifact": "(self) -> 'dict[str, Any]'",
     "TuningResult.to_summary_json": "(self, *, indent: 'int | None' = 2) -> 'str'",
     "TuningResult.save_summary": "(self, path: 'str | Path') -> 'Path'",
@@ -233,18 +210,8 @@ EXPECTED_METHOD_SIGNATURES: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 EXPECTED_PACKAGE_ALL: list[str] = [
-    "CONFORMAL_CALIBRATION_METHODS",
-    "CONFORMAL_CALIBRATION_UNITS",
-    "CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES",
-    "CONFORMAL_MULTI_TARGET_POLICIES",
     "CONFORMAL_TUNING_SCORE_METRICS",
     "CONTROLLER_REGISTRY",
-    "CalibratedRunResult",
-    "ConformalCalibrationData",
-    "ConformalMethod",
-    "ConformalMetricSet",
-    "ConformalMultiTarget",
-    "ConformalUnit",
     "ExplainResult",
     "FINETUNE_APPROACHES",
     "FINETUNE_DAGML_APPROACHES",
@@ -272,11 +239,11 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "NativeMethodsSession",
     "NativeMultimodal",
     "NativeTuning",
-    "Nirs4AllCalibrationNotImplementedError",
     "OrderedSearchSpaceSpec",
     "ParameterPatch",
     "PipelineConfigs",
     "PredictResult",
+    "PredictionInterval",
     "RunResult",
     "SearchSpaceParameter",
     "Session",
@@ -298,12 +265,11 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "TuningResult",
     "TuningScoreData",
     "TuningWinner",
-    "attach_calibrated_result_to_bundle",
     "calibrate",
+    "calibrate_predictions",
     "conformal_metrics",
     "execute_training",
     "explain",
-    "export_calibrated_result",
     "export_onnx_linear",
     "fit_native_pipeline",
     "framework",
@@ -316,10 +282,8 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "inspect_tuning_space",
     "is_gpu_available",
     "is_tensorflow_available",
-    "load_calibrated_result",
     "load_native_tuning",
     "load_session",
-    "load_workspace_calibrated_predict_result",
     "load_workspace_calibrated_result",
     "load_workspace_predict_result",
     "load_workspace_predict_results",
@@ -353,17 +317,7 @@ EXPECTED_PACKAGE_ALL: list[str] = [
 ]
 
 EXPECTED_API_ALL: list[str] = [
-    "CONFORMAL_CALIBRATION_METHODS",
-    "CONFORMAL_CALIBRATION_UNITS",
-    "CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES",
-    "CONFORMAL_MULTI_TARGET_POLICIES",
     "CONFORMAL_TUNING_SCORE_METRICS",
-    "CalibratedRunResult",
-    "ConformalCalibrationData",
-    "ConformalMethod",
-    "ConformalMetricSet",
-    "ConformalMultiTarget",
-    "ConformalUnit",
     "ExplainResult",
     "FINETUNE_APPROACHES",
     "FINETUNE_DAGML_APPROACHES",
@@ -390,10 +344,10 @@ EXPECTED_API_ALL: list[str] = [
     "NativeMethodsRunResult",
     "NativeMethodsSession",
     "NativeTuning",
-    "Nirs4AllCalibrationNotImplementedError",
     "OrderedSearchSpaceSpec",
     "ParameterPatch",
     "PredictResult",
+    "PredictionInterval",
     "RunResult",
     "SearchSpaceParameter",
     "Session",
@@ -415,12 +369,11 @@ EXPECTED_API_ALL: list[str] = [
     "TuningResult",
     "TuningScoreData",
     "TuningWinner",
-    "attach_calibrated_result_to_bundle",
     "calibrate",
+    "calibrate_predictions",
     "conformal_metrics",
     "execute_training",
     "explain",
-    "export_calibrated_result",
     "export_onnx_linear",
     "fit_native_pipeline",
     "generate_variants",
@@ -430,10 +383,8 @@ EXPECTED_API_ALL: list[str] = [
     "inspect_n4a",
     "inspect_portable_predictor_archive_v2",
     "inspect_tuning_space",
-    "load_calibrated_result",
     "load_native_tuning",
     "load_session",
-    "load_workspace_calibrated_predict_result",
     "load_workspace_calibrated_result",
     "load_workspace_predict_result",
     "load_workspace_predict_results",
@@ -670,13 +621,9 @@ EXPECTED_TUNING_WINNER_MEMBERS: frozenset[str] = frozenset(
 
 EXPECTED_TUNING_CALIBRATION_MEMBERS: frozenset[str] = frozenset(
     {
-        "as_predict_result",
-        "coverage",
-        "extra",
-        "method",
+        "coverages",
         "prediction_sample_ids",
         "to_dict",
-        "unit",
         "workspace_conformal_id",
         "workspace_metadata",
         "y_pred",
@@ -685,78 +632,10 @@ EXPECTED_TUNING_CALIBRATION_MEMBERS: frozenset[str] = frozenset(
 
 EXPECTED_TUNING_PASSTHROUGH_MEMBERS: frozenset[str] = frozenset({"to_dict"})
 
-EXPECTED_CONFORMAL_CALIBRATION_DATA_MEMBERS: frozenset[str] = frozenset(
-    {
-        "dataset",
-        "group_column",
-        "groups",
-        "include_augmented",
-        "metadata",
-        "metadata_columns",
-        "model_bundle",
-        "model_path",
-        "predictor",
-        "predictor_bundle",
-        "predictor_chain_id",
-        "predictor_fingerprint",
-        "predictor_path",
-        "predictor_result",
-        "sample_id_column",
-        "sample_ids",
-        "selector",
-        "to_dict",
-        "workspace_path",
-        "workspace_chain_id",
-        "y_pred",
-        "y_true",
-    }
-)
-
-EXPECTED_CALIBRATED_RUN_RESULT_MEMBERS: frozenset[str] = frozenset(
-    {
-        "artifact",
-        "conformal_guarantee_status",
-        "fingerprint",
-        "from_dict",
-        "from_json",
-        "load_json",
-        "metadata",
-        "metrics",
-        "prediction",
-        "sample_ids",
-        "save_json",
-        "to_dict",
-        "to_json",
-        "version",
-    }
-)
-
-EXPECTED_CONFORMAL_METRIC_SET_MEMBERS: frozenset[str] = frozenset(
-    {
-        "coverage",
-        "coverage_gap",
-        "fingerprint",
-        "mean_interval_score",
-        "mean_width",
-        "median_width",
-        "n_covered",
-        "n_missed_above",
-        "n_missed_below",
-        "n_samples",
-        "observed_coverage",
-        "to_dict",
-        "unit",
-        "version",
-    }
-)
-
 EXPECTED_TUNED_SINGLE_ESTIMATOR_CONFORMAL_RESULT_MEMBERS: frozenset[str] = frozenset(
     {
-        "calibrated",
-        "conformal_guarantee_status",
-        "interval",
-        "interval_coverages",
-        "metrics",
+        "calibration",
+        "prediction",
         "run",
         "tuning_best_params",
         "tuning_best_value",
@@ -852,11 +731,7 @@ def test_conformal_and_robustness_signatures_frozen() -> None:
         "get_tuning_summary_schema",
         "tuning_space_schema_json",
         "tuning_summary_schema_json",
-        "load_calibrated_result",
-        "export_calibrated_result",
-        "attach_calibrated_result_to_bundle",
         "save_workspace_calibrated_result",
-        "load_workspace_calibrated_predict_result",
         "load_workspace_calibrated_result",
         "load_workspace_predict_result",
         "load_workspace_predict_results",
@@ -871,14 +746,6 @@ def test_conformal_and_robustness_signatures_frozen() -> None:
 
 def test_conformal_and_robustness_artifact_method_signatures_frozen() -> None:
     methods = {
-        "CalibratedRunResult.to_dict": nirs4all.CalibratedRunResult.to_dict,
-        "CalibratedRunResult.to_json": nirs4all.CalibratedRunResult.to_json,
-        "CalibratedRunResult.save_json": nirs4all.CalibratedRunResult.save_json,
-        "CalibratedRunResult.from_dict": nirs4all.CalibratedRunResult.from_dict,
-        "CalibratedRunResult.from_json": nirs4all.CalibratedRunResult.from_json,
-        "CalibratedRunResult.load_json": nirs4all.CalibratedRunResult.load_json,
-        "ConformalCalibrationData.to_dict": nirs4all.ConformalCalibrationData.to_dict,
-        "ConformalMetricSet.to_dict": nirs4all.ConformalMetricSet.to_dict,
         "TuningResult.summary_artifact": nirs4all.TuningResult.summary_artifact,
         "TuningResult.to_summary_json": nirs4all.TuningResult.to_summary_json,
         "TuningResult.save_summary": nirs4all.TuningResult.save_summary,
@@ -890,17 +757,7 @@ def test_conformal_and_robustness_artifact_method_signatures_frozen() -> None:
 def test_native_tuning_conformal_helper_exports_are_public() -> None:
     """Typed native tuning/conformal helpers are intentionally public exports."""
 
-    assert nirs4all.CalibratedRunResult is nirs4all_api.CalibratedRunResult
-    assert nirs4all.ConformalCalibrationData is nirs4all_api.ConformalCalibrationData
-    assert nirs4all.ConformalMetricSet is nirs4all_api.ConformalMetricSet
-    assert nirs4all.CONFORMAL_CALIBRATION_METHODS is nirs4all_api.CONFORMAL_CALIBRATION_METHODS
-    assert nirs4all.CONFORMAL_CALIBRATION_UNITS is nirs4all_api.CONFORMAL_CALIBRATION_UNITS
-    assert nirs4all.CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES is nirs4all_api.CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES
-    assert nirs4all.CONFORMAL_MULTI_TARGET_POLICIES is nirs4all_api.CONFORMAL_MULTI_TARGET_POLICIES
     assert nirs4all.CONFORMAL_TUNING_SCORE_METRICS is nirs4all_api.CONFORMAL_TUNING_SCORE_METRICS
-    assert nirs4all.ConformalMethod is nirs4all_api.ConformalMethod
-    assert nirs4all.ConformalMultiTarget is nirs4all_api.ConformalMultiTarget
-    assert nirs4all.ConformalUnit is nirs4all_api.ConformalUnit
     assert nirs4all.FINETUNE_APPROACHES is nirs4all_api.FINETUNE_APPROACHES
     assert nirs4all.FINETUNE_DAGML_APPROACHES is nirs4all_api.FINETUNE_DAGML_APPROACHES
     assert nirs4all.FINETUNE_DAGML_DETERMINISTIC_ENGINES is nirs4all_api.FINETUNE_DAGML_DETERMINISTIC_ENGINES
@@ -991,10 +848,9 @@ def test_native_tuning_helper_serialization_contract() -> None:
         calibration=nirs4all.TuningCalibration(
             y_pred=[0.61, 0.72],
             prediction_sample_ids=["p1", "p2"],
-            coverage=[0.8, 0.9],
+            coverages=[0.8, 0.9],
             workspace_conformal_id="conf-main",
             workspace_metadata={"purpose": "contract"},
-            extra={"target_name": "protein"},
         ),
         workspace_tuning_id="tune-main",
         workspace_metadata={"purpose": "contract"},
@@ -1041,15 +897,11 @@ def test_native_tuning_helper_serialization_contract() -> None:
             "metadata": {"fold": "holdout"},
         },
         "calibration": {
-            "as_predict_result": True,
-            "coverage": [0.8, 0.9],
-            "method": "split_absolute_residual",
+            "coverages": [0.8, 0.9],
             "prediction_sample_ids": ["p1", "p2"],
-            "unit": "physical_sample",
             "y_pred": [0.61, 0.72],
             "workspace_conformal_id": "conf-main",
             "workspace_metadata": {"purpose": "contract"},
-            "target_name": "protein",
         },
         "workspace_tuning_id": "tune-main",
         "workspace_metadata": {"purpose": "contract"},
@@ -1098,136 +950,6 @@ def test_native_tuning_dataset_backed_helper_serialization_contract() -> None:
         "dataset_name": "tuning_winner",
         "task_type": "regression",
     }
-
-
-def test_conformal_calibration_data_serialization_contract() -> None:
-    """Typed conformal calibration payloads remain stable for forms/Studio."""
-
-    assert nirs4all.ConformalCalibrationData(
-        y_true=[1.0, 2.0],
-        y_pred=[0.9, 2.1],
-        sample_ids=["c1", "c2"],
-        groups=["g1", "g2"],
-        metadata={"site": ["a", "b"]},
-        predictor_fingerprint="predictor-contract",
-    ).to_dict() == {
-        "y_pred": [0.9, 2.1],
-        "y_true": [1.0, 2.0],
-        "sample_ids": ["c1", "c2"],
-        "groups": ["g1", "g2"],
-        "metadata": {"site": ["a", "b"]},
-        "predictor_fingerprint": "predictor-contract",
-    }
-
-    assert nirs4all.ConformalCalibrationData(
-        dataset="dataset.json",
-        selector={"partition": "calibration"},
-        sample_id_column="Sample_ID",
-        group_column="Batch",
-        metadata_columns=["Site"],
-        include_augmented=True,
-        predictor_bundle="model.n4a",
-        workspace_path="workspace",
-    ).to_dict() == {
-        "dataset": "dataset.json",
-        "include_augmented": True,
-        "selector": {"partition": "calibration"},
-        "sample_id_column": "Sample_ID",
-        "group_column": "Batch",
-        "metadata_columns": ["Site"],
-        "predictor_bundle": "model.n4a",
-        "workspace_path": "workspace",
-    }
-
-    assert nirs4all.ConformalCalibrationData(
-        dataset="dataset.json",
-        selector={"partition": "calibration"},
-        sample_id_column="Sample_ID",
-        model_bundle="model-alias.n4a",
-        workspace_chain_id=None,
-    ).to_dict() == {
-        "dataset": "dataset.json",
-        "include_augmented": False,
-        "selector": {"partition": "calibration"},
-        "sample_id_column": "Sample_ID",
-        "predictor_bundle": "model-alias.n4a",
-    }
-
-
-def test_conformal_metric_set_serialization_contract() -> None:
-    """Public conformal metric serialization remains stable for reports."""
-
-    metric = nirs4all.ConformalMetricSet(
-        coverage=0.8,
-        observed_coverage=0.75,
-        coverage_gap=-0.05,
-        mean_width=1.25,
-        median_width=1.0,
-        mean_interval_score=1.5,
-        n_samples=4,
-        n_covered=3,
-        n_missed_below=1,
-        n_missed_above=0,
-    )
-
-    assert metric.to_dict() == {
-        "coverage": 0.8,
-        "coverage_gap": -0.05,
-        "fingerprint": "6e92d26975adb97e095c9947f8ac373de132603c198908821a64439cc3fd6b4a",
-        "mean_interval_score": 1.5,
-        "mean_width": 1.25,
-        "median_width": 1.0,
-        "n_covered": 3,
-        "n_missed_above": 0,
-        "n_missed_below": 1,
-        "n_samples": 4,
-        "observed_coverage": 0.75,
-        "unit": "physical_sample",
-        "version": 1,
-    }
-
-
-def test_calibrated_run_result_serialization_contract() -> None:
-    """Public calibrated result serialization remains stable for artifacts."""
-
-    result = nirs4all.calibrate(
-        y_true=[0.0, 1.0, 2.0, 3.0],
-        y_pred_calibration=[0.0, 1.2, 1.8, 3.5],
-        y_pred=[0.5, 1.5],
-        calibration_sample_ids=["cal-a", "cal-b", "cal-c", "cal-d"],
-        prediction_sample_ids=["pred-a", "pred-b"],
-        coverage=0.8,
-        result_metadata={"source": "contract"},
-    )
-
-    assert isinstance(result, nirs4all.CalibratedRunResult)
-    payload = result.to_dict()
-    assert set(payload) == {"artifact", "fingerprint", "metadata", "prediction", "sample_ids", "version"}
-    assert payload["fingerprint"] == "eeca915fe96f32ea4a5a7f4380a5c218efd5da6d02db4baf26cd720c2124586f"
-    assert payload["sample_ids"] == ["pred-a", "pred-b"]
-    assert payload["version"] == 1
-    assert payload["artifact"]["spec"] == {
-        "coverage": [0.8],
-        "group_by": [],
-        "method": "split_absolute_residual",
-        "multi_target": "marginal",
-        "unit": "physical_sample",
-    }
-    assert payload["artifact"]["calibration_size"] == 4
-    assert payload["artifact"]["qhat_by_coverage"] == [{"coverage": 0.8, "qhat": 0.5}]
-    assert payload["prediction"] == {
-        "group_keys": [],
-        "intervals": [{"coverage": 0.8, "lower": [0.0, 1.0], "qhat": 0.5, "upper": [1.0, 2.0]}],
-        "method": "split_absolute_residual",
-        "unit": "physical_sample",
-        "y_pred": [0.5, 1.5],
-    }
-    assert payload["metadata"]["source"] == "contract"
-    assert payload["metadata"]["conformal_guarantee_status"]["status"] == "active"
-    assert payload["metadata"]["conformal_guarantee_status"]["coverage"] == [0.8]
-
-    restored = nirs4all.CalibratedRunResult.from_json(result.to_json())
-    assert restored.to_dict() == payload
 
 
 # ---------------------------------------------------------------------------
@@ -1287,25 +1009,12 @@ def test_explainresult_public_surface() -> None:
 def test_native_tuning_helper_public_surfaces() -> None:
     """Typed native tuning helpers still expose their frozen public members."""
     expectations = {
-        nirs4all.ConformalCalibrationData: EXPECTED_CONFORMAL_CALIBRATION_DATA_MEMBERS,
         nirs4all.NativeTuning: EXPECTED_NATIVE_TUNING_MEMBERS,
         nirs4all.TuningScoreData: EXPECTED_TUNING_SCORE_DATA_MEMBERS,
         nirs4all.TuningConformalScoreCalibration: EXPECTED_TUNING_CONFORMAL_SCORE_CALIBRATION_MEMBERS,
         nirs4all.TuningPassthrough: EXPECTED_TUNING_PASSTHROUGH_MEMBERS,
         nirs4all.TuningWinner: EXPECTED_TUNING_WINNER_MEMBERS,
         nirs4all.TuningCalibration: EXPECTED_TUNING_CALIBRATION_MEMBERS,
-    }
-    for cls, expected in expectations.items():
-        live = _public_members(cls)
-        missing = expected - live
-        assert not missing, f"{cls.__name__} dropped public members: {sorted(missing)}"
-
-
-def test_conformal_result_public_surfaces() -> None:
-    """Conformal result containers still expose their frozen public members."""
-    expectations = {
-        nirs4all.CalibratedRunResult: EXPECTED_CALIBRATED_RUN_RESULT_MEMBERS,
-        nirs4all.ConformalMetricSet: EXPECTED_CONFORMAL_METRIC_SET_MEMBERS,
     }
     for cls, expected in expectations.items():
         live = _public_members(cls)

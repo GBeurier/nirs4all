@@ -5,9 +5,11 @@ import os
 import sys
 
 import pytest
+from sklearn.dummy import DummyRegressor
 
 import nirs4all
 from nirs4all.cli.main import main
+from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.dagml.tuning_contracts import TrialResult, TuningResult, parse_tuning_spec
 
 pytestmark = pytest.mark.skipif(not os.environ.get("NIRS4ALL_CORE_CLI"), reason="requires the native Core workspace CLI")
@@ -41,18 +43,10 @@ def test_native_workspace_history(tmp_path, monkeypatch, capsys):
         trials=(TrialResult(number=0, params={"alpha": 0.1}, value=0.0, state="COMPLETE", diagnostics={}),),
         optimizer="optuna",
     )
-    calibrated = nirs4all.calibrate(
-        y_true=[1.0, 2.0, 3.0, 4.0],
-        y_pred_calibration=[0.5, 2.0, 3.0, 4.0],
-        y_pred=[12.0, -0.0],
-        calibration_sample_ids=["c1", "c2", "c3", "c4"],
-        prediction_sample_ids=["new.Z", "new.A"],
-        coverage=[0.5, 0.875],
-        target_name="zinc",
-    )
-    report = nirs4all.robustness(
-        calibrated.to_predict_result(), y_true=[12.0, 0.125], metadata={"batch": ["old", "new"]}, slice_by=["batch"],
-    )
+    calibrated = nirs4all.calibrate_predictions([1.0, 2.0, 3.0, 4.0], [0.5, 2.0, 3.0, 4.0], ["c1", "c2", "c3", "c4"],
+                                                coverages=[0.5, 0.875], small_sample_policy="unbounded", training_ids=())
+    rows = ([[1.0], [2.0]], [12.0, 0.125], ["new.Z", "new.A"], {"batch": ["old", "new"]})
+    report = nirs4all.robustness(DummyRegressor().fit([[0.0]], [3.0]), rows, slice_by="batch", scenarios=[{"kind": "spectral_offset", "severity": 1.0}])
 
     key = "study.1"
     metadata = {"campaign": "récolte"}
@@ -70,24 +64,26 @@ def test_native_workspace_history(tmp_path, monkeypatch, capsys):
 
     cases = (
         ("tuning", tuning, ["--format", "json"], "result_json", {"engine": "optuna", "n_trials": 1}),
-        ("conformal", calibrated, [], "result_json", {"target_name": "zinc", "coverages": "[0.5, 0.875]"}),
+        ("conformal", calibrated, [], "calibration_json", {"guarantee": "active", "coverages": "[0.5, 0.875]"}),
         ("robustness", report, ["--format", "json"], "report_json", {"scenario_count": 1, "slice_by": '["batch"]'}),
     )
+    fingerprints = {kind: original.fingerprint if kind == "tuning" else tcv1_sha256(original) for kind, original, *_ in cases}
     for kind, original, export_options, json_field, expected_columns in cases:
+        public, compact = (original.to_dict(), ["--compact"]) if kind == "tuning" else (original, [])
         page = ["--limit", "1", "--offset", "1"] if kind == "tuning" else []
         [row] = json.loads(cli(kind, "list", "--json", *page))
         assert row[f"{kind}_id"] == key
         assert row["name"] == "Original"
         assert row["created_at"] is None
         assert json.loads(row["metadata"]) == metadata
-        assert row["result_fingerprint"] == original.fingerprint
+        assert row["result_fingerprint"] == fingerprints[kind]
         assert {field: row[field] for field in expected_columns} == expected_columns
-        assert row[json_field] == original.to_json(indent=None)
-        assert json.loads(cli(kind, "show", key, "--json")) == original.to_dict()
-        assert cli(kind, "export", original.fingerprint, "--compact", *export_options) == original.to_json(indent=None)
+        assert json.loads(row[json_field]) == public
+        assert json.loads(cli(kind, "show", key, "--json")) == public
+        assert json.loads(cli(kind, "export", fingerprints[kind], *compact, *export_options)) == public
         output = tmp_path / "exports" / f"{kind}.json"
         assert cli(kind, "export", key, "--output", str(output), *export_options) == ""
-        assert output.read_text(encoding="utf-8") == original.to_json()
+        assert json.loads(output.read_text(encoding="utf-8")) == public
         missing_output = tmp_path / f"missing-{kind}.json"
         assert cli(kind, "export", "missing", "--output", str(missing_output), error="not found: missing") == ""
         assert not missing_output.exists()
@@ -95,11 +91,7 @@ def test_native_workspace_history(tmp_path, monkeypatch, capsys):
     newest = json.loads(cli("tuning", "list", "--json", "--limit", "1"))
     assert [row["tuning_id"] for row in newest] == ["study.2"]
     assert cli("tuning", "export", key, "--compact") == tuning.to_summary_json(indent=None)
-    assert cli("robustness", "export", key, "--format", "markdown") == report.to_markdown()
-    prediction = json.loads(cli("conformal", "show", key, "--as-predict-result", "--json"))
-    assert prediction["sample_ids"] == ["new.Z", "new.A"]
-    assert sorted(prediction["intervals"]) == ["0.5", "0.875"]
-    applied = json.loads(cli("conformal", "predict", calibrated.fingerprint, "--sample-ids", "fresh.B,fresh.A", "--y-pred", "20,10", "--json"))
+    applied = json.loads(cli("conformal", "predict", fingerprints["conformal"], "--sample-ids", "fresh.B,fresh.A", "--y-pred", "20,10", "--json"))
     assert applied["sample_ids"] == ["fresh.B", "fresh.A"]
     assert applied["y_pred"] == [20.0, 10.0]
     assert applied["conformal_guarantee_status"]["status"] == "active"
@@ -110,34 +102,33 @@ def test_native_workspace_history(tmp_path, monkeypatch, capsys):
     assert not (workspace / "store.sqlite").exists()
 
 
-    for kind, original, *_ in cases:
+    for kind, *_ in cases:
         profile = f"nirs4all.python.{kind}-result.v1"
         stored = native_workspace(workspace, "read_record", profile=profile, record_id=key, read_only=True)["result"]
         corrupted_provenance = {
             "tuning": ("score_scope", "other_objective", "unknown score scope"),
-            "conformal": ("artifact_fingerprint", "wrong", "artifact fingerprint mismatch"),
-            "robustness": ("scenario_count", 99, "scenario count mismatch"),
+            "conformal": ("calibration", "guarantee", "was changed after it was saved"),
+            "robustness": ("report", "mode", "was changed after it was saved"),
         }[kind]
-        for field, value, error in (corrupted_provenance, ("result", None, "fingerprint mismatch")):
+        for field, value, error in (corrupted_provenance, *([("result", None, "fingerprint mismatch")] if kind == "tuning" else [])):
             document = json.loads(stored["payload_json"])
             if field == "result":
-                if kind == "tuning":
-                    document["result"]["optimizer"] = "different-optimizer"
-                else:
-                    document["result"]["metadata"]["altered"] = True
+                document["result"]["optimizer"] = "different-optimizer"
+            elif kind != "tuning":
+                document["result"][field][value] = "altered"
             else:
                 document["provenance"][field] = value
             corrupt_id = f"bad.{field}"
             native_workspace(
                 workspace, "append_record", profile=profile, record_id=corrupt_id,
-                fingerprint=original.fingerprint, payload_json=json.dumps(document),
+                fingerprint=fingerprints[kind], payload_json=json.dumps(document),
             )
             # Core stores host JSON opaquely, so this is a valid Core receipt
             # whose scientific payload or provenance the SDK must reject.
             assert cli(kind, "show", corrupt_id, "--json", error=error) == ""
             assert cli(kind, "list", "--limit", "1", "--json", error=error) == ""
-        valid_page = json.loads(cli(kind, "list", "--limit", "1", "--offset", "2", "--json"))
-        assert valid_page[0]["result_fingerprint"] == original.fingerprint
+        valid_page = json.loads(cli(kind, "list", "--limit", "1", "--offset", "2" if kind == "tuning" else "1", "--json"))
+        assert valid_page[0]["result_fingerprint"] == fingerprints[kind]
 
     calls = []
 

@@ -113,7 +113,7 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
             calibration=nirs4all.TuningCalibration(
                 y_pred=np.asarray([10.0, 11.0], dtype=float),
                 prediction_sample_ids=["pls-pred-001", "pls-pred-002"],
-                coverage=0.8,
+                coverages=0.8,
                 workspace_conformal_id="u10-pls-conformal",
                 workspace_metadata={"example": "U10_native_pls_conformal_robustness"},
             ),
@@ -124,11 +124,11 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
         restored_conformal = nirs4all.load_workspace_calibrated_result(workspace, "u10-pls-conformal")
         replayed_prediction = nirs4all.predict_calibrated(
             restored_conformal,
-            y_pred=[12.0, 13.0],
-            prediction_sample_ids=["pls-pred-003", "pls-pred-004"],
+            [12.0, 13.0],
+            ["pls-pred-003", "pls-pred-004"],
         )
         observed = [12.2, 12.8]
-        metrics = nirs4all.conformal_metrics(replayed_prediction, y_true=observed, sample_ids=["pls-pred-003", "pls-pred-004"])
+        metrics = nirs4all.conformal_metrics(replayed_prediction, observed, sample_ids=["pls-pred-003", "pls-pred-004"])
 
         # The chosen model on spectra that a drifting instrument would give.
         chosen = result.run.tuning_best_params["model.n_components"]
@@ -153,8 +153,8 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
         print("\nNative PLS tuning + conformal + robustness complete")
         print(f"  workspace: {workspace}")
         print(f"  best params: {result.run.tuning_best_params}")
-        print(f"  conformal fingerprint: {restored_conformal.fingerprint}")
-        print(f"  observed coverage at 80%: {metrics[0.8].observed_coverage:.2f}")
+        print(f"  conformal guarantee: {restored_conformal['guarantee']}")
+        print(f"  observed coverage at 80%: {metrics[0]['unit_coverage']:.2f}")
         print(nirs4all.robustness_rows(robustness_report)[["scenario", "batch", "n_samples", "rmse"]].to_string(index=False))
 
         return {

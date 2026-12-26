@@ -26,13 +26,9 @@ def _half_width(targets: np.ndarray, model: Ridge) -> np.ndarray:
     dataset = SpectroDataset("calibration")
     dataset.add_samples(X[HELD], {"partition": "test"})
     dataset.add_targets(targets[HELD])
-    dataset.add_metadata(np.array([f"held_{row}" for row in range(24)], dtype=object)[:, None], headers=["Sample_ID"])
-    result = nirs4all.calibrate(
-        {"dataset": dataset, "selector": {"partition": "test"}, "sample_id_column": "Sample_ID", "predictor": model},
-        y_pred=model.predict(X[NEW]), prediction_sample_ids=[f"new_{row}" for row in range(12)], coverage=0.8,
-    )
-    interval = result.to_predict_result().interval(0.8)
-    return np.ravel(np.asarray(interval.upper) - np.asarray(interval.lower)) / 2
+    calibration = nirs4all.calibrate(model, dataset, coverages=0.8, training_ids=())
+    interval = nirs4all.predict_calibrated(calibration, model.predict(X[NEW]), [f"new_{row}" for row in range(12)]).interval(0.8)
+    return (interval.upper - interval.lower) / 2
 
 
 @pytest.mark.parametrize(("given", "measured"), [(PROTEIN, PROTEIN), (WHOLE, WHOLE), (PROTEIN.astype(str), PROTEIN), (WHOLE.astype(str), WHOLE)],
@@ -46,5 +42,5 @@ def test_half_width_is_the_conformal_quantile_of_the_residuals(given: np.ndarray
 def test_a_cell_without_a_number_is_named_and_refused() -> None:
     targets = PROTEIN.astype(str).astype(object)
     targets[30] = "<LOD"
-    with pytest.warns(UserWarning, match="row 6: '<LOD'"), pytest.raises(ValueError, match="finite"):
+    with pytest.warns(UserWarning, match="row 6: '<LOD'"), pytest.raises(RuntimeError, match="truth of row 6 is not a number"):
         _half_width(targets, Ridge().fit(X[FIT], PROTEIN[FIT]))
