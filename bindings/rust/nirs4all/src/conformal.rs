@@ -372,6 +372,33 @@ fn model_identities(manifest: &N4aManifest) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Whether equal names mean equal samples in the training rows and in these rows.
+///
+/// A host numbers the rows that have no name: `s12`, or `<content hash>.s12`. Such a number
+/// means something in the same dataset only, which the hash proves and `s12` alone does not.
+fn same_naming(training: &BTreeSet<String>, rows: &[String]) -> bool {
+    fn dataset(name: &str) -> Option<&str> {
+        let (hash, number) = name.rsplit_once('.').unwrap_or(("", name));
+        let digits = number.strip_prefix('s').unwrap_or_default();
+        let numbered = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+        let hash = hash.strip_prefix("n4a.").unwrap_or(hash);
+        let hashed = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
+        match numbered {
+            true if name == number => None,
+            true if hashed => Some(hash),
+            _ => Some(""),
+        }
+    }
+    let known = training.iter().map(|name| dataset(name));
+    let known = known.collect::<Option<BTreeSet<_>>>();
+    known.is_some_and(|known| {
+        rows.iter().all(|name| match dataset(name) {
+            Some(hash) => known.contains(hash),
+            None => known.contains(""),
+        })
+    })
+}
+
 /// Calibrate the model of a `.n4a` from its predictions, and write a new file that holds
 /// both. The training samples and groups that a native model records are added to the ones
 /// of `options`.
@@ -404,7 +431,7 @@ pub fn calibrate_n4a_predictions(
                 groups.extend(record.group_id.iter().map(ToString::to_string));
             }
         }
-        if !samples.is_empty() {
+        if !samples.is_empty() && same_naming(&samples, &rows.sample_ids) {
             let known = options.training_ids.get_or_insert_with(BTreeSet::new);
             known.extend(samples);
         }
