@@ -769,9 +769,7 @@ transfer, with a run or a `.n4a` file, for one source and for several.
 - A band of the training that the new rows lack is refused by its name.
 - With as many columns and other numbers, a band may differ by less than half of the step to its
   neighbour, as between two files of one instrument. Core refuses a larger difference.
-- Two declared units must agree: Core does not convert cm-1 to nm. When the new rows have the
-  same numbers as the training in another unit, one of the two units is wrong: Core reads them as
-  the same bands and warns.
+- Two declared units must agree: Core does not convert cm-1 to nm.
 - A matrix, or a dataset whose columns have no names, is read by position. It needs the number of
   columns of the training. When the model knows its bands, a warning says that Core cannot check
   them.
