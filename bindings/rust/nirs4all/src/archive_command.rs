@@ -1106,7 +1106,9 @@ fn execute(command: &str, values: &BTreeMap<String, OsString>) -> Result<()> {
     }
     if command == "training-columns" {
         let input = read_json_transport(Path::new(required(values, "input")?))?;
-        let result = crate::pipeline_workflow::dsl_sources::training_columns(&serde_json::from_str(&input)?)?;
+        let result = crate::pipeline_workflow::dsl_sources::training_columns(
+            &serde_json::from_str(&input)?,
+        )?;
         return emit_json(values, &result);
     }
     if command.starts_with("robustness-") {
