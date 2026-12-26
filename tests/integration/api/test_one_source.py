@@ -15,6 +15,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold, cross_val_predict
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.svm import SVR
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
@@ -144,19 +145,85 @@ def test_groups_stay_whole_and_samples_keep_their_rows(tmp_path: Path) -> None:
     np.testing.assert_allclose(np.ravel(predicted), model.fit(SPECTRA, Y).predict(SPECTRA)[order], rtol=1e-6)
 
 
-def test_repeated_scans_count_each_unit_once(tmp_path: Path) -> None:
+def _units() -> tuple[np.ndarray, np.ndarray, MultimodalDataset]:
+    """Plants of one to seven scans, and their dataset."""
     sizes = np.array([1, 2, 3, 4, 5, 6, 7, 1, 2, 3, 4, 5, 5])
     unit = np.repeat(np.arange(len(sizes)), sizes)
-    y = Y[: len(sizes)][unit]
     names = [f"plant {index:02d}" for index in unit]
-    dataset = _spectra(y=y, groups=names, task_type="regression", independent_unit_ids=names, repetition_ids=[str(index) for index in range(N)])
+    dataset = _spectra(y=Y[: len(sizes)][unit], groups=names, task_type="regression", independent_unit_ids=names, repetition_ids=[str(index) for index in range(N)])
+    return unit, Y[: len(sizes)][unit], dataset
+
+
+def _once(rows: np.ndarray, unit: np.ndarray) -> np.ndarray:
+    return 1 / np.bincount(unit[rows])[unit[rows]]
+
+
+def _scaled_ridge(rows: np.ndarray, unit: np.ndarray, y: np.ndarray, alpha: float = 1.0) -> Any:
+    weights = _once(rows, unit)
+    return make_pipeline(StandardScaler(), Ridge(alpha)).fit(SPECTRA[rows], y[rows], standardscaler__sample_weight=weights, ridge__sample_weight=weights).predict
+
+
+def _unit_rmse(predicted: np.ndarray, y: np.ndarray, unit: np.ndarray) -> float:
+    return _rmse(np.bincount(unit, predicted) / np.bincount(unit), y[np.unique(unit, return_index=True)[1]])
+
+
+def test_repeated_scans_count_each_unit_once(tmp_path: Path) -> None:
+    unit, y, dataset = _units()
     score, _ = _run([GroupKFold(3), StandardScaler(), {"model": Ridge()}], dataset, tmp_path)
-    expected, weights = np.empty(N), 1 / sizes[unit]
-    for train, held_out in GroupKFold(3).split(SPECTRA, y, names):
-        model = make_pipeline(StandardScaler(), Ridge())
-        model.fit(SPECTRA[train], y[train], standardscaler__sample_weight=weights[train], ridge__sample_weight=weights[train])
-        expected[held_out] = model.predict(SPECTRA[held_out])
-    np.testing.assert_allclose(score, _rmse(np.bincount(unit, expected) / sizes, Y[: len(sizes)]), rtol=1e-6)
+    expected = np.empty(N)
+    for train, held_out in GroupKFold(3).split(SPECTRA, y, unit):
+        expected[held_out] = _scaled_ridge(train, unit, y)(SPECTRA[held_out])
+    np.testing.assert_allclose(score, _unit_rmse(expected, y, unit), rtol=1e-6)
+
+
+def test_the_scale_of_the_target_counts_each_unit_once(tmp_path: Path) -> None:
+    unit, y, dataset = _units()
+    score, _ = _run([GroupKFold(3), StandardScaler(), {"y_processing": StandardScaler()}, {"model": SVR(tol=1e-9)}], dataset, tmp_path)
+    expected = np.empty(N)
+    for train, held_out in GroupKFold(3).split(SPECTRA, y, unit):
+        weights = _once(train, unit)
+        scale = StandardScaler().fit(y[train, None], sample_weight=weights)
+        model = make_pipeline(StandardScaler(), SVR(tol=1e-9))
+        model.fit(SPECTRA[train], scale.transform(y[train, None]).ravel(), standardscaler__sample_weight=weights, svr__sample_weight=weights)
+        expected[held_out] = scale.inverse_transform(model.predict(SPECTRA[held_out])[:, None]).ravel()
+    np.testing.assert_allclose(score, _unit_rmse(expected, y, unit), rtol=1e-6)
+
+
+def _two_folds(rows: np.ndarray, unit: np.ndarray) -> np.ndarray:
+    """Return the inner fold of each row: the largest unit goes first, to the fold with fewer rows."""
+    size, fold = np.bincount(unit[rows]), {}
+    loads = [0, 0]
+    for name in sorted(set(unit[rows]), key=lambda name: (-size[name], name)):
+        fold[name] = int(loads[1] < loads[0])
+        loads[fold[name]] += size[name]
+    return np.array([fold[name] for name in unit[rows]])
+
+
+def test_a_stack_counts_each_unit_once(tmp_path: Path) -> None:
+    unit, y, dataset = _units()
+    lanes = [[StandardScaler(), {"model": Ridge(alpha)}] for alpha in (0.1, 50.0)]
+    score, _ = _run([GroupKFold(3), {"branch": lanes}, {"merge": "predictions"}, {"model": Ridge(0.5)}], dataset, tmp_path)
+    expected = np.empty(N)
+    for train, held_out in GroupKFold(3).split(SPECTRA, y, unit):
+        inner, outer = np.empty((N, 2)), []
+        for column, alpha in enumerate((0.1, 50.0)):
+            fold = _two_folds(train, unit)
+            for fit, rest in ((train[fold == 1], train[fold == 0]), (train[fold == 0], train[fold == 1])):
+                inner[rest, column] = _scaled_ridge(fit, unit, y, alpha)(SPECTRA[rest])
+            outer.append(_scaled_ridge(train, unit, y, alpha)(SPECTRA[held_out]))
+        meta = Ridge(0.5).fit(inner[train], y[train], sample_weight=_once(train, unit))
+        expected[held_out] = meta.predict(np.column_stack(outer))
+    np.testing.assert_allclose(score, _unit_rmse(expected, y, unit), rtol=1e-6)
+
+
+def test_the_search_of_each_fold_counts_each_unit_once(tmp_path: Path) -> None:
+    unit, y, dataset = _units()
+    tuned = {"model": Ridge(), "finetune_params": {"n_trials": 1, "sampler": "grid", "model_params": {"alpha": [2.0]}}}
+    score, _ = _run([GroupKFold(3), StandardScaler(), tuned], dataset, tmp_path)
+    expected = np.empty(N)
+    for train, held_out in GroupKFold(3).split(SPECTRA, y, unit):
+        expected[held_out] = _scaled_ridge(train, unit, y, 2.0)(SPECTRA[held_out])
+    np.testing.assert_allclose(score, _unit_rmse(expected, y, unit), rtol=1e-6)
 
 
 def test_a_file_can_be_trained_again(tmp_path: Path) -> None:

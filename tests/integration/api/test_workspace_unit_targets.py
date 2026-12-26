@@ -19,18 +19,15 @@ _REPORT_FIELDS = ("producer_node", "producer_port", "variant_id", "partition", "
 
 def _reopen(path, pipeline, cohort):
     with nirs4all.run(
-        pipeline, cohort, engine="dag-ml", refit=True, save_artifacts=True,
-        save_charts=False, verbose=0, random_state=23, workspace_path=path,
+        pipeline, cohort, save_charts=False, verbose=0, random_state=23, workspace_path=path,
     ) as result:
-        raw_reports = result._dagml_score_set["reports"]
+        raw_reports = result.pipeline.to_dict()["results"]["score_set"]["reports"]
     with open_workspace(path) as workspace:
         (run,) = workspace.runs()
         view = workspace.experiment(run["run_id"]).view
         rows = workspace.query_predictions(run["run_id"])
     assert view["manifest"]["score_links"] == "dag-ml.score-links.v3"
-    for row in rows:
-        if row["partition"] in {"train", "test"} and row["fold_id"] in {"avg", "w_avg"}:
-            assert row.get("independent_units") is None
+    assert all(row["independent_units"] for row in rows)
     return rows, view["score_set"]["reports"], raw_reports
 
 
@@ -131,12 +128,11 @@ def test_reopened_classification_preserves_vote_tie_and_distinct_scores(tmp_path
         (level, partition, fold)
         for level in ("sample", "group")
         for partition in ("train", "train_pool", "validation", "test")
-        for fold in ("fold0", "fold1", "fold2")
+        for fold in [f"fold:split:campaign:{number}" for number in range(3)]
     )
     for level in ("sample", "group"):
         expected_scopes.update((level, partition, None) for partition in ("final", "test"))
-        expected_scopes.update((level, "validation", fold) for fold in ("avg", "w_avg"))
-    expected_scopes.update(("sample", partition, fold) for partition in ("train", "test") for fold in ("avg", "w_avg"))
+        expected_scopes.update((level, partition, fold) for partition in ("train", "validation", "test") for fold in ("avg", "w_avg"))
     class_metrics = {f"{metric}{suffix}" for metric in ("accuracy", "balanced_accuracy", "f1") for suffix in ("", ":diagnosis")}
     for surface, output_reports in (("runtime", raw_reports), ("reopened", reports)):
         selected = [

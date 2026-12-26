@@ -310,12 +310,9 @@ def _refuse_sources(data: MultimodalDataset, recipes: Sequence[Sequence[Any]]) -
     observed = data.target_mask
     if observed is not None and observed.ndim == 2 and np.any(observed.any(axis=1) != observed.all(axis=1)):
         raise UnsupportedRecipe("Core trains one model on all the targets, and some samples have a part of them only: run each target apart.")
-    units = data.independent_unit_ids
     for steps in recipes:
         if data.groups is not None and not _contains_split_step(steps):
             raise UnsupportedRecipe("The samples have groups: give a splitter that keeps each group in one fold, as `GroupKFold`.")
-        if units is not None and len(set(units)) < len(units) and not any(isinstance(step, Mapping) and {"rep_to_sources", "rep_to_pp"} & set(step) for step in steps):
-            raise UnsupportedRecipe("Core counts each row once, and `independent_unit_ids` asks to count each unit once.")
 
 
 def _refuse_branches(recipes: Sequence[Sequence[Any]]) -> None:
